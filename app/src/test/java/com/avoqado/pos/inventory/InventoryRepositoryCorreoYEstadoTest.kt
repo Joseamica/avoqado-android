@@ -62,16 +62,16 @@ class InventoryRepositoryCorreoYEstadoTest {
     }
 
     @Test
-    fun `P1 mandar lleva la llave, la version, el correo y la marca de los intentos que se vio (Codex r11 4)`() = runBlocking {
+    fun `P1 mandar lleva la llave, la version y el correo, y ya no la marca (founder B)`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx"}}"""))
 
-        repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "3", sello = 5L)
+        repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
 
         val cuerpo = JSONObject(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
         assertEquals("llave-1", cuerpo.getString("confirmationKey"))
         assertEquals("2026-12-09T18:05:00.000Z", cuerpo.getString("updatedAt"))
         assertEquals("compras@proveedor.mx", cuerpo.getString("correo"))
-        assertEquals("3", cuerpo.getString("marcaVista"))
+        assertTrue(!cuerpo.has("marcaVista"))
         assertTrue(!cuerpo.has("ultimoVisto"))
     }
 
@@ -83,7 +83,7 @@ class InventoryRepositoryCorreoYEstadoTest {
             ),
         )
 
-        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "1", sello = 5L)
+        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
 
         assertEquals(
             com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(
@@ -97,29 +97,11 @@ class InventoryRepositoryCorreoYEstadoTest {
     fun `P2 Codex r11 7 - el servidor no contesto a tiempo no se dice sin conexion`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}").setHeadersDelay(3, TimeUnit.SECONDS))
 
-        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "0", sello = 5L)
+        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
 
         assertEquals(
             com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(
                 com.avoqado.pos.inventory.data.SIN_RESPUESTA_CORREO, reintentar = true,
-            ),
-            r,
-        )
-    }
-
-    @Test
-    fun `P1 Codex r10 3 - si otra persona lo mando mientras tanto, no salio y la ficha se pone al dia`() = runBlocking {
-        server.enqueue(
-            MockResponse().setResponseCode(409).setBody(
-                """{"success":false,"code":"PURCHASE_ORDER_EMAIL_ATTEMPT_CHANGED","message":"Mientras tanto alguien más le mandó el correo."}""",
-            ),
-        )
-
-        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", "0", sello = 5L)
-
-        assertEquals(
-            com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(
-                "Mientras tanto alguien más le mandó el correo.", reintentar = false, ordenCambio = true,
             ),
             r,
         )

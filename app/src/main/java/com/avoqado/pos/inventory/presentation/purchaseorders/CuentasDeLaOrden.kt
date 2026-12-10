@@ -12,8 +12,17 @@ import java.math.RoundingMode
 /** Cantidad del renglón: entera y mayor que cero (el SERVIDOR pide enteros). «1,5», vacío o ≤ 0 → null. */
 fun leerCantidad(texto: String): Int? = texto.trim().toIntOrNull()?.takeIf { it > 0 }
 
-/** Costo en pesos: «12,50» vale como 12.50. Más de [decimales] (2 producto, 8 insumo), vacío o ≤ 0 → null. */
+/** Lo que entra a «Cantidad» y a «Costo» tal cual (sólo con tope de largo): borrar una coma o un signo pegados cambiaba el número
+ *  sin avisar («1,5» → 15, «-12.50» → 12.50; Codex r12 #7). Lo que no se puede leer lo dice [faltaDelRenglon]. */
+fun entradaDeCantidad(texto: String): String = texto.take(9)
+fun entradaDeCosto(texto: String): String = texto.take(20)
+
+/** Una coma seguida de tres cifras es de miles en México («1,500»): no se adivina si era decimal (D47). */
+private val comaDeMiles = Regex(",\\d{3}(?!\\d)")
+
+/** Costo en pesos: «12,50» vale como 12.50. Más de [decimales] (2 producto, 8 insumo), vacío, ≤ 0 o «1,500» → null. */
 fun leerCosto(texto: String, decimales: Int): Double? {
+    if (comaDeMiles.containsMatchIn(texto)) return null
     val limpio = texto.trim().replace(',', '.')
     val numero = limpio.toBigDecimalOrNull() ?: return null
     if (numero.signum() <= 0 || numero.stripTrailingZeros().scale() > decimales) return null
@@ -45,7 +54,8 @@ fun faltaDelRenglon(cantidad: String, costo: String, esInsumo: Boolean, sugerenc
     !sugerencia.comprable -> sugerencia.motivo ?: "Este artículo no se compra"
     leerCantidad(cantidad) == null -> "La cantidad es un número entero mayor que cero"
     leerCosto(costo, if (esInsumo) 8 else 2) == null ->
-        if (esInsumo) "Escribe el costo (hasta 8 decimales)" else "Escribe el costo (hasta 2 decimales)"
+        if (comaDeMiles.containsMatchIn(costo)) "Para decimales usa punto (1.5); los miles van sin coma (1500)"
+        else if (esInsumo) "Escribe el costo (hasta 8 decimales)" else "Escribe el costo (hasta 2 decimales)"
     else -> null
 }
 

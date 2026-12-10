@@ -1332,12 +1332,10 @@ class InventoryRepository @Inject constructor(
         llave: String,
         version: String,
         correo: String,
-        marcaVista: String,
         sello: Long,
     ): DesenlaceDelCorreo {
         val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
-        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).put("correo", correo)
-            .put("marcaVista", marcaVista).toString()
+        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).put("correo", correo).toString()
         val request = Request.Builder()
             .url("$base/purchase-orders/$poId/email")
             .post(cuerpo.toRequestBody("application/json".toMediaType()))
@@ -1369,8 +1367,8 @@ class InventoryRepository @Inject constructor(
                 code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true -> DesenlaceDelCorreo.NoSalio(
                     extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),
                     reintentar = false,
-                    // La orden cambió, o alguien más le mandó el correo mientras tanto (Codex r10 #3): la ficha se pone al día.
-                    ordenCambio = respuesta.optString("code") in setOf("PURCHASE_ORDER_CHANGED", "PURCHASE_ORDER_EMAIL_ATTEMPT_CHANGED"),
+                    // La orden cambió: la ficha se pone al día.
+                    ordenCambio = respuesta.optString("code") == "PURCHASE_ORDER_CHANGED",
                 )
                 else -> DesenlaceDelCorreo.NoSalio(EN_DUDA_CORREO, reintentar = true)
             }

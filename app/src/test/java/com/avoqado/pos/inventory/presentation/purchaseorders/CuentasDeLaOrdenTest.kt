@@ -35,6 +35,30 @@ class CuentasDeLaOrdenTest {
     }
 
     @Test
+    fun `P1 Codex r12 7 - lo pegado en Cantidad o Costo no se recorta en silencio`() {
+        // Pegar «1,5» guardaba 15 y «-12.50» guardaba 12.50: el campo borraba la coma o el signo antes de revisar.
+        assertEquals("1,5", entradaDeCantidad("1,5"))
+        assertEquals("-12.50", entradaDeCosto("-12.50"))
+        val sugerencia = CostoSugerido(id = "x", tipo = "PRODUCT", nombre = "Refresco", costo = 12.0, ivaCompra = "IVA_16", comprable = true)
+        assertEquals("La cantidad es un número entero mayor que cero", faltaDelRenglon(entradaDeCantidad("1,5"), "10", false, sugerencia))
+        assertTrue(faltaDelRenglon("2", entradaDeCosto("-12.50"), false, sugerencia) != null)
+    }
+
+    @Test
+    fun `P1 Codex r12 7 - una coma de miles en el costo no se lee como decimal`() {
+        // «1,500» es mil quinientos en México: leerlo como 1.50 le mandaría al proveedor otro precio (D47: no se adivina).
+        assertNull(leerCosto("1,500", 2))
+        assertNull(leerCosto("1,500.00", 2))
+        assertNull(leerCosto("0,125", 8))
+        assertEquals(
+            "Para decimales usa punto (1.5); los miles van sin coma (1500)",
+            faltaDelRenglon("2", "1,500", false, CostoSugerido(id = "x", tipo = "PRODUCT", nombre = "R", costo = 1.0, ivaCompra = "IVA_16", comprable = true)),
+        )
+        // «12,50» sí es decimal, como antes.
+        assertEquals(12.5, leerCosto("12,5", 2)!!, 0.0)
+    }
+
+    @Test
     fun `el estimado suma el IVA solo de lo que lleva 16`() {
         assertEquals(Estimado(110.0, 16.0, 126.0), estimar(listOf(Triple(2.0, 50.0, "IVA_16"), Triple(1.0, 10.0, "EXENTO"))))
         assertEquals(Estimado(0.0, 0.0, 0.0), estimar(emptyList()))

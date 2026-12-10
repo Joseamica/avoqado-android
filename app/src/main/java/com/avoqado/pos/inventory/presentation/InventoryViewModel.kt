@@ -123,9 +123,8 @@ internal const val SIN_CONEXION_ESTADO_DE_ORDEN = "Sin conexión. Revisa la orde
 
 /**
  * hz:99a60f18:D1 (founder, «A», como Square): el aviso «¿Mandar el pedido por correo?» de la ficha. [llave] es de ESTA confirmación
- * («Reintentar» la repite: al proveedor no le llega dos veces), [version] es la orden que se vio y [marcaVista], la `marca` del correo
- * que se vio (Codex r10 #3 y r11 #4: si otra persona lo mandó mientras tanto, el SERVIDOR no lo manda otra vez). [enDuda]: el correo
- * pudo haber salido (título «El correo no se confirmó»).
+ * («Reintentar» la repite: al proveedor no le llega dos veces), [version] es la orden que se vio. [enDuda]: el correo pudo haber
+ * salido (título «El correo no se confirmó»).
  */
 data class CorreoPorMandar(
     val poId: String,
@@ -133,7 +132,6 @@ data class CorreoPorMandar(
     val correo: String,
     val llave: String,
     val version: String,
-    val marcaVista: String,
     val yaSeLeMando: String? = null,
     val enviando: Boolean = false,
     val error: String? = null,
@@ -503,7 +501,6 @@ class InventoryViewModel @Inject constructor(
         val correo: String,
         val persona: String?,
         val venue: String?,
-        val marcaVista: String,
     )
     private val llavesSinDesenlace = mutableMapOf<String, LlaveSinDesenlace>()
 
@@ -516,8 +513,6 @@ class InventoryViewModel @Inject constructor(
         val pendiente = llavesSinDesenlace[order.id]?.takeIf {
             it.version == version && it.correo == correo && it.persona == repository.personaEnSesion() && it.venue == repository.venueIdActual()
         }
-        // Sin la marca (un SERVIDOR de antes) no se sabe si alguien más lo mandó mientras tanto: no se pregunta (Codex r11 #4).
-        val marca = pendiente?.marcaVista ?: info.marca ?: return false
         val llego = info.pudoLlegar
         _correoPorMandar.value = CorreoPorMandar(
             poId = order.id,
@@ -525,7 +520,6 @@ class InventoryViewModel @Inject constructor(
             correo = correo,
             llave = pendiente?.llave ?: java.util.UUID.randomUUID().toString(),
             version = version,
-            marcaVista = marca,
             yaSeLeMando = when {
                 // La misma confirmación: si el primero ya le llegó, el SERVIDOR no manda otro.
                 pendiente != null -> "${info.ultimo?.textoDeLaFicha() ?: "No sabemos si salió el correo"}. Si ya le llegó, no se le manda otro."
@@ -551,9 +545,16 @@ class InventoryViewModel @Inject constructor(
         val persona = repository.personaEnSesion()
         val venue = repository.venueIdActual()
         _correoPorMandar.value = actual.copy(enviando = true, error = null)
-        llavesSinDesenlace[actual.poId] = LlaveSinDesenlace(actual.llave, actual.version, actual.correo, persona, venue, actual.marcaVista)
+        llavesSinDesenlace[actual.poId] = LlaveSinDesenlace(actual.llave, actual.version, actual.correo, persona, venue)
         viewModelScope.launch {
-            val desenlace = repository.mandarCorreo(actual.poId, actual.llave, actual.version, actual.correo, actual.marcaVista, sello)
+            val respuesta = repository.mandarCorreo(actual.poId, actual.llave, actual.version, actual.correo, sello)
+            // Codex r12 #4: tras un intento en duda, un «no» del reintento (sin permiso, la orden cambió) sólo dice que ESTE toque no
+            // pasó: el primero pudo llegarle. Se dice así y la ventana no lo pinta como «no salió».
+            val desenlace = if (actual.enDuda && respuesta is DesenlaceDelCorreo.NoSalio && !respuesta.enDuda) {
+                respuesta.copy(mensaje = "No sabemos si salió el correo de tu primer intento. ${respuesta.mensaje}", enDuda = true)
+            } else {
+                respuesta
+            }
             if (desenlace is DesenlaceDelCorreo.Enviado || (desenlace is DesenlaceDelCorreo.NoSalio && !desenlace.reintentar)) {
                 llavesSinDesenlace.remove(actual.poId)
             }

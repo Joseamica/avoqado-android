@@ -363,7 +363,7 @@ fun CreatePurchaseOrderSheet(
                                 value = item.cantidad,
                                 onValueChange = { texto ->
                                     selectedItems = selectedItems.toMutableList().also {
-                                        it[index] = item.copy(cantidad = texto.filter(Char::isDigit).take(6))
+                                        it[index] = item.copy(cantidad = entradaDeCantidad(texto))
                                     }
                                 },
                                 enabled = editable,
@@ -378,7 +378,7 @@ fun CreatePurchaseOrderSheet(
                                 value = costoDe(item),
                                 onValueChange = { texto ->
                                     selectedItems = selectedItems.toMutableList().also {
-                                        it[index] = item.copy(costoTecleado = texto.filter { c -> c.isDigit() || c == '.' || c == ',' })
+                                        it[index] = item.copy(costoTecleado = entradaDeCosto(texto))
                                     }
                                 },
                                 enabled = editable,
