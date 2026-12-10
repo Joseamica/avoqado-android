@@ -310,6 +310,44 @@ class TecladoConHuellaEnLaEscenaTest {
         assertEquals(listOf(persona.staffVenueId), mandados.map { (it as DelDedo.MandarPin).huella.staffVenueId })
     }
 
+    @Test fun `en el candado, mientras se manda el PIN de un dedo, otro dedo no cambia el «Hola» ni se manda`() = runComposeUiTest {
+        // Codex windows arreglos r2 #5 (hz:45c542ef:D1): el candado leía `ocupado` del último cuadro; el dedo de B, antes de que la
+        // pantalla supiera que A ya se mandaba, pintaba «Hola, B».
+        val caja = Caja(EstadoDelLector.Listo)
+        val otra = HuellaDeLaSucursal(
+            "sv-2", "st-2", "Otra Dos", "CASHIER", "rev-2", ParametrosDactilares.FORMATO,
+            listOf(Base64.getEncoder().encodeToString(byteArrayOf(2))),
+        )
+        check(caja.huellas.reemplazar("v1", 2, listOf(persona, otra), 2, caja.almacen.epoca()))
+        caja.cajita.guardarSiEsSuyo("v1", persona, "7330", QuienEntro.Staff(persona.staffId), caja.almacen.epoca())
+        caja.cajita.guardarSiEsSuyo("v1", otra, "8441", QuienEntro.Staff(otra.staffId), caja.almacen.epoca())
+        val mandados = CopyOnWriteArrayList<DelDedo?>()
+        setContent {
+            Escena {
+                CompositionLocalProvider(LocalEsEscritorio provides true) {
+                    PantallaDelCandado(
+                        // El candado de la escena nunca pasa a «enviando»: es la ventana antes de que la pantalla se entere.
+                        estado = EstadoDelCandado(armado = Armado.ARMADO, tapada = true, nombre = "Ana López"),
+                        encabezado = "Pantalla bloqueada · Local", avisoDeSesion = null,
+                        onEntrar = { _, dedo -> mandados += dedo; kotlinx.coroutines.awaitCancellation() },
+                        onCerrarSesion = {}, onCerrarAviso = {}, venueId = "v1", escucha = caja.escucha, dedoAPin = caja.dedoAPin,
+                    )
+                }
+            }
+        }
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText(ponTuDedo).fetchSemanticsNodes().isNotEmpty() }
+
+        caja.lector.dedos.trySend(1)
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithText("Hola, Persona").fetchSemanticsNodes().isNotEmpty() }
+        caja.lector.dedos.trySend(2)   // B, mientras A espera al SERVIDOR
+        Thread.sleep(1_000)
+        waitForIdle()
+
+        onAllNodesWithText("Hola, Otra").assertCountEquals(0)
+        onAllNodesWithText("Hola, Persona").assertCountEquals(1)
+        assertEquals(listOf(persona.staffVenueId), mandados.map { (it as DelDedo.MandarPin).huella.staffVenueId })
+    }
+
     @Composable
     private fun Candado(caja: Caja) {
         CompositionLocalProvider(LocalEsEscritorio provides true) {

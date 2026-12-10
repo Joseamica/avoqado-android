@@ -117,7 +117,7 @@ internal fun TecladoConHuella(
         val ocupadoVigente by rememberUpdatedState(ocupado)
         LaunchedEffect(escucha, venueId, prioridad) {
             // El aviso y quien puso el dedo llegan en orden, en este mismo hilo: el «Hola» queda hasta el siguiente aviso (o un rechazo).
-            escucha.escuchar(venueId, prioridad, alLeer = { if (!ocupadoVigente()) vista = vista.leyendo(it) }) { huella ->
+            escucha.escuchar(venueId, prioridad, alLeer = { vista = vista.leyendo(it, ocupadoVigente()) }) { huella ->
                 val que = dedoAPin.que(venueId, huella)
                 if (!ocupadoVigente()) vista = vista.conDedo(que)
                 alDedoVigente(que)

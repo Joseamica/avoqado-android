@@ -54,8 +54,13 @@ data class VistaDelDedo(
         else -> VistaDelDedo(FormaDeLaHuella.QUIETA, a.texto, sacudidas)
     }
 
-    /** Se compara el dedo que acaban de poner; al terminar sin desenlace (otro teclado se quedó con él), vuelve a quieta. */
-    fun leyendo(si: Boolean): VistaDelDedo = when {
+    /**
+     * Se compara el dedo que acaban de poner; al terminar sin desenlace (otro teclado se quedó con él), vuelve a quieta. [ocupado]: la
+     * hoja ya manda un PIN; una lectura nueva no cambia nada, pero el fin de una lectura sí regresa a quieta (W5', Codex r2 #9: el
+     * dibujo se quedaba lleno hasta la siguiente lectura).
+     */
+    fun leyendo(si: Boolean, ocupado: Boolean = false): VistaDelDedo = when {
+        si && ocupado -> this
         si -> copy(forma = FormaDeLaHuella.LEYENDO, mandado = false)
         forma == FormaDeLaHuella.LEYENDO -> copy(forma = FormaDeLaHuella.QUIETA)
         else -> this
@@ -74,8 +79,15 @@ data class VistaDelDedo(
         }
     }
 
-    /** El PIN que mandó el dedo no entró: se quita la palomita. Lo de la «Primera vez» se queda (sigue pidiendo teclear). */
-    fun conError(): VistaDelDedo = if (mandado) VistaDelDedo(sacudidas = sacudidas) else this
+    /**
+     * El PIN no entró: se quita la palomita del que mandó el dedo y una huella que se quedó «leyendo» vuelve a quieta (W5'). Lo de la
+     * «Primera vez» se queda (sigue pidiendo teclear).
+     */
+    fun conError(): VistaDelDedo = when {
+        mandado -> VistaDelDedo(sacudidas = sacudidas)
+        forma == FormaDeLaHuella.LEYENDO -> copy(forma = FormaDeLaHuella.QUIETA)
+        else -> this
+    }
 }
 
 private val DelDedo.huella

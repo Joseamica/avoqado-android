@@ -108,15 +108,24 @@ internal fun PantallaDelCandado(
         false
     }
     val enEspera = estado.esperaSegundos > 0
+    // Se marca al mandar, antes del `launch`: el teclado lo lee al momento (W5', Codex r2 #5), no hasta que el candado diga «enviando».
+    var mandando by remember { mutableStateOf(false) }
     // Con la espera de 3 PIN rechazados, dígitos, dedo y «Entrar» en gris con la cuenta regresiva; «Cerrar sesión» siempre activo.
-    val ocupado = estado.enviando || enEspera
+    val ocupado = estado.enviando || enEspera || mandando
     val puedeEntrar = pin.length in 4..10 && !ocupado
     val enviarPin: (String, DelDedo?) -> Unit = enviarPin@{ confirmado, dedo ->
-        if (ocupado) return@enviarPin
+        if (ocupado || mandando) return@enviarPin
+        mandando = true
         // Se manda el PIN que se confirmó y se borra de la pantalla en el mismo toque (como «Cambiar usuario»).
         pin = ""
         sinAvisoViejo = false
-        scope.launch { onEntrar(confirmado, dedo) }
+        scope.launch {
+            try {
+                onEntrar(confirmado, dedo)
+            } finally {
+                mandando = false
+            }
+        }
     }
     val entrar: () -> Unit = entrar@{
         if (!puedeEntrar) return@entrar
@@ -189,7 +198,7 @@ internal fun PantallaDelCandado(
                     onConfirmar = entrar,
                     aviso = if (enEspera || sinAvisoViejo) null else estado.error,
                     ponTuDedoEnElTitulo = true,
-                    ocupado = { ocupado },
+                    ocupado = { mandando || estado.enviando || enEspera },
                 )
             }
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))

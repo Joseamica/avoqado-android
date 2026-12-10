@@ -71,4 +71,19 @@ class VistaDelDedoTest {
         assertEquals(0, fallos.sacudidas)
         assertEquals(VistaDelDedo(), fallos.conAviso(AvisoDelDedo.PON_TU_DEDO))
     }
+
+    // W5' (hz:45c542ef:D1, Codex windows arreglos r2 #9): el dibujo nunca se queda «leyendo».
+
+    @Test fun `mientras se manda un PIN, una lectura nueva no llena la huella pero el fin de una lectura si la regresa a quieta`() {
+        val leyendo = VistaDelDedo().leyendo(true)
+        assertEquals(LEYENDO, leyendo.leyendo(true, ocupado = true).forma)
+        assertEquals("la lectura terminó durante el envío", QUIETA, leyendo.leyendo(false, ocupado = true).forma)
+        assertEquals(VistaDelDedo(), VistaDelDedo().leyendo(true, ocupado = true))
+        val hola = VistaDelDedo().conDedo(DelDedo.MandarPin("1234", ana))
+        assertEquals("el «Hola» del envío en curso se queda", hola, hola.leyendo(false, ocupado = true))
+    }
+
+    @Test fun `un PIN rechazado regresa a quieta una huella que se quedo leyendo`() {
+        assertEquals(QUIETA, VistaDelDedo().leyendo(true).conError().forma)
+    }
 }
