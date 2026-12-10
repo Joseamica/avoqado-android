@@ -335,13 +335,16 @@ fun TimeClockSheet(
                         // alguno— lo saludaba con un punto verde y "Trabajando", justo
                         // encima del botón "Entrada". Un empleado que confía en eso se
                         // va sin marcar y pierde su turno del día.
+                        // Una Entrada o Salida sin respuesta pudo quedar: no se presenta lo de antes como actual (Codex r4).
                         val statusColor = when {
+                            checador.sinConfirmar -> Warning
                             !staff.clockedIn -> MaterialTheme.colorScheme.onSurfaceVariant
                             staff.onBreak -> Warning
                             else -> Success
                         }
                         // Mismo texto que iOS, que ya lo hacía bien.
                         val statusText = when {
+                            checador.sinConfirmar -> "Sin confirmar"
                             !staff.clockedIn -> "No tienes entrada registrada"
                             staff.onBreak -> "En descanso"
                             else -> "Trabajando"
@@ -390,7 +393,7 @@ fun TimeClockSheet(
                         Text(
                             text = it,
                             // Lo que el SERVIDOR tiene («Ya tienes entrada desde…») informa, no es un error (hz:45c542ef:D1).
-                            color = if (checador.delServidor) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            color = if (checador.neutro) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
@@ -543,7 +546,7 @@ fun TimeClockSheet(
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                         Text(
                             text = it,
-                            color = if (checador.delServidor) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                            color = if (checador.neutro) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
                         )

@@ -162,6 +162,8 @@ class EstadoDelChecadorTest {
     private val sinRespuesta = com.avoqado.pos.timeclock.data.SinRespuesta("Sin conexión. El reloj necesita internet para registrar tu turno; revisa la red e inténtalo de nuevo.")
     private val entrada = "2026-12-09T20:20:00.000Z"
     private val salida = "2026-12-10T02:05:00.000Z"
+    private val entradaSinRed = "Sin conexión: no se pudo confirmar tu entrada. Vuelve a tocar «Entrada» para revisar."
+    private val salidaSinRed = "Sin conexión: no se pudo confirmar tu salida. Vuelve a tocar «Salida» para revisar."
     private fun adentro(turno: String? = "te-1", desde: String = entrada) = persona("st-1").copy(clockedIn = true, clockInTime = desde, entryId = turno)
     private fun afuera(ultimo: LastEntryPayload?) = persona("st-1").copy(lastEntry = ultimo)
 
@@ -172,25 +174,31 @@ class EstadoDelChecadorTest {
         checador.identificar("2468", null)
         assertTrue(checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }.isFailure)
 
-        assertEquals(sinRespuesta.message, checador.error)
-        assertEquals(false, checador.delServidor)
+        assertEquals(entradaSinRed, checador.error)
+        assertEquals("La línea de estado dice «Sin confirmar», no «No tienes entrada registrada»", true, checador.sinConfirmar)
+        assertEquals("Sin red no es error: va en color neutro", true, checador.neutro)
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }   // W9: una caída no manda otra petición ni gasta otro intento de PIN
 
         val r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
         assertTrue("Nunca «Entrada registrada»: la caja no sabe si fue este toque", r.isFailure)
         assertEquals("Ya tienes entrada desde las 20:20.", checador.error)
-        assertEquals("Lo que dice el SERVIDOR va en color neutro, no de error", true, checador.delServidor)
+        assertEquals("Lo que dice el SERVIDOR va en color neutro, no de error", true, checador.neutro)
         assertEquals("El botón ya dice Salida", true, checador.staffData?.clockedIn)
+        assertEquals("La relectura confirma: ya no está «Sin confirmar»", false, checador.sinConfirmar)
     }
 
     @Test fun `Sin respuesta o 5xx no releen y dicen su aviso`() = runTest {
         coEvery { repo.identifyStaff("2468", null) } returns Result.success(persona("st-1"))
         checador.identificar("2468", null)
-        for (falla in listOf(sinRespuesta, ErrorDelServidor("El servidor tuvo un problema. Inténtalo de nuevo.", null, 503))) {
+        for ((falla, aviso) in listOf(
+            sinRespuesta to entradaSinRed,
+            ErrorDelServidor("El servidor tuvo un problema. Inténtalo de nuevo.", null, 503) to
+                "No se pudo confirmar tu entrada. Vuelve a tocar «Entrada» para revisar.",
+        )) {
             coEvery { repo.clockIn("2468", null, null) } returns Result.failure(falla)
             assertTrue(checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }.isFailure)
-            assertEquals(falla.message, checador.error)
-            assertEquals(false, checador.staffData?.clockedIn)
+            assertEquals(aviso, checador.error)
+            assertEquals(true, checador.sinConfirmar)
         }
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
     }
@@ -280,13 +288,15 @@ class EstadoDelChecadorTest {
 
         checador.identificar("2468", null)
         assertTrue(checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }.isFailure)
-        assertEquals(sinRespuesta.message, checador.error)
+        assertEquals(salidaSinRed, checador.error)
+        assertEquals("No sigue diciendo «Trabajando» como si nada", true, checador.sinConfirmar)
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
 
         val r = checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
         assertTrue(r.isFailure)
         assertEquals("Tu último turno se cerró a las 02:05.", checador.error)
-        assertEquals(true, checador.delServidor)
+        assertEquals(true, checador.neutro)
+        assertEquals(false, checador.sinConfirmar)
         assertEquals(false, checador.staffData?.clockedIn)
     }
 
@@ -297,8 +307,9 @@ class EstadoDelChecadorTest {
         checador.identificar("2468", null)
         assertTrue(checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }.isFailure)
 
-        assertEquals(sinRespuesta.message, checador.error)
-        assertEquals("te-1", checador.staffData?.entryId)
+        assertEquals(salidaSinRed, checador.error)
+        assertEquals(true, checador.sinConfirmar)
+        assertEquals("El botón «Salida» sigue para reintentar", "te-1", checador.staffData?.entryId)
         coVerify(exactly = 1) { repo.identifyStaff(any(), any()) }
     }
 
@@ -336,7 +347,7 @@ class EstadoDelChecadorTest {
         checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
 
         assertEquals("Ese turno ya se cerró a las 02:05.", checador.error)
-        assertEquals(true, checador.delServidor)
+        assertEquals(true, checador.neutro)
     }
 
     @Test fun `Cambiar usuario mientras la accion espera descarta su resultado - ni aviso ni registrada en el teclado`() = runTest {
@@ -355,6 +366,7 @@ class EstadoDelChecadorTest {
             assertNull("El teclado de la siguiente persona no dice el aviso de la anterior", checador.error)
             assertTrue("Sin «Entrada registrada» para la siguiente persona", r!!.isFailure)
             assertEquals(TimeClockScreen.PIN_ENTRY, checador.pantalla)
+            assertEquals(false, checador.sinConfirmar)
             checador.identificar("2468", null)
         }
     }

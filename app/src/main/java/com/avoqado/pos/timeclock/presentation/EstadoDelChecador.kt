@@ -9,6 +9,7 @@ import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
+import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.StaffData
 import kotlinx.coroutines.CoroutineScope
@@ -40,15 +41,23 @@ internal class EstadoDelChecador(
     var pin by mutableStateOf("")
     var staffData by mutableStateOf<StaffData?>(null)
     private var renglon by mutableStateOf<String?>(null)
-    /** El renglón de abajo. Quien lo escribe lo vuelve un aviso de error; sólo la relectura lo marca [delServidor]. */
+    /** El renglón de abajo. Quien lo escribe lo vuelve un aviso de error; la relectura y «sin confirmar» lo marcan [neutro]. */
     var error: String?
         get() = renglon
         set(valor) {
             renglon = valor
-            delServidor = false
+            neutro = false
         }
     /** El renglón dice lo que el SERVIDOR tiene (la relectura): va en el color neutro, no en el de error. */
-    var delServidor by mutableStateOf(false)
+    /** El renglón no es un error: dice lo que el SERVIDOR tiene o que algo quedó sin confirmar. Va en el color neutro. */
+    var neutro by mutableStateOf(false)
+        private set
+
+    /**
+     * La última Entrada o Salida se quedó sin respuesta (silencio o 5xx, W9 · Codex r4): el SERVIDOR pudo guardarla. La línea de
+     * estado dice «Sin confirmar» en vez de presentar lo de antes como actual; el siguiente toque, con su 400/409, relee.
+     */
+    var sinConfirmar by mutableStateOf(false)
         private set
 
     /** Cambia cada vez que la hoja se queda con otra persona o sin nadie: una relectura de un intento viejo se descarta (W8). */
@@ -72,6 +81,7 @@ internal class EstadoDelChecador(
         val r = ocupado { repository.identifyStaff(confirmado, dedo.huellaDelPin()) }
         r.onSuccess {
             staffData = it
+            sinConfirmar = false
             intento++
             pinDeLasAcciones = confirmado
             dedoDeLasAcciones = dedo
@@ -106,7 +116,7 @@ internal class EstadoDelChecador(
      * registró este toque (pudo ser otra caja) y nunca manda otra entrada. Si estaba en «Foto de entrada», vuelve a la persona.
      */
     suspend fun <T> checarEntrada(accion: suspend (pin: String, huella: HuellaDelPin?) -> Result<T>): Result<T> =
-        checar({ pin, huella, _ -> accion(pin, huella) }) { _, ahora, _ ->
+        checar("tu entrada", "Entrada", { pin, huella, _ -> accion(pin, huella) }) { _, ahora, _ ->
             val desde = ahora.clockInTime?.let(horaDelNegocio)
             when {
                 !ahora.clockedIn -> null
@@ -121,7 +131,7 @@ internal class EstadoDelChecador(
      * («Tu último turno se cerró a las HH:mm.», o la hora del 409), nunca «Salida registrada» (W3').
      */
     suspend fun <T> checarSalida(accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>): Result<T> =
-        checar(accion) { antes, ahora, cierreDelTurno ->
+        checar("tu salida", "Salida", accion) { antes, ahora, cierreDelTurno ->
             if (ahora.clockedIn && esElTurno(antes, ahora.entryId, ahora.clockInTime)) return@checar null   // sigue abierto: no pasó nada
             val ultimo = ahora.lastEntry?.takeIf { !ahora.clockedIn && esElTurno(antes, it.id, it.clockInTime) }?.clockOutTime?.let(horaDelNegocio)
             val delRechazo = cierreDelTurno?.let(horaDelNegocio)
@@ -141,6 +151,8 @@ internal class EstadoDelChecador(
      * usuario», sin volver al teclado); si no, se descarta en silencio.
      */
     private suspend fun <T> checar(
+        que: String,
+        boton: String,
         accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>,
         verdad: (antes: StaffData, ahora: StaffData, cierreDelTurno: String?) -> String?,
     ): Result<T> {
@@ -148,6 +160,13 @@ internal class EstadoDelChecador(
         val r = conSuPin { pin, huella -> accion(pin, huella, antes?.entryId) }
         val falla = r.exceptionOrNull() ?: return r
         val rechazo = falla as? ErrorDelServidor
+        if (falla is SinRespuesta || (rechazo?.status ?: 0) >= 500) {
+            val inicio = if (falla is SinRespuesta) "Sin conexión: no" else "No"
+            error = "$inicio se pudo confirmar $que. Vuelve a tocar «$boton» para revisar."
+            neutro = true
+            sinConfirmar = true
+            return r
+        }
         val releer = (rechazo?.status == 400 && rechazo?.code == null) || rechazo?.code == TURNO_YA_CERRADO
         if (antes == null || !releer) return r
         val esteIntento = intento
@@ -157,15 +176,16 @@ internal class EstadoDelChecador(
             // Sin relectura, el 409 ya trae la hora en que se cerró ese turno.
             rechazo?.clockOutTime?.takeIf { rechazo?.code == TURNO_YA_CERRADO }?.let(horaDelNegocio)?.let {
                 error = "Ese turno ya se cerró a las $it."
-                delServidor = true
+                neutro = true
             }
             return r
         }
+        sinConfirmar = false
         staffData = ahora   // el botón dice lo que el SERVIDOR tiene, también si no fue esta caja
         if (pantalla == TimeClockScreen.SELFIE && ahora.clockedIn) pantalla = TimeClockScreen.IDENTIFIED
         verdad(antes, ahora, rechazo?.clockOutTime)?.let {
             error = it
-            delServidor = true
+            neutro = true
         }
         return r
     }
@@ -223,6 +243,7 @@ internal class EstadoDelChecador(
     /** De vuelta al teclado, sin nadie identificado: ni su PIN ni su huella se quedan. */
     private fun olvidarA() {
         intento++
+        sinConfirmar = false
         pin = ""
         pinDeLasAcciones = ""
         dedoDeLasAcciones = null
