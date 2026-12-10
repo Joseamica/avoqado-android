@@ -150,6 +150,7 @@ class InventoryViewModel @Inject constructor(
     val countableRawMaterials = repository.countableRawMaterials
     val stockCounts = repository.stockCounts
     val purchaseOrders = repository.purchaseOrders
+    val purchaseOrdersLoadFailed = repository.purchaseOrdersLoadFailed
     val transfers = repository.transfers
     val suppliers = repository.suppliers
     val isLoading = repository.isLoading

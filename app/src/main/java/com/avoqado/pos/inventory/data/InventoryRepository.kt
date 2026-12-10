@@ -293,6 +293,10 @@ class InventoryRepository @Inject constructor(
     private val _purchaseOrders = MutableStateFlow<List<PurchaseOrder>>(emptyList())
     val purchaseOrders: StateFlow<List<PurchaseOrder>> = _purchaseOrders.asStateFlow()
 
+    /** La última carga de órdenes de compra falló: la lista que se ve es la guardada (o nada), no «Sin órdenes» (hz:8a5afd58:D2). */
+    private val _purchaseOrdersLoadFailed = MutableStateFlow(false)
+    val purchaseOrdersLoadFailed: StateFlow<Boolean> = _purchaseOrdersLoadFailed.asStateFlow()
+
     private val _transfers = MutableStateFlow<List<InventoryTransfer>>(emptyList())
     val transfers: StateFlow<List<InventoryTransfer>> = _transfers.asStateFlow()
 
@@ -327,6 +331,7 @@ class InventoryRepository @Inject constructor(
         rawMaterialIdSet = emptySet()
         _stockCounts.value = emptyList()
         _purchaseOrders.value = emptyList()
+        _purchaseOrdersLoadFailed.value = false
         _transfers.value = emptyList()
         _suppliers.value = emptyList()
         _isLoading.value = false
@@ -913,9 +918,11 @@ class InventoryRepository @Inject constructor(
                 purchaseOrderDao.deleteForVenue(venueId)
                 purchaseOrderDao.insertAll(entities)
                 Log.d("📦", "✅ Loaded ${orders.size} purchase orders")
+                _purchaseOrdersLoadFailed.value = false
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
+                _purchaseOrdersLoadFailed.value = true
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
         } catch (e: Exception) {
@@ -923,6 +930,7 @@ class InventoryRepository @Inject constructor(
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
             // y el gate no debe sellar su reloj (spec refresco §4.3).
             loadCachedPurchaseOrders()
+            _purchaseOrdersLoadFailed.value = true
             Result.failure(e)
         }
     }

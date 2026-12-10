@@ -53,6 +53,7 @@ import com.avoqado.pos.inventory.presentation.InventoryViewModel
 @Composable
 fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     val purchaseOrders by viewModel.purchaseOrders.collectAsState()
+    val cargaFallo by viewModel.purchaseOrdersLoadFailed.collectAsState()
     val searchQuery by viewModel.poSearchQuery.collectAsState()
     var showCreateSheet by remember { mutableStateOf(false) }
 
@@ -104,7 +105,32 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
             }
         }
 
-        if (filteredOrders.isEmpty()) {
+        if (cargaFallo && purchaseOrders.isEmpty()) {
+            // La carga falló y no hay nada guardado: decirlo, nunca «Sin órdenes de compra» (hz:8a5afd58:D2).
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "No se pudieron cargar las órdenes de compra",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = "Revisa tu conexión y vuelve a intentarlo.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                    PrimaryButton(
+                        text = "Reintentar",
+                        onClick = { viewModel.manualRefresh() },
+                    )
+                }
+            }
+        } else if (filteredOrders.isEmpty()) {
             // Empty state
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -143,6 +169,14 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                 }
             }
         } else {
+            if (cargaFallo) {
+                Text(
+                    text = "No se pudo actualizar: estas son las órdenes guardadas en este aparato.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+                )
+            }
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
             ) {

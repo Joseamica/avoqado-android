@@ -66,8 +66,8 @@ class RecepcionBotonesDeLaHojaTest {
         supplierName = "Proveedor",
         status = "PARTIAL",
         items = listOf(
-            PurchaseOrderItem(id = "item-1", productName = "Harina", orderedQuantity = 20, receivedQuantity = 8),
-            PurchaseOrderItem(id = "item-2", productName = "Azúcar", orderedQuantity = 10, receivedQuantity = 0),
+            PurchaseOrderItem(id = "item-1", productName = "Harina", orderedQuantity = 20.0, receivedQuantity = 8.0),
+            PurchaseOrderItem(id = "item-2", productName = "Azúcar", orderedQuantity = 10.0, receivedQuantity = 0.0),
         ),
         createdAt = "2026-12-08",
         createdByName = "",
