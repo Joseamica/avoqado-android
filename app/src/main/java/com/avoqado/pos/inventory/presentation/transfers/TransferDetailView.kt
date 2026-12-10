@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -20,10 +19,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -122,108 +117,107 @@ fun TransferDetailView(
 
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-        // Arriba y en todo estado: una nota larga no la tapa, y un «Completado» también se lee como si hubiera movido existencias
-        Text(
-            text = TRANSFERENCIA_SOLO_REGISTRO,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = AvoqadoTheme.spacing.lg, end = AvoqadoTheme.spacing.lg, top = AvoqadoTheme.spacing.md),
-        )
-
-        // Info cards (From / To / Items)
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(AvoqadoTheme.spacing.lg),
-            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
-        ) {
-            InfoCard(
-                label = "Origen",
-                value = transfer.fromLocationName,
-                modifier = Modifier.weight(1f),
-            )
-            InfoCard(
-                label = "Destino",
-                value = transfer.toLocationName,
-                modifier = Modifier.weight(1f),
-            )
-            InfoCard(
-                label = "Artículos",
-                value = "${transfer.totalItems}",
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        // Notes (if any)
-        transfer.notes?.let { notes ->
-            if (notes.isNotBlank()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AvoqadoTheme.spacing.lg),
-                ) {
+        // Todo lo de en medio desplaza junto (leyenda, tarjetas, notas y artículos): con letra grande o una nota larga
+        // nada queda fuera de alcance (Codex r3 y r4). El encabezado y los botones se quedan fijos.
+        LazyColumn(modifier = Modifier.weight(1f)) {
+            item {
+                Column {
+                    // Arriba y en todo estado: una nota larga no la tapa, y un «Completado» también se lee como si hubiera movido existencias
                     Text(
-                        text = "Notas",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
+                        text = TRANSFERENCIA_SOLO_REGISTRO,
+                        style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = AvoqadoTheme.spacing.lg, end = AvoqadoTheme.spacing.lg, top = AvoqadoTheme.spacing.md),
                     )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
-                    // Una nota larga se desplaza aquí: si no, su final quedaba sin poderse leer (Codex r3)
-                    Text(
-                        text = notes,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+
+                    // Info cards (From / To / Items)
+                    Row(
                         modifier = Modifier
-                            .heightIn(max = 120.dp)
-                            .verticalScroll(rememberScrollState()),
-                    )
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                            .fillMaxWidth()
+                            .padding(AvoqadoTheme.spacing.lg),
+                        horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+                    ) {
+                        InfoCard(
+                            label = "Origen",
+                            value = transfer.fromLocationName,
+                            modifier = Modifier.weight(1f),
+                        )
+                        InfoCard(
+                            label = "Destino",
+                            value = transfer.toLocationName,
+                            modifier = Modifier.weight(1f),
+                        )
+                        InfoCard(
+                            label = "Artículos",
+                            value = "${transfer.totalItems}",
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+
+                    // Notes (if any)
+                    transfer.notes?.let { notes ->
+                        if (notes.isNotBlank()) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = AvoqadoTheme.spacing.lg),
+                            ) {
+                                Text(
+                                    text = "Notas",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
+                                Text(
+                                    text = notes,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                )
+                                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                            }
+                        }
+                    }
+
+                    // Items table header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceVariant)
+                            .padding(
+                                horizontal = AvoqadoTheme.spacing.lg,
+                                vertical = AvoqadoTheme.spacing.sm,
+                            ),
+                    ) {
+                        Text(
+                            text = "Artículo",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "Cantidad",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
+                        )
+                        Text(
+                            text = "Unidad",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
+                        )
+                    }
                 }
             }
-        }
-
-        // Items table header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(MaterialTheme.colorScheme.surfaceVariant)
-                .padding(
-                    horizontal = AvoqadoTheme.spacing.lg,
-                    vertical = AvoqadoTheme.spacing.sm,
-                ),
-        ) {
-            Text(
-                text = "Artículo",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "Cantidad",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
-            )
-            Text(
-                text = "Unidad",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
-            )
-        }
-
-        // Items list
-        LazyColumn(
-            modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
-        ) {
             items(transfer.items, key = { it.id }) { item ->
-                TransferItemRow(item = item)
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                Column(modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg)) {
+                    TransferItemRow(item = item)
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
             }
         }
 
