@@ -122,6 +122,11 @@ data class FilaDeCaja(
     val contadoCents: Int? = null,
     val diferenciaCents: Int? = null,
     val enCursoCents: Int? = null,
+    /**
+     * hz:e442c30d:D2: lo que llegó a esta caja después de firmar su corte (con signo). No está en [debeHaberCents] (el corte firmado no
+     * cambia) pero sí en el «debe haber» del Total. Sólo viaja si hay; null en conteo ciego.
+     */
+    val llegoDespuesCents: Int? = null,
 )
 
 @Serializable

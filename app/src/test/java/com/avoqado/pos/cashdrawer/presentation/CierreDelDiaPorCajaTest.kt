@@ -108,6 +108,44 @@ class CierreDelDiaPorCajaTest {
         assertNull(s.openDrawers.single().cajaNombre)
     }
 
+    /**
+     * hz:e442c30d:D2: un cobro en efectivo llegó después de firmar el corte de la principal. El SERVIDOR lo suma al «Debe haber» del
+     * Total y lo manda en `llegoDespuesCents` de su caja; sin su renglón, la caja dice $600 y el Total $650 con una sola caja.
+     */
+    private val conLlegoDespues = """
+        {"from":"2026-12-10T10:00:00.000Z","to":"2026-12-11T10:00:00.000Z",
+         "openChecks":{"count":0,"totalCents":0},"openDrawers":[],"clockedInStaff":[],"readyToClose":true,"listoParaCerrar":true,
+         "porCaja":[{"cajaId":null,"nombre":"Caja principal","abierta":false,"debeHaberCents":60000,"contadoCents":65000,"diferenciaCents":5000,"enCursoCents":null,"llegoDespuesCents":5000}],
+         "porCajaTotal":{"debeHaberCents":65000,"contadoCents":65000,"diferenciaCents":5000},
+         "sinCajaCents":0}
+    """.trimIndent()
+
+    @Test
+    fun `D2 lo que llego despues del corte va en su renglon bajo su caja y la columna Debe haber cuadra con el Total`() {
+        val filas = CierreDelDiaPorCaja.tabla(leer(conLlegoDespues), puedeVerEsperado = true)!!
+        assertEquals(
+            listOf(
+                FilaDelCierre("Caja principal", "$600.00", "$650.00", "$50.00"),
+                FilaDelCierre("Llegó después del corte", "+$50.00", "—", "—", esDetalle = true),
+                FilaDelCierre("Total", "$650.00", "$650.00", "$50.00", esTotal = true),
+            ),
+            filas,
+        )
+        // Lo que llegó después también puede restar (un retiro o una devolución en efectivo).
+        val resta = CierreDelDiaPorCaja.tabla(leer(conLlegoDespues.replace(""""llegoDespuesCents":5000""", """"llegoDespuesCents":-2000""")), true)!!
+        assertEquals("-$20.00", resta[1].debeHaber)
+    }
+
+    @Test
+    fun `D2 conteo ciego o sin nada que llego despues no hay renglon`() {
+        val ciego = conLlegoDespues.replace(""""llegoDespuesCents":5000""", """"llegoDespuesCents":null""")
+        assertEquals(2, CierreDelDiaPorCaja.tabla(leer(ciego), puedeVerEsperado = false)!!.size)
+        // Aunque el SERVIDOR lo mandara, sin el permiso no se enseña (revelaría el esperado).
+        assertEquals(2, CierreDelDiaPorCaja.tabla(leer(conLlegoDespues), puedeVerEsperado = false)!!.size)
+        val cero = conLlegoDespues.replace(""","llegoDespuesCents":5000""", "")
+        assertEquals(2, CierreDelDiaPorCaja.tabla(leer(cero), puedeVerEsperado = true)!!.size)
+    }
+
     @Test
     fun `sin efectivo sin caja no hay fila Sin caja`() {
         val s = leer(nuevo.replace(""""sinCajaCents":9000""", """"sinCajaCents":0"""))
