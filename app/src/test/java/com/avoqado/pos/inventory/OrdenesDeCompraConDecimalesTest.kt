@@ -12,7 +12,6 @@ import com.avoqado.pos.inventory.presentation.purchaseorders.porRecibir
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -122,9 +121,22 @@ class OrdenesDeCompraConDecimalesTest {
     fun `D2 cancelar la carga no prende el aviso`() = runBlocking {
         server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}""").setHeadersDelay(3, TimeUnit.SECONDS))
         val carga = launch(Dispatchers.Default) { repo.fetchPurchaseOrders() }
-        delay(300)
+        // El GET ya salió; al cancelar, termina con el tiempo agotado (1 s) y aun así no es un fallo (Codex D2 r2 #3).
+        server.takeRequest(2, TimeUnit.SECONDS)!!
         carga.cancel()
         carga.join()
         assertFalse(repo.purchaseOrdersLoadFailed.value)
+    }
+
+    @Test
+    fun `D2 un fallo viejo que llega despues de una carga buena no prende el aviso`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(503).setBody("{}").setHeadersDelay(500, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[${orden("po-1", "1.5")}]}"""))
+        val vieja = launch(Dispatchers.Default) { repo.fetchPurchaseOrders() }
+        server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertTrue(repo.fetchPurchaseOrders().isSuccess)
+        vieja.join()
+        assertFalse(repo.purchaseOrdersLoadFailed.value)
+        assertEquals(listOf("po-1"), repo.purchaseOrders.value.map { it.id })
     }
 }

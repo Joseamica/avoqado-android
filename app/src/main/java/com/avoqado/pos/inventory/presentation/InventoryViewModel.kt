@@ -482,8 +482,14 @@ class InventoryViewModel @Inject constructor(
         stockRefresher.refreshAfterStockChange()
     }
 
-    /** «Reintentar» de la lista de órdenes: pide las órdenes directo, sin unirse a un refresco de otra sección (Codex D2 r1 #6). */
-    fun reintentarOrdenesDeCompra(): Job = loadPurchaseOrders()
+    /**
+     * «Reintentar» de la lista de órdenes: pide las órdenes directo, sin unirse a un refresco de otra sección (Codex D2 r1 #6).
+     * El Job es sólo el de las órdenes: el botón no espera a los proveedores (Codex D2 r2 #4).
+     */
+    fun reintentarOrdenesDeCompra(): Job {
+        viewModelScope.launch { repository.fetchSuppliers() }
+        return viewModelScope.launch { repository.fetchPurchaseOrders() }
+    }
 
     private fun loadPurchaseOrders(): Job =
         viewModelScope.launch {

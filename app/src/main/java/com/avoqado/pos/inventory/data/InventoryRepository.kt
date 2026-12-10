@@ -26,6 +26,8 @@ import com.avoqado.pos.inventory.data.model.SuppliersResponse
 import com.avoqado.pos.inventory.data.model.TransferItem
 import com.avoqado.pos.inventory.data.model.TransfersResponse
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -296,6 +298,9 @@ class InventoryRepository @Inject constructor(
     /** La última carga de órdenes de compra falló: la lista que se ve es la guardada (o nada), no «Sin órdenes» (hz:8a5afd58:D2). */
     private val _purchaseOrdersLoadFailed = MutableStateFlow(false)
     val purchaseOrdersLoadFailed: StateFlow<Boolean> = _purchaseOrdersLoadFailed.asStateFlow()
+
+    /** Número de la última carga de órdenes: sólo ella escribe el aviso (dos cargas que se cruzan, Codex D2 r2). */
+    private val cargaDeOrdenes = java.util.concurrent.atomic.AtomicLong()
 
     private val _transfers = MutableStateFlow<List<InventoryTransfer>>(emptyList())
     val transfers: StateFlow<List<InventoryTransfer>> = _transfers.asStateFlow()
@@ -897,6 +902,7 @@ class InventoryRepository @Inject constructor(
     suspend fun fetchPurchaseOrders(cliente: OkHttpClient = client): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val carga = cargaDeOrdenes.incrementAndGet()
 
         return try {
             val request = Request.Builder()
@@ -918,33 +924,58 @@ class InventoryRepository @Inject constructor(
                 purchaseOrderDao.deleteForVenue(venueId)
                 purchaseOrderDao.insertAll(entities)
                 Log.d("📦", "✅ Loaded ${orders.size} purchase orders")
-                marcarCargaDeOrdenes(venueId, fallo = false)
+                marcarCargaDeOrdenes(venueId, carga, fallo = false)
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Purchase orders fetch failed: HTTP $responseCode")
                 // Un 503 con la lista vacía también enseña lo guardado, no sólo un corte de red (Codex D2 r1 #1). Si ya hay lista,
-                // se queda: puede traer una recepción más nueva que la copia guardada.
-                if (_purchaseOrders.value.isEmpty()) loadCachedPurchaseOrders()
-                marcarCargaDeOrdenes(venueId, fallo = true)
+                // se queda: puede traer una recepción más nueva que la copia guardada. Se revisa DESPUÉS de leer: otra carga pudo
+                // llenarla mientras tanto (Codex D2 r2 #1).
+                val guardadas = leerOrdenesGuardadas(venueId)
+                currentCoroutineContext().ensureActive()
+                if (esLaUltimaCarga(venueId, carga) && _purchaseOrders.value.isEmpty() && guardadas != null) {
+                    _purchaseOrders.value = guardadas
+                }
+                marcarCargaDeOrdenes(venueId, carga, fallo = true)
                 Result.failure(Exception("Purchase orders HTTP $responseCode"))
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
             // Cancelar la carga (salir de la sección) no es un fallo: no prende el aviso (Codex D2 r1 #4).
             throw e
         } catch (e: Exception) {
+            // Un GET cancelado puede terminar con el tiempo agotado: sigue siendo una cancelación (Codex D2 r2 #3).
+            currentCoroutineContext().ensureActive()
             Log.e("📦", "❌ Purchase orders fetch error: ${e.message}")
             // Fall back to cached data — la UI se llena del caché, pero el fetch FALLÓ
             // y el gate no debe sellar su reloj (spec refresco §4.3).
             loadCachedPurchaseOrders()
-            marcarCargaDeOrdenes(venueId, fallo = true)
+            currentCoroutineContext().ensureActive()
+            marcarCargaDeOrdenes(venueId, carga, fallo = true)
             Result.failure(e)
         }
     }
 
-    /** Sólo si la sucursal sigue siendo la de la petición: una respuesta tardía de la anterior no prende ni apaga el aviso (Codex D2 r1 #3). */
-    private fun marcarCargaDeOrdenes(venueId: String, fallo: Boolean) {
-        if (secureStorage.venueId == venueId) _purchaseOrdersLoadFailed.value = fallo
+    /**
+     * Sólo la carga más reciente, y en la misma sucursal, escribe el aviso: una respuesta tardía (de la sucursal anterior o de
+     * una carga más vieja de ésta) no lo prende ni lo apaga (Codex D2 r1 #3 y r2 #2).
+     */
+    private fun esLaUltimaCarga(venueId: String, carga: Long): Boolean =
+        cargaDeOrdenes.get() == carga && secureStorage.venueId == venueId
+
+    private fun marcarCargaDeOrdenes(venueId: String, carga: Long, fallo: Boolean) {
+        if (esLaUltimaCarga(venueId, carga)) _purchaseOrdersLoadFailed.value = fallo
     }
+
+    /** La copia guardada de las órdenes, sin escribirla en la lista; `null` si no se pudo leer. */
+    private suspend fun leerOrdenesGuardadas(venueId: String): List<PurchaseOrder>? =
+        try {
+            purchaseOrderDao.getByVenue(venueId).first().map { it.toDomain() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Cache read error: ${e.message}")
+            null
+        }
 
     /**
      * hz:77bc0e80:D54 — lo ya pedido de estos artículos en otras órdenes abiertas de la sucursal. Se pide al servidor cada vez
