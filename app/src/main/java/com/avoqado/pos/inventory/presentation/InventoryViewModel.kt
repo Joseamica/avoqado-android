@@ -9,6 +9,8 @@ import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.inventory.data.CostoSugerido
 import com.avoqado.pos.inventory.data.DesenlaceDeAlta
+import com.avoqado.pos.inventory.data.DesenlaceDelCorreo
+import com.avoqado.pos.inventory.data.model.textoDeLaFicha
 import com.avoqado.pos.inventory.data.NuevaOrdenDeCompra
 import com.avoqado.pos.inventory.data.CreateTransferItemRequest
 import com.avoqado.pos.inventory.data.BorradorDeConteo
@@ -113,6 +115,24 @@ data class ConfirmacionDeDescarteLocal internal constructor(
 /** La palomita verde de Inventario (`AvoqadoSuccessToast`): qué se hizo y, si ayuda, con quién. */
 data class AvisoDeExito(val titulo: String, val subtitulo: String? = null)
 
+internal const val SIN_CONEXION_ESTADO_DE_ORDEN = "Sin conexión. Revisa la orden cuando vuelva la red e inténtalo otra vez."
+
+/**
+ * hz:99a60f18:D1 (founder, «A», como Square): el aviso «¿Mandar el pedido por correo?» de la ficha. [llave] es de ESTA confirmación
+ * («Reintentar» la repite: al proveedor no le llega dos veces) y [version] es la orden que se vio.
+ */
+data class CorreoPorMandar(
+    val poId: String,
+    val proveedor: String,
+    val correo: String,
+    val llave: String,
+    val version: String,
+    val yaSeLeMando: String? = null,
+    val enviando: Boolean = false,
+    val error: String? = null,
+    val reintentar: Boolean = false,
+)
+
 @HiltViewModel
 class InventoryViewModel @Inject constructor(
     private val repository: InventoryRepository,
@@ -201,6 +221,9 @@ class InventoryViewModel @Inject constructor(
     val avisoDeExito: StateFlow<AvisoDeExito?> = _avisoDeExito.asStateFlow()
 
     fun avisoDeExitoVisto() { _avisoDeExito.value = null }
+
+    private val _correoPorMandar = MutableStateFlow<CorreoPorMandar?>(null)
+    val correoPorMandar: StateFlow<CorreoPorMandar?> = _correoPorMandar.asStateFlow()
 
     // Saving state
     private val _isSaving = MutableStateFlow(false)
@@ -419,6 +442,74 @@ class InventoryViewModel @Inject constructor(
 
     fun selectPurchaseOrder(po: PurchaseOrder?) {
         _selectedPurchaseOrder.value = po
+        if (po != null) traerCorreoDeLaFicha(po.id)
+    }
+
+    /** hz:99a60f18:D1: la lista no trae lo del correo al proveedor; la ficha lo pide al abrirse. Sólo cambia ESE dato de la orden. */
+    private fun traerCorreoDeLaFicha(poId: String) {
+        val persona = repository.personaEnSesion()
+        viewModelScope.launch {
+            val leida = repository.leerOrden(poId) ?: return@launch
+            if (leida.id != poId || persona != repository.personaEnSesion()) return@launch
+            _selectedPurchaseOrder.value?.takeIf { it.id == poId }?.let {
+                _selectedPurchaseOrder.value = it.copy(correoAlProveedor = leida.correoAlProveedor)
+            }
+        }
+    }
+
+    /** «Mandar por correo» de la ficha, o justo después de «Enviar orden». Cada vez es otra confirmación: otra llave. */
+    fun ofrecerCorreo(order: PurchaseOrder) {
+        val info = order.correoAlProveedor ?: return
+        val correo = info.correo ?: return
+        val version = order.updatedAt ?: return
+        if (!info.puedeMandar) return
+        _correoPorMandar.value = CorreoPorMandar(
+            poId = order.id,
+            proveedor = order.supplierName,
+            correo = correo,
+            llave = java.util.UUID.randomUUID().toString(),
+            version = version,
+            yaSeLeMando = info.ultimo?.takeIf { it.estado == "ENVIADO" }?.textoDeLaFicha(),
+        )
+    }
+
+    /** «Ahora no» o «Cerrar». Mientras se manda no se cierra: su respuesta todavía tiene que decir cómo terminó. */
+    fun cerrarCorreo() {
+        if (_correoPorMandar.value?.enviando != true) _correoPorMandar.value = null
+    }
+
+    /** «Mandar» o «Reintentar»: misma llave y misma versión. Sale con la sesión de quien tocó; si entra otra persona, ni sale ni pinta. */
+    fun mandarCorreo() {
+        val actual = _correoPorMandar.value ?: return
+        if (actual.enviando) return
+        val sello = repository.selloDeSesion()
+        val persona = repository.personaEnSesion()
+        val venue = repository.venueIdActual()
+        _correoPorMandar.value = actual.copy(enviando = true, error = null)
+        viewModelScope.launch {
+            val desenlace = repository.mandarCorreo(actual.poId, actual.llave, actual.version, sello)
+            if (persona != repository.personaEnSesion() || venue != repository.venueIdActual()) {
+                _correoPorMandar.value = null
+                return@launch
+            }
+            when (desenlace) {
+                is DesenlaceDelCorreo.Enviado -> {
+                    _correoPorMandar.value = null
+                    _avisoDeExito.value = AvisoDeExito("¡Correo enviado!", desenlace.correo.ifBlank { actual.correo })
+                    traerCorreoDeLaFicha(actual.poId)
+                }
+                is DesenlaceDelCorreo.NoSalio -> {
+                    _correoPorMandar.value = actual.copy(error = desenlace.mensaje, reintentar = desenlace.reintentar)
+                    if (desenlace.ordenCambio) {
+                        // La ficha se pone al día: el siguiente «Mandar por correo» ya va con lo que se ve.
+                        val releida = repository.leerOrden(actual.poId)
+                        if (releida != null && _selectedPurchaseOrder.value?.id == actual.poId) _selectedPurchaseOrder.value = releida
+                    } else {
+                        traerCorreoDeLaFicha(actual.poId)
+                    }
+                }
+            }
+        }
     }
 
     fun selectTransfer(transfer: InventoryTransfer?) {
@@ -587,9 +678,10 @@ class InventoryViewModel @Inject constructor(
                         altaPendiente = null
                         _hayReintento.value = false
                         _avisoDeAlta.value = null
-                        repository.guardarOrdenCreada(desenlace.orden)
+                        // Codex r7 #14: el aviso sale YA, con la persona que tocó; guardar recarga la lista por la red y puede tardar.
                         _avisoDeExito.value = AvisoDeExito("¡Orden creada!", alta.proveedor.takeIf { it.isNotBlank() })
                         onCreada()
+                        repository.guardarOrdenCreada(desenlace.orden)
                     }
                     DesenlaceDeAlta.NoSalio -> if (alta.salio) {
                         _hayReintento.value = true
@@ -605,14 +697,10 @@ class InventoryViewModel @Inject constructor(
                         _avisoDeAlta.value = "No pudimos confirmar la orden. Toca «Reintentar»: no se va a repetir"
                     }
                     is DesenlaceDeAlta.Rechazada -> {
-                        if (alta.salio) {
-                            _hayReintento.value = true
-                            _avisoDeAlta.value = "${desenlace.mensaje} Toca «Reintentar»: no se va a repetir"
-                        } else {
-                            altaPendiente = null
-                            _hayReintento.value = false
-                            _avisoDeAlta.value = desenlace.mensaje
-                        }
+                        // Codex r7 #13: el SERVIDOR ya decidió con esta llave y este cuerpo; otro intento recibe lo mismo.
+                        altaPendiente = null
+                        _hayReintento.value = false
+                        _avisoDeAlta.value = desenlace.mensaje
                         // Lo que la hoja sabe (unidad, IVA, si se compra) puede ser viejo: se vuelve a pedir.
                         ultimaConsulta?.let { (s, ids) -> costosSugeridos(s, ids) }
                     }
@@ -734,22 +822,37 @@ class InventoryViewModel @Inject constructor(
         status: String,
         onSuccess: () -> Unit = {},
     ) {
+        // Codex r7 #14: sale con la sesión de quien tocó; si entra otra persona, ni sale ni pinta.
+        val sello = repository.selloDeSesion()
+        val persona = repository.personaEnSesion()
+        val venue = repository.venueIdActual()
         viewModelScope.launch {
             _isSaving.value = true
             try {
-                val result = repository.updatePurchaseOrderStatus(poId, status)
-                result.onSuccess {
+                val result = repository.updatePurchaseOrderStatus(poId, status, sello)
+                if (persona != repository.personaEnSesion() || venue != repository.venueIdActual()) return@launch
+                result.onSuccess { devuelta ->
                     Log.d(TAG, "✅ PO status updated: $poId -> $status")
-                    // Update the selected PO locally to reflect state changes immediately.
+                    // La orden que devuelve el SERVIDOR trae su versión nueva y lo del correo (hz:99a60f18:D1).
                     _selectedPurchaseOrder.value?.let { current ->
                         if (current.id == poId) {
-                            _selectedPurchaseOrder.value = current.copy(status = status)
+                            _selectedPurchaseOrder.value = devuelta ?: current.copy(status = status)
                         }
+                    }
+                    // «Enviar orden» sólo cambia el estado; el correo es el paso siguiente y lo confirma quien la manda (founder, «A»).
+                    if (status == "SENT") {
+                        if (devuelta?.correoAlProveedor?.puedeMandar == true) ofrecerCorreo(devuelta)
+                        else _avisoDeExito.value = AvisoDeExito("¡Orden enviada!", devuelta?.supplierName?.takeIf { it.isNotBlank() })
                     }
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Update PO status failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al actualizar estado de la orden de compra")
+                    // Sin red no se adivina si salió: «Enviar orden» otra vez no se repite (el SERVIDOR acepta Enviada → Enviada).
+                    _errorMessage.value = ServerErrorText.humanize(
+                        e,
+                        fallback = "No se pudo cambiar el estado de la orden",
+                        offlineMessage = SIN_CONEXION_ESTADO_DE_ORDEN,
+                    )
                 }
             } finally {
                 _isSaving.value = false

@@ -39,6 +39,7 @@ import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.data.model.cantidadLegible
+import com.avoqado.pos.inventory.data.model.textoDeLaFicha
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 
 // MARK: - Purchase Order Detail
@@ -55,6 +56,7 @@ fun PurchaseOrderDetailView(
     val recibiendo by viewModel.recibiendo.collectAsState()
     val error by viewModel.errorMessage.collectAsState()
     val repetida by viewModel.recepcionRepetida.collectAsState()
+    val correoPorMandar by viewModel.correoPorMandar.collectAsState()
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {
@@ -63,6 +65,10 @@ fun PurchaseOrderDetailView(
             viewModel = viewModel,
             onDismiss = { showReceiveSheet = false },
         )
+    } else if (correoPorMandar?.poId == order.id) {
+        correoPorMandar?.let { c ->
+            DialogoDelCorreo(c, onMandar = { viewModel.mandarCorreo() }, onCerrar = { viewModel.cerrarCorreo() })
+        }
     } else if (repetida?.poId == order.id) {
         // La hoja se cerró a medio envío y el SERVIDOR contestó «¿Son otras?»: aquí ya no hay captura que confirmar, así que se dice
         // que la entrega NO se registró y cómo volver a capturarla (Codex r22 #2). Antes el rechazo llegaba sin aviso.
@@ -153,6 +159,17 @@ fun PurchaseOrderDetailView(
                 FilaDeTotal("Total", t.total, fuerte = true)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
             }
+        }
+
+        // hz:99a60f18:D1 (founder, «A»): el correo al proveedor es un paso aparte; aquí se ve cómo terminó el último y se manda otra vez.
+        order.correoAlProveedor?.let { info ->
+            LineaDelCorreo(
+                info = info,
+                // En borrador ya está «Enviar orden» abajo: su «Primero toca…» sobra.
+                mostrarMotivo = order.status != "DRAFT",
+                puedeMandar = info.puedeMandar && order.updatedAt != null,
+                onMandar = { viewModel.ofrecerCorreo(order) },
+            )
         }
 
         // Notes (if any)
@@ -368,5 +385,72 @@ private fun FilaDeTotal(etiqueta: String, monto: Double, fuerte: Boolean = false
             fontWeight = if (fuerte) FontWeight.SemiBold else FontWeight.Normal,
             color = MaterialTheme.colorScheme.onSurface,
         )
+    }
+}
+
+/** hz:99a60f18:D1: «¿Mandar el pedido a … por correo?» y cómo terminó. «Reintentar» va con la misma llave: no le llega dos veces. */
+@Composable
+private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPorMandar, onMandar: () -> Unit, onCerrar: () -> Unit) {
+    AvoqadoDialog(
+        title = if (c.error == null) "¿Mandar el pedido a ${c.proveedor} por correo?" else "No se mandó el correo",
+        onDismiss = onCerrar,
+        dismissOnClickOutside = !c.enviando,
+        actionButton = {
+            Column {
+                if (c.error == null || c.reintentar) {
+                    PrimaryButton(
+                        text = if (c.error == null) "Mandar" else "Reintentar",
+                        onClick = onMandar,
+                        isLoading = c.enviando,
+                        fullWidth = true,
+                    )
+                    androidx.compose.material3.TextButton(
+                        onClick = onCerrar,
+                        enabled = !c.enviando,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(if (c.error == null) "Ahora no" else "Cerrar") }
+                } else {
+                    PrimaryButton(text = "Entendido", onClick = onCerrar, fullWidth = true)
+                }
+            }
+        },
+    ) {
+        val texto = c.error ?: buildString {
+            append("Se lo mandamos a ${c.correo} con los artículos y precios de esta orden.")
+            c.yaSeLeMando?.let { append("\n\n$it: le llegará otra vez.") }
+        }
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.bodyMedium,
+            color = if (c.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.verticalScroll(rememberScrollState()),
+        )
+    }
+}
+
+@Composable
+private fun LineaDelCorreo(
+    info: com.avoqado.pos.inventory.data.model.CorreoAlProveedor,
+    mostrarMotivo: Boolean,
+    puedeMandar: Boolean,
+    onMandar: () -> Unit,
+) {
+    val texto = info.ultimo?.textoDeLaFicha()
+        ?: info.motivo?.takeIf { !info.puedeMandar && mostrarMotivo }
+        ?: if (info.puedeMandar) "Todavía no se le manda por correo" else null
+    if (texto == null && !puedeMandar) return
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = texto.orEmpty(),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (puedeMandar) {
+            androidx.compose.material3.TextButton(onClick = onMandar) { Text("Mandar por correo") }
+        }
     }
 }

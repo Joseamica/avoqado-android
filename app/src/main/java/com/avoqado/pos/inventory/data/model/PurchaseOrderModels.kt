@@ -20,6 +20,10 @@ data class PurchaseOrder(
     val subtotal: Long? = null,
     val taxAmount: Long? = null,
     val total: Long? = null,
+    /** La versión que se vio: «Mandar por correo» la manda y el SERVIDOR no manda una orden que cambió desde entonces. */
+    val updatedAt: String? = null,
+    /** Sólo en la ficha (`GET …/purchase-orders/:id`) y al «Enviar orden»; la lista no lo trae. */
+    val correoAlProveedor: CorreoAlProveedor? = null,
 ) {
     val canBeSent: Boolean
         get() = status == "DRAFT"
@@ -128,3 +132,32 @@ data class PurchaseOrdersResponse(
 /** Una cantidad como la lee una persona: «10», «2.5», «1.125» (hasta 3 decimales, como la guarda el SERVIDOR). */
 fun cantidadLegible(cantidad: Double): String =
     java.math.BigDecimal.valueOf(cantidad).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+
+/**
+ * hz:99a60f18:D1 (founder, «A», como Square): el correo al proveedor es un paso aparte de «Enviar orden». El SERVIDOR dice a dónde va,
+ * si se puede mandar (si no, `motivo` lo explica en llano) y cómo terminó el último intento.
+ */
+@Serializable
+data class CorreoAlProveedor(
+    val correo: String? = null,
+    val puedeMandar: Boolean = false,
+    val motivo: String? = null,
+    val ultimo: UltimoCorreo? = null,
+)
+
+/** `estado`: ENVIADO, NO_SALIO o EN_DUDA (no se supo si salió). `fecha` en UTC. */
+@Serializable
+data class UltimoCorreo(val estado: String, val correo: String, val fecha: String)
+
+/** La línea de la ficha con el último intento, con la hora del negocio. */
+fun UltimoCorreo.textoDeLaFicha(): String {
+    val cuando = runCatching {
+        com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.parse(fecha))
+            .format(java.time.format.DateTimeFormatter.ofPattern("d MMM, HH:mm", java.util.Locale("es", "MX")))
+    }.getOrDefault("")
+    return when (estado) {
+        "ENVIADO" -> "Correo enviado a $correo · $cuando"
+        "EN_DUDA" -> "No sabemos si salió el correo a $correo · $cuando"
+        else -> "El correo a $correo no salió · $cuando"
+    }
+}

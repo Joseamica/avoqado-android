@@ -162,18 +162,18 @@ class AltaDeOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `rechazada despues de una duda - conserva el cuerpo y el tercero manda el mismo cuerpo y sello`() = runTest(scheduler) {
-        responde(DesenlaceDeAlta.EnDuda, DesenlaceDeAlta.Rechazada("Demasiadas solicitudes."), DesenlaceDeAlta.Creada(orden))
+    fun `rechazada despues de una duda - la respuesta del servidor es final y no ofrece reintentar`() = runTest(scheduler) {
+        // hz:99a60f18:D1 (Codex r7 #13): con la misma llave y el mismo cuerpo, otro intento recibe la misma respuesta.
+        responde(DesenlaceDeAlta.EnDuda, DesenlaceDeAlta.Rechazada("La orden que guardaste se eliminó después. Revisa la lista."))
         val vm = viewModel()
 
         vm.crearOrdenDeCompra(peticion, "Proveedor") {}
         vm.reintentarOrden {}
-        assertEquals("Demasiadas solicitudes. Toca «Reintentar»: no se va a repetir", vm.avisoDeAlta.value)
-        assertTrue(vm.hayReintento.value)
+        assertEquals("La orden que guardaste se eliminó después. Revisa la lista.", vm.avisoDeAlta.value)
+        assertFalse(vm.hayReintento.value)
 
         vm.reintentarOrden {}
-        assertEquals(1, cuerpos.toSet().size)
-        assertEquals(listOf(7L, 7L, 7L), sellos)
+        assertEquals(2, cuerpos.size)
     }
 
     @Test
@@ -231,6 +231,40 @@ class AltaDeOrdenEnLaFichaTest {
         coVerify(exactly = 0) { repository.guardarOrdenCreada(any()) }
         assertNull(vm.avisoDeExito.value)
         assertFalse(cerrada)
+    }
+
+    @Test
+    fun `creada - la palomita y el cierre salen antes de guardar, con la persona que toco`() = runTest(scheduler) {
+        // Codex r7 #14: guardar recarga la lista por la red; si alguien entra mientras, el aviso ya no debe salirle a esa persona.
+        responde(DesenlaceDeAlta.Creada(orden))
+        val guardado = CompletableDeferred<Unit>()
+        coEvery { repository.guardarOrdenCreada(any()) } coAnswers { guardado.await() }
+        val vm = viewModel()
+        var cerrada = false
+
+        vm.crearOrdenDeCompra(peticion, "Proveedor") { cerrada = true }
+
+        assertEquals(AvisoDeExito("¡Orden creada!", "Proveedor"), vm.avisoDeExito.value)
+        assertTrue(cerrada)
+        guardado.complete(Unit)
+    }
+
+    @Test
+    fun `enviar orden sale con el sello de quien toco y no pinta si entro otra persona`() = runTest(scheduler) {
+        // Codex r7 #14: el cambio de estado sale con la sesión de quien tocó «Enviar orden», nunca con la de quien entró después.
+        val respuesta = CompletableDeferred<Result<PurchaseOrder?>>()
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", 7L) } coAnswers { respuesta.await() }
+        val vm = viewModel()
+        vm.selectPurchaseOrder(orden)
+        var listo = false
+
+        vm.updatePurchaseOrderStatus("po-1", "SENT") { listo = true }
+        persona = "staff-2"
+        respuesta.complete(Result.success(orden.copy(status = "SENT")))
+
+        assertEquals("DRAFT", vm.selectedPurchaseOrder.value?.status)
+        assertFalse(listo)
+        assertNull(vm.errorMessage.value)
     }
 
     @Test

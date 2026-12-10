@@ -93,6 +93,15 @@ data class NuevaOrdenDeCompra(
 )
 
 /** Cómo terminó el alta. Sólo [Creada] dice que la orden existe; [EnDuda] pudo haber entrado (reintentar con el mismo texto). */
+/** hz:99a60f18:D1: cómo terminó «Mandar por correo». `reintentar`: con la misma llave es seguro (no le llega dos veces). */
+sealed interface DesenlaceDelCorreo {
+    data class Enviado(val correo: String) : DesenlaceDelCorreo
+    data class NoSalio(val mensaje: String, val reintentar: Boolean, val ordenCambio: Boolean = false) : DesenlaceDelCorreo
+}
+
+internal const val SIN_CONEXION_CORREO = "Sin conexión. Toca «Reintentar» cuando vuelva la red: si el correo ya salió, no se le manda otro."
+internal const val EN_DUDA_CORREO = "No sabemos si el correo salió. Toca «Reintentar»: si ya le llegó, no se le manda otro."
+
 sealed interface DesenlaceDeAlta {
     data class Creada(val orden: PurchaseOrder) : DesenlaceDeAlta
     /** La petición no salió del aparato (sin red, o entró otra persona): no se creó nada. */
@@ -975,7 +984,7 @@ class InventoryRepository @Inject constructor(
      * @param poId Purchase order ID
      * @param status New status (DRAFT, SENT, PARTIALLY_RECEIVED, RECEIVED, CANCELLED)
      */
-    suspend fun updatePurchaseOrderStatus(poId: String, status: String): Result<Unit> {
+    suspend fun updatePurchaseOrderStatus(poId: String, status: String, sello: Long? = null): Result<PurchaseOrder?> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
 
@@ -988,6 +997,7 @@ class InventoryRepository @Inject constructor(
             val request = Request.Builder()
                 .url("$base/purchase-orders/$poId/status")
                 .put(requestBody)
+                .conSello(sello)
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
@@ -997,12 +1007,15 @@ class InventoryRepository @Inject constructor(
 
             if (code in 200..299) {
                 Log.d("📦", "✅ PO status updated: $poId -> $status")
+                // hz:99a60f18:D1: la orden que devuelve trae su versión nueva y si se le puede mandar el correo al proveedor.
+                val devuelta = ordenDeLaRespuesta(body, poId)
                 // Refresh the list to get the latest state
                 fetchPurchaseOrders()
-                Result.success(Unit)
+                Result.success(devuelta)
             } else {
                 Log.e("📦", "❌ Update PO status failed: $code - $body")
-                Result.failure(Exception("Error al actualizar estado ($code)"))
+                // El motivo del SERVIDOR («Esta orden del reorden…», «No se puede cambiar…») es lo que la persona tiene que leer.
+                Result.failure(Exception(extractApiMessage(body, fallback = "No se pudo cambiar el estado de la orden ($code)")))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Update PO status error: ${e.message}")
@@ -1016,15 +1029,16 @@ class InventoryRepository @Inject constructor(
      * Pone en la lista (y en Room) la orden que trae una respuesta del SERVIDOR: sólo con `success: true` y el id de ESTA orden. Si no
      * está en la lista (la lista es la página 1), la agrega arriba para que «Abre la orden» se pueda hacer (Codex r14 #7).
      */
+    private fun ordenDeLaRespuesta(body: String, poId: String): PurchaseOrder? = try {
+        val respuesta = org.json.JSONObject(body)
+        if (!respuesta.optBoolean("success", false)) null
+        else json.decodeFromString(PurchaseOrder.serializer(), respuesta.getJSONObject("data").toString()).takeIf { it.id == poId }
+    } catch (_: Exception) {
+        null
+    }
+
     private suspend fun ponerOrdenDelAcuse(body: String, poId: String): Boolean {
-        val orden = try {
-            val respuesta = org.json.JSONObject(body)
-            if (!respuesta.optBoolean("success", false)) return false
-            json.decodeFromString(PurchaseOrder.serializer(), respuesta.getJSONObject("data").toString())
-        } catch (_: Exception) {
-            return false
-        }
-        if (orden.id != poId) return false
+        val orden = ordenDeLaRespuesta(body, poId) ?: return false
         _purchaseOrders.update { lista ->
             if (lista.any { it.id == orden.id }) lista.map { if (it.id == orden.id) orden else it } else listOf(orden) + lista
         }
@@ -1083,6 +1097,7 @@ class InventoryRepository @Inject constructor(
 
     /** La orden recién creada: arriba de la lista, en la copia local, y la lista se recarga. */
     suspend fun guardarOrdenCreada(orden: PurchaseOrder) {
+        if (orden.venueId != venueIdActual()) return // Codex r7 #14: la de otra sucursal no entra a esta lista.
         _purchaseOrders.update { lista -> listOf(orden) + lista.filterNot { it.id == orden.id } }
         try {
             purchaseOrderDao.insert(orden.toEntity())
@@ -1135,6 +1150,65 @@ class InventoryRepository @Inject constructor(
             throw e
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * hz:99a60f18:D1: la orden como la tiene el SERVIDOR ahora, con su versión y lo del correo al proveedor (la lista no lo trae). Va a la
+     * lista y a la copia local. Sin red, null: la ficha se queda con lo que ya enseña.
+     */
+    suspend fun leerOrden(poId: String): PurchaseOrder? {
+        val base = venueBaseUrl() ?: return null
+        return try {
+            val body = withContext(Dispatchers.IO) {
+                clienteDeRelectura.newCall(Request.Builder().url("$base/purchase-orders/$poId").build()).execute().use { r ->
+                    if (r.isSuccessful) r.body?.string() else null
+                }
+            } ?: return null
+            if (ponerOrdenDelAcuse(body, poId)) ordenDeLaRespuesta(body, poId) else null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * hz:99a60f18:D1 (founder, «A»): «Mandar por correo». [llave] es de ESTA confirmación: «Reintentar» la repite y el SERVIDOR manda la
+     * misma petición con la misma llave del proveedor de correo, así que al proveedor no le llega dos veces. [version] es el `updatedAt`
+     * que vio quien confirma: si la orden cambió, no sale. Sale con el [sello] de quien tocó.
+     */
+    suspend fun mandarCorreo(poId: String, llave: String, version: String, sello: Long): DesenlaceDelCorreo {
+        val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
+        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).toString()
+        val request = Request.Builder()
+            .url("$base/purchase-orders/$poId/email")
+            .post(cuerpo.toRequestBody("application/json".toMediaType()))
+            .conSello(sello)
+            .build()
+        return try {
+            val (code, body) = withContext(Dispatchers.IO) {
+                clienteDelEnvio.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            }
+            val respuesta = runCatching { org.json.JSONObject(body) }.getOrNull()
+            val data = respuesta?.takeIf { code in 200..299 && it.optBoolean("success", false) }?.optJSONObject("data")
+            when {
+                data?.optString("estado") == "ENVIADO" -> DesenlaceDelCorreo.Enviado(data.optString("correo"))
+                data != null -> DesenlaceDelCorreo.NoSalio(data.optString("mensaje").ifBlank { EN_DUDA_CORREO }, reintentar = true)
+                // Un 4xx con texto del SERVIDOR es un «no» de negocio: reintentar lo mismo no cambia nada.
+                code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true -> DesenlaceDelCorreo.NoSalio(
+                    extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),
+                    reintentar = false,
+                    ordenCambio = respuesta.optString("code") == "PURCHASE_ORDER_CHANGED",
+                )
+                else -> DesenlaceDelCorreo.NoSalio(EN_DUDA_CORREO, reintentar = true)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("📦", "❌ Correo de la orden: ${e.message}")
+            if (e is SesionCambiada) DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.", reintentar = false)
+            else DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
         }
     }
 
