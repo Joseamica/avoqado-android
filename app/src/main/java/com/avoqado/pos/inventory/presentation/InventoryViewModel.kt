@@ -42,6 +42,7 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.waste.presentation.ArticuloPreseleccionado
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -680,6 +681,9 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Update Transfer Status
 
+    /** La relectura tras una falla: si llega tarde, no debe pisar lo que deje el siguiente cambio. */
+    private var relectura: Job? = null
+
     fun updateTransferStatus(
         transferId: String,
         status: String,
@@ -687,6 +691,7 @@ class InventoryViewModel @Inject constructor(
     ) {
         // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
         if (_isSaving.value) return
+        relectura?.cancel()
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -721,7 +726,7 @@ class InventoryViewModel @Inject constructor(
     /** Tras una falla pudo haberse guardado, o la cambió otro aparato. Sin permiso no cambió nada y releer pediría otra vez el PIN. */
     private fun releerTransferencias(causa: Throwable) {
         if (causa is RechazoYaAvisado) return
-        viewModelScope.launch { repository.fetchTransfers() }
+        relectura = viewModelScope.launch { repository.fetchTransfers() }
     }
 
     // MARK: - Stock Counting

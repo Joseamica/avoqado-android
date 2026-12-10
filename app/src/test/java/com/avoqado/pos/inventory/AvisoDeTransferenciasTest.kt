@@ -166,6 +166,25 @@ class AvisoDeTransferenciasTest {
     }
 
     @Test
+    fun `P2 D5 una relectura que llega tarde no pisa el cambio que vino despues`() = runTest(scheduler) {
+        val lenta = CompletableDeferred<Unit>()
+        coEvery { repository.updateTransferStatus(any(), any()) } returnsMany
+            listOf(Result.failure(Exception("No supimos")), Result.success(Unit))
+        coEvery { repository.fetchTransfers() } coAnswers {
+            lenta.await()
+            lista.value = listOf(transferencia.copy(status = "IN_TRANSIT"))
+            Result.success(Unit)
+        }
+        val vm = viewModel()
+
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+        vm.updateTransferStatus("tr-1", "CANCELLED")
+        lenta.complete(Unit)
+
+        assertEquals("DRAFT", lista.value.first().status)
+    }
+
+    @Test
     fun `P2 D5 una ficha abierta mientras la lista cargaba se pone al dia cuando llega`() = runTest(scheduler) {
         val vm = viewModel()
         vm.selectTransfer(transferencia)
