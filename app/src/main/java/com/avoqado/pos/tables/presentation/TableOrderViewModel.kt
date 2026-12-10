@@ -2140,9 +2140,14 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("quitar un descuento aplicado")) return
-        viewModelScope.launch {
+        if (orderDiscountId in _botonesQuitados.value) return
+        unSoloEnvio(orderDiscountId) {
             mutarCuenta(vId, session) { mutar { repository.removeOrderDiscount(vId, session.orderId, orderDiscountId)  }}.fold(
-                onSuccess = { showMessage("Descuento quitado"); repository.refresh(vId) },
+                onSuccess = {
+                    _botonesQuitados.value += orderDiscountId
+                    showMessage("Descuento quitado")
+                    viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+                },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo quitar el descuento")) },
             )
         }
@@ -2216,28 +2221,28 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
-    /** hz:26a49023:D2: el botón de la hoja (cargo que se pone o se quita) que sigue en camino; mientras, la hoja no manda otro. */
-    private val _cargoEnCurso = MutableStateFlow<String?>(null)
-    val cargoEnCurso: StateFlow<String?> = _cargoEnCurso.asStateFlow()
+    /** hz:26a49023:D2 y D5: el botón de una hoja (cargo que se pone o se quita, descuento que se quita) que sigue en camino; mientras, no sale otro. */
+    private val _botonEnCurso = MutableStateFlow<String?>(null)
+    val botonEnCurso: StateFlow<String?> = _botonEnCurso.asStateFlow()
 
-    /** Los que el SERVIDOR ya confirmó quitados: si la cuenta no se pudo releer, su fila vieja no ofrece «Quitar» otra vez. */
-    private val _cargosQuitados = MutableStateFlow(emptySet<String>())
-    val cargosQuitados: StateFlow<Set<String>> = _cargosQuitados.asStateFlow()
+    /** Los que el SERVIDOR ya confirmó quitados: si la cuenta no se pudo releer, su fila vieja (cargo o descuento) no ofrece «Quitar» otra vez. */
+    private val _botonesQuitados = MutableStateFlow(emptySet<String>())
+    val botonesQuitados: StateFlow<Set<String>> = _botonesQuitados.asStateFlow()
 
     /**
-     * Con la red lenta, dos toques mandaban dos veces. Se suelta cuando la cuenta ya se releyó: antes, la hoja todavía enseña el cargo
+     * Con la red lenta, dos toques mandaban dos veces. Se suelta cuando la cuenta ya se releyó: antes, la hoja todavía enseña la fila
      * como estaba y un toque más lo volvería a mandar.
      */
-    private fun cambiarCargo(botonId: String, cambio: suspend () -> Unit) {
-        if (_cargoEnCurso.value != null) return
-        _cargoEnCurso.value = botonId
+    private fun unSoloEnvio(botonId: String, cambio: suspend () -> Unit) {
+        if (_botonEnCurso.value != null) return
+        _botonEnCurso.value = botonId
         viewModelScope.launch {
             try {
                 cambio()
                 kotlinx.coroutines.yield() // deja arrancar la relectura que pidió `mutar`
                 _isLoadingCheck.first { !it }
             } finally {
-                _cargoEnCurso.value = null
+                _botonEnCurso.value = null
             }
         }
     }
@@ -2247,7 +2252,7 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        cambiarCargo(serviceChargeId) {
+        unSoloEnvio(serviceChargeId) {
             mutarCuenta(vId, session) { mutar { repository.applyServiceCharge(vId, session.orderId, serviceChargeId)  }}.fold(
                 onSuccess = {
                     showMessage("Cobro por servicio aplicado")
@@ -2263,11 +2268,11 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         if (!requireOnline("quitar un cargo aplicado")) return
-        if (orderServiceChargeId in _cargosQuitados.value) return
-        cambiarCargo(orderServiceChargeId) {
+        if (orderServiceChargeId in _botonesQuitados.value) return
+        unSoloEnvio(orderServiceChargeId) {
             mutarCuenta(vId, session) { mutar { repository.removeServiceCharge(vId, session.orderId, orderServiceChargeId)  }}.fold(
                 onSuccess = {
-                    _cargosQuitados.value += orderServiceChargeId
+                    _botonesQuitados.value += orderServiceChargeId
                     showMessage("Cobro por servicio quitado")
                     viewModelScope.launch { repository.refresh(vId) }
                 },
