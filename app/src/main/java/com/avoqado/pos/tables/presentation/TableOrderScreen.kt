@@ -1891,7 +1891,7 @@ internal fun TableCheckPanel(
         ) {
             if (hasPending) {
                 BlockedTapOverlay(
-                    reason = "Primero envía los productos a cocina. Toca «Enviar» y después podrás cobrar.",
+                    reason = if (isSending) TableOrderViewModel.PAGAR_EN_VUELO else TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR,
                     onBlocked = onBlocked,
                     modifier = Modifier.weight(0.35f),
                 ) {
