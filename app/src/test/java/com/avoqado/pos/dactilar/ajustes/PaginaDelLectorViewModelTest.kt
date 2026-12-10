@@ -1,6 +1,8 @@
 package com.avoqado.pos.dactilar.ajustes
 
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.bloqueo.PinDeLaSesion
+import com.avoqado.pos.bloqueo.SesionDelCandado
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.data.network.PermissionOverrideRepository
@@ -113,7 +115,12 @@ class PaginaDelLectorViewModelTest {
     }
     private var sesionPuede = true
     private val roles = mockk<RoleManager>().also { every { it.hasVenuePermission("teams:update") } answers { sesionPuede } }
-    private val sesion = mockk<SecureStorage>().also { every { it.venueId } returns v1 }
+    private val sesion = mockk<SecureStorage>().also {
+        every { it.venueId } returns v1
+        every { it.pinDeLaSesion } returns null
+        every { it.sesionDelCandado } returns null
+        every { it.userId } returns null
+    }
     private val vm = PaginaDelLectorViewModel(
         repo, sinc, huellas, lector, comparador, escucha, almacen, conectividad, autorizaciones, roles, sesion,
         mockk<DedoAPin>(relaxed = true), EmptyCoroutineContext,
@@ -918,6 +925,65 @@ class PaginaDelLectorViewModelTest {
 
         assertEquals("1-4", almacen.leer(LlavesDactilares.LECTOR_RUTA))
     }
+
+    // -- T3 de la sesión del dedo: registrarte a ti mismo (hz:45c542ef:D1) --
+
+    @Test fun `registrarte a ti mismo pide a otro gerente al Aceptar aunque la sesion tenga teams update`() = runBlocking {
+        every { sesion.sesionDelCandado } returns SesionDelCandado("st-uno", v1, "sid-1")
+        every { sesion.pinDeLaSesion } returns PinDeLaSesion("sid-1", "sv-uno:3", tienePin = true)
+        vm.abrir()
+        vm.registrar()
+        assertEquals("sv-uno", (paso as EligiendoPersona).tu)
+        assertEquals("Cajero · Tú · otro gerente autoriza", TextosDelLector.detalle("Cajero", tieneHuella = false, esTu = true))
+        assertEquals("Cajero · Ya tiene huella · Tú · otro gerente autoriza", TextosDelLector.detalle("Cajero", tieneHuella = true, esTu = true))
+        assertEquals("Cajero", TextosDelLector.detalle("Cajero", tieneHuella = false, esTu = false))
+
+        vm.elegir(uno)
+        vm.aceptar("1234")
+
+        assertNotNull("el teclado de otro gerente", vm.estado.value.autorizacion)
+        coVerify(exactly = 0) { repo.empezarAlta(any(), any(), any(), any(), any()) }
+        vm.autorizar("5555", null)
+        assertEquals(Tomas(uno, llevas = 0), paso)
+        coVerify { repo.empezarAlta(v1, "sv-uno", "1234", permiso, "tok") }
+    }
+
+    @Test fun `la sesion de otra persona no se marca como Tu`() {
+        every { sesion.sesionDelCandado } returns SesionDelCandado("st-otro", v1, "sid-2")
+        every { sesion.pinDeLaSesion } returns PinDeLaSesion("sid-1", "sv-uno:3", tienePin = true)   // de una sesión anterior
+        vm.abrir()
+        vm.registrar()
+        assertNull((paso as EligiendoPersona).tu)
+    }
+
+    @Test fun `si aun asi llega HUELLA_TU_MISMO abre la autorizacion y, si autoriza la misma persona, deja reintentar con otro`() =
+        runBlocking {
+            val tuMismo = "Pide a otro gerente que registre tu huella."
+            coEvery { autorizaciones.requestToken(any(), any(), any(), any(), any()) } returnsMany listOf(
+                OverrideResult.Granted("tok-yo", "Uno", "sv-uno"),
+                OverrideResult.Granted("tok", "Gerente", "sv-gerente"),
+            )
+            coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, null) } returns Rechazo("HUELLA_TU_MISMO", tuMismo)
+            coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, "tok-yo") } returns Rechazo("HUELLA_TU_MISMO", tuMismo)
+            vm.abrir()
+            vm.registrar()
+            vm.elegir(uno)
+
+            vm.aceptar("1234")   // la caja no sabía que era la sesión: lo dice el SERVIDOR
+            assertEquals(Permiso(uno, permiso.texto, aviso = tuMismo), paso)
+            val primero = vm.estado.value.autorizacion
+            assertNotNull("el teclado de otro gerente", primero)
+
+            vm.autorizar("1111", null)   // autorizó ella misma: el SERVIDOR lo rechaza igual
+            assertEquals(Permiso(uno, permiso.texto, aviso = tuMismo), paso)
+            val segundo = vm.estado.value.autorizacion
+            assertNotNull("otra vez el teclado del gerente", segundo)
+            assertTrue(segundo!!.id != primero!!.id)
+
+            vm.autorizar("5555", null)   // otro gerente
+            assertEquals(Tomas(uno, llevas = 0), paso)
+            coVerify(exactly = 3) { repo.empezarAlta(v1, "sv-uno", "1234", permiso, any()) }
+        }
 
     private companion object {
         const val MALA: Byte = 99

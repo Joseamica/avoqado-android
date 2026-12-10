@@ -74,6 +74,7 @@ object TextosDelLector {
     const val BUSCAR = "Buscar persona"
     const val VER_MAS = "Ver más"
     const val YA_TIENE_HUELLA = "Ya tiene huella"
+    const val TU_OTRO_GERENTE = "Tú · otro gerente autoriza"
     const val ACEPTAR = "Aceptar"
     const val CANCELAR = "Cancelar"
     const val NO_PUDE_REGISTRAR = "No pude registrar tu huella: pon el dedo plano, centrado y siempre igual"
@@ -93,6 +94,11 @@ object TextosDelLector {
     fun guardada(nombre: String) = "Huella guardada, ${pila(nombre)}. Ya sirve en todas las cajas activadas de la sucursal."
     fun cambioMientrasTanto(nombre: String) = "La huella de ${pila(nombre)} cambió mientras tanto."
     fun quitarLaHuellaDe(nombre: String) = "¿Quitar la huella de ${pila(nombre)}?"
+
+    /** La línea gris bajo el nombre al elegir persona: su rol, si ya tiene huella y si es quien tiene la sesión. */
+    fun detalle(rol: String, tieneHuella: Boolean, esTu: Boolean) =
+        listOfNotNull(rol.takeIf { it.isNotBlank() }, YA_TIENE_HUELLA.takeIf { tieneHuella }, TU_OTRO_GERENTE.takeIf { esTu })
+            .joinToString(" · ")
     const val EN_TODAS_LAS_CAJAS = "En todas las cajas tendrá que entrar con su PIN."
 
     /** Si [aviso] se pinta con el color de error. Sin internet es un estado normal, no un error (todo-funciona-sin-red.md). */
@@ -102,7 +108,7 @@ object TextosDelLector {
     val fijos = listOf(
         CONECTADO, NO_VEO_EL_LECTOR, FALTA_EL_CONTROLADOR, ELIGE_EL_LECTOR, RUTA_CAMBIANTE, SIN_ACTIVAR, ACTIVAR, CON_HUELLA,
         NADIE_CON_HUELLA, REGISTRAR, QUITAR, HUELLA_QUITADA, YA_HABIA_CAMBIADO, NO_SE_GUARDA_EN_LA_COMPUTADORA, SIN_INTERNET, BUSCAR,
-        VER_MAS, YA_TIENE_HUELLA, ACEPTAR, CANCELAR, NO_PUDE_REGISTRAR, SE_PARECE, GUARDANDO, SIN_RED_AL_GUARDAR, REINTENTAR,
+        VER_MAS, YA_TIENE_HUELLA, TU_OTRO_GERENTE, ACEPTAR, CANCELAR, NO_PUDE_REGISTRAR, SE_PARECE, GUARDANDO, SIN_RED_AL_GUARDAR, REINTENTAR,
         ENTENDIDO, AUTORIZACION_VENCIDA, NO_SE_PUDO_GUARDAR, SE_VENCIO, EN_TODAS_LAS_CAJAS,
     )
 }
@@ -119,6 +125,8 @@ sealed interface PasoDelLector {
         val buscar: String,
         val pagina: Int,
         val hayMas: Boolean,
+        /** El `staffVenueId` de quien tiene la sesión, si se sabe: a sí misma no se registra (la autoriza otro gerente). */
+        val tu: String? = null,
     ) : PasoDelLector
 
     /** El aviso del SERVIDOR tal cual, y el PIN de [persona] para aceptarlo. */
@@ -434,7 +442,7 @@ class PaginaDelLectorViewModel internal constructor(
                     if (it.paso !is PasoDelLector.EligiendoPersona && it.paso !is PasoDelLector.Lista) return@update it
                     if (r !is RespuestaDactilar.Bien) return@update it.copy(aviso = aviso)
                     val personas = desde + r.valor.personas
-                    it.copy(paso = PasoDelLector.EligiendoPersona(personas, texto, r.valor.pagina, personas.size < r.valor.total))
+                    it.copy(paso = PasoDelLector.EligiendoPersona(personas, texto, r.valor.pagina, personas.size < r.valor.total, tu = laSesion(v)))
                 }
             } finally {
                 _estado.update { it.copy(ocupado = false) }
@@ -480,7 +488,7 @@ class PaginaDelLectorViewModel internal constructor(
         val a = alta ?: return
         if (_estado.value.paso !is PasoDelLector.Permiso || _estado.value.ocupado || pin.length !in 4..10) return
         a.pin = pin
-        if (necesitaAutorizacion()) {
+        if (necesitaAutorizacion() || a.persona.staffVenueId == laSesion(v())) {
             pedirAutorizacion(Pendiente.Empezar, TextosDelLector.REGISTRAR, registrarLaHuellaDe(a.persona))
         } else {
             empezar()
@@ -513,6 +521,14 @@ class PaginaDelLectorViewModel internal constructor(
                     HUELLA_PERMISO_CAMBIO -> {   // el aviso cambió mientras lo leía: se baja otra vez y se enseña
                         _estado.update { it.copy(paso = enPantalla.copy(aviso = r.mensaje)) }
                         cargarPermiso(aviso = r.mensaje)
+                    }
+                    // Era la persona de la sesión (o autorizó ella misma): otro gerente autoriza, con el mismo PIN y sin salir.
+                    HUELLA_TU_MISMO -> {
+                        token = null   // `checkPermission` ya la gastó
+                        forzarAutorizacion = true
+                        a.pin = pin
+                        _estado.update { it.copy(paso = enPantalla.copy(aviso = r.mensaje)) }
+                        pedirAutorizacion(Pendiente.Empezar, TextosDelLector.REGISTRAR, registrarLaHuellaDe(a.persona))
                     }
                     else -> terminarConError(r.mensaje)
                 }
@@ -743,6 +759,16 @@ class PaginaDelLectorViewModel internal constructor(
 
     private fun necesitaAutorizacion() = token == null && (forzarAutorizacion || !roleManager.hasVenuePermission(PERMISO))
 
+    /**
+     * El `staffVenueId` de quien tiene la sesión en [venueId], si se sabe: el prefijo de la versión de su PIN que dio el SERVIDOR
+     * (`"<id de StaffVenue>:<n>"`, sólo si es de esta sesión) o su huella en la lista. Si no se sabe, avisa el SERVIDOR (`HUELLA_TU_MISMO`).
+     */
+    private fun laSesion(venueId: String): String? {
+        val sesion = secureStorage.sesionDelCandado?.takeIf { it.venueId == venueId }
+        return secureStorage.pinDeLaSesion?.takeIf { it.sid == sesion?.sid }?.version?.substringBefore(':')
+            ?: secureStorage.userId?.let { yo -> huellas.de(venueId).firstOrNull { it.staffId == yo }?.staffVenueId }
+    }
+
     private fun registrarLaHuellaDe(p: PersonaParaRegistrar) = "Registrar la huella de ${TextosDelLector.pila(p.nombre)}"
 
     private fun pedirAutorizacion(p: Pendiente, accion: String, contexto: String) {
@@ -826,6 +852,7 @@ class PaginaDelLectorViewModel internal constructor(
         const val HUELLA_LISTA_VIEJA = "HUELLA_LISTA_VIEJA"
         const val HUELLA_AUTORIZO = "HUELLA_AUTORIZO"
         const val HUELLA_LLAVE = "HUELLA_LLAVE"
+        const val HUELLA_TU_MISMO = "HUELLA_TU_MISMO"
         private const val ESPERA_DE_UNA_TOMA_MS = 10_000L
         private const val ESPERA_DE_LA_BUSQUEDA_MS = 300L
 

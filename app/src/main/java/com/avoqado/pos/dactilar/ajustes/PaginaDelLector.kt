@@ -171,8 +171,7 @@ private fun EligiendoPersona(e: EstadoDeLaPaginaDelLector, paso: PasoDelLector.E
         items(paso.personas, key = { it.staffVenueId }) { p ->
             Column(Modifier.fillMaxWidth().clickable(enabled = !e.ocupado) { vm.elegir(p) }.padding(vertical = AvoqadoTheme.spacing.sm)) {
                 Text(p.nombre, style = MaterialTheme.typography.bodyLarge)
-                val rol = RoleDisplay.label(null, p.rol).orEmpty()
-                Secundario(if (p.tieneHuella) "$rol · ${T.YA_TIENE_HUELLA}" else rol)
+                Secundario(T.detalle(RoleDisplay.label(null, p.rol).orEmpty(), p.tieneHuella, esTu = p.staffVenueId == paso.tu))
             }
         }
         if (paso.hayMas) item { TextButton(onClick = vm::verMas, enabled = !e.ocupado) { Text(T.VER_MAS) } }
