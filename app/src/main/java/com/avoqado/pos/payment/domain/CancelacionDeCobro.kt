@@ -310,6 +310,13 @@ object CancelacionDeCobro {
     }
 
     /**
+     * D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel antes de cobrar. Sólo esto deja conservar la venta para reintentar; un
+     * cierre por silencio u otro `NOT_CHARGED` borran como hoy.
+     */
+    fun canceloLaTerminal(probe: ChargeStatusProbe): Boolean =
+        probe is ChargeStatusProbe.Known && probe.status == "CANCELLED" && probe.cancelDisposition == "ACCEPTED"
+
+    /**
      * El servidor RECHAZÓ crear el cobro y nombró a MI solicitud: consta que no se envió nada.
      *
      * 🔴 Lo que lo hace seguro es la CORRELACIÓN, no el código —misma regla que el `TERMINAL_BUSY`
