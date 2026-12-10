@@ -1325,11 +1325,13 @@ class TableOrderViewModel @Inject constructor(
             }
             val roundKey = java.util.UUID.randomUUID().toString()
             rondaEnVuelo = roundKey
+            val cuentaAlEnviar = draftScope
             try { enviarRondaGuardada(vId, session, lines, requests, roundKey, onDone) }
             finally {
                 if (rondaEnVuelo == roundKey) rondaEnVuelo = null
                 // hz:61702e3d:D3 (Codex r2 #1): lo que la cola dijo de ESTA ronda mientras viajaba (p. ej. ya resuelta) se aplica ahora.
-                estadosDeRondas?.takeIf { roundKey in it }?.let { aplicarEstadosDeRondas(it) }
+                // Codex r3 #1: sólo si el mesero sigue en la MISMA cuenta (si cambió, el mapa es de la otra y no se toca su saldo).
+                if (draftScope == cuentaAlEnviar) estadosDeRondas?.takeIf { roundKey in it }?.let { aplicarEstadosDeRondas(it) }
             }
         }
     }
@@ -1652,6 +1654,7 @@ class TableOrderViewModel @Inject constructor(
         // Codex r1 #5 / r2 #3: sin la ronda, el saldo guardado puede ser viejo (otra caja pudo cambiar la cuenta): «por confirmar»
         // hasta que llegue la relectura, no «Pagar $X» con el número de antes.
         tableSession.current()?.let { s -> venueId?.let { v -> tableSession.marcarSaldoDesconocido(v, s.idsDeLaOrden, contextoDeSesion) } }
+        saldoSinRedDelServidor = null // Codex r3 #2: con el piloto sin red, el saldo guardado en memoria también incluía la ronda
         draftRounds = draftRounds - resueltas
         _queued.value = _queued.value.filterNot { rondaDe(it.externalId) in resueltas }
         loadCheck()
