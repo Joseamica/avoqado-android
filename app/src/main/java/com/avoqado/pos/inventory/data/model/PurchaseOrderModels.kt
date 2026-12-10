@@ -92,7 +92,7 @@ data class PurchaseOrderItem(
     val id: String,
     @SerialName("rawMaterialId") val productId: String? = null,
     @SerialName("rawMaterialName") val productName: String? = null,
-    // Con decimales: el panel pide 2.5 kg, y leerlo como entero tumbaba la lista entera (hz:99a60f18:D1).
+    // Con decimales: el SERVIDOR guarda 1.5 kg y leerlo como entero tumbaba la lista entera (hz:8a5afd58:D2, hz:99a60f18:D1).
     @SerialName("quantityOrdered") val orderedQuantity: Double = 0.0,
     @SerialName("quantityReceived") val receivedQuantity: Double = 0.0,
     val unitCost: Double? = null,
@@ -193,3 +193,7 @@ fun precioUnitario(valor: Double): String {
     val exacto = java.math.BigDecimal.valueOf(valor).setScale(8, java.math.RoundingMode.HALF_UP).stripTrailingZeros()
     return if (exacto.scale() <= 2) formatMoney(valor) else "$" + String.format(java.util.Locale("es", "MX"), "%,.${exacto.scale()}f", exacto)
 }
+
+/** Un renglón pedido o recibido con fracción (1.5 kg) no se captura en la tablet: se recibe desde el panel. */
+fun renglonConDecimales(item: PurchaseOrderItem): Boolean =
+    item.orderedQuantity % 1.0 != 0.0 || item.receivedQuantity % 1.0 != 0.0

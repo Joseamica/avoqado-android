@@ -186,12 +186,14 @@ private fun InputRow(
     ) {
         OutlinedTextField(
             value = code,
-            onValueChange = { raw -> onCodeChange(raw.uppercase().take(64)) },
+            // hz:9520ac8a:D5: sin `uppercase()` aquí (se come letras). El teclado escribe en mayúsculas y el repositorio las envía así.
+            onValueChange = { raw -> onCodeChange(raw.take(64)) },
             placeholder = { Text("CÓDIGO") },
             singleLine = true,
             enabled = !isValidating,
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,
+                autoCorrectEnabled = false,
                 imeAction = ImeAction.Done,
                 keyboardType = KeyboardType.Text,
             ),

@@ -20,10 +20,6 @@ fun leerCosto(texto: String, decimales: Int): Double? {
     return numero.toDouble()
 }
 
-/** Un renglón pedido o recibido con fracción (2.5 kg) no se captura en la tablet: se recibe desde el panel. */
-fun renglonConDecimales(item: PurchaseOrderItem): Boolean =
-    item.orderedQuantity % 1.0 != 0.0 || item.receivedQuantity % 1.0 != 0.0
-
 /** [comision]: la de la orden, que ya va dentro del total (Codex r8 #11); la hoja de alta no la estima. */
 data class Estimado(val subtotal: Double, val iva: Double, val total: Double, val comision: Double = 0.0)
 

@@ -375,6 +375,9 @@ class CashDrawerViewModel @Inject constructor(
      * servidor y se vuelve a pintar.
      */
     fun alEntrar() {
+        // El aviso de un retiro es de la visita en que se hizo: este ViewModel vive días, y volver a Caja horas después con el
+        // mismo «El retiro quedó registrado…» hacía creer que se había registrado otro (hz:45c542ef:D5).
+        _avisoDelRetiro.value = null
         loadCurrentSession()
         viewModelScope.launch { reimprimirPendientes() }
         viewModelScope.launch {
@@ -780,7 +783,12 @@ class CashDrawerViewModel @Inject constructor(
             // Los demás se quedan para la siguiente entrada a Caja.
             for (c in porImprimir.filter { it.localId !in rechazados }) {
                 val fallo = imprimirYGuardar(c, reimpresion = true) ?: continue
-                _avisoDelRetiro.value = fallo
+                // Sin impresora no hay nada nuevo que decir (se avisó al hacer el retiro): el papel queda pendiente en silencio.
+                // Si la impresora falla, se dice CUÁL retiro, nunca «quedó registrado», que suena a uno nuevo (hz:45c542ef:D5).
+                if (fallo != RETIRO_SIN_IMPRESORA) {
+                    _avisoDelRetiro.value = "No salió el papel del retiro de ${formatMoneyFromCents(c.amountCents)} de las ${c.horaTexto} " +
+                        "(${c.concepto}). Revisa la impresora: se vuelve a intentar al entrar a Caja."
+                }
                 break
             }
         }

@@ -3,6 +3,7 @@ package com.avoqado.pos.inventory.presentation.purchaseorders
 import com.avoqado.pos.inventory.data.CostoSugerido
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
+import com.avoqado.pos.inventory.data.model.renglonConDecimales
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull

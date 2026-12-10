@@ -481,6 +481,53 @@ class CashDrawerRetiroFlujoTest {
         assertNull(vm.avisoDelRetiro.value)
     }
 
+    /**
+     * hz:45c542ef:D5: en una caja sin impresora la cajera se fue sin tocar «Entendido» y, horas después, al volver a Caja le salía
+     * otra vez «El retiro quedó registrado…» y creía que se había registrado otro retiro. El aviso de una visita no sale en la
+     * siguiente, y reintentar el papel sin impresora no vuelve a avisar: ya se le dijo al hacerlo. El papel sigue pendiente.
+     */
+    @Test
+    fun `al volver a Caja sin impresora no sale otra vez el aviso de un retiro viejo`() {
+        val real = almacenReal()
+        coEvery { repo.addPayOut(any(), any(), any(), any(), capture(comprobanteEnviado)) } coAnswers {
+            real.anotar(comprobanteEnviado.captured)
+            resultado
+        }
+        gerente()
+        impresora = null
+        val vm = vm(real)
+        vm.tocarRetiro()
+        val id = hoja(vm).localId
+        vm.confirmarRetiro(500_000, "Bajada")
+        vm.esperarSuTrabajo()
+        assertEquals("El retiro quedó registrado, pero no hay impresora de recibos en esta caja.", vm.avisoDelRetiro.value)
+
+        // Se fue a otra pantalla sin tocar «Entendido» y volvió a Caja.
+        vm.alEntrar()
+        vm.esperarSuTrabajo()
+
+        assertNull(vm.avisoDelRetiro.value)
+        runBlocking { assertEquals("el papel sigue pendiente", listOf(id), real.pendientes(VENUE_ID).map { it.localId }) }
+    }
+
+    /** hz:45c542ef:D5: si hay impresora y el papel viejo vuelve a fallar al entrar, el aviso dice CUÁL retiro, no «quedó registrado». */
+    @Test
+    fun `al volver a Caja con la impresora fallando el aviso nombra el retiro viejo`() {
+        val real = almacenReal()
+        runBlocking { real.anotar(comprobante(VENUE_ID, "loc-viejo", hizo = "Beatriz Luna", concepto = "Bajada vieja")) }
+        impresoraFalla = true
+        val vm = vm(real)
+
+        vm.alEntrar()
+        esperar("no salió el aviso") { vm.avisoDelRetiro.value != null }
+        vm.esperarSuTrabajo()
+
+        assertEquals(
+            "No salió el papel del retiro de \$1,200.00 de las 18:40 (Bajada vieja). Revisa la impresora: se vuelve a intentar al entrar a Caja.",
+            vm.avisoDelRetiro.value,
+        )
+    }
+
     /** H10 (caso B): sin impresora de recibos configurada, sale por la integrada del aparato, como los demás recibos. */
     @Test
     fun `sin impresora de recibos configurada usa la integrada del aparato`() {
@@ -570,7 +617,11 @@ class CashDrawerRetiroFlujoTest {
         vm.esperarSuTrabajo()
 
         coVerify(exactly = 1) { printer.sendPrintData(any(), any()) }
-        assertEquals("El retiro quedó registrado, pero no se imprimió el comprobante.", vm.avisoDelRetiro.value)
+        // hz:45c542ef:D5: el papel viejo que no sale nombra SU retiro, nunca «quedó registrado» (sonaba a uno nuevo).
+        assertEquals(
+            "No salió el papel del retiro de \$1,200.00 de las 18:40 (Bajada). Revisa la impresora: se vuelve a intentar al entrar a Caja.",
+            vm.avisoDelRetiro.value,
+        )
         runBlocking { assertEquals("los tres se quedan", 3, real.pendientes(VENUE_ID).size) }
     }
 

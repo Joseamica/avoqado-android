@@ -41,7 +41,9 @@ import kotlin.math.abs
 
 private const val TAG = "🔁 SyncOutbox"
 
-data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int) {
+data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int,
+    /** hz:d8f737a3:D1: entre los rechazados hay un cobro en efectivo (se revisa como cobro, no se «marca resuelto»). */
+    val cobroRechazado: Boolean = false) {
     val enCamino: Int get() = intents - rechazados
 }
 
@@ -987,15 +989,19 @@ class SyncOutbox @Inject constructor(
             var intents = 0
             var rechazados = 0
             var cobrado = 0
+            var cobroRechazado = false
             val tipos = mutableSetOf<String>()
             for (fila in filas) {
                 if (fila.type.liberaLaMesa() || !tocaLaOrden(fila.payloadJson, ids)) continue
                 intents++
-                if (fila.status == SyncIntentEntity.STATUS_REJECTED) rechazados++
+                if (fila.status == SyncIntentEntity.STATUS_REJECTED) {
+                    rechazados++
+                    if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobroRechazado = true
+                }
                 tipos += fila.type
                 if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobrado = Math.addExact(cobrado, importeDelEfectivo(fila.payloadJson))
             }
-            return TrabajoSinResolver(intents, rechazados, tipos, cobrado)
+            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado)
         }
 
         internal fun importeDelEfectivo(payloadJson: String): Int {

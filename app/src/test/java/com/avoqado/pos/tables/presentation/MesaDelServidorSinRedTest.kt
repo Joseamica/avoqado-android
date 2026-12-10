@@ -981,7 +981,7 @@ class MesaDelServidorSinRedTest {
         estado(llave, "REJECTED")
         assertNotNull("la foto no se pudo borrar", fotoEnDisco())
         assertFalse("nunca $45 con la ronda rechazada", subject.preparePagar())
-        assertEquals(CAMBIOS_SIN_SINCRONIZAR, subject.blockedNotice.value)
+        assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
         subject.viewModelScope.cancel()
     }
 

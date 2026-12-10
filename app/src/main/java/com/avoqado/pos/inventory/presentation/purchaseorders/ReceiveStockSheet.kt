@@ -37,6 +37,7 @@ import com.avoqado.pos.inventory.data.ReceiveItemRequest
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.data.model.cantidadLegible
+import com.avoqado.pos.inventory.data.model.renglonConDecimales
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
@@ -322,7 +323,7 @@ private fun ReceiveItemRow(
         OutlinedTextField(
             value = receivedText,
             onValueChange = onReceivedChange,
-            // Un renglón con fracción (2.5 kg) no se captura aquí: el campo queda en 0 y apagado.
+            // Un renglón con fracción (1.5 kg) no se captura aquí: el campo queda en 0 y apagado.
             enabled = enabled && !renglonConDecimales(item),
             singleLine = true,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
