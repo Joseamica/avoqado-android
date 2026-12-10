@@ -814,6 +814,37 @@ class TableOrderRondaConLlaveTest {
         } finally { vm.viewModelScope.cancel() }
     }
 
+    /**
+     * hz:61702e3d:D4 (red lenta, OrderPAD): «Pagar» gris tocado mientras «Enviar» va en camino dice que ya se está enviando, y al
+     * terminar el envío los dos avisos de «Pagar» se van solos; antes «Toca «Enviar»…» se quedaba junto a «Pagar $90.00» y «Guardar».
+     */
+    @Test
+    fun `D4 el aviso de Pagar gris se va solo cuando termina el envio`() = runTest {
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { repository.addRound(any(), any(), any(), any()) } coAnswers { puerta.await(); Result.success(UpdatedOrder(id = "o1", version = 4)) }
+        val vm = vm()
+        try {
+            vm.showBlockedReason(TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR)
+            runCurrent()
+            assertEquals("con productos por enviar el aviso sigue siendo cierto", TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR, vm.blockedNotice.value)
+            vm.sendRound()
+            runCurrent()
+            vm.showBlockedReason(TableOrderViewModel.PAGAR_EN_VUELO)
+            runCurrent()
+            assertEquals(TableOrderViewModel.PAGAR_EN_VUELO, vm.blockedNotice.value)
+            puerta.complete(Unit)
+            advanceUntilIdle()
+            assertEquals("ya se envió todo", emptyList<Any>(), vm.pending.value)
+            org.junit.Assert.assertNull("al terminar, el aviso de «Pagar» ya no es cierto", vm.blockedNotice.value)
+
+            vm.addCustomAmount("Agua", 2000)
+            vm.showBlockedReason(TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR)
+            vm.clearPending()
+            runCurrent()
+            org.junit.Assert.assertNull("sin nada por enviar, «Toca «Enviar»» tampoco", vm.blockedNotice.value)
+        } finally { vm.viewModelScope.cancel() }
+    }
+
     /** D59 (Codex r2): tras releer una cuenta que el servidor ya marcó pagada, el botón dice «Ya pagada» (no «Pagar $0.00»). */
     @Test
     fun `D59 la cuenta que el servidor ya marco pagada pinta Ya pagada en el boton`() = runTest {
