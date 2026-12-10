@@ -207,7 +207,7 @@ fun TableOrderScreen(
     val blockedNotice by viewModel.blockedNotice.collectAsState()
     val revisarCobro = onRevisarCobro.takeIf { blockedNotice == MESA_COBRO_POR_REVISAR }
     val rechazados by viewModel.outboxRechazados.collectAsState()
-    LaunchedEffect(rechazados) { viewModel.ponerAlDiaElAvisoDeLaCola(); viewModel.ponerAlDiaLasRondasDeLaCola() }
+    LaunchedEffect(rechazados) { viewModel.ponerAlDiaElAvisoDeLaCola() }
     val isLoadingCheck by viewModel.isLoadingCheck.collectAsState()
     val cuentaCompletaAqui = chequeAlDia.let { viewModel.cuentaCompletaAqui }
     // Un cambio propio en curso (asignar, comensales…) baja `chequeAlDia` un momento: es «actualizando», no «no se puede leer».
@@ -2430,7 +2430,7 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
             )
             Text(
                 text = when {
-                    rechazada -> "No se guardó: el servidor la rechazó. Un gerente la resuelve en Operaciones por revisar"
+                    rechazada -> "El servidor rechazó esta ronda: un gerente la revisa en Operaciones por revisar"
                     queuedLines.any { it.item.serviceCourse?.preparationVersion == 1 } -> "Comanda registrada — por sincronizar"
                     else -> "Por sincronizar — enviado a cocina"
                 },

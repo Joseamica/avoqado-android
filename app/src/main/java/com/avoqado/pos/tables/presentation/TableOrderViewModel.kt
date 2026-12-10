@@ -38,7 +38,9 @@ import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -661,7 +663,6 @@ class TableOrderViewModel @Inject constructor(
                 val vId = venueId ?: return@collect
                 val session = tableSession.current() ?: return@collect
                 ponerAlDiaElAvisoDeLaCola() // hz:d8f737a3:D1: un rechazo puede llegar sin resultado
-                ponerAlDiaLasRondasDeLaCola() // hz:61702e3d:D3: y la ronda rechazada deja de decir «por sincronizar»
                 val result = ack.result ?: return@collect
                 val ackOrder = result["orderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 val localRef = result["localOrderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -957,7 +958,6 @@ class TableOrderViewModel @Inject constructor(
                         }
                     } catch (_: Exception) { showError("No se pudo recuperar el pedido guardado", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
                 } } finally { recuperandoBorrador-- }
-                ponerAlDiaLasRondasDeLaCola() // hz:61702e3d:D3: al reabrir, la rechazada sale marcada
             }
         } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar el pedido guardado", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
     }
@@ -1628,32 +1628,39 @@ class TableOrderViewModel @Inject constructor(
      */
     private val _rondasRechazadas = MutableStateFlow<Set<String>>(emptySet())
     val rondasRechazadas: StateFlow<Set<String>> = _rondasRechazadas.asStateFlow()
-    private var lecturaDeRondas: kotlinx.coroutines.Job? = null
 
     /**
-     * hz:61702e3d:D3: vuelve a leer en la cola cómo van las rondas pintadas «por sincronizar». Las rechazadas se marcan; la que un
-     * gerente marcó resuelta («Marcar resuelta» la saca del borrador en disco ANTES que su fila, y no manda acuse) se quita y se
-     * relee la cuenta, en vez de esperar a que el mesero salga al plano. Las que siguen esperando la red no se tocan.
+     * hz:61702e3d:D3: lo que la cola dice de cada ronda pintada «por sincronizar» (llave → estado; `null` = ya no tiene fila). La
+     * rechazada se marca. La que un gerente marcó resuelta («Marcar resuelta» la saca del borrador en disco ANTES que su fila, D29, y
+     * no manda acuse) se quita y se relee la cuenta, en vez de esperar a que el mesero salga al plano. Una ronda sin fila pero todavía
+     * en el borrador (la app no alcanzó a encolarla), en vuelo o ya confirmada no se quita.
      */
-    fun ponerAlDiaLasRondasDeLaCola() {
-        val vId = venueId ?: return
+    private fun aplicarEstadosDeRondas(estados: Map<String, String?>) {
+        _rondasRechazadas.value = estados.filterValues { it == com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.keys
+        val sinFila = estados.filter { (llave, estado) -> estado == null && llave != rondaEnVuelo && llave !in rondasConfirmadas }.keys
+        if (sinFila.isEmpty()) return
         val scope = draftScope ?: return
-        val store = draftStore ?: return
-        lecturaDeRondas?.cancel() // una lectura vieja no le gana a la nueva
-        lecturaDeRondas = viewModelScope.launch {
-            val llaves = _queued.value.mapNotNull { rondaDe(it.externalId) }.distinct()
-                .filter { it != rondaEnVuelo && it !in rondasConfirmadas }
-            val estados = llaves.associateWith { llave ->
-                try { syncOutbox.observarEstado(llave).first() } catch (e: CancellationException) { throw e } catch (_: Exception) { return@launch }
-            }
-            val enDisco = try { store.load(scope.first, scope.second).rounds.keys } catch (_: Exception) { return@launch }
-            if (draftScope != scope || venueId != vId) return@launch
-            _rondasRechazadas.value = llaves.filter { estados[it] == com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.toSet()
-            val resueltas = llaves.filter { estados[it] == null && it !in enDisco }.toSet()
-            if (resueltas.isEmpty()) return@launch
-            draftRounds = draftRounds - resueltas
-            _queued.value = _queued.value.filterNot { rondaDe(it.externalId) in resueltas }
-            loadCheck()
+        val enDisco = try { draftStore?.load(scope.first, scope.second)?.rounds?.keys ?: return } catch (_: Exception) { return }
+        val resueltas = sinFila - enDisco
+        if (resueltas.isEmpty()) return
+        draftRounds = draftRounds - resueltas
+        _queued.value = _queued.value.filterNot { rondaDe(it.externalId) in resueltas }
+        loadCheck()
+    }
+
+    init { // va DESPUÉS de declarar `_rondasRechazadas`: viewModelScope arranca la observación en el acto
+        // hz:61702e3d:D3 (Codex r1 #1 y #2): cada ronda pintada «por sincronizar» se OBSERVA en la cola: Room avisa cada cambio de su
+        // fila (el rechazo, «Marcar resuelta»), sin depender de un acuse, del contador de rechazos ni de que «Guardar» haya terminado.
+        viewModelScope.launch {
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            _queued.map { lineas -> lineas.mapNotNull { rondaDe(it.externalId) }.distinct() }
+                .distinctUntilChanged()
+                .flatMapLatest { llaves ->
+                    if (llaves.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyMap())
+                    else combine(llaves.map { llave -> syncOutbox.observarEstado(llave).map { llave to it } }) { it.toMap() }
+                }
+                .catch { /* sin lectura de la cola, la pantalla se queda como estaba (relojito) */ }
+                .collect { aplicarEstadosDeRondas(it) }
         }
     }
 
