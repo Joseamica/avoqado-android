@@ -5,7 +5,6 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.customerdisplay.DeviceCapabilitySyncCoordinator
-import com.avoqado.pos.reservations.data.ReservationActionsRetrier
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CoroutineScope
@@ -17,7 +16,6 @@ import javax.inject.Inject
 class AvoqadoApp : Application() {
     @Inject lateinit var secureStorage: SecureStorage
     @Inject lateinit var solicitudesDeTarjeta: com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta
-    @Inject lateinit var reservationActionsRetrier: ReservationActionsRetrier
     @Inject lateinit var kioskDriver: com.avoqado.pos.kiosk.domain.KioskDriver
     @Inject lateinit var kioskPrefs: com.avoqado.pos.kiosk.domain.KioskPrefs
     @Inject lateinit var kioskState: com.avoqado.pos.kiosk.domain.KioskState
@@ -66,7 +64,6 @@ class AvoqadoApp : Application() {
         // Hydrate the global venue timezone holder so DTO-level formatters
         // (TransactionModel.timeDisplay etc.) work from the very first compose.
         VenueTimeZone.set(secureStorage.venueTimezone)
-        reservationActionsRetrier.start(appScope)
         cancelacionDeCobroCoordinator.start()
         solicitudesDeTarjeta.start()
         vigilanteDeImpresoras.start()

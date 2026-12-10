@@ -7,6 +7,8 @@ import com.avoqado.pos.areatickets.data.ScaleIntegrationSettings
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.refresh.RefreshOutcome
+import com.avoqado.pos.inventory.data.ArticuloYaPedido
+import com.avoqado.pos.inventory.data.yaPedidoPorArticulo
 import com.avoqado.pos.inventory.data.CreatePOItemRequest
 import com.avoqado.pos.inventory.data.CreateTransferItemRequest
 import com.avoqado.pos.inventory.data.BorradorDeConteo
@@ -15,11 +17,12 @@ import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.DestinoDeLaCancelacion
 import com.avoqado.pos.inventory.data.DestinoDelEnvio
 import com.avoqado.pos.inventory.data.InventoryRepository
+import com.avoqado.pos.inventory.data.RechazoYaAvisado
 import com.avoqado.pos.inventory.data.InventoryCountSyncCoordinator
 import com.avoqado.pos.inventory.data.ResultadoDeCierreCoordinado
 import com.avoqado.pos.inventory.data.ConflictoRevision
 import com.avoqado.pos.inventory.data.ReceiveItemRequest
-import com.avoqado.pos.inventory.data.RecepcionEnDuda
+import com.avoqado.pos.inventory.data.RecepcionRepetida
 import com.avoqado.pos.inventory.data.RecepcionYaResuelta
 import com.avoqado.pos.inventory.data.RespuestaHttp
 import com.avoqado.pos.inventory.data.ResultadoDeAvanceCoordinado
@@ -105,6 +108,9 @@ data class ConfirmacionDeDescarteLocal internal constructor(
     internal val venueId: String,
 )
 
+/** La palomita verde de Inventario (`AvoqadoSuccessToast`): qué se hizo y, si ayuda, con quién. */
+data class AvisoDeExito(val titulo: String, val subtitulo: String? = null)
+
 @HiltViewModel
 class InventoryViewModel @Inject constructor(
     private val repository: InventoryRepository,
@@ -180,13 +186,32 @@ class InventoryViewModel @Inject constructor(
 
     // Selected detail for transfer
     private val _selectedTransfer = MutableStateFlow<InventoryTransfer?>(null)
-    val selectedTransfer: StateFlow<InventoryTransfer?> = _selectedTransfer.asStateFlow()
+    // La ficha abierta dice lo que dice la lista: con una copia aparte quedaba ofreciendo un paso que ya no tocaba.
+    val selectedTransfer: StateFlow<InventoryTransfer?> =
+        combine(_selectedTransfer, repository.transfers) { abierta, lista -> lista.firstOrNull { it.id == abierta?.id } ?: abierta }
+            .stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     // Error message for user feedback (Bug 4)
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
 
     fun clearErrorMessage() { _errorMessage.value = null }
+
+    // Aparte de `errorMessage`: el aviso de abajo lo borraba a los 4 s y en el detalle de la transferencia no se ve.
+    private val _errorDeTransferencia = MutableStateFlow<String?>(null)
+    val errorDeTransferencia: StateFlow<String?> = _errorDeTransferencia.asStateFlow()
+
+    // Se lee otra vez: con el servidor mudo falla también la primera relectura, y «revisa la lista» mostraría la vieja.
+    fun errorDeTransferenciaVisto() {
+        _errorDeTransferencia.value = null
+        viewModelScope.launch { repository.fetchTransfers() }
+    }
+
+    // Vive aquí y la pinta `InventoryScreen`: la hoja y la ficha que hicieron la acción suelen cerrarse al terminar (hz:b269897f:D14).
+    private val _avisoDeExito = MutableStateFlow<AvisoDeExito?>(null)
+    val avisoDeExito: StateFlow<AvisoDeExito?> = _avisoDeExito.asStateFlow()
+
+    fun avisoDeExitoVisto() { _avisoDeExito.value = null }
 
     // Saving state
     private val _isSaving = MutableStateFlow(false)
@@ -482,6 +507,12 @@ class InventoryViewModel @Inject constructor(
         }
     }
 
+    // MARK: - Ya pedido (hz:77bc0e80:D54)
+
+    /** Lo ya pedido de los artículos de la hoja «Nueva orden», por id del artículo. Si la consulta falla, nada: la hoja no avisa. */
+    suspend fun yaPedidoDe(ids: List<String>): Map<String, ArticuloYaPedido> =
+        yaPedidoPorArticulo(repository.fetchYaPedido(ids).getOrDefault(emptyList()))
+
     // MARK: - Create Purchase Order
 
     fun createPurchaseOrder(
@@ -515,32 +546,51 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Receive Purchase Order
 
-    /** Envíos de «Confirmar recepcion» sin respuesta definitiva, por orden (hz:a66e7173:D1, 2a). */
-    val recepcionesPendientes = repository.recepcionesPendientes
-
     /** Un toque a la vez: mientras una recepción viaja, otro toque no hace nada (no basta con apagar el botón). */
-    private var recepcionEnVuelo = false
+    // Una recepción en camino. Es propia de la recepción: el «Guardando» general lo apaga cualquier otra operación (una transferencia)
+    // y dejaba abrir otra hoja antes de la respuesta, que luego recibía la pregunta de la captura anterior (Codex r20 #1).
+    private val _recibiendo = MutableStateFlow(false)
+    val recibiendo: StateFlow<Boolean> = _recibiendo.asStateFlow()
 
+    /**
+     * La recepción que el SERVIDOR cree repetida, esperando «Sí, llegaron otras» o «Ver lo que ya se recibió» (hz:b269897f:D1). Sólo
+     * lleva la pregunta: la captura vive en UN lugar, la hoja, y «Sí, llegaron otras» manda lo que la hoja tiene en ese momento
+     * (Codex r19 #1, r20 #1, r21 #1: una copia de la captura guardada aquí podía no ser la que ENCARGADO tenía a la vista).
+     */
+    data class RepetidaPorConfirmar(
+        val poId: String,
+        val texto: String,
+    )
 
-    /** «Confirmar» del aviso: manda el cuerpo guardado, tal cual, con su mismo número. */
-    fun confirmarRecepcionPendiente(poId: String) {
-        val pendiente = repository.recepcionesPendientes.value[poId] ?: return
-        receivePurchaseOrder(poId, pendiente.items)
+    private val _recepcionRepetida = MutableStateFlow<RepetidaPorConfirmar?>(null)
+    val recepcionRepetida: StateFlow<RepetidaPorConfirmar?> = _recepcionRepetida.asStateFlow()
+
+    /**
+     * Cerrar la pregunta: con la X, con «Volver» (la captura de la hoja queda como estaba), con «Sí, llegaron otras» (la hoja manda su
+     * captura con la confirmación) o al abrir otra hoja. Aquí no se manda ni se cambia nada (Codex r17 a r21).
+     */
+    fun cerrarRepetida() {
+        _recepcionRepetida.value = null
     }
 
     fun receivePurchaseOrder(
         poId: String,
         items: List<ReceiveItemRequest>,
         onSuccess: () -> Unit = {},
+        onResuelta: () -> Unit = {},
+        confirmarRepetida: Boolean = false,
     ) {
-        if (recepcionEnVuelo) return
-        recepcionEnVuelo = true
+        if (_recibiendo.value) return
+        _recibiendo.value = true
         viewModelScope.launch {
             _isSaving.value = true
             try {
-                val result = repository.receivePurchaseOrder(poId, items)
+                val result = repository.receivePurchaseOrder(poId, items, confirmarRepetida)
                 result.onSuccess {
                     Log.d(TAG, "✅ PO received: $poId")
+                    // Antes de refrescar existencias: la palomita sale junto con la lista, no después de otra espera.
+                    val proveedor = repository.purchaseOrders.value.firstOrNull { it.id == poId }?.supplierName
+                    _avisoDeExito.value = AvisoDeExito("¡Stock recibido!", proveedor?.takeIf { it.isNotBlank() })
                     // Refresh the selected PO to reflect updated quantities
                     _selectedPurchaseOrder.value = null
                     // Recibir mercancía SUBE el stock — misma pantalla, mismo
@@ -549,20 +599,28 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Receive PO failed: ${e.message}")
-                    if (e is RecepcionYaResuelta) {
-                        // La orden abierta quedó vieja: a la lista, ya recargada (r4 #1 y #2).
-                        _selectedPurchaseOrder.value = null
+                    if (e is RecepcionRepetida) {
+                        _recepcionRepetida.value =
+                            RepetidaPorConfirmar(poId, e.message.orEmpty())
+                    } else if (e is RecepcionYaResuelta) {
+                        // «La orden cambió» o no se supo si entró. Con la orden releída, la ficha se queda en ELLA, al día, y el aviso sale
+                        // en una ventana que hay que cerrar antes de volver a «Recibir» (hz:b269897f:D1, Codex r15 #2 y #6: en la lista
+                        // salía como snackbar, podía llegar con la orden ya reabierta y el buscador podía esconderla). Sin releerla, a la
+                        // lista: ahí la orden enseña lo de antes y una recaptura choca con «La orden cambió».
+                        val releida = repository.purchaseOrders.value.firstOrNull { it.id == poId }?.takeIf { e.releida }
+                        _selectedPurchaseOrder.value = releida
+                        // En la lista, el aviso dice «abre la orden»: el buscador no puede esconderla (Codex r15 #6).
+                        if (releida == null) _poSearchQuery.value = ""
+                        onResuelta()
+                        _errorMessage.value = e.message
                         refreshStockLevels()
-                    }
-                    _errorMessage.value = if (e is RecepcionEnDuda || e is RecepcionYaResuelta) {
-                        e.message
                     } else {
-                        ServerErrorText.humanize(e.message, "Error al recibir mercancía")
+                        _errorMessage.value = ServerErrorText.humanize(e.message, "Error al recibir mercancía")
                     }
                 }
             } finally {
                 _isSaving.value = false
-                recepcionEnVuelo = false
+                _recibiendo.value = false
             }
         }
     }
@@ -606,6 +664,8 @@ class InventoryViewModel @Inject constructor(
         notes: String? = null,
         onSuccess: () -> Unit = {},
     ) {
+        // Un segundo toque antes de que la pantalla se apague crearía otra transferencia igual.
+        if (_isSaving.value) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -617,10 +677,12 @@ class InventoryViewModel @Inject constructor(
                 )
                 result.onSuccess {
                     Log.d(TAG, "✅ Transfer created: ${it.id}")
+                    _avisoDeExito.value = AvisoDeExito("¡Transferencia creada!", "${it.fromLocationName} → ${it.toLocationName}")
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Create transfer failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al crear transferencia")
+                    _errorDeTransferencia.value = avisoDe(e, "Error al crear transferencia")
+                    releerTransferencias(e)
                 }
             } finally {
                 _isSaving.value = false
@@ -635,25 +697,48 @@ class InventoryViewModel @Inject constructor(
         status: String,
         onSuccess: () -> Unit = {},
     ) {
+        // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
+        if (_isSaving.value) return
         viewModelScope.launch {
             _isSaving.value = true
             try {
                 val result = repository.updateTransferStatus(transferId, status)
                 result.onSuccess {
                     Log.d(TAG, "Transfer status updated: $transferId -> $status")
-                    // Update the selected transfer locally to reflect the new status
-                    _selectedTransfer.value?.let { current ->
-                        if (current.id == transferId) {
-                            _selectedTransfer.value = current.copy(status = status)
-                        }
+                    val titulo = when (status) {
+                        "IN_TRANSIT" -> "¡Transferencia enviada!"
+                        "COMPLETED" -> "¡Transferencia completada!"
+                        "CANCELLED" -> "Transferencia cancelada"
+                        else -> null
                     }
+                    val ruta = repository.transfers.value.firstOrNull { it.id == transferId }
+                        ?.let { "${it.fromLocationName} → ${it.toLocationName}" }
+                    titulo?.let { _avisoDeExito.value = AvisoDeExito(it, ruta) }
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "Update transfer status failed: ${e.message}")
-                    _errorMessage.value = ServerErrorText.humanize(e.message, "Error al actualizar estado de transferencia")
+                    _errorDeTransferencia.value = avisoDe(e, "Error al actualizar estado de transferencia")
+                    releerTransferencias(e, transferId)
                 }
             } finally {
                 _isSaving.value = false
+            }
+        }
+    }
+
+    /** `null` si el aviso ya lo puso la app (falta de permiso): no se enciman dos. */
+    private fun avisoDe(e: Throwable, respaldo: String) =
+        if (e is RechazoYaAvisado) null else ServerErrorText.humanize(e.message, respaldo)
+
+    /** Tras una falla pudo haberse guardado, o la cambió otro aparato. Sin permiso no cambió nada y releer pediría otra vez el PIN. */
+    private fun releerTransferencias(causa: Throwable, fallida: String? = null) {
+        if (causa is RechazoYaAvisado) return
+        viewModelScope.launch {
+            repository.fetchTransfers().onSuccess {
+                // Si ya no viene en la página, su ficha se quedaría con el estado viejo: se cierra.
+                if (_selectedTransfer.value?.id == fallida && repository.transfers.value.none { it.id == fallida }) {
+                    _selectedTransfer.value = null
+                }
             }
         }
     }

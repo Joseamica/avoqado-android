@@ -106,6 +106,15 @@ class H2H3TenderCaptureTest {
     private val terminalPaymentService = mockk<TerminalPaymentService>(relaxed = true)
     private val tpvSettingsRepository = mockk<TpvSettingsRepository>(relaxed = true)
     private val cashDrawerRepository = mockk<CashDrawerRepository>(relaxed = true)
+    /**
+     * Task 16: la puerta de la caja. Por default deja pasar y la gaveta se lee como antes (del cajón); cada prueba de la puerta la
+     * cambia.
+     */
+    private val puerta = mockk<com.avoqado.pos.cashdrawer.data.PuertaDelCobro>().also { p ->
+        coEvery { p.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(null, com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        coEvery { p.sesionDelCobro(any()) } coAnswers { cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() } }
+        coEvery { p.efectivoAntesDeAbrir() } returns null
+    }
     private val kdsRepository = mockk<KDSRepository>(relaxed = true)
     private val kdsOrderBus = mockk<KDSOrderBus>(relaxed = true)
     private val printerService = mockk<PrinterService>(relaxed = true)
@@ -168,9 +177,9 @@ class H2H3TenderCaptureTest {
         }
         val realDrawer = CashDrawerRepository(drawerDao, secureStorage, client, sinCobrosEnCola(), conectividadDePrueba())
         drawerDao.sessions["drawer-A"] = sesionLocal("drawer-A", openedAt = 1L)
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } coAnswers {
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } coAnswers {
             drawerStarted = true
-            try { realDrawer.addCashSale(firstArg(), secondArg(), arg(2), arg(3), arg(4), arg(5)) }
+            try { realDrawer.addCashSale(firstArg(), secondArg(), arg(2), arg(3), arg(4), arg(5), arg(6), arg(7)) }
             finally { drawerFinished.complete(Unit) }
         }
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
@@ -200,7 +209,11 @@ class H2H3TenderCaptureTest {
         outbox = SyncOutbox(intentDao, api, connectivity, secureStorage, cashDrawerRepository,
             context, mockk(relaxed = true), tableSession)
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState()
-        viewModel = PaymentFlowViewModel(
+        viewModel = nuevoViewModel()
+    }
+
+    /** [red] null = sin monitor de red, como en casi toda esta prueba. Una venta de tarjetas sólo cobra con la red arriba (Q34). */
+    private fun nuevoViewModel(red: ConnectivityMonitor? = null) = PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
             tenderTypeRepository = mockk(relaxed = true),
@@ -225,8 +238,9 @@ class H2H3TenderCaptureTest {
             areaTicketRepository = areaTicketRepository,
             cancelacionDeCobro = mockk(relaxed = true),
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+            puertaDeLaCaja = puerta,
+            connectivityMonitor = red,
         )
-    }
 
     private fun open(products: Boolean = true, orderId: String? = null, part: Int = 4000, tip: Int = 500) {
         val cart = if (products) CartState(items = listOf(
@@ -433,6 +447,335 @@ class H2H3TenderCaptureTest {
         assertEquals(intents.map { CashDrawerRepository.idDeLaVentaEnEfectivo(it.id) }.toSet(), ventasDelCajon().map { it.id }.toSet())
     }
 
+    // MARK: - Varias cajas (hz:de3ca3e4:D1): la caja del APARATO se congela al EMPEZAR el cobro (vc-r3 #1)
+
+    /** La caja vigente del aparato; el sondeo la cambia a media venta moviendo esta variable. */
+    private var cajaVigente: com.avoqado.pos.cashdrawer.data.CajaDelAparato? = null
+    private val barra = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = "caja-barra", nombre = "Barra")
+    private val principal = com.avoqado.pos.cashdrawer.data.CajaDelAparato(id = null, nombre = "Caja principal")
+
+    private fun conCajaDelAparato(caja: com.avoqado.pos.cashdrawer.data.CajaDelAparato?) {
+        cajaVigente = caja
+        every { cashDrawerRepository.cajaDelAparato } returns { cajaVigente }
+    }
+
+    @Test fun `P1 el PAY_CASH lleva la caja con que EMPEZO aunque el sondeo mueva el aparato antes de confirmar`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(barra)
+        provisional()
+        cajaVigente = principal // el sondeo pasa el aparato a la principal con la venta abierta
+        viewModel.processCashPayment(4500); finishCash()
+        val payload = Json.parseToJsonElement(intents.single().payloadJson).jsonObject
+        assertEquals("caja-barra", payload["cajaDelCobro"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `P1 dos cobros en la cola, antes y despues de cambiar de caja, llevan cada uno la suya`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        colaQueConservaElMismoId()
+        conCajaDelAparato(barra)
+        provisional()
+        viewModel.processCashPayment(4500); finishCash()
+        cajaVigente = principal
+        provisional()
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals(listOf("caja-barra", "PRINCIPAL"),
+            intents.map { Json.parseToJsonElement(it.payloadJson).jsonObject["cajaDelCobro"]?.jsonPrimitive?.content })
+    }
+
+    @Test fun `P1 la venta encolada sin red guarda en su fila la caja con que EMPEZO`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(barra)
+        open()
+        cajaVigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true)
+        viewModel.processCashPayment(4500); finishCash()
+        assertEquals("caja-barra", rows.values.single().cajaDelCobro)
+    }
+
+    /**
+     * vc-r3-final #6: **CAJERA** empieza un cobro con el aparato en «Ninguna» → **DUEÑO** lo pasa a la principal, ya abierta → ella
+     * termina con «Efectivo» del catálogo. El pago va sin caja, y la anotación local tampoco suma los $45 a la principal.
+     */
+    @Test fun `P1 la venta del catalogo que empezo en Ninguna no suma a la principal aunque el aparato cambie a media venta`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true))
+        open()
+        cajaVigente = principal
+        viewModel.confirmManualChoice(ManualPaymentChoice.Tender(tender(true)))
+        finishCash()
+        assertTrue("la principal no recibe la venta de un cobro sin caja", ventasDelCajon().isEmpty())
+        assertEquals("NINGUNA", rows.values.single().cajaDelCobro)
+    }
+
+    @Test fun `sin caja conocida (SERVIDOR viejo) ni la fila ni el PAY_CASH llevan el campo`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(null)
+        provisional()
+        viewModel.processCashPayment(4500); finishCash()
+        assertFalse(Json.parseToJsonElement(intents.single().payloadJson).jsonObject.containsKey("cajaDelCobro"))
+    }
+
+    // MARK: - Task 16: la gaveta del cobro es la de la caja con que EMPEZÓ, y la puerta antes de cobrar
+
+    /**
+     * vc-r3 #1 (sección 2 de la revisión de la Task 15): la CAJERA toca «Cobrar» con el aparato en la principal (s1); el DUEÑO lo pasa a
+     * Barra (s2) y llega el sondeo; la CAJERA confirma «Efectivo» → el cobro lleva `PRINCIPAL` y la gaveta s1, nunca s2.
+     */
+    @Test fun `P1 el cobro termina en la caja con que empezo - la gaveta de la principal aunque el aparato ya este en Barra`() = runTest {
+        coEvery { puerta.sesionDelCobro("PRINCIPAL") } returns "s1"
+        coEvery { puerta.sesionDelCobro("caja-barra") } returns "s2"
+        conCajaDelAparato(principal)
+        provisional()
+        cajaVigente = barra
+        viewModel.processCashPayment(4500); finishCash()
+        val payload = Json.parseToJsonElement(intents.single().payloadJson).jsonObject
+        assertEquals("PRINCIPAL", payload["cajaDelCobro"]?.jsonPrimitive?.content)
+        assertEquals("s1", payload["cashDrawerSessionId"]?.jsonPrimitive?.content)
+        coVerify(exactly = 0) { puerta.sesionDelCobro("caja-barra") }
+    }
+
+    /**
+     * M1 (revisión de la Task 15): el efectivo de la venta A sigue vivo (leyendo su gaveta) cuando empieza la venta B con OTRA caja.
+     * La fila de A se escribe con la caja de A, no con la de la pantalla.
+     */
+    @Test fun `M1 el efectivo de la venta anterior se guarda con SU caja aunque ya empezo otra con otra caja`() = runTest {
+        val leyendo = CompletableDeferred<Unit>()
+        val soltar = CompletableDeferred<Unit>().also { compuertasPropias += it }
+        coEvery { puerta.sesionDelCobro(any()) } coAnswers { leyendo.complete(Unit); soltar.await(); "drawer-A" }
+        conCajaDelAparato(barra)
+        open()
+        viewModel.processCashPayment(4500)
+        try {
+            leyendo.await()
+            cajaVigente = principal
+            viewModel.startPaymentFlow(otroImporte(9900), resumeOrderId = "order-B")
+        } finally { soltar.complete(Unit) }
+        finishCash()
+        assertEquals("caja-barra", rows.values.single().cajaDelCobro)
+    }
+
+    private val pedirAbrir = com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
+        "PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.PedirAbrir("Caja principal"),
+    )
+
+    /**
+     * La caja está cerrada y la CAJERA puede abrirla: sale «Abrir caja «Caja principal»», no se crea orden ni pago; girar la pantalla
+     * (la misma apertura otra vez) no la pide dos veces; al abrir, el cobro vuelve a arrancar y pasa con el mismo carrito.
+     */
+    @Test fun `P1 con la caja cerrada pide abrirla, no crea nada, no pregunta dos veces y al abrir la venta sigue`() = runTest {
+        coEvery { puerta.revisar() } returns pedirAbrir
+        coEvery { puerta.abrir(any()) } just Runs
+        assertFalse(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        val hoja = viewModel.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Pidiendo
+        assertEquals("Abrir caja «Caja principal»", hoja.titulo)
+        assertNull("prellenado: ninguno (D6 quitó el recordatorio)", hoja.antes)
+        assertFalse("girar la pantalla", viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        advanceUntilIdle()
+        // Salida A (r2 #3): la hoja le vuelve a preguntar a la puerta UNA vez al llegar lo de `/current`; girar no agrega otra.
+        coVerify(exactly = 2) { puerta.revisar() }
+        coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+        assertTrue(rows.isEmpty())
+
+        coEvery { puerta.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        viewModel.abrirCajaDesdeElCobro(50_000)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { puerta.abrir(50_000) }
+        assertEquals("la pantalla vuelve a arrancar el cobro", 1, viewModel.cajaAbiertaDesdeElCobro.value)
+        assertNull(viewModel.puertaDeLaCajaEnPantalla.value)
+        assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+    }
+
+    @Test fun `P1 si no se pudo guardar la apertura la hoja lo dice y no arranca el cobro`() = runTest {
+        coEvery { puerta.revisar() } returns pedirAbrir
+        coEvery { puerta.abrir(any()) } throws com.avoqado.pos.cashdrawer.data.AperturaNoGuardada()
+        assertFalse(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        viewModel.abrirCajaDesdeElCobro(50_000)
+        advanceUntilIdle()
+        val hoja = viewModel.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Pidiendo
+        assertEquals("No se pudo guardar la apertura. Intenta de nuevo.", hoja.error)
+        assertEquals(0, viewModel.cajaAbiertaDesdeElCobro.value)
+    }
+
+    @Test fun `P1 cerrar la hoja sin abrir no crea orden ni pago`() = runTest {
+        coEvery { puerta.revisar() } returns pedirAbrir
+        assertFalse(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        viewModel.cerrarPuertaDeLaCaja()
+        assertNull(viewModel.puertaDeLaCajaEnPantalla.value)
+        coVerify(exactly = 0) { puerta.abrir(any()) }
+        coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) }
+        assertTrue(rows.isEmpty())
+        assertEquals(0, viewModel.cajaAbiertaDesdeElCobro.value)
+    }
+
+    /** vc-r1 #14: un MESERO (sin «Caja» en «Más») con la caja cerrada recibe el aviso, nunca la hoja. */
+    @Test fun `P1 el mesero con la caja cerrada recibe el aviso con el texto exacto y no se cobra`() = runTest {
+        coEvery { puerta.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(
+            "PRINCIPAL", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.AvisarCerrada("Caja principal"),
+        )
+        assertFalse(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        val aviso = viewModel.puertaDeLaCajaEnPantalla.value as com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado.Avisando
+        assertEquals("La caja «Caja principal» está cerrada. Pide a un gerente o a la cajera que la abra.", aviso.texto)
+    }
+
+    /** La caja con la que la puerta dejó pasar es la que el cobro congela, aunque el sondeo la cambie entre la puerta y el arranque. */
+    @Test fun `la caja que reviso la puerta es la que congela el cobro`() = runTest {
+        coEvery { puerta.revisar() } returns com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision("caja-barra", com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        conCajaDelAparato(principal)
+        assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        viewModel.startPaymentFlow(otroImporte(), apertura = "apertura-1")
+        assertEquals("caja-barra", viewModel.cajaDelAparatoDelCobro)
+    }
+
+    /**
+     * vc-r5 #4 (founder, ronda 6: «B, un solo dueño en cada cruce»): **CAJERA** vende una tarjeta con el aparato en «Caja principal»
+     * (su puerta pasó ahí) → **DUEÑO** pasa el aparato a «Ninguna» → ella toca «Cobrar» en la cuenta. El cobro usa la caja que el
+     * aparato tiene AL COBRAR, como Square: cae en «Sin caja» (límite declarado) y nada truena.
+     */
+    @Test fun `P1 venta empezada en la principal con el aparato cambiado a Ninguna cobra sin caja y nada truena`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(principal)
+        coEvery { puerta.revisar() } answers {
+            com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(cajaVigente?.paraElCobro, com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        }
+        coEvery { puerta.sesionDelCobro("NINGUNA") } returns null // como la puerta de verdad: «Ninguna» no lleva gaveta
+        cajaVigente = com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true)
+        assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        coVerify(exactly = 0) { puerta.revisar(any()) }
+        viewModel.setSplitConfig("CUSTOMAMOUNT", customAmountCents = 4000)
+        viewModel.startPaymentFlow(CartState(items = listOf(
+            CartItem(id = "p40", type = CartItemType.ProductItem("product-40"), name = "Producto A", unitPrice = 4000),
+        )), customerId = "customer-A", apertura = "apertura-1")
+        viewModel.submitTip(0)
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        assertEquals("NINGUNA", viewModel.cajaDelAparatoDelCobro)
+        viewModel.processCashPayment(4000); finishCash()
+        assertEquals("NINGUNA", rows.values.single().cajaDelCobro)
+        assertNull("sin gaveta", rows.values.single().cashDrawerSessionId)
+        assertTrue("la principal no recibe la venta", ventasDelCajon().isEmpty())
+    }
+
+    // MARK: - vc-r6 #3 (founder, ronda 7: «A»): la venta de tarjetas lee la caja al tocar «Efectivo», no al abrir la pantalla de pago
+
+    private val ningunaCaja = com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true)
+
+    /**
+     * La cuenta de una venta de tarjetas de $500, como la cobran «Pedidos» y el cobro directo de «Vender tarjeta» (los dos entran por
+     * la cuenta con `cuentaDeTarjetas`). [alEntrarAEfectivo] corre con la pantalla de pago abierta, antes de tocar «Efectivo»;
+     * [antesDeConfirmar], ya en «Efectivo», antes de confirmar el importe. La puerta deja pasar con la caja que el aparato tiene. El
+     * POST del cobro se cae en este arnés: lo que se revisa es la fila apartada antes de la red, que es la que viaja al reintentar.
+     */
+    private suspend fun TestScope.cobrarVentaDeTarjetas(alEntrarAEfectivo: () -> Unit = {}, antesDeConfirmar: () -> Unit = {}) {
+        viewModel.viewModelScope.coroutineContext.job.cancelAndJoin()
+        val red = mockk<ConnectivityMonitor>(relaxed = true)
+        every { red.isConnected } returns MutableStateFlow(true)
+        every { red.isServerReachable } returns MutableStateFlow(true)
+        viewModel = nuevoViewModel(red)
+        coEvery { puerta.revisar() } answers {
+            com.avoqado.pos.cashdrawer.data.PuertaDelCobro.Revision(cajaVigente?.paraElCobro, com.avoqado.pos.cashdrawer.domain.DecisionDeCaja.Pasa)
+        }
+        coEvery { puerta.sesionDelCobro("NINGUNA") } returns null // como la puerta de verdad: «Ninguna» no lleva gaveta
+        assertTrue(viewModel.pasaLaPuertaDeLaCaja("apertura-1"))
+        viewModel.startPaymentFlow(CartState(items = listOf(
+            CartItem(id = "tarjetas", type = CartItemType.CustomAmount, name = "Tarjetas de regalo", unitPrice = 50_000),
+        )), resumeOrderId = "order-tarjetas", apertura = "apertura-1", cuentaDeTarjetas = true)
+        alEntrarAEfectivo()
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        antesDeConfirmar()
+        viewModel.processCashPayment(50_000); finishCash()
+    }
+
+    /**
+     * El caso de Codex: **CAJERA** prepara una tarjeta de regalo de $500 → entra a la pantalla de pago con «Caja principal» → el
+     * **DUEÑO** pasa el aparato a «Ninguna» y llega el sondeo → ella toca «Efectivo». El pago sale con NINGUNA y sin gaveta (límite
+     * declarado: «Sin caja» en el Cierre del día): los $500 no van a la gaveta de la principal.
+     */
+    @Test fun `P1 venta de tarjetas que entro con la principal y el sondeo cambia a Ninguna cobra sin caja al tocar Efectivo`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(principal)
+        cobrarVentaDeTarjetas(alEntrarAEfectivo = { cajaVigente = ningunaCaja })
+        val fila = rows.values.single()
+        assertEquals("NINGUNA", fila.cajaDelCobro)
+        assertNull("sin gaveta: la principal no recibe los \$500", fila.cashDrawerSessionId)
+    }
+
+    /**
+     * Y al revés: entra con el aparato en «Ninguna» → ya en «Efectivo», el **DUEÑO** lo pasa a «Caja principal» (abierta) y llega el
+     * sondeo → ella confirma los $500. El pago sale con PRINCIPAL y en su gaveta.
+     */
+    @Test fun `P1 venta de tarjetas que entro con Ninguna y el sondeo cambia a la principal cobra en la principal al confirmar`() = runTest {
+        coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
+        conCajaDelAparato(ningunaCaja)
+        cobrarVentaDeTarjetas(antesDeConfirmar = { cajaVigente = principal })
+        val fila = rows.values.single()
+        assertEquals("PRINCIPAL", fila.cajaDelCobro)
+        assertEquals("la gaveta de la principal", "drawer-A", fila.cashDrawerSessionId)
+    }
+
+    // MARK: - vc-r7 #2 (founder, ronda 8: «A»): el envío EN LÍNEA de /pay y /fast lleva la gaveta capturada al tocar
+
+    /** La gaveta abierta según el cajón; cambia a drawer-B en cuanto el cobro traduce la suya (el sondeo ya trae la nueva). */
+    private var gavetaAbierta = "drawer-A"
+
+    /**
+     * La gaveta que la puerta da al tocar es drawer-A; en cuanto el cobro la traduce al id del servidor, el **GERENTE** firma drawer-A y
+     * abre drawer-B. El cuerpo que sale con ese argumento lo prueban `CajaDeLaVentaEnElReplayTest` (`/pay` y `/fast`).
+     */
+    private fun conGavetaQueCambiaAlEnviar() {
+        coEvery { cashDrawerRepository.getOpenSession() } answers { sesionLocal(gavetaAbierta, openedAt = 1L) }
+        every { cashDrawerRepository.idDeCajaParaElServidor(any(), any()) } answers { gavetaAbierta = "drawer-B"; firstArg() }
+        every { cashDrawerRepository.cajaDelCobroParaElServidor(any(), any()) } answers { gavetaAbierta = "drawer-B"; firstArg() }
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                importeAceptadoCents = any(), capturaPrevia = any(), lineasDelTicket = any(), cashDrawerSessionId = any(),
+                cashRoundingCents = any(), cashRoundingMode = any(), expectedRemainingCents = any(), cajaDelCobro = any())
+        } returns Result.failure(IOException("sin red"))
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                cashRoundingCents = any(), cashRoundingMode = any(), cajaDelCobro = any(), cashDrawerSessionId = any())
+        } returns Result.failure(IOException("sin red"))
+    }
+
+    private fun fastCon(caja: String, gaveta: String?) = coVerify(exactly = 1) {
+        orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+            cashRoundingCents = any(), cashRoundingMode = any(), cajaDelCobro = caja, cashDrawerSessionId = gaveta)
+    }
+
+    /**
+     * **CAJERA** confirma $45 en «Efectivo» de la cuenta abierta (la gaveta abierta es drawer-A) → antes de que salga el primer envío
+     * el **GERENTE** firma drawer-A y abre drawer-B → el `/pay` en línea lleva drawer-A: el SERVIDOR no la suma a la apertura nueva.
+     */
+    @Test fun `P1 el pay en linea lleva la gaveta capturada al tocar aunque el sondeo ya cambio de gaveta`() = runTest {
+        conGavetaQueCambiaAlEnviar()
+        conCajaDelAparato(principal)
+        open(orderId = "order-A")
+        viewModel.processCashPayment(4500); finishCash()
+        coVerify(exactly = 1) {
+            orderRepository.recordCashPayment("order-A", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                importeAceptadoCents = any(), capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = "drawer-A",
+                cashRoundingCents = any(), cashRoundingMode = any(), expectedRemainingCents = any(), cajaDelCobro = "PRINCIPAL")
+        }
+    }
+
+    /** Lo mismo en la venta rápida: el `/fast` en línea lleva la gaveta del toque (drawer-A), no la que abrió el GERENTE después. */
+    @Test fun `P1 el fast en linea lleva la gaveta capturada al tocar aunque el sondeo ya cambio de gaveta`() = runTest {
+        conGavetaQueCambiaAlEnviar()
+        conCajaDelAparato(principal)
+        viewModel.startPaymentFlow(otroImporte(4500))
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(4500); finishCash()
+        fastCon("PRINCIPAL", "drawer-A")
+    }
+
+    /** Con el aparato en «Ninguna» no hay gaveta: el `/fast` en línea no la lleva (sí su `cajaDelCobro`). */
+    @Test fun `con la caja Ninguna el fast en linea no lleva gaveta`() = runTest {
+        conGavetaQueCambiaAlEnviar()
+        conCajaDelAparato(ningunaCaja)
+        coEvery { puerta.sesionDelCobro("NINGUNA") } returns null
+        viewModel.startPaymentFlow(otroImporte(4500))
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(4500); finishCash()
+        fastCon("NINGUNA", null)
+    }
+
     @Test fun `provisional legacy manual keeps method without fabricated tender`() = runTest {
         provisional()
         val manual = ManualPaymentMethod.values().first()
@@ -541,7 +884,7 @@ class H2H3TenderCaptureTest {
         assertEquals("la cajera de A, aunque la sesión ya sea de Bea", "Ana Original", event.staffName); assertEquals(4500, event.amountCents)
         assertTrue(drawerDao.events.values.none { it.venueId == "venue-B" })
         assertTrue("sin el POST de compatibilidad (N3)", drawerPushes.isEmpty())
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
     @Test fun `zero cash still creates no event or push`() = runTest {
         viewModel.processCashPayment(0); finishCash(); assertDrawer(0)

@@ -61,8 +61,6 @@ class MoreMenuViewModel @Inject constructor(
     private val tpvSettingsRepository: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository,
     private val vigilanteDePedidos: com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea,
     private val pedidosEnLineaRepository: com.avoqado.pos.onlineorders.data.OnlineOrdersRepository,
-    /** Las llegadas del kiosco guardadas sin red (Modo Autoservicio 0.e): también bloquean el cambio de sucursal. */
-    private val pendingReservationDao: com.avoqado.pos.reservations.data.PendingReservationActionDao,
     /** D4: paquetes cobrados por entregar. Default para las pruebas que construyen este ViewModel a mano. */
     private val pendingGrantQueue: com.avoqado.pos.customers.data.PendingGrantQueue? = null,
     /** Retiro con gerente: la cola del cajón también bloquea el cambio de usuario. Default para las pruebas que lo construyen a mano. */
@@ -73,6 +71,8 @@ class MoreMenuViewModel @Inject constructor(
     private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
     /** hz:45c542ef:D1: el dedo en «Cambiar usuario». Default para las pruebas que lo construyen a mano. */
     private val dedoAPin: DedoAPin? = null,
+    /** Varias cajas (Task 17): la caja del aparato, para volver a pintar «Más» cuando cambia. Default para las pruebas a mano. */
+    private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
 ) : ViewModel() {
 
     // MARK: - Pedidos en línea (A3)
@@ -220,6 +220,20 @@ class MoreMenuViewModel @Inject constructor(
     val canManageCashDrawer: Boolean
         get() = roleManager.canManageCashDrawer
 
+    // MARK: - Varias cajas (hz:de3ca3e4:D1, Task 17)
+
+    /** La caja del aparato: «Más» la escucha para volver a pintar «Caja» al pasar a «Ninguna» o volver a una caja. */
+    val cajaDelAparato: StateFlow<com.avoqado.pos.cashdrawer.data.CajaDelAparato?> =
+        cajaDelAparatoStore?.cajaDelAparato ?: MutableStateFlow(null)
+
+    /** Qué entradas de dinero enseña «Más» ([EntradasDeCaja]); [cajaQueQuedoAbierta] sale de [hayCajaQueQuedoAbierta]. */
+    fun entradasDeCaja(cajaQueQuedoAbierta: Boolean): EntradasDeCaja =
+        EntradasDeCaja.de(roleManager.puedeOperarCajon, roleManager.aparatoEnNinguna, cajaQueQuedoAbierta)
+
+    /** En «Ninguna»: ¿quedó abierta en este aparato la caja que abrió antes? (Room, sin red). Fuera de «Ninguna», false. */
+    suspend fun hayCajaQueQuedoAbierta(): Boolean =
+        runCatching { cashDrawerRepository?.sesionQueQuedoAbierta() != null }.getOrDefault(false)
+
     val canAccessKDS: Boolean
         get() = roleManager.canAccessKDS
 
@@ -301,12 +315,6 @@ class MoreMenuViewModel @Inject constructor(
             val blocking = (currentVenueId?.let { paymentSyncService.bloqueantesDeLaSucursal(it) } ?: paymentSyncService.blockingWorkCount()) +
                 (currentVenueId?.let { syncOutbox.blockingWorkCount(it) } ?: 0) +
                 secureStorage.areaTicketRecoveryCount(currentVenueId) +
-                // Cada llegada guarda su sucursal y sólo se manda con esa sucursal activa: cambiar la dejaría esperando.
-                com.avoqado.pos.kiosk.data.KioskTap.pendingFor(
-                    pendingReservationDao.all(),
-                    currentVenueId,
-                    com.avoqado.pos.reservations.data.ReservationRepository.MAX_ATTEMPTS,
-                ) +
                 // D4: un paquete cobrado sólo se entrega con SU sucursal activa.
                 (pendingGrantQueue?.bloqueantes(currentVenueId) ?: 0) +
                 // Retiro con gerente (H6): la cola del cajón sólo se manda con SU sucursal activa; cambiar dejaría el retiro atrás y,

@@ -28,6 +28,17 @@ data class EndOfDaySummary(
      * pendiente llega con `count = 0`. No cuenta para [readyToClose]: avisa, no bloquea.
      */
     val unpaidAreaTickets: UnpaidAreaTickets? = null,
+    /**
+     * Varias cajas (SERVIDOR aditivo, hz:de3ca3e4:D1): como [readyToClose] pero sin contar las cajas abiertas (una caja abierta avisa,
+     * no frena el cierre del día). null = SERVIDOR viejo: manda [readyToClose].
+     */
+    val listoParaCerrar: Boolean? = null,
+    /** Varias cajas: una fila por caja del día. null = SERVIDOR viejo (la pantalla pinta lo de hoy). */
+    val porCaja: List<FilaDeCaja>? = null,
+    /** Las filas + «Sin caja» en «debe haber»; «contado» y «diferencia», sólo de las filas. */
+    val porCajaTotal: TotalPorCaja? = null,
+    /** El efectivo del día que no entró a ninguna caja (aparatos en «Ninguna», cobrado sin caja abierta…), con signo. null = sin dato. */
+    val sinCajaCents: Int? = null,
 ) {
     /** El renglón «Redondeo de efectivo» en centavos, o null si no se enseña (no vino o es 0). */
     val redondeoCents: Int? get() = cashRounding?.let { kotlin.math.round(it * 100).toInt() }?.takeIf { it != 0 }
@@ -93,6 +104,31 @@ data class OpenDrawer(
     val openedByName: String = "",
     val openedAt: String = "",
     val startingAmountCents: Int = 0,
+    /** Varias cajas (aditivo): «Caja principal» o el nombre de la caja extra. */
+    val cajaNombre: String? = null,
+)
+
+/**
+ * Una caja en el «Cierre del día» (Task 8 del SERVIDOR). «Debe haber» = el esperado firmado de cada sesión cerrada + el de ahora de cada
+ * abierta; «contado» y «diferencia», sólo de las cerradas con conteo (null si no hay). Sin `cash-drawer:view-expected`, «debe haber» y
+ * «diferencia» llegan null (conteo ciego). [cajaId] null = la principal.
+ */
+@Serializable
+data class FilaDeCaja(
+    val cajaId: String? = null,
+    val nombre: String = "",
+    val abierta: Boolean = false,
+    val debeHaberCents: Int? = null,
+    val contadoCents: Int? = null,
+    val diferenciaCents: Int? = null,
+    val enCursoCents: Int? = null,
+)
+
+@Serializable
+data class TotalPorCaja(
+    val debeHaberCents: Int? = null,
+    val contadoCents: Int? = null,
+    val diferenciaCents: Int? = null,
 )
 
 @Serializable

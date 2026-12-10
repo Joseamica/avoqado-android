@@ -5,9 +5,22 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 @Singleton
-class RoleManager @Inject constructor(
+class RoleManager internal constructor(
     private val secureStorage: SecureStorage,
+    /**
+     * Varias cajas (hz:de3ca3e4:D1, Task 17): ¿este aparato está en «Ninguna»? Lo lee [canManageCashDrawer]. Las pruebas que construyen
+     * `RoleManager(storage)` no tienen caja: nunca «Ninguna», como hoy.
+     */
+    private val aparatoEnNingunaDe: () -> Boolean,
 ) {
+    /** Para las pruebas (y quien no tiene caja del aparato): el aparato nunca está en «Ninguna». */
+    constructor(secureStorage: SecureStorage) : this(secureStorage, { false })
+
+    /** Hilt y Guice: la caja del aparato sale del almacén de la sucursal de la sesión. */
+    @Inject
+    constructor(secureStorage: SecureStorage, cajas: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore) :
+        this(secureStorage, { cajas.confirmadaDe(secureStorage.venueId ?: "")?.ninguna == true })
+
     val role: String
         get() = secureStorage.userRole?.uppercase() ?: "VIEWER"
 
@@ -368,7 +381,8 @@ class RoleManager @Inject constructor(
         get() = role in MANAGER_UP
 
     /**
-     * Cash-drawer ops (open/close/pay-in-out): CASHIER, MANAGER, ADMIN, OWNER, SUPERADMIN
+     * Cash-drawer ops (open/close/pay-in-out): CASHIER, MANAGER, ADMIN, OWNER, SUPERADMIN, y el aparato NO está en «Ninguna»
+     * (varias cajas, Task 17: en «Ninguna» no hay caja que operar; la puerta del cobro ya deja pasar antes de mirar esto).
      *
      * ⚠️ DIVERGE (E5): el server gobierna el cajón con `payments:create` (abrir,
      * ingreso, retiro, cerrar) y `payments:read` (ver) — y el WAITER tiene los
@@ -378,7 +392,21 @@ class RoleManager @Inject constructor(
      * es dinero. Decisión del founder.
      */
     val canManageCashDrawer: Boolean
+        get() = puedeOperarCajon && !aparatoEnNinguna
+
+    /**
+     * El puesto que opera el cajón, sin mirar la caja del aparato (lo de [canManageCashDrawer] antes de varias cajas). Lo usa «Más»
+     * para dejar «Caja» a la vista en «Ninguna» mientras quede abierta la caja que se abrió antes de pasar a «Ninguna».
+     */
+    val puedeOperarCajon: Boolean
         get() = role in setOf("CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
+
+    /**
+     * Varias cajas (hz:de3ca3e4:D1, Task 17): el aparato está en «Ninguna» (no lleva caja). Ahí no hay «Caja» en «Más» ni «Abrir caja»;
+     * la puerta del cobro deja pasar sin mirar [canManageCashDrawer]. Si no se puede leer, como hoy: no está en «Ninguna».
+     */
+    val aparatoEnNinguna: Boolean
+        get() = runCatching { aparatoEnNingunaDe() }.getOrDefault(false)
 
     /**
      * Pantalla de cocina — espejo EXACTO de `orders:update`, el permiso de las rutas que la OPERAN (LISTO, deshacer,
@@ -450,6 +478,13 @@ class RoleManager @Inject constructor(
      */
     val canConfigureCashMachine: Boolean
         get() = hasVenuePermission("cash-machine:configure", fallbackRoles = MANAGER_UP)
+
+    /**
+     * Varias cajas (hz:de3ca3e4:D1): administrar las cajas de la sucursal y cambiar de caja a un aparato (`cash-registers:manage`; de
+     * fábrica gerente, admin y dueño). Espejo por nombre EXACTO del SERVIDOR; el juez sigue siendo él. Lo usan «Más» y la puerta.
+     */
+    val canManageCashRegisters: Boolean
+        get() = hasVenuePermission("cash-registers:manage", fallbackRoles = MANAGER_UP)
 
     /**
      * D2: aplicar un descuento a la cuenta (`discounts:apply`; de fábrica mesero, cajero y gerente para arriba). Lo pide el descuento

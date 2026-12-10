@@ -604,7 +604,11 @@ internal fun OrderDiscountsContent(
 ) {
     val discounts by discountsRepository.discounts.collectAsState()
     val cartState by cartViewModel.cartState.collectAsState()
-    val orderDiscounts = discounts.filter { it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
+    // hz:3f9045b4:D2: la lista se vuelve a pedir al abrir, para que un cupón puesto en el panel en pleno turno ya no salga aquí
+    // (lo que ya está en el carrito se queda, como Square). Sin red sigue la guardada.
+    LaunchedEffect(Unit) { discountsRepository.fetchDiscounts(enFondo = true) }
+    // hz:3f9045b4:D2: los de cupón no se ofrecen; se dan con su código.
+    val orderDiscounts = discounts.filter { it.seOfreceEnCaja && it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER }
     var showManualDiscount by remember { mutableStateOf(false) }
     // f998c8: con «Pedir motivo», el descuento elegido espera su motivo antes de ponerse (como Toast).
     var esperandoMotivo by remember { mutableStateOf<Discount?>(null) }
@@ -1005,13 +1009,19 @@ private fun CouponsSubView(
             OutlinedTextField(
                 value = couponCode,
                 onValueChange = {
-                    couponCode = it.uppercase()
+                    // hz:9520ac8a:D2: sin `uppercase()` aquí (se comía letras con el autocompletado; visto en la D3). El código viaja en
+                    // mayúsculas desde `validateCoupon`, y el teclado ya escribe en mayúsculas.
+                    couponCode = it
                     validatedCoupon = null
                     errorMessage = null
                 },
                 label = { Text("Código de cupón") },
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(
+                    capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.Characters,
+                    autoCorrectEnabled = false,
+                ),
             )
 
             PrimaryButton(

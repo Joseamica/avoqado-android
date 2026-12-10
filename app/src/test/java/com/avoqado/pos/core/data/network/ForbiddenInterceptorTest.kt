@@ -70,7 +70,7 @@ class ForbiddenInterceptorTest {
         // El mensaje del server es para depurar ("Permission 'orders:create'
         // required"); lo que ve el mesero tiene que estar en su idioma y decirle qué
         // hacer, nombrando la ACCIÓN que le bloquearon y nunca el código técnico.
-        val shown = errorNotifier.forbiddenError.value
+        val shown = errorNotifier.forbiddenError.value?.mensaje
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «abrir una cuenta».",
             shown,
@@ -92,7 +92,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -105,7 +105,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -124,7 +124,7 @@ class ForbiddenInterceptorTest {
             .build()
         client.newCall(request).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -137,7 +137,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -150,16 +150,16 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
     fun `clear resets error to null`() {
         errorNotifier.notify("some error")
-        assertEquals("some error", errorNotifier.forbiddenError.value)
+        assertEquals("some error", errorNotifier.forbiddenError.value?.mensaje)
 
         errorNotifier.clear()
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     // MARK: - Un 403 que NO viene de nuestra API no es falta de permiso
@@ -182,7 +182,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -196,7 +196,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -205,7 +205,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -219,7 +219,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     // MARK: - El candado de PLAN tampoco es falta de permiso
@@ -240,7 +240,7 @@ class ForbiddenInterceptorTest {
 
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -256,8 +256,37 @@ class ForbiddenInterceptorTest {
 
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «anular artículos».",
-            errorNotifier.forbiddenError.value,
+            errorNotifier.forbiddenError.value?.mensaje,
         )
+    }
+
+    // hz:ddfcd1d0:D5 (full-testing en la D3, F1): el «no» de una sucursal con las ventas apagadas no es falta de permiso.
+    @Test
+    fun `403 de ventas apagadas dice ventas apagadas y no manda a revisar permisos`() {
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"message":"La sucursal \"Centro\" no está habilitada para registrar ventas","code":"VENUE_SALES_DISABLED","errorName":"Error"}"""),
+        )
+
+        client.newCall(Request.Builder().url(server.url("/")).build()).execute()
+
+        assertEquals(ErrorNotifier.TITULO_VENTAS_APAGADAS, errorNotifier.forbiddenError.value?.titulo)
+        assertEquals(ErrorNotifier.VENTAS_APAGADAS, errorNotifier.forbiddenError.value?.mensaje)
+    }
+
+    @Test
+    fun `un 403 de permiso despues del de ventas apagadas recupera su titulo`() {
+        errorNotifier.notify("x", ErrorNotifier.TITULO_VENTAS_APAGADAS)
+        server.enqueue(
+            MockResponse()
+                .setResponseCode(403)
+                .setBody("""{"error":"Forbidden","message":"Permission 'orders:void' required","required":"orders:void"}"""),
+        )
+
+        client.newCall(Request.Builder().url(server.url("/")).build()).execute()
+
+        assertEquals(ErrorNotifier.TITULO_SIN_PERMISO, errorNotifier.forbiddenError.value?.titulo)
     }
 
     // MARK: - PIN de autorización de gerente
@@ -289,7 +318,7 @@ class ForbiddenInterceptorTest {
         val retried = server.takeRequest()
         assertEquals("tok_abc", retried.getHeader("X-Permission-Override"))
         // Éxito: no se pinta el diálogo de "no tienes permiso".
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     /**
@@ -353,7 +382,7 @@ class ForbiddenInterceptorTest {
         // Nadie esperó a un humano dentro de la llamada.
         assertNull(coordinator.askedFor)
         // Y el cajero SÍ se entera: no es un "no" mudo.
-        assertNotNull(errorNotifier.forbiddenError.value)
+        assertNotNull(errorNotifier.forbiddenError.value?.mensaje)
         // Una sola petición: no hubo reintento.
         assertEquals(1, server.requestCount)
     }
@@ -373,7 +402,7 @@ class ForbiddenInterceptorTest {
 
         assertEquals(403, response.code)
         assertEquals("orders:merge", coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -395,7 +424,7 @@ class ForbiddenInterceptorTest {
         assertNull(coordinator.askedFor)
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «fusionar cuentas».",
-            errorNotifier.forbiddenError.value,
+            errorNotifier.forbiddenError.value?.mensaje,
         )
     }
 
@@ -420,7 +449,7 @@ class ForbiddenInterceptorTest {
         assertEquals("orders:merge", coordinator.askedFor)
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «fusionar cuentas».",
-            errorNotifier.forbiddenError.value,
+            errorNotifier.forbiddenError.value?.mensaje,
         )
     }
 
@@ -440,7 +469,7 @@ class ForbiddenInterceptorTest {
         assertNull(coordinator.askedFor)
         assertEquals(
             "No tienes permiso para hacer esto. Pídele a un administrador que te active «fusionar cuentas».",
-            errorNotifier.forbiddenError.value,
+            errorNotifier.forbiddenError.value?.mensaje,
         )
     }
 
@@ -458,7 +487,7 @@ class ForbiddenInterceptorTest {
         client.newCall(Request.Builder().url(server.url("/x")).build()).execute()
 
         assertNull(coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -475,7 +504,7 @@ class ForbiddenInterceptorTest {
         client.newCall(Request.Builder().url(server.url("/x")).build()).execute()
 
         assertNull(coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     @Test
@@ -496,7 +525,7 @@ class ForbiddenInterceptorTest {
         // El replay del outbox corre solo: pedirle un código a nadie dejaría el
         // hilo de red bloqueado hasta el timeout. Va a cuarentena, como siempre.
         assertNull(coordinator.askedFor)
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 
     /**
@@ -530,7 +559,7 @@ class ForbiddenInterceptorTest {
 
         // Ni modal, ni teclado de gerente: el 403 vuelve tal cual y quien llamó
         // decide qué hacer con él (aquí, seguir con la opción de tarjeta viva).
-        assertNull(errorNotifier.forbiddenError.value)
+        assertNull(errorNotifier.forbiddenError.value?.mensaje)
         assertNull(coordinator.askedFor)
         assertEquals(403, response.code)
         assertEquals(1, server.requestCount)
@@ -557,6 +586,6 @@ class ForbiddenInterceptorTest {
 
         // Se afirma que AVISA, no el texto exacto: cómo se nombra el permiso es
         // asunto de `ServerErrorText`/`PermissionLabels` y tiene sus propios tests.
-        assertNotNull(errorNotifier.forbiddenError.value)
+        assertNotNull(errorNotifier.forbiddenError.value?.mensaje)
     }
 }

@@ -214,7 +214,11 @@ class PayLaterQueue @Inject constructor(
         withContext(io) { bloque().also { _filas.value = leerTodas() } }
     }
 
-    suspend fun guardar(fila: PayLaterRow): Boolean = conCandado { escribir(fila.id, json.encodeToString(fila)) }
+    suspend fun guardar(fila: PayLaterRow): Boolean {
+        // hz:ddfcd1d0:D5: una sucursal que no vende (almacén o ventas apagadas) no guarda ventas «Pagar después», ni sin red.
+        if (!secureStorage.avisoSinVentasDe(fila.venueId).isNullOrBlank()) return false
+        return conCandado { escribir(fila.id, json.encodeToString(fila)) }
+    }
 
     /** Cambia la fila [id] tal como está AHORA en disco. false si ya no existe (nada revive). */
     suspend fun cambiar(id: String, cambio: (PayLaterRow) -> PayLaterRow): Boolean = conCandado {

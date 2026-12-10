@@ -219,7 +219,7 @@ class PaymentFlowViewModelTest {
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "fast-pay-1", receiptAccessKey = null))
 
         coEvery {
-            cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any())
+            cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any())
         } returns null
 
         coEvery {
@@ -3890,7 +3890,7 @@ class PaymentFlowViewModelTest {
         )
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     /** El efectivo real SÍ tiene que seguir entrando al arqueo. */
@@ -3918,7 +3918,7 @@ class PaymentFlowViewModelTest {
         // Rediseño r9: con apartado de efectivo puro (el repositorio de cobros de esta prueba lo acepta) la venta entra al arqueo
         // por su salida de `EN_VUELO` (`SalidaDelApartadoRoomTest`), no por el ViewModel.
         coVerify(exactly = 1) { cashPaymentRepository.reservarCobro(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), lineasDelTicket = any()) }
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -3960,7 +3960,7 @@ class PaymentFlowViewModelTest {
         assertEquals(400, success.totalAmount)
         // Rediseño r9: el cajón lo anota la salida de `EN_VUELO` con la MISMA función (`OrderRepository.importeCobradoEnEfectivo`),
         // fijada con su 2xx en `CashDrawerVentaDadaPorCobradaTest`.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -4342,7 +4342,7 @@ class PaymentFlowViewModelTest {
         assertEquals(29500, exito.changeAmount)
         assertEquals("venta 175 + propina 20 + Rappi 10", 20500, exito.totalAmount)
         // Con apartado puro, SalidaDelApartado anota los 20500 (RetenidoEnElApartadoDevelopTest); el VM no los duplica.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         val llaveDelApartado = slot<String>()
         coVerify(exactly = 1) {
             cashPaymentRepository.reservarCobro(
@@ -4564,7 +4564,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashPreset(tenderedCents = 0)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -6922,6 +6922,7 @@ class PaymentFlowViewModelTest {
     private fun conLaCajaDeLaCopia() {
         coEvery { cashDrawerRepository.getOpenSession() } returns cajaAbierta("caja-local")
         every { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
         every { cashDrawerRepository.cajasQueEsperanSuApertura() } returns emptySet()
     }
 
@@ -7039,7 +7040,9 @@ class PaymentFlowViewModelTest {
         // Tras confirmar, la caja abierta ya es otra: el envío conserva la que se leyó al confirmar.
         coEvery { cashDrawerRepository.getOpenSession() } returnsMany listOf(cajaAbierta("caja-local"), cajaAbierta("otra-caja"))
         every { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
         every { cashDrawerRepository.idDeCajaParaElServidor("otra-caja", any()) } returns "otra-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("otra-caja", any()) } returns "otra-servidor"
         every { cashDrawerRepository.cajasQueEsperanSuApertura() } returns emptySet()
         alCobrarEnEfectivo(
             Result.success(
@@ -7267,8 +7270,9 @@ class PaymentFlowViewModelTest {
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) }
     }
 
+    /** vc-r7 #2 (founder, ronda 8: «A»): un cobro NORMAL tampoco es captura previa, pero ya manda su gaveta (la del toque). */
     @Test
-    fun `un cobro NORMAL no manda caja en el primer envio`() = runTest {
+    fun `un cobro NORMAL manda su gaveta en el primer envio sin ser captura previa`() = runTest {
         conLaCajaDeLaCopia()
         alCobrarEnEfectivo(cobroRegistrado(amount = 6000, retenido = 6000))
         viewModel.startPaymentFlow(carritoDeLaCopia(), resumeOrderId = "o1")
@@ -7277,7 +7281,7 @@ class PaymentFlowViewModelTest {
 
         coVerify(exactly = 1) {
             orderRepository.recordCashPayment("o1", 6000, any(), 0, any(), any(), null, null, capturedVenueId = any(),
-                capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = null)
+                capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = "caja-servidor")
         }
         coVerify(exactly = 1) {
             cashPaymentRepository.reservarCobro(
@@ -7287,7 +7291,7 @@ class PaymentFlowViewModelTest {
                 enLugarDe = any(), lineasDelTicket = any(), restanteEsperadoCents = null,
             )
         }
-        verify(exactly = 0) { cashDrawerRepository.idDeCajaParaElServidor(any(), any()) }
+        verify(exactly = 1) { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") }
     }
 
     // MARK: - Final fix (F1, I-2): el cobro CON RED de este aparato pone al día la copia de «Pedidos»

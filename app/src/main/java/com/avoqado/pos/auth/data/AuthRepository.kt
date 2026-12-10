@@ -1,6 +1,7 @@
 package com.avoqado.pos.auth.data
 
 import android.util.Log
+import com.avoqado.pos.auth.data.model.marca
 import com.avoqado.pos.auth.data.model.AuthError
 import com.avoqado.pos.auth.data.model.GoogleCodeRequest
 import com.avoqado.pos.auth.data.model.GoogleConfigResponse
@@ -155,6 +156,7 @@ class AuthRepository @Inject constructor(
                 permisosVigentes = primaryVenue.permisosVigentes,
             )
             secureStorage.venuesList = venues.map { it.toStoredVenue() }
+            secureStorage.anotarMarcas(venues.map { it.marca() })
             venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
         }
         if (instalada == null) {
@@ -335,6 +337,7 @@ class AuthRepository @Inject constructor(
             // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
             // la leen varias pantallas y el dato quedaba viejo igual.
             secureStorage.venuesList = listOf(venue.toStoredVenue())
+            secureStorage.anotarMarcas(user.venues.map { it.marca() })
 
             // 🔴 La venta se atribuye a quien acaba de entrar. Sin esto, entra Ana y las ventas
             // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
@@ -494,6 +497,7 @@ class AuthRepository @Inject constructor(
             secureStorage.guardarRotadaDeLaHuellaSiSigue(refreshToken, response.refreshToken)
             val instalada = secureStorage.instalarSiSigue(sello) {
                 secureStorage.updateTokens(accessToken = response.accessToken, refreshToken = response.refreshToken)
+                secureStorage.anotarMarcas(response.marcasDeSucursal)
                 if (secureStorage.restoreBiometricSession(venue)) {
                     secureStorage.userId?.let { venderComoQuienEntra(it, null, null, secureStorage.userEmail) }
                 }
@@ -546,6 +550,8 @@ class AuthRepository @Inject constructor(
                 // Sesión, sucursal y llave se leen en un solo paso: entre mirar y leer no se cuela otra persona.
                 val vigente = secureStorage.refreshSiSigue(sello, venueId) ?: return@enExclusiva Ligado.NO
                 val tokens = apiService.refreshToken(RefreshRequest(vigente, venueId = venueId))
+                // hz:ddfcd1d0:D5: es un dato de las sucursales, no de la sesión: se guarda aunque la sesión ya sea otra.
+                secureStorage.anotarMarcas(tokens.marcasDeSucursal)
                 // Si mientras tanto entró otra persona o se cerró la sesión, no se pisa (Codex, D9 del Cambio, 29-oct).
                 if (!secureStorage.updateTokensSiSigue(vigente, tokens.accessToken, tokens.refreshToken)) {
                     Log.w("🔄", "La sesión cambió mientras se ligaba al venue: no se guarda")

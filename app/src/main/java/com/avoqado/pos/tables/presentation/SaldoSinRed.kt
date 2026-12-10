@@ -13,10 +13,24 @@ internal const val SALDO_NO_RECUPERADO =
     "No se pudo recuperar el saldo completo de esta cuenta. Conéctate y reabre la cuenta antes de cobrar; tus productos siguen guardados."
 internal const val CUENTA_SE_ACTUALIZA = "La cuenta se está actualizando. Intenta en un momento."
 internal const val CAMBIOS_SIN_SINCRONIZAR = "Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen."
+/** hz:d8f737a3:D1: un rechazo no se sincroniza nunca: sale cuando un gerente lo marca resuelto. No se manda a esperar. */
+internal const val MESA_CAMBIO_RECHAZADO =
+    "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de cobrarla."
+internal const val PRE_CUENTA_CON_RECHAZO =
+    "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de imprimir la pre-cuenta."
+internal const val PRE_CUENTA_CON_PENDIENTES = "Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen."
+internal const val PRE_CUENTA_SIN_CONEXION = "La cuenta no se pudo actualizar: la pre-cuenta sale cuando vuelva la conexión."
+/** Un efectivo rechazado se revisa como cobro (no tiene «Marcar resuelta»): el mismo aviso que ya usa «Pagar». */
+internal fun motivoDeRechazo(hayCobro: Boolean): String = if (hayCobro) MESA_COBRO_POR_REVISAR else MESA_CAMBIO_RECHAZADO
+internal fun avisoDePreCuentaConCambios(trabajo: com.avoqado.pos.core.data.sync.TrabajoSinResolver): String = when {
+    trabajo.cobroRechazado -> MESA_COBRO_POR_REVISAR
+    trabajo.rechazados > 0 -> PRE_CUENTA_CON_RECHAZO
+    else -> PRE_CUENTA_CON_PENDIENTES
+}
 /** D45: un cobro de la cuenta que ESTE aparato guardó en la cola de COBROS y el SERVIDOR todavía no cuenta (la regla de la bandeja). */
 internal const val MESA_COBRO_SIN_SINCRONIZAR = "Esperando que suba el pago anterior"
 internal const val MESA_COBRO_POR_REVISAR =
-    "Esta mesa tiene un cobro por revisar: un gerente lo resuelve en Operaciones por revisar antes de cobrarla otra vez."
+    "Esta mesa tiene un cobro por revisar: no la vuelvas a cobrar todavía. Un gerente lo ve en Operaciones por revisar."
 internal const val MESA_COBROS_SIN_LEER = "No se pudo revisar si esta mesa tiene cobros sin sincronizar. Intenta de nuevo."
 /** D62: la cuenta que se quiere fusionar tiene un cobro en la cola de COBROS de ESTE aparato (la misma regla del D45). */
 internal const val FUSIONAR_COBRO_SIN_SINCRONIZAR =
@@ -88,7 +102,10 @@ internal sealed interface SaldoSinRed {
 internal fun saldoDeMesaProvisional(rondas: Map<String, List<CartItem>>, filas: List<FilaDeLaOrden>): SaldoSinRed {
     val enCamino = setOf(SyncIntentEntity.STATUS_PENDING, SyncIntentEntity.STATUS_HELD)
     val tipos = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
-    // Dividir, juntar, mover, descuentos, cancelar o un rechazo: la cuenta ya no es la suma de lo que le registró esta tablet.
+    filas.filter { it.estado == SyncIntentEntity.STATUS_REJECTED }.takeIf { it.isNotEmpty() }?.let { rechazadas ->
+        return SaldoSinRed.EnGris(motivoDeRechazo(rechazadas.any { it.tipo == SyncIntentTypes.PAY_CASH }))
+    }
+    // Dividir, juntar, mover, descuentos o cancelar: la cuenta ya no es la suma de lo que le registró esta tablet.
     if (filas.any { it.estado !in enCamino || it.tipo !in tipos }) return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     // Sin su apertura en la cola, el servidor ya pudo conocerla (B2b): espera al internet.
     if (filas.none { it.tipo == SyncIntentTypes.OPEN_TABLE }) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
@@ -174,8 +191,11 @@ internal fun saldoDeMesaDelServidor(
     val enCamino = setOf(SyncIntentEntity.STATUS_PENDING, SyncIntentEntity.STATUS_HELD)
     val cuentan = enCamino + SyncIntentEntity.STATUS_ACKED
     val dinero = setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
-    // Un rechazo, otro cambio sin subir (descuento, dividir, juntar…) o un cobro en otra cola: la cuenta ya no es foto + lo propio.
-    if (filas.any { it.estado == SyncIntentEntity.STATUS_REJECTED || (it.estado in enCamino && it.tipo !in dinero) } || cobroFueraDeLaCola)
+    filas.filter { it.estado == SyncIntentEntity.STATUS_REJECTED }.takeIf { it.isNotEmpty() }?.let { rechazadas ->
+        return SaldoSinRed.EnGris(motivoDeRechazo(rechazadas.any { it.tipo == SyncIntentTypes.PAY_CASH }))
+    }
+    // Otro cambio sin subir (descuento, dividir, juntar…) o un cobro en otra cola: la cuenta ya no es foto + lo propio.
+    if (filas.any { it.estado in enCamino && it.tipo !in dinero } || cobroFueraDeLaCola)
         return SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR)
     if (foto == null) return SaldoSinRed.EnGris(when {
         filas.any { it.tipo == SyncIntentTypes.PAY_CASH && it.estado in enCamino } -> COBRO_AQUI_SIN_SUBIR

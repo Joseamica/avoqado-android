@@ -1,5 +1,6 @@
 package com.avoqado.pos.inventory.presentation.purchaseorders
 
+import android.os.SystemClock
 import androidx.compose.foundation.background
 import androidx.compose.runtime.LaunchedEffect
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -41,7 +42,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,12 +53,17 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.designsystem.components.DateVisualTransformation
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.inventory.data.ArticuloYaPedido
 import com.avoqado.pos.inventory.data.CreatePOItemRequest
+import com.avoqado.pos.inventory.data.lineasDeYaPedido
+import com.avoqado.pos.inventory.data.yaPedidoSigueVigente
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -118,6 +126,22 @@ fun CreatePurchaseOrderSheet(
     var showProductPicker by remember { mutableStateOf(false) }
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
+    // hz:77bc0e80:D54 — «Ya pedido»: se pregunta al servidor al cambiar los artículos y al volver a la app; no se relee solo con
+    // la hoja abierta (dirección B, founder 9-dic: sin consultas de fondo). Sólo avisa; si la consulta falla, no hay red o tarda
+    // más de 10 s, no se enseña nada (tampoco un aviso de antes).
+    val idsDeLaOrden = selectedItems.map { it.productId }.sorted()
+    var vueltasALaApp by remember { mutableIntStateOf(0) }
+    LifecycleResumeEffect(Unit) {
+        vueltasALaApp++
+        onPauseOrDispose { }
+    }
+    val leidoEnMs = remember { longArrayOf(0L) }
+    val yaPedido by produceState(emptyMap<String, ArticuloYaPedido>(), idsDeLaOrden, vueltasALaApp) {
+        // Un aviso viejo no se queda a la vista mientras llega el nuevo (Codex r4 #2).
+        if (!yaPedidoSigueVigente(leidoEnMs[0], SystemClock.elapsedRealtime())) value = emptyMap()
+        value = withTimeoutOrNull(10_000) { viewModel.yaPedidoDe(idsDeLaOrden) } ?: emptyMap()
+        leidoEnMs[0] = SystemClock.elapsedRealtime()
+    }
 
     if (invSheetError != null) {
         AvoqadoDialog(
@@ -303,6 +327,15 @@ fun CreatePurchaseOrderSheet(
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
+                                yaPedido[item.productId]?.let { pedido ->
+                                    lineasDeYaPedido(pedido).forEach { linea ->
+                                        Text(
+                                            text = linea,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
                             }
                         }
                         // Quantity controls + remove

@@ -41,7 +41,9 @@ import kotlin.math.abs
 
 private const val TAG = "🔁 SyncOutbox"
 
-data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int) {
+data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int,
+    /** hz:d8f737a3:D1: entre los rechazados hay un cobro en efectivo (se revisa como cobro, no se «marca resuelto»). */
+    val cobroRechazado: Boolean = false) {
     val enCamino: Int get() = intents - rechazados
 }
 
@@ -380,6 +382,9 @@ class SyncOutbox @Inject constructor(
         if (tarjetaDelPlano != null && expectedActorStaffId != null) check(actor == expectedActorStaffId && secureStorage.venueId == venueId) {
             "Cambió la sesión. Vuelve a abrir la mesa."
         }
+        // hz:ddfcd1d0:D5: en una sucursal que no vende (almacén o ventas apagadas) no se encola abrir mesa, ronda ni efectivo, ni sin
+        // red. Lo demás (liberar una mesa, marcas de cocina…) sigue como siempre.
+        if (type in TIPOS_DE_VENTA) secureStorage.avisoSinVentasDe(venueId)?.takeIf { it.isNotBlank() }?.let { error(it) }
         val originalPayload = json.encodeToString(JsonObject.serializer(), payload)
         // D5 · B2b, punto de paso ②: antes de escribirse. Si el disco falla, no se encola (y el llamador lo dice).
         if (type !in TIPOS_QUE_NO_TOCAN_LA_FOTO) fotos?.let { f ->
@@ -760,16 +765,16 @@ class SyncOutbox @Inject constructor(
 
     /**
      * 🔴 EL PAYLOAD QUE SALE AL SERVIDOR: el de disco, con la caja de la venta TRADUCIDA al id del servidor
-     * (`CashDrawerRepository.idDeCajaParaElServidor`). Una caja local sin alias se QUITA: nunca sale un id que el servidor no
-     * conoce, y sin el campo el intent sube como hoy. Lo de disco no cambia: la captura Q15 sigue siendo la original. Un intent
-     * sin caja sale tal cual.
+     * (`CashDrawerRepository.cajaDelCobroParaElServidor`): el alias, o la llave de su apertura si ésta sigue en la cola (salida A,
+     * el SERVIDOR la resuelve); con la apertura rechazada se QUITA y el intent sube como hoy. Lo de disco no cambia: la captura Q15
+     * sigue siendo la original. Un intent sin caja sale tal cual.
      */
     private fun payloadParaElCable(row: SyncIntentEntity): JsonObject {
         val payload = json.decodeFromString(JsonObject.serializer(), row.payloadJson)
         val campo = com.avoqado.pos.cashdrawer.data.PendingCashSales.CAMPO_DE_LA_CAJA
         if ((row.type != SyncIntentTypes.PAY_CASH && row.type != SyncIntentTypes.OPEN_TABLE) || !payload.containsKey(campo)) return payload
         val traducida = (payload[campo] as? JsonPrimitive)?.takeIf { it.isString }?.content
-            ?.let { cajon.idDeCajaParaElServidor(it, row.venueId) }
+            ?.let { cajon.cajaDelCobroParaElServidor(it, row.venueId) }
             ?.takeIf { it.isNotBlank() && it.length <= 64 }
         return if (traducida == null) JsonObject(payload - campo) else JsonObject(payload + (campo to JsonPrimitive(traducida)))
     }
@@ -984,15 +989,19 @@ class SyncOutbox @Inject constructor(
             var intents = 0
             var rechazados = 0
             var cobrado = 0
+            var cobroRechazado = false
             val tipos = mutableSetOf<String>()
             for (fila in filas) {
                 if (fila.type.liberaLaMesa() || !tocaLaOrden(fila.payloadJson, ids)) continue
                 intents++
-                if (fila.status == SyncIntentEntity.STATUS_REJECTED) rechazados++
+                if (fila.status == SyncIntentEntity.STATUS_REJECTED) {
+                    rechazados++
+                    if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobroRechazado = true
+                }
                 tipos += fila.type
                 if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobrado = Math.addExact(cobrado, importeDelEfectivo(fila.payloadJson))
             }
-            return TrabajoSinResolver(intents, rechazados, tipos, cobrado)
+            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado)
         }
 
         internal fun importeDelEfectivo(payloadJson: String): Int {
@@ -1028,6 +1037,8 @@ class SyncOutbox @Inject constructor(
          */
         internal val TIPOS_QUE_NO_TOCAN_LA_FOTO = setOf(SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH,
             SyncIntentTypes.KDS_ITEM_PROGRESS, SyncIntentTypes.KDS_TICKET_MARK, "CLEAR_TABLE")
+        /** hz:ddfcd1d0:D5: lo que crea o cobra una venta. Una sucursal que no vende no lo encola. */
+        internal val TIPOS_DE_VENTA = setOf(SyncIntentTypes.OPEN_TABLE, SyncIntentTypes.ADD_ITEMS, SyncIntentTypes.PAY_CASH)
         /** El tipo de intent que MUEVE DINERO EN EFECTIVO. Espejo exacto del `SyncIntentType` del server. */
         internal const val TIPO_PAGO_EN_EFECTIVO = "PAY_CASH"
 

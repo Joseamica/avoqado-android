@@ -18,6 +18,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
@@ -205,6 +206,8 @@ class OrderRepository @Inject constructor(
          * app tras un 201 sin la cortesía confirmada. Quien cobra conserva la llave y la creación sigue incierta. Los demás, true.
          */
         val rechazoDeLaApi: Boolean = true,
+        /** D7 B (hz:ca384958:D7): el 409 `ORDER_TOTAL_CHANGED` de crear una venta con premio. null en cualquier otro rechazo. */
+        val totalCambiado: com.avoqado.pos.pos.data.model.TotalCambiado? = null,
     ) : Exception(message)
 
     /**
@@ -231,6 +234,9 @@ class OrderRepository @Inject constructor(
         IllegalStateException("El resultado del cobro está por confirmar. Se conservó para revisión; no vuelvas a cobrar.", causa)
 
     companion object {
+        /** hz:f32fb920:D9: el 403 del cobro rápido, en llano. */
+        const val COBRO_RECHAZADO_SIN_PERMISO = "No tienes permiso para cobrar esto. Pídele a un gerente que lo cobre o que te dé el permiso."
+
         private const val CODIGO_PRECIO_CAMBIADO = "ORDER_PRICE_CHANGED"
 
         /**
@@ -244,6 +250,46 @@ class OrderRepository @Inject constructor(
             val lista = (raiz["details"] as? JsonObject)?.get("priceChanges") as? JsonArray ?: return emptyList()
             return lista.mapNotNull { runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull() }
         }
+
+        private const val CODIGO_TOTAL_CAMBIADO = "ORDER_TOTAL_CHANGED"
+
+        /**
+         * 🔴 DINERO. D7 B: el 409 `ORDER_TOTAL_CHANGED` al crear una venta con premio (pesos en el cuerpo, centavos en el modelo). PURA. Sólo
+         * con ese `code` y los números legibles (`amountDue`, `stampReward`); otro código, un proxy o basura dan null y el rechazo se lee
+         * como siempre. Un descuento o un precio ilegible se salta.
+         */
+        fun leerTotalCambiado(body: String): com.avoqado.pos.pos.data.model.TotalCambiado? = runCatching {
+            val raiz = errorParserJson.parseToJsonElement(body) as? JsonObject ?: return null
+            if ((raiz["code"] as? JsonPrimitive)?.contentOrNull != CODIGO_TOTAL_CAMBIADO) return null
+            val d = raiz["details"] as? JsonObject ?: return null
+            (d["amountDue"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it >= 0 } ?: return null
+            val premio = d["stampReward"] as? JsonObject ?: return null
+            val aplicado = (premio["applied"] as? JsonPrimitive)?.booleanOrNull ?: return null
+            val premioCents = if (aplicado) {
+                (premio["discount"] as? JsonPrimitive)?.doubleOrNull?.let { kotlin.math.round(it * 100).toInt() } ?: return null
+            } else {
+                null
+            }
+            fun texto(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
+            com.avoqado.pos.pos.data.model.TotalCambiado(
+                premioAplicado = aplicado,
+                premioCents = premioCents,
+                motivoDelPremio = if (aplicado) null else texto(premio, "reason"),
+                descuentos = ((d["discounts"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull { e ->
+                    val o = e as? JsonObject ?: return@mapNotNull null
+                    com.avoqado.pos.pos.data.model.DescuentoVigente(
+                        id = texto(o, "id") ?: return@mapNotNull null,
+                        name = texto(o, "name"),
+                        type = texto(o, "type") ?: return@mapNotNull null,
+                        value = (o["value"] as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null,
+                        maxDiscountAmount = (o["maxDiscountAmount"] as? JsonPrimitive)?.doubleOrNull,
+                    )
+                },
+                cambiosDePrecio = ((d["priceChanges"] as? JsonArray) ?: JsonArray(emptyList())).mapNotNull {
+                    runCatching { errorParserJson.decodeFromJsonElement(CambioDePrecio.serializer(), it) }.getOrNull()
+                },
+            )
+        }.getOrNull()
 
         private val idExtractorJson = Json { ignoreUnknownKeys = true }
         private val errorParserJson = Json { ignoreUnknownKeys = true }
@@ -595,6 +641,10 @@ class OrderRepository @Inject constructor(
             /** Redondeo de efectivo: el ajuste de caja (con signo) y su modo. Sólo viajan con `r ≠ 0`: sin él, el cuerpo es el de hoy. */
             cashRoundingCents: Int = 0,
             cashRoundingMode: String? = null,
+            /** Varias cajas (hz:de3ca3e4:D1): `PRINCIPAL`, `NINGUNA` o el id de la caja del aparato al empezar. null = no viaja. */
+            cajaDelCobro: String? = null,
+            /** vc-r7 #2: la gaveta capturada al tocar, con el id del servidor. En blanco o de más de 64 no viaja (sería un 400). */
+            cashDrawerSessionId: String? = null,
         ): String = buildString {
             append("{")
             append("\"venueId\":\"$venueId\",")
@@ -615,9 +665,15 @@ class OrderRepository @Inject constructor(
             append("\"source\":\"AVOQADO_ANDROID\",")
             append("\"idempotencyKey\":\"$idempotencyKey\"")
             customerId?.trim()?.takeIf { it.isNotEmpty() }?.let { append(",\"customerId\":\"$it\"") }
+            cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }?.let { append(",\"cashDrawerSessionId\":${JsonPrimitive(it)}") }
             append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+            append(campoDeLaCaja(cajaDelCobro))
             append("}")
         }
+
+        /** `,"cajaDelCobro":"…"` si se conoce la caja del aparato; vacío si no (el cuerpo queda byte a byte como hoy). */
+        internal fun campoDeLaCaja(cajaDelCobro: String?): String =
+            cajaDelCobro?.takeIf { it.isNotBlank() }?.let { ",\"cajaDelCobro\":${JsonPrimitive(it)}" }.orEmpty()
 
         /** `,"cashRoundingCents":8,"cashRoundingMode":"UP"` con `r ≠ 0` y modo; vacío si no (el cuerpo queda byte a byte como hoy). */
         internal fun camposDeRedondeo(cashRoundingCents: Int, cashRoundingMode: String?): String =
@@ -707,6 +763,12 @@ class OrderRepository @Inject constructor(
             isOfflineReplay: Boolean = false,
             /** Epoch ms del aparato al CAPTURAR la venta (una sola vez). Viaja sólo con [isOfflineReplay]. */
             createdAtLocal: Long? = null,
+            /**
+             * D7 (hz:ca384958:D7): el precio de cada extra que vio el cliente (`displayedModifierPrices`) en los renglones con `catalogAt`.
+             * Sólo el alta del mostrador con premio ([createOrder]), con o sin el total: el SERVIDOR respeta el precio que se vio también en
+             * el cobro siguiente de una venta ya revisada. Los demás pedidos salen byte a byte como hoy.
+             */
+            preciosDeExtras: Boolean = false,
         ): String {
             return buildJsonObject {
                 put(
@@ -791,6 +853,9 @@ class OrderRepository @Inject constructor(
                                         if (displayed != null && horaDelCatalogo != null) {
                                             put("displayedUnitPrice", displayed)
                                             put("catalogAt", horaDelCatalogo)
+                                            item.modifiers.filter { it.modifierId.isNotBlank() }.distinctBy { it.modifierId }
+                                                .takeIf { preciosDeExtras && !isOfflineReplay && it.isNotEmpty() }
+                                                ?.let { extras -> put("displayedModifierPrices", buildJsonObject { extras.forEach { put(it.modifierId, it.price) } }) }
                                         }
                                         // D12: el «Ajuste de precio» (la cola sin red arma el pedido por aquí también).
                                         item.adjustedUnitPrice?.takeIf { !item.isCortesia }?.let { put("adjustedUnitPrice", it) }
@@ -802,6 +867,11 @@ class OrderRepository @Inject constructor(
                                     }
 
                                     if (promotionRef == null) {
+                                        // 🔴 D7 v16 (r17 #2): lo que valía el renglón para el cliente, sólo junto con el total que se revisa; nunca en
+                                        // la cola (esa venta ya ocurrió). El SERVIDOR rechaza la venta si valora distinto un renglón aunque la suma cuadre.
+                                        if (request.stampRewardExpectedTotal != null && !isOfflineReplay && !item.isCortesia) {
+                                            item.lineaQueVioElCliente?.let { put("displayedLineTotal", it) }
+                                        }
                                         if (item.isCortesia) {
                                             put("isCortesia", true)
                                             item.cortesiaReason?.trim()?.takeIf { it.isNotEmpty() }?.let { put("cortesiaReason", it) }
@@ -903,6 +973,9 @@ class OrderRepository @Inject constructor(
                     // lo deja en la bitácora en vez de dejar la cuenta debiendo en silencio.
                     stampRewardExpectedDiscount?.takeIf { d -> d > 0 || (d == 0 && stampRewardExpectedZeroExplicit) }
                         ?.let { d -> put("stampRewardExpectedDiscount", d) }
+                    // D7 (hz:ca384958:D7): el total que vio el cliente. Si el SERVIDOR calcula otro, no crea nada y contesta 409
+                    // `ORDER_TOTAL_CHANGED`. Nunca en la cola: esa venta ya ocurrió.
+                    request.stampRewardExpectedTotal?.takeIf { it >= 0 && !isOfflineReplay }?.let { put("stampRewardExpectedTotal", it) }
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }
@@ -1055,6 +1128,7 @@ class OrderRepository @Inject constructor(
                 externalId = externalId,
                 stampRewardId = stampRewardId,
                 stampRewardExpectedDiscount = stampRewardExpectedDiscount,
+                preciosDeExtras = stampRewardId != null && request.preciosDeExtras,
             )
             val body = payload.toRequestBody("application/json".toMediaType())
 
@@ -1102,6 +1176,7 @@ class OrderRepository @Inject constructor(
                     ServerException(
                         responseCode, message, leerCambiosDePrecio(responseBody), requerido = permisoRequerido(responseCode, responseBody),
                         rechazoDeLaApi = esRechazoDeLaApi(responseCode, respuesta.contentType, respuesta.ngrokError, respuesta.correlationId, responseBody),
+                        totalCambiado = if (responseCode == 409) leerTotalCambiado(responseBody) else null,
                     ),
                 )
             }
@@ -1308,6 +1383,10 @@ class OrderRepository @Inject constructor(
         /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin). */
         cashRoundingCents: Int = 0,
         cashRoundingMode: String? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
+        /** vc-r7 #2: la gaveta capturada al tocar, ya con el id del servidor; el SERVIDOR no la cambia por la abierta al recibirlo. */
+        cashDrawerSessionId: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1326,6 +1405,8 @@ class OrderRepository @Inject constructor(
                 customerId = customerId,
                 cashRoundingCents = cashRoundingCents,
                 cashRoundingMode = cashRoundingMode,
+                cajaDelCobro = cajaDelCobro,
+                cashDrawerSessionId = cashDrawerSessionId,
             )
 
             val request = Request.Builder()
@@ -1372,7 +1453,14 @@ class OrderRepository @Inject constructor(
                 }
             } else {
                 Log.e("💵", "❌ Fast cash payment failed ($code): $body")
-                Result.failure(ServerException(code, "Error al registrar pago rápido ($code)"))
+                // hz:f32fb920:D9: el «(403)» no le dice nada a la cajera; la ventana global ya dijo el motivo y aquí va el resumen en llano.
+                val texto = when {
+                    code == 403 && com.avoqado.pos.core.data.network.RespuestaProhibida.esVentasApagadas(body) ->
+                        com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS
+                    code == 403 -> COBRO_RECHAZADO_SIN_PERMISO
+                    else -> "Error al registrar pago rápido ($code)"
+                }
+                Result.failure(ServerException(code, texto))
             }
         } catch (e: Exception) {
             Log.e("💵", "❌ Fast cash payment error: ${e.message}")
@@ -1496,8 +1584,9 @@ class OrderRepository @Inject constructor(
          */
         lineasDelTicket: String? = null,
         /**
-         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). Viaja sólo
-         * con [capturaPrevia], igual que en el replay: el servidor saca de ahí el turno del efectivo ya recibido. null = no viaja.
+         * D12 (Codex r1 #4): la caja de la venta, YA con el id del servidor (`CashDrawerRepository.idDeCajaParaElServidor`). vc-r7 #2:
+         * viaja también en línea (sin [capturaPrevia]): es la gaveta capturada al tocar, y el SERVIDOR no la cambia por la que esté
+         * abierta al recibir el cobro. null = no viaja.
          */
         cashDrawerSessionId: String? = null,
         /** Redondeo de efectivo: el ajuste de caja y su modo, decididos por el POS (0/null = sin; el cuerpo queda como hoy). */
@@ -1509,6 +1598,8 @@ class OrderRepository @Inject constructor(
          * `ORDER_BALANCE_CHANGED` sin registrar nada. Nunca con [capturaPrevia] (lo ya recibido no se rechaza). null = no viaja.
          */
         expectedRemainingCents: Int? = null,
+        /** Varias cajas: la caja del aparato al empezar el cobro (`cajaDelCobro`). null = no viaja. */
+        cajaDelCobro: String? = null,
     ): Result<CashPayResult> {
         if (capturedVenueId != null && capturedVenueId.isBlank()) return Result.failure(Exception("No venue"))
         val venueId = capturedVenueId ?: secureStorage.venueId ?: return Result.failure(Exception("No venue"))
@@ -1535,7 +1626,7 @@ class OrderRepository @Inject constructor(
                 append("\"source\":\"AVOQADO_ANDROID\",")
                 if (capturaPrevia) append("\"isOfflineReplay\":true,")
                 // Un id inválido para el servidor no viaja (sería un 400 permanente), como `PaymentSyncService.cajaDelCobroParaElServidor`.
-                cashDrawerSessionId?.takeIf { capturaPrevia && it.isNotBlank() && it.length <= 64 }
+                cashDrawerSessionId?.takeIf { it.isNotBlank() && it.length <= 64 }
                     ?.let { append("\"cashDrawerSessionId\":${JsonPrimitive(it)},") }
                 // Un OBJETO JSON (sus textos ya vienen escapados): se pega como valor. Se vuelve a leer antes, porque un texto roto
                 // dejaría el body inválido y el cobro rebotaría por una copia que es sólo texto del ticket: sin objeto, no viaja.
@@ -1544,6 +1635,7 @@ class OrderRepository @Inject constructor(
                 expectedRemainingCents?.takeIf { !capturaPrevia && it >= 0 }?.let { append("\"expectedRemainingCents\":$it,") }
                 append("\"idempotencyKey\":\"$idempotencyKey\"")
                 append(camposDeRedondeo(cashRoundingCents, cashRoundingMode))
+                append(campoDeLaCaja(cajaDelCobro))
                 append("}")
             }
 

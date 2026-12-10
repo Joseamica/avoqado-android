@@ -98,6 +98,13 @@ class ArticlesModelsTest {
     }
 
     @Test
+    fun `hz9520ac8a D4 discount formattedValue keeps the decimals of a percentage`() {
+        assertEquals("12.5%", AdminDiscount(id = "1", type = "PERCENTAGE", value = 12.5).formattedValue)
+        assertEquals("12.25%", AdminDiscount(id = "1", type = "PERCENTAGE", value = 12.25).formattedValue)
+        assertEquals("15%", AdminDiscount(id = "1", type = "PERCENTAGE", value = 15.0).formattedValue)
+    }
+
+    @Test
     fun `discount formattedValue shows Cortesia for COMP type`() {
         val discount = AdminDiscount(id = "1", name = "Cortesia", type = "COMP", value = 0.0)
         assertEquals("Cortesía", discount.formattedValue)

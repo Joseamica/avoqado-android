@@ -90,6 +90,7 @@ import com.avoqado.pos.pos.data.model.buildOrderItemRequests
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.pos.presentation.cart.comentarioDeCuentaQueViaja
 import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
+import com.avoqado.pos.core.data.local.AVISO_VENTAS_APAGADAS
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
@@ -339,7 +340,48 @@ class PaymentFlowViewModel @Inject constructor(
      * Guice inyectan siempre el singleton; el default (uno propio) es para las pruebas que arman el VM a mano.
      */
     private val avisosDeCambio: AvisosDeCambioDeMesa = AvisosDeCambioDeMesa(),
+    /**
+     * Task 16 (hz:de3ca3e4:D1): la puerta de la caja del aparato antes de cobrar, y la gaveta de cada cobro por la caja con que EMPEZÓ.
+     * Default por el mismo patrón que [refrescoDelCatalogo]: Hilt y Guice inyectan siempre el singleton; sin ella (pruebas que arman
+     * el VM a mano) no hay puerta y la gaveta se lee como antes.
+     */
+    private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null,
 ) : ViewModel() {
+    // MARK: - La puerta de la caja (Task 16)
+
+    private val hojaDeLaCaja = puertaDeLaCaja?.let { com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope) }
+
+    /** La hoja «Abrir caja «X»» o el aviso «La caja «X» está cerrada…» que la pantalla pinta antes de empezar el cobro. */
+    val puertaDeLaCajaEnPantalla: StateFlow<com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja.Estado?> =
+        hojaDeLaCaja?.estado ?: MutableStateFlow(null)
+
+    private val _cajaAbiertaDesdeElCobro = MutableStateFlow(0)
+
+    /** Sube cada vez que la cajera abre la caja desde la hoja: la pantalla vuelve a arrancar el cobro con el mismo carrito. */
+    val cajaAbiertaDesdeElCobro: StateFlow<Int> = _cajaAbiertaDesdeElCobro.asStateFlow()
+
+    /** La caja del aparato con la que la puerta dejó pasar a la apertura del cobro: [startPaymentFlow] la congela tal cual. */
+    private var cajaRevisada: Pair<String, String?>? = null
+
+    /**
+     * 🔴 LA PUERTA, antes de crear orden o pago (Task 16). La llama la pantalla justo antes de [startPaymentFlow] (su ÚNICO llamador
+     * de pantalla). true = cobra; false = la pantalla pinta [puertaDeLaCajaEnPantalla] y no empieza nada. La misma apertura ya en
+     * curso no vuelve a preguntar (girar la pantalla), y no hay segunda revisión al confirmar el efectivo. Nunca espera a la red.
+     */
+    suspend fun pasaLaPuertaDeLaCaja(apertura: String?): Boolean {
+        val hoja = hojaDeLaCaja ?: return true
+        if (apertura != null && apertura == aperturaEnCurso) return true
+        // vc-r5 #4: siempre la caja del aparato AL COBRAR (como Square), también en la cuenta de una venta de tarjetas.
+        val revision = hoja.revisar(apertura) { _cajaAbiertaDesdeElCobro.value++ } ?: return false
+        cajaRevisada = apertura?.let { it to revision.cajaDelCobro }
+        return true
+    }
+
+    fun abrirCajaDesdeElCobro(fondoCents: Int) { hojaDeLaCaja?.abrir(fondoCents) }
+
+    /** Cerrar la hoja o el aviso sin abrir: el cobro no empieza (la pantalla sale y el carrito queda igual). */
+    fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }
+
     /**
      * C5: la máquina vista desde este cobro. Su `vista` es null sin la máquina activa en esta PC (todo como hoy); con ella, el punto
      * común de cobro sólo ofrece la máquina y la tarjeta (R4-5).
@@ -397,6 +439,16 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** El total que vio el cajero antes del primer 409 de esta venta. null = no hubo 409: no se dice «Total nuevo». */
     private var totalAntesDelRechazoDePrecio: Int? = null
+
+    /** D7 (hz:ca384958:D7): la corrección del 409 `ORDER_TOTAL_CHANGED` que espera al CARRITO. Se entrega una vez ([tomarTotalCambiado]). */
+    private var totalCambiadoPorEntregar: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro? = null
+
+    /** D7: el cobro se cerró por ese 409: ningún toque tardío elige, crea, cobra ni registra hasta el siguiente `startPaymentFlow`. */
+    private var cerradoPorElTotal = false
+
+    /** D7: lo que `CheckoutScreen` le pasa a `CartViewModel.cerrarCobro`, en cada salida del cobro. */
+    fun tomarTotalCambiado(): com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro? =
+        totalCambiadoPorEntregar.also { totalCambiadoPorEntregar = null }
 
     /** El último aviso de precio publicado: uno idéntico no reaparece tras «Entendido». */
     private var ultimoAvisoDePrecio: String? = null
@@ -734,6 +786,8 @@ class PaymentFlowViewModel @Inject constructor(
         trasCrearLaOrden: Boolean = false,
         /** Codex POS r1 #3: el cambio que vio la cajera, si no es [changeCents]; va a la captura para el aviso al reabrir. */
         cambioEnsenadoCents: Int? = null,
+        /** M1: la caja del aparato con que EMPEZÓ esta venta (`cajaDelCobro`), capturada por quien llama. */
+        cajaDelAparato: String?,
     ): Apartado {
         if (cart == null || pedido == null) return Apartado.NINGUNO
         if (!permiteColaCapturada) return Apartado.NINGUNO
@@ -769,6 +823,7 @@ class PaymentFlowViewModel @Inject constructor(
                 tenderType = tenderCapturado,
                 venueId = venueCapturado,
                 cajaDelCobro = cajaCapturada,
+                cajaDelAparato = cajaDelAparato,
                 // D1: la copia del papel viaja con la reserva, ANTES de la red: si la app muere, la cola la reenvía.
                 lineasDelTicket = papel?.copia(total - tipCapturado),
                 // Si la venta ya cambió, este intento guarda SU captura sin borrar nada.
@@ -995,8 +1050,37 @@ class PaymentFlowViewModel @Inject constructor(
     /** El «sin red» de [laCajaEsperaSuApertura]: un IOException, así que cada camino lo encola como siempre ([OrderRepository.isQueueableError]). */
     private class CajaEsperandoSuApertura : java.io.IOException("La caja de esta venta todavía espera su apertura en el servidor")
 
-    private suspend fun cajaAbiertaAlConfirmar(): String? = try {
-        cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() }
+    /**
+     * Varias cajas (hz:de3ca3e4:D1): la caja del APARATO al empezar este cobro, como viaja en `cajaDelCobro` (`PRINCIPAL`, `NINGUNA` o el
+     * id). La fija [startPaymentFlow] y no la cambia el sondeo, salvo en la venta de tarjetas, que la relee al confirmar el efectivo
+     * ([cajaDelAparatoAlConfirmar], vc-r6 #3). null = el aparato no la conoce (SERVIDOR viejo): el cuerpo no la lleva.
+     * No es la gaveta (`cajaCapturada`, la sesión del cajón).
+     */
+    internal var cajaDelAparatoDelCobro: String? = null
+        private set
+
+    private fun leerCajaDelAparato(): String? =
+        runCatching { cashDrawerRepository.cajaDelAparato()?.paraElCobro?.takeIf { it.isNotBlank() } }.getOrNull()
+
+    /**
+     * La caja del aparato con que se confirma el efectivo, leída antes de la primera suspensión. vc-r6 #3 (founder, ronda 7: «A»): la
+     * venta de tarjetas (desde «Pedidos» o el cobro directo) cobra con la caja que el aparato tiene AL TOCAR «Efectivo», como Square,
+     * nunca con la de cuando se abrió la pantalla de pago. Las demás ventas, con la de cuando EMPEZARON ([startPaymentFlow], vc-r3 #1).
+     * Un reintento de la misma venta (ya con su efectivo apartado) conserva la del primer toque: ese POST pudo haber llegado.
+     */
+    private fun cajaDelAparatoAlConfirmar(): String? {
+        if (cuentaDeTarjetas.value && apartadosDeEstaVenta.isEmpty()) cajaDelAparatoDelCobro = leerCajaDelAparato()
+        return cajaDelAparatoDelCobro
+    }
+
+    /**
+     * La gaveta de ESTE cobro, por la caja del aparato con que EMPEZÓ ([cajaDelAparato], la capturada), nunca la caja actual (sección 2
+     * de la revisión de la Task 15; vc-r3 #1): manda el sondeo, salvo una apertura de este aparato más nueva, y si no Room
+     * ([com.avoqado.pos.cashdrawer.data.CashDrawerRepository.sesionVigenteDelCobro]). Sin la puerta (pruebas viejas), como antes.
+     */
+    private suspend fun cajaAbiertaAlConfirmar(cajaDelAparato: String?): String? = try {
+        if (puertaDeLaCaja != null) puertaDeLaCaja.sesionDelCobro(cajaDelAparato)
+        else cashDrawerRepository.getOpenSession()?.id?.takeIf { it.isNotBlank() }
     } catch (e: kotlinx.coroutines.CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -1051,6 +1135,88 @@ class PaymentFlowViewModel @Inject constructor(
         isProcessingPayment = false
         _state.value = PaymentFlowState.SelectingPaymentMethod(nuevo)
     }
+
+    /**
+     * 🔴 DINERO. D7 (hz:ca384958:D7): el SERVIDOR no creó la venta con premio porque su total no era el que vio el cliente (409
+     * `ORDER_TOTAL_CHANGED`; nada se cobró ni se canjeó). La corrección, con lo que esta venta ya corrigió antes, espera al CARRITO, y el
+     * cobro ya no acepta toques: la cajera revisa el total en el carrito y vuelve a tocar «Cobrar».
+     */
+    private fun guardarTotalCambiado(t: com.avoqado.pos.pos.data.model.TotalCambiado, cart: CartState) {
+        cambiosDeEstaVenta = acumularCambiosDePrecio(cambiosDeEstaVenta, t.cambiosDePrecio)
+        totalCambiadoPorEntregar = com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro(
+            cart.identidadDeVenta, t.copy(cambiosDePrecio = cambiosDeEstaVenta),
+        )
+        cerradoPorElTotal = true
+    }
+
+    /** D7: la misma salida que «Cancelar». Una venta con premio no aparta antes de crear, así que casi siempre sale directo al carrito. */
+    private fun cerrarCobroPorTotalCambiado() {
+        isProcessingPayment = false
+        val venta = ventaEnCurso
+        viewModelScope.launch {
+            if (borrarApartadosDeEstaVenta()) {
+                alSalirSinCobrar()
+                salirDelFlujo()
+            } else if (!otraVenta(venta)) {
+                _state.value = PaymentFlowState.Error(message = "No se pudo cancelar el cobro. Intenta de nuevo.", source = PaymentErrorSource.SERVER)
+            }
+        }
+    }
+
+    /** D7 (r8 #3): con el total revisado, el 201 ES el total que vio el cliente: sus `priceChanges` (un extra que bajó) no corrigen nada. */
+    private fun cambiosQueCorrigen(pedido: CreateOrderRequest, respuesta: CreateOrderResponse): List<CambioDePrecio> =
+        when {
+            totalRevisadoPorElServidor(pedido, respuesta) != null -> emptyList()
+            // v30 (r31 #1, #2): como `develop`, que nunca manda el precio visto de un extra: tomar sólo la baja del extra, sin el descuento
+            // que la compensaba, cobraba $41 de una venta de $51.
+            pedido.stampRewardExpectedTotal != null -> respuesta.data?.priceChanges.orEmpty().filter { it.modifierId == null }
+            else -> respuesta.data?.priceChanges.orEmpty()
+        }
+
+    /**
+     * 🔴 DINERO. D7 (r29 #1, r30 #2): el total que vio el cliente, sólo si el SERVIDOR dice que lo revisó y lo registró
+     * (`stampReward.totalRevisado`). Un SERVIDOR anterior ignora el campo y no lo manda: null, y el cobro sale como hoy.
+     */
+    private fun totalRevisadoPorElServidor(pedido: CreateOrderRequest, respuesta: CreateOrderResponse): Int? =
+        pedido.stampRewardExpectedTotal?.takeIf { respuesta.data?.stampReward?.totalRevisado == true }
+
+    /**
+     * D7: el pedido de mostrador con premio lleva el total que vio el cliente (o null, y sale como hoy) si se cobra en la caja. El que entra
+     * por fuera («Ya pagó de otra forma» o un tipo que no abre el cajón) sale como en `develop`, sin total ni extras: el dinero ya entró y
+     * un 409 lo dejaría sin registrar (v35, decisión del founder: A). El precio de los extras sólo viaja con el total y si este SERVIDOR ya
+     * mostró que revisa (v32, r33 #2).
+     */
+    private fun conTotalQueVioElCliente(pedido: CreateOrderRequest, cart: CartState, porFuera: Boolean): CreateOrderRequest {
+        val total = com.avoqado.pos.pos.data.model.totalQueVioElCliente(cart)?.takeIf { !porFuera }
+        return pedido.copy(
+            stampRewardExpectedTotal = total,
+            preciosDeExtras = total != null && com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor,
+        )
+    }
+
+    /**
+     * 🔴 DINERO. D7 v16-v18 (hz:ca384958:D7), «una sola salida al carrito»: el 409 de total, o el de precio de una venta con premio cuyo
+     * dinero se cobra en la caja (el que entró por fuera sigue como hoy, dentro del cobro: r18 #2), sólo con sus precios (v21). null = el
+     * rechazo sigue como hoy.
+     */
+    private fun correccionDelRechazo(error: Throwable, cart: CartState, porFuera: Boolean): com.avoqado.pos.pos.data.model.TotalCambiado? {
+        val ex = error as? OrderRepository.ServerException ?: return null
+        ex.totalCambiado?.let {
+            com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = true
+            return it
+        }
+        if (porFuera || cart.pendingStampRewardId == null || !cart.premioAplica || ex.cambiosDePrecio.isEmpty()) return null
+        return com.avoqado.pos.pos.data.model.TotalCambiado(
+            premioAplicado = true, premioCents = null, motivoDelPremio = null,
+            // v21 (r21 #1, r22 #2): sólo los precios, como hoy. Tomar además los descuentos sin el extra del combo o de un renglón sin hora
+            // de catálogo (que el 409 no puede nombrar) rompía cambios que hoy se compensan.
+            descuentos = emptyList(), cambiosDePrecio = ex.cambiosDePrecio,
+        )
+    }
+
+    /** D7: el efectivo de «Ya pagó de otra forma» o de un tipo del catálogo que no abre el cajón ya entró por fuera de la caja. */
+    private fun cobradoPorFuera(manual: com.avoqado.pos.payment.domain.ManualPaymentMethod?, tender: com.avoqado.pos.payment.domain.TenderTypeOption?) =
+        manual != null || (tender != null && tender.opensCashDrawer != true)
 
     /**
      * hz:e0b12f00:D2 y D4: los tokens del PIN de gerente de ESTE intento, por permiso (un uso; valen 60 s en el servidor). Nunca se
@@ -1298,6 +1464,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (porDescartar.isEmpty()) return false
         val llaves = porDescartar.toList()
         val venta = ventaEnCurso
+        val toque = generacionDeToques // D7 v21 (r22 #5)
         isProcessingPayment = true
         // Es sólo una escritura en el aparato, pero sin «Cancelar»: al terminar arranca el cobro que la cajera pidió.
         val ultimo = (_state.value as? PaymentFlowState.Processing)?.ultimoPagoDeMesa
@@ -1315,6 +1482,11 @@ class PaymentFlowViewModel @Inject constructor(
                 return@launch
             }
             isProcessingPayment = false
+            // D7 v21 (r22 #5): la tarjeta todavía no sale; si la cajera salió durante el borrado, no se manda (la venta queda sin pagar).
+            if (toque != generacionDeToques && selectedMethod == PaymentMethod.CARD) {
+                _state.value = PaymentFlowState.SelectingPaymentMethod(currentBaseAmount() + currentTipCents)
+                return@launch
+            }
             seguir()
         }
         return true
@@ -1518,7 +1690,21 @@ class PaymentFlowViewModel @Inject constructor(
      * D12 · Opción D: la pantalla del cobro se fue (sin `onCleared`: el ViewModel puede seguir vivo). Con un cobro en curso no: su
      * desenlace (o la siguiente venta) lo termina.
      */
-    fun alSalirDeLaPantalla() {
+    fun alSalirDeLaPantalla(gira: Boolean = false) {
+        if (!gira) {
+            // D7 v17-v18 (r18 #4, r19 #3): la pantalla del cobro se fue (p. ej. a «Más» desde un aviso), no sólo giró: ningún toque
+            // pendiente sigue, y la tarjeta que todavía crea la venta se detiene como con «Cancelar» en ese momento.
+            anularToquesPendientes()
+            // v21 (r22 #5): sólo el «Procesando…» de la tarjeta que crea la venta; el del borrado local (`efectivoEnVuelo`) lo corta su espera.
+            val fase = _state.value
+            if (fase is PaymentFlowState.Processing && !fase.efectivoEnVuelo && createdOrderId == null && isProcessingPayment &&
+                selectedMethod == PaymentMethod.CARD
+            ) {
+                paymentGeneration++
+                isProcessingPayment = false
+                _state.value = PaymentFlowState.CancelandoCobro(currentBaseAmount() + currentTipCents)
+            }
+        }
         soltarPreguntaAlServidor()
         // C1: con efectivo de esta venta apartado tampoco: lo termina su desenlace («Cancelar», el cobro, otra venta o `onCleared`).
         if (!isProcessingPayment && apartadosDeEstaVenta.isEmpty()) terminarPermiso(cobrado = false)
@@ -2850,6 +3036,8 @@ class PaymentFlowViewModel @Inject constructor(
         val generacion = paymentGeneration
         val contexto = contextoDeLaMesaDelCobro
         val sesion = secureStorage.generacion
+        // M1 (revisión de la Task 15): la caja del aparato de ESTE cobro, antes de la primera suspensión.
+        val cajaDelAparatoCapturada = cajaDelAparatoDelCobro
         registroEnEstaMesa = true
         selloDelRegistro = sesion
         _state.value = fase
@@ -2857,6 +3045,9 @@ class PaymentFlowViewModel @Inject constructor(
         viewModelScope.launch {
             fun sigue(): Boolean = _state.value === fase && preparacionDeMesa.value === foto &&
                 secureStorage.generacion == sesion && sigueLaAperturaMixta(apertura, generacion, contexto)
+            // D1 (Codex v12 clientes r1 #4): la sesión de caja del TOQUE, antes de esperar la cuenta. Si mientras tanto se firma A y
+            // la tablet adopta B, el intento conserva A y el cobro se detiene con «Cambió el turno de caja»: nunca se registra en B.
+            val turnoDelToque = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
             val fresca = if (sinConexionDePagoMixto()) cuenta else kotlinx.coroutines.withTimeoutOrNull(5_000) {
                 tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
             }
@@ -2904,7 +3095,7 @@ class PaymentFlowViewModel @Inject constructor(
                 saldoBaseEsperadoCents = fresca.faltaCents,
                 pagosAntesIds = foto.pagosAntesIds,
                 operadorId = secureStorage.userId.orEmpty(),
-                turnoId = cajaAbiertaAlConfirmar(),
+                turnoId = turnoDelToque,
             )
             if (!sigue()) return@launch
             if (intento.operadorId.isBlank()) {
@@ -4197,11 +4388,14 @@ class PaymentFlowViewModel @Inject constructor(
     /** A1: el folio venció o lo canceló otra caja con la hoja abierta (400 de cuenta cancelada): el texto del folio, como el efectivo. */
     private fun conTextoDelFolio(r: DesenlaceDeCobro): DesenlaceDeCobro =
         if (r is DesenlaceDeCobro.Rechazado && r.codigo == CODIGO_CUENTA_CANCELADA) siLaCuentaSeCancelo?.invoke()?.let { r.copy(texto = it) } ?: r else r
-    suspend fun abrirSaldoDesdeConsultar(tarjeta: TarjetaIdentificada, onAbrir: (TarjetaIdentificada) -> Unit): Boolean {
+    suspend fun abrirSaldoDesdeConsultar(tarjeta: TarjetaIdentificada, desde: Long, onAbrir: (TarjetaIdentificada) -> Unit): Boolean {
         if (aplazarCobroHastaLeerLaMesa()) return false
         val fila = conductaDeSaldo()
         filaDeSaldo.value = fila
         if (!fila.habilitada || !tarjeta.tarjeta.usable || venueDelSaldo != secureStorage.venueId) return false
+        // D7 v18: [desde] es el número de antes del refresco; si la cajera tocó otra forma mientras tanto, la preselección no se abre.
+        if (desde != generacionDeToques || isProcessingPayment) return false
+        toqueDeLaCajera()
         onAbrir(tarjeta)
         return true
     }
@@ -4213,10 +4407,14 @@ class PaymentFlowViewModel @Inject constructor(
     }
     suspend fun abrirHojaDeSaldo(): Boolean {
         if (aplazarCobroHastaLeerLaMesa()) return false
+        // D7 v17 (r18 #3): «Tarjeta de regalo» es otra forma de pago, también en el mostrador (sin cobro mixto).
+        if (isProcessingPayment) return false
+        toqueDeLaCajera()
+        val mio = generacionDeToques
         val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
         if (sigueElToque != null && (_state.value !is PaymentFlowState.SelectingPaymentMethod || !sigueElToque())) return false
         actualizarFilaDeSaldo()
-        return filaDeSaldo.value.habilitada && sigueElToque?.invoke() != false
+        return filaDeSaldo.value.habilitada && sigueElToque?.invoke() != false && mio == generacionDeToques
     }
 
     suspend fun cobrarConSaldo(
@@ -4225,7 +4423,10 @@ class PaymentFlowViewModel @Inject constructor(
         sigueLaHoja: (() -> Boolean)? = null,
     ): DesenlaceDeCobro {
         val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
-        fun puedeEnviar(): Boolean = sigueLaHoja?.invoke() != false &&
+        // D7 (r12 #5): la apertura también sin cobro mixto: un toque que esperó al disco no cobra en el cobro siguiente ni en el cerrado.
+        val apertura = ventaEnCurso
+        val mio = generacionDeToques // D7 v17: también sin cobro mixto, una salida lo anula
+        fun puedeEnviar(): Boolean = mio == generacionDeToques && !otraVenta(apertura) && !cerradoPorElTotal && sigueLaHoja?.invoke() != false &&
             (sigueElToque == null || _state.value is PaymentFlowState.SelectingPaymentMethod && sigueElToque())
 
         val sinEnviar = DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
@@ -4247,6 +4448,7 @@ class PaymentFlowViewModel @Inject constructor(
         cobrandoSaldo = true; saldoEnVuelo.value = true
         val venue = venueDelSaldo
         val epoch = paymentGeneration
+        val cajaDelSaldo = cajaDelAparatoDelCobro
         try {
             val fila = conductaDeSaldo()
             if (!puedeEnviar()) return sinEnviar
@@ -4261,6 +4463,10 @@ class PaymentFlowViewModel @Inject constructor(
             if (!identificada.tarjeta.usable || montoCents <= 0 || montoCents > monto.montoCents)
                 return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO).also {resultadoDeSaldo.value=it}
             val coordinator = cobroConSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+            // hz:ddfcd1d0:D5 (Codex r6 #2): en una sucursal que no vende el saldo no cobra, ni una cuenta nueva ni la que ya existe (la
+            // marca pudo llegar con la hoja abierta). El SERVIDOR también lo niega.
+            secureStorage.avisoSinVentasDe(venue)?.takeIf { it.isNotBlank() }
+                ?.let { aviso -> return DesenlaceDeCobro.NoSalio(textoDeSinVentas(aviso)).also { resultadoDeSaldo.value = it } }
             val anteriores = SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).map {it.llave}.toSet()
             val resultado = conTextoDelFolio(if (fila.fila == FilaDeLaCaja.T1) {
                 // 🔴 D2 (spec punto 18): esta entrada CREA la venta. Con el descuento del cliente y sin permiso ni PIN suficiente (un
@@ -4287,7 +4493,8 @@ class PaymentFlowViewModel @Inject constructor(
                     stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true)).jsonObject
                 var identidadEntregada: String? = null
                 coordinator.cobrarNuevaCuenta(venue,payload,foto,identificada.prueba,montoCents,monto.propinaCents,vaciar,
-                    destinoVigente = { viewModelScope.isActive && identidadEntregada != null && ventaVivaDeSaldo?.invoke()?.identidadDeVenta == identidadEntregada }) { photo ->
+                    destinoVigente = { viewModelScope.isActive && identidadEntregada != null && ventaVivaDeSaldo?.invoke()?.identidadDeVenta == identidadEntregada },
+                    cajaDelCobro = cajaDelSaldo) { photo ->
                     restaurarEnEsteCobro(photo, venue, epoch)?.also { identidadEntregada = it.identidadDeVenta } != null
                 }
             } else {
@@ -4297,7 +4504,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val deMostrador = fila.fila == FilaDeLaCaja.T2 && !origenDelCobro.esPedidoEnLinea
                 coordinator.cobrar(venue,id,identificada.prueba,montoCents,monto.propinaCents,
                     vaciarCarrito=if(deMostrador) vaciarDeSaldo else null,deMostrador=deMostrador,
-                    deFolio=origenDelCobro.esPedidoEnLinea && cobroDeLaBandeja?.esFolio == true)
+                    deFolio=origenDelCobro.esPedidoEnLinea && cobroDeLaBandeja?.esFolio == true, cajaDelCobro = cajaDelSaldo)
             })
             if (venue == secureStorage.venueId && epoch == paymentGeneration) {
                 llaveDelSaldo = SolicitudesDeTarjeta.leer(secureStorage.giftCardRequestsJson).firstOrNull {
@@ -4455,6 +4662,7 @@ class PaymentFlowViewModel @Inject constructor(
         continuacionDePagoMixto: Boolean = false,
         prepararMediosDeMesa: Boolean = false,
     ) {
+        if (bloquearSinVentas()) return
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
@@ -4511,6 +4719,10 @@ class PaymentFlowViewModel @Inject constructor(
         flowSettings = tpvSettingsRepository.getCurrentSettings()
         // Redondeo de efectivo: el modo del negocio se CONGELA al abrir el cobro; si el dueño lo cambia a media venta, esta venta no.
         modoDeRedondeoDelCobro = leerModoDeRedondeo()
+        // Varias cajas (vc-r3 #1): la caja del aparato se CONGELA al empezar; si el sondeo lo mueve a media venta, esta venta no.
+        // La venta de tarjetas la vuelve a leer al confirmar el efectivo ([cajaDelAparatoAlConfirmar], vc-r6 #3).
+        cajaDelAparatoDelCobro = cajaRevisada?.takeIf { apertura != null && it.first == apertura }?.second ?: leerCajaDelAparato()
+        cajaRevisada = null
         paymentGeneration++
         cobroDeValesId = java.util.UUID.randomUUID().toString()
         ventaEnCurso++
@@ -4568,6 +4780,8 @@ class PaymentFlowViewModel @Inject constructor(
         ultimoAvisoDePrecio = null
         cambiosDeEstaVenta = emptyList()
         totalAntesDelRechazoDePrecio = null
+        totalCambiadoPorEntregar = null
+        cerradoPorElTotal = false
         val amount = currentBaseAmount()
 
         // Reset transient state from any previous session.
@@ -4834,6 +5048,7 @@ class PaymentFlowViewModel @Inject constructor(
      * No pide caja ni toca el cajón.
      */
     fun cobrarConMaquina() {
+        if (cerradoPorElTotal) return // D7
         val caja = maquina ?: return
         val vista = caja.vista.value ?: return
         val cart = cartState ?: return
@@ -4863,6 +5078,7 @@ class PaymentFlowViewModel @Inject constructor(
         )
         // Codex código r1 #1: la venta queda apartada en ESTE toque, antes de pedir el turno o cotizar: la tarjeta (F4) ya no sale.
         if (!caja.apartar()) return
+        toqueDeLaCajera() // D7 v16: la máquina es otra forma de pago
         selectedMethod = PaymentMethod.CASH
         manualMethod = null
         selectedTender = null
@@ -4992,12 +5208,15 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun selectPaymentMethod(method: PaymentMethod, montoMixtoCents: Int? = null, montoEfectivoTecleado: Boolean = false) {
+        if (cerradoPorElTotal) return // D7
+        if (bloquearSinVentas()) return
         if (impideEntradasLegadasDePreparacion) return
         val caja = maquina?.takeIf { conMaquina() }
         if (caja != null) {
             // R4-5: el efectivo de esta PC es sólo el de la máquina. R2#1: con un intento de ESTA venta en la máquina (abierto, en
             // duda o terminado), tampoco tarjeta: se lee el disco, no la pantalla.
             if (method == PaymentMethod.CASH) return
+            toqueDeLaCajera() // D7 v17: otro medio elegido
             // Codex código r1 #1: tras leer el disco se vuelve a preguntar, síncrono, si la máquina la apartó mientras tanto.
             val sigueElToque = vigenciaDelToqueMixto()
             viewModelScope.launch {
@@ -5005,6 +5224,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
             return
         }
+        toqueDeLaCajera() // D7 v17: otro medio elegido
         siLaVentaNoEsperaALaMaquina { elegirMetodo(method, montoMixtoCents, montoEfectivoTecleado) }
     }
 
@@ -5019,9 +5239,31 @@ class PaymentFlowViewModel @Inject constructor(
         viewModelScope.launch { if (!caja.ventaBloqueadaEnDisco() && sigueElToque()) accion() }
     }
 
+    /**
+     * 🔴 D7 v16-v19 (r17 #1): el número del último toque de forma de pago de la CAJERA. Lo suben sólo sus entradas (elegir un medio, una
+     * hoja de «Ya pagó de otra forma» o «Personalizado», «Tarjeta de regalo», la máquina) y las salidas del cobro; las continuaciones de
+     * un toque lo conservan. Un toque que vuelve del disco sólo sigue si nadie lo subió: el último manda y una salida los anula todos.
+     */
+    private var generacionDeToques = 0L
+    val toqueActual: Long get() = generacionDeToques
+    /** Una salida del cobro: ningún toque pendiente sigue. */
+    fun anularToquesPendientes() { generacionDeToques++ }
+    /** v21 (r22 #4): un toque de forma de pago de la cajera. Con un cobro ya en curso no sube: ese toque se descarta y no anula al válido. */
+    fun toqueDeLaCajera() { if (!isProcessingPayment) generacionDeToques++ }
+
     private fun vigenciaDelToqueMixto(): () -> Boolean {
+        // D7 (r11 #4, r12 #5): el toque es de ESTA apertura; si se abrió otro cobro o éste se cerró por el total, ya no vale.
+        val apertura = ventaEnCurso
+        val mio = generacionDeToques
+        // D7 r16 #1 y #2: también sin foto, el toque vale sólo si la pantalla y el cobro siguen donde estaban al tocar. Un «Tarjeta» que
+        // vuelve del disco después de registrar «Transferencia», o el segundo toque de efectivo de un doble toque, ya no actúan.
+        val faseDelToque = _state.value
+        val procesandoAlTocar = isProcessingPayment
         val foto = capturarParteMixta(createdOrderId, secureStorage.venueId.orEmpty())
-            ?: return { estadoDeLaCuenta.value?.esRepartible() != true }
+            ?: return {
+                mio == generacionDeToques && !otraVenta(apertura) && !cerradoPorElTotal && estadoDeLaCuenta.value?.esRepartible() != true &&
+                    faseDelToque === _state.value && procesandoAlTocar == isProcessingPayment
+            }
         val revision = tableSession.revisionActual()
         val sesion = secureStorage.generacion
         val fase = _state.value
@@ -5030,6 +5272,7 @@ class PaymentFlowViewModel @Inject constructor(
         val recibido = lastCashTenderedCents
         // Abrir y cerrar la propina puede volver a mostrar el mismo total con una fase nueva.
         return vigente@{
+            if (mio != generacionDeToques || otraVenta(apertura) || cerradoPorElTotal) return@vigente false
             if (bloquearCobroMixto() || fase !== _state.value || parte !== montoDeParte || forma != selectedMethod ||
                 recibido != lastCashTenderedCents || !foto.sigueVigente() || sesion != secureStorage.generacion
             ) return@vigente false
@@ -5079,10 +5322,10 @@ class PaymentFlowViewModel @Inject constructor(
             }
         }
         if (parteMixtaInvalida()) return
-        if (cuenta != null) {
-            manualMethod = null
-            selectedTender = null
-        }
+        // Tocar «Tarjeta» o «Efectivo» deja atrás la forma de «Ya pagó de otra forma» que se eligió antes (D7 r15 #1: tras un 409 de
+        // precio que regresa a elegir, el comprobante de la tarjeta decía «Transferencia» y perdía marca y últimos 4).
+        manualMethod = null
+        selectedTender = null
         selectedMethod = method
         val baseAmount = currentBaseAmount()
         val total = baseAmount + currentTipCents
@@ -5152,12 +5395,14 @@ class PaymentFlowViewModel @Inject constructor(
         montoCents >= efectivoACobrar(saldoConPropina).first
 
     fun confirmManualChoice(choice: com.avoqado.pos.payment.domain.ManualPaymentChoice, montoMixtoCents: Int? = null) {
+        if (cerradoPorElTotal) return // D7
         if (impideEntradasLegadasDePreparacion) return
         // Un pedido de plataforma o una cuenta cobrada con la copia (D12) se cobran SÓLO en efectivo puro (la pantalla ni lo ofrece).
         if (origenDelCobro.soloEfectivoPuro) return
         // R4-5: con la máquina, «Ya pagó de otra forma» no existe en esta PC (ni su propina en cero).
         if (conMaquina()) return
         if (isProcessingPayment || bloquearCuentaSinRed() || bloquearCobroMixto()) return
+        toqueDeLaCajera() // D7 v17
         siLaVentaNoEsperaALaMaquina { confirmarManual(choice, montoMixtoCents) }
     }
 
@@ -5203,6 +5448,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun confirmCashPreset(tenderedCents: Int) {
+        if (cerradoPorElTotal) return // D7
         if (impideEntradasLegadasDePreparacion) return
         if (bloquearCobroMixto() || (aperturaMixta != null && isProcessingPayment)) return
         if (interrumpirRecepcionParcialSinRed()) return
@@ -5217,6 +5463,7 @@ class PaymentFlowViewModel @Inject constructor(
         selectedTender = null
         selectedMethod = PaymentMethod.CASH
         lastCashTenderedCents = tenderedCents
+        toqueDeLaCajera() // D7 v17
         processCashPayment(tenderedCents)
     }
 
@@ -5235,8 +5482,11 @@ class PaymentFlowViewModel @Inject constructor(
      */
     fun probeTerminalAvailability(background: Boolean = true) {
         _terminalAvailability.value = TerminalAvailability.CHECKING
+        val consulta = ++consultaDeTerminales
         viewModelScope.launch {
-            when (val result = terminalPaymentService.fetchOnlineTerminals(background = background)) {
+            val result = terminalPaymentService.fetchOnlineTerminals(background = background)
+            if (consulta != consultaDeTerminales) return@launch // D7 (r14 #2): una sonda vieja no pisa la lista del cobro nuevo
+            when (result) {
                 is TerminalListResult.Success -> publicarTerminales(result.terminals)
                 is TerminalListResult.Error -> {
                     // Fail OPEN: can't verify (network) shouldn't block a working
@@ -5259,9 +5509,18 @@ class PaymentFlowViewModel @Inject constructor(
      * su fracaso impide exactamente lo que el cajero pidió, así que NO va marcada
      * como de fondo: aquí el 403 debe verse.
      */
+    /**
+     * D7 (r13 #2, r14 #2): la consulta de terminales más reciente, sea la sonda del arranque o la del selector; sólo ella escribe la
+     * lista, la disponibilidad y «sin lista» (una vieja no tapa ni vacía la lista del cobro nuevo).
+     */
+    private var consultaDeTerminales = 0
+
     private fun fetchTerminals() {
+        val consulta = ++consultaDeTerminales
         viewModelScope.launch {
-            when (val result = terminalPaymentService.fetchOnlineTerminals()) {
+            val result = terminalPaymentService.fetchOnlineTerminals()
+            if (consulta != consultaDeTerminales) return@launch
+            when (result) {
                 is TerminalListResult.Success -> {
                     publicarTerminales(result.terminals)
                     // Paridad con iOS (26-sep): sin terminales tampoco es la pantalla de error, que tapaba las líneas ámbar de
@@ -5450,10 +5709,29 @@ class PaymentFlowViewModel @Inject constructor(
         if ((_state.value as? PaymentFlowState.Undetermined)?.fromPreviousSale == true) cobroEnRevision?.requestId
         else cobroPendienteDeEstaVenta()
 
+    /**
+     * hz:ddfcd1d0:D5: en una sucursal que no vende (almacén o ventas apagadas) no se cobra, con o sin red: el dato es de la sesión
+     * guardada. Se lee al arrancar y otra vez en cada toque que cobra (Codex r3 #1: la marca pudo llegar con «Cobrar» ya abierto).
+     * Gris, no rojo: no falló nada, aquí no se vende. hz:0fa69c17:D1: igual que el 403 del servidor (D9), sin «Reintentar» (daría el mismo
+     * aviso: la marca de la sucursal sólo cambia al renovar la sesión) y con «Volver al carrito»; con las ventas apagadas (no almacén)
+     * dice también a quién pedirlo, con el mismo texto de la ventana global.
+     */
+    private fun bloquearSinVentas(): Boolean {
+        val aviso = secureStorage.avisoSinVentas?.takeIf { it.isNotBlank() } ?: return false
+        _state.value = PaymentFlowState.Error(textoDeSinVentas(aviso), PaymentErrorSource.RECHAZADO)
+        return true
+    }
+
+    /** hz:0fa69c17:D2: el aviso de «no se vende» que ve la cajera, con a quién pedirlo cuando son ventas apagadas; igual en el cobro y en el saldo. */
+    private fun textoDeSinVentas(aviso: String): String =
+        if (aviso == AVISO_VENTAS_APAGADAS) com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS else aviso
+
     private fun cobroPendienteDeEstaVenta(): String? =
         undeterminedRequestId ?: terminalPaymentService.pendienteDeLaVenta(ordenEnCurso())?.takeIf { it.isNotBlank() }
 
     fun selectTerminalAndPay(terminalId: String) {
+        if (cerradoPorElTotal) return // D7
+        if (bloquearSinVentas()) return
         if (aperturaMixta != null) {
             if (_state.value !is PaymentFlowState.SelectingTerminal || bloquearCobroMixto() || isProcessingPayment) return
             if (!conMaquina() && estadoDeLaCuenta.value?.esRepartible() == true && sinConexionDePagoMixto()) {
@@ -5472,6 +5750,8 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun confirmPayment() {
+        if (cerradoPorElTotal) return // D7
+        if (bloquearSinVentas()) return
         // D12: un cobro sólo de efectivo puro nunca manda nada a la terminal (su efectivo va por `processCashPayment`).
         if (origenDelCobro.soloEfectivoPuro) return
         if (isProcessingPayment) return
@@ -5514,6 +5794,8 @@ class PaymentFlowViewModel @Inject constructor(
         val cart = cartState ?: return
         if (detenerSiHayValesSinApartado(cart)) return
         isProcessingPayment = true
+        // D7 (r10 #2): «Consultar saldo» vuelve a llamar a `startPaymentFlow` con la función vacía; el alta en vuelo usa la suya.
+        val resolverCreacion = onCreacionResuelta
         val permisoCapturado = tomarPermisoDeCortesia()
         // N2: un cobro nuevo deja atrás el «Cancelar» que falló; si no, «Reintentar» de SU error cancelaría la venta.
         cancelacionFallida = false
@@ -5532,7 +5814,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (!anotarLlaveDePaquetes(llaveCapturada)) return
         val total = currentBaseAmount() + tipCapturado
         // La hora de la venta se captura UNA vez, con el pedido (igual que en `processCashPayment`): la cola la hereda.
-        val pedidoCapturado = buildOrderRequest(cart).copy(createdAtLocal = System.currentTimeMillis())
+        val pedidoCapturado = conTotalQueVioElCliente(buildOrderRequest(cart).copy(createdAtLocal = System.currentTimeMillis()), cart, porFuera = false)
         // D1: el papel de esta parte, con lo demás capturado (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
         val ordenCapturada = createdOrderId
@@ -5557,10 +5839,12 @@ class PaymentFlowViewModel @Inject constructor(
         val generacion = paymentGeneration
         // Ronda final (A3): y si lo que cambió es la VENTA, nada de ésta se escribe en la nueva.
         val venta = ventaEnCurso
+        // M1 (revisión de la Task 15): la caja del aparato de ESTA venta, con el resto de lo capturado (otra venta pudo empezar).
+        val cajaDelAparatoCapturada = cajaDelAparatoAlConfirmar()
 
         viewModelScope.launch {
             try {
-                val cajaCapturada = cajaAbiertaAlConfirmar()
+                val cajaCapturada = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
                 val preparado = preparacionDeMesa.value.intento?.takeIf { registroEnEstaMesa && it.llave == llaveCapturada }
                 if (preparado != null && (preparado.turnoId != cajaCapturada || preparado.operadorId != secureStorage.userId)) {
                     if (generacion == paymentGeneration) detenerPreparacion("Cambió el turno de caja. Revisa la preparación.")
@@ -5571,6 +5855,12 @@ class PaymentFlowViewModel @Inject constructor(
                 // venta sigue con su orden, su cobro y su cola, con su contexto capturado, y no escribe nada en la nueva.
                 val conBilleteEnMano = metodoCapturado == PaymentMethod.CASH
                 if (otraVenta(venta) && !conBilleteEnMano) return@launch
+                // D7 v18-v19 (r19 #3, r20 #3): «Cancelar» o la salida de la pantalla durante la lectura: no se crea nada. Después de
+                // `otraVenta`: un intento viejo nunca cierra el cobro de otra venta.
+                if (generacion != paymentGeneration && !conBilleteEnMano) {
+                    cancelarLoCreadoTrasCancelar(orderId = null)
+                    return@launch
+                }
                 if (valesCapturados != null) {
                     val ordenDeLosVales = materializeAreaTicketCheckout(cart, venta, valesCapturados, venueCapturado) ?: return@launch
                     if (otraVenta(venta) && !conBilleteEnMano) return@launch // ronda final (A3): otra venta en pantalla
@@ -5579,7 +5869,7 @@ class PaymentFlowViewModel @Inject constructor(
                         return@launch
                     }
                     if (!otraVenta(venta) && conBilleteEnMano) _state.value = PaymentFlowState.Processing(total, efectivoEnVuelo = true)
-                    processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenDeLosVales, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado)
+                    processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenDeLosVales, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado, cajaDelAparato = cajaDelAparatoCapturada)
                     return@launch
                 }
                 // D12 · Opción D: la tarjeta de la DUEÑA (y el `/pay` en efectivo) de una cuenta ya abierta pasa por la misma puerta. La
@@ -5607,6 +5897,7 @@ class PaymentFlowViewModel @Inject constructor(
                         val orderExternalId = llaveCapturada
                         // Familia B (rediseño r9): tras leer la caja (suspende), el folio sólo es de ESTA venta si sigue en pantalla.
                         if (!otraVenta(venta)) externalIdDeLaVenta = orderExternalId
+                        if (cerradoPorElTotal) return@launch // D7: la orden con premio nace sólo aquí
                         onCreacionIncierta(cart.identidadDeVenta, orderExternalId)
                         val orderResult = orderRepository.createOrder(
                             orderRequest,
@@ -5633,7 +5924,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     if (conBilleteEnMano && !ordenDeEstaVenta.isNullOrBlank()) {
                                         // Corrección del agregado 4: el efectivo ya está en la mano: su orden se cobra con el contexto de esta
                                         // venta (el total que vio la cajera; el del servidor no se adopta: escribiría en la nueva).
-                                        processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenDeEstaVenta, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado)
+                                        processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenDeEstaVenta, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado, cajaDelAparato = cajaDelAparatoCapturada)
                                     } else {
                                         // N1: con tarjeta nadie la va a cobrar: se cancela por la vía durable, sin escribir nada en la nueva.
                                         cancelarLaOrdenDeOtraVenta(ordenDeEstaVenta, response.data?.orderNumber, total, venueCapturado, empleadoCapturado)
@@ -5648,7 +5939,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     )
                                     return@fold
                                 }
-                                onCreacionResuelta(orderExternalId)
+                                resolverCreacion(orderExternalId)
                                 createdOrderId = orderId
                                 createdOrderNumber = response.data?.orderNumber
                                 recordarFolio()
@@ -5661,7 +5952,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 }
                                 // 🔴 El servidor cobró otro precio en algunas líneas: el carrito del cobro se
                                 // corrige (el descuento de cuenta que viajó queda fijo) y el estimado sale de él.
-                                val cambios = response.data?.priceChanges.orEmpty()
+                                val cambios = cambiosQueCorrigen(orderRequest, response)
                                 val estimado = if (corregirPrecios(cambios, congelar = true)) currentBaseAmount() + tipCapturado else total
                                 // La orden ya existe y todavía no se ha tomado
                                 // dinero: se cobra lo que dice el server, no el
@@ -5669,19 +5960,30 @@ class PaymentFlowViewModel @Inject constructor(
                                 val adoptado = adoptarTotalDelServer(orderRequest, response, estimado)
                                 if (cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                 // D1: el papel se vuelve a tomar: sigue siendo ESTA venta, y el servidor pudo corregir sus precios.
-                                processPaymentMethod(adoptado, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelDeLaParte())
+                                processPaymentMethod(adoptado, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelDeLaParte(), cajaDelAparato = cajaDelAparatoCapturada)
                             },
                             onFailure = { error ->
+                                // D14: un 4xx del camino no la resuelve. D7 (r9 #2): lo primero, también tras «Cancelar» o con otra venta: sólo
+                                // borra la marca de creación incierta de ESE id.
+                                if (esNoDeLaApiAlCrear(error)) resolverCreacion(orderExternalId)
                                 // Ronda final (A3): con otra venta en pantalla nada de ésta se escribe en ella. Agregado 7 de la ronda
                                 // corta: pero lo durable se conserva: el efectivo de ESTA venta que no llegó al servidor se encola igual.
                                 val otra = otraVenta(venta)
+                                // 🔴 D7: el SERVIDOR no creó la venta (su total no era el que vio el cliente): el cobro se cierra y el CARRITO
+                                // toma la corrección. Si la cajera ya tocó «Cancelar», sale como hoy, y la corrección espera igual.
+                                val totalCambiado = correccionDelRechazo(error, cart, porFuera = false)?.takeIf { !otra }
+                                if (totalCambiado != null) {
+                                    guardarTotalCambiado(totalCambiado, cart)
+                                    estrenarLlaveTrasRechazoDeOrden(error)
+                                    if (generacion != paymentGeneration) cancelarLoCreadoTrasCancelar(orderId = null) else cerrarCobroPorTotalCambiado()
+                                    return@fold
+                                }
                                 if (!otra && generacion != paymentGeneration) {
                                     // Se canceló mientras se creaba y la orden ni siquiera nació:
                                     // no se encola nada ni se pinta un error sobre la cancelación.
                                     cancelarLoCreadoTrasCancelar(orderId = null)
                                     return@fold
                                 }
-                                if (esNoDeLaApiAlCrear(error)) onCreacionResuelta(orderExternalId) // D14: un 4xx del camino no la resuelve
                                 // 409 de precio: nada se creó ni se cobró. Antes de mirar si es encolable.
                                 val cambios = (error as? OrderRepository.ServerException)?.cambiosDePrecio.orEmpty()
                                 if (cambios.isNotEmpty()) {
@@ -5748,10 +6050,11 @@ class PaymentFlowViewModel @Inject constructor(
                                             tenderType = tenderCapturado,
                                             venueId = venueCapturado,
                                             cajaDelCobro = cajaCapturada,
+                                            cajaDelAparato = cajaDelAparatoCapturada,
                                             lineasDelTicket = papelCapturado?.copia(total - tipCapturado),
                                         )
                                         // Record cash sale in drawer (defensive: same fix as B4)
-                                        recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false)
+                                        recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false, cajaDelCobro = cajaDelAparatoCapturada)
                                         // Codex r9 #5: encolar suspende. Si mientras tanto empezó otra venta, su éxito no se pinta en ella.
                                         if (otraVenta(venta)) return@fold
                                         _state.value = PaymentFlowState.Success(
@@ -5796,12 +6099,12 @@ class PaymentFlowViewModel @Inject constructor(
                         // mostrador— la parte 2 de una venta por artículos, donde el
                         // carrito conserva productos reales y crear una segunda orden
                         // duplicaría esas líneas en base.
-                        processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado)
+                        processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado, cajaDelAparato = cajaDelAparatoCapturada)
                     }
                 } else {
                     // Custom amount only — use Fast Payment endpoint
                     Log.d("💰", "Custom amount payment (fast) - total: $total")
-                    processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado)
+                    processPaymentMethod(total, generacion, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, metodoCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, mesaCapturada, papelCapturado, cajaDelAparato = cajaDelAparatoCapturada)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -5841,6 +6144,8 @@ class PaymentFlowViewModel @Inject constructor(
         mesaCapturada: MesaCapturada?,
         /** D1: el papel de esta parte ([papelDeLaParte]); su copia viaja en el `/pay` y en la cola. Null = no viaja. */
         papel: PapelDelCobro? = null,
+        /** M1: la caja del aparato con que EMPEZÓ esta venta (`cajaDelCobro`), capturada por quien llama. */
+        cajaDelAparato: String?,
     ) {
         when (metodoCapturado) {
             PaymentMethod.CARD -> {
@@ -5890,6 +6195,7 @@ class PaymentFlowViewModel @Inject constructor(
                         conApartado = false, // confirmPayment no aparta efectivo
                         mesaCapturada = mesaCapturada,
                         papel = papel,
+                        cajaDelAparato = cajaDelAparato,
                     )
                     return
                 }
@@ -6019,7 +6325,10 @@ class PaymentFlowViewModel @Inject constructor(
                 val orderId = ordenCapturada
                 if (orderId != null) {
                     val subtotal = total - tipCapturado
-                    val payResult = orderRepository.recordCashPayment(
+                    // Salida A (#6): como los otros dos caminos del efectivo, el cobro no sale antes que la apertura de su caja: si
+                    // ésta sigue en la cola, va a la cola detrás de ella (el `onFailure` de abajo lo encola; sin pedido que encolar,
+                    // sale en línea con la llave de su apertura, que el SERVIDOR resuelve).
+                    val payResult = if (permiteColaCapturada && pedidoCapturado != null && laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.recordCashPayment(
                         orderId = orderId,
                         amount = subtotal,
                         staffId = empleadoCapturado,
@@ -6030,13 +6339,16 @@ class PaymentFlowViewModel @Inject constructor(
                         tenderType = tenderCapturado,
                         capturedVenueId = venueCapturado,
                         lineasDelTicket = papel?.copia(subtotal),
+                        // vc-r7 #2: la gaveta capturada al confirmar, con el id del servidor (como en `processCashPayment`).
+                        cashDrawerSessionId = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() },
+                        cajaDelCobro = cajaDelAparato,
                     )
                     payResult.fold(
                         onSuccess = { result ->
                             // 🔴 Ronda 1b (como I2): otra venta ya está en pantalla. El cobro de ésta SÍ ocurrió: su cajón se registra,
                             // pero su saldo, su recibo y su éxito no se escriben sobre la venta nueva.
                             if (generacion != paymentGeneration) {
-                                recordCashSale(total, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false)
+                                recordCashSale(total, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false, cajaDelCobro = cajaDelAparato)
                                 liberarLaMesaDeOtraVenta(mesaCapturada, orderId) // como iOS: con SU contexto
                                 return@fold
                             }
@@ -6049,7 +6361,7 @@ class PaymentFlowViewModel @Inject constructor(
                             result.receiptAccessKey?.let { lastReceiptAccessKey = it }
                             result.receiptUrl?.let { lastReceiptUrl = it }
                             finishAreaTicketPayment()
-                            recordCashSale(total, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false)
+                            recordCashSale(total, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false, cajaDelCobro = cajaDelAparato)
                             _state.value = PaymentFlowState.Success(
                                 totalAmount = total,
                                 method = PaymentMethod.CASH,
@@ -6087,9 +6399,10 @@ class PaymentFlowViewModel @Inject constructor(
                                     tenderType = tenderCapturado,
                                     venueId = venueCapturado,
                                     cajaDelCobro = cajaCapturada,
+                                    cajaDelAparato = cajaDelAparato,
                                     lineasDelTicket = papel?.copia(total - tipCapturado),
                                 )
-                                recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false)
+                                recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false, cajaDelCobro = cajaDelAparato)
                                 if (generacion != paymentGeneration) return@fold // ronda 1b: otra venta en pantalla
                                 if (registrado) finishAreaTicketPayment()
                                 _state.value = PaymentFlowState.Success(
@@ -6110,7 +6423,7 @@ class PaymentFlowViewModel @Inject constructor(
                     )
                 } else {
                     // No orderId — fast payment path. Let caller handle.
-                    recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false)
+                    recordCashSale(total, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false, cajaDelCobro = cajaDelAparato)
                     if (generacion != paymentGeneration) return // ronda 1b: otra venta en pantalla (leer la caja suspende)
                     _state.value = PaymentFlowState.Success(
                         totalAmount = total,
@@ -6130,6 +6443,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun processCashPayment(cashReceivedCents: Int) {
+        if (cerradoPorElTotal) return // D7
         // R4-5 (C5): con la máquina activa, el efectivo a mano, «Personalizado», F5 y «Ya pagó de otra forma» no cobran: el efectivo
         // de esta PC es el de la máquina.
         if (conMaquina()) return
@@ -6190,6 +6504,21 @@ class PaymentFlowViewModel @Inject constructor(
         }, { foto == null || revalidarSaldoDelToque(foto, revision) }, fase)
     }
 
+    /**
+     * 🔴 DINERO. D7 v19-v21 (r20 #2): el cobro de una venta con premio que todavía no llegó al SERVIDOR (ni se apartó) y cuyo toque
+     * [toque] ya no es el último (la cajera salió del cobro): no se crea nada, también si lo cobró por fuera (regla del founder del 7-dic:
+     * salir anula todo lo que no llegó al SERVIDOR), y la venta queda abierta y sin pagar; si la pantalla sigue en ella, vuelve a «Elige
+     * cómo cobrar». Sin premio sigue como hoy. true = se anuló.
+     */
+    private fun efectivoConPremioAnulado(toque: Long, venta: Int): Boolean {
+        if (toque == generacionDeToques || cartState?.let { it.pendingStampRewardId != null && it.premioAplica } != true) return false
+        isProcessingPayment = false
+        if (!otraVenta(venta) && _state.value is PaymentFlowState.Processing) {
+            _state.value = PaymentFlowState.SelectingPaymentMethod(currentBaseAmount() + currentTipCents)
+        }
+        return true
+    }
+
     private fun sigueElToqueDeEfectivo(toque: EfectivoEnRevision): Boolean =
         toque.sigueLaApertura() && _state.value === toque.fase
 
@@ -6198,8 +6527,13 @@ class PaymentFlowViewModel @Inject constructor(
         ultimoConfirmado: UltimoPagoDeMesa? = null,
         toqueDeEfectivo: EfectivoEnRevision? = null,
     ) {
+        if (cerradoPorElTotal) return // D7: una continuación que esperó al disco ya pasó la guarda pública
         if (descartandoApartados) return
+        val toqueDelAlta = generacionDeToques // D7 v19 (r20 #2): la continuación conserva el número de su toque
+        if (bloquearSinVentas()) return
         if (bloquearCuentaSinRed() || bloquearCobroMixto()) return
+        // D7 (r10 #2): «Consultar saldo» vuelve a llamar a `startPaymentFlow` con la función vacía; el alta en vuelo usa la suya.
+        val resolverCreacion = onCreacionResuelta
         val anterior = intentoDeLaMesaEnCaja?.takeIf {
             it.llave == paymentIdempotencyKey && it.generacion == paymentGeneration
         }
@@ -6241,7 +6575,9 @@ class PaymentFlowViewModel @Inject constructor(
         if (anterior == null && !totalLegadoSinRed && ultimoConfirmado == null && !sinConexionDePagoMixto() &&
             prepararUltimoPagoDeMesa(recibido = cashReceivedCents.takeIf { efectivoPuro })
         ) return
-        val reanudarEfectivo: () -> Unit = {
+        val reanudarEfectivo: () -> Unit = reanudar@{
+            // D7 v19: la continuación conserva el número del toque; si la cajera salió durante el borrado o el PIN, no cobra.
+            if (efectivoConPremioAnulado(toqueDelAlta, ventaEnCurso)) return@reanudar
             if (ultimoConfirmado != null) processCashPaymentRevisado(cashReceivedCents, ultimoConfirmado)
             else if (toqueDeEfectivo == null) processCashPayment(cashReceivedCents)
             else if (toqueDeEfectivo.sigueLaApertura() && !conMaquina()) {
@@ -6295,7 +6631,9 @@ class PaymentFlowViewModel @Inject constructor(
         val redondeoCapturado = modoDelIntento?.let { redondearEfectivo(total, it) } ?: 0
         val modoCapturado = modoDelIntento?.name?.takeIf { redondeoCapturado != 0 }
         // La hora de la venta se captura UNA vez, con el pedido: la reserva y la cola la heredan (`createdAtLocal`).
-        val pedidoCapturado = cart?.let(::buildOrderRequest)?.copy(createdAtLocal = System.currentTimeMillis())
+        val pedidoCapturado = cart?.let {
+            conTotalQueVioElCliente(buildOrderRequest(it).copy(createdAtLocal = System.currentTimeMillis()), it, cobradoPorFuera(manualCapturado, tenderCapturado))
+        }
         // D1: el papel de esta parte, con lo demás capturado y ANTES de la reserva (null si no es parte de una venta dividida).
         val papelCapturado = papelDeLaParte()
         // D5 · B1: «por la cola de mesas» = la provisional de hoy o la mesa del servidor con `cobroSinRed` (B2b; en B1 nadie la prende).
@@ -6312,6 +6650,8 @@ class PaymentFlowViewModel @Inject constructor(
         val generacion = paymentGeneration
         // 🔴 Ronda final: la venta y SUS apartados, fotografiados ANTES de la primera suspensión (A1, A3).
         val venta = ventaEnCurso
+        // M1 (revisión de la Task 15): y la caja del aparato con que EMPEZÓ, igual que el redondeo (la venta de tarjetas: la de ahora).
+        val cajaDelAparatoCapturada = cajaDelAparatoAlConfirmar()
         val anterioresDeEstaVenta = apartadosDeEstaVenta.toList()
         val requiereConexionParaApartar = anterioresDeEstaVenta.isEmpty() && esParteMixta(total - tipCapturado)
         val mesaCapturada = mesaCapturada(venueCapturado)
@@ -6334,7 +6674,8 @@ class PaymentFlowViewModel @Inject constructor(
                     // 🔴 D2 v6 punto 5: mientras el efectivo viaja no hay «Cancelar» (como iOS en `.processing`).
                     _state.value = PaymentFlowState.Processing(total, efectivoEnVuelo = valesCapturados == null,
                         ultimoPagoDeMesa = ultimoConfirmado)
-                    val cajaCapturada = cajaAbiertaAlConfirmar()
+                    val cajaCapturada = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
+                    if (efectivoConPremioAnulado(toqueDelAlta, venta)) return@launch // D7 v19 (r20 #2)
                     val preparado = intentoMixto?.preparado
                     if (preparado != null && (preparado.turnoId != cajaCapturada || preparado.operadorId != secureStorage.userId ||
                             generacion != paymentGeneration)) {
@@ -6342,10 +6683,9 @@ class PaymentFlowViewModel @Inject constructor(
                         return@launch
                     }
                     // D12 (Codex r1 #4): la caja va con el id del servidor desde el PRIMER envío, traducida UNA vez. Leerla nunca detiene
-                    // el cobro: si falla, va sin caja.
-                    val cajaParaElServidor = if (desdeLaCopia) {
-                        runCatching { cashDrawerRepository.idDeCajaParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()
-                    } else null
+                    // el cobro: si falla, va sin caja. vc-r7 #2: también en línea (`/pay` y `/fast`): la gaveta del toque, no la que el
+                    // SERVIDOR tenga abierta al recibirlo. «Ninguna» no tiene gaveta: no viaja.
+                    val cajaParaElServidor = runCatching { cashDrawerRepository.cajaDelCobroParaElServidor(cajaCapturada, venueCapturado) }.getOrNull()?.takeIf { it.isNotBlank() }
 
                     if (cart != null && valesCapturados != null) {
                         // Corrección del agregado 4: con el billete en la mano, la orden de ESTOS vales se cobra aunque ya haya otra venta.
@@ -6384,6 +6724,7 @@ class PaymentFlowViewModel @Inject constructor(
                             restanteEsperadoCents = restanteEsperadoCapturado,
                             redondeoCents = redondeoCapturado,
                             modoDeRedondeo = modoCapturado,
+                            cajaDelAparato = cajaDelAparatoCapturada,
                         )
                         return@launch
                     }
@@ -6451,7 +6792,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     }
                                     comprobarConexion
                                 } else vigencia
-                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, total, cashReceivedCents, result.changeCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelCapturado, restanteEsperadoCents = restanteEsperadoCapturado, antesDeGuardar = validarAntesDeGuardar, redondeoCents = redondeoCapturado, modoDeRedondeo = modoCapturado)
+                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, total, cashReceivedCents, result.changeCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, pedidoCapturado, ordenCapturada, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelCapturado, restanteEsperadoCents = restanteEsperadoCapturado, antesDeGuardar = validarAntesDeGuardar, redondeoCents = redondeoCapturado, modoDeRedondeo = modoCapturado, cajaDelAparato = cajaDelAparatoCapturada)
                             }
                         } catch (e: kotlinx.coroutines.CancellationException) {
                             throw e
@@ -6520,12 +6861,14 @@ class PaymentFlowViewModel @Inject constructor(
                                 intentoMixto = intentoMixto,
                                 redondeoCents = redondeoCapturado,
                                 modoDeRedondeo = modoCapturado,
+                                cajaDelAparato = cajaDelAparatoCapturada,
                             )
                         } else {
                             val orderExternalId = llaveCapturada
                             // Familia B (rediseño r9): tras leer la caja y guardar el apartado (dos suspensiones), el folio de la
                             // comanda sólo es de ESTA venta si sigue en pantalla.
                             if (!otraVenta(venta)) externalIdDeLaVenta = orderExternalId
+                            if (cerradoPorElTotal) return@launch // D7: la orden con premio nace sólo aquí
                             onCreacionIncierta(cart.identidadDeVenta, orderExternalId)
                             val orderResult = if (laCajaEsperaSuApertura(cajaCapturada)) Result.failure(CajaEsperandoSuApertura()) else orderRepository.createOrder(
                                 orderRequest,
@@ -6582,6 +6925,7 @@ class PaymentFlowViewModel @Inject constructor(
                                                 restanteEsperadoCents = restanteEsperadoCapturado,
                                                 redondeoCents = redondeoCapturado,
                                                 modoDeRedondeo = modoCapturado,
+                                                cajaDelAparato = cajaDelAparatoCapturada,
                                             )
                                         }
                                         return@fold
@@ -6594,7 +6938,7 @@ class PaymentFlowViewModel @Inject constructor(
                                         )
                                         return@fold
                                     }
-                                    onCreacionResuelta(orderExternalId)
+                                    resolverCreacion(orderExternalId)
                                     createdOrderId = orderId
                                     // Como en la tarjeta: el folio real va en el ticket de esta parte y de las siguientes.
                                     createdOrderNumber = orderResponse.data?.orderNumber
@@ -6610,7 +6954,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     // estimado (como hasta hoy) en vez de dejar
                                     // al cajero pidiendo centavos de vuelta.
                                     // 🔴 Antes, el precio que decidió el servidor: el estimado sale del carrito corregido.
-                                    val cambios = orderResponse.data?.priceChanges.orEmpty()
+                                    val cambios = cambiosQueCorrigen(orderRequest, orderResponse)
                                     val estimado = if (corregirPrecios(cambios, congelar = true)) currentBaseAmount() + tipCapturado else total
                                     val hayAvisoDePrecio = cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null
                                     val adoptado = adoptarTotalDelServer(orderRequest, orderResponse, estimado)
@@ -6669,7 +7013,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     val apartadoTrasCrear = if (!reservado && (cart.pendingStampRewardId != null || orderRequest.couponCode != null)) {
                                         try {
                                             com.avoqado.pos.payment.domain.PuertaDelEfectivo.candadoDe(orderId).withLock {
-                                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, totalFinal, cashReceivedCents, decision.cambioCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, orderRequest, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelNuevo, restanteEsperadoCents = restanteEsperadoCapturado, redondeoCents = redondeoFinal, modoDeRedondeo = modoFinal, trasCrearLaOrden = true, cambioEnsenadoCents = result.changeCents.takeIf { it != decision.cambioCents })
+                                                reservarEfectivo(generacion, anterioresDeEstaVenta, cart, totalFinal, cashReceivedCents, decision.cambioCents, tipCapturado, splitCapturado, llaveCapturada, manualCapturado, tenderCapturado, orderRequest, orderId, empleadoCapturado, clienteCapturado, ratingCapturado, venueCapturado, provisionalCapturada, permiteColaCapturada, cajaCapturada, actorCapturado, nombreActorCapturado, papelNuevo, restanteEsperadoCents = restanteEsperadoCapturado, redondeoCents = redondeoFinal, modoDeRedondeo = modoFinal, trasCrearLaOrden = true, cambioEnsenadoCents = result.changeCents.takeIf { it != decision.cambioCents }, cajaDelAparato = cajaDelAparatoCapturada)
                                             }
                                         } catch (e: kotlinx.coroutines.CancellationException) {
                                             throw e
@@ -6744,15 +7088,26 @@ class PaymentFlowViewModel @Inject constructor(
                                         restanteEsperadoCents = restanteEsperadoCapturado,
                                         redondeoCents = redondeoFinal,
                                         modoDeRedondeo = modoFinal,
+                                        cajaDelAparato = cajaDelAparatoCapturada,
                                     )
                                 },
                                 onFailure = { error ->
+                                    // D14: un 4xx del camino no la resuelve. D7 (r9 #2): lo primero (sólo borra la marca de ESE id).
+                                    if (esNoDeLaApiAlCrear(error)) resolverCreacion(orderExternalId)
                                     if (otraVenta(venta)) return@fold // ronda final (A3): otra venta en pantalla
+                                    // 🔴 D7: el SERVIDOR no creó la venta (su total no era el que vio el cliente): ni apartado ni registro; el
+                                    // cobro se cierra y el CARRITO toma la corrección.
+                                    val totalCambiado = correccionDelRechazo(error, cart, cobradoPorFuera(manualCapturado, tenderCapturado))
+                                    if (totalCambiado != null) {
+                                        guardarTotalCambiado(totalCambiado, cart)
+                                        estrenarLlaveTrasRechazoDeOrden(error)
+                                        if (generacion != paymentGeneration) cancelarLoCreadoTrasCancelar(orderId = null) else cerrarCobroPorTotalCambiado()
+                                        return@fold
+                                    }
                                     if (generacion != paymentGeneration) {
                                         cancelarLoCreadoTrasCancelar(orderId = null)
                                         return@fold
                                     }
-                                    if (esNoDeLaApiAlCrear(error)) onCreacionResuelta(orderExternalId) // D14: un 4xx del camino no la resuelve
                                 // 409 de precio: nada se creó ni se cobró. Antes de mirar si es encolable.
                                     val cambios = (error as? OrderRepository.ServerException)?.cambiosDePrecio.orEmpty()
                                     if (cambios.isNotEmpty()) {
@@ -6810,12 +7165,13 @@ class PaymentFlowViewModel @Inject constructor(
                                             tenderType = tenderCapturado,
                                             venueId = venueCapturado,
                                             cajaDelCobro = cajaCapturada,
+                                            cajaDelAparato = cajaDelAparatoCapturada,
                                             lineasDelTicket = papelCapturado?.copia(total - tipCapturado),
                                             cashRoundingCents = redondeoCapturado,
                                             cashRoundingMode = modoCapturado,
                                         )
                                         // FIX B4: Record cash sale in drawer even on offline queue
-                                        recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
+                                        recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado, cajaDelCobro = cajaDelAparatoCapturada)
                                         // Codex r9 #5: encolar suspende. Si mientras tanto empezó otra venta, su éxito no se pinta en ella.
                                         if (otraVenta(venta)) return@fold
                                         _state.value = PaymentFlowState.Success(
@@ -6859,13 +7215,15 @@ class PaymentFlowViewModel @Inject constructor(
                             capturedVenueId = venueCapturado,
                             cashRoundingCents = redondeoCapturado,
                             cashRoundingMode = modoCapturado,
+                            cajaDelCobro = cajaDelAparatoCapturada,
+                            cashDrawerSessionId = cajaParaElServidor,
                         )
                         fastResult.fold(
                             onSuccess = { fast ->
                                 // 🔴 Ronda 1 (I2): otra venta ya está en pantalla. El cobro de ésta SÍ ocurrió: su cajón se registra,
                                 // pero su recibo, su cliente y su éxito no se escriben sobre la venta nueva.
                                 if (generacion != paymentGeneration) {
-                                    recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
+                                    recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado, cajaDelCobro = cajaDelAparatoCapturada)
                                     return@fold
                                 }
                                 lastPaymentId = fast.paymentId
@@ -6880,7 +7238,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     attachedCustomerId = null
                                     _attachedCustomerName.value = null
                                 }
-                                recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
+                                recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado, cajaDelCobro = cajaDelAparatoCapturada)
                                 // 🔴 D16: este camino (cobro rápido en efectivo) NUNCA pasa por
                                 // `autoPrintAfterPayment`, así que sin
                                 // congelar `lastReceipt` AQUÍ, el primer toque de «Imprimir» en la
@@ -6928,13 +7286,14 @@ class PaymentFlowViewModel @Inject constructor(
                                             tenderType = tenderCapturado,
                                             venueId = venueCapturado,
                                             cajaDelCobro = cajaCapturada,
+                                            cajaDelAparato = cajaDelAparatoCapturada,
                                             cashRoundingCents = redondeoCapturado,
                                             cashRoundingMode = modoCapturado,
                                         )
                                     } else {
                                         null
                                     }
-                                    recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado)
+                                    recordCashSale(total + redondeoCapturado, null, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = apartado, roundingCents = redondeoCapturado, cajaDelCobro = cajaDelAparatoCapturada)
                                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
                                     // 🔴 Mismo hueco de D16 que arriba, camino encolado: sin esto
                                     // el ticket de una venta rápida que se guardó offline también
@@ -6953,7 +7312,8 @@ class PaymentFlowViewModel @Inject constructor(
                                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
                                     _state.value = PaymentFlowState.Error(
                                         message = error.message ?: "Error al registrar pago",
-                                        source = PaymentErrorSource.SERVER,
+                                        // hz:f32fb920:D9: un 403 ya se explicó con su ventana; «Reintentar» daría el mismo 403.
+                                        source = if (error is OrderRepository.ServerException && error.code == 403) PaymentErrorSource.RECHAZADO else PaymentErrorSource.SERVER,
                                     )
                                 }
                             },
@@ -7028,6 +7388,8 @@ class PaymentFlowViewModel @Inject constructor(
         /** Redondeo de efectivo: el ajuste de caja de este intento y su modo (0/null = sin). [total] sigue siendo la venta exacta. */
         redondeoCents: Int = 0,
         modoDeRedondeo: String? = null,
+        /** M1: la caja del aparato con que EMPEZÓ esta venta (`cajaDelCobro`), capturada por quien llama. */
+        cajaDelAparato: String?,
     ) {
         // Send amount WITHOUT tip, tip separately
         val subtotal = total - tipCapturado
@@ -7063,6 +7425,8 @@ class PaymentFlowViewModel @Inject constructor(
                         }
                         // 🔴 La caja de la venta (efectivo sin red en el turno correcto): el servidor saca de ahí el turno.
                         cajaCapturada?.let { put("cashDrawerSessionId", kotlinx.serialization.json.JsonPrimitive(it)) }
+                        // Varias cajas (hz:de3ca3e4:D1, vc-r1 #8): la caja del APARATO con la que empezó este cobro, en SU intento.
+                        cajaDelAparato?.let { put("cajaDelCobro", kotlinx.serialization.json.JsonPrimitive(it)) }
                         // D5 · B2b (piloto): lo que la tablet creía que debía la cuenta ANTES de este cobro. Si el SERVIDOR tiene otro
                         // saldo deja `COBRO_SIN_RED_CON_DIFERENCIA` en la bitácora (no cambia ni rechaza el cobro). La provisional no lo manda.
                         if (conIdDelServidor) mesaCapturada?.mesa?.takeIf { it.orderId == orderId && it.totalCents >= 0 }
@@ -7081,7 +7445,7 @@ class PaymentFlowViewModel @Inject constructor(
                     // cola ignora un id repetido) en vez de encolar un segundo cobro; el servidor deduplica por este id.
                     id = llaveCapturada,
                 )
-                recordCashSale(total + redondeoCents, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoCents)
+                recordCashSale(total + redondeoCents, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoCents, cajaDelCobro = cajaDelAparato)
                 if (generacion != paymentGeneration) return // ronda 1 (I2): otra venta en pantalla
                 val exito = PaymentFlowState.Success(
                     totalAmount = total + redondeoCents,
@@ -7120,6 +7484,7 @@ class PaymentFlowViewModel @Inject constructor(
             // medio y ya no cabe, el SERVIDOR no lo recorta ni lo registra (409): abajo se relee la mesa sin abrir el cajón. Sólo el
             // efectivo de siempre (Codex D3 #2): el apartado de un método del negocio no se borra tras un rechazo y quedaría vivo.
             expectedRemainingCents = intentoMixto?.preparado?.saldoBaseEsperadoCents?.takeIf { recibido != null },
+            cajaDelCobro = cajaDelAparato,
         )
         // hz:f32fb920:D1, opción A del founder (7-dic): el REENVÍO de un pago de vales recibió un rechazo (no «sin respuesta»). Ningún
         // tipo de error prueba si el primer envío entró (Codex r4-r6), así que se le pregunta al SERVIDOR por la llave: si lo tiene, la
@@ -7154,7 +7519,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // 🔴 Ronda 1 (I2): otra venta ya está en pantalla. El cobro de ésta SÍ ocurrió (el servidor lo tiene y su recibo
                 // también): se registra su cajón, pero su saldo, su recibo y su éxito no se escriben sobre la venta nueva.
                 if (generacion != paymentGeneration) {
-                    recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoRegistrado)
+                    recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoRegistrado, cajaDelCobro = cajaDelAparato)
                     if (intentoMixto == null) liberarLaMesaDeOtraVenta(mesaCapturada, orderId)
                     return@fold
                 }
@@ -7189,7 +7554,7 @@ class PaymentFlowViewModel @Inject constructor(
                 result.receiptAccessKey?.let { lastReceiptAccessKey = it }
                 result.receiptUrl?.let { lastReceiptUrl = it }
                 finishAreaTicketPayment()
-                recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoRegistrado)
+                recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoRegistrado, cajaDelCobro = cajaDelAparato)
                 val exito = PaymentFlowState.Success(
                     totalAmount = retenido,
                     roundingCents = redondeoRegistrado,
@@ -7236,12 +7601,13 @@ class PaymentFlowViewModel @Inject constructor(
                         tenderType = tenderCapturado,
                         venueId = venueCapturado,
                         cajaDelCobro = cajaCapturada,
+                        cajaDelAparato = cajaDelAparato,
                         lineasDelTicket = papel?.copia(total - tipCapturado),
                         restanteEsperadoCents = restanteEsperadoCents,
                         cashRoundingCents = redondeoCents,
                         cashRoundingMode = modoDeRedondeo,
                     )
-                    recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoCents)
+                    recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoCents, cajaDelCobro = cajaDelAparato)
                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
                     if (registrado) finishAreaTicketPayment()
                     val exito = PaymentFlowState.Success(
@@ -7275,6 +7641,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 precioAceptadoEnPantalla = precioAceptadoEnPantalla, papel = papel, capturaPrevia = capturaPrevia,
                                 cajaParaElServidor = cajaParaElServidor, restanteEsperadoCents = restanteEsperadoCents,
                                 intentoMixto = intentoMixto, redondeoCents = redondeoCents, modoDeRedondeo = modoDeRedondeo,
+                                cajaDelAparato = cajaDelAparato,
                             )
                         }
                         _state.value = PaymentFlowState.Error(message = COBRO_SIN_RESPUESTA_SOLO_CON_RED, source = PaymentErrorSource.SERVER)
@@ -7403,6 +7770,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     fun retry() {
+        if (cerradoPorElTotal) return // D7: tras el 409 de total, «Reintentar» no vuelve a crear; la X sale al carrito
         // D9 (hz:ca384958): la cajera pide intentar otra vez ESTA venta: su orden y su efectivo vuelven a tocar la red aunque la última
         // se haya quedado sin respuesta (`RendirseRapido`). Con la misma llave: si la primera sí llegó, el SERVIDOR devuelve la misma orden.
         // D13 (Codex r1 #2): mientras se le pregunta al SERVIDOR, otro toque no hace nada (ni otra pregunta ni otra marca).
@@ -8578,9 +8946,12 @@ class PaymentFlowViewModel @Inject constructor(
         if (areaTicketRepository.session.cobroQueLaArmo == cobroDeValesId) soltarApartadoDeVales()
     }
 
-    fun cerrarEntradaDePagoMixto(apertura: String? = aperturaEnCurso) {
+    fun cerrarEntradaDePagoMixto(apertura: String? = aperturaEnCurso, anular: Boolean = true) {
         if (ultimoPagoEnCurso()) return
         if (apertura != aperturaEnCurso) return
+        // D7 v16 (r17 #1): la X, atrás, «Cancelar»: ningún toque pendiente sigue. v22 (r23 #2): «Dividir importe» pasa `anular = false` y
+        // anula sólo si el anfitrión de verdad sale del cobro; sin conexión se queda en el cobro y el toque sigue, como hoy.
+        if (anular) anularToquesPendientes()
         cerrarAperturaMixta()
     }
 
@@ -8719,6 +9090,8 @@ class PaymentFlowViewModel @Inject constructor(
         conApartado: Boolean,
         /** Redondeo de efectivo: la parte de [amountCents] que es ajuste de caja (con signo); el corte enseña la venta sin ella. */
         roundingCents: Int = 0,
+        /** vc-r3-final #6: la caja con que EMPEZÓ el cobro (la congelada, la misma del pago): la venta se anota en ESA gaveta. */
+        cajaDelCobro: String?,
     ) {
         if (conApartado) return
         // Todos los callers son registros de efectivo: conservar el medio de ESA captura,
@@ -8730,7 +9103,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // (normal — not every venue runs one). A thrown exception is a
                 // REAL insert failure: the drawer total will drift from recorded
                 // sales, so log at error level instead of a silent Log.d.
-                cashDrawerRepository.addCashSale(amountCents, orderId, venueCapturado, actorCapturado, nombreActorCapturado, llaveDelCobro = llave, roundingCents = roundingCents)
+                cashDrawerRepository.addCashSale(amountCents, orderId, venueCapturado, actorCapturado, nombreActorCapturado, llaveDelCobro = llave, roundingCents = roundingCents, cajaDelCobro = cajaDelCobro)
             } catch (e: Exception) {
                 Log.e("💰", "Cash drawer insert FAILED (drawer total will drift): ${e.message}", e)
             }
@@ -9615,6 +9988,18 @@ class PaymentFlowViewModel @Inject constructor(
             if (esPagoCompleto() || saldoConfirmado == null || parte <= saldoConfirmado) return parte
             serverTotalOverrideCents = saldoConfirmado
             return saldoConfirmado
+        }
+        // 🔴 D7: el pedido llevaba el total que vio el cliente y el SERVIDOR lo registró (si no, era 409; r29 #1: un SERVIDOR anterior lo
+        // ignora y sale como hoy): ese total se cobra. El premio confirmado es el del SERVIDOR; en el dividido, el tope de siempre.
+        val totalRevisado = totalRevisadoPorElServidor(orderRequest, response)
+        // v33 (r34 #3): un 201 de una venta que mandó su total sin la marca = el SERVIDOR dejó de revisar (volvió a una versión anterior):
+        // la caja deja de mandar el precio de los extras desde la siguiente venta.
+        if (totalRevisado == null && orderRequest.stampRewardExpectedTotal != null) com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = false
+        if (totalRevisado != null) {
+            com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = true
+            premioConfirmadoCents = response.data?.stampReward?.discountCents ?: 0
+            serverOrderTotalCents = totalRevisado + currentTipCents
+            return if (esPagoCompleto()) estimadoLocal else conTopeDelSaldo(estimadoLocal, serverOrderTotalCents)
         }
         if (carrito?.pendingStampRewardId != null && carrito.premioAplica) {
             val cobro = cobroConPremio(estimadoLocal, carrito.stampRewardCents, response.data?.stampReward)

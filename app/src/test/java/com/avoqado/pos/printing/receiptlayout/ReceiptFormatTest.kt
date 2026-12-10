@@ -44,4 +44,12 @@ class ReceiptFormatTest {
         assertEquals("LEG010101LEG", FiscalEmisorResolver.resolve(venue(emptyList(), null, ReceiptLegacyFiscal("Legacy SA", "LEG010101LEG")), null)?.rfc)
         assertNull(FiscalEmisorResolver.resolve(venue(emptyList(), null), null))
     }
+
+    @Test
+    fun `P1 D3 el regimen viaja con su emisor y el legacy no lo tiene`() {
+        val conRegimen = b.copy(regimenFiscal = "626 Régimen Simplificado de Confianza (RESICO)")
+        assertEquals("626 Régimen Simplificado de Confianza (RESICO)", FiscalEmisorResolver.resolve(venue(listOf(a, conRegimen), "emA"), "maB")?.regimenFiscal)
+        assertNull(FiscalEmisorResolver.resolve(venue(listOf(a, conRegimen), "emA"), null)?.regimenFiscal)
+        assertNull(FiscalEmisorResolver.resolve(venue(emptyList(), null, ReceiptLegacyFiscal("Legacy SA", "LEG010101LEG")), null)?.regimenFiscal)
+    }
 }

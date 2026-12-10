@@ -473,9 +473,8 @@ class AppState @Inject constructor(
     /**
      * Todo lo que requiere conciliación humana, aunque la red ya haya vuelto.
      *
-     * Las reservas agotadas entran aquí a propósito: sin sumarlas la cuarentena
-     * las listaría, pero nadie tendría motivo para abrirla — que es como se
-     * perdían antes.
+     * Las reservas que dejó la cola de una versión anterior entran aquí a propósito (D6 · A: ya no se mandan): sin sumarlas
+     * la cuarentena las listaría, pero nadie tendría motivo para abrirla.
      */
     val reservationQuarantinedCount: kotlinx.coroutines.flow.Flow<Int> get()=reservationRepository.quarantinedCount
 
@@ -695,8 +694,6 @@ class AppState @Inject constructor(
             val deAqui = (cobros?.deAqui ?: paymentSyncService.blockingWorkCount()) +
                 (venueId?.let { syncOutbox.blockingWorkCount(it) } ?: 0) +
                 secureStorage.areaTicketRecoveryCount() +
-                // Las llegadas del kiosco sólo se mandan con SU sucursal activa: entrar a otra las dejaría varadas.
-                reservationRepository.pendingKioskArrivals(venueId) +
                 // D4: lo mismo los paquetes cobrados por entregar o por revisar.
                 (pendingGrantQueue?.bloqueantes(venueId) ?: 0) +
                 // Retiro con gerente (Codex r3 #12): la cola del cajón se manda con la sesión que esté; no se cierra encima.

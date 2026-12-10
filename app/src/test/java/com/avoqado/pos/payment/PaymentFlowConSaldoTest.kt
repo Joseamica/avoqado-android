@@ -232,6 +232,22 @@ class PaymentFlowConSaldoTest {
             subject.viewModelScope.cancel()
         }
     }
+    /** hz:ddfcd1d0:D5 (Codex r6 #2): la marca de «no se vende» llega con la hoja de saldo abierta: ni la cuenta nueva ni la que ya existe se cobran. */
+    @Test fun enUnaSucursalQueNoVendeElSaldoNoCobraNiLaCuentaQueYaExiste()=runTest {
+        for (orden in listOf<String?>(null, "o")) {
+            val subject=vm(orden)
+            val antes=server.requestCount;val vaciados=cleared
+            storage.anotarMarcas(listOf(com.avoqado.pos.core.data.local.MarcaDeSucursal("a", salesEnabled=false)))
+            val r=subject.cobrarConSaldo(identified,8000)
+            assertEquals("orden=$orden",DesenlaceDeCobro.NoSalio(com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS),r)
+            assertEquals("orden=$orden",antes,server.requestCount);assertEquals(vaciados,cleared)
+            storage.anotarMarcas(listOf(com.avoqado.pos.core.data.local.MarcaDeSucursal("a", salesEnabled=true)))
+            server.enqueue(response())
+            assertTrue("orden=$orden: con la tienda vendiendo cobra como siempre",subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+            server.takeRequest(1,TimeUnit.SECONDS)
+            subject.viewModelScope.cancel();cart=CartState(items=listOf(CartItem(id="line",type=CartItemType.ProductItem("catalog"),name="Servicio",unitPrice=10000)))
+        }
+    }
     /** D2 · 6g: un carrito con el descuento del cliente, en una sesión sin `discounts:apply` ni PIN, no crea la cuenta con saldo. */
     @Test fun descuentoDelClienteSinPermisoNiTokenNoCreaLaCuentaConSaldo()=runTest {
         every { roles.canApplyDiscounts } returns false
@@ -460,7 +476,7 @@ class PaymentFlowConSaldoTest {
         subject.startPaymentFlow(cart,resumeOrderId="o",origen=com.avoqado.pos.payment.domain.OrigenDelCobro.CUENTA_ABIERTA_DESDE_LA_COPIA)
         val fila=subject.conductaDeSaldo()
         assertFalse(fila.visible);assertFalse(fila.habilitada)
-        assertFalse(subject.abrirSaldoDesdeConsultar(identified) { fail("no abre la hoja del saldo") })
+        assertFalse(subject.abrirSaldoDesdeConsultar(identified, subject.toqueActual) { fail("no abre la hoja del saldo") })
         assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
         assertEquals(0,server.requestCount)
     }
@@ -473,7 +489,7 @@ class PaymentFlowConSaldoTest {
             subject.startPaymentFlow(cart,resumeOrderId="o",origen=origen)
             val fila=subject.conductaDeSaldo()
             assertFalse("$origen",fila.visible);assertFalse("$origen",fila.habilitada)
-            assertFalse(subject.abrirSaldoDesdeConsultar(identified) { fail("no abre la hoja del saldo") })
+            assertFalse(subject.abrirSaldoDesdeConsultar(identified, subject.toqueActual) { fail("no abre la hoja del saldo") })
             assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.NoSalio)
             assertEquals(0,server.requestCount)
             subject.viewModelScope.cancel()

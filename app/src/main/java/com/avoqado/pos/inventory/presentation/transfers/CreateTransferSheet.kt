@@ -2,8 +2,6 @@ package com.avoqado.pos.inventory.presentation.transfers
 
 import androidx.compose.foundation.background
 import com.avoqado.pos.inventory.data.model.onHandDisplay
-import androidx.compose.runtime.LaunchedEffect
-import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -70,24 +68,10 @@ fun CreateTransferSheet(
     val isSaving by viewModel.isSaving.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
     var fromLocation by remember { mutableStateOf("") }
-    val invSheetError by viewModel.errorMessage.collectAsState()
-    LaunchedEffect(Unit) { viewModel.clearErrorMessage() }
     var toLocation by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     val selectedItems = remember { mutableStateListOf<TransferItemDraft>() }
     var showItemPicker by remember { mutableStateOf(false) }
-
-    if (invSheetError != null) {
-        AvoqadoDialog(
-            title = "No se pudo completar",
-            description = invSheetError ?: "",
-            onDismiss = { viewModel.clearErrorMessage() },
-            actionButton = {
-                PrimaryButton(text = "Entendido", onClick = { viewModel.clearErrorMessage() })
-            },
-            content = {},
-        )
-    }
 
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -278,7 +262,7 @@ fun CreateTransferSheet(
                 },
                 // Se exige al menos un artículo: una transferencia sin líneas no
                 // mueve nada y sólo ensucia el historial de inventario.
-                enabled = faltaParaCrear == null,
+                enabled = faltaParaCrear == null && !isSaving,
                 fullWidth = true,
             )
 

@@ -97,8 +97,11 @@ fun PaymentFlowScreen(
      */
     onPreviousChargeResolved: (String) -> Unit,
     splitConfig: SplitConfig = SplitConfig(),
-    /** «Dividir» recibe la falta confirmada de la mesa. Null conserva la semilla del anfitrión. */
-    onSplitImporte: ((saldoConfirmadoCents: Int?) -> Unit)? = null,
+    /**
+     * «Dividir» recibe la falta confirmada de la mesa. Null conserva la semilla del anfitrión. D7 v22: true = el anfitrión sacó la venta del
+     * cobro; false = se quedó (p. ej. sin conexión) y los toques pendientes siguen.
+     */
+    onSplitImporte: ((saldoConfirmadoCents: Int?) -> Boolean)? = null,
     /**
      * Cliente que el cajero ya eligió ANTES de cobrar (encabezado del carrito o
      * cliente del cheque). Se lo lleva la orden y se muestra ya puesto en la
@@ -207,7 +210,11 @@ fun PaymentFlowScreen(
     val mensajeDeImpresionMixta = if (imprimiendoMixto) "Imprimiendo…" else resultadoDeImpresionMixta
     val avisoDePropina by viewModel.avisoDePropina.collectAsState()
     // D12 · Opción D: al irse la pantalla, el permiso de la cuenta se termina (lo decide lo durable).
-    androidx.compose.runtime.DisposableEffect(viewModel) { onDispose { viewModel.alSalirDeLaPantalla() } }
+    // D7 v18: girar el aparato no es salir (como `CheckoutScreen`): no anula toques ni detiene la tarjeta.
+    val actividad = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+    androidx.compose.runtime.DisposableEffect(viewModel) {
+        onDispose { viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true) }
+    }
     // I1: el «no» de la puerta con red, neutro (nunca la pantalla roja): se lee, se cierra y se sale del cobro sin cobrar.
     val avisoDeLaPuerta by viewModel.avisoDeLaPuerta.collectAsState()
     avisoDeLaPuerta?.let { texto ->
@@ -445,8 +452,14 @@ fun PaymentFlowScreen(
         }
     }
 
-    LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas) {
+    // Task 16 (hz:de3ca3e4:D1): la puerta de la caja del aparato, ANTES de empezar el cobro (antes de crear orden o pago). Si la caja
+    // está cerrada, se pinta «Abrir caja «X»» o el aviso y el cobro no empieza; al abrir, `cajaAbiertaDesdeElCobro` sube y este
+    // arranque vuelve a correr con el mismo carrito (la venta sigue sola con el mismo importe).
+    val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
+    val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
+    LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
         if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; return@LaunchedEffect }
+        if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
             selectedItemIds = splitConfig.selectedItemIds,
@@ -478,7 +491,15 @@ fun PaymentFlowScreen(
         aperturaIniciada = true
     }
 
-    if (!aperturaIniciada) return
+    if (!aperturaIniciada) {
+        com.avoqado.pos.cashdrawer.presentation.PuertaDeLaCajaUi(
+            estado = puertaDeLaCaja,
+            onAbrir = viewModel::abrirCajaDesdeElCobro,
+            // Cerrar sin abrir: el cobro no empezó (sin orden ni pago); se sale y el carrito queda como estaba.
+            onCerrar = { viewModel.cerrarPuertaDeLaCaja(); onCancel() },
+        )
+        return
+    }
     if (!resultadoDeSaldoVigente(viewModel.cuentaDelResultadoDeSaldo, cuentasDeSaldoCerradas)) {
         LaunchedEffect(Unit) { cancelarEstaApertura() }
         return
@@ -486,10 +507,11 @@ fun PaymentFlowScreen(
 
     LaunchedEffect(state, pruebaPreseleccionada) {
         if (state is PaymentFlowState.SelectingPaymentMethod) {
+            val desde = viewModel.toqueActual // D7 v18: si la cajera toca otra forma durante el refresco, la preselección no se abre
             viewModel.actualizarFilaDeSaldo(refrescar = true)
             if (!preseleccionConsumida && pruebaPreseleccionada != null) {
                 preseleccionConsumida = true
-                viewModel.abrirSaldoDesdeConsultar(pruebaPreseleccionada) {
+                viewModel.abrirSaldoDesdeConsultar(pruebaPreseleccionada, desde) {
                     viewModel.descartarSaldoInsuficienteAlIdentificar()
                     hojaDelSaldo = HojaDeSaldo(it)
                 }
@@ -660,6 +682,7 @@ fun PaymentFlowScreen(
                     // Sin pantalla de cliente: método de pago con la hoja de
                     // propina encima, como siempre.
                     PaymentMethodSelectionScreen(
+                        onHojaAbierta = viewModel::toqueDeLaCajera,
                         metodosHabilitados = metodosHabilitados && !enDudaSinMaquina && !pagoMixtoDisponible,
                         motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                         else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
@@ -719,6 +742,7 @@ fun PaymentFlowScreen(
                     // C5: el cobro de ESTA venta en la máquina (o lo que decidió el gerente en el panel).
                     com.avoqado.pos.maquina.ui.PantallaDeLaMaquina(vista = vistaDeLaMaquina, caja = caja, onSalir = cancelarElCobro)
                 } else PaymentMethodSelectionScreen(
+                    onHojaAbierta = viewModel::toqueDeLaCajera,
                     metodosHabilitados = metodosHabilitados && !enDudaSinMaquina && avisoDePropina == null,
                     motivoDeshabilitado = if (enDudaSinMaquina) com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA
                     else if (!metodosHabilitados) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_SIN_RED else null,
@@ -764,8 +788,9 @@ fun PaymentFlowScreen(
                                 viewModel.estadoDeLaCuenta.value?.takeIf { it.admitePagoMixto }?.faltaCents
                             } else null
                             if (saldoConfirmadoCents == 0) return@abrirDividir
-                            viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro)
-                            dividir(saldoConfirmadoCents)
+                            viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro, anular = false)
+                            // D7 v22 (r23 #2): los toques pendientes se anulan sólo si la salida de verdad ocurre.
+                            if (dividir(saldoConfirmadoCents)) viewModel.anularToquesPendientes()
                         }
                     },
                     // A1: el ViewModel decide (`conOrigen`): el cobro de siempre y un folio la ofrecen; plataforma y «Mi equipo», no.
@@ -1059,13 +1084,15 @@ fun PaymentFlowScreen(
                         message = com.avoqado.pos.core.data.network.ServerErrorText.humanize(currentState.message, currentState.message),
                         sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
                         pideGerente = pideGerente,
-                        noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO,
+                        noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO ||
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO,
                         retryLabel = when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
-                            com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE -> null
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE,
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> null
                             else -> "Reintentar"
                         },
-                        cancelLabel = if (pideGerente) "Volver al carrito" else "Cancelar",
+                        cancelLabel = if (pideGerente || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO) "Volver al carrito" else "Cancelar",
                         onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.

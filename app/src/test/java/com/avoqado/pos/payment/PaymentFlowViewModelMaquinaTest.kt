@@ -60,6 +60,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -108,7 +109,16 @@ class PaymentFlowViewModelMaquinaTest {
             ),
         )
     }
-    private val dao = CobroEnMaquinaSobreSqlite()
+    /** D7 (A-T0.18): con una puerta, la lectura del disco se queda esperando hasta abrirla. */
+    private var puertaDelDisco: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+    /** D7 r16: una puerta por lectura, en orden (la primera lectura toma la primera); sin puertas, la de arriba. */
+    private val puertasPorLectura = ArrayDeque<kotlinx.coroutines.CompletableDeferred<Unit>>()
+    private val dao = object : CobroEnMaquinaSobreSqlite() {
+        override suspend fun bloqueanLaVenta(llaveDeVenta: String): Int {
+            (puertasPorLectura.removeFirstOrNull() ?: puertaDelDisco)?.await()
+            return super.bloqueanLaVenta(llaveDeVenta)
+        }
+    }
     private val prefs = MaquinaDeEfectivoPrefs(AjustesDeLaMaquinaTest.contextoConPreferencias())
     /** El `deviceId` de esta PC para el SERVIDOR (lo aprendió su primer POST, r3 #7). */
     private val estaPc = "cterm00000000000000esta1"
@@ -420,7 +430,7 @@ class PaymentFlowViewModelMaquinaTest {
         assertEquals(ColaDelCobro.Maquina(ref), exito.colaDelCobro)
         assertEquals(0, vm.consumeCompletion()!!.remainingBalanceCents)
         coVerify(exactly = 0) { printerService.openCashDrawer(any()) }
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -662,6 +672,77 @@ class PaymentFlowViewModelMaquinaTest {
 
         assertNull(canal.paycash())
         assertTrue("no quedó fila: nada salió", dao.todas().isEmpty())
+    }
+
+    @Test
+    fun `D7 A-T0_18 r12 #5 - el toque de Tarjeta que espera al disco no vale si entretanto se abrio otro cobro`() = runTest {
+        val vm = vm()
+        val venta = CartState(nacioEnEstaCaja = true, items = listOf(cafe))
+        vm.startPaymentFlow(venta)
+        runCurrent()
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertaDelDisco = puerta
+
+        vm.selectPaymentMethod(PaymentMethod.CARD) // se queda leyendo el disco
+        runCurrent()
+        vm.startPaymentFlow(venta) // el cobro de nuevo (tras el 409, «Cobrar $40»)
+        runCurrent()
+        puerta.complete(Unit)
+        runCurrent()
+
+        assertTrue("${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+    }
+
+    @Test
+    fun `D7 r16 #1 - el toque de Tarjeta que llega del disco despues de registrar Transferencia no cambia el metodo ni la pantalla`() = runTest {
+        val vm = vm(activa = false)   // máquina desemparejada: cada toque lee el disco
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
+        val creando = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.payment.data.model.CreateOrderResponse>>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any()) } coAnswers { creando.await() }
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        val lecturaDeLaTarjeta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertasPorLectura.add(lecturaDeLaTarjeta)
+
+        vm.selectPaymentMethod(PaymentMethod.CARD) // se queda leyendo el disco
+        runCurrent()
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        runCurrent()
+        lecturaDeLaTarjeta.complete(Unit)
+        runCurrent()
+
+        assertEquals("Transferencia", vm.manualMethodLabel)
+        assertTrue("${vm.state.value}", vm.state.value !is PaymentFlowState.SelectingTerminal)
+    }
+
+    @Test
+    fun `D7 r16 #2 - dos toques de efectivo que esperan al disco crean la venta una sola vez`() = runTest {
+        val vm = vm(activa = false)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
+        val creando = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.payment.data.model.CreateOrderResponse>>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any()) } coAnswers { creando.await() }
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        runCurrent()
+        val primera = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val segunda = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertasPorLectura.add(primera)
+        puertasPorLectura.add(segunda)
+
+        vm.processCashPayment(20_000)
+        vm.processCashPayment(20_000) // el doble toque, mientras la primera lee el disco
+        runCurrent()
+        primera.complete(Unit)
+        segunda.complete(Unit)
+        runCurrent()
+
+        // Cada toque que pasa la revisión cobra su efectivo (y crea su venta): sólo el primero.
+        verify(exactly = 1) { cashPaymentRepository.processCashPayment(any(), 20_000) }
     }
 
     @Test
@@ -1158,5 +1239,119 @@ class PaymentFlowViewModelMaquinaTest {
         runCurrent()
 
         assertEquals(com.avoqado.pos.payment.data.model.SincronizacionDelCobro.PENDIENTE, vm.sincronizacionDelCobro.value)
+    }
+
+    /** D7 v16-v19: el efectivo de una venta espera al disco (máquina desemparejada) y la cajera sale del cobro o toca otra cosa. */
+    private fun TestScope.efectivoQueEsperaAlDisco(
+        toque: (PaymentFlowViewModel) -> Unit = { it.processCashPayment(20_000) },
+        salida: (PaymentFlowViewModel) -> Unit,
+    ) {
+        val vm = vm(activa = false)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        runCurrent()
+        val disco = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertasPorLectura.add(disco)
+
+        toque(vm) // se queda leyendo el disco
+        runCurrent()
+        salida(vm)
+        runCurrent()
+        disco.complete(Unit)
+        runCurrent()
+
+        verify(exactly = 0) { cashPaymentRepository.processCashPayment(any(), any()) }
+        io.mockk.coVerify(exactly = 0) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any())
+        }
+    }
+
+    @Test
+    fun `D7 A-T0_22 r17 #1 - «Dividir importe» o la X mientras el efectivo espera al disco - ni venta ni efectivo`() = runTest {
+        efectivoQueEsperaAlDisco { it.cerrarEntradaDePagoMixto() }
+    }
+
+    @Test
+    fun `D7 A-T0_22b r18 #4 - la pantalla del cobro se va mientras el efectivo espera al disco - ni venta ni efectivo`() = runTest {
+        efectivoQueEsperaAlDisco { it.alSalirDeLaPantalla() }
+    }
+
+    @Test
+    fun `D7 A-T0_26 r19 #2 - se abre la hoja de «Ya pagó de otra forma» o «Personalizado» mientras el efectivo espera - ni venta ni efectivo`() = runTest {
+        efectivoQueEsperaAlDisco { it.anularToquesPendientes() }
+    }
+
+    @Test
+    fun `D7 A-T0_24 r18 #3 - «Tarjeta de regalo» en el mostrador mientras el efectivo espera al disco - ni venta ni efectivo`() = runTest {
+        efectivoQueEsperaAlDisco { vm -> backgroundScope.launch { vm.abrirHojaDeSaldo() } }
+    }
+
+    @Test
+    fun `D7 A-T0_22g r22 #1 - «Transferencia» espera al disco y la cajera toca «Dividir importe» - no se registra (regla del 7-dic)`() = runTest {
+        efectivoQueEsperaAlDisco(
+            toque = { it.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER)) },
+        ) {
+            // v22 (r23 #2): lo que hace «Dividir importe» cuando el anfitrión sí sale del cobro.
+            it.cerrarEntradaDePagoMixto(anular = false)
+            it.anularToquesPendientes()
+        }
+    }
+
+    @Test
+    fun `D7 A-T0_32 r23 #2 - «Transferencia» espera al disco y «Dividir importe» no sale (sin conexión) - la transferencia sigue, como hoy`() = runTest {
+        val vm = vm(activa = false)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
+        val creando = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.payment.data.model.CreateOrderResponse>>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any()) } coAnswers { creando.await() }
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        val disco = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertasPorLectura.add(disco)
+
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        runCurrent()
+        vm.cerrarEntradaDePagoMixto(anular = false) // «Dividir importe» antes de preguntarle al anfitrión, que se queda sin conexión
+        runCurrent()
+        disco.complete(Unit)
+        runCurrent()
+
+        io.mockk.coVerify(exactly = 1) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any())
+        }
+        assertEquals("Transferencia", vm.manualMethodLabel)
+    }
+
+    @Test
+    fun `D7 A-T0_23 - dos toques esperan al disco y se suelta primero el viejo - sólo actúa el último`() = runTest {
+        val vm = vm(activa = false)
+        every { cashPaymentRepository.processCashPayment(any(), any()) } answers {
+            com.avoqado.pos.payment.data.CashPaymentResult.Success(changeCents = secondArg<Int>() - firstArg<Int>())
+        }
+        val creando = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.payment.data.model.CreateOrderResponse>>()
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any()) } coAnswers { creando.await() }
+        vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe)))
+        runCurrent()
+        val lecturaDeLaTarjeta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val lecturaDeLaTransferencia = kotlinx.coroutines.CompletableDeferred<Unit>()
+        puertasPorLectura.add(lecturaDeLaTarjeta)
+        puertasPorLectura.add(lecturaDeLaTransferencia)
+
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER))
+        runCurrent()
+        lecturaDeLaTarjeta.complete(Unit) // la fase y `isProcessingPayment` no cambiaron: sin el número, la tarjeta actuaría
+        runCurrent()
+        assertTrue("la tarjeta vieja no elige: ${vm.state.value}", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        lecturaDeLaTransferencia.complete(Unit)
+        runCurrent()
+
+        assertEquals("Transferencia", vm.manualMethodLabel)
+        assertTrue("${vm.state.value}", vm.state.value !is PaymentFlowState.SelectingTerminal)
     }
 }

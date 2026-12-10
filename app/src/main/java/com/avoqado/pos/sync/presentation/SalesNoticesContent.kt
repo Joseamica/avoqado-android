@@ -113,7 +113,7 @@ private fun SalesNoticesList(rows:List<SalesNoticeSnapshot>,total:Int,query:Stri
 }
 
 @Composable
-private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mobile:Boolean,
+internal fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mobile:Boolean,
     onClose:()->Unit,onAcknowledge:()->Unit,onOpenLegacyReview:()->Unit,
     canPreviewCourtesy:Boolean,online:Boolean,courtesyBusy:Boolean,onReviewCourtesy:()->Unit,modifier:Modifier) {
     val clipboard=LocalClipboardManager.current
@@ -146,6 +146,10 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
                 }
                 unavailable?.let { Text(it,style=MaterialTheme.typography.bodyMedium,color=MaterialTheme.colorScheme.onSurfaceVariant) }
             }
+            // D5 (hz:7790b122:D5): primero, justo bajo el texto que lo nombra; abajo quedaba fuera de la vista en la tablet horizontal.
+            if(!salesNoticeCourtesy(row) && salesNoticeStatus(row)!="Por sincronizar") {
+                OutlinedButton(onClick=onOpenLegacyReview,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Abrir revisión") }
+            }
             if(row.eligible() && row.acknowledgement==null) {
                 Button(onClick=onAcknowledge,enabled=!acknowledging,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) {
                     Text(if(acknowledging) "Guardando…" else "Entendido")
@@ -155,9 +159,6 @@ private fun SalesNoticeDetail(row:SalesNoticeSnapshot?,acknowledging:Boolean,mob
                     style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
             }
             OutlinedButton(onClick={clipboard.setText(AnnotatedString(row.id))},shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Copiar folio") }
-            if(!salesNoticeCourtesy(row) && salesNoticeStatus(row)!="Por sincronizar") {
-                OutlinedButton(onClick=onOpenLegacyReview,shape=RoundedCornerShape(50),modifier=Modifier.heightIn(min=48.dp)) { Text("Abrir revisión") }
-            }
         }
     }
 }

@@ -44,14 +44,18 @@ class EfectivoVentasRoom18Test {
                 } finally { room.close() }
                 BundledSQLiteDriver().open(archivo.toString()).use { db ->
                     // v19 (D1, 28-oct) sólo agrega la copia del ticket, nula, y v20–v23 (máquina de efectivo) sólo su tabla
-                    // `cobros_en_maquina`: lo de la v18 llega igual.
-                    assertEquals(25L, db.leerLargo("PRAGMA user_version"), "$variante debe actualizar a la versión de la app")
+                    // `cobros_en_maquina`: lo de la v18 llega igual. v27 sólo agrega `cajaId` (nulo) a las sesiones del cajón.
+                    assertEquals(27L, db.leerLargo("PRAGMA user_version"), "$variante debe actualizar a la versión de la app")
                     antes.forEach { (tabla, foto) ->
                         assertEquals(foto, fotografiar(db, tabla, foto.columnas), "$variante perdió datos de $tabla")
                     }
                     val columnas = columnas(db, "pending_payments")
-                    // v25 (redondeo de efectivo): el ajuste y su modo, en 0/NULL.
-                    assertEquals(36, columnas.size)
+                    // v25 (redondeo de efectivo): el ajuste y su modo, en 0/NULL. v26 (hz:7790b122:D2): los fallos del servidor, en 0.
+                    // v27 (varias cajas): `cajaDelCobro`, nula.
+                    assertEquals(38, columnas.size)
+                    assertTrue("fallosDelServidor" in columnas)
+                    assertTrue("cajaDelCobro" in columnas)
+                    assertEquals(0L, db.leerLargo("SELECT COUNT(*) FROM pending_payments WHERE fallosDelServidor <> 0"))
                     assertTrue("lineasDelTicketJson" in columnas)
                     assertTrue("cashRoundingCents" in columnas && "cashRoundingMode" in columnas)
                     assertTrue("cashDrawerSessionId" in columnas)

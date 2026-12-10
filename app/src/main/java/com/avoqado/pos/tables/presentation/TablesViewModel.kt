@@ -123,7 +123,7 @@ class TablesViewModel @Inject constructor(
         val initialReason = when {
             tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || cuentaVigente(table) != order.id -> "La cuenta se está actualizando. Intenta en un momento."
             workBefore == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
-            workBefore.intents > 0 -> "Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen."
+            workBefore.intents > 0 -> avisoDePreCuentaConCambios(workBefore)
             order.isProvisional || revisionAlSalir == null -> "Abre esta cuenta para revisar el saldo antes de imprimir la pre-cuenta."
             else -> null
         }

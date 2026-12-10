@@ -95,6 +95,7 @@ class PaymentSyncWakeupTest {
             every { f.drawer.cierreQueEspera() } returns null
             every { f.drawer.cajasQueEsperanSuApertura() } returns emptySet()
             every { f.drawer.idDeCajaParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
+            every { f.drawer.cajaDelCobroParaElServidor(BOX, Q16PrecioCapturadoTest.VENUE) } returns BOX
             coEvery { f.outbox.replayNow(any()) } returns 0
             coEvery { f.outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
 
@@ -122,7 +123,7 @@ class PaymentSyncWakeupTest {
             // This only stages the race. It is NOT the future full-source CAS,
             // nor the public retryFailedPayment path that requires CANCELLED0.
             coEvery { f.dao.retryFailed(any()) } answers {
-                f.sql("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL",
+                f.sql("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, fallosDelServidor = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL",
                     mapOf("id" to firstArg<String>()))
                 Unit
             }

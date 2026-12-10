@@ -64,12 +64,12 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
 
     suspend fun cobrar(venueId: String, orderId: String, prueba: PruebaDeTarjeta, montoCents: Int,
         propinaCents: Int, foto: FotoDeLaVenta? = null, vaciarCarrito: (() -> Unit)? = null,
-        deMostrador: Boolean = foto != null, deFolio: Boolean = false): DesenlaceDeCobro = exclusivo {
+        deMostrador: Boolean = foto != null, deFolio: Boolean = false, cajaDelCobro: String? = null): DesenlaceDeCobro = exclusivo {
         if (secureStorage.venueId != venueId || montoCents <= 0 || propinaCents < 0) return@exclusivo DesenlaceDeCobro.NoSalio(TextosDeTarjetas.SIN_RED)
         if (cuentaTrabada(orderId)) return@exclusivo DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COMPROBANDO_COBRO)
         if (cobrosLocales.hayPendiente(venueId, orderId)) return@exclusivo DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COBRO_SIN_SINCRONIZAR)
         val llave = UUID.randomUUID().toString()
-        val cuerpo = cuerpo(llave, prueba, montoCents, propinaCents, JsonObject(emptyMap()))
+        val cuerpo = cuerpo(llave, prueba, montoCents, propinaCents, JsonObject(emptyMap()), cajaDelCobro)
         val s = SolicitudDeTarjeta(tipo = "GIFT_CARD_REDEEM", llave = llave, venueId = venueId,
             creadaEn = System.currentTimeMillis(), orderId = orderId, cuerpo = cuerpo,
             foto = foto?.let { json.encodeToString(FotoDeLaVenta.serializer(), it) }, deMostrador = deMostrador,
@@ -80,16 +80,16 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
     suspend fun cobrarNuevaCuenta(venueId: String, cuentaJson: JsonObject, foto: FotoDeLaVenta,
         prueba: PruebaDeTarjeta, montoCents: Int, propinaCents: Int, vaciarCarrito: () -> Unit,
         regresarAlCarrito: (FotoDeLaVenta) -> Boolean): DesenlaceDeCobro {
-        return cobrarNuevaCuenta(venueId, cuentaJson, foto, prueba, montoCents, propinaCents, vaciarCarrito, { true }, regresarAlCarrito)
+        return cobrarNuevaCuenta(venueId, cuentaJson, foto, prueba, montoCents, propinaCents, vaciarCarrito, { true }, regresarAlCarrito = regresarAlCarrito)
     }
 
     suspend fun cobrarNuevaCuenta(venueId: String, cuentaJson: JsonObject, foto: FotoDeLaVenta,
         prueba: PruebaDeTarjeta, montoCents: Int, propinaCents: Int, vaciarCarrito: () -> Unit,
-        destinoVigente: () -> Boolean, regresarAlCarrito: (FotoDeLaVenta) -> Boolean): DesenlaceDeCobro = exclusivo {
+        destinoVigente: () -> Boolean, cajaDelCobro: String? = null, regresarAlCarrito: (FotoDeLaVenta) -> Boolean): DesenlaceDeCobro = exclusivo {
         if (secureStorage.venueId != venueId || montoCents <= 0 || propinaCents < 0) return@exclusivo DesenlaceDeCobro.NoSalio(TextosDeTarjetas.SIN_RED)
         val llave = UUID.randomUUID().toString()
         val s = SolicitudDeTarjeta(tipo = "GIFT_CARD_REDEEM", llave = llave, venueId = venueId,
-            creadaEn = System.currentTimeMillis(), cuerpo = cuerpo(llave, prueba, montoCents, propinaCents, cuentaJson),
+            creadaEn = System.currentTimeMillis(), cuerpo = cuerpo(llave, prueba, montoCents, propinaCents, cuentaJson, cajaDelCobro),
             nuevaCuenta = true, foto = json.encodeToString(FotoDeLaVenta.serializer(), foto), deMostrador = true,
             iniciadoPor = secureStorage.userId, iniciadoPorNombre = nombreDelAutor())
         preparar(s, vaciarCarrito, regresarAlCarrito, destinoVigente)
@@ -97,12 +97,14 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
 
     private fun nombreDelAutor() = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ")
 
-    private fun cuerpo(llave: String, prueba: PruebaDeTarjeta, monto: Int, propina: Int, cuenta: JsonObject): String = buildJsonObject {
+    /** [cajaDelCobro]: varias cajas (hz:de3ca3e4:D1), la caja del aparato al empezar el cobro; null = no viaja. */
+    private fun cuerpo(llave: String, prueba: PruebaDeTarjeta, monto: Int, propina: Int, cuenta: JsonObject, cajaDelCobro: String? = null): String = buildJsonObject {
         cuenta.filterKeys { it !in setOf("externalId", "tableId", "isOfflineReplay") }.forEach { (k,v) -> put(k,v) }
         put("idempotencyKey", llave); put("proof", prueba.aJson())
         put("amount", monto / 100.0); put("tip", propina / 100.0)
         secureStorage.userId?.let { put("iniciadoPor", it) }
         nombreDelAutor().takeIf { it.isNotBlank() }?.let { put("iniciadoPorNombre", it) }
+        cajaDelCobro?.takeIf { it.isNotBlank() }?.let { put("cajaDelCobro", it) }
     }.toString()
 
     private suspend fun preparar(s: SolicitudDeTarjeta, vaciar: (() -> Unit)?, entregar: ((FotoDeLaVenta) -> Boolean)?, destinoVigente: () -> Boolean = { true }): DesenlaceDeCobro {

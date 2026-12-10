@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -492,7 +493,7 @@ private fun MainScaffold(
     // eso, y este puede aparecer sobre CUALQUIER pantalla de la app.
     val errorNotifier = remember { entryPoint.errorNotifier() }
     val forbiddenError by errorNotifier.forbiddenError.collectAsState()
-    var forbiddenDialog by remember { mutableStateOf<String?>(null) }
+    var forbiddenDialog by remember { mutableStateOf<com.avoqado.pos.core.data.network.AvisoDeRechazo?>(null) }
     LaunchedEffect(forbiddenError) {
         forbiddenError?.let {
             forbiddenDialog = it
@@ -500,10 +501,10 @@ private fun MainScaffold(
         }
     }
     // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
-    forbiddenDialog?.takeIf { !tapada }?.let { motivo ->
+    forbiddenDialog?.takeIf { !tapada }?.let { aviso ->
         AvoqadoDialog(
-            title = "No tienes permiso",
-            description = motivo,
+            title = aviso.titulo,
+            description = aviso.mensaje,
             onDismiss = { forbiddenDialog = null },
             actionButton = {
                 PrimaryButton(text = "Entendido", onClick = { forbiddenDialog = null })
@@ -646,11 +647,16 @@ private fun MainScaffold(
             ) {
                 if (MainTab.CHECKOUT in registeredTabs) {
                     composable(MainTab.CHECKOUT.route) {
+                        // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
                         SideEffect { carritoVivo = carrito }
                         CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     composable(MainTab.TABLES.route) {
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
                         com.avoqado.pos.tables.presentation.TablesScreen(
                             // Same save/restore discipline the bottom bar uses —
                             // a plain navigate() here corrupts the per-tab stacks.
@@ -758,6 +764,10 @@ private fun MainScaffold(
                                         encodeNavArg(entry.guestName),
                                     )
                                 }
+                                // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
+                                if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
+                                    append("&prefillGuestPhone=").append(encodeNavArg(entry.guestPhone))
+                                }
                                 append("&prefillPartySize=").append(entry.partySize)
                                 append("&prefillStart=").append(
                                     encodeNavArg(entry.desiredStartAt),
@@ -774,7 +784,7 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
+                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillGuestPhone={prefillGuestPhone}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
                     arguments = listOf(
                         navArgument("date") {
                             type = NavType.StringType
@@ -806,6 +816,11 @@ private fun MainScaffold(
                             nullable = true
                             defaultValue = null
                         },
+                        navArgument("prefillGuestPhone") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
                         navArgument("prefillPartySize") {
                             type = NavType.StringType
                             nullable = true
@@ -820,6 +835,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -879,6 +898,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -983,11 +1006,16 @@ private fun MainScaffold(
             ) {
                 if (MainTab.CHECKOUT in registeredTabs) {
                     composable(MainTab.CHECKOUT.route) {
+                        // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
                         SideEffect { carritoVivo = carrito }
                         CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     composable(MainTab.TABLES.route) {
+                        val sinVentas = almacenDeTarjetas.avisoSinVentas
+                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
                         com.avoqado.pos.tables.presentation.TablesScreen(
                             // Same save/restore discipline the bottom bar uses —
                             // a plain navigate() here corrupts the per-tab stacks.
@@ -1095,6 +1123,10 @@ private fun MainScaffold(
                                         encodeNavArg(entry.guestName),
                                     )
                                 }
+                                // hz:fa9494ad:D9 (Codex p1 #4): con su teléfono, el SERVIDOR reconoce si ya tiene esa cita.
+                                if (entry.customerId == null && !entry.guestPhone.isNullOrBlank()) {
+                                    append("&prefillGuestPhone=").append(encodeNavArg(entry.guestPhone))
+                                }
                                 append("&prefillPartySize=").append(entry.partySize)
                                 append("&prefillStart=").append(
                                     encodeNavArg(entry.desiredStartAt),
@@ -1111,7 +1143,7 @@ private fun MainScaffold(
                     )
                 }
                 composable(
-                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
+                    route = "reservations/create?date={date}&time={time}&walkin={walkin}&promoteWaitlistId={promoteWaitlistId}&prefillCustomerId={prefillCustomerId}&prefillGuestName={prefillGuestName}&prefillGuestPhone={prefillGuestPhone}&prefillPartySize={prefillPartySize}&prefillStart={prefillStart}",
                     arguments = listOf(
                         navArgument("date") {
                             type = NavType.StringType
@@ -1143,6 +1175,11 @@ private fun MainScaffold(
                             nullable = true
                             defaultValue = null
                         },
+                        navArgument("prefillGuestPhone") {
+                            type = NavType.StringType
+                            nullable = true
+                            defaultValue = null
+                        },
                         navArgument("prefillPartySize") {
                             type = NavType.StringType
                             nullable = true
@@ -1157,6 +1194,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -1216,6 +1257,10 @@ private fun MainScaffold(
                 ) {
                     com.avoqado.pos.reservations.presentation.create.CreateReservationScreen(
                         onClose = { navController.popBackStack() },
+                        onOpenReservation = { id ->
+                            navController.popBackStack()
+                            navController.navigate("reservations/$id")
+                        },
                     )
                 }
                 composable(
@@ -1506,3 +1551,45 @@ internal fun NavHostDelPos(
  */
 private fun encodeNavArg(value: String): String =
     java.net.URLEncoder.encode(value, "UTF-8").replace("+", "%20")
+
+/**
+ * hz:ddfcd1d0:D5 · CEDIS fase 0: lo que se ve en Cobrar y Mesas de una sucursal que no vende. Gris, no rojo: no falló nada. El almacén
+ * se usa desde Inventario (contar, merma, recibir).
+ */
+@Composable
+private fun SucursalSinVentas(aviso: String) {
+    val esAlmacen = aviso.contains("almacén")
+    androidx.compose.foundation.layout.Box(
+        modifier = Modifier.fillMaxSize().padding(AvoqadoTheme.spacing.xxl),
+        contentAlignment = androidx.compose.ui.Alignment.Center,
+    ) {
+        androidx.compose.foundation.layout.Column(
+            horizontalAlignment = androidx.compose.ui.Alignment.CenterHorizontally,
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(AvoqadoTheme.spacing.md),
+            modifier = Modifier.widthIn(max = 420.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Inventory2,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(48.dp),
+            )
+            Text(
+                text = aviso,
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+            Text(
+                text = if (esAlmacen) {
+                    "Para contar, registrar merma o recibir mercancía, entra a Inventario."
+                } else {
+                    "Si aquí sí se debe vender, pídele al dueño que lo revise en el panel."
+                },
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+    }
+}

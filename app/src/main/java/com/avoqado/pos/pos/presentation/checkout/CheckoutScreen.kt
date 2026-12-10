@@ -1203,10 +1203,13 @@ fun CheckoutScreen(
         // La barrera la pone la propia ficha (HojaConAtajo): Esc la cierra (D20) y F12/F3 esperan. Otra aquí dejaría dos
         // barreras y Esc no respondería.
         val discounts by cartViewModel.discountsRepository.discounts.collectAsState()
+        // hz:3f9045b4:D2: al abrir la ficha se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
+        LaunchedEffect(product.id) { cartViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         ProductDetailPanel(
             product = product,
             isTablet = isTablet,
-            discounts = discounts,
+            // hz:3f9045b4:D2: los de cupón no se ofrecen por producto; se dan con su código.
+            discounts = discounts.filter { it.seOfreceEnCaja },
             motivos = cartViewModel.motivosDeDescuento,
             // D40 (Codex r1 #3/#4): con vales por área la venta puede salir por el vale, que no lleva la nota de cada parte.
             conNotaPorParte = areaOperationsState.settings?.areaTickets?.let { it.entitled && it.enabled } != true,
@@ -1429,7 +1432,8 @@ fun CheckoutScreen(
                 onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
-                    checkoutScope.launch { paymentFlowViewModel.abrirSaldoDesdeConsultar(tarjeta) respuesta@{
+                    val desde = paymentFlowViewModel.toqueActual // D7 v21 (r22 #6): el toque de «Cobrar con esta», antes del refresco
+                    checkoutScope.launch { paymentFlowViewModel.abrirSaldoDesdeConsultar(tarjeta, desde) respuesta@{
                         // D9 (Codex r3 #7): si la cajera cerró la consulta y abrió otro cobro mientras respondía, la tarjeta no
                         // se le pone encima a ése.
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
@@ -1656,11 +1660,15 @@ fun CheckoutScreen(
             // El cliente de ANTES de la consulta: si el cajero lo quitó o eligió otro mientras respondía, su toque gana
             // y la tarjeta escaneada no se vuelve a ligar (Codex, cliente en cobrar r3 #1).
             val clienteAlEscanear = cartViewModel.selectedCustomer.value?.id
+            // hz:9520ac8a:D4 · B (Codex B r3 #1, r4 #1): si mientras respondía la cajera eligió cliente (aunque sea la misma con los
+            // mismos datos), esta lectura ya es vieja: no se aplica NADA de ella (ni la liga ni su ficha).
+            val revisionAlEscanear = cartViewModel.revisionDeCliente
             // D8 (Codex r3 #1): y la VENTA. Tras «Vaciar» a media lectura, la venta nueva (también sin cliente) no recibe la tarjeta
             // que se leyó para la anterior: se vuelve a escanear para ella.
             val ventaAlEscanear = cartViewModel.cartState.value.identidadDeVenta
             val tarjetaSigueVigente = {
-                tarjetaLeidaSeAplica(clienteAlEscanear, ventaAlEscanear, cartViewModel.selectedCustomer.value?.id, cartViewModel.cartState.value.identidadDeVenta)
+                tarjetaLeidaSeAplica(clienteAlEscanear, ventaAlEscanear, cartViewModel.selectedCustomer.value?.id, cartViewModel.cartState.value.identidadDeVenta) &&
+                    cartViewModel.revisionDeCliente == revisionAlEscanear
             }
             // D7: la captura de peso abierta AL LEER; sólo en ella avisa su etiqueta. «Agregar» no espera a la lectura (Codex D7
             // r5 #1: esperar descartaba el toque y la porción se perdía al pasar al siguiente producto): si la cajera lo toca antes
@@ -1726,7 +1734,17 @@ fun CheckoutScreen(
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
                             .ifBlank { null }
-                        cartViewModel.setSelectedCustomer(c.id, nombre)
+                        // hz:9520ac8a:D4 · B: con su ficha, como al elegirla en «Clientes»; sin ficha (servidor viejo o no se pudo leer),
+                        // como siempre: el MISMO cliente conserva el descuento que ya se sabía.
+                        val ficha = result.card.ficha
+                        if (ficha != null) {
+                            cartViewModel.setSelectedCustomerConSuFicha(c.id, nombre, ficha.descuentoDelCliente)
+                        } else {
+                            cartViewModel.setSelectedCustomer(c.id, nombre)
+                            // Codex B r3 #4, r4 #3: su ficha no se leyó y su descuento no está puesto: que la cajera lo sepa (cada vez).
+                            val yaLoTrae = cartViewModel.cartState.value.descuentoEsDelCliente
+                            if (!yaLoTrae) cartViewModel.avisarFichaSinLeer(nombre)
+                        }
                     }
                     scannedCustomerCard = result.card
                 }
@@ -1755,7 +1773,7 @@ fun CheckoutScreen(
     LaunchedEffect(showPaymentFlow, aperturaDeTarjetas) {
         if (showPaymentFlow || aperturaDeTarjetas != null) cartViewModel.abrirCobro()
         else {
-            cartViewModel.cerrarCobro()
+            cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
             // D9: «Inscribir y cobrar» que llegó con el cobro abierto se quedó guardado; entra ahora sólo si el carrito quedó
             // vacío (el cobro terminó). Si no —cancelaron un cobro ajeno—, entra al volver a Mostrador, como siempre (Codex r7).
             if (cartViewModel.cartState.value.isEmpty) cartViewModel.consumePendingClassSeed()
@@ -2318,7 +2336,7 @@ fun CheckoutScreen(
                 alFrenarPorDescuentoDelCliente = cartViewModel::releerAvisoDelDescuento,
                 pruebaPreseleccionada = tarjetaPreseleccionada,
                 onCuentaConSaldo = { id ->
-                    showPaymentFlow = false; cartViewModel.cerrarCobro(); paymentCartSnapshot = null
+                    showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado()); paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
@@ -2461,7 +2479,7 @@ fun CheckoutScreen(
                 onDone = {
                     cuentaConSaldoVisible = cuentaConSaldoPendiente; cuentaConSaldoPendiente = null; tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2475,7 +2493,7 @@ fun CheckoutScreen(
                 onCancel = {
                     tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     // D9: la orden de este cobro se anuló sin cobrarse y ya gastó el PIN del gerente: el siguiente «Cobrar» pide otro.
                     paymentFlowViewModel.pinDeCuentaGastado()?.let(cartViewModel::soltarPinDeCuentaGastado)
                     paymentCartSnapshot = null
@@ -2499,9 +2517,9 @@ fun CheckoutScreen(
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
                 onSplitImporte = onSplitImporte@{
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
-                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte
+                    if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder()
                     pendingSplitConfig = SplitConfig()
@@ -2509,6 +2527,7 @@ fun CheckoutScreen(
                     cartViewModel.refreshCustomerDisplay()
                     if (cartViewModel.hasCreditPack) showPackNoSplitAlert = true
                     else showSplitPayment = true
+                    true
                 },
                 // Se resolvió un cobro que había quedado de OTRA venta: el flujo se cierra y
                 // el cajero vuelve a su carrito intacto. El aviso lo pinta ESTA pantalla,
@@ -2516,7 +2535,7 @@ fun CheckoutScreen(
                 // mientras ya le pedían la calificación de la venta siguiente.
                 onPreviousChargeResolved = { message ->
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro()
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2593,6 +2612,17 @@ fun CheckoutScreen(
         AvoqadoSuccessToast(
             message = "¡Carrito guardado!",
             onDismiss = { showSavedSnackbar = false },
+        )
+    }
+
+    // D7 (hz:ca384958:D7): el SERVIDOR revisó el total de la venta con premio y el carrito ya tomó lo nuevo.
+    val avisoDelTotal by cartViewModel.avisoDelTotal.collectAsState()
+    avisoDelTotal?.let { aviso ->
+        AvoqadoWarningToast(
+            message = "Revisa el total",
+            subtitle = aviso,
+            onDismiss = { cartViewModel.descartarAvisoDelTotal() },
+            secondaryLabel = "Entendido",
         )
     }
 

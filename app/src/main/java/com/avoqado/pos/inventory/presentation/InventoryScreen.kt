@@ -39,6 +39,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -84,6 +85,7 @@ import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.model.StockCount
 import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.data.model.StockSortOption
+import com.avoqado.pos.inventory.presentation.purchaseorders.AvisoDeLaFicha
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrderDetailView
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrdersView
 import com.avoqado.pos.inventory.presentation.transfers.TransferDetailView
@@ -135,9 +137,27 @@ fun InventoryScreen(
     // Show error as Snackbar
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
-            snackbarHostState.showSnackbar(it)
+            // Un aviso largo («No supimos si se guardó la recepción…») no se alcanza a leer en 4 s: se queda hasta cerrarlo
+            // (full-testing en aparato, 8-dic: a los 6 s ya no estaba).
+            if (it.length > 120) {
+                snackbarHostState.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            } else {
+                snackbarHostState.showSnackbar(it)
+            }
             viewModel.clearError()
         }
+    }
+
+    // Va ANTES de los returns tempranos: sale encima de lo que quede en pantalla (la lista, tras recibir).
+    val avisoDeExito by viewModel.avisoDeExito.collectAsState()
+    avisoDeExito?.let {
+        AvoqadoSuccessToast(message = it.titulo, subtitle = it.subtitulo, onDismiss = viewModel::avisoDeExitoVisto)
+    }
+
+    // También antes de los returns: se ve sobre el detalle y sobre la hoja de crear, y se queda hasta cerrarlo (hz:8a5afd58:D5).
+    val errorDeTransferencia by viewModel.errorDeTransferencia.collectAsState()
+    errorDeTransferencia?.let {
+        AvisoDeLaFicha(titulo = "No se pudo confirmar", texto = it, onCerrar = viewModel::errorDeTransferenciaVisto)
     }
 
     // Disparadores del spec de refresco §4.8: entrada + regreso de background.
