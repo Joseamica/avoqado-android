@@ -24,7 +24,8 @@ fun leerCosto(texto: String, decimales: Int): Double? {
 fun renglonConDecimales(item: PurchaseOrderItem): Boolean =
     item.orderedQuantity % 1.0 != 0.0 || item.receivedQuantity % 1.0 != 0.0
 
-data class Estimado(val subtotal: Double, val iva: Double, val total: Double)
+/** [comision]: la de la orden, que ya va dentro del total (Codex r8 #11); la hoja de alta no la estima. */
+data class Estimado(val subtotal: Double, val iva: Double, val total: Double, val comision: Double = 0.0)
 
 /** (cantidad, costo, ivaCompra) → subtotal, IVA y total al centavo. IVA_16 = 16 %; IVA_0 y EXENTO no llevan IVA. */
 fun estimar(renglones: List<Triple<Double, Double, String>>): Estimado {
@@ -61,7 +62,7 @@ fun totalesDelServidor(orden: PurchaseOrder): Estimado? {
     val subtotal = orden.subtotal ?: return null
     val iva = orden.taxAmount ?: return null
     val total = orden.total ?: return null
-    return Estimado(subtotal / 100.0, iva / 100.0, total / 100.0)
+    return Estimado(subtotal / 100.0, iva / 100.0, total / 100.0, (orden.commission ?: 0L) / 100.0)
 }
 
 /** El importe de la fila de la lista: el total del SERVIDOR (con IVA) y, si no lo trae, la suma de los renglones. */

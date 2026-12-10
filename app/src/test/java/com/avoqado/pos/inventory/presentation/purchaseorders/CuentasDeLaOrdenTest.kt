@@ -97,6 +97,22 @@ class CuentasDeLaOrdenTest {
     }
 
     @Test
+    fun `P2 Codex r8 11 - la comision del servidor sale en su linea y el total cuadra`() {
+        val conComision = orden(110000, 16000, 129000).copy(commission = 3000)
+        assertEquals(Estimado(1100.0, 160.0, 1290.0, comision = 30.0), totalesDelServidor(conComision))
+    }
+
+    @Test
+    fun `P2 Codex r8 11 - el precio del renglon lleva hasta 4 decimales como el correo`() {
+        assertEquals("$12.50", com.avoqado.pos.inventory.data.model.precioUnitario(12.5))
+        assertEquals("$0.1234", com.avoqado.pos.inventory.data.model.precioUnitario(0.1234))
+        assertEquals("$1,234.567", com.avoqado.pos.inventory.data.model.precioUnitario(1234.567))
+        // Codex r9 #9: con todos sus decimales (hasta 8), igual que el correo al proveedor.
+        assertEquals("$0.12345678", com.avoqado.pos.inventory.data.model.precioUnitario(0.12345678))
+        assertEquals("$0.00004321", com.avoqado.pos.inventory.data.model.precioUnitario(0.00004321))
+    }
+
+    @Test
     fun `la lista ensena el total del servidor y si no lo trae, la suma de los renglones`() {
         assertEquals(1260.0, importeDeLaOrden(orden(110000, 16000, 126000))!!, 0.0)
         val renglon = PurchaseOrderItem(id = "a", orderedQuantity = 2.0, unitCost = 50.0)

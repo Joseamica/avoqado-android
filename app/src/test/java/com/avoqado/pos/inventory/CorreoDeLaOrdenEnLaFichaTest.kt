@@ -57,12 +57,15 @@ class CorreoDeLaOrdenEnLaFichaTest {
     private val enviada = borrador.copy(status = "SENT", updatedAt = "2026-12-09T18:05:00.000Z", correoAlProveedor = correo)
     private val llaves = mutableListOf<String>()
     private val versiones = mutableListOf<String>()
+    private val correos = mutableListOf<String>()
+    private var permisos: com.avoqado.pos.core.domain.RoleManager? = null
 
     private fun correoResponde(vararg desenlaces: DesenlaceDelCorreo) {
         val fila = ArrayDeque(desenlaces.toList())
-        coEvery { repository.mandarCorreo(any(), any(), any(), any()) } coAnswers {
+        coEvery { repository.mandarCorreo(any(), any(), any(), any(), any()) } coAnswers {
             llaves += secondArg<String>()
             versiones += thirdArg<String>()
+            correos += arg<String>(3)
             fila.removeFirst()
         }
     }
@@ -77,8 +80,8 @@ class CorreoDeLaOrdenEnLaFichaTest {
         every { repository.venueIdActual() } returns "venue-a"
         every { repository.personaEnSesion() } answers { persona }
         every { repository.selloDeSesion() } returns 7L
-        coEvery { repository.leerOrden(any()) } returns null
-        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any()) } returns Result.success(enviada)
+        coEvery { repository.leerOrden(any(), any()) } returns null
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), any()) } returns Result.success(enviada)
         return InventoryViewModel(
             repository = repository,
             planManager = mockk<PlanManager>(relaxed = true),
@@ -94,6 +97,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
                 every { it.isServerReachable } returns MutableStateFlow(true)
             },
             inventoryCountSyncCoordinator = null,
+            roleManager = permisos,
         )
     }
 
@@ -114,7 +118,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
         assertEquals("2026-12-09T18:05:00.000Z", pregunta.version)
         assertEquals(36, pregunta.llave.length)
         assertEquals(enviada, vm.selectedPurchaseOrder.value)
-        coVerify(exactly = 0) { repository.mandarCorreo(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.mandarCorreo(any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -167,7 +171,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     @Test
     fun `P1 mientras se manda no se cierra, y si entra otra persona no pinta nada`() = runTest(scheduler) {
         val respuesta = CompletableDeferred<DesenlaceDelCorreo>()
-        coEvery { repository.mandarCorreo(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        coEvery { repository.mandarCorreo(any(), any(), any(), any(), any()) } coAnswers { respuesta.await() }
         val vm = viewModel()
         enviarOrden(vm)
 
@@ -189,7 +193,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
         val releida = enviada.copy(updatedAt = "2026-12-09T18:10:00.000Z", notes = "editada en el panel")
         val vm = viewModel()
         enviarOrden(vm)
-        coEvery { repository.leerOrden("po-1") } returns releida
+        coEvery { repository.leerOrden("po-1", any()) } returns releida
 
         vm.mandarCorreo()
 
@@ -203,7 +207,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     @Test
     fun `P2 sin correo que mandar - palomita de orden enviada y ninguna pregunta`() = runTest(scheduler) {
         val vm = viewModel()
-        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any()) } returns Result.success(
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), any()) } returns Result.success(
             enviada.copy(correoAlProveedor = CorreoAlProveedor(puedeMandar = false, motivo = "El proveedor no tiene correo.")),
         )
 
@@ -228,7 +232,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     @Test
     fun `P2 al abrir la ficha trae lo del correo sin cambiar la version que se ve`() = runTest(scheduler) {
         val vm = viewModel()
-        coEvery { repository.leerOrden("po-1") } returns enviada.copy(updatedAt = "2026-12-09T19:00:00.000Z")
+        coEvery { repository.leerOrden("po-1", any()) } returns enviada.copy(updatedAt = "2026-12-09T19:00:00.000Z")
         val vista = enviada.copy(correoAlProveedor = null)
 
         vm.selectPurchaseOrder(vista)
@@ -240,7 +244,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     @Test
     fun `P2 enviar orden sin red lo dice y no pregunta por el correo`() = runTest(scheduler) {
         val vm = viewModel()
-        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any()) } returns Result.failure(java.net.UnknownHostException("api"))
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), any()) } returns Result.failure(java.net.UnknownHostException("api"))
 
         enviarOrden(vm)
 
@@ -253,10 +257,110 @@ class CorreoDeLaOrdenEnLaFichaTest {
     fun `P2 un rechazo del servidor al enviar se lee tal cual`() = runTest(scheduler) {
         val motivo = "Esta orden del reorden está por enviar. Ábrela en el panel de Avoqado para revisarla y enviarla al proveedor."
         val vm = viewModel()
-        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any()) } returns Result.failure(Exception(motivo))
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), any()) } returns Result.failure(Exception(motivo))
 
         enviarOrden(vm)
 
         assertEquals(motivo, vm.errorMessage.value)
+    }
+
+    @Test
+    fun `P1 Codex r8 1 - mandar lleva el correo que se vio`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+        val vm = viewModel()
+        enviarOrden(vm)
+
+        vm.mandarCorreo()
+
+        assertEquals(listOf("compras@proveedor.mx"), correos)
+    }
+
+    @Test
+    fun `P1 Codex r8 2 - cerrar tras un no sabemos y volver a tocar repite la misma llave`() = runTest(scheduler) {
+        correoResponde(
+            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
+            DesenlaceDelCorreo.Enviado("compras@proveedor.mx"),
+        )
+        val vm = viewModel()
+        enviarOrden(vm)
+        vm.mandarCorreo()
+        vm.cerrarCorreo()
+
+        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+        vm.mandarCorreo()
+
+        assertEquals(2, llaves.size)
+        assertEquals(llaves[0], llaves[1])
+        // Ya salió: la siguiente confirmación es otra.
+        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+        assertNotEquals(llaves[0], vm.correoPorMandar.value!!.llave)
+    }
+
+    @Test
+    fun `P1 Codex r8 2 - si no se supo como termino el anterior, la pregunta avisa que podria recibirlo dos veces`() = runTest(scheduler) {
+        val vm = viewModel()
+        vm.ofrecerCorreo(
+            enviada.copy(correoAlProveedor = correo.copy(ultimo = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z"))),
+        )
+
+        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.endsWith("podría recibirlo dos veces."))
+    }
+
+    @Test
+    fun `P1 Codex r8 7 - enviar orden sin respuesta relee y si ya quedo enviada sigue como si hubiera contestado`() = runTest(scheduler) {
+        val vm = viewModel()
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), any()) } returns Result.failure(java.net.SocketTimeoutException("lento"))
+        coEvery { repository.leerOrden("po-1", 7L) } returns enviada
+
+        enviarOrden(vm)
+
+        assertNull(vm.errorMessage.value)
+        assertEquals("SENT", vm.selectedPurchaseOrder.value?.status)
+        assertNotNull(vm.correoPorMandar.value)
+    }
+
+    @Test
+    fun `P1 Codex r8 7 - si al releer la orden ya no esta enviada (cancelada) se dice el error y no se ofrece el correo`() = runTest(scheduler) {
+        val vm = viewModel()
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), any()) } returns Result.failure(java.net.SocketTimeoutException("lento"))
+        coEvery { repository.leerOrden("po-1", 7L) } returns enviada.copy(status = "CANCELLED")
+
+        enviarOrden(vm)
+
+        assertNotNull(vm.errorMessage.value)
+        assertNull(vm.correoPorMandar.value)
+        assertNull(vm.avisoDeExito.value)
+    }
+
+    @Test
+    fun `P1 Codex r9 2 - enviar orden va con la version que se ve; si cambio en el panel, se relee y no se ofrece el correo`() = runTest(scheduler) {
+        val vm = viewModel()
+        val vista = borrador.copy(updatedAt = "2026-12-09T18:00:00.000Z")
+        val cambiada = borrador.copy(updatedAt = "2026-12-09T18:04:00.000Z", total = 990000L)
+        val motivo = "La orden cambió desde que la abriste. Revísala y vuelve a tocar «Enviar orden»."
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", any(), "2026-12-09T18:00:00.000Z") } returns
+            Result.failure(com.avoqado.pos.inventory.data.OrdenCambiada(motivo))
+        coEvery { repository.leerOrden("po-1", 7L) } returns cambiada
+
+        vm.selectPurchaseOrder(vista)
+        vm.updatePurchaseOrderStatus("po-1", "SENT")
+        advanceUntilIdle()
+
+        assertEquals(motivo, vm.errorMessage.value)
+        assertEquals(cambiada, vm.selectedPurchaseOrder.value)
+        assertNull(vm.correoPorMandar.value)
+        assertNull(vm.avisoDeExito.value)
+    }
+
+    @Test
+    fun `P1 Codex r8 10 - sin el permiso de editar inventario no se ofrece el correo`() = runTest(scheduler) {
+        permisos = mockk(relaxed = true) { every { hasVenuePermission("inventory:update", any()) } returns false }
+        val vm = viewModel()
+
+        enviarOrden(vm)
+
+        assertNull(vm.correoPorMandar.value)
+        assertEquals(false, vm.puedeMandarCorreo)
+        assertEquals(AvisoDeExito("¡Orden enviada!", "Harinas del Centro"), vm.avisoDeExito.value)
     }
 }

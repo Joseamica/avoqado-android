@@ -35,6 +35,8 @@ data class PurchaseOrder(
     val subtotal: Long? = null,
     val taxAmount: Long? = null,
     val total: Long? = null,
+    /** La comisión de la orden en CENTAVOS (Codex r8 #11): va en el total y el correo la enseña; sin ella la ficha no cuadra. */
+    val commission: Long? = null,
     /** La versión que se vio: «Mandar por correo» la manda y el SERVIDOR no manda una orden que cambió desde entonces. */
     val updatedAt: String? = null,
     /** Sólo en la ficha (`GET …/purchase-orders/:id`) y al «Enviar orden»; la lista no lo trae. */
@@ -116,8 +118,9 @@ data class PurchaseOrderItem(
     val isComplete: Boolean
         get() = receivedQuantity >= orderedQuantity
 
+    /** Codex r8 #11: el costo con hasta 4 decimales, como lo guarda el SERVIDOR y lo pinta el correo ($0.1234 no se ve como $0.12). */
     val displayCost: String
-        get() = unitCost?.let { formatMoney(it) } ?: "—"
+        get() = unitCost?.let { precioUnitario(it) } ?: "—"
 }
 
 @Serializable
@@ -161,6 +164,17 @@ fun UltimoCorreo.textoDeLaFicha(): String {
     return when (estado) {
         "ENVIADO" -> "Correo enviado a $correo · $cuando"
         "EN_DUDA" -> "No sabemos si salió el correo a $correo · $cuando"
+        // Codex r8 #5: Resend avisó que el servidor del proveedor no lo aceptó.
+        "REBOTO" -> "El correo a $correo rebotó: revisa la dirección del proveedor · $cuando"
         else -> "El correo a $correo no salió · $cuando"
     }
+}
+
+/**
+ * El precio de un renglón como el correo al proveedor: 2 decimales si no tiene más, y si los tiene, todos (a lo más los 8 que guarda la
+ * columna: $12.50, $0.1234, $0.00004321). Sin esto la tablet enseñaba $0.00 de un costo que el correo manda como $0.00004321 (Codex r9 #9).
+ */
+fun precioUnitario(valor: Double): String {
+    val exacto = java.math.BigDecimal.valueOf(valor).setScale(8, java.math.RoundingMode.HALF_UP).stripTrailingZeros()
+    return if (exacto.scale() <= 2) formatMoney(valor) else "$" + String.format(java.util.Locale("es", "MX"), "%,.${exacto.scale()}f", exacto)
 }

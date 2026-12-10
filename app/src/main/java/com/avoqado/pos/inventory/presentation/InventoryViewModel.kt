@@ -338,6 +338,13 @@ class InventoryViewModel @Inject constructor(
     val canLogWaste: Boolean
         get() = roleManager?.canLogWaste == true
 
+    /**
+     * hz:99a60f18:D1, Codex r8 #10: «Mandar por correo» pide `inventory:update` en el SERVIDOR; sin él, ni el botón ni la pregunta (un
+     * mesero que entra a la ficha no ve un botón que le contesta «sin permiso»). Sin la lista de permisos, por puesto.
+     */
+    val puedeMandarCorreo: Boolean
+        get() = roleManager?.hasVenuePermission("inventory:update", fallbackRoles = setOf("MANAGER", "ADMIN", "OWNER", "SUPERADMIN")) ?: true
+
     private val _mermaDesdeInventario = MutableStateFlow<MermaDesdeInventario?>(null)
     private var aperturasDeMerma = 0L
 
@@ -447,31 +454,54 @@ class InventoryViewModel @Inject constructor(
         if (po != null) traerCorreoDeLaFicha(po.id)
     }
 
-    /** hz:99a60f18:D1: la lista no trae lo del correo al proveedor; la ficha lo pide al abrirse. Sólo cambia ESE dato de la orden. */
+    /**
+     * hz:99a60f18:D1: la lista (o la copia local) no trae lo del correo al proveedor ni, a veces, la versión; la ficha relee la orden al
+     * abrirse y se queda con la del SERVIDOR ENTERA: estado, versión, totales y correo (Codex r9 #8: tomar sólo el correo dejaba una ficha
+     * sin versión y sin «Mandar por correo»). Si mientras tanto la ficha ya tiene una más nueva (la respuesta de «Enviar orden»), no la pisa.
+     */
     private fun traerCorreoDeLaFicha(poId: String) {
         val persona = repository.personaEnSesion()
+        val sello = repository.selloDeSesion()
         viewModelScope.launch {
-            val leida = repository.leerOrden(poId) ?: return@launch
+            val leida = repository.leerOrden(poId, sello) ?: return@launch
             if (leida.id != poId || persona != repository.personaEnSesion()) return@launch
-            _selectedPurchaseOrder.value?.takeIf { it.id == poId }?.let {
-                _selectedPurchaseOrder.value = it.copy(correoAlProveedor = leida.correoAlProveedor)
+            _selectedPurchaseOrder.value?.takeIf { it.id == poId }?.let { actual ->
+                val laDeLaFichaEsMasNueva = actual.updatedAt != null && leida.updatedAt != null && actual.updatedAt > leida.updatedAt
+                if (!laDeLaFichaEsMasNueva) _selectedPurchaseOrder.value = leida
             }
         }
     }
 
-    /** «Mandar por correo» de la ficha, o justo después de «Enviar orden». Cada vez es otra confirmación: otra llave. */
+    /**
+     * La llave de una confirmación que se mandó y no se supo cómo terminó, por orden (Codex r8 #2): si quien la mandó cierra el aviso y
+     * vuelve a tocar «Mandar por correo» con la misma orden, persona y correo, es la MISMA confirmación y al proveedor no le llega dos
+     * veces. Se suelta cuando sale, o cuando el SERVIDOR dice que no (reintentar no cambiaría nada).
+     */
+    private data class LlaveSinDesenlace(val llave: String, val version: String, val correo: String, val persona: String?, val venue: String?)
+    private val llavesSinDesenlace = mutableMapOf<String, LlaveSinDesenlace>()
+
+    /** «Mandar por correo» de la ficha, o justo después de «Enviar orden». Una confirmación nueva lleva otra llave. */
     fun ofrecerCorreo(order: PurchaseOrder) {
         val info = order.correoAlProveedor ?: return
         val correo = info.correo ?: return
         val version = order.updatedAt ?: return
-        if (!info.puedeMandar) return
+        if (!info.puedeMandar || !puedeMandarCorreo) return
+        val pendiente = llavesSinDesenlace[order.id]?.takeIf {
+            it.version == version && it.correo == correo && it.persona == repository.personaEnSesion() && it.venue == repository.venueIdActual()
+        }
         _correoPorMandar.value = CorreoPorMandar(
             poId = order.id,
             proveedor = order.supplierName,
             correo = correo,
-            llave = java.util.UUID.randomUUID().toString(),
+            llave = pendiente?.llave ?: java.util.UUID.randomUUID().toString(),
             version = version,
-            yaSeLeMando = info.ultimo?.takeIf { it.estado == "ENVIADO" }?.textoDeLaFicha(),
+            yaSeLeMando = info.ultimo?.let {
+                when (it.estado) {
+                    "ENVIADO" -> "${it.textoDeLaFicha()}: le llegará otra vez."
+                    "EN_DUDA" -> "${it.textoDeLaFicha()}: podría recibirlo dos veces."
+                    else -> null
+                }
+            },
         )
     }
 
@@ -488,8 +518,12 @@ class InventoryViewModel @Inject constructor(
         val persona = repository.personaEnSesion()
         val venue = repository.venueIdActual()
         _correoPorMandar.value = actual.copy(enviando = true, error = null)
+        llavesSinDesenlace[actual.poId] = LlaveSinDesenlace(actual.llave, actual.version, actual.correo, persona, venue)
         viewModelScope.launch {
-            val desenlace = repository.mandarCorreo(actual.poId, actual.llave, actual.version, sello)
+            val desenlace = repository.mandarCorreo(actual.poId, actual.llave, actual.version, actual.correo, sello)
+            if (desenlace is DesenlaceDelCorreo.Enviado || (desenlace is DesenlaceDelCorreo.NoSalio && !desenlace.reintentar)) {
+                llavesSinDesenlace.remove(actual.poId)
+            }
             if (persona != repository.personaEnSesion() || venue != repository.venueIdActual()) {
                 _correoPorMandar.value = null
                 return@launch
@@ -504,7 +538,7 @@ class InventoryViewModel @Inject constructor(
                     _correoPorMandar.value = actual.copy(error = desenlace.mensaje, reintentar = desenlace.reintentar)
                     if (desenlace.ordenCambio) {
                         // La ficha se pone al día: el siguiente «Mandar por correo» ya va con lo que se ve.
-                        val releida = repository.leerOrden(actual.poId)
+                        val releida = repository.leerOrden(actual.poId, sello)
                         if (releida != null && _selectedPurchaseOrder.value?.id == actual.poId) _selectedPurchaseOrder.value = releida
                     } else {
                         traerCorreoDeLaFicha(actual.poId)
@@ -837,7 +871,17 @@ class InventoryViewModel @Inject constructor(
         viewModelScope.launch {
             _isSaving.value = true
             try {
-                val result = repository.updatePurchaseOrderStatus(poId, status, sello)
+                // Codex r9 #2: «Enviar orden» va con la versión que se ve; si el panel cambió precios, no sale sin que la persona la vea.
+                val version = _selectedPurchaseOrder.value?.takeIf { it.id == poId && status == "SENT" }?.updatedAt
+                var result = repository.updatePurchaseOrderStatus(poId, status, sello, version)
+                // Codex r8 #7: sin respuesta (red lenta, 5xx) no se adivina: se relee la orden. Si ya quedó Enviada, es como si hubiera
+                // contestado que sí; si no se puede leer o quedó en otro estado (borrador, cancelada), se dice el error de siempre.
+                val fallo = result.exceptionOrNull()
+                if (fallo != null && status == "SENT" && fallo !is com.avoqado.pos.core.data.network.SesionCambiada &&
+                    fallo !is com.avoqado.pos.inventory.data.OrdenCambiada
+                ) {
+                    repository.leerOrden(poId, sello)?.takeIf { it.status == status }?.let { result = Result.success(it) }
+                }
                 if (persona != repository.personaEnSesion() || venue != repository.venueIdActual()) return@launch
                 result.onSuccess { devuelta ->
                     Log.d(TAG, "✅ PO status updated: $poId -> $status")
@@ -855,6 +899,11 @@ class InventoryViewModel @Inject constructor(
                     onSuccess()
                 }.onFailure { e ->
                     Log.e(TAG, "❌ Update PO status failed: ${e.message}")
+                    if (e is com.avoqado.pos.inventory.data.OrdenCambiada) {
+                        // La ficha se pone al día con lo que cambió, para que la persona lo vea antes de volver a enviarla.
+                        val releida = repository.leerOrden(poId, sello)
+                        if (releida != null && _selectedPurchaseOrder.value?.id == poId) _selectedPurchaseOrder.value = releida
+                    }
                     // Sin red no se adivina si salió: «Enviar orden» otra vez no se repite (el SERVIDOR acepta Enviada → Enviada).
                     _errorMessage.value = ServerErrorText.humanize(
                         e,

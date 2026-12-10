@@ -253,7 +253,7 @@ class AltaDeOrdenEnLaFichaTest {
     fun `enviar orden sale con el sello de quien toco y no pinta si entro otra persona`() = runTest(scheduler) {
         // Codex r7 #14: el cambio de estado sale con la sesión de quien tocó «Enviar orden», nunca con la de quien entró después.
         val respuesta = CompletableDeferred<Result<PurchaseOrder?>>()
-        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", 7L) } coAnswers { respuesta.await() }
+        coEvery { repository.updatePurchaseOrderStatus("po-1", "SENT", 7L, any()) } coAnswers { respuesta.await() }
         val vm = viewModel()
         vm.selectPurchaseOrder(orden)
         var listo = false

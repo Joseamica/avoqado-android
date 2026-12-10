@@ -117,6 +117,9 @@ private data class UpdateStatusRequest(
     val status: String,
 )
 
+/** «Enviar orden» con la versión que vio la persona y el SERVIDOR contestó que la orden cambió (409, Codex r9 #2): hay que releerla. */
+class OrdenCambiada(message: String) : Exception(message)
+
 @Serializable
 data class ReceiveItemRequest(
     val purchaseOrderItemId: String,
@@ -1043,15 +1046,21 @@ class InventoryRepository @Inject constructor(
      * @param poId Purchase order ID
      * @param status New status (DRAFT, SENT, PARTIALLY_RECEIVED, RECEIVED, CANCELLED)
      */
-    suspend fun updatePurchaseOrderStatus(poId: String, status: String, sello: Long? = null): Result<PurchaseOrder?> {
+    suspend fun updatePurchaseOrderStatus(
+        poId: String,
+        status: String,
+        sello: Long? = null,
+        /** El `updatedAt` que vio la persona (Codex r9 #2): si el panel cambió la orden, el SERVIDOR contesta 409 y no la envía. */
+        version: String? = null,
+    ): Result<PurchaseOrder?> {
         val base = venueBaseUrl()
             ?: return Result.failure(Exception("No venue selected"))
+        val sucursal = secureStorage.venueId
 
         return try {
-            val requestBody = json.encodeToString(
-                UpdateStatusRequest.serializer(),
-                UpdateStatusRequest(status = status),
-            ).toRequestBody("application/json".toMediaType())
+            val requestBody = org.json.JSONObject().put("status", status)
+                .apply { if (version != null) put("updatedAt", version) }
+                .toString().toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
                 .url("$base/purchase-orders/$poId/status")
@@ -1066,15 +1075,19 @@ class InventoryRepository @Inject constructor(
 
             if (code in 200..299) {
                 Log.d("📦", "✅ PO status updated: $poId -> $status")
-                // hz:99a60f18:D1: la orden que devuelve trae su versión nueva y si se le puede mandar el correo al proveedor.
+                // hz:99a60f18:D1: la orden que devuelve trae su versión nueva y si se le puede mandar el correo al proveedor. Va a la lista
+                // y a la copia local en el momento; la lista completa NO se espera (Codex r8 #7: con la red lenta, «Enviar orden» se
+                // quedaba girando tras el «sí» del SERVIDOR y, si la lista fallaba, la ficha no se enteraba de que ya se envió).
                 val devuelta = ordenDeLaRespuesta(body, poId)
-                // Refresh the list to get the latest state
-                fetchPurchaseOrders()
+                // Codex r9 #7: si mientras viajaba entró otra persona o cambió la sucursal, el acuse no se pinta en la lista de la otra.
+                val mismaSesion = (sello == null || secureStorage.generacion == sello) && secureStorage.venueId == sucursal
+                if (devuelta != null && mismaSesion) ponerOrdenDelAcuse(body, poId)
                 Result.success(devuelta)
             } else {
                 Log.e("📦", "❌ Update PO status failed: $code - $body")
                 // El motivo del SERVIDOR («Esta orden del reorden…», «No se puede cambiar…») es lo que la persona tiene que leer.
-                Result.failure(Exception(extractApiMessage(body, fallback = "No se pudo cambiar el estado de la orden ($code)")))
+                val mensaje = extractApiMessage(body, fallback = "No se pudo cambiar el estado de la orden ($code)")
+                Result.failure(if (code == 409) OrdenCambiada(mensaje) else Exception(mensaje))
             }
         } catch (e: Exception) {
             Log.e("📦", "❌ Update PO status error: ${e.message}")
@@ -1214,16 +1227,19 @@ class InventoryRepository @Inject constructor(
 
     /**
      * hz:99a60f18:D1: la orden como la tiene el SERVIDOR ahora, con su versión y lo del correo al proveedor (la lista no lo trae). Va a la
-     * lista y a la copia local. Sin red, null: la ficha se queda con lo que ya enseña.
+     * lista y a la copia local. Sin red, null: la ficha se queda con lo que ya enseña. Con [sello], sale con esa sesión y, si al volver
+     * ya entró otra persona o se cambió de sucursal, no escribe nada (Codex r8 #8).
      */
-    suspend fun leerOrden(poId: String): PurchaseOrder? {
+    suspend fun leerOrden(poId: String, sello: Long? = null): PurchaseOrder? {
         val base = venueBaseUrl() ?: return null
+        val sucursal = secureStorage.venueId
         return try {
             val body = withContext(Dispatchers.IO) {
-                clienteDeRelectura.newCall(Request.Builder().url("$base/purchase-orders/$poId").build()).execute().use { r ->
+                clienteDeRelectura.newCall(Request.Builder().url("$base/purchase-orders/$poId").conSello(sello).build()).execute().use { r ->
                     if (r.isSuccessful) r.body?.string() else null
                 }
             } ?: return null
+            if ((sello != null && secureStorage.generacion != sello) || secureStorage.venueId != sucursal) return null
             if (ponerOrdenDelAcuse(body, poId)) ordenDeLaRespuesta(body, poId) else null
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
@@ -1235,11 +1251,12 @@ class InventoryRepository @Inject constructor(
     /**
      * hz:99a60f18:D1 (founder, «A»): «Mandar por correo». [llave] es de ESTA confirmación: «Reintentar» la repite y el SERVIDOR manda la
      * misma petición con la misma llave del proveedor de correo, así que al proveedor no le llega dos veces. [version] es el `updatedAt`
-     * que vio quien confirma: si la orden cambió, no sale. Sale con el [sello] de quien tocó.
+     * que vio quien confirma: si la orden cambió, no sale. [correo] es la dirección que vio (Codex r8 #1): si el proveedor cambió de
+     * correo, no sale a la nueva. Sale con el [sello] de quien tocó.
      */
-    suspend fun mandarCorreo(poId: String, llave: String, version: String, sello: Long): DesenlaceDelCorreo {
+    suspend fun mandarCorreo(poId: String, llave: String, version: String, correo: String, sello: Long): DesenlaceDelCorreo {
         val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
-        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).toString()
+        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).put("correo", correo).toString()
         val request = Request.Builder()
             .url("$base/purchase-orders/$poId/email")
             .post(cuerpo.toRequestBody("application/json".toMediaType()))
@@ -1253,7 +1270,12 @@ class InventoryRepository @Inject constructor(
             val data = respuesta?.takeIf { code in 200..299 && it.optBoolean("success", false) }?.optJSONObject("data")
             when {
                 data?.optString("estado") == "ENVIADO" -> DesenlaceDelCorreo.Enviado(data.optString("correo"))
-                data != null -> DesenlaceDelCorreo.NoSalio(data.optString("mensaje").ifBlank { EN_DUDA_CORREO }, reintentar = true)
+                // Codex r9 #5: «Reintentar» sólo si quedó en duda. Un «no salió» (o un rebote) del SERVIDOR ya terminó: repetir la misma
+                // llave contestaría lo mismo; quien quiera mandarlo otra vez toca «Mandar por correo» y va con otra.
+                data != null -> DesenlaceDelCorreo.NoSalio(
+                    data.optString("mensaje").ifBlank { EN_DUDA_CORREO },
+                    reintentar = data.optString("estado") == "EN_DUDA",
+                )
                 // Un 4xx con texto del SERVIDOR es un «no» de negocio: reintentar lo mismo no cambia nada.
                 code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true -> DesenlaceDelCorreo.NoSalio(
                     extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),

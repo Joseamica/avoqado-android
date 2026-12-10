@@ -156,6 +156,8 @@ fun PurchaseOrderDetailView(
             Column(modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg)) {
                 FilaDeTotal("Subtotal", t.subtotal)
                 FilaDeTotal("IVA", t.iva)
+                // Codex r8 #11: sin esta línea, subtotal + IVA no daba el total de una orden con comisión.
+                if (t.comision > 0.0) FilaDeTotal("Comisión", t.comision)
                 FilaDeTotal("Total", t.total, fuerte = true)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
             }
@@ -167,7 +169,7 @@ fun PurchaseOrderDetailView(
                 info = info,
                 // En borrador ya está «Enviar orden» abajo: su «Primero toca…» sobra.
                 mostrarMotivo = order.status != "DRAFT",
-                puedeMandar = info.puedeMandar && order.updatedAt != null,
+                puedeMandar = info.puedeMandar && order.updatedAt != null && viewModel.puedeMandarCorreo,
                 onMandar = { viewModel.ofrecerCorreo(order) },
             )
         }
@@ -392,7 +394,12 @@ private fun FilaDeTotal(etiqueta: String, monto: Double, fuerte: Boolean = false
 @Composable
 private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPorMandar, onMandar: () -> Unit, onCerrar: () -> Unit) {
     AvoqadoDialog(
-        title = if (c.error == null) "¿Mandar el pedido a ${c.proveedor} por correo?" else "No se mandó el correo",
+        // Con «Reintentar» no se sabe cómo terminó (sin red o sin respuesta): el título no dice «no se mandó» (Codex r8, 👁).
+        title = when {
+            c.error == null -> "¿Mandar el pedido a ${c.proveedor} por correo?"
+            c.reintentar -> "El correo no se confirmó"
+            else -> "No se mandó el correo"
+        },
         onDismiss = onCerrar,
         dismissOnClickOutside = !c.enviando,
         actionButton = {
@@ -417,7 +424,7 @@ private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPor
     ) {
         val texto = c.error ?: buildString {
             append("Se lo mandamos a ${c.correo} con los artículos y precios de esta orden.")
-            c.yaSeLeMando?.let { append("\n\n$it: le llegará otra vez.") }
+            c.yaSeLeMando?.let { append("\n\n$it") }
         }
         Text(
             text = texto,
@@ -435,9 +442,10 @@ private fun LineaDelCorreo(
     puedeMandar: Boolean,
     onMandar: () -> Unit,
 ) {
+    // Sin intentos registrados no se afirma «todavía no se le manda» (Codex r9 #3): un correo del panel de antes de esta versión no
+    // dejó registro. Sólo queda el botón, como Square.
     val texto = info.ultimo?.textoDeLaFicha()
         ?: info.motivo?.takeIf { !info.puedeMandar && mostrarMotivo }
-        ?: if (info.puedeMandar) "Todavía no se le manda por correo" else null
     if (texto == null && !puedeMandar) return
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg),
