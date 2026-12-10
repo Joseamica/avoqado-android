@@ -175,8 +175,10 @@ fun PaymentFlowScreen(
     val ocupadoDeSaldo by viewModel.procesandoSaldo.collectAsState()
     val solicitudesDeSaldo = LocalSolicitudesDeSaldo.current
     val cuentasDeSaldoCerradas = LocalCuentasDeSaldoCerradas.current
+    // Codex r2 #3: con la salida decidida (combo en un solo pago o sin cobro), la hoja se cierra y el flujo llega a su salida.
+    val debeSalir by viewModel.debeSalir.collectAsState()
     val hojaVigente = hojaDeSaldoVigente(resultadoDeSaldo, ocupadoDeSaldo, viewModel.llaveDeLaSolicitudDeSaldo,
-        viewModel.venueParaSaldo, solicitudesDeSaldo, entradaDisponible = filaDeSaldo.visible)
+        viewModel.venueParaSaldo, solicitudesDeSaldo, entradaDisponible = filaDeSaldo.visible, saliendo = debeSalir)
     var hojaDelSaldo by remember { mutableStateOf<HojaDeSaldo?>(null) }
     val hojaMostrada = hojaDelSaldo
     val muestraSaldo = hojaMostrada != null
@@ -293,6 +295,8 @@ fun PaymentFlowScreen(
 
     fun pagoMixtoVisible(fase: PaymentFlowState, montoRecibido: Int? = null): PagoMixtoVisible? {
         val cuenta = cuentaMixta ?: return null
+        // Fase 2 (hz:ca384958:D3): el premio combo se cobra en un solo pago: sin la vista de pago mixto.
+        if (viewModel.unSoloPagoPorCombo()) return null
         val ultimoPago = when (fase) {
             is PaymentFlowState.SelectingPaymentMethod -> fase.ultimoPago
             is PaymentFlowState.Processing -> fase.ultimoPagoDeMesa
@@ -528,7 +532,8 @@ fun PaymentFlowScreen(
         if (!hojaVigente && hojaDelSaldo === hojaMostrada && hojaMostrada != null) {
             hojaDelSaldo = null
             when (resultadoDeSaldo) {
-                is DesenlaceDeCobro.Incierto, is DesenlaceDeCobro.Reintentable -> cancelarEstaApertura()
+                // Con la salida ya decidida, la sale `debeSalir` (abajo): un solo `onCancel`.
+                is DesenlaceDeCobro.Incierto, is DesenlaceDeCobro.Reintentable -> if (!debeSalir) cancelarEstaApertura()
                 else -> Unit
             }
         }
@@ -694,6 +699,7 @@ fun PaymentFlowScreen(
                         onCashPresetSelected = { viewModel.confirmCashPreset(it) },
                         onCashCustomSelected = { viewModel.confirmCashCustom(it) },
                         onManualMethodSelected = { viewModel.confirmManualChoice(it) },
+                        motivoSinOtraForma = viewModel.motivoSinOtraForma(),
                         tenderTypes = tenderTypes,
                         onCancel = cancelarElCobro,
                         terminalsUnavailable = terminalesNoConectadas,
@@ -763,6 +769,7 @@ fun PaymentFlowScreen(
                         }
                     },
                     onManualMethodSelected = { if (pagoMixto?.preparacion == null && toqueDeLaFaseVigente(currentState)) viewModel.confirmManualChoice(it) },
+                    motivoSinOtraForma = viewModel.motivoSinOtraForma(),
                     tenderTypes = tenderTypes,
                     onCancel = { if (toqueDeLaFaseVigente(currentState)) cancelarElCobro() },
                     terminalsUnavailable = terminalesNoConectadas,
@@ -773,7 +780,10 @@ fun PaymentFlowScreen(
                     // Toque explícito del cajero: si el server dice que no, tiene que verse.
                     onRetryTerminals = { viewModel.probeTerminalAvailability(background = false) },
                     // D15: con $0 no hay nada que dividir.
-                    onSplitImporte = onSplitImporte.takeUnless { viewModel.ventaRapidaEnCero() ||
+                    // Fase 2 (hz:ca384958:D3): con un combo, en gris con su motivo (un solo pago).
+                    motivoSinDividir = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
+                        .takeIf { onSplitImporte != null && viewModel.unSoloPagoPorCombo() },
+                    onSplitImporte = onSplitImporte.takeUnless { viewModel.unSoloPagoPorCombo() || viewModel.ventaRapidaEnCero() ||
                         (pagoMixto != null && sinRedEnElCobro) || preparacion?.pagos?.isNotEmpty() == true ||
                         // Codex recibo r4: con un cambio por entregar a la vista, primero «Listo». El recibo de «Dividir cuenta» no
                         // enseña el aviso de la mesa y el cliente del abono podía irse sin su cambio.
@@ -1086,13 +1096,15 @@ fun PaymentFlowScreen(
                         pideGerente = pideGerente,
                         noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO ||
                             fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO,
-                        retryLabel = when (fuente) {
+                        retryLabel = if (currentState.soloVolverAlCarrito || currentState.sinReintentar) null else when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE,
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> null
                             else -> "Reintentar"
                         },
-                        cancelLabel = if (pideGerente || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO) "Volver al carrito" else "Cancelar",
+                        cancelLabel = if (pideGerente || currentState.soloVolverAlCarrito ||
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO
+                        ) "Volver al carrito" else "Cancelar",
                         onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.
@@ -1209,7 +1221,6 @@ fun PaymentFlowScreen(
 
     // El flujo terminó por una cancelación (se canceló la venta, o el cajero salió dejándola
     // pendiente): cerrar es decisión del ViewModel, que es quien sabe si el cobro ya se resolvió.
-    val debeSalir by viewModel.debeSalir.collectAsState()
     LaunchedEffect(debeSalir) {
         if (debeSalir) {
             viewModel.consumirSalida()?.let(onPaymentCommitted)

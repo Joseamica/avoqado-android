@@ -84,6 +84,10 @@ import com.avoqado.pos.pos.presentation.product.inicialesDeTile
 import com.avoqado.pos.referrals.presentation.ReferralCaptureSection
 import com.avoqado.pos.referrals.presentation.ReferralCaptureUiState
 
+/** Por qué «Dividir cuenta» sale en gris (fase 2, Codex r3 #4): con un premio combo, «El premio combo se cobra en un solo pago». null = se puede. */
+internal fun motivoSinDividir(s: CartState): String? =
+    if (s.comboQueAplica) com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO else null
+
 @Composable
 fun CartPanelView(
     cartState: CartState,
@@ -138,6 +142,8 @@ fun CartPanelView(
     onRemoveStampReward: () -> Unit,
     /** false con una venta a medio cobrar: el premio ya quedó en su orden y no se quita (sin X). */
     premioEditable: Boolean = true,
+    /** Fase 2 (hz:ca384958:D3): «Agregar …» y «Usar sin …» del premio combo. null = no se ofrecen (como hoy). */
+    accionesDelCombo: AccionesDelCombo? = null,
     /** D2: por qué el descuento del cliente no está (o no alcanza); null = nada que decir. */
     avisoDescuentoDelCliente: AvisoDescuentoDelCliente?,
     /** D2: «Quitar» de la línea del descuento del cliente. SIN default, por la misma lección que [onSplitPayment]. */
@@ -322,8 +328,15 @@ fun CartPanelView(
                                     expanded = showSectionMenu,
                                     onDismissRequest = { showSectionMenu = false },
                                 ) {
+                                    val sinDividir = motivoSinDividir(cartState)
                                     DropdownMenuItem(
-                                        text = { Text("Dividir cuenta") },
+                                        text = {
+                                            Column {
+                                                Text("Dividir cuenta")
+                                                sinDividir?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                                            }
+                                        },
+                                        enabled = motivoSinDividir(cartState) == null,
                                         leadingIcon = {
                                             Icon(
                                                 Icons.AutoMirrored.Filled.CallSplit,
@@ -425,6 +438,11 @@ fun CartPanelView(
                             },
                             onQuitar = onRemoveStampReward.takeIf { premioEditable },
                             useDenseTabletLayout = useDenseTabletLayout,
+                            sinPartes = cartState.textoSinPartes,
+                            acciones = accionesDelCombo?.takeIf { premioEditable },
+                            usarSinEtiqueta = cartState.partesQueSePuedenDejar?.let { sin ->
+                                premio.partes?.let { "Usar sin ${com.avoqado.pos.loyalty.data.nombresDePartes(it, sin)}" }
+                            },
                         )
                     }
 
@@ -1105,7 +1123,25 @@ private fun PremioDeCartillaRow(
     useDenseTabletLayout: Boolean = false,
     /** «Agrega Cafés para usar el premio»: va EN LUGAR del monto (bajo la etiqueta, porque es largo y no cabe a su lado). */
     faltante: String? = null,
+    /** Fase 2: «sin Limonada» bajo la etiqueta con la elección vigente. */
+    sinPartes: String? = null,
+    acciones: AccionesDelCombo? = null,
+    /** «Usar sin Limonada» (null = no se ofrece: sin importe que decir, una parte, promociones o piezas en duda). */
+    usarSinEtiqueta: String? = null,
 ) {
+    var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
+    confirmacion?.let { c ->
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmacion = null },
+            title = { Text(c.pregunta) },
+            text = { Text(c.detalle) },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = { acciones?.usarSin?.invoke(c); confirmacion = null }) { Text(c.boton) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmacion = null }) { Text("Cancelar") } },
+        )
+    }
+    Column {
     val estilo = if (useDenseTabletLayout) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium
     Row(
         modifier = Modifier
@@ -1140,6 +1176,9 @@ private fun PremioDeCartillaRow(
             if (faltante != null) {
                 Text(text = faltante, style = MaterialTheme.typography.bodySmall, color = DiscountText)
             }
+            if (sinPartes != null) {
+                Text(text = sinPartes, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         if (faltante == null) Text(text = monto, style = estilo, color = DiscountText)
         if (onQuitar != null) {
@@ -1152,7 +1191,30 @@ private fun PremioDeCartillaRow(
             }
         }
     }
+    if (acciones != null && faltante != null) {
+        Column(
+            modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.xl),
+            verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
+        ) {
+            acciones.productosParaAgregar.forEach { producto ->
+                OutlinedButton(onClick = { acciones.onAgregar(producto) }) { Text("Agregar ${producto.name}") }
+            }
+            if (usarSinEtiqueta != null) {
+                OutlinedButton(onClick = { confirmacion = acciones.prepararUsarSin() }) { Text(usarSinEtiqueta) }
+            }
+        }
+    }
+    }
 }
+
+/** Fase 2 (hz:ca384958:D3): lo que la fila del premio combo ofrece; lo arma `CheckoutScreen` con el catálogo y el menú del aparato. */
+class AccionesDelCombo(
+    val productosParaAgregar: List<com.avoqado.pos.pos.data.model.Product>,
+    /** El MISMO toque del menú (`handleProductTap`): con modificadores abre su ficha. */
+    val onAgregar: (com.avoqado.pos.pos.data.model.Product) -> Unit,
+    val prepararUsarSin: () -> ConfirmacionSinPartes?,
+    val usarSin: (ConfirmacionSinPartes) -> Unit,
+)
 
 @Composable
 private fun SummaryAmountRow(

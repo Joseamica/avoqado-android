@@ -81,6 +81,8 @@ object TextosDeTarjetas {
     const val MONTO_CON_SALDO = "Monto a pagar con saldo"
     const val PAGAR_CON_SALDO = "Pagar con saldo"
     const val COMPROBANDO_COBRO = "Comprobando el cobro con saldo…"
+    /** Fase 2 (hz:ca384958:D3, Codex r2 #1): con un combo, el SERVIDOR no tiene el cobro de la llave: no se gastó nada. */
+    const val COMBO_NO_SE_COBRO = "No se cobró y el premio sigue en el carrito: cobra otra vez."
     const val REGRESAR_SALDO_Y_CANCELAR = "Regresar el saldo y cancelar la cuenta"
     const val REGRESAR_SALDO_CUERPO = "Todo lo que se pagó con tarjeta de regalo en esta cuenta regresa a su misma tarjeta, y la cuenta se cancela. No se entrega efectivo."
     const val COBRAR_CON_ESTA = "Cobrar con esta tarjeta"

@@ -33,6 +33,9 @@ interface CancelacionDeCobroTransport {
     suspend fun consultarEstado(venueId: String, requestId: String): ConsultaDeEstado
     suspend fun cancelarOrden(venueId: String, orderId: String): ResultadoDeCancelarOrden
 
+    /** hz:ca384958:D3: cierra la llave del alta si su venta no nació, o devuelve su folio. Sin respuesta ⇒ [CierreDeLlave.NoSeSabe]. */
+    suspend fun cerrarLlaveDelAlta(venueId: String, llave: String): CierreDeLlave
+
     /** Suelta la llave durable del cobro SÓLO si es la de esta solicitud. */
     suspend fun soltarLlaveSiEs(requestId: String)
 
@@ -303,6 +306,18 @@ class CancelacionDeCobroCoordinator internal constructor(
                             }
                             delay(esperasDeSondeo[consultas - 1])
                         }
+                    }
+                }
+
+                FaseDeCancelacion.BUSCAR_POR_LLAVE -> {
+                    val llave = intencion.externalId ?: return cerrar(intencion)
+                    when (val cierre = transporte.cerrarLlaveDelAlta(intencion.venueId, llave)) {
+                        // La venta no nació y ya no puede nacer con esa llave: nada más que hacer.
+                        CierreDeLlave.Cerrada -> return cerrar(intencion)
+                        is CierreDeLlave.Existe -> intencion = guardar(
+                            intencion.copy(orderId = cierre.orderId, fase = FaseDeCancelacion.BORRAR_ORDEN.name),
+                        )
+                        CierreDeLlave.NoSeSabe -> return quedarPendiente(intencion, sinRed = !(conectado.value && servidorAlcanzable.value))
                     }
                 }
 

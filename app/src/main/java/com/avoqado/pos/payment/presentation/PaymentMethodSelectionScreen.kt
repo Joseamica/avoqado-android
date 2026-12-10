@@ -117,8 +117,12 @@ fun PaymentMethodSelectionScreen(
     onRetryTerminals: () -> Unit = {},
     /** Link "Dividir importe" arriba (Mesas y tienda, como Square) — null lo oculta. */
     onSplitImporte: (() -> Unit)? = null,
+    /** Fase 2 (hz:ca384958:D3): «Dividir importe» en gris con este motivo (el premio combo se cobra en un solo pago). null = como hoy. */
+    motivoSinDividir: String? = null,
     /** Cobro que NO pasó por Avoqado (terminal ajena, transferencia). */
     onManualMethodSelected: ((com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit)? = null,
+    /** Codex r1 #1 (hz:ca384958:D3): «Ya pagó de otra forma» en gris con este motivo (combo sin importe conocido). null = como hoy. */
+    motivoSinOtraForma: String? = null,
     /** Tipos de pago del catálogo del negocio, ya cacheados (vacío = sólo los fijos). */
     tenderTypes: List<com.avoqado.pos.payment.domain.TenderTypeOption> = emptyList(),
     metodosHabilitados: Boolean = true,
@@ -616,6 +620,19 @@ fun PaymentMethodSelectionScreen(
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier.clickable(enabled = metodosHabilitados, onClick = onSplitImporte),
                 )
+            } else if (motivoSinDividir != null) {
+                Column {
+                    Text(
+                        text = "Dividir importe",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    )
+                    Text(
+                        text = motivoSinDividir,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 Spacer(modifier = Modifier.size(1.dp))
             }
@@ -856,10 +873,11 @@ fun PaymentMethodSelectionScreen(
             // Antes el mesero sólo podía marcarlo como efectivo, y el corte
             // terminaba pidiendo dinero que nunca entró al cajón.
             if (!conMaquina && onManualMethodSelected != null && !saldoSinActualizar) {
+                val otraFormaHabilitada = metodosHabilitados && motivoSinOtraForma == null
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = metodosHabilitados) {
+                        .clickable(enabled = otraFormaHabilitada) {
                             if (metodosVigentes) {
                                 montoDeOtraForma = null
                                 onHojaAbierta()
@@ -874,19 +892,19 @@ fun PaymentMethodSelectionScreen(
                             text = "Ya pagó de otra forma",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
-                            color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
+                            color = if (otraFormaHabilitada) MaterialTheme.colorScheme.onSurface else gris,
                         )
                         Text(
-                            text = "Tarjeta de otra terminal, transferencia…",
+                            text = motivoSinOtraForma ?: "Tarjeta de otra terminal, transferencia…",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris,
+                            color = if (otraFormaHabilitada) MaterialTheme.colorScheme.onSurfaceVariant else gris,
                         )
                     }
                     Icon(
                         Icons.Filled.ChevronRight,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
-                        tint = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris,
+                        tint = if (otraFormaHabilitada) MaterialTheme.colorScheme.onSurfaceVariant else gris,
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

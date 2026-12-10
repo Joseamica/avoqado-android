@@ -131,4 +131,16 @@ class WalletScanRepositoryTest {
         }
         assertTrue("cuando vuelva la red" in TarjetaSinLeer.SIN_RED.aviso)
     }
+
+    /** Fase 2 (hz:ca384958:D3): esta caja entiende los combos; sin la marca el SERVIDOR no se los enseña. */
+    @Test
+    fun `el escaneo manda acceptsComboRewards`() = runBlocking {
+        val pedido = io.mockk.slot<com.avoqado.pos.loyalty.data.WalletScanRequest>()
+        coEvery { api.scanWalletPass(any(), capture(pedido)) } returns encontrada
+        repo.escanear(pase)
+        assertTrue(pedido.captured.acceptsComboRewards)
+        val cuerpo = kotlinx.serialization.json.Json { encodeDefaults = true }
+            .encodeToString(com.avoqado.pos.loyalty.data.WalletScanRequest.serializer(), pedido.captured)
+        assertTrue(cuerpo, cuerpo.contains("\"acceptsComboRewards\":true"))
+    }
 }

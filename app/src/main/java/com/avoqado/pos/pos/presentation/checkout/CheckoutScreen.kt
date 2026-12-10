@@ -376,6 +376,16 @@ fun CheckoutScreen(
     }
     val categoriasDeLaCuadricula = com.avoqado.pos.pos.presentation.product.MenuDelAparato
         .filtroDeCobrar(visiblesDelAparato, verTodo, categoriasConProductos)
+    // Fase 2 (hz:ca384958:D3): «Agregar {producto}» por cada parte que falta (con la disponibilidad de la cuadrícula) y «Usar sin …».
+    val accionesDelCombo: (com.avoqado.pos.pos.presentation.cart.CartState) -> com.avoqado.pos.pos.presentation.cart.AccionesDelCombo? = { carrito ->
+        if (!carrito.premioEsCombo) null else com.avoqado.pos.pos.presentation.cart.AccionesDelCombo(
+            productosParaAgregar = carrito.partesQueFaltan
+                .mapNotNull { cartViewModel.productoParaAgregar(it, categoriasDeLaCuadricula) }.distinctBy { it.id },
+            onAgregar = { producto -> handleProductTap(producto, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso) },
+            prepararUsarSin = cartViewModel::prepararUsarSin,
+            usarSin = { cartViewModel.usarSinLoQueFalta(it) },
+        )
+    }
     var amountCents by remember { mutableIntStateOf(0) }
     // `rememberSaveable`: con `remember` a secas, cambiar de pestaña desmontaba el flujo de
     // cobro y la pantalla "Cobro sin confirmar" desaparecía sin dejar rastro. La llave del
@@ -424,6 +434,7 @@ fun CheckoutScreen(
     // Membresías: a credit-pack sale needs a customer; grant captured at charge time.
     var showPackCustomerRequired by remember { mutableStateOf(false) }
     var showPackNoSplitAlert by remember { mutableStateOf(false) }
+    var showComboNoSplitAlert by remember { mutableStateOf(false) }
     var showClearCartConfirm by remember { mutableStateOf(false) }
     // Descuento de la CUENTA COMPLETA, abierto desde el carrito (founder,
     // 2026-09-01). El estado vive aquí y no en el carrito porque las dos
@@ -1019,12 +1030,15 @@ fun CheckoutScreen(
                         },
                         onRemoveStampReward = { cartViewModel.setPendingStampReward(null) },
                         premioEditable = cartViewModel.puedeCambiarPremio(),
+                        accionesDelCombo = accionesDelCombo(cartState),
                         avisoDescuentoDelCliente = avisoDescuentoDelCliente,
                         onQuitarDescuentoDelCliente = cartViewModel::quitarDescuentoDelCliente,
                         onAccionDescuentoDelCliente = accionDescuentoDelCliente,
                         onSplitPayment = {
                             // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se divide.
                             if (cartViewModel.detenerPorPagarDespues()) Unit
+                            // Fase 2 (hz:ca384958:D3, r8 #7): el premio combo se cobra en un solo pago.
+                            else if (cartViewModel.cartState.value.comboQueAplica) showComboNoSplitAlert = true
                             // Membresías grant only on FULL payment — a split sale
                             // charged the pack without ever granting credits.
                             else if (cartViewModel.hasCreditPack) showPackNoSplitAlert = true
@@ -1583,6 +1597,7 @@ fun CheckoutScreen(
             },
             onRemoveStampReward = { cartViewModel.setPendingStampReward(null) },
             premioEditable = cartViewModel.puedeCambiarPremio(),
+            accionesDelCombo = accionesDelCombo(cartState),
             avisoDescuentoDelCliente = avisoDescuentoDelCliente,
             onQuitarDescuentoDelCliente = cartViewModel::quitarDescuentoDelCliente,
             onAccionDescuentoDelCliente = accionDescuentoDelCliente,
@@ -1590,6 +1605,8 @@ fun CheckoutScreen(
                 // Membresías grant only on FULL payment — mismo guard que en tablet.
                 if (cartViewModel.detenerPorPagarDespues()) {
                     // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se divide (lo dice el aviso).
+                } else if (cartViewModel.cartState.value.comboQueAplica) {
+                    showComboNoSplitAlert = true // fase 2 (r9 #12): el combo se cobra en un solo pago
                 } else if (cartViewModel.hasCreditPack) {
                     showPackNoSplitAlert = true
                 } else if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) {
@@ -1773,7 +1790,7 @@ fun CheckoutScreen(
     LaunchedEffect(showPaymentFlow, aperturaDeTarjetas) {
         if (showPaymentFlow || aperturaDeTarjetas != null) cartViewModel.abrirCobro()
         else {
-            cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+            cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
             // D9: «Inscribir y cobrar» que llegó con el cobro abierto se quedó guardado; entra ahora sólo si el carrito quedó
             // vacío (el cobro terminó). Si no —cancelaron un cobro ajeno—, entra al volver a Mostrador, como siempre (Codex r7).
             if (cartViewModel.cartState.value.isEmpty) cartViewModel.consumePendingClassSeed()
@@ -1867,9 +1884,13 @@ fun CheckoutScreen(
         // Tarjeta de sellos fase 1: se ofrece el primero que aplica a la cuenta de ahora (no el primero de la lista) y nunca uno con
         // partes ilegibles; si aún no aplica ninguno, el más viejo, y se dice qué agregar.
         val puedeCambiarPremio = cartViewModel.puedeCambiarPremio()
-        val premio = premioParaOfrecer(tarjeta.rewardsToClaim, cartState.items)?.takeIf { puedeCambiarPremio }
+        // Fase 2 (v17, r16 #3): con vales en el carrito ningún premio resta ni viaja: el combo no se ofrece (sólo el avance).
+        val ofrecibles = if (cartState.items.any { it.locked }) {
+            tarjeta.rewardsToClaim.filterNot { com.avoqado.pos.loyalty.data.esCombo(it.parts) }
+        } else tarjeta.rewardsToClaim
+        val premio = premioParaOfrecer(ofrecibles, cartState.items)?.takeIf { puedeCambiarPremio }
         val premioBloqueado = tarjeta.rewardsToClaim.isNotEmpty() && !puedeCambiarPremio
-        val premioIlegible = tarjeta.rewardsToClaim.isNotEmpty() && puedeCambiarPremio && premio == null
+        val premioIlegible = ofrecibles.isNotEmpty() && puedeCambiarPremio && premio == null
         val faltante = premio?.let { queFaltaAlPremio(it.comoPremioPorAplicar(), cartState.items, cartState.baseDelPremioCents) }
         val avance = "${tarjeta.stampsEarned} de ${tarjeta.stampsRequired} sellos"
         // D50: «esta compra le suma otro» sólo si el servidor dice que sí (ya selló hoy o los sellos están apagados: no se promete;
@@ -2336,7 +2357,7 @@ fun CheckoutScreen(
                 alFrenarPorDescuentoDelCliente = cartViewModel::releerAvisoDelDescuento,
                 pruebaPreseleccionada = tarjetaPreseleccionada,
                 onCuentaConSaldo = { id ->
-                    showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado()); paymentCartSnapshot = null
+                    showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir()); paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
@@ -2479,7 +2500,7 @@ fun CheckoutScreen(
                 onDone = {
                     cuentaConSaldoVisible = cuentaConSaldoPendiente; cuentaConSaldoPendiente = null; tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2493,7 +2514,7 @@ fun CheckoutScreen(
                 onCancel = {
                     tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     // D9: la orden de este cobro se anuló sin cobrarse y ya gastó el PIN del gerente: el siguiente «Cobrar» pide otro.
                     paymentFlowViewModel.pinDeCuentaGastado()?.let(cartViewModel::soltarPinDeCuentaGastado)
                     paymentCartSnapshot = null
@@ -2516,10 +2537,12 @@ fun CheckoutScreen(
                 // su conversión no sabe de qué venta es, y si el cajero cierra la hoja y cobra otra venta
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
                 onSplitImporte = onSplitImporte@{
+                    // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
+                    if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
                     if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder()
                     pendingSplitConfig = SplitConfig()
@@ -2535,7 +2558,7 @@ fun CheckoutScreen(
                 // mientras ya le pedían la calificación de la venta siguiente.
                 onPreviousChargeResolved = { message ->
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2810,6 +2833,16 @@ fun CheckoutScreen(
         )
     }
 
+    if (showComboNoSplitAlert) {
+        AvoqadoDialog(
+            title = "Premio combo en el carrito",
+            description = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO + ".",
+            onDismiss = { showComboNoSplitAlert = false },
+            actionButton = { PrimaryButton(text = "Entendido", onClick = { showComboNoSplitAlert = false }) },
+            content = {},
+        )
+    }
+
     if (showPackNoSplitAlert) {
         AvoqadoDialog(
             title = "Membresía en el carrito",
@@ -2967,6 +3000,7 @@ private fun IPhoneCartSheet(
     onSplitPayment: () -> Unit,
     onRemoveStampReward: () -> Unit,
     premioEditable: Boolean,
+    accionesDelCombo: com.avoqado.pos.pos.presentation.cart.AccionesDelCombo? = null,
     avisoDescuentoDelCliente: com.avoqado.pos.pos.presentation.cart.AvisoDescuentoDelCliente?,
     onQuitarDescuentoDelCliente: () -> Unit,
     onAccionDescuentoDelCliente: (com.avoqado.pos.pos.presentation.cart.AvisoDescuentoDelCliente.Accion) -> Unit,
@@ -3058,6 +3092,7 @@ private fun IPhoneCartSheet(
                 onSplitPayment = onSplitPayment,
                 onRemoveStampReward = onRemoveStampReward,
                 premioEditable = premioEditable,
+                accionesDelCombo = accionesDelCombo,
                 avisoDescuentoDelCliente = avisoDescuentoDelCliente,
                 onQuitarDescuentoDelCliente = onQuitarDescuentoDelCliente,
                 onAccionDescuentoDelCliente = onAccionDescuentoDelCliente,

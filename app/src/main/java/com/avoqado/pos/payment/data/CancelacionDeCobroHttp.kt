@@ -31,6 +31,15 @@ class CancelacionDeCobroHttp @Inject constructor(
     override suspend fun cancelarOrden(venueId: String, orderId: String): ResultadoDeCancelarOrden =
         orderRepository.cancelOrder(orderId, venueId = venueId, reason = MOTIVO)
 
+    override suspend fun cerrarLlaveDelAlta(venueId: String, llave: String): CierreDeLlave = try {
+        val r = orderRepository.cerrarLlaveDePagarDespues(venueId, llave)
+        OrderRepository.leerCierreDeLlave(r.code, r.contentType, r.ngrokError, r.body)
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        CierreDeLlave.NoSeSabe
+    }
+
     /**
      * 🔴 La llave durable se toca en el hilo PRINCIPAL, que es donde la escriben el cobro y el
      * ViewModel. Es lo único que hace atómico el «léela y decide»: sin eso, la cancelación —que

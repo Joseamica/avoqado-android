@@ -631,4 +631,80 @@ class CancelacionDeCobroCoordinatorTest {
 
         assertTrue(store.todas().isEmpty())
     }
+
+    // MARK: - hz:ca384958:D3: la llave del alta en duda (efectivo con premio combo, sin folio)
+
+    private fun porLlave(llave: String = "alta-1") = intencion(id = "alta:$llave", requestId = null, orderId = null, terminalId = null,
+        fase = FaseDeCancelacion.BUSCAR_POR_LLAVE).copy(externalId = llave)
+
+    @Test
+    fun `D3 la venta no nacio - el SERVIDOR cierra la llave y no se borra nada`() = runTest {
+        val transporte = CancelacionTransportFalso()
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(porLlave()))
+
+        c.procesar("alta:alta-1")
+
+        assertEquals(listOf("RELEASE:alta-1"), transporte.llamadas)
+        assertEquals(listOf("venue-1"), transporte.venues)
+        assertTrue(store.todas().isEmpty())
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null), c.estadoActual("alta:alta-1"))
+    }
+
+    @Test
+    fun `D3 la venta si nacio - se cancela ESA venta, con el folio que devolvio el SERVIDOR`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            respuestasLlave = ArrayDeque(listOf(com.avoqado.pos.payment.data.CierreDeLlave.Existe("o-9", 5000)))
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(porLlave()))
+
+        c.procesar("alta:alta-1")
+
+        assertEquals(listOf("RELEASE:alta-1", "DELETE:o-9"), transporte.llamadas)
+        assertTrue(store.todas().isEmpty())
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "o-9"), c.estadoActual("alta:alta-1"))
+    }
+
+    @Test
+    fun `D3 sin respuesta - la intencion se queda y la siguiente vuelta termina el trabajo`() = runTest {
+        conectado.value = false
+        val transporte = CancelacionTransportFalso().apply {
+            respuestasLlave = ArrayDeque(
+                listOf(com.avoqado.pos.payment.data.CierreDeLlave.NoSeSabe, com.avoqado.pos.payment.data.CierreDeLlave.Existe("o-9", 5000)),
+            )
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(porLlave()))
+
+        c.procesar("alta:alta-1")
+
+        assertEquals(EstadoDeCancelacion.Pendiente(sinRed = true), c.estadoActual("alta:alta-1"))
+        val guardada = store.leer("alta:alta-1")!!
+        assertEquals(FaseDeCancelacion.BUSCAR_POR_LLAVE, guardada.faseActual)
+        assertEquals("alta-1", guardada.externalId)
+        assertEquals(listOf("RELEASE:alta-1"), transporte.llamadas)
+
+        conectado.value = true
+        c.procesar("alta:alta-1")
+
+        assertEquals(listOf("RELEASE:alta-1", "RELEASE:alta-1", "DELETE:o-9"), transporte.llamadas)
+        assertTrue(store.todas().isEmpty())
+    }
+
+    @Test
+    fun `D3 la venta ya tiene dinero - no se cancela`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            respuestasLlave = ArrayDeque(listOf(com.avoqado.pos.payment.data.CierreDeLlave.Existe("o-9", 5000)))
+            programarBorrados(ResultadoDeCancelarOrden.RechazoDeNegocio(400, null, "La cuenta ya tiene pagos"))
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(porLlave()))
+
+        c.procesar("alta:alta-1")
+
+        assertEquals(listOf("RELEASE:alta-1", "DELETE:o-9"), transporte.llamadas)
+        assertTrue(store.todas().isEmpty())
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null), c.estadoActual("alta:alta-1"))
+    }
 }

@@ -14,6 +14,12 @@ enum class FaseDeCancelacion {
     /** Esperar a que CONSTE si cobró o no. */
     ESPERAR_DESENLACE,
 
+    /**
+     * hz:ca384958:D3: no hay folio, sólo la llave del alta que se quedó sin respuesta (efectivo con premio combo). El SERVIDOR cierra
+     * la llave si la venta no nació (un alta tardío ya no la crea) o devuelve su folio, y se sigue con [BORRAR_ORDEN].
+     */
+    BUSCAR_POR_LLAVE,
+
     /** Consta que no se cobró: recién ahora se cancela la orden que creó este flujo. */
     BORRAR_ORDEN,
 
@@ -41,12 +47,14 @@ enum class FaseDeCancelacion {
  */
 @Serializable
 data class IntencionDeCancelarCobro(
-    /** Llave única: el `requestId` del cobro, o `orden:<orderId>` cuando nunca hubo cobro. */
+    /** Llave única: el `requestId` del cobro, `orden:<orderId>` cuando nunca hubo cobro, o `alta:<llave>` sin folio (D3). */
     val id: String,
     val requestId: String? = null,
     val venueId: String,
     val terminalId: String? = null,
     val orderId: String? = null,
+    /** hz:ca384958:D3: la llave del alta en duda (fase [FaseDeCancelacion.BUSCAR_POR_LLAVE]). null en todas las demás. */
+    val externalId: String? = null,
     /** La orden la creó ESTE flujo. Sin esto, cancelar el cobro de una mesa borraría su cuenta. */
     val borrarOrden: Boolean = false,
     val actorStaffId: String? = null,

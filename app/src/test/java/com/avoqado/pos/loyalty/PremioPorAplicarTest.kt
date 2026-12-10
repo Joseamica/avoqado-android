@@ -5,6 +5,8 @@ import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.loyalty.data.ScannedReward
 import com.avoqado.pos.loyalty.data.WalletScanResponse
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
+import com.avoqado.pos.loyalty.data.conMontoDelServidor
+import com.avoqado.pos.loyalty.data.versionSiEsCombo
 import com.avoqado.pos.loyalty.data.premioEstimadoCents
 import com.avoqado.pos.loyalty.data.premioParaOfrecer
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
@@ -342,5 +344,136 @@ class PremioPorAplicarTest {
         assertEquals(categoriaSinFoto, premioParaOfrecer(listOf(categoriaSinFoto, cafe), cafeEnElCombo))
         // El importe sigue sin calcularse con promociones: «Se calcula al cobrar».
         assertEquals(0, premioEstimadoCents(premioConParte(parteCafe), cuenta, baseCents = 15500))
+    }
+
+    // MARK: - Fase 2 (hz:ca384958:D3): el combo
+
+    @Test
+    fun `un cafe suelto y una promocion de otro producto - «2 de Cafes» dice «Agrega Cafe» aunque el monto quede por confirmar`() {
+        val dosDeCafe = PremioPorAplicar(id = "rw1", etiqueta = "2 cafés", tipo = "FREE_PRODUCT", valor = null, partes = listOf(parteCafe, parteCafe))
+        val promo = producto("p-pan", 2500).copy(id = "l-promo", promotionInstanceId = "inst-1", promotionId = "p-2x1")
+        val cuenta = listOf(promo, producto("p-cafe", 4500))
+
+        assertEquals("un café cubre una parte, no dos", "Agrega Café para usar el premio", queFaltaAlPremio(dosDeCafe, cuenta, baseCents = 0))
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.FALTA, com.avoqado.pos.loyalty.data.estadoDelPremio(dosDeCafe, cuenta, 0))
+        assertEquals("con promociones el monto queda «Se calcula al cobrar»", 0, premioEstimadoCents(dosDeCafe, cuenta, baseCents = 7000))
+        // Con el segundo café fuera de la promoción ya caben las dos partes.
+        val conDos = cuenta + producto("p-cafe", 4500).copy(id = "l-cafe-2")
+        assertNull(queFaltaAlPremio(dosDeCafe, conDos, baseCents = 0))
+    }
+
+    @Test
+    fun `con montoDelServidor vigente las faltantes se siguen calculando`() {
+        val gel = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
+        val limonada = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
+        val cuenta = listOf(producto("p-gel", 8000))
+        val combo = PremioPorAplicar(id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, partes = listOf(gel, limonada))
+            .conMontoDelServidor(80.0, cuenta, baseCents = 8000)
+
+        assertEquals("Agrega Limonada para usar el premio", queFaltaAlPremio(combo, cuenta, baseCents = 8000))
+    }
+
+    @Test
+    fun `los rechazos nuevos del combo se dicen con su texto`() {
+        fun aviso(code: String) = com.avoqado.pos.payment.data.model.cobroConPremio(
+            10000, 0, com.avoqado.pos.payment.data.model.StampRewardOnOrder(applied = false, code = code, reason = "x"),
+        ).aviso
+        assertEquals("Actualiza la app para canjear este premio. Se cobra el precio completo.", aviso("STAMP_REWARD_UPDATE_APP"))
+        assertEquals("El premio cambió: vuelve a leer la tarjeta. Se cobra el precio completo.", aviso("STAMP_REWARD_CHANGED"))
+        assertEquals("Este premio no se puede usar sin una parte. Se cobra el precio completo.", aviso("STAMP_REWARD_SKIP_INVALID"))
+        assertEquals("El premio necesita internet: quítalo o cóbralo con red. Se cobra el precio completo.", aviso("STAMP_REWARD_NEEDS_NETWORK"))
+        assertEquals(
+            "El premio combo se usa al cobrar: cóbralo ahora o guárdalo para otra visita. Se cobra el precio completo.",
+            aviso("STAMP_REWARD_ONLY_AT_CHECKOUT"),
+        )
+    }
+
+    @Test
+    fun `el escaneo lleva la version del premio a la venta`() {
+        val ofrecido = ScannedReward(id = "rw1", rewardLabel = "Combo", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe, parteCafes),
+            version = "2026-12-01T10:00:00.000Z")
+        assertEquals("2026-12-01T10:00:00.000Z", ofrecido.comoPremioPorAplicar().version)
+        assertEquals("2026-12-01T10:00:00.000Z", ofrecido.comoPremioPorAplicar().versionSiEsCombo())
+        assertNull("un premio de una parte no la manda", ofrecido.copy(parts = listOf(parteCafe)).comoPremioPorAplicar().versionSiEsCombo())
+    }
+
+    // MARK: - Fase 2 (hz:ca384958:D3): «Usar sin …»
+
+    /** Codex r4 #3, en el carrito: con el único Café dentro de una promoción, la fila dice «Agrega Café…», no «Se calcula al cobrar». */
+    @Test
+    fun `Codex r4 3 - dos Cafes y un Pan con el unico Cafe en una promocion - el carrito dice que falta el Cafe`() {
+        val panaderia = ParteDelPremio("CATEGORIA", categoryId = "c-panes", nombre = "Panadería", productIds = listOf("p-pan"))
+        val premio = PremioPorAplicar(id = "rw1", etiqueta = "Dos cafés y un pan", tipo = "FREE_PRODUCT", valor = null,
+            partes = listOf(parteCafe, parteCafe, panaderia))
+        val cuenta = listOf(
+            producto("p-cafe", 4500).copy(promotionInstanceId = "inst-1", promotionId = "p-2x1"),
+            producto("p-pan", 3000, "c-panes"),
+        )
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.FALTA, com.avoqado.pos.loyalty.data.estadoDelPremio(premio, cuenta, 7500))
+        assertTrue(queFaltaAlPremio(premio, cuenta, 7500).orEmpty().contains("Café"))
+        assertFalse(CartState(items = cuenta, pendingStampReward = premio).premioAplica)
+    }
+
+    private val gel = ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel")
+    private val limonada = ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")
+    private val gelYLimonada = PremioPorAplicar(id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null,
+        partes = listOf(gel, limonada), version = "v1")
+    private val soloGel = listOf(producto("p-gel", 8000), producto("p-pan", 10000))
+
+    @Test
+    fun `la eleccion viaja con el premio`() {
+        assertEquals("se ofrece dejar la Limonada", listOf(1), com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada, soloGel))
+        val elegido = gelYLimonada.copy(sinPartes = listOf(1))
+        assertTrue(com.avoqado.pos.loyalty.data.eleccionVigente(elegido, soloGel))
+        assertNull("sin la Limonada ya no falta nada", queFaltaAlPremio(elegido, soloGel, baseCents = 18000))
+        assertEquals("sólo el Gel", 8000, premioEstimadoCents(elegido, soloGel, baseCents = 18000))
+        assertEquals(listOf(com.avoqado.pos.loyalty.data.ParteQueSeSalta(productId = "p-limonada")),
+            com.avoqado.pos.loyalty.data.partesQueSeSaltan(elegido, soloGel))
+        // Viaja guardada (el carrito la serializa con la venta).
+        val json = Json { ignoreUnknownKeys = true }
+        assertEquals(elegido, json.decodeFromString(PremioPorAplicar.serializer(), json.encodeToString(PremioPorAplicar.serializer(), elegido)))
+        // Con la Limonada en la cuenta la elección ya no vale: se regalan las dos.
+        val conLimonada = soloGel + producto("p-limonada", 3500)
+        assertFalse(com.avoqado.pos.loyalty.data.eleccionVigente(elegido, conLimonada))
+        assertEquals(11500, premioEstimadoCents(elegido, conLimonada, baseCents = 21500))
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSeSaltan(elegido, conLimonada))
+        // Un premio de una parte nunca ofrece «Usar sin».
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada.copy(partes = listOf(limonada)), soloGel))
+        // Con una promoción en la cuenta, tampoco: la caja no sabe el importe.
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada,
+            soloGel + producto("p-x", 100).copy(id = "l-promo", promotionInstanceId = "promo-1")))
+        // Sin nada cubierto no hay qué regalar.
+        assertNull(com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(gelYLimonada, listOf(producto("p-pan", 10000))))
+    }
+
+    // MARK: - Codex r1 del código ANDROID (fase 2)
+
+    @Test
+    fun `Codex r1 4 - premio de una parte con un renglon de promocion que redondea a cero por pieza viaja como en la fase 1`() {
+        // Tres cafés de una promoción por $0.01: la caja reparte 0 por pieza; el SERVIDOR conserva el centavo y decide.
+        val cuenta = listOf(producto("p-cafe", 0, cantidad = 3).copy(promotionInstanceId = "inst-1", promotionId = "p-tres"), producto("p-pan", 5000))
+        val premio = premioConParte(parteCafe)
+        assertNull(queFaltaAlPremio(premio, cuenta, baseCents = 5000))
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.POR_CONFIRMAR,
+            com.avoqado.pos.loyalty.data.estadoDelPremio(premio, cuenta, baseCents = 5000))
+        assertTrue(CartState(items = cuenta, pendingStampReward = premio).premioAplica)
+    }
+
+    @Test
+    fun `Codex r1 3 - una promocion ajena sin categoria no esconde la Limonada que falta`() {
+        val geles = ParteDelPremio("CATEGORIA", categoryId = "c-geles", nombre = "Geles", productIds = listOf("p-gel"))
+        val premio = gelYLimonada.copy(partes = listOf(geles, limonada))
+        val cuenta = listOf(producto("p-gel", 8000, "c-geles"), producto("p-x", 100).copy(id = "l-promo", promotionInstanceId = "promo-1"))
+        assertEquals("Agrega Limonada para usar el premio", queFaltaAlPremio(premio, cuenta, baseCents = 8100))
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.FALTA,
+            com.avoqado.pos.loyalty.data.estadoDelPremio(premio, cuenta, baseCents = 8100))
+    }
+
+    @Test
+    fun `huellaDeLaCuenta no cambia con la eleccion`() {
+        val antes = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(soloGel, 18000)
+        val conMonto = gelYLimonada.copy(sinPartes = listOf(1)).conMontoDelServidor(80.0, soloGel, baseCents = 18000)
+        assertEquals(antes, conMonto.montoDelServidor!!.huella)
+        assertEquals(gelYLimonada.conMontoDelServidor(80.0, soloGel, 18000).montoDelServidor, conMonto.montoDelServidor)
     }
 }
