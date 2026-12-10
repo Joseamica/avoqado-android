@@ -1085,14 +1085,21 @@ fun PaymentFlowScreen(
                         sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
                         pideGerente = pideGerente,
                         noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO ||
-                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO,
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO ||
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO,
                         retryLabel = when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
+                            // D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel; se cobra la MISMA venta otra vez.
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO -> com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_REINTENTAR_TARJETA
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE,
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> null
                             else -> "Reintentar"
                         },
-                        cancelLabel = if (pideGerente || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO) "Volver al carrito" else "Cancelar",
+                        cancelLabel = when {
+                            pideGerente || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> "Volver al carrito"
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO -> com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_CANCELAR_VENTA_CONSERVADA
+                            else -> "Cancelar"
+                        },
                         onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.
