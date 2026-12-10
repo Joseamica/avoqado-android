@@ -166,22 +166,22 @@ class AvisoDeTransferenciasTest {
     }
 
     @Test
-    fun `P2 D5 una relectura que llega tarde no pisa el cambio que vino despues`() = runTest(scheduler) {
-        val lenta = CompletableDeferred<Unit>()
-        coEvery { repository.updateTransferStatus(any(), any()) } returnsMany
-            listOf(Result.failure(Exception("No supimos")), Result.success(Unit))
+    fun `P2 D5 si tras fallar la transferencia ya no viene en la pagina se cierra su ficha y solo la suya`() = runTest(scheduler) {
+        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("ya está «Completado»"))
         coEvery { repository.fetchTransfers() } coAnswers {
-            lenta.await()
-            lista.value = listOf(transferencia.copy(status = "IN_TRANSIT"))
+            lista.value = emptyList()
             Result.success(Unit)
         }
         val vm = viewModel()
 
-        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
-        vm.updateTransferStatus("tr-1", "CANCELLED")
-        lenta.complete(Unit)
+        vm.selectTransfer(transferencia)
+        vm.updateTransferStatus("tr-1", "COMPLETED")
+        assertNull(vm.selectedTransfer.value)
 
-        assertEquals("DRAFT", lista.value.first().status)
+        // La falla de una no cierra la ficha de otra.
+        vm.selectTransfer(transferencia.copy(id = "tr-2"))
+        vm.updateTransferStatus("tr-1", "COMPLETED")
+        assertEquals("tr-2", vm.selectedTransfer.value?.id)
     }
 
     @Test

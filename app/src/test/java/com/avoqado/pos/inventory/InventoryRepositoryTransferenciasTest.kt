@@ -7,8 +7,11 @@ import com.avoqado.pos.inventory.data.RechazoYaAvisado
 import com.avoqado.pos.inventory.data.TRANSFERENCIA_SIN_CONEXION
 import com.avoqado.pos.inventory.data.TRANSFERENCIA_SIN_CONFIRMAR
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
+import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -144,5 +147,45 @@ class InventoryRepositoryTransferenciasTest {
 
         assertTrue(repo.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull() is RechazoYaAvisado)
         assertFalse(repo.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull() is RechazoYaAvisado)
+    }
+
+    private fun listaCon(estado: String) = MockResponse().setBody(
+        """{"success":true,"transfers":[{"id":"tr-1","venueId":"venue-1","fromLocationName":"Almacén","toLocationName":"Barra",""" +
+            """"status":"$estado","createdAt":"2026-12-09T00:00:00Z","createdByName":"Ana"}]}""",
+    )
+
+    @Test
+    fun `P2 D5 una lectura de la lista que se atrasa no pisa a la que salio despues`() = runBlocking {
+        server.start()
+        apuntarA(server.url("/api/v1").toString())
+        server.enqueue(listaCon("DRAFT").setBodyDelay(500, TimeUnit.MILLISECONDS))
+        server.enqueue(listaCon("CANCELLED"))
+
+        val vieja = async(Dispatchers.IO) { repo.fetchTransfers() }
+        server.takeRequest()
+        repo.fetchTransfers()
+        vieja.await()
+
+        assertEquals("CANCELLED", repo.transfers.value.single().status)
+    }
+
+    @Test
+    fun `P2 D5 un error del servidor al listar deja la copia guardada, no una lista vacia`() = runBlocking {
+        server.start()
+        apuntarA(server.url("/api/v1").toString())
+        val guardada = InventoryTransferEntity(
+            id = "tr-9", venueId = "venue-1", fromLocationName = "Almacén", toLocationName = "Barra", status = "DRAFT",
+            createdAt = "2026-12-09T00:00:00Z", createdByName = "Ana",
+        )
+        val conCopia = InventoryRepository(
+            mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" },
+            client,
+            mockk(relaxed = true),
+            mockk<InventoryTransferDao>(relaxed = true) { every { getByVenue(any()) } returns MutableStateFlow(listOf(guardada)) },
+        )
+        server.enqueue(MockResponse().setResponseCode(500))
+
+        assertTrue(conCopia.fetchTransfers().isFailure)
+        assertEquals("tr-9", conCopia.transfers.value.single().id)
     }
 }

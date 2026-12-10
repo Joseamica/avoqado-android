@@ -42,7 +42,6 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.waste.presentation.ArticuloPreseleccionado
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -681,9 +680,6 @@ class InventoryViewModel @Inject constructor(
 
     // MARK: - Update Transfer Status
 
-    /** La relectura tras una falla: si llega tarde, no debe pisar lo que deje el siguiente cambio. */
-    private var relectura: Job? = null
-
     fun updateTransferStatus(
         transferId: String,
         status: String,
@@ -691,7 +687,6 @@ class InventoryViewModel @Inject constructor(
     ) {
         // Como al crear: el segundo toque llegaría como un rechazo después del éxito.
         if (_isSaving.value) return
-        relectura?.cancel()
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -711,7 +706,7 @@ class InventoryViewModel @Inject constructor(
                 }.onFailure { e ->
                     Log.e(TAG, "Update transfer status failed: ${e.message}")
                     _errorDeTransferencia.value = avisoDe(e, "Error al actualizar estado de transferencia")
-                    releerTransferencias(e)
+                    releerTransferencias(e, transferId)
                 }
             } finally {
                 _isSaving.value = false
@@ -724,9 +719,16 @@ class InventoryViewModel @Inject constructor(
         if (e is RechazoYaAvisado) null else ServerErrorText.humanize(e.message, respaldo)
 
     /** Tras una falla pudo haberse guardado, o la cambió otro aparato. Sin permiso no cambió nada y releer pediría otra vez el PIN. */
-    private fun releerTransferencias(causa: Throwable) {
+    private fun releerTransferencias(causa: Throwable, fallida: String? = null) {
         if (causa is RechazoYaAvisado) return
-        relectura = viewModelScope.launch { repository.fetchTransfers() }
+        viewModelScope.launch {
+            repository.fetchTransfers().onSuccess {
+                // Si ya no viene en la página, su ficha se quedaría con el estado viejo: se cierra.
+                if (_selectedTransfer.value?.id == fallida && repository.transfers.value.none { it.id == fallida }) {
+                    _selectedTransfer.value = null
+                }
+            }
+        }
     }
 
     // MARK: - Stock Counting

@@ -32,6 +32,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -1203,7 +1205,12 @@ class InventoryRepository @Inject constructor(
 
     // MARK: - Inventory Transfers
 
-    suspend fun fetchTransfers(): Result<Unit> {
+    /** De una en una: con dos lecturas a la vez, la que salió primero podía llegar al final y pisar lo nuevo. */
+    private val lecturaDeTransferencias = Mutex()
+
+    suspend fun fetchTransfers(): Result<Unit> = lecturaDeTransferencias.withLock { leerTransferencias() }
+
+    private suspend fun leerTransferencias(): Result<Unit> {
         val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
         val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
 
@@ -1230,6 +1237,8 @@ class InventoryRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📦", "❌ Transfers fetch failed: HTTP $responseCode")
+                // Un error del servidor tampoco vacía la lista: sin esto decía «Sin transferencias».
+                loadCachedTransfers()
                 Result.failure(Exception("Transfers HTTP $responseCode"))
             }
         } catch (e: Exception) {
