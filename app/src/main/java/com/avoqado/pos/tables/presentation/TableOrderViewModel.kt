@@ -189,6 +189,17 @@ internal const val CUENTA_SIN_LEER_ESPERA = CUENTA_SIN_LEER + ": espera a que vu
 
 private const val IMPORTE_RONDA_FUERA_DE_LIMITE = "El importe de esta ronda excede el límite de la cuenta. Ajusta la ronda antes de enviarla."
 
+/** hz:9520ac8a:D2 (Codex r4 #1): mientras un cupón se valida, no sale otro descuento de la misma cuenta. */
+internal const val CUPON_VALIDANDOSE = "Espera a que termine de validarse el cupón."
+/** hz:9520ac8a:D2 (Codex r6 #2): con el cobro ya preparado el importe está fijado; el cupón va antes de cobrar. */
+internal const val CUPON_CON_COBRO_ABIERTO = "Esta cuenta se está cobrando: aplica el cupón antes de cobrar."
+/** hz:9520ac8a:D2 (Codex r4 #3): un efectivo rechazado o por revisar no se arregla esperando: lo resuelve un gerente. */
+internal const val CUPON_CON_EFECTIVO_POR_REVISAR =
+    "Esta cuenta tiene un cobro en efectivo por revisar: un gerente lo resuelve en Operaciones por revisar antes de aplicar el cupón."
+/** hz:9520ac8a:D2 (Codex r1 #3): el cupón no se adelanta a lo que este aparato todavía no sube de la cuenta. */
+internal const val CUPON_CON_CAMBIOS_POR_SUBIR =
+    "Esta cuenta tiene cambios guardados en el aparato que todavía no suben. Aplica el cupón cuando terminen de subir."
+
 /** D4 (hz:f34960c5:D4): un descuento que pide la aprobación de un gerente no se aplica sin red (no hay PIN ni se encola). */
 internal const val DESCUENTO_CON_APROBACION_SIN_RED_MESA =
     "Sin conexión: este descuento necesita internet para que lo apruebe un gerente. Aplícalo cuando vuelva la red."
@@ -420,8 +431,12 @@ class TableOrderViewModel @Inject constructor(
         }) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO else null
     }
     private suspend fun <T> mutarCuenta(vId: String, session: TableSession.Active, source: String? = null,
-        revisarSaldo: Boolean = true, bloque: suspend () -> Result<T>): Result<T> {
+        revisarSaldo: Boolean = true, pasaConCupon: Boolean = false, bloque: suspend () -> Result<T>): Result<T> {
         bloqueoDeSaldo(vId, session, source, revisarSaldo)?.let { return Result.failure(IllegalStateException(it)) }
+        // hz:9520ac8a:D2 (Codex r5 #1): mientras un cupón se valida, ningún cambio que BAJE la cuenta sale de esta pantalla (cortesía de
+        // un renglón, separar, mover, descuentos…): todos pasan por aquí. Pasan el propio cupón y la ronda (Codex r6 #1): la ronda ya se
+        // guardó en la cola antes de llegar aquí y sólo SUBE la cuenta; frenarla la mandaba por la cola como envío incierto.
+        if (_aplicandoCupon.value && !pasaConCupon) return Result.failure(IllegalStateException(CUPON_VALIDANDOSE))
         return bloque()
     }
 
@@ -1436,12 +1451,12 @@ class TableOrderViewModel @Inject constructor(
         session: TableSession.Active,
         conLlaves: List<AddOrderItemRequest>,
     ): Result<com.avoqado.pos.tables.data.UpdatedOrder> {
-        val primero = conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.addRound(vId, session.orderId, conLlaves, session.version)  }} }
+        val primero = conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false, pasaConCupon = true) { mutar { repository.addRound(vId, session.orderId, conLlaves, session.version)  }} }
         val error = primero.exceptionOrNull()
         if (error !is retrofit2.HttpException || error.code() != 409) return primero
         val fresca = conPresupuesto(PRESUPUESTO_VERSION_MS) { repository.getOrderDetail(vId, session.orderId) }
             .getOrNull()?.version ?: return primero
-        return conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false) { mutar { repository.addRound(vId, session.orderId, conLlaves, fresca)  }} }
+        return conPresupuesto(PRESUPUESTO_RONDA_MS) { mutarCuenta(vId, session, revisarSaldo = false, pasaConCupon = true) { mutar { repository.addRound(vId, session.orderId, conLlaves, fresca)  }} }
     }
 
     /**
@@ -1922,6 +1937,9 @@ class TableOrderViewModel @Inject constructor(
 
     /** "Cortesía en la cuenta" — comps EVERY line with one reason. */
     fun compWholeCheck(reason: String) {
+        // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
+        // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.
+        if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
@@ -1977,6 +1995,9 @@ class TableOrderViewModel @Inject constructor(
         get() = com.avoqado.pos.pos.domain.MotivosDeDescuento(secureStorage.discountReasonRequired, secureStorage.discountReasons)
 
     fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
+        // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
+        // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.
+        if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
@@ -2005,6 +2026,77 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
+     * hz:9520ac8a:D2: el cupón que dio la clienta, por su código (el descuento con cupón ya no sale en la lista). Sólo en línea, como
+     * «Cupones» de Cobrar: sin red, o en una cuenta abierta sin red (todavía no existe en el SERVIDOR), lo dice antes de tocar la red y no
+     * se encola. Los rechazos (vencido, compra mínima, ya está en la cuenta, la cuenta tiene un abono…) los escribe el SERVIDOR en español.
+     * `mutar` relee la cuenta al final en todos los casos: si se perdió la respuesta, el cupón que sí entró se ve.
+     */
+    fun applyCoupon(codigo: String) {
+        val session = tableSession.current() ?: return
+        val vId = venueId ?: return
+        val limpio = codigo.trim()
+        if (limpio.isEmpty()) { showError("Escribe el código del cupón"); return }
+        bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
+        if (!connectivityMonitor.isConnected.value || session.isProvisional) {
+            showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
+            return
+        }
+        // Codex r2 #1 y #5: ni con otro cambio de la cuenta en camino (un descuento que todavía no llega ni a la cola) ni con otro
+        // cupón validándose: el segundo se adelantaría o se mediría contra una cuenta que ya no es.
+        if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }
+        // Codex r6 #2: ni con el cobro de esta cuenta preparándose o abierto (su importe ya está fijado).
+        if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(CUPON_CON_COBRO_ABIERTO); return }
+        _aplicandoCupon.value = true
+        viewModelScope.launch {
+            try {
+                // Codex r1 #3: el cupón va directo al SERVIDOR; si este aparato todavía tiene cambios o cobros de esta cuenta por subir
+                // (una ronda, un descuento, un efectivo), se adelantaría a ellos y se mediría contra una cuenta que ya no es. Espera a que suban.
+                // Codex r2 #2: una fila ya RECHAZADA no va a subir ni cambia la cuenta: no frena el cupón (la cuarentena se atiende aparte).
+                // Codex r3 #2: salvo un EFECTIVO (rechazado o por revisar): ese dinero ya se recibió y el cupón no va encima de él.
+                val filas = try {
+                    syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden)
+                } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+                // Codex r4 #3: un efectivo rechazado o por revisar no se arregla esperando: lo resuelve un gerente.
+                val efectivoPorRevisar = filas?.any {
+                    it.tipo == SyncIntentTypes.PAY_CASH && (it.estado == SyncIntentEntity.STATUS_REJECTED || it.requiereRevision)
+                } == true
+                val porSubir = filas == null || filas.any { it.estado != SyncIntentEntity.STATUS_REJECTED || it.tipo == SyncIntentTypes.PAY_CASH || it.requiereRevision }
+                // Codex r3 #3: las lecturas de arriba suspenden; si mientras tanto salió otro cambio de la cuenta, se vuelve a revisar
+                // justo antes de enviar (de aquí a `mutar` no hay otra suspensión).
+                val cobros = cobrosEnColaDeCobros(session)?.first
+                if (efectivoPorRevisar || cobros == EfectivoDelPedido.POR_REVISAR) {
+                    showError(CUPON_CON_EFECTIVO_POR_REVISAR)
+                    return@launch
+                }
+                val cobrosPorSubir = cobros != EfectivoDelPedido.NINGUNO
+                if (porSubir || cobrosPorSubir || hayMutacionEnVuelo) {
+                    showError(CUPON_CON_CAMBIOS_POR_SUBIR)
+                    return@launch
+                }
+                val resultado = mutarCuenta(vId, session, pasaConCupon = true) {
+                    mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) }
+                }
+                // Codex r7 #2: el freno se suelta en cuanto contesta el SERVIDOR (la cuenta ya se releyó en `mutar`); el refresco del
+                // plano de abajo ya no detiene «Pagar» si tarda.
+                _aplicandoCupon.value = false
+                resultado.fold(
+                    onSuccess = { showMessage("Cupón aplicado"); repository.refresh(vId) },
+                    onFailure = { e ->
+                        if (repository.esFalloDeRed(e)) showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
+                        else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cupón"))
+                    },
+                )
+            } finally {
+                _aplicandoCupon.value = false
+            }
+        }
+    }
+
+    /** Codex r2 #5: mientras el cupón se valida, «Descuentos» dice «Validando cupón…» y no deja mandar otro. */
+    private val _aplicandoCupon = MutableStateFlow(false)
+    val aplicandoCupon: StateFlow<Boolean> = _aplicandoCupon.asStateFlow()
+
+    /**
      * Encargo 7133e3 (hz:0555ee15:D2): «Descuento manual» (% o fijo) de la cuenta de MESAS, con los candados de MOSTRADOR:
      * `discounts:apply` (sin él, el PIN de un gerente), el motivo si el negocio lo pide (lo elige la pantalla antes), y el tope contra
      * lo que la cuenta debe (lo aplica el SERVIDOR). Dejar la cuenta en $0 es una cortesía y pide su permiso (como la TPV).
@@ -2013,6 +2105,9 @@ class TableOrderViewModel @Inject constructor(
      * internet y no se encola.
      */
     fun applyManualDiscount(type: String, value: Double, name: String, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
+        // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
+        // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.
+        if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
@@ -3111,7 +3206,25 @@ class TableOrderViewModel @Inject constructor(
         loadCheck()
     }
 
+    /**
+     * hz:9520ac8a:D2 (Codex r6 #2, decisión del 9-dic: «lo que sea mejor y no dé problemas después»): el cobro no arranca mientras un
+     * cupón se valida (fijaría el importe de antes del cupón, p. ej. 2 × $50 con la cuenta ya en $80), y el cupón no sale mientras el
+     * cobro se prepara o está abierto ([applyCoupon]). Espera de ≈1 s para el MESERO; ningún importe viejo llega a la terminal.
+     */
     suspend fun preparePagar(saldoConfirmadoCents: Int? = null): Boolean {
+        if (_aplicandoCupon.value) { showBlockedReason(CUPON_VALIDANDOSE); return false }
+        preparandoCobro++
+        try {
+            return prepararElCobro(saldoConfirmadoCents)
+        } finally {
+            preparandoCobro--
+        }
+    }
+
+    /** Cobros de esta cuenta preparándose ahora ([preparePagar]): el cupón no sale mientras tanto. */
+    private var preparandoCobro = 0
+
+    private suspend fun prepararElCobro(saldoConfirmadoCents: Int?): Boolean {
         // B3 (visto 1): la cuenta ya se cerró (su cobro y su liberación subieron) con la pantalla abierta: se dice, no se calla.
         if (tableSession.current() == null) { showBlockedReason(CUENTA_CERRADA); return false }
         if (tableSession.contextoActual() != contextoDeSesion || venueId != venueDeSesion) {

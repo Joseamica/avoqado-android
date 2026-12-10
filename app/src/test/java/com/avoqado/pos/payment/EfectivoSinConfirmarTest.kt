@@ -88,7 +88,7 @@ class EfectivoSinConfirmarTest {
             arg<String?>(8) ?: "sin-llave"
         }
         every { cashPaymentRepository.observarEstado(any()) } returns estadoEnCola
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { kdsOrderBus.publish(any()) } returns Unit
         every { secureStorage.userId } returns "user-456"
@@ -204,6 +204,21 @@ class EfectivoSinConfirmarTest {
         coVerify(exactly = 0) { cashPaymentRepository.descartarReservaRechazada(any()) }
         coVerify(exactly = 0) { cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), venueId = any(), lineasDelTicket = any()) }
         assertTrue(viewModel.state.value is PaymentFlowState.Error)
+    }
+
+    /** hz:f32fb920:D9: un 403 del servidor no es una falla que se reintente: gris, sin «Reintentar» (la pantalla lo decide por esta fuente). */
+    @Test
+    fun `D9 un 403 del cobro rapido sale como RECHAZADO y no como error del servidor`() = runTest {
+        coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
+            Result.failure(OrderRepository.ServerException(403, OrderRepository.COBRO_RECHAZADO_SIN_PERMISO))
+
+        viewModel.startPaymentFlow(otroImporte())
+        viewModel.confirmCashCustom(10_000)
+        advanceUntilIdle()
+
+        val estado = viewModel.state.value as PaymentFlowState.Error
+        assertEquals(com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO, estado.source)
+        assertEquals(OrderRepository.COBRO_RECHAZADO_SIN_PERMISO, estado.message)
     }
 
     // MARK: - Defecto 2: el aviso cambia cuando la cola sube la venta

@@ -132,7 +132,7 @@ class SalidaDelApartadoRoomTest {
         apartar(caja, "k1", "caja-1")
         apartar(caja, "k2", "caja-1")
         abrir("caja-2", haceMin = 1) // la más reciente: es la que `getOpenSession` devuelve ahora
-        assertEquals("caja-2", cajon.getOpenSession(VENUE)?.id)
+        assertEquals("caja-2", cajon.getOpenSession(VENUE, null)?.id)
 
         assertTrue(dosXx("k1").isSuccess)
         cajon.insertSession(cajon.getSession("caja-1")!!.copy(status = "CLOSED", closedAt = System.currentTimeMillis()))

@@ -499,6 +499,14 @@ interface ApiService {
         @Body request: com.avoqado.pos.tables.data.ApplyOrderDiscountRequest,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
+    // hz:9520ac8a:D2: el cupón (por su código) en la cuenta de MESAS. Sólo en línea: el SERVIDOR lo valida y aparta su uso.
+    @POST("mobile/venues/{venueId}/orders/{orderId}/discounts/coupon")
+    suspend fun applyOrderCoupon(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body request: com.avoqado.pos.tables.data.ApplyOrderCouponRequest,
+    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
     // 7133e3: «Descuento manual» (% o fijo) de la cuenta de MESAS, con su llave anti-duplicado.
     @POST("mobile/venues/{venueId}/orders/{orderId}/discounts/manual")
     suspend fun applyManualOrderDiscount(

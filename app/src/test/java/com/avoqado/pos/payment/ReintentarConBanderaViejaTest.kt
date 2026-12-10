@@ -105,7 +105,7 @@ class ReintentarConBanderaViejaTest {
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns CashPaymentResult.Success(changeCents = 0)
         // Ventas en efectivo: no hay cobro con tarjeta en vuelo (el doble relajado inventaría uno y «Cancelar» iría a cancelarlo).
         every { terminalPaymentService.intentoEnVuelo() } returns null
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.userId } returns "mesero-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "mesero-1"

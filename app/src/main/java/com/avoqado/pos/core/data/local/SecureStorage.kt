@@ -459,9 +459,7 @@ class SecureStorage @Inject constructor(
      * subiría sin su caja. Ver `CashDrawerRepository.idDeCajaParaElServidor`.
      */
     fun drawerSessionAliasesJson(venueId: String): String? = prefs.getString("drawerSessionAliases.$venueId", null)
-    fun setDrawerSessionAliasesJson(venueId: String, value: String?) {
-        prefs.edit().putString("drawerSessionAliases.$venueId", value).commit()
-    }
+    fun setDrawerSessionAliasesJson(venueId: String, value: String?) = guardarDelCajon("drawerSessionAliases.$venueId", value)
 
     /**
      * Cajas que este aparato contó y cerró, pero cuyo cierre ya lo había firmado OTRO aparato (el servidor contestó 404 al
@@ -477,6 +475,13 @@ class SecureStorage @Inject constructor(
      */
     fun drawerCortesPorVerificarJson(venueId: String): String? = prefs.getString("drawerCortesPorVerificar.$venueId", null)
     fun setDrawerCortesPorVerificarJson(venueId: String, value: String?) = guardarDelCajon("drawerCortesPorVerificar.$venueId", value)
+
+    /**
+     * «Llegó después» de las cajas cerradas, POR VENUE (JSON: id de la caja → lo que el SERVIDOR registró después de firmarla;
+     * hz:de3ca3e4:D1, plan v12 §5). Aparte de Room: se reimprime sin red con lo último que dijo el servidor.
+     */
+    fun drawerLlegoDespuesJson(venueId: String): String? = prefs.getString("drawerLlegoDespues.$venueId", null)
+    fun setDrawerLlegoDespuesJson(venueId: String, value: String?) = guardarDelCajon("drawerLlegoDespues.$venueId", value)
 
     var venuePermissions: List<String>
         get() {
