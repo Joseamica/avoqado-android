@@ -1093,6 +1093,29 @@ class PaginaDelLectorViewModelTest {
         coVerify(exactly = 0) { repo.empezarAlta(any(), any(), any(), any(), any()) }
     }
 
+    @Test fun `tras HUELLA_TU_MISMO, si luego elige a otra persona con la autorizacion apagada no le dice tu huella`() = runBlocking {
+        val dos = uno.copy(staffVenueId = "sv-dos", nombre = "Dos Prueba")
+        coEvery { autorizaciones.requestToken(any(), any(), any(), any(), any()) } returns
+            OverrideResult.Failed("apagada", PaginaDelLectorViewModel.OVERRIDE_DISABLED)
+        coEvery { repo.permiso(v1, "sv-dos") } returns Bien(permiso)
+        coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, null) } returns
+            Rechazo("HUELLA_TU_MISMO", "Pide a otro gerente que registre tu huella.")
+        vm.abrir()
+        vm.registrar()
+        vm.elegir(uno)
+        vm.aceptar("1234")
+        vm.autorizar("5555", null)
+        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA_TU, puedeReintentar = false), paso)
+
+        vm.cancelarAlta()   // «Entendido»
+        vm.registrar()   // la misma página, ahora a otra persona: `forzarAutorizacion` sigue y vuelve a pedir autorización
+        vm.elegir(dos)
+        vm.aceptar("4321")
+        vm.autorizar("5555", null)
+
+        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA, puedeReintentar = false), paso)
+    }
+
     private companion object {
         const val MALA: Byte = 99
     }

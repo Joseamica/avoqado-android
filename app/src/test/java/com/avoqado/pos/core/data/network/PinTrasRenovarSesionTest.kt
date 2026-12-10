@@ -145,4 +145,19 @@ class PinTrasRenovarSesionTest {
         assertEquals(OverrideResult.Failed("Tu sesión expiró. Vuelve a entrar."), pedir())
         assertEquals("ni renovación ni reintento", 1, server.requestCount)
     }
+
+    /** Prueba final 10-dic (Codex r6 #2): el 403 de la autorización apagada trae su `code`, para que la página del lector cierre la ventana. */
+    @Test
+    fun `el 403 OVERRIDE_DISABLED llega con su code y su texto`() {
+        server.enqueue(
+            MockResponse().setResponseCode(403)
+                .setBody("""{"success":false,"code":"OVERRIDE_DISABLED","message":"Este negocio no tiene activada la autorización con código de encargado"}"""),
+        )
+        every { secureStorage.accessToken } returns "access-bueno"
+        every { secureStorage.selloYAccess() } returns (1L to "access-bueno")
+        assertEquals(
+            OverrideResult.Failed("Este negocio no tiene activada la autorización con código de encargado", "OVERRIDE_DISABLED"),
+            pedir(),
+        )
+    }
 }

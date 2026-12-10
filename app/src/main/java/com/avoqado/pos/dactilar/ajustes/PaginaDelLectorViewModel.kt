@@ -282,6 +282,8 @@ class PaginaDelLectorViewModel internal constructor(
 
     /** El SERVIDOR dijo que la sesión no puede: se pide al gerente aunque la sesión diga que sí. */
     private var forzarAutorizacion = false
+    /** La persona que el SERVIDOR dijo que es quien tiene la sesión (`HUELLA_TU_MISMO`): el texto «registre tu huella» es sólo para ella (Codex r6 #1). */
+    private var tuMismo: String? = null
     private var prompts = 0L
 
     // MARK: - Abrir y salir
@@ -292,6 +294,7 @@ class PaginaDelLectorViewModel internal constructor(
         val v = secureStorage.venueId
         venueId = v
         forzarAutorizacion = false   // lo que dijo el SERVIDOR la vez pasada se vuelve a preguntar
+        tuMismo = null
         _estado.update { it.copy(paso = base(), aviso = null, quitada = false) }
         vigilancia?.cancel()
         vigilancia = viewModelScope.launch {
@@ -538,6 +541,7 @@ class PaginaDelLectorViewModel internal constructor(
                     HUELLA_TU_MISMO -> {
                         token = null   // `checkPermission` ya la gastó
                         forzarAutorizacion = true
+                        tuMismo = a.persona.staffVenueId
                         a.pin = pin
                         _estado.update { it.copy(paso = enPantalla.copy(aviso = r.mensaje)) }
                         pedirAutorizacion(Pendiente.Empezar, TextosDelLector.REGISTRAR, registrarLaHuellaDe(a.persona))
@@ -837,9 +841,11 @@ class PaginaDelLectorViewModel internal constructor(
         } else if (r is OverrideResult.Failed && r.code == OVERRIDE_DISABLED && _estado.value.autorizacion?.id == prompt.id) {
             // Nadie puede autorizar aquí: en vez de un error rojo que se repite con cada PIN, se cierra y se dice qué hacer.
             val p = pendiente.also { pendiente = null }
-            val tuMismo = p == Pendiente.Empezar && roleManager.hasVenuePermission(PERMISO)
+            // «Tu huella» sólo si la persona elegida ES quien tiene la sesión, no por el permiso de quien la eligió (Codex r6 #1).
+            val persona = alta?.persona?.staffVenueId
+            val esTu = p == Pendiente.Empezar && persona != null && (persona == tuMismo || persona == laSesion(v))
             _estado.update { it.copy(autorizacion = null) }
-            terminarConError(if (tuMismo) TextosDelLector.AUTORIZACION_APAGADA_TU else TextosDelLector.AUTORIZACION_APAGADA)
+            terminarConError(if (esTu) TextosDelLector.AUTORIZACION_APAGADA_TU else TextosDelLector.AUTORIZACION_APAGADA)
         }
         dedoAPin.alContestar(
             v, dedo, pin,
