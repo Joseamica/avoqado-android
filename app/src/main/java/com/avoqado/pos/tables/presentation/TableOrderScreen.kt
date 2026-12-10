@@ -102,6 +102,8 @@ import com.avoqado.pos.pos.presentation.product.ProductGridView
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.clientaLigada
+import com.avoqado.pos.tables.data.nombreParaElCobro
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -705,7 +707,7 @@ fun TableOrderScreen(
                                 onRewardsBlocked = { viewModel.mostrarAvisoDeRecompensas(it); viewModel.releerRecompensas() },
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
-                                customerName = check?.customerName,
+                                customerName = check?.clientaLigada(),
                                 onPickCustomer = { showCustomerPicker = true },
                                 onDetachCustomer = { viewModel.updateDetails(customerId = "") },
                             )
@@ -907,7 +909,7 @@ fun TableOrderScreen(
                                 onRewardsBlocked = { viewModel.mostrarAvisoDeRecompensas(it); viewModel.releerRecompensas() },
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
-                                customerName = check?.customerName,
+                                customerName = check?.clientaLigada(),
                                 onPickCustomer = { showCustomerPicker = true },
                                 onDetachCustomer = { viewModel.updateDetails(customerId = "") },
                             )
@@ -1250,7 +1252,7 @@ fun TableOrderScreen(
                 // El cheque ya trae su cliente asignado; el recibo lo
                 // muestra en vez de pedirlo otra vez al cerrar la mesa.
                 preselectedCustomerId = check?.customerId,
-                preselectedCustomerName = check?.customerName,
+                preselectedCustomerName = check?.nombreParaElCobro(),
                 onSplitImporte = dividir@{ saldoConfirmadoCents ->
                     // D7 v22: false = no sale de aquí (la pantalla o la apertura ya no son ésta; su propia salida anula).
                     if (!pantallaViva.get() || !showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir false
