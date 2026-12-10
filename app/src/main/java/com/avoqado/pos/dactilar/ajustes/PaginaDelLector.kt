@@ -68,7 +68,7 @@ fun PaginaDelLector(control: ControlDePagina, viewModel: PaginaDelLectorViewMode
             PasoDelLector.Empezando -> Esperando(null)
             PasoDelLector.Guardando -> Esperando(T.GUARDANDO)
             is PasoDelLector.Listo ->
-                Aviso(T.guardada(paso.nombre), reintentar = null, cerrar = T.ENTENDIDO, alCerrar = viewModel::cancelarAlta)
+                Aviso(T.guardada(paso.nombre, paso.enTodasLasCajas), reintentar = null, cerrar = T.ENTENDIDO, alCerrar = viewModel::cancelarAlta)
             is PasoDelLector.Error -> Aviso(
                 paso.texto,
                 reintentar = viewModel::reintentar.takeIf { paso.puedeReintentar },

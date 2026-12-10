@@ -439,13 +439,13 @@ class PaginaDelLectorViewModelTest {
         assertEquals(PasoDelLector.Error("La huella de Uno cambió mientras tanto.", puedeReintentar = false), paso)
     }
 
-    @Test fun `si la lista no se pudo bajar, Huella guardada igual`() {
+    @Test fun `si la lista no se pudo bajar, Huella guardada sin Ya sirve en todas las cajas`() {
         descargas += { false }
         hastaLasTomas()
 
         seisTomas()
 
-        assertEquals(PasoDelLector.Listo("Uno Prueba"), paso)
+        assertEquals(PasoDelLector.Listo("Uno Prueba", enTodasLasCajas = false), paso)
     }
 
     @Test fun `salir a media alta borra el PIN de la memoria`() {
@@ -877,18 +877,50 @@ class PaginaDelLectorViewModelTest {
         assertTrue("la lista se pidió", descargas.isEmpty())
     }
 
-    // -- W4 (hz:45c542ef:D1, Codex windows arreglos r1 #4): «Guardando…» nunca pasa de ~15 s, tampoco por la lista que sigue --
+    // -- W4' (hz:45c542ef:D1, Codex windows arreglos r2 #4 y #8): UN plazo total de 15 s para todo «Guardando…» --
 
-    @Test fun `guardado bueno y la lista colgada no deja Guardando mas de 15 s`() {
+    private val plazoDeGuardando = DactilarRepository.PLAZO_DE_GUARDAR_MS
+
+    @Test fun `guardado bueno y la lista colgada dice Huella guardada sin Ya sirve en todas las cajas`() {
+        // Codex r2 #8: el plazo de la lista tomaba la rama de éxito completo, aunque la huella la hubieran quitado en otra caja.
         descargas.clear()
         coEvery { sinc.pedirAhora(v1, true) } coAnswers { kotlinx.coroutines.delay(10 * 60_000L); true }
         hastaLasTomas()
         seisTomas()
         assertEquals(PasoDelLector.Guardando, paso)
 
-        pasaElTiempo(DactilarRepository.PLAZO_DE_GUARDAR_MS)
+        pasaElTiempo(plazoDeGuardando)
 
-        assertEquals("Guardó: la lista que no llega no cambia el desenlace", PasoDelLector.Listo("Uno Prueba"), paso)
+        assertEquals(PasoDelLector.Listo("Uno Prueba", enTodasLasCajas = false), paso)
+        assertEquals("Huella guardada, Uno.", TextosDelLector.guardada("Uno Prueba", enTodasLasCajas = false))
+    }
+
+    @Test fun `el guardar que contesta cerca de los 15 s no alarga Guardando con la lista`() {
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } coAnswers { kotlinx.coroutines.delay(14_000L); Bien(guardada) }
+        descargas += { lista(1, huella("uno", "Uno Prueba", dedo = 7)); true }
+        coEvery { sinc.pedirAhora(v1, true) } coAnswers { kotlinx.coroutines.delay(5_000L); descargas.removeFirstOrNull()?.invoke() ?: true }
+        hastaLasTomas()
+        seisTomas()
+
+        pasaElTiempo(plazoDeGuardando - 1)
+        assertEquals(PasoDelLector.Guardando, paso)
+        pasaElTiempo(1)
+
+        assertEquals("15 s en total, no 15 + 5", PasoDelLector.Listo("Uno Prueba", enTodasLasCajas = false), paso)
+    }
+
+    @Test fun `la lista de antes y el guardar comparten los 15 s y al acabarse ofrece Reintentar`() {
+        // La lista del alta es más nueva que la de esta caja: primero se baja.
+        coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, any()) } returns Bien(alta.copy(version = 2))
+        coEvery { sinc.pedirAhora(v1, true) } coAnswers { kotlinx.coroutines.delay(10_000L); true }
+        coEvery { repo.guardarAlta(v1, "llave-1", any(), any()) } coAnswers { kotlinx.coroutines.delay(10_000L); Bien(guardada) }
+        hastaLasTomas()
+        seisTomas()
+
+        pasaElTiempo(plazoDeGuardando)
+
+        assertEquals(PasoDelLector.Error(TextosDelLector.NO_SE_PUDO_GUARDAR, puedeReintentar = true), paso)
+        assertTrue("Reintentar con la misma llave", vm.algoDeLaAltaEnMemoria())
     }
 
     @Test fun `al vencer tras un guardar sin respuesta, la lista colgada no deja Guardando mas de 15 s`() {

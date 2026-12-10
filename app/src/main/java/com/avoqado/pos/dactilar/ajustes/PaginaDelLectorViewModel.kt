@@ -92,7 +92,9 @@ object TextosDelLector {
     fun escribeTuPin(nombre: String) = "${pila(nombre)}, escribe tu PIN para aceptar"
     fun ponTuDedo(n: Int) = "Pon tu dedo índice ($n de ${ParametrosDactilares.TOMAS})"
     fun yaRegistrado(nombre: String) = "Este dedo ya está registrado como ${pila(nombre)}."
-    fun guardada(nombre: String) = "Huella guardada, ${pila(nombre)}. Ya sirve en todas las cajas activadas de la sucursal."
+    /** Sin [enTodasLasCajas] (la lista que sigue al guardar no llegó a tiempo), no se puede afirmar que ya sirve en todas (W4'). */
+    fun guardada(nombre: String, enTodasLasCajas: Boolean = true) =
+        "Huella guardada, ${pila(nombre)}." + if (enTodasLasCajas) " Ya sirve en todas las cajas activadas de la sucursal." else ""
     fun cambioMientrasTanto(nombre: String) = "La huella de ${pila(nombre)} cambió mientras tanto."
     fun quitarLaHuellaDe(nombre: String) = "¿Quitar la huella de ${pila(nombre)}?"
 
@@ -144,8 +146,8 @@ sealed interface PasoDelLector {
 
     data object Guardando : PasoDelLector
 
-    /** «Huella guardada, {nombre}…». */
-    data class Listo(val nombre: String) : PasoDelLector
+    /** «Huella guardada, {nombre}…»; [enTodasLasCajas]: la lista del SERVIDOR ya la trae. */
+    data class Listo(val nombre: String, val enTodasLasCajas: Boolean = true) : PasoDelLector
     data class Error(val texto: String, val puedeReintentar: Boolean) : PasoDelLector
 }
 
@@ -240,7 +242,9 @@ class PaginaDelLectorViewModel internal constructor(
         var plantillas: List<String>? = null        // las mismas en base64, para «Reintentar» sin pedir el dedo
         var version = 0                              // la versión de la lista con que se compararon
         var vencida = false                          // la llave del SERVIDOR ya no vale ([contarElPlazo])
-        var mandoGuardar = false                     // salió al menos un «guardar»: pudo quedar guardada aunque no llegara la respuesta
+        var mandoGuardar: String? = null             // la revisión del «guardar» que salió: pudo quedar guardada aunque no llegara la respuesta
+        var guardada = false                         // el SERVIDOR contestó que la guardó: sólo falta la lista
+        var alVencer: String? = null                 // venció la llave con un «guardar» enviado: el texto si la lista no la trae
     }
 
     /** Lo que espera la autorización del gerente. */
@@ -587,19 +591,37 @@ class PaginaDelLectorViewModel internal constructor(
             a.plantillas = plantillas.map { Base64.getEncoder().encodeToString(it) }
             _estado.update { it.copy(paso = PasoDelLector.Guardando) }
             val empezada = a.empezada ?: return@launch
-            // Alguien se registró en otra caja después de que esta bajó su lista: primero la lista, luego comparar.
-            if (huellas.version(v()) < empezada.version) listaAlGuardar(v())
-            compararYGuardar(a, listaVieja = 0)
+            guardando(a) {
+                // Alguien se registró en otra caja después de que esta bajó su lista: primero la lista, luego comparar.
+                if (huellas.version(v()) < empezada.version) sinc.pedirAhora(v(), forzar = true)
+                compararYGuardar(a, listaVieja = 0)
+            }
         }
     }
 
     /**
-     * La lista de la sucursal mientras la página dice «Guardando…»: a lo más [ESPERA_DE_LA_LISTA_AL_GUARDAR_MS] (W4, hz:45c542ef:D1). Con
-     * el SERVIDOR colgado, la lista que sigue al guardar esperaba el plazo normal de la red y «Guardando…» pasaba de 15 s. Sin lista a
-     * tiempo es false, como sin red.
+     * Todo lo que pasa con «Guardando…» en pantalla, con UN plazo total de [DactilarRepository.PLAZO_DE_GUARDAR_MS] (W4', hz:45c542ef:D1):
+     * las listas, el «guardar» y la lista que sigue, no uno por consulta (con el SERVIDOR colgado se sumaban hasta ~20 s). Al acabarse:
+     * - si el SERVIDOR ya contestó que la guardó, «Huella guardada, X.» sin «Ya sirve en todas las cajas…»: la lista no lo confirmó;
+     * - si la llave venció, lo que diga la lista que ya tiene la caja;
+     * - si no, «Reintentar» con la misma llave (es seguro: si ya se guardó, contesta lo guardado).
      */
-    private suspend fun listaAlGuardar(v: String): Boolean =
-        withTimeoutOrNull(ESPERA_DE_LA_LISTA_AL_GUARDAR_MS) { sinc.pedirAhora(v, forzar = true) } ?: false
+    private suspend fun guardando(a: Alta, pasos: suspend () -> Unit) {
+        withTimeoutOrNull(DactilarRepository.PLAZO_DE_GUARDAR_MS) { pasos() } ?: seAcaboElPlazo(a)
+    }
+
+    private fun seAcaboElPlazo(a: Alta) {
+        if (!a.guardada && a.alVencer == null && !a.vencida) return sinRespuestaAlGuardar()
+        val paso = if (a.guardada) PasoDelLector.Listo(a.persona.nombre, enTodasLasCajas = false) else trasVencer(a, a.alVencer ?: TextosDelLector.SE_VENCIO)
+        olvidarLaAlta()
+        _estado.update { it.copy(paso = paso, ocupado = false) }
+    }
+
+    private fun sinRespuestaAlGuardar() {
+        // «revisa el internet» sólo si el aparato no tiene red; con red, el SERVIDOR no contestó (sesión del dedo, 9-dic).
+        val texto = if (conectividad.isConnected.value) TextosDelLector.NO_SE_PUDO_GUARDAR else TextosDelLector.SIN_RED_AL_GUARDAR
+        _estado.update { it.copy(paso = PasoDelLector.Error(texto, puedeReintentar = true)) }
+    }
 
     /** [bloque] en [trabajo]; lo que falla (no la cancelación) es null. */
     private suspend fun <T> enTrabajo(bloque: () -> T?): T? = withContext(trabajo) {
@@ -628,24 +650,34 @@ class PaginaDelLectorViewModel internal constructor(
         if (alta === a && (p is PasoDelLector.Tomas || (p is PasoDelLector.Error && p.puedeReintentar))) vencio(a)
     }
 
+    /** Venció la llave fuera de «Guardando…» (en las tomas o en «Reintentar»): suelta el lector y empieza un «Guardando…» con su plazo. */
+    private fun vencio(a: Alta) {
+        if (a.mandoGuardar == null) return terminarConError(TextosDelLector.SE_VENCIO)
+        trabajosDeLaAlta.cancel()   // también suelta el lector, si estaba en las tomas
+        trabajosDeLaAlta = SupervisorJob()
+        _estado.update { it.copy(paso = PasoDelLector.Guardando, ocupado = false) }
+        viewModelScope.launch(trabajosDeLaAlta) { guardando(a) { vencioGuardando(a) } }
+    }
+
     /**
      * Venció la llave del alta: por el plazo local, o porque el SERVIDOR contestó `HUELLA_LLAVE` ([texto], su `message`). El PIN y las
      * plantillas salen de la memoria en seguida. Si ya salió algún «guardar», la huella pudo quedar guardada con la respuesta perdida
      * (Codex windows r3 #4): antes de decir [texto] se pide la lista, y si trae a la persona con la revisión de esta llave, «Huella
-     * guardada…», como un guardado bueno. Si no la trae (o no se pudo bajar), [texto].
+     * guardada…», como un guardado bueno. Si no la trae (o no se pudo bajar), [texto]. Corre dentro de [guardando].
      */
-    private fun vencio(a: Alta, texto: String = TextosDelLector.SE_VENCIO) {
-        val revision = a.empezada?.revision?.takeIf { a.mandoGuardar } ?: return terminarConError(texto)
-        val persona = a.persona
-        val v = v()
-        olvidarLaAlta()   // también suelta el lector, si estaba en las tomas
-        _estado.update { it.copy(paso = PasoDelLector.Guardando, ocupado = false) }
-        viewModelScope.launch(trabajosDeLaAlta) {
-            listaAlGuardar(v)
-            val guardada = huellas.de(v).any { it.staffVenueId == persona.staffVenueId && it.revision == revision }
-            val paso = if (guardada) PasoDelLector.Listo(persona.nombre) else PasoDelLector.Error(texto, puedeReintentar = false)
-            _estado.update { it.copy(paso = paso) }
-        }
+    private suspend fun vencioGuardando(a: Alta, texto: String = TextosDelLector.SE_VENCIO) {
+        if (a.mandoGuardar == null) return terminarConError(texto)
+        a.alVencer = texto
+        soltarLaAlta()
+        sinc.pedirAhora(v(), forzar = true)
+        _estado.update { it.copy(paso = trasVencer(a, texto)) }
+    }
+
+    /** Con la lista que tiene la caja: si trae a la persona con la revisión del «guardar» que salió, quedó guardada; si no, [texto]. */
+    private fun trasVencer(a: Alta, texto: String): PasoDelLector {
+        val revision = a.mandoGuardar
+        val guardada = revision != null && huellas.de(v()).any { it.staffVenueId == a.persona.staffVenueId && it.revision == revision }
+        return if (guardada) PasoDelLector.Listo(a.persona.nombre) else PasoDelLector.Error(texto, puedeReintentar = false)
     }
 
     // MARK: - Registrar: comparar y guardar
@@ -679,41 +711,35 @@ class PaginaDelLectorViewModel internal constructor(
 
     /** Un solo POST en vuelo: sólo se llega aquí desde las tomas o desde «Reintentar», que antes deja la página en Guardando. */
     private suspend fun guardar(a: Alta, listaVieja: Int) {
-        if (a.vencida) return vencio(a)   // la llave ya no vale: no se manda nada
+        if (a.vencida) return vencioGuardando(a)   // la llave ya no vale: no se manda nada
         val empezada = a.empezada ?: return
         val plantillas = a.plantillas ?: return
-        a.mandoGuardar = true
+        a.mandoGuardar = empezada.revision
         val r = repo.guardarAlta(v(), empezada.llave, plantillas, a.version)
         if (alta !== a) return
         when {
             r is RespuestaDactilar.Bien -> {
                 val nombre = a.persona.nombre
+                a.guardada = true
                 soltarLaAlta()   // sin cancelar esta tarea: falta pedir la lista
                 // La lista se le pide al SERVIDOR: la página no agrega a nadie por su cuenta.
-                val bajo = listaAlGuardar(v())
+                val bajo = sinc.pedirAhora(v(), forzar = true)
                 val laTrae = huellas.de(v()).any { it.staffVenueId == r.valor.staffVenueId && it.revision == r.valor.revision }
-                _estado.update {
-                    it.copy(
-                        paso = if (!bajo || laTrae) {
-                            PasoDelLector.Listo(nombre)
-                        } else {
-                            PasoDelLector.Error(TextosDelLector.cambioMientrasTanto(nombre), puedeReintentar = false)
-                        },
-                    )
+                val paso = when {
+                    !bajo -> PasoDelLector.Listo(nombre, enTodasLasCajas = false)   // guardó, pero no se vio en la lista
+                    laTrae -> PasoDelLector.Listo(nombre)
+                    else -> PasoDelLector.Error(TextosDelLector.cambioMientrasTanto(nombre), puedeReintentar = false)
                 }
+                _estado.update { it.copy(paso = paso) }
             }
             r is RespuestaDactilar.Rechazo && r.code == HUELLA_LISTA_VIEJA -> {
                 if (listaVieja >= ParametrosDactilares.REINTENTOS_LISTA_VIEJA) return terminarConError(TextosDelLector.NO_SE_PUDO_GUARDAR)
-                listaAlGuardar(v())
+                sinc.pedirAhora(v(), forzar = true)
                 compararYGuardar(a, listaVieja + 1)   // con las mismas plantillas, contra la lista nueva
             }
-            r is RespuestaDactilar.SinRed && a.vencida -> vencio(a)   // venció mientras se guardaba
-            r is RespuestaDactilar.Rechazo && r.code == HUELLA_LLAVE -> vencio(a, r.mensaje)
-            r is RespuestaDactilar.SinRed -> {   // también HUELLA_REINTENTA: con la misma llave es seguro
-                // «revisa el internet» sólo si el aparato no tiene red; con red, el SERVIDOR no contestó (sesión del dedo, 9-dic).
-                val texto = if (conectividad.isConnected.value) TextosDelLector.NO_SE_PUDO_GUARDAR else TextosDelLector.SIN_RED_AL_GUARDAR
-                _estado.update { it.copy(paso = PasoDelLector.Error(texto, puedeReintentar = true)) }
-            }
+            r is RespuestaDactilar.SinRed && a.vencida -> vencioGuardando(a)   // venció mientras se guardaba
+            r is RespuestaDactilar.Rechazo && r.code == HUELLA_LLAVE -> vencioGuardando(a, r.mensaje)
+            r is RespuestaDactilar.SinRed -> sinRespuestaAlGuardar()   // también HUELLA_REINTENTA: con la misma llave es seguro
             r is RespuestaDactilar.SinPermiso -> {
                 forzarAutorizacion = true
                 terminarConError(TextosDelLector.AUTORIZACION_VENCIDA)
@@ -728,7 +754,7 @@ class PaginaDelLectorViewModel internal constructor(
         val a = alta ?: return
         if (!e.puedeReintentar) return
         _estado.update { it.copy(paso = PasoDelLector.Guardando) }
-        viewModelScope.launch(trabajosDeLaAlta) { guardar(a, listaVieja = 0) }
+        viewModelScope.launch(trabajosDeLaAlta) { guardando(a) { guardar(a, listaVieja = 0) } }
     }
 
     /** «Cancelar» o «Entendido»: de vuelta a la lista, sin nada de la alta en memoria. */
@@ -866,8 +892,6 @@ class PaginaDelLectorViewModel internal constructor(
         const val HUELLA_LLAVE = "HUELLA_LLAVE"
         const val HUELLA_TU_MISMO = "HUELLA_TU_MISMO"
         private const val ESPERA_DE_UNA_TOMA_MS = 10_000L
-        /** Corto: con el SERVIDOR colgado, la lista no alarga «Guardando…» (W4). Con red lenta (3 s ± 1) sí alcanza. */
-        private const val ESPERA_DE_LA_LISTA_AL_GUARDAR_MS = 5_000L
         private const val ESPERA_DE_LA_BUSQUEDA_MS = 300L
 
         /** Cada cuánto vuelve a mirar qué lectores hay con la página abierta (lo mismo que revisa el USB la caja). */
