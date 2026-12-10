@@ -9,7 +9,6 @@ import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.dactilar.QuienEntro
 import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.timeclock.data.ErrorDelServidor
-import com.avoqado.pos.timeclock.data.SinRespuesta
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.timeclock.data.model.StaffData
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +39,20 @@ internal class EstadoDelChecador(
     /** Lo tecleado. El PIN de la cajita nunca pasa por aquí: no se pinta. */
     var pin by mutableStateOf("")
     var staffData by mutableStateOf<StaffData?>(null)
-    var error by mutableStateOf<String?>(null)
+    private var renglon by mutableStateOf<String?>(null)
+    /** El renglón de abajo. Quien lo escribe lo vuelve un aviso de error; sólo la relectura lo marca [delServidor]. */
+    var error: String?
+        get() = renglon
+        set(valor) {
+            renglon = valor
+            delServidor = false
+        }
+    /** El renglón dice lo que el SERVIDOR tiene (la relectura): va en el color neutro, no en el de error. */
+    var delServidor by mutableStateOf(false)
+        private set
+
+    /** Cambia cada vez que la hoja se queda con otra persona o sin nadie: una relectura de un intento viejo se descarta (W8). */
+    private var intento = 0
 
     /** La «Primera vez» de quien puso el dedo: viaja con lo que se teclee (se queda hasta otro dedo). */
     var primeraVez by mutableStateOf<DelDedo.PrimeraVez?>(null)
@@ -60,6 +72,7 @@ internal class EstadoDelChecador(
         val r = ocupado { repository.identifyStaff(confirmado, dedo.huellaDelPin()) }
         r.onSuccess {
             staffData = it
+            intento++
             pinDeLasAcciones = confirmado
             dedoDeLasAcciones = dedo
             pantalla = TimeClockScreen.IDENTIFIED
@@ -81,7 +94,7 @@ internal class EstadoDelChecador(
     }
 
     /**
-     * La Entrada. Tras un rechazo o una respuesta perdida, la hoja relee a la persona, se pone al día y dice SÓLO lo que el SERVIDOR
+     * La Entrada. Tras un rechazo del SERVIDOR (400), la hoja relee a la persona, se pone al día y dice SÓLO lo que el SERVIDOR
      * tiene (W3', hz:45c542ef:D1): «Ya tienes entrada desde las HH:mm.» si la tiene; si no, el aviso de este intento. Nunca dice que la
      * registró este toque (pudo ser otra caja) y nunca manda otra entrada. Si estaba en «Foto de entrada», vuelve a la persona.
      */
@@ -97,7 +110,7 @@ internal class EstadoDelChecador(
 
     /**
      * La Salida, con el turno que enseña la hoja ([StaffData.entryId], W2): si ya no es el abierto, el SERVIDOR no cierra nada (409
-     * `TURNO_YA_CERRADO`). Tras un rechazo o una respuesta perdida, relee y, si ese turno ya no está abierto, dice cuándo se cerró
+     * `TURNO_YA_CERRADO`). Tras un rechazo del SERVIDOR (400/409), relee y, si ese turno ya no está abierto, dice cuándo se cerró
      * («Tu último turno se cerró a las HH:mm.», o la hora del 409), nunca «Salida registrada» (W3').
      */
     suspend fun <T> checarSalida(accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>): Result<T> =
@@ -112,7 +125,14 @@ internal class EstadoDelChecador(
             }
         }
 
-    /** [verdad]: lo que dice la hoja con lo que el SERVIDOR tiene ahora (null = el aviso de este intento); recibe el `clockOutTime` del 409. */
+    /**
+     * [verdad]: lo que dice la hoja con lo que el SERVIDOR tiene ahora (null = el aviso de este intento); recibe el `clockOutTime` del 409.
+     *
+     * W9 (hz:45c542ef:D1): sólo relee tras un rechazo CON respuesta del SERVIDOR (400 sin código o `TURNO_YA_CERRADO`). Tras silencio o
+     * 5xx se dice el aviso de siempre y no sale otra petición (otra espera y otro intento del límite de PIN); el siguiente toque, si
+     * trae su 400/409, relee. W8: la respuesta sólo se aplica si la hoja sigue en el mismo intento (misma persona, sin «Cambiar
+     * usuario», sin volver al teclado); si no, se descarta en silencio.
+     */
     private suspend fun <T> checar(
         accion: suspend (pin: String, huella: HuellaDelPin?, turno: String?) -> Result<T>,
         verdad: (antes: StaffData, ahora: StaffData, cierreDelTurno: String?) -> String?,
@@ -121,14 +141,17 @@ internal class EstadoDelChecador(
         val r = conSuPin { pin, huella -> accion(pin, huella, antes?.entryId) }
         val falla = r.exceptionOrNull() ?: return r
         val rechazo = falla as? ErrorDelServidor
-        val releer = falla is SinRespuesta || (rechazo?.status ?: 0) >= 500 ||
-            (rechazo?.status == 400 && rechazo?.code == null) || rechazo?.code == TURNO_YA_CERRADO
+        val releer = (rechazo?.status == 400 && rechazo?.code == null) || rechazo?.code == TURNO_YA_CERRADO
         if (antes == null || !releer) return r
+        val esteIntento = intento
         val ahora = ocupado { repository.identifyStaff(pinDeLasAcciones, dedoDeLasAcciones.huellaDelPin()) }.getOrNull()
-            ?.takeIf { it.id == antes.id } ?: return r
+            ?.takeIf { it.id == antes.id && intento == esteIntento } ?: return r
         staffData = ahora   // el botón dice lo que el SERVIDOR tiene, también si no fue esta caja
         if (pantalla == TimeClockScreen.SELFIE && ahora.clockedIn) pantalla = TimeClockScreen.IDENTIFIED
-        verdad(antes, ahora, rechazo?.clockOutTime)?.let { error = it }
+        verdad(antes, ahora, rechazo?.clockOutTime)?.let {
+            error = it
+            delServidor = true
+        }
         return r
     }
 
@@ -184,6 +207,7 @@ internal class EstadoDelChecador(
 
     /** De vuelta al teclado, sin nadie identificado: ni su PIN ni su huella se quedan. */
     private fun olvidarA() {
+        intento++
         pin = ""
         pinDeLasAcciones = ""
         dedoDeLasAcciones = null

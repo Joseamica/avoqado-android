@@ -200,7 +200,7 @@ internal fun fotoGuardada(body: String): Boolean = runCatching {
  */
 class ErrorDelServidor(message: String, val code: String? = null, val status: Int? = null, val clockOutTime: String? = null) : Exception(message)
 
-/** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado; la hoja relee (W3', hz:45c542ef:D1). */
+/** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado. La hoja dice el aviso y no relee (W9, hz:45c542ef:D1): el siguiente toque trae su 400/409. */
 class SinRespuesta(message: String) : Exception(message)
 
 @Serializable

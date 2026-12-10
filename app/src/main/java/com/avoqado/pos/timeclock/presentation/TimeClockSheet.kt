@@ -389,7 +389,8 @@ fun TimeClockSheet(
                     error?.let {
                         Text(
                             text = it,
-                            color = MaterialTheme.colorScheme.error,
+                            // Lo que el SERVIDOR tiene («Ya tienes entrada desde…») informa, no es un error (hz:45c542ef:D1).
+                            color = if (checador.delServidor) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                         )
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
@@ -542,7 +543,7 @@ fun TimeClockSheet(
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                         Text(
                             text = it,
-                            color = MaterialTheme.colorScheme.error,
+                            color = if (checador.delServidor) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodySmall,
                             textAlign = TextAlign.Center,
                         )
