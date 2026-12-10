@@ -87,11 +87,13 @@ object TextosDelLector {
     const val AUTORIZACION_VENCIDA = "La autorización venció. Pide otra vez que autorice un gerente."
     const val NO_SE_PUDO_GUARDAR = "No se pudo guardar. Intenta otra vez."
     const val SE_VENCIO = "Se venció el registro. Empieza otra vez."
-    /** El negocio tiene apagada la autorización con código (`OVERRIDE_DISABLED`): nadie puede autorizar desde esta ventana (prueba final 10-dic). */
-    const val AUTORIZACION_APAGADA_TU =
-        "Este negocio no usa la autorización de un encargado. Pide a otro gerente que entre con su usuario («Cambiar usuario») y registre tu huella."
+    /**
+     * El negocio tiene apagada la autorización con código (`OVERRIDE_DISABLED`): nadie puede autorizar desde esta ventana (prueba
+     * final 10-dic). Un solo texto, cierto para quien sea el dedo (Codex r6–r7: adivinar «tu huella» fallaba en casos raros).
+     */
     const val AUTORIZACION_APAGADA =
-        "Este negocio no usa la autorización de un encargado. Pide a un gerente que entre con su usuario («Cambiar usuario») y lo haga aquí."
+        "Este negocio no usa la autorización de un encargado: un gerente tiene que entrar con su usuario («Cambiar usuario») " +
+            "y hacerlo aquí. Nadie registra su propia huella."
 
     fun pila(nombre: String) = nombre.trim().substringBefore(' ')
     fun escribeTuPin(nombre: String) = "${pila(nombre)}, escribe tu PIN para aceptar"
@@ -117,7 +119,7 @@ object TextosDelLector {
         CONECTADO, NO_VEO_EL_LECTOR, FALTA_EL_CONTROLADOR, ELIGE_EL_LECTOR, RUTA_CAMBIANTE, SIN_ACTIVAR, ACTIVAR, CON_HUELLA,
         NADIE_CON_HUELLA, REGISTRAR, QUITAR, HUELLA_QUITADA, YA_HABIA_CAMBIADO, NO_SE_GUARDA_EN_LA_COMPUTADORA, SIN_INTERNET, BUSCAR,
         VER_MAS, YA_TIENE_HUELLA, TU_OTRO_GERENTE, ACEPTAR, CANCELAR, NO_PUDE_REGISTRAR, SE_PARECE, GUARDANDO, SIN_RED_AL_GUARDAR, REINTENTAR,
-        ENTENDIDO, AUTORIZACION_VENCIDA, NO_SE_PUDO_GUARDAR, SE_VENCIO, EN_TODAS_LAS_CAJAS, AUTORIZACION_APAGADA_TU, AUTORIZACION_APAGADA,
+        ENTENDIDO, AUTORIZACION_VENCIDA, NO_SE_PUDO_GUARDAR, SE_VENCIO, EN_TODAS_LAS_CAJAS, AUTORIZACION_APAGADA,
     )
 }
 
@@ -282,8 +284,6 @@ class PaginaDelLectorViewModel internal constructor(
 
     /** El SERVIDOR dijo que la sesión no puede: se pide al gerente aunque la sesión diga que sí. */
     private var forzarAutorizacion = false
-    /** La persona que el SERVIDOR dijo que es quien tiene la sesión (`HUELLA_TU_MISMO`): el texto «registre tu huella» es sólo para ella (Codex r6 #1). */
-    private var tuMismo: String? = null
     private var prompts = 0L
 
     // MARK: - Abrir y salir
@@ -294,7 +294,6 @@ class PaginaDelLectorViewModel internal constructor(
         val v = secureStorage.venueId
         venueId = v
         forzarAutorizacion = false   // lo que dijo el SERVIDOR la vez pasada se vuelve a preguntar
-        tuMismo = null
         _estado.update { it.copy(paso = base(), aviso = null, quitada = false) }
         vigilancia?.cancel()
         vigilancia = viewModelScope.launch {
@@ -541,7 +540,6 @@ class PaginaDelLectorViewModel internal constructor(
                     HUELLA_TU_MISMO -> {
                         token = null   // `checkPermission` ya la gastó
                         forzarAutorizacion = true
-                        tuMismo = a.persona.staffVenueId
                         a.pin = pin
                         _estado.update { it.copy(paso = enPantalla.copy(aviso = r.mensaje)) }
                         pedirAutorizacion(Pendiente.Empezar, TextosDelLector.REGISTRAR, registrarLaHuellaDe(a.persona))
@@ -840,12 +838,9 @@ class PaginaDelLectorViewModel internal constructor(
             }
         } else if (r is OverrideResult.Failed && r.code == OVERRIDE_DISABLED && _estado.value.autorizacion?.id == prompt.id) {
             // Nadie puede autorizar aquí: en vez de un error rojo que se repite con cada PIN, se cierra y se dice qué hacer.
-            val p = pendiente.also { pendiente = null }
-            // «Tu huella» sólo si la persona elegida ES quien tiene la sesión, no por el permiso de quien la eligió (Codex r6 #1).
-            val persona = alta?.persona?.staffVenueId
-            val esTu = p == Pendiente.Empezar && persona != null && (persona == tuMismo || persona == laSesion(v))
+            pendiente = null
             _estado.update { it.copy(autorizacion = null) }
-            terminarConError(if (esTu) TextosDelLector.AUTORIZACION_APAGADA_TU else TextosDelLector.AUTORIZACION_APAGADA)
+            terminarConError(TextosDelLector.AUTORIZACION_APAGADA)
         }
         dedoAPin.alContestar(
             v, dedo, pin,

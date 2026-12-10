@@ -116,6 +116,19 @@ class EscuchaDelDedoTest {
 
     private suspend fun <T> Channel<T>.nada(ms: Long = 300) = assertNull(withTimeoutOrNull(ms) { receive() })
 
+    /**
+     * Espera a que el lector se quede quieto: una sola toma abierta y ninguna nueva en 300 ms. Un dedo mandado mientras la toma se
+     * cancela y se vuelve a abrir se pierde en el lector de prueba (la recepción cancelada lo tira): con la caja cargada, la espera
+     * fija de 200 ms a veces no alcanzaba y la prueba vencía a los 5 s (CI y nube, 9 y 10-dic).
+     */
+    private suspend fun lectorQuieto() = withTimeout(5_000) {
+        while (true) {
+            val n = lector.iniciadas.get()
+            delay(300)
+            if (lector.iniciadas.get() == n && lector.capturando.value == 1) break
+        }
+    }
+
     /** Espera a que sólo una toma esté abierta y sea una que empezó después de [despuesDe]: la del teclado que tiene el turno. */
     private suspend fun unaTomaNueva(despuesDe: Int) = withTimeout(5_000) {
         while (lector.iniciadas.get() <= despuesDe || lector.capturando.value != 1) delay(10)
@@ -242,6 +255,7 @@ class EscuchaDelDedoTest {
 
         val otroTeclado = oir(e)   // uno más reciente, pero de menor prioridad: tampoco le quita el dedo al candado
         delay(200)   // que alcance a pedir el turno
+        lectorQuieto()
         lector.dedos.send(1)
         assertEquals("sv-a", candado.reconocidas.siguiente())
         otroTeclado.reconocidas.nada(50)

@@ -51,8 +51,10 @@ import kotlinx.coroutines.asContextElement
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.yield
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -1073,7 +1075,7 @@ class PaginaDelLectorViewModelTest {
         vm.autorizar("5555", null)
 
         assertNull("no se queda el teclado que nunca va a servir", vm.estado.value.autorizacion)
-        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA_TU, puedeReintentar = false), paso)
+        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA, puedeReintentar = false), paso)
         coVerify(exactly = 1) { repo.empezarAlta(any(), any(), any(), any(), any()) }
     }
 
@@ -1093,27 +1095,26 @@ class PaginaDelLectorViewModelTest {
         coVerify(exactly = 0) { repo.empezarAlta(any(), any(), any(), any(), any()) }
     }
 
-    @Test fun `tras HUELLA_TU_MISMO, si luego elige a otra persona con la autorizacion apagada no le dice tu huella`() = runBlocking {
-        val dos = uno.copy(staffVenueId = "sv-dos", nombre = "Dos Prueba")
-        coEvery { autorizaciones.requestToken(any(), any(), any(), any(), any()) } returns
-            OverrideResult.Failed("apagada", PaginaDelLectorViewModel.OVERRIDE_DISABLED)
-        coEvery { repo.permiso(v1, "sv-dos") } returns Bien(permiso)
-        coEvery { repo.empezarAlta(v1, "sv-uno", any(), permiso, null) } returns
-            Rechazo("HUELLA_TU_MISMO", "Pide a otro gerente que registre tu huella.")
+    @Test fun `un 403 de autorizacion apagada que llega tarde no cierra la ventana siguiente`() = runBlocking {
+        sesionPuede = false
+        val tarde = CompletableDeferred<OverrideResult>()
+        coEvery { autorizaciones.requestToken(any(), any(), any(), any(), any()) } coAnswers { tarde.await() }
         vm.abrir()
         vm.registrar()
         vm.elegir(uno)
         vm.aceptar("1234")
-        vm.autorizar("5555", null)
-        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA_TU, puedeReintentar = false), paso)
+        val primera = launch { vm.autorizar("5555", null) }
+        yield()
+        vm.cancelarAutorizacion()
+        vm.aceptar("1234")
+        val segunda = vm.estado.value.autorizacion
+        assertNotNull(segunda)
 
-        vm.cancelarAlta()   // «Entendido»
-        vm.registrar()   // la misma página, ahora a otra persona: `forzarAutorizacion` sigue y vuelve a pedir autorización
-        vm.elegir(dos)
-        vm.aceptar("4321")
-        vm.autorizar("5555", null)
+        tarde.complete(OverrideResult.Failed("apagada", PaginaDelLectorViewModel.OVERRIDE_DISABLED))
+        primera.join()
 
-        assertEquals(PasoDelLector.Error(TextosDelLector.AUTORIZACION_APAGADA, puedeReintentar = false), paso)
+        assertEquals("la segunda ventana sigue abierta", segunda, vm.estado.value.autorizacion)
+        assertTrue(paso is Permiso)
     }
 
     private companion object {
