@@ -92,8 +92,12 @@ class TimeEntryRepository @Inject constructor(
         postTimeAction("clock-in", pin, note = note, selfieJpeg = selfieJpeg, huella = huella).map { body ->
             selfieJpeg != null && fotoGuardada(body)
         }
-    suspend fun clockOut(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
-        postTimeAction("clock-out", pin, note = note, huella = huella).map { }
+    /**
+     * La Salida. [timeEntryId]: el turno que la hoja enseña (W2, hz:45c542ef:D1); si ya no es el abierto, el SERVIDOR no cierra nada y
+     * contesta 409 `TURNO_YA_CERRADO`. Sin él, cierra el abierto como siempre. Devuelve las horas netas del SERVIDOR (null si no vienen).
+     */
+    suspend fun clockOut(pin: String, note: String? = null, huella: HuellaDelPin? = null, timeEntryId: String? = null): Result<Double?> =
+        postTimeAction("clock-out", pin, note = note, huella = huella, timeEntryId = timeEntryId).map { horasDeLaSalida(it) }
     suspend fun startBreak(pin: String, breakType: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
         postTimeAction("break/start", pin, breakType, huella = huella).map { }
     suspend fun endBreak(pin: String, note: String? = null, huella: HuellaDelPin? = null): Result<Unit> =
@@ -106,6 +110,7 @@ class TimeEntryRepository @Inject constructor(
         note: String? = null,
         selfieJpeg: ByteArray? = null,
         huella: HuellaDelPin? = null,
+        timeEntryId: String? = null,
     ): Result<String> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue"))
         val normalizedPin = pin.trim()
@@ -124,6 +129,7 @@ class TimeEntryRepository @Inject constructor(
                 if (breakType != null) put("breakType", breakType)
                 if (note != null) put("note", note)
                 if (selfieJpeg != null) put("checkInPhoto", java.util.Base64.getEncoder().encodeToString(selfieJpeg))
+                if (timeEntryId != null) put("timeEntryId", timeEntryId)
             }.toString()
             val body = bodyJson.toRequestBody("application/json".toMediaType())
             val request = Request.Builder()
@@ -143,7 +149,7 @@ class TimeEntryRepository @Inject constructor(
             }
         } catch (e: Exception) {
             Log.e("⏰", "Time clock error: ${e.message}")
-            Result.failure(Exception(humanNetworkMessage(e)))
+            Result.failure(SinRespuesta(humanNetworkMessage(e)))
         }
     }
 }
@@ -169,6 +175,12 @@ private fun humanNetworkMessage(e: Exception): String = when (e) {
         ?: "No se pudo completar la acción. Inténtalo de nuevo."
 }
 
+/** `{"timeEntry":{"totalHours":"7.5"}}` (texto o número) → 7.5. Cualquier otra forma → null. */
+internal fun horasDeLaSalida(body: String): Double? = runCatching {
+    (timeClockErrorJson.parseToJsonElement(body).jsonObject["timeEntry"]?.jsonObject?.get("totalHours") as? kotlinx.serialization.json.JsonPrimitive)
+        ?.content?.toDoubleOrNull()
+}.getOrNull()
+
 /** `{"timeEntry":{"checkInPhotoUrl":"private/…"}}` → true. Cualquier otra forma (o null) → false. */
 internal fun fotoGuardada(body: String): Boolean = runCatching {
     val entrada = timeClockErrorJson.parseToJsonElement(body).jsonObject["timeEntry"]?.jsonObject
@@ -182,6 +194,9 @@ internal fun fotoGuardada(body: String): Boolean = runCatching {
  * sin `code`, T2).
  */
 class ErrorDelServidor(message: String, val code: String? = null, val status: Int? = null) : Exception(message)
+
+/** La petición del checador salió (o pudo salir) y no hubo respuesta: el SERVIDOR pudo haberla registrado (W3, hz:45c542ef:D1). */
+class SinRespuesta(message: String) : Exception(message)
 
 @Serializable
 private data class TimeClockErrorResponse(

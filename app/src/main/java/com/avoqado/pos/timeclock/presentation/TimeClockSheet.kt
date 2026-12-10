@@ -100,7 +100,7 @@ fun TimeClockSheet(
     val dedoAPin = rememberDelDedo(venueId)?.second   // si el cableado falla, lo dice y el checador sigue sólo con PIN
     val checador = remember(repository, venueId) {
         // El olvido de un PIN viejo corre aparte: no muere si se cierra la hoja.
-        EstadoDelChecador(repository, venueId, dedoAPin, CoroutineScope(SupervisorJob() + Dispatchers.Default))
+        EstadoDelChecador(repository, venueId, dedoAPin, CoroutineScope(SupervisorJob() + Dispatchers.Default), ::formatClockInTime)
     }
     // Quién se identificó, su PIN, el aviso y el paso viven en [checador]: un `HUELLA_PIN_VIEJO` los regresa al teclado.
     var pin by checador::pin
@@ -275,6 +275,7 @@ fun TimeClockSheet(
                         onConfirmar = identificar,
                         aviso = null,   // el error va en su renglón de abajo, como hoy
                         fallo = error,   // y si rechaza el PIN que mandó el dedo, la palomita del «Hola» se quita
+                        ocupado = { isLoading || currentScreen != TimeClockScreen.PIN_ENTRY },
                     )
 
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
@@ -468,14 +469,11 @@ fun TimeClockSheet(
                                 onClick = {
                                     scope.launch {
                                         isLoading = true
-                                        checador.checarSalida { suPin, huella -> repository.clockOut(suPin, note.ifBlank { null }, huella) }
+                                        checador.checarSalida { suPin, huella, turno -> repository.clockOut(suPin, note.ifBlank { null }, huella, turno) }
                                             .onSuccess { checada ->
-                                                // Si el SERVIDOR ya la tenía (respuesta perdida), las dos horas son las suyas.
-                                                val ya = checada as? Checada.YaEstaba
-                                                val trabajado = (ya?.entradaIso ?: staff.clockInTime)
-                                                    ?.let { duracionDesde(it, ya?.horaIso) }
-                                                    ?.let { " Trabajaste $it." }
-                                                    .orEmpty()
+                                                // Las horas netas del SERVIDOR (sin descansos); la caja nunca las resta a mano (W3).
+                                                val horas = (checada as? Checada.YaEstaba)?.horas ?: (checada as? Checada.Nueva)?.valor
+                                                val trabajado = horas?.let { " Trabajaste ${horasEnPalabras(it)}." }.orEmpty()
                                                 acuse = "Salida registrada a las ${horaDe(checada)}.$trabajado"
                                             }
                                         isLoading = false
@@ -626,22 +624,14 @@ private fun horaActual(): String =
     com.avoqado.pos.core.util.VenueTimeZone.now()
         .format(DateTimeFormatter.ofPattern("HH:mm"))
 
-/**
- * Cuánto lleva trabajado desde la entrada, en palabras ("5 h 20 min").
- *
- * Va en el acuse de salida porque es lo que el empleado quiere confirmar: no que
- * "se guardó", sino cuántas horas le van a pagar.
- */
-private fun duracionDesde(clockInIso: String, hastaIso: String? = null): String? {
-    val inicio = runCatching { java.time.Instant.parse(clockInIso) }.getOrNull() ?: return null
-    val fin = hastaIso?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() ?: return null } ?: java.time.Instant.now()
-    val minutos = java.time.Duration.between(inicio, fin).toMinutes()
-    if (minutos < 0) return null
-    val horas = minutos / 60
+/** Las horas netas del SERVIDOR en palabras: 5.33 → «5 h 20 min». */
+internal fun horasEnPalabras(horas: Double): String {
+    val minutos = Math.round(horas * 60)
+    val h = minutos / 60
     val resto = minutos % 60
     return when {
-        horas > 0 && resto > 0 -> "$horas h $resto min"
-        horas > 0 -> "$horas h"
+        h > 0 && resto > 0 -> "$h h $resto min"
+        h > 0 -> "$h h"
         else -> "$resto min"
     }
 }

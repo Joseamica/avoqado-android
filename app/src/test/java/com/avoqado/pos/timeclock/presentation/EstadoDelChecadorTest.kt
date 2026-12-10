@@ -33,7 +33,9 @@ class EstadoDelChecadorTest {
     private val dedo = DedoDePrueba("v1")
     private val repo = mockk<TimeEntryRepository>()
     private val alcance = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val checador = EstadoDelChecador(repo, "v1", dedo.dedoAPin, alcance)
+    /** La hora de la caja al checar: la cambia cada prueba. */
+    private var ahoraEnLaCaja = java.time.Instant.parse("2026-12-09T20:20:00Z")
+    private val checador = EstadoDelChecador(repo, "v1", dedo.dedoAPin, alcance, { it.substring(11, 16) }, { ahoraEnLaCaja })
     private val suMensaje = "No pude usar tu huella: escribe tu PIN"
 
     private fun persona(id: String, conFoto: Boolean = false) = StaffData(id = id, name = "Persona", requireClockInPhoto = conFoto)
@@ -74,7 +76,7 @@ class EstadoDelChecadorTest {
         coEvery { repo.clockIn(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.startBreak(any(), any(), any()) } returns Result.success(Unit)
         coEvery { repo.endBreak(any(), any(), any()) } returns Result.success(Unit)
-        coEvery { repo.clockOut(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repo.clockOut(any(), any(), any(), any()) } returns Result.success(null)
 
         checador.identificar(mandar.pin, mandar)
         checador.conSuPin { pin, huella -> repo.clockIn(pin, "nota", huella) }
@@ -144,7 +146,7 @@ class EstadoDelChecadorTest {
         }
         // Y en un paso después de identificarse.
         coEvery { repo.identifyStaff("4321", dedo.suHuella) } returns Result.success(persona("st-1"))
-        coEvery { repo.clockOut("4321", null, dedo.suHuella) } returns Result.failure(ErrorDelServidor("No tienes permiso.", "FORBIDDEN"))
+        coEvery { repo.clockOut("4321", null, dedo.suHuella, null) } returns Result.failure(ErrorDelServidor("No tienes permiso.", "FORBIDDEN"))
         checador.identificar(mandar.pin, mandar)
         checador.conSuPin { pin, huella -> repo.clockOut(pin, null, huella) }
 
@@ -153,56 +155,129 @@ class EstadoDelChecadorTest {
         coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
     }
 
-    // MARK: - T2 · respuesta perdida al checar (hz:45c542ef:D1, sesión del dedo, paso 10a)
+    // MARK: - T2 + W3 · respuesta perdida al checar: éxito sólo si ESTA hoja tuvo un intento sin respuesta (hz:45c542ef:D1)
 
     private val yaAdentro = ErrorDelServidor("Ya tienes entrada registrada. Primero marca la salida.", null, 400)
     private val sinEntrada = ErrorDelServidor("No tienes entrada registrada", null, 400)
+    private val turnoCerrado = ErrorDelServidor("Ese turno ya se cerró.", "TURNO_YA_CERRADO", 409)
+    private val sinRespuesta = com.avoqado.pos.timeclock.data.SinRespuesta("Sin conexión. El reloj necesita internet para registrar tu turno; revisa la red e inténtalo de nuevo.")
     private val entrada = "2026-12-09T20:20:00.000Z"
+    private val salida = "2026-12-10T02:05:00.000Z"
+    private fun adentro(turno: String? = "te-1", desde: String = entrada) = persona("st-1").copy(clockedIn = true, clockInTime = desde, entryId = turno)
+    private fun afuera(ultimo: LastEntryPayload?) = persona("st-1").copy(lastEntry = ultimo)
+    private fun horas(h: String) = kotlinx.serialization.json.JsonPrimitive(h)
 
-    @Test fun `Entrada que el SERVIDOR ya tenia (respuesta perdida) relee y devuelve su hora, sin otra entrada`() = runTest {
-        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
-            Result.success(persona("st-1")),
-            Result.success(persona("st-1").copy(clockedIn = true, clockInTime = entrada)),
-        )
-        coEvery { repo.clockIn("2468", null, null) } returns Result.failure(yaAdentro)
+    @Test fun `Entrada sin respuesta y luego el 400 relee y devuelve la hora del SERVIDOR, sin otra entrada de mas`() = runTest {
+        ahoraEnLaCaja = java.time.Instant.parse("2026-12-09T20:19:50Z")
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(persona("st-1")), Result.success(adentro()))
+        coEvery { repo.clockIn("2468", null, null) } returnsMany listOf(Result.failure(sinRespuesta), Result.failure(yaAdentro))
 
         checador.identificar("2468", null)
+        assertTrue(checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }.isFailure)
         val r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
 
         assertEquals(Checada.YaEstaba(entrada), r.getOrNull())
         assertNull("No se dice el 400: la entrada sí quedó", checador.error)
         assertEquals(true, checador.staffData?.clockedIn)
-        coVerify(exactly = 1) { repo.clockIn(any(), any(), any()) }
+        coVerify(exactly = 2) { repo.clockIn(any(), any(), any()) }
     }
 
-    @Test fun `Salida que el SERVIDOR ya tenia devuelve su hora y la de esa entrada`() = runTest {
-        val salida = "2026-12-10T02:05:00.000Z"
-        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
-            Result.success(persona("st-1").copy(clockedIn = true, clockInTime = entrada)),
-            Result.success(persona("st-1").copy(lastEntry = LastEntryPayload(clockInTime = entrada, clockOutTime = salida))),
-        )
-        coEvery { repo.clockOut("2468", null, null) } returns Result.failure(sinEntrada)
+    @Test fun `Entrada rechazada sin intento en duda (la marco otra caja) dice el 400 pero la hoja se pone al dia`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(persona("st-1")), Result.success(adentro()))
+        coEvery { repo.clockIn("2468", null, null) } returns Result.failure(yaAdentro)
 
         checador.identificar("2468", null)
-        val r = checador.checarSalida { pin, huella -> repo.clockOut(pin, null, huella) }
+        val r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
 
-        assertEquals(Checada.YaEstaba(salida, entrada), r.getOrNull())
+        assertTrue("Nada de «Entrada registrada»: este toque se rechazó", r.isFailure)
+        assertEquals(yaAdentro.message, checador.error)
+        assertEquals("El botón ya dice Salida y «Entrada: HH:mm»", true, checador.staffData?.clockedIn)
+        assertEquals(entrada, checador.staffData?.clockInTime)
+    }
+
+    @Test fun `Entrada en duda pero el turno abierto es de antes del intento (otra caja) no es exito`() = runTest {
+        ahoraEnLaCaja = java.time.Instant.parse("2026-12-09T20:30:00Z")   // la entrada abierta empezó 10 min antes del intento
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(persona("st-1")), Result.success(adentro()))
+        coEvery { repo.clockIn("2468", null, null) } returnsMany listOf(Result.failure(sinRespuesta), Result.failure(yaAdentro))
+
+        checador.identificar("2468", null)
+        checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
+        val r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }
+
+        assertTrue(r.isFailure)
+        assertEquals(yaAdentro.message, checador.error)
+    }
+
+    @Test fun `Salida manda el turno que ensena la hoja y da las horas netas del SERVIDOR`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returns Result.success(adentro("te-1"))
+        coEvery { repo.clockOut("2468", null, null, "te-1") } returns Result.success(7.5)
+
+        checador.identificar("2468", null)
+        val r = checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+
+        assertEquals(Checada.Nueva(7.5), r.getOrNull())
+        coVerify { repo.clockOut("2468", null, null, "te-1") }
+    }
+
+    @Test fun `Salida sin respuesta y luego TURNO_YA_CERRADO de ese turno es exito con su hora y sus horas netas`() = runTest {
+        ahoraEnLaCaja = java.time.Instant.parse("2026-12-10T02:04:58Z")
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
+            Result.success(adentro("te-1")),
+            Result.success(afuera(LastEntryPayload(id = "te-1", clockInTime = entrada, clockOutTime = salida, totalHours = horas("5.25")))),
+        )
+        coEvery { repo.clockOut("2468", null, null, "te-1") } returnsMany listOf(Result.failure(sinRespuesta), Result.failure(turnoCerrado))
+
+        checador.identificar("2468", null)
+        checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+        val r = checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+
+        assertEquals("Horas del SERVIDOR (sin descansos), no salida − entrada", Checada.YaEstaba(salida, 5.25), r.getOrNull())
         assertNull(checador.error)
     }
 
-    @Test fun `Salida rechazada cuyo turno cerro otro (cierre automatico u otra entrada) se dice y no se pinta como registrada`() = runTest {
+    @Test fun `TURNO_YA_CERRADO sin intento en duda dice cuando se cerro y no Salida registrada`() = runTest {
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
+            Result.success(adentro("te-1")),
+            Result.success(afuera(LastEntryPayload(id = "te-1", clockInTime = entrada, clockOutTime = salida, totalHours = horas("5.75")))),
+        )
+        coEvery { repo.clockOut("2468", null, null, "te-1") } returns Result.failure(turnoCerrado)
+
+        checador.identificar("2468", null)
+        val r = checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+
+        assertTrue(r.isFailure)
+        assertEquals("Ese turno ya se cerró a las 02:05.", checador.error)
+        assertEquals(false, checador.staffData?.clockedIn)
+    }
+
+    @Test fun `TURNO_YA_CERRADO con otro turno ya abierto (otra caja) ensena el turno nuevo y no cierra nada`() = runTest {
+        ahoraEnLaCaja = java.time.Instant.parse("2026-12-10T02:04:58Z")
+        val nuevo = "2026-12-10T02:10:00.000Z"
+        coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro("te-1")), Result.success(adentro("te-2", nuevo)))
+        coEvery { repo.clockOut("2468", null, null, "te-1") } returnsMany listOf(Result.failure(sinRespuesta), Result.failure(turnoCerrado))
+
+        checador.identificar("2468", null)
+        checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+        val r = checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+
+        assertTrue(r.isFailure)
+        assertEquals(turnoCerrado.message, checador.error)
+        assertEquals("La hoja enseña el turno abierto de verdad", "te-2", checador.staffData?.entryId)
+        coVerify(exactly = 0) { repo.clockOut(any(), any(), any(), "te-2") }
+    }
+
+    @Test fun `Salida rechazada cuyo turno cerro la regla automatica u otro turno no se pinta como registrada`() = runTest {
+        ahoraEnLaCaja = java.time.Instant.parse("2026-12-10T02:04:58Z")
         for (ultimo in listOf(
-            LastEntryPayload(clockInTime = entrada, clockOutTime = "2026-12-10T06:00:00.000Z", autoClockOut = true),
-            LastEntryPayload(clockInTime = "2026-12-08T15:00:00.000Z", clockOutTime = "2026-12-08T23:00:00.000Z"),
+            LastEntryPayload(id = "te-1", clockInTime = entrada, clockOutTime = "2026-12-10T06:00:00.000Z", autoClockOut = true),
+            LastEntryPayload(id = "te-0", clockInTime = "2026-12-08T15:00:00.000Z", clockOutTime = "2026-12-10T03:00:00.000Z"),
         )) {
-            coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(
-                Result.success(persona("st-1").copy(clockedIn = true, clockInTime = entrada)),
-                Result.success(persona("st-1").copy(lastEntry = ultimo)),
-            )
-            coEvery { repo.clockOut("2468", null, null) } returns Result.failure(sinEntrada)
+            coEvery { repo.identifyStaff("2468", null) } returnsMany listOf(Result.success(adentro("te-1")), Result.success(afuera(ultimo)))
+            coEvery { repo.clockOut("2468", null, null, "te-1") } returnsMany listOf(Result.failure(sinRespuesta), Result.failure(sinEntrada))
 
             checador.identificar("2468", null)
-            val r = checador.checarSalida { pin, huella -> repo.clockOut(pin, null, huella) }
+            checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
+            val r = checador.checarSalida { pin, huella, turno -> repo.clockOut(pin, null, huella, turno) }
 
             assertTrue(r.isFailure)
             assertEquals(sinEntrada.message, checador.error)
@@ -216,7 +291,7 @@ class EstadoDelChecadorTest {
         for (falla in listOf(
             ErrorDelServidor("PIN inválido", null, 401),
             ErrorDelServidor("Tu turno de ayer quedó sin salida.", "SALIDA_OLVIDADA", 400),
-            Exception("Sin conexión. El reloj necesita internet para registrar tu turno; revisa la red e inténtalo de nuevo."),
+            sinRespuesta,
         )) {
             coEvery { repo.clockIn("2468", null, null) } returns Result.failure(falla)
             val r = checador.checarEntrada { pin, huella -> repo.clockIn(pin, null, huella) }

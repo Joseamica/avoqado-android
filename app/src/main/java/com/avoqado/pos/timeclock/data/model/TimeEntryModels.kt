@@ -32,11 +32,18 @@ data class StaffIdentifyResponse(
 
 @Serializable
 data class LastEntryPayload(
+    /** El turno (hz:45c542ef:D1, W2): con él, la caja sabe si el turno cerrado es el que enseñaba. */
+    val id: String? = null,
     val clockInTime: String? = null,
     val clockOutTime: String? = null,
     /** Lo cerró la regla de «salida olvidada», no la persona. */
     val autoClockOut: Boolean = false,
+    /** Horas netas del SERVIDOR (ya sin descansos). Llega como texto («7.5») o número: ver [horasNetas]. */
+    val totalHours: kotlinx.serialization.json.JsonPrimitive? = null,
 )
+
+/** «7.5», 7.5 o nada → las horas netas que dio el SERVIDOR; la caja nunca las calcula restando horas. */
+fun kotlinx.serialization.json.JsonPrimitive?.horasNetas(): Double? = this?.content?.toDoubleOrNull()
 
 @Serializable
 data class IdentifiedStaffPayload(
@@ -48,7 +55,8 @@ data class IdentifiedStaffPayload(
 
 @Serializable
 data class CurrentEntryPayload(
-    val id: String,
+    /** El turno abierto: la Salida lo manda como `timeEntryId` (W2). Opcional: sin él, la Salida va como siempre. */
+    val id: String? = null,
     val status: String,
     val isOnBreak: Boolean = false,
     // El server ya lo manda desde siempre; Android lo ignoraba y por eso, a
@@ -69,6 +77,8 @@ data class StaffData(
     val requireClockInPhoto: Boolean = false,
     /** Ver [StaffIdentifyResponse.lastEntry]. */
     val lastEntry: LastEntryPayload? = null,
+    /** El id del turno abierto ([CurrentEntryPayload.id]); null sin turno o si el SERVIDOR no lo manda. */
+    val entryId: String? = null,
 )
 
 @Serializable
@@ -103,6 +113,7 @@ fun StaffIdentifyResponse.toStaffDataOrNull(): StaffData? {
         clockedIn = currentEntryPayload != null,
         onBreak = currentEntryPayload?.isOnBreak == true || currentEntryPayload?.status == "ON_BREAK",
         clockInTime = currentEntryPayload?.clockInTime,
+        entryId = currentEntryPayload?.id,
         requireClockInPhoto = requireClockInPhoto,
         lastEntry = lastEntry,
     )

@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.timeclock.data.TimeEntryRepository
+import com.avoqado.pos.timeclock.data.model.horasNetas
 import io.mockk.every
 import io.mockk.mockk
 import java.util.Collections
@@ -207,5 +208,43 @@ class TimeEntryRepositoryHttpTest {
         assertEquals("PIN inválido" to null, a.message to a.code)
         assertEquals("Asistencia apagada" to null, b.message to b.code)
         assertEquals("Error en acción: clock-out" to null, c.message to c.code)
+    }
+
+    /** W2/W3 (hz:45c542ef:D1): la Salida manda el turno de la hoja; las horas netas y el id del turno vienen del SERVIDOR. */
+    @Test
+    fun `la salida manda timeEntryId y lee las horas netas, y identify da el id del turno y las horas del ultimo`() = runBlocking {
+        val storage = mockk<SecureStorage>()
+        every { storage.venueId } returns "venue-1"
+        val repository = TimeEntryRepository(storage, cliente())
+        server.enqueue(MockResponse().setBody("""{"success":true,"timeEntry":{"id":"te-1","totalHours":"5.25"}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"timeEntry":{"id":"te-1","totalHours":7.5}}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"success":false,"code":"TURNO_YA_CERRADO","message":"Ese turno ya se cerró."}"""))
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"staff":{"id":"staff-1","firstName":"Ana","lastName":"Prueba"},"currentEntry":{"id":"te-2","status":"CLOCKED_IN","clockInTime":"2026-12-09T20:20:00.000Z"}}""",
+        ))
+        server.enqueue(MockResponse().setBody(
+            """{"success":true,"staff":{"id":"staff-1","firstName":"Ana","lastName":"Prueba"},"currentEntry":null,""" +
+                """"lastEntry":{"id":"te-1","clockInTime":"a","clockOutTime":"b","totalHours":"5.25","autoClockOut":false}}""",
+        ))
+
+        assertEquals(5.25, repository.clockOut("81726394", null, null, "te-1").getOrNull())
+        assertEquals(7.5, repository.clockOut("81726394").getOrNull())
+        val cerrado = repository.clockOut("81726394", null, null, "te-1").exceptionOrNull() as com.avoqado.pos.timeclock.data.ErrorDelServidor
+        assertEquals(Triple("TURNO_YA_CERRADO", 409, "Ese turno ya se cerró."), Triple(cerrado.code, cerrado.status, cerrado.message))
+        assertEquals("te-2", repository.identifyStaff("81726394").getOrNull()?.entryId)
+        val ultimo = repository.identifyStaff("81726394").getOrNull()?.lastEntry
+        assertEquals("te-1" to 5.25, ultimo?.id to ultimo?.totalHours.horasNetas())
+
+        assertEquals("""{"pin":"81726394","timeEntryId":"te-1"}""", server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
+        assertEquals("""{"pin":"81726394"}""", server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
+    }
+
+    @Test
+    fun `sin respuesta del SERVIDOR es SinRespuesta y no un rechazo`() = runBlocking {
+        val storage = mockk<SecureStorage>()
+        every { storage.venueId } returns "venue-1"
+        val repository = TimeEntryRepository(storage, cliente())
+        server.enqueue(MockResponse().setSocketPolicy(okhttp3.mockwebserver.SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        assertTrue(repository.clockIn("81726394").exceptionOrNull() is com.avoqado.pos.timeclock.data.SinRespuesta)
     }
 }
