@@ -514,10 +514,16 @@ data class CartState(
     /** «Pagar después» y «Usar puntos» (r5 #5): la venta sin el premio combo (se usa al cobrar) y con su total sin él. */
     fun sinCombo(): CartState = if (premioEsCombo) copy(pendingStampReward = null) else this
 
-    /** «Usar sin …»: lo que se puede dejar fuera (índices en las partes), o null. Nunca con vales en la venta (v17). */
+    /**
+     * «Usar sin …»: lo que se puede dejar fuera (índices en las partes), o null. Nunca con vales en la venta (v17). r6 #9: tampoco si lo
+     * que regalaría vale $0 (con la elección el cuerpo siempre manda el importe): es la única regla de «se ofrece» y de «abre la ventana».
+     */
     val partesQueSePuedenDejar: List<Int>?
-        get() = pendingStampReward?.takeIf { items.none { it.locked } }
-            ?.let { com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(it, items) }
+        get() = pendingStampReward?.takeIf { items.none { it.locked } }?.let { premio ->
+            com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(premio, items)?.takeIf { sin ->
+                com.avoqado.pos.loyalty.data.premioEstimadoCents(premio.copy(sinPartes = sin), items, baseDelPremioCents) > 0
+            }
+        }
 
     /** Con «Usar sin …» vigente, «sin Limonada» bajo la etiqueta del premio. */
     val textoSinPartes: String?
@@ -3496,8 +3502,6 @@ class CartViewModel @Inject constructor(
         val premio = s.pendingStampReward ?: return null
         val partes = premio.partes ?: return null
         val monto = com.avoqado.pos.loyalty.data.premioEstimadoCents(premio.copy(sinPartes = sin), s.items, s.baseDelPremioCents)
-        // r6 #9: con la elección el cuerpo siempre manda el importe; sin importe que decir no se ofrece.
-        if (monto <= 0) return null
         val sinNombres = com.avoqado.pos.loyalty.data.nombresDePartes(partes, sin)
         val quedan = com.avoqado.pos.loyalty.data.nombresDePartes(partes, partes.indices.filter { it !in sin })
         return ConfirmacionSinPartes(

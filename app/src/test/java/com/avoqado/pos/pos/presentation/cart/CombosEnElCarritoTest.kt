@@ -373,6 +373,23 @@ class CombosEnElCarritoTest {
         assertNull(vm.prepararUsarSin())
     }
 
+    /**
+     * Visto en la tablet (hz:ca384958:D3): «Usar sin Limonada» confirmado y luego la Cortesía de todo el pedido (100 %). La elección se
+     * borra y lo que regalaría ya vale $0: «Usar sin …» no se ofrece (su toque no abriría la ventana) y la fila se queda con «Agregar».
+     */
+    @Test
+    fun `con la cortesia de todo el pedido lo que regalaria vale 0 y Usar sin no se ofrece`() {
+        val vm = usarSinConfirmado()
+        vm.applyOrderDiscount(Discount(id = "${CORTESIA_DE_CUENTA_PREFIJO}1", name = "Cortesía", value = 100.0, type = "PERCENTAGE", scope = "ORDER"))
+
+        val s = vm.cartState.value
+        borrada(s)
+        assertEquals(0, s.baseDelPremioCents)
+        assertNull("sin importe que regalar, el botón no se ofrece", s.partesQueSePuedenDejar)
+        assertNull(vm.prepararUsarSin())
+        assertEquals("la fila sigue con «Agregar Limonada»", listOf("p-limonada"), s.partesQueFaltan.map { it.productId })
+    }
+
     @Test
     fun `Pagar despues con un combo no manda el premio y guarda el total sin el`() = runTest {
         val vm = createViewModel()
