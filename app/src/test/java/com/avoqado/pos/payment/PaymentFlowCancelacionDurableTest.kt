@@ -1503,7 +1503,48 @@ class PaymentFlowCancelacionDurableTest {
     }
 
     @Test
-    fun `D1 - salir del flujo con la venta conservada y sin cobro nuevo la borra`() = runTest {
+    fun `D1 - Revisar otro cobro que no se realizo cierra el flujo y borra la venta conservada`() = runTest {
+        ventaConservada()
+        every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns listOf(
+            ContextoDeCobro(requestId = "req-vieja", venueId = "venue-1", terminalId = "t1", orderId = "orden-vieja",
+                amountCents = 1500, tipCents = 0, desdeMillis = System.currentTimeMillis()),
+        )
+        coEvery { terminalPaymentService.resolveOutcome("req-vieja") } returns
+            TerminalPaymentResult.Error("No se cobró.", requestId = "req-vieja")
+        viewModel.retry()
+        advanceUntilIdle()
+
+        viewModel.revisarCobroDeOtraVenta(viewModel.avisoDeOtroCobro.value!!.requestId)
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertEquals("montaje: el flujo se cierra", "El cobro anterior no se realizó", viewModel.previousChargeResolved.value)
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+    }
+
+    @Test
+    fun `D1 - Reintentar tarjeta con Cancelar venta en curso no abre el selector ni cobra`() = runTest {
+        ventaConservada()
+        var estadoTrasReintentar: PaymentFlowState? = null
+        // Toque viejo de «Reintentar tarjeta» que llega con el borrado ya en curso.
+        transporte.antesDeContestarBorrar = {
+            viewModel.retry()
+            estadoTrasReintentar = viewModel.state.value
+        }
+
+        viewModel.cancelarVenta()
+        advanceTimeBy(5_000)
+        runCurrent()
+
+        assertTrue("$estadoTrasReintentar", estadoTrasReintentar is PaymentFlowState.CancelandoCobro)
+        assertEquals("no sale un cobro nuevo", listOf<String?>("order-1"), ordenesEnviadas)
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertTrue(viewModel.debeSalir.value)
+        assertEquals("tok-cuenta", viewModel.pinDeCuentaGastado())
+    }
+
+    @Test
+    fun `D1 - Salir queda pendiente al revisar otro cobro con la venta conservada la borra`() = runTest {
         ventaConservada()
         every { terminalPaymentService.pendientesDeOtrasVentas(any()) } returns listOf(
             ContextoDeCobro(requestId = "req-vieja", venueId = "venue-1", terminalId = "t1", orderId = "orden-vieja",
@@ -1594,7 +1635,9 @@ class PaymentFlowCancelacionDurableTest {
     fun `D1 - pago dividido con cancel aceptado borra como hoy, sin la marca`() = runTest {
         stubOrdenCreada()
         cobroEnVuelo()
-        transporte.programarEstados(ChargeStatusProbe.Known("UNKNOWN", false))
+        transporte.programarEstados(cancelado)
+        var marca: Boolean? = null
+        transporte.antesDeContestarCancel = { marca = store.leer("req-1")?.conservarSiCancelAceptado }
         viewModel.setSplitConfig(type = "EQUALPARTS", numberOfParts = 2)
 
         cobrarConTarjeta()
@@ -1603,7 +1646,10 @@ class PaymentFlowCancelacionDurableTest {
         advanceTimeBy(5_000)
         runCurrent()
 
-        assertEquals(false, store.leer("req-1")?.conservarSiCancelAceptado)
+        assertEquals("sin la marca", false, marca)
+        assertEquals("borra como hoy", listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertTrue(viewModel.debeSalir.value)
+        assertFalse(viewModel.state.value == conservada)
     }
 
     @Test
