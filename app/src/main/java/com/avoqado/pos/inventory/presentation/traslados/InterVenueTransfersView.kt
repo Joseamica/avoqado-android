@@ -261,6 +261,20 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
 
     var reasonDialog by remember { mutableStateOf<TransferAction?>(null) }
     var confirmDispatch by remember { mutableStateOf(false) }
+    // Despachar saca el inventario y ya no se puede cancelar: se confirma con la lista a la vista (hz:35560d5d:D6).
+    // Sólo mientras el traslado siga despachable: si el detalle se refresca a otro estado (otro lo canceló), la ventana se va.
+    val toDispatch = detail?.takeIf { d ->
+        d.id == transferId &&
+            viewModel.roleManager.canDecideInventoryTransfers &&
+            TransferAction.DISPATCH in availableTransferActions(
+                d.status,
+                isSource = d.sourceVenueId == viewModel.currentVenueId,
+                isDestination = d.destinationVenueId == viewModel.currentVenueId,
+            )
+    }
+    // Si deja de ser despachable (otro estado u otro folio cargado), se olvida la intención: una respuesta vieja no la reabre.
+    // Va antes del `return` de «cargando», para que también corra cuando llega el detalle de otro traslado.
+    LaunchedEffect(toDispatch == null) { if (toDispatch == null) confirmDispatch = false }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SubHeader(title = detail?.number ?: "Traslado", onBack = { viewModel.openList() })
@@ -371,19 +385,6 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
         }
     }
 
-    // Despachar saca el inventario y ya no se puede cancelar: se confirma con la lista a la vista (hz:35560d5d:D6).
-    // Sólo mientras el traslado siga despachable: si el detalle se refresca a otro estado (otro lo canceló), la ventana se va.
-    val toDispatch = detail?.takeIf { d ->
-        d.id == transferId &&
-            viewModel.roleManager.canDecideInventoryTransfers &&
-            TransferAction.DISPATCH in availableTransferActions(
-                d.status,
-                isSource = d.sourceVenueId == viewModel.currentVenueId,
-                isDestination = d.destinationVenueId == viewModel.currentVenueId,
-            )
-    }
-    // Si deja de ser despachable con la ventana abierta, se olvida la intención: una respuesta vieja no la vuelve a abrir.
-    LaunchedEffect(toDispatch == null) { if (toDispatch == null) confirmDispatch = false }
     if (confirmDispatch && toDispatch != null) {
         AvoqadoDialog(
             title = "¿Despachar traslado?",
