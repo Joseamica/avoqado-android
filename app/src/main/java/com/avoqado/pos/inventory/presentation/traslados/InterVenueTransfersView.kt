@@ -60,6 +60,7 @@ import com.avoqado.pos.inventory.data.transfers.InterVenueTransferListItem
 import com.avoqado.pos.inventory.data.transfers.TransferAction
 import com.avoqado.pos.inventory.data.transfers.TransferStatus
 import com.avoqado.pos.inventory.data.transfers.allowedTransferActions
+import com.avoqado.pos.inventory.data.transfers.pendienteDeRecibir
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
@@ -290,6 +291,9 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
         // Cada botón pide el permiso de su ruta (hz:def4cf7a:D2), no uno solo para todos.
         val actions = allowedTransferActions(d.status, isSource = isSource, isDestination = isDestination) {
             viewModel.roleManager.canDoInventoryTransfer(it)
+        }.let { acciones ->
+            // Lo que faltaba ya se cerró como diferencia en el panel: «Recibir…» abriría un formulario vacío (hz:385fe583:D3).
+            if (d.items.all { pendienteDeRecibir(d, it) <= 0.0 }) acciones - TransferAction.RECEIVE else acciones
         }
 
         LazyColumn(
