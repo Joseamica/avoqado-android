@@ -466,7 +466,10 @@ private fun MainScaffold(
         if (resultadosDeTarjetas.none { it.second == orderId }) resultadosDeTarjetas.add(s?.llave to orderId)
         s?.llave?.let { if (it !in resultadosVistos) resultadosVistos.add(it) }
     }
-    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas) {
+    // hz:a23ac506:D1: con la caja tapada el resultado que se abre solo espera a que se destape (si ya estaba abierto, queda debajo
+    // del candado con lo tecleado).
+    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas, tapada) {
+        if (tapada) return@LaunchedEffect
         pendientesDeTarjetas.filter { it.venueId == entryPoint.secureStorage().venueId && it.tipo == "GIFT_CARD_SALE" &&
             it.llave in resultadosRecuperados && it.llave !in resultadosVistos }.forEach { s -> s.orderId?.let(::abrirResultadoDeTarjetas) }
     }
@@ -585,7 +588,7 @@ private fun MainScaffold(
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        otraPantallaAbierta = resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
+        otraPantallaAbierta = tapada || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 
