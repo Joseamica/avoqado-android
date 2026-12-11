@@ -3522,7 +3522,8 @@ private fun OrderDiscountsDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(d.name, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                if (d.type == "PERCENTAGE") "${d.value.toInt()}%" else centsDisplay(kotlin.math.round(d.value * 100).toInt()),
+                                // D14 (hz:a3cf9914:D14): una cortesía dice «toda la cuenta», no su `value` guardado como pesos.
+                                d.valorEnDisponibles,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
