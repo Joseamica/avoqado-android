@@ -1354,7 +1354,9 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: run { onDone(false, "No hay mesa activa"); return }
         val vId = venueId ?: return
         if (_isSending.value) return
-        val lines = _pending.value
+        // D24: la categoría decide la estación; un renglón que nació sin ella (catálogo aún sin el producto, borrador viejo)
+        // la toma del catálogo al enviar, y así queda en la cola y en el borrador.
+        val lines = _pending.value.map(::conCategoriaDelCatalogo)
         if (lines.isEmpty()) {
             onDone(false, "Agrega productos para enviar")
             return
@@ -1942,7 +1944,7 @@ class TableOrderViewModel @Inject constructor(
         if (refreshFloor) viewModelScope.launch { repository.refresh(vId) }
         // Comandas route catalog products only — custom amounts ride to the check but never to kitchen. One batch per course so
         // each ticket reads "Mesa 8 · Aperitivos" (el mismo armado que «Volver a imprimir»).
-        val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines, roundKey, session.tableNumber, draftRouting[roundKey], etiqueta = session.etiqueta)
+        val pedidos = com.avoqado.pos.tables.data.pedidosDeLaRonda(lines.map(::conCategoriaDelCatalogo), roundKey, session.tableNumber, draftRouting[roundKey], etiqueta = session.etiqueta)
         if (pedidos.isEmpty()) return
         comandaDispatcher.despacharEnFondo(
             venueId = vId,
@@ -3034,7 +3036,7 @@ class TableOrderViewModel @Inject constructor(
                 // Por RONDA y tiempo, como salió su primer papel (Codex r5): dos rondas con el mismo platillo no se juntan en un renglón,
                 // así el rechazo de una nunca se lleva el renglón válido de la otra.
                 val deLaCola = enCola.groupBy { rondaDe(it.externalId) to com.avoqado.pos.tables.data.kitchenCourseLabel(it.item.serviceCourse, it.course) }
-                    .map { (llave, lines) -> llave.second to lines.map { com.avoqado.pos.tables.data.renglonDeCocinaDeRonda(it) } }
+                    .map { (llave, lines) -> llave.second to lines.map { com.avoqado.pos.tables.data.renglonDeCocinaDeRonda(conCategoriaDelCatalogo(it)) } }
                 (deLaCuenta + deLaCola).forEach { (course, delGrupo) ->
                     val deLaColaEnGrupo = delGrupo.any { rondaDe(it.externalId) != null }
                     val ruteo = PrintRoutingMapper.rutear(delGrupo, config, omitirSinComanda = true)
@@ -3182,6 +3184,14 @@ class TableOrderViewModel @Inject constructor(
             )
             showMessage("¡Marchando ${course ?: "Inmediato"}!")
         }
+    }
+
+    /** D24: el renglón sin categoría la toma del catálogo guardado (plana o anidada); si el catálogo no la trae, se queda igual. */
+    private fun conCategoriaDelCatalogo(line: PendingLine): PendingLine {
+        if (line.item.categoryId != null) return line
+        val productId = (line.item.type as? CartItemType.ProductItem)?.productId ?: return line
+        val categoria = productsRepository.getProduct(productId)?.let { categoriaDelCatalogo(it) } ?: return line
+        return line.copy(item = line.item.copy(categoryId = categoria))
     }
 
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
