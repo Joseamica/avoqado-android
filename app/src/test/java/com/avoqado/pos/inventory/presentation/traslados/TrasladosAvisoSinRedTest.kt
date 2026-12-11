@@ -2,6 +2,10 @@ package com.avoqado.pos.inventory.presentation.traslados
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferApi
+import com.avoqado.pos.inventory.data.transfers.InterVenueTransferDetail
+import com.avoqado.pos.inventory.data.transfers.InterVenueTransferItem
+import com.avoqado.pos.inventory.data.transfers.TransferRawMaterialRef
+import com.avoqado.pos.inventory.data.transfers.TransferVenue
 import io.mockk.coEvery
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -46,5 +50,30 @@ class TrasladosAvisoSinRedTest {
     fun `leer sin red sólo pide intentar de nuevo`() = runTest {
         coEvery { api.list() } returns Result.failure(ConnectException("Failed to connect to /127.0.0.1:3008"))
         assertEquals("Sin conexión. Revisa la red e inténtalo de nuevo.", vm().also { it.refresh() }.error.value)
+    }
+
+    @Test
+    fun `lo que falta por recibir (3 - 2,1) se propone como 0,9 y se puede confirmar`() = runTest {
+        val ref = TransferRawMaterialRef(id = "rm", name = "Harina")
+        coEvery { api.get(any()) } returns Result.success(
+            InterVenueTransferDetail(
+                id = "t1", number = "TR-1", mode = "PULL", status = "PARTIALLY_RECEIVED",
+                sourceVenueId = "a", destinationVenueId = "b",
+                sourceVenue = TransferVenue(id = "a", name = "CEDIS"),
+                destinationVenue = TransferVenue(id = "b", name = "Centro"),
+                items = listOf(
+                    InterVenueTransferItem(
+                        id = "i", unit = "KILOGRAM", quantityRequested = "3", quantityDispatched = "3", quantityReceived = "2.1",
+                        sourceRawMaterial = ref, destinationRawMaterial = ref,
+                    ),
+                ),
+            ),
+        )
+        coEvery { api.receive(any(), any()) } returns Result.failure(ConnectException())
+        val vm = vm()
+        vm.openDetail("t1")
+        vm.openReceive("t1")
+        assertEquals("0.9", vm.receiveLines.value.single().quantityText)
+        assertEquals(true, vm.submitReceive("t1"))
     }
 }

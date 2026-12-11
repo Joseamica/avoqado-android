@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.domain.RoleManager
-import com.avoqado.pos.inventory.data.model.formatInvQty
 import com.avoqado.pos.inventory.data.transfers.CreateTransferInput
 import com.avoqado.pos.inventory.data.transfers.CreateTransferItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchItemInput
@@ -26,6 +25,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.IOException
+import java.math.RoundingMode
 import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
 
@@ -144,7 +144,8 @@ class InterVenueTransfersViewModel @Inject constructor(
         _receiveLines.value = d.items.map { item ->
             val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
             val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
-            val pending = (dispatched - received).coerceAtLeast(0.0)
+            // Redondeado como se propone: si no, «0.9» sería «más de lo despachado» (0.8999999999999999).
+            val pending = trimNumber((dispatched - received).coerceAtLeast(0.0)).toDouble()
             ReceiveLine(
                 itemId = item.id,
                 materialName = item.destinationRawMaterial.name,
@@ -344,7 +345,7 @@ class InterVenueTransfersViewModel @Inject constructor(
 
         /** «3 kg», «2 caja»: nunca el código del servidor («KILOGRAM») ni la cantidad sin su unidad. */
         fun cantidadConUnidad(qty: Double, unit: String?): String =
-            "${formatInvQty(qty, unit)} ${etiquetaDeUnidad(unit.orEmpty())}".trim()
+            "${trimNumber(qty)} ${etiquetaDeUnidad(unit.orEmpty())}".trim()
 
         /**
          * Lo que la ventana de «Despachar» enseña: lo mismo que manda [dispatchAll] (todo lo solicitado), con la cantidad
@@ -357,7 +358,8 @@ class InterVenueTransfersViewModel @Inject constructor(
             "${item.sourceRawMaterial.name} · $qty ${etiquetaDeUnidad(unit.orEmpty())}".trim()
         }
 
+        /** Los 3 decimales que guarda el servidor: sin redondear de más y sin el «0.8999999999999999» de restar. */
         fun trimNumber(value: Double): String =
-            if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+            value.toBigDecimal().setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     }
 }

@@ -52,7 +52,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
-import com.avoqado.pos.inventory.data.model.formatInvQty
 import com.avoqado.pos.designsystem.theme.Info
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
@@ -347,8 +346,8 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                             val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
                             val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
                             append("Solicitado ${InterVenueTransfersViewModel.cantidadConUnidad(requested, unit)}")
-                            if (dispatched > 0.0) append(" · Enviado ${formatInvQty(dispatched, unit)}")
-                            if (received > 0.0) append(" · Recibido ${formatInvQty(received, unit)}")
+                            if (dispatched > 0.0) append(" · Enviado ${InterVenueTransfersViewModel.trimNumber(dispatched)}")
+                            if (received > 0.0) append(" · Recibido ${InterVenueTransfersViewModel.trimNumber(received)}")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
