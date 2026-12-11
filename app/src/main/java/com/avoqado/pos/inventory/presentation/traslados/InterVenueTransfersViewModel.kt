@@ -17,6 +17,7 @@ import com.avoqado.pos.inventory.data.transfers.ReceiveTransferBody
 import com.avoqado.pos.inventory.data.transfers.TransferMode
 import com.avoqado.pos.inventory.data.transfers.TransferPickerRawMaterial
 import com.avoqado.pos.inventory.data.transfers.TransferStatus
+import com.avoqado.pos.inventory.data.transfers.pendienteDeRecibir
 import com.avoqado.pos.inventory.domain.StockRefresher
 import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -142,10 +143,8 @@ class InterVenueTransfersViewModel @Inject constructor(
     fun openReceive(transferId: String) {
         val d = _detail.value ?: return
         _receiveLines.value = d.items.map { item ->
-            val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
-            val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
-            // Redondeado como se propone: si no, «0.9» sería «más de lo despachado» (0.8999999999999999).
-            val pending = trimNumber((dispatched - received).coerceAtLeast(0.0)).toDouble()
+            // Sin lo que el panel ya cerró como diferencia (hz:385fe583:D3): el servidor rechazaría proponerlo.
+            val pending = pendienteDeRecibir(d, item)
             ReceiveLine(
                 itemId = item.id,
                 materialName = item.destinationRawMaterial.name,
