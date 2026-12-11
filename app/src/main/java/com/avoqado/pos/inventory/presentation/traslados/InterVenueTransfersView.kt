@@ -57,7 +57,7 @@ import com.avoqado.pos.inventory.data.transfers.InterVenueTransferDetail
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferListItem
 import com.avoqado.pos.inventory.data.transfers.TransferAction
 import com.avoqado.pos.inventory.data.transfers.TransferStatus
-import com.avoqado.pos.inventory.data.transfers.availableTransferActions
+import com.avoqado.pos.inventory.data.transfers.allowedTransferActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
@@ -270,10 +270,9 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
 
         val isSource = d.sourceVenueId == viewModel.currentVenueId
         val isDestination = d.destinationVenueId == viewModel.currentVenueId
-        val actions = if (viewModel.roleManager.canDecideInventoryTransfers) {
-            availableTransferActions(d.status, isSource = isSource, isDestination = isDestination)
-        } else {
-            emptySet()
+        // Cada botón pide el permiso de su ruta (hz:def4cf7a:D2), no uno solo para todos.
+        val actions = allowedTransferActions(d.status, isSource = isSource, isDestination = isDestination) {
+            viewModel.roleManager.canDoInventoryTransfer(it)
         }
 
         LazyColumn(
