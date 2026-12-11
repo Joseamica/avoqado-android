@@ -520,6 +520,8 @@ data class AppliedOrderDiscount(
      * quitar. El diálogo «Descuentos» enseña su «Quitar» en gris con la razón. Un SERVIDOR viejo no lo manda: queda `false`, como hoy.
      */
     val congeladoPorVales: Boolean = false,
+    /** hz:39c8d06e:D2: el del catálogo (null en el manual, o con un SERVIDOR viejo). Con él «Disponibles» quita lo ya puesto. */
+    val discountId: String? = null,
 )
 
 @Serializable

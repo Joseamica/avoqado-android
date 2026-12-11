@@ -2123,9 +2123,13 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val sinCola = pideAprobacion || conGerente
-        viewModelScope.launch {
+        // hz:39c8d06e:D2: un toque, un envío, y «Aplicando…» mientras el SERVIDOR contesta (colgado, tarda más de un minuto en rendirse).
+        unSoloEnvio(discountId) {
             mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo) }}.fold(
-                onSuccess = { showMessage("Descuento aplicado"); repository.refresh(vId) },
+                onSuccess = {
+                    showMessage("Descuento aplicado")
+                    viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+                },
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
                     else if (conGerente && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_MANUAL_SIN_RESPUESTA)

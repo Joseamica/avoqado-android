@@ -3504,18 +3504,21 @@ private fun OrderDiscountsDialog(
                 }
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text("Disponibles", fontWeight = FontWeight.SemiBold)
-                if (available.isEmpty()) {
+                // hz:39c8d06e:D2: lo que ya está arriba en «Aplicados» no se vuelve a ofrecer (como en «Cobros por servicio»).
+                val disponibles = descuentosSinAplicar(available, applied, quitados)
+                if (disponibles.isEmpty()) {
                     Text(
-                        "No hay descuentos de orden configurados.",
+                        if (available.isEmpty()) "No hay descuentos de orden configurados." else "Todos los descuentos ya están en la cuenta.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                available.forEach { d ->
+                disponibles.forEach { d ->
+                    val libre = !aplicandoCupon && enCurso == null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !aplicandoCupon) { onApply(d.id) }
+                            .clickable(enabled = libre) { onApply(d.id) }
                             .padding(vertical = AvoqadoTheme.spacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -3535,7 +3538,10 @@ private fun OrderDiscountsDialog(
                                 )
                             }
                         }
-                        Text("Aplicar", color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            if (enCurso == d.id) "Aplicando…" else "Aplicar",
+                            color = if (libre) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
