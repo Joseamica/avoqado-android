@@ -686,7 +686,7 @@ private fun OptionPickerDialog(
     }
 }
 
-// MARK: - Recibir (mermas = recibir menos de lo despachado)
+// MARK: - Recibir (lo que no llega queda pendiente; se cierra en el panel con «Cerrar diferencia»)
 
 @Composable
 private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, transferId: String) {
@@ -705,7 +705,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
         ) {
             item {
                 Text(
-                    "Confirma lo que llegó. Si recibes menos de lo enviado, la diferencia queda registrada como merma en tránsito.",
+                    "Confirma lo que llegó. Si recibes menos de lo enviado, lo que falta queda pendiente: recíbelo cuando llegue o ciérralo en el panel con «Cerrar diferencia».",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -737,7 +737,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                     if (entered != null && entered < line.dispatched) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Merma: ${InterVenueTransfersViewModel.trimNumber(line.dispatched - entered)} ${line.unit}",
+                            "Falta: ${InterVenueTransfersViewModel.trimNumber(line.dispatched - entered)} ${line.unit}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Warning,
                             fontWeight = FontWeight.Medium,
