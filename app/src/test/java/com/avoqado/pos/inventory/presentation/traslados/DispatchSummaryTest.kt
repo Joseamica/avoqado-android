@@ -36,11 +36,14 @@ class DispatchSummaryTest {
                 item("3", "Vasos", "100", "UNIT"),
                 item("4", "Cable", "1.234", "METER"),
                 item("5", "Roto", "no-es-numero", "kg"),
+                item("6", "Servilletas", "2", "BOX"),
+                item("7", "Salsa", "4", "JAR"),
+                item("8", "Refresco", "1", "CASE"),
             ),
         )
 
         assertEquals(
-            listOf("Harina · 5 kg", "Leche · 2.5 L", "Vasos · 100", "Cable · 1.234 m"),
+            listOf("Harina · 5 kg", "Leche · 2.5 L", "Vasos · 100 pza", "Cable · 1.234 m", "Servilletas · 2 caja", "Salsa · 4 frasco", "Refresco · 1 caja"),
             InterVenueTransfersViewModel.dispatchSummary(detail),
         )
     }

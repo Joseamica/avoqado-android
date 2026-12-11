@@ -137,5 +137,7 @@ object TextosMerma {
         "BOTTLE" to "bot",
         "BAG" to "bolsa",
         "CAN" to "lata",
+        "CASE" to "caja",
+        "JAR" to "frasco",
     )
 }

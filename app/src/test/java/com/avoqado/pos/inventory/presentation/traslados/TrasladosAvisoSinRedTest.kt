@@ -1,0 +1,50 @@
+package com.avoqado.pos.inventory.presentation.traslados
+
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.inventory.data.transfers.InterVenueTransferApi
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import java.io.IOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+
+/** Sin red, Traslados avisa en español: antes salía «Failed to connect to /127.0.0.1:3008» (hz:def4cf7a:D1). */
+@OptIn(ExperimentalCoroutinesApi::class)
+class TrasladosAvisoSinRedTest {
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private val api = mockk<InterVenueTransferApi>(relaxed = true)
+
+    private fun vm() = InterVenueTransfersViewModel(api, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+
+    private fun avisoAlAprobar(fallo: Exception): String? {
+        coEvery { api.approve(any()) } returns Result.failure(fallo)
+        return vm().also { it.approve("t1") }.error.value
+    }
+
+    @Test
+    fun `una acción sin red pide mirar el traslado antes de repetir, también si se perdió la respuesta`() = runTest {
+        val esperado = "Sin conexión. Revisa la red y mira cómo quedó el traslado antes de repetir."
+        assertEquals(esperado, avisoAlAprobar(ConnectException("Failed to connect to /127.0.0.1:3008")))
+        assertEquals(esperado, avisoAlAprobar(SocketTimeoutException("timeout")))
+        assertEquals(esperado, avisoAlAprobar(IOException("unexpected end of stream on http://x/...")))
+    }
+
+    @Test
+    fun `lo que el servidor rechaza se dice tal cual`() = runTest {
+        assertEquals("No hay existencia de Harina", avisoAlAprobar(IllegalStateException("No hay existencia de Harina")))
+    }
+
+    @Test
+    fun `leer sin red sólo pide intentar de nuevo`() = runTest {
+        coEvery { api.list() } returns Result.failure(ConnectException("Failed to connect to /127.0.0.1:3008"))
+        assertEquals("Sin conexión. Revisa la red e inténtalo de nuevo.", vm().also { it.refresh() }.error.value)
+    }
+}
