@@ -382,6 +382,8 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                 isDestination = d.destinationVenueId == viewModel.currentVenueId,
             )
     }
+    // Si deja de ser despachable con la ventana abierta, se olvida la intención: una respuesta vieja no la vuelve a abrir.
+    LaunchedEffect(toDispatch == null) { if (toDispatch == null) confirmDispatch = false }
     if (confirmDispatch && toDispatch != null) {
         AvoqadoDialog(
             title = "¿Despachar traslado?",
