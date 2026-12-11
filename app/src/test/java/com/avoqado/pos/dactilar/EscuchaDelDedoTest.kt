@@ -246,7 +246,10 @@ class EscuchaDelDedoTest {
             paso = "3"; val teclado = oir(e)
             paso = "4"; assertEquals(PON_TU_DEDO, teclado.avisos.siguiente())
 
-            paso = "5"; val antes = lector.iniciadas.get()
+            // El aviso sale ANTES de abrir la toma: sin esperarla, «antes» podía leerse en 0 y la toma del teclado pasaba por la del
+            // candado; el dedo le llegaba al teclado, que ya no era dueño, y se tiraba (CI 11-dic: paso 10, iniciadas=2 capturando=1).
+            paso = "5"; unaTomaNueva(0)
+            val antes = lector.iniciadas.get()
             paso = "6"; val candado = oir(e, Prioridad.CANDADO)
             paso = "7"; assertEquals(PON_TU_DEDO, candado.avisos.siguiente())
             paso = "8"; unaTomaNueva(antes)   // el teclado soltó su toma y el candado abrió la suya
