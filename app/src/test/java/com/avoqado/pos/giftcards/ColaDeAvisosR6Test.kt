@@ -24,9 +24,10 @@ class ColaDeAvisosR6Test {
         val venta=dir?.let { File(it,"app/src/main/java/com/avoqado/pos/giftcards/presentation/VentaPorRecuperar.kt").readText().replace(Regex("\\s+"), "") }
         val fuente=raiz ?: throw AssertionError("Falta raiz")
         assertTrue(fuente.contains("cuentaConSaldoDeArranquebyrememberSaveable"))
-        // hz:a23ac506:D1: con la caja tapada (bloqueo de pantalla) los avisos de saldo esperan a que se destape.
-        assertTrue(fuente.contains("otraPantallaAbierta=tapada||resultadosDeTarjetas.isNotEmpty()||cuentaConSaldoDeArranque!=null"))
-        assertTrue(fuente.contains("LaunchedEffect(resultadosRecuperados,pendientesDeTarjetas,tapada){if(tapada)return@LaunchedEffect"))
-        assertTrue(venta!!.contains("PantallaDelPos.tapada.collectAsState()if(tapada)return"))
+        // hz:a23ac506:D1: con la caja tapada (bloqueo de pantalla) los avisos de saldo esperan a que se destape; hz:d1835da2:D1: y
+        // en el arranque, hasta que el candado decide.
+        assertTrue(fuente.contains("otraPantallaAbierta=avisosEsperan||resultadosDeTarjetas.isNotEmpty()||cuentaConSaldoDeArranque!=null"))
+        assertTrue(fuente.contains("LaunchedEffect(resultadosRecuperados,pendientesDeTarjetas,avisosEsperan){if(avisosEsperan)return@LaunchedEffect"))
+        assertTrue(venta!!.contains("PantallaDelPos.avisosEsperan.collectAsState()if(avisosEsperan)return"))
     }
 }

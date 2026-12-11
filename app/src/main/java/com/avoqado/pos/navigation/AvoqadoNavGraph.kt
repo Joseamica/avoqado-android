@@ -391,7 +391,8 @@ private fun MainScaffold(
         if (rutaConocida) com.avoqado.pos.bloqueo.PantallaDelPos.rutaConocida.value = true
     }
     DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
-    val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
+    // Los avisos que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
     fun navigateToTab(tab: MainTab) {
         navController.navigate(tab.route) {
@@ -468,8 +469,8 @@ private fun MainScaffold(
     }
     // hz:a23ac506:D1: con la caja tapada el resultado que se abre solo espera a que se destape (si ya estaba abierto, queda debajo
     // del candado con lo tecleado).
-    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas, tapada) {
-        if (tapada) return@LaunchedEffect
+    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas, avisosEsperan) {
+        if (avisosEsperan) return@LaunchedEffect
         pendientesDeTarjetas.filter { it.venueId == entryPoint.secureStorage().venueId && it.tipo == "GIFT_CARD_SALE" &&
             it.llave in resultadosRecuperados && it.llave !in resultadosVistos }.forEach { s -> s.orderId?.let(::abrirResultadoDeTarjetas) }
     }
@@ -506,7 +507,7 @@ private fun MainScaffold(
         }
     }
     // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
-    forbiddenDialog?.takeIf { !tapada }?.let { aviso ->
+    forbiddenDialog?.takeIf { !avisosEsperan }?.let { aviso ->
         AvoqadoDialog(
             title = aviso.titulo,
             description = aviso.mensaje,
@@ -588,7 +589,7 @@ private fun MainScaffold(
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        otraPantallaAbierta = tapada || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
+        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 

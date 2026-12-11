@@ -57,7 +57,9 @@ class CandadoDePantallaTest {
         var entradas = 0
 
         override fun ajuste() = ajuste
-        override fun sesion() = sesion
+        /** Lo que pasa al leer la sesión (p. ej. el disco truena). */
+        var alLeerLaSesion: () -> Unit = {}
+        override fun sesion(): SesionDelCandado? { alLeerLaSesion(); return sesion }
         override fun sello() = sello
         override fun nombre() = "Ana López"
         override fun pinDeLaSesion() = pin
@@ -123,6 +125,7 @@ class CandadoDePantallaTest {
         PantallaDelPos.enRaiz.value = false
         PantallaDelPos.rutaConocida.value = false
         PantallaDelPos.soltarTapada()
+        PantallaDelPos.marcarArranqueDecidido(true)
     }
 
     /** Pasan [ms] en reposo, con un tic por segundo (el del aparato). */
@@ -324,6 +327,55 @@ class CandadoDePantallaTest {
         candado.decidirArranque()
         assertFalse(candado.estado.value.cubriendoArranque)
         assertFalse(candado.estado.value.tapada)
+    }
+
+    // hz:d1835da2:D1: un aviso que se abre solo («Cobro con saldo recuperado», un anuncio, el 403) salía encima de la pantalla de
+    // arranque, contaba como ventana abierta y la caja arrancaba sin PIN. Ahora los avisos esperan hasta que el arranque decide.
+
+    @Test fun `P1 los avisos esperan mientras el arranque decide y siguen esperando si arranca tapada`() = runTest {
+        PantallaDelPos.marcarArranqueDecidido(false)
+        PantallaDelPos.rutaConocida.value = false
+        assertTrue("Proceso nuevo: los avisos esperan desde el primer cuadro", PantallaDelPos.avisosEsperan.value)
+        val vigila = launch { candado.decidirArranque() }
+        runCurrent()
+        assertTrue("Con la pantalla de arranque los avisos esperan", PantallaDelPos.avisosEsperan.value)
+        PantallaDelPos.rutaConocida.value = true
+        vigila.join()
+        assertTrue(candado.estado.value.tapada)
+        assertTrue("Arrancó tapada: los avisos siguen esperando al PIN", PantallaDelPos.avisosEsperan.value)
+        assertEquals(ResultadoDelDestape.ABIERTA, candado.destapar("1234"))
+        assertFalse("Con el PIN, los avisos salen", PantallaDelPos.avisosEsperan.value)
+    }
+
+    @Test fun `P1 si el arranque decide normal los avisos salen`() = runTest {
+        PantallaDelPos.marcarArranqueDecidido(false)
+        PantallaDelPos.cobroAbierto.value = true
+        candado.decidirArranque()
+        assertFalse(candado.estado.value.tapada)
+        assertFalse(PantallaDelPos.avisosEsperan.value)
+    }
+
+    @Test fun `P1 sin el candado armado los avisos salen en cuanto arranca`() = runTest {
+        PantallaDelPos.marcarArranqueDecidido(false)
+        fuente.verificador = null
+        candado.decidirArranque()
+        assertFalse(PantallaDelPos.avisosEsperan.value)
+    }
+
+    @Test fun `P1 si la caja nunca se compone los avisos no se quedan esperando`() = runTest {
+        PantallaDelPos.marcarArranqueDecidido(false)
+        PantallaDelPos.rutaConocida.value = false
+        val vigila = launch { candado.decidirArranque() }
+        advanceTimeBy(CandadoDePantalla.TOPE_DEL_ARRANQUE_MS + 1)
+        vigila.join()
+        assertFalse(PantallaDelPos.avisosEsperan.value)
+    }
+
+    @Test fun `P1 si leer la sesion truena los avisos no se quedan esperando`() = runTest {
+        PantallaDelPos.marcarArranqueDecidido(false)
+        fuente.alLeerLaSesion = { error("disco") }
+        runCatching { candado.decidirArranque() }
+        assertFalse(PantallaDelPos.avisosEsperan.value)
     }
 
     // MARK: - Destapar

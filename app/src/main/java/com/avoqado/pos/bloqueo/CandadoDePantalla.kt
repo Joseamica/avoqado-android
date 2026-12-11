@@ -148,18 +148,24 @@ class CandadoDePantalla internal constructor(
     internal suspend fun decidirArranque() {
         if (arranqueDecidido) return
         arranqueDecidido = true
-        val sesion = fuente.sesion()
-        sidVisto = sesion?.sid
-        if (armadoAhora(sesion) != Armado.ARMADO) return
-        _estado.update { it.copy(cubriendoArranque = true) }
+        // Hasta aquí los avisos que se abren solos esperan (hz:d1835da2:D1): si arranca tapada siguen esperando, porque [tapar] marca la
+        // caja antes de este `finally`; por cualquier otro camino, incluso si algo truena, salen.
         try {
-            // ponytail: tope de seguridad para no dejar la pantalla de arranque para siempre si la caja nunca se compone; pasado el
-            // tope arranca normal y el reloj espera al reposo.
-            withTimeoutOrNull(TOPE_DEL_ARRANQUE_MS) { PantallaDelPos.rutaConocida.first { it } } ?: return
-            val listo = suspend { armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales()) }
-            if (listo()) tapar(listo)
+            val sesion = fuente.sesion()
+            sidVisto = sesion?.sid
+            if (armadoAhora(sesion) != Armado.ARMADO) return
+            _estado.update { it.copy(cubriendoArranque = true) }
+            try {
+                // ponytail: tope de seguridad para no dejar la pantalla de arranque para siempre si la caja nunca se compone; pasado el
+                // tope arranca normal y el reloj espera al reposo.
+                withTimeoutOrNull(TOPE_DEL_ARRANQUE_MS) { PantallaDelPos.rutaConocida.first { it } } ?: return
+                val listo = suspend { armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales()) }
+                if (listo()) tapar(listo)
+            } finally {
+                _estado.update { it.copy(cubriendoArranque = false) }
+            }
         } finally {
-            _estado.update { it.copy(cubriendoArranque = false) }
+            PantallaDelPos.marcarArranqueDecidido()
         }
     }
 
