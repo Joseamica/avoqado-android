@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.tables.data.categoriaDelCatalogo
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -753,7 +754,7 @@ class TableOrderViewModel @Inject constructor(
             PendingLine(CartItem(
                 type = CartItemType.ProductItem(selection.opcion.productId), name = selection.opcion.productName.ifBlank { promotion.name },
                 subtitle = "${promotion.name} · ${snapshot.label}", unitPrice = prices[index], quantity = selection.opcion.quantity.coerceAtLeast(1),
-                categoryId = product?.categoryId, imageUrl = product?.imageUrl,
+                categoryId = product?.let { categoriaDelCatalogo(it) }, imageUrl = product?.imageUrl,
                 selectedModifiers = if (selection.grupo.id in piezasConExtras) extras[selection.grupo.id].orEmpty() else emptyList(), comboConExtras = selection.grupo.id in piezasConExtras,
                 promotionInstanceId = instance, promotionId = promotion.id, promotionName = promotion.name,
                 promotionGroupId = selection.grupo.id, promotionOptionId = selection.opcion.id, serviceCourse = snapshot,
@@ -1158,7 +1159,7 @@ class TableOrderViewModel @Inject constructor(
                     unitPrice = product.priceInCents,
                     imageUrl = product.imageUrl,
                     colorHex = product.color,
-                    categoryId = product.categoryId,
+                    categoryId = categoriaDelCatalogo(product),
                     serviceCourse = selectedSnapshot(),
                 ),
                 course = course,
@@ -1188,7 +1189,7 @@ class TableOrderViewModel @Inject constructor(
                 quantity = quantity,
                 imageUrl = product.imageUrl,
                 colorHex = product.color,
-                categoryId = product.categoryId,
+                categoryId = categoriaDelCatalogo(product),
                 selectedModifiers = modifiers,
                 itemNote = note,
                 isCortesia = isCortesia,
@@ -1353,7 +1354,10 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: run { onDone(false, "No hay mesa activa"); return }
         val vId = venueId ?: return
         if (_isSending.value) return
-        val lines = _pending.value
+        // D24: la categoría decide la estación; un renglón que nació sin ella (catálogo aún sin el producto, borrador viejo)
+        // la toma del catálogo AQUÍ, una sola vez: la comanda, el borrador, «Servicio y entregas» y la reimpresión usan la misma
+        // (Codex r2: completarla después al imprimir hacía que papel y pantalla eligieran estaciones distintas).
+        val lines = _pending.value.map(::conCategoriaDelCatalogo)
         if (lines.isEmpty()) {
             onDone(false, "Agrega productos para enviar")
             return
@@ -3022,7 +3026,7 @@ class TableOrderViewModel @Inject constructor(
                             productId = item.productId,
                             // D18: la línea de la cuenta no trae la categoría; sale del catálogo guardado, como en la
                             // primera impresión (el carrito la toma de `product.categoryId`).
-                            categoryId = item.productId?.let { productsRepository.getProduct(it)?.categoryId },
+                            categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } },
                             productName = item.productName ?: "Artículo",
                             quantity = item.quantity,
                             modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
@@ -3159,7 +3163,7 @@ class TableOrderViewModel @Inject constructor(
                 RoutableItem(
                     orderItemId = item.id,
                     productId = item.productId,
-                    categoryId = item.productId?.let { productsRepository.getProduct(it)?.categoryId }, // D18, como reimprimir
+                    categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
                     productName = item.productName ?: "Artículo",
                     quantity = item.quantity,
                     modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
@@ -3183,6 +3187,14 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** D24: el renglón sin categoría la toma del catálogo guardado (plana o anidada); si el catálogo no la trae, se queda igual. */
+    private fun conCategoriaDelCatalogo(line: PendingLine): PendingLine {
+        if (line.item.categoryId != null) return line
+        val productId = (line.item.type as? CartItemType.ProductItem)?.productId ?: return line
+        val categoria = productsRepository.getProduct(productId)?.let { categoriaDelCatalogo(it) } ?: return line
+        return line.copy(item = line.item.copy(categoryId = categoria))
+    }
+
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
      *  enviados de ese curso como líneas PENDIENTES (nueva ronda). */
     fun repeatCourse(course: String?) {
@@ -3193,7 +3205,9 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val copies = try {
-            com.avoqado.pos.tables.data.buildRepeatedTableLines(courseItems).map { PendingLine(it, course) }
+            com.avoqado.pos.tables.data.buildRepeatedTableLines(courseItems) { id ->
+                productsRepository.getProduct(id)?.let { categoriaDelCatalogo(it) }
+            }.map { PendingLine(it, course) }
         } catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         pendingLines = _pending.value + copies
         _selectedCourse.value = course
