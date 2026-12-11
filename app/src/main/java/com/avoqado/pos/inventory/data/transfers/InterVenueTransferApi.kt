@@ -8,6 +8,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -120,7 +123,21 @@ class InterVenueTransferApi @Inject constructor(
             Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
             // 502-504 los contesta el intermediario, no Avoqado: no se sabe si la acción entró. Es «sin conexión».
             if (code in 502..504) throw IOException("HTTP $code")
-            error(apiErrorMessage(code, body))
+            val mensaje = apiErrorMessage(code, body)
+            // 409 con ese código = otro encargado ya cambió el traslado. Los demás 409 (falta existencia, llave repetida)
+            // siguen siendo un rechazo normal: el traslado no cambió.
+            if (code == 409 && esRechazoPorTrasladoYaCambiado(body)) throw TrasladoYaCambio(mensaje)
+            error(mensaje)
         }
     }
 }
+
+/** El SERVIDOR contestó 409 «el traslado ya cambió» (otro encargado lo canceló, despachó o recibió). */
+class TrasladoYaCambio(message: String) : IllegalStateException(message)
+
+private val jsonDelRechazo = Json { ignoreUnknownKeys = true }
+
+/** `{ code: "TRANSFER_STATE_CHANGED", … }` → true; cualquier otro cuerpo → false. */
+internal fun esRechazoPorTrasladoYaCambiado(body: String): Boolean = runCatching {
+    jsonDelRechazo.parseToJsonElement(body).jsonObject["code"]?.jsonPrimitive?.contentOrNull == "TRANSFER_STATE_CHANGED"
+}.getOrDefault(false)

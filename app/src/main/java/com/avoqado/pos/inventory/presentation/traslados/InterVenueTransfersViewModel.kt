@@ -9,6 +9,7 @@ import com.avoqado.pos.inventory.data.transfers.CreateTransferInput
 import com.avoqado.pos.inventory.data.transfers.CreateTransferItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchTransferBody
+import com.avoqado.pos.inventory.data.transfers.TrasladoYaCambio
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferApi
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferDetail
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferListItem
@@ -124,6 +125,7 @@ class InterVenueTransfersViewModel @Inject constructor(
     fun openList() {
         _screen.value = TrasladosScreen.List
         _detail.value = null
+        lecturaDeDetalle++ // la lectura del detalle que sigue en camino ya no es de nadie
         refresh()
     }
 
@@ -169,23 +171,36 @@ class InterVenueTransfersViewModel @Inject constructor(
 
     // MARK: - Data
 
+    // Gana la lectura más nueva: una respuesta que llega después de otra pedida más tarde (o después de salir del
+    // detalle) se descarta y no vuelve a poner un estado viejo (D2, Codex r3-r4).
+    private var lecturaDeLista = 0
+    private var lecturaDeDetalle = 0
+
     fun refresh() {
+        val mia = ++lecturaDeLista
         viewModelScope.launch {
             _isLoading.value = true
             api.list()
-                .onSuccess { page -> _transfers.value = page.items }
-                .onFailure { _error.value = aviso(it) }
-            _isLoading.value = false
+                .onSuccess { page -> if (mia == lecturaDeLista) _transfers.value = page.items }
+                // Un aviso que ya está en pantalla (p. ej. «ya está cancelado») no se tapa: se le suma que la lista
+                // no se actualizó, para que nadie confíe en las filas viejas.
+                .onFailure { e ->
+                    if (mia != lecturaDeLista) return@onFailure
+                    val previo = _error.value
+                    _error.value = if (previo == null) aviso(e) else "$previo\n\nLa lista no se pudo actualizar. ${aviso(e)}"
+                }
+            if (mia == lecturaDeLista) _isLoading.value = false
         }
     }
 
     private fun loadDetail(transferId: String) {
+        val mia = ++lecturaDeDetalle
         viewModelScope.launch {
             _isLoading.value = true
             api.get(transferId)
-                .onSuccess { _detail.value = it }
-                .onFailure { _error.value = aviso(it) }
-            _isLoading.value = false
+                .onSuccess { if (mia == lecturaDeDetalle) _detail.value = it }
+                .onFailure { if (mia == lecturaDeDetalle) _error.value = aviso(it) }
+            if (mia == lecturaDeDetalle) _isLoading.value = false
         }
     }
 
@@ -325,6 +340,7 @@ class InterVenueTransfersViewModel @Inject constructor(
         block: suspend () -> Result<InterVenueTransferDetail>,
     ) {
         if (_isMutating.value) return
+        val idAlTocar = trasladoEnPantalla() // null en «Nueva solicitud»
         viewModelScope.launch {
             _isMutating.value = true
             block()
@@ -335,9 +351,21 @@ class InterVenueTransfersViewModel @Inject constructor(
                     refresh()
                     if (movesStock) stockRefresher.refreshAfterStockChange()
                 }
-                .onFailure { _error.value = aviso(it, SIN_RED_AL_CAMBIAR) }
+                .onFailure { e ->
+                    _error.value = aviso(e, SIN_RED_AL_CAMBIAR)
+                    // Otro encargado ya cambió el traslado: lo que la pantalla enseña es viejo (estado y cantidades). Si
+                    // sigue en ESE traslado, vuelve a la lista recargada; al abrirlo de nuevo se lee completo. Un 403,
+                    // otro 409 (falta existencia), un fallo local o la falta de red NO prueban eso (D2, Codex r1-r3).
+                    if (e is TrasladoYaCambio && idAlTocar != null && trasladoEnPantalla() == idAlTocar) openList()
+                }
             _isMutating.value = false
         }
+    }
+
+    private fun trasladoEnPantalla(): String? = when (val pantalla = _screen.value) {
+        is TrasladosScreen.Detail -> pantalla.transferId
+        is TrasladosScreen.Receive -> pantalla.transferId
+        else -> null
     }
 
     /**
@@ -347,7 +375,8 @@ class InterVenueTransfersViewModel @Inject constructor(
     private fun aviso(e: Throwable, sinRed: String = SIN_RED): String =
         if (e is IOException) sinRed else ServerErrorText.humanize(e)
 
-    fun consumeError() { _error.value = null }
+    /** Cierra sólo el aviso que el encargado vio: si mientras tanto se le sumó algo (la lista no se actualizó), se queda. */
+    fun consumeError(visto: String? = null) { if (visto == null || _error.value == visto) _error.value = null }
     fun consumeSuccess() { _successMessage.value = null }
 
     companion object {
