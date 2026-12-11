@@ -124,22 +124,20 @@ class InterVenueTransferApi @Inject constructor(
             // 502-504 los contesta el intermediario, no Avoqado: no se sabe si la acción entró. Es «sin conexión».
             if (code in 502..504) throw IOException("HTTP $code")
             val mensaje = apiErrorMessage(code, body)
-            // 409 con ese código = otro encargado ya cambió el traslado; el SERVIDOR manda su estado actual. Los demás 409
-            // (falta existencia, llave repetida) siguen siendo un rechazo normal: el traslado no cambió.
-            if (code == 409) estadoActualDelRechazo(body)?.let { throw TrasladoYaCambio(mensaje, it) }
+            // 409 con ese código = otro encargado ya cambió el traslado. Los demás 409 (falta existencia, llave repetida)
+            // siguen siendo un rechazo normal: el traslado no cambió.
+            if (code == 409 && esRechazoPorTrasladoYaCambiado(body)) throw TrasladoYaCambio(mensaje)
             error(mensaje)
         }
     }
 }
 
-/** El SERVIDOR contestó 409 «el traslado ya cambió»: [estado] es el que tiene ahora (REQUESTED, CANCELLED…). */
-class TrasladoYaCambio(message: String, val estado: String) : IllegalStateException(message)
+/** El SERVIDOR contestó 409 «el traslado ya cambió» (otro encargado lo canceló, despachó o recibió). */
+class TrasladoYaCambio(message: String) : IllegalStateException(message)
 
 private val jsonDelRechazo = Json { ignoreUnknownKeys = true }
 
-/** `{ code: "TRANSFER_STATE_CHANGED", details: { status } }` → el estado; cualquier otro cuerpo → null. */
-internal fun estadoActualDelRechazo(body: String): String? = runCatching {
-    val raiz = jsonDelRechazo.parseToJsonElement(body).jsonObject
-    if (raiz["code"]?.jsonPrimitive?.contentOrNull != "TRANSFER_STATE_CHANGED") return@runCatching null
-    raiz["details"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-}.getOrNull()
+/** `{ code: "TRANSFER_STATE_CHANGED", … }` → true; cualquier otro cuerpo → false. */
+internal fun esRechazoPorTrasladoYaCambiado(body: String): Boolean = runCatching {
+    jsonDelRechazo.parseToJsonElement(body).jsonObject["code"]?.jsonPrimitive?.contentOrNull == "TRANSFER_STATE_CHANGED"
+}.getOrDefault(false)

@@ -7,7 +7,7 @@ import com.avoqado.pos.inventory.data.transfers.InterVenueTransferApi
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferDetail
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferItem
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferListItem
-import com.avoqado.pos.inventory.data.transfers.estadoActualDelRechazo
+import com.avoqado.pos.inventory.data.transfers.esRechazoPorTrasladoYaCambiado
 import com.avoqado.pos.inventory.data.transfers.TransferRawMaterialRef
 import com.avoqado.pos.inventory.data.transfers.TransferListPage
 import com.avoqado.pos.inventory.data.transfers.TransferVenue
@@ -24,7 +24,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.io.IOException
@@ -32,8 +34,9 @@ import java.io.IOException
 /**
  * D2 (hz:385fe583): la tablet enseña un traslado «Aprobado», otro encargado lo cancela en el panel, y al tocar «Despachar»
  * el SERVIDOR dice que no (409 con su código y el estado actual). El texto salía, pero el detalle seguía en «Aprobado».
- * Ahora el estado del rechazo se pone en pantalla sin otra lectura; un 403, otro 409 (falta de existencia) o la falta de
- * red no prueban que el traslado cambió (Codex r1 y r2).
+ * Ahora sale el aviso y la tablet vuelve a la lista, que se recarga; al abrir otra vez el traslado llega completo y con
+ * su estado real (dirección A del founder tras Codex r3). Un 403, otro 409 (falta de existencia) o la falta de red no
+ * prueban que el traslado cambió: ahí la pantalla no se mueve (Codex r1 y r2).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class InterVenueTransferRechazoTest {
@@ -42,7 +45,7 @@ class InterVenueTransferRechazoTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private val api = mockk<InterVenueTransferApi>(relaxed = true)
-    private val venue = TransferVenue(id = "venue-1", name = "BAE Centro")
+    private val venue = TransferVenue(id = "venue-1", name = "Sucursal Centro")
     private val rechazo = "No se puede despachar este traslado: ya está cancelado."
 
     private fun traslado(estado: String) = InterVenueTransferDetail(
@@ -52,7 +55,7 @@ class InterVenueTransferRechazoTest {
         status = estado,
         sourceVenueId = "venue-2",
         destinationVenueId = "venue-1",
-        sourceVenue = TransferVenue(id = "venue-2", name = "CEDIS"),
+        sourceVenue = TransferVenue(id = "venue-2", name = "Almacén"),
         destinationVenue = venue,
         items = listOf(
             InterVenueTransferItem(
@@ -66,9 +69,10 @@ class InterVenueTransferRechazoTest {
         ),
     )
 
-    private fun viewModel(): InterVenueTransfersViewModel {
+    // venue-2 es el ORIGEN (ahí aparece «Despachar»); venue-1 el DESTINO (ahí aparece «Recibir»).
+    private fun viewModel(venueId: String = "venue-2"): InterVenueTransfersViewModel {
         val storage = mockk<SecureStorage>(relaxed = true)
-        every { storage.venueId } returns "venue-1"
+        every { storage.venueId } returns venueId
         return InterVenueTransfersViewModel(
             api = api,
             secureStorage = storage,
@@ -84,79 +88,61 @@ class InterVenueTransferRechazoTest {
         status = estado,
         sourceVenueId = "venue-2",
         destinationVenueId = "venue-1",
-        sourceVenue = TransferVenue(id = "venue-2", name = "CEDIS"),
+        sourceVenue = TransferVenue(id = "venue-2", name = "Almacén"),
         destinationVenue = venue,
     )
 
     @Test
-    fun `409 al despachar - el estado que manda el servidor se pone en pantalla sin otra lectura`() = runTest {
-        coEvery { api.list() } returns Result.success(TransferListPage())
+    fun `409 al despachar - aviso y la tablet vuelve a la lista recargada`() = runTest {
+        coEvery { api.list() } returns Result.success(TransferListPage(items = listOf(fila("CANCELLED"))))
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo, "CANCELLED"))
+        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
         val vm = viewModel()
         vm.openDetail("tr-1")
-        assertEquals("APPROVED", vm.detail.value?.status)
 
         vm.dispatchAll("tr-1")
 
-        assertEquals("CANCELLED", vm.detail.value?.status)
+        assertEquals(TrasladosScreen.List, vm.screen.value)
+        assertNull(vm.detail.value)
         assertEquals(rechazo, vm.error.value)
         assertEquals(false, vm.isMutating.value)
-        coVerify(exactly = 1) { api.get("tr-1") }
+        assertEquals("CANCELLED", vm.transfers.value.single().status)
+        coVerify(exactly = 1) { api.list() }
     }
 
     @Test
-    fun `409 al recibir - sale del formulario y enseña el estado que dijo el servidor`() = runTest {
+    fun `409 al recibir - sale del formulario a la lista`() = runTest {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("IN_TRANSIT"))
         coEvery { api.receive(any(), any()) } returns
-            Result.failure(TrasladoYaCambio("No se puede recibir este traslado: ya está recibido.", "COMPLETED"))
-        val vm = viewModel()
+            Result.failure(TrasladoYaCambio("No se puede recibir este traslado: ya está recibido."))
+        val vm = viewModel(venueId = "venue-1")
         vm.openDetail("tr-1")
         vm.openReceive("tr-1")
 
         vm.submitReceive("tr-1")
 
-        assertEquals(TrasladosScreen.Detail("tr-1"), vm.screen.value)
-        assertEquals("COMPLETED", vm.detail.value?.status)
-        coVerify(exactly = 1) { api.get("tr-1") }
+        assertEquals(TrasladosScreen.List, vm.screen.value)
+        assertNull(vm.detail.value)
     }
 
     @Test
-    fun `409 - la fila de la lista tambien queda con el estado real`() = runTest {
-        coEvery { api.list() } returns Result.success(TransferListPage(items = listOf(fila("APPROVED"))))
-        coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo, "CANCELLED"))
-        val vm = viewModel()
-        vm.refresh()
-        vm.openDetail("tr-1")
-
-        vm.dispatchAll("tr-1")
-
-        assertEquals("CANCELLED", vm.transfers.value.single().status)
-    }
-
-    @Test
-    fun `una lectura vieja del mismo traslado no vuelve a poner el estado anterior`() = runTest {
-        val puerta = CompletableDeferred<Unit>()
-        coEvery { api.list() } returns Result.success(TransferListPage())
+    fun `al volver a abrir el traslado se lee completo con su estado real`() = runTest {
         var lecturas = 0
-        coEvery { api.get("tr-1") } coAnswers {
-            if (++lecturas == 1) Result.success(traslado("APPROVED")) else { puerta.await(); Result.success(traslado("APPROVED")) }
-        }
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo, "CANCELLED"))
+        coEvery { api.list() } returns Result.success(TransferListPage())
+        coEvery { api.get("tr-1") } coAnswers { Result.success(traslado(if (++lecturas == 1) "APPROVED" else "CANCELLED")) }
+        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
         val vm = viewModel()
-        vm.openDetail("tr-1") // primera lectura: APPROVED
-        vm.openDetail("tr-1") // segunda lectura queda esperando la puerta
-
+        vm.openDetail("tr-1")
         vm.dispatchAll("tr-1")
-        puerta.complete(Unit) // llega tarde, con el estado de antes
+
+        vm.openDetail("tr-1")
 
         assertEquals("CANCELLED", vm.detail.value?.status)
     }
 
     @Test
-    fun `un rechazo que no dice que el traslado cambio (permiso, falta de existencia) no toca el estado`() = runTest {
+    fun `un rechazo que no dice que el traslado cambio (permiso, falta de existencia) deja la pantalla igual`() = runTest {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
         coEvery { api.dispatch(any(), any()) } returns Result.failure(IllegalStateException("Existencia insuficiente para despachar"))
@@ -165,13 +151,13 @@ class InterVenueTransferRechazoTest {
 
         vm.dispatchAll("tr-1")
 
+        assertEquals(TrasladosScreen.Detail("tr-1"), vm.screen.value)
         assertEquals("APPROVED", vm.detail.value?.status)
         assertEquals("Existencia insuficiente para despachar", vm.error.value)
-        coVerify(exactly = 1) { api.get("tr-1") }
     }
 
     @Test
-    fun `sin red el estado no cambia y el aviso dice que mire como quedo`() = runTest {
+    fun `sin red la pantalla no se mueve y el aviso dice que mire como quedo`() = runTest {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
         coEvery { api.dispatch(any(), any()) } returns Result.failure(IOException("Failed to connect"))
@@ -180,35 +166,37 @@ class InterVenueTransferRechazoTest {
 
         vm.dispatchAll("tr-1")
 
+        assertEquals(TrasladosScreen.Detail("tr-1"), vm.screen.value)
         assertEquals("APPROVED", vm.detail.value?.status)
         assertEquals("Sin conexión. Revisa la red y mira cómo quedó el traslado antes de repetir.", vm.error.value)
     }
 
     @Test
-    fun `si ya saliste a otra pantalla, el rechazo tardio no pisa lo que estas viendo`() = runTest {
+    fun `si ya abriste otro traslado, el rechazo tardio del primero no te saca de ahi`() = runTest {
         val puerta = CompletableDeferred<Unit>()
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } coAnswers { puerta.await(); Result.failure(TrasladoYaCambio(rechazo, "CANCELLED")) }
+        coEvery { api.get("tr-2") } returns Result.success(traslado("APPROVED").copy(id = "tr-2", number = "TR-002"))
+        coEvery { api.dispatch(any(), any()) } coAnswers { puerta.await(); Result.failure(TrasladoYaCambio(rechazo)) }
         val vm = viewModel()
         vm.openDetail("tr-1")
         vm.dispatchAll("tr-1") // el rechazo queda esperando la puerta
-        vm.openList() // el encargado sale a la lista
+        vm.openList()
+        vm.openDetail("tr-2")
 
         puerta.complete(Unit)
 
-        assertNull(vm.detail.value)
-        assertEquals(TrasladosScreen.List, vm.screen.value)
+        assertEquals(TrasladosScreen.Detail("tr-2"), vm.screen.value)
+        assertEquals("tr-2", vm.detail.value?.id)
+        assertEquals(rechazo, vm.error.value)
     }
 
     @Test
-    fun `el cuerpo del 409 con codigo trae el estado y cualquier otro cuerpo no`() {
-        assertEquals(
-            "CANCELLED",
-            estadoActualDelRechazo("""{"message":"x","code":"TRANSFER_STATE_CHANGED","details":{"status":"CANCELLED"}}"""),
-        )
-        assertNull(estadoActualDelRechazo("""{"message":"Existencia insuficiente"}"""))
-        assertNull(estadoActualDelRechazo("""{"message":"x","code":"OTRO","details":{"status":"CANCELLED"}}"""))
-        assertNull(estadoActualDelRechazo("no es json"))
+    fun `solo el 409 con su codigo dice que el traslado cambio`() {
+        assertTrue(esRechazoPorTrasladoYaCambiado("""{"message":"x","code":"TRANSFER_STATE_CHANGED","details":{"status":"CANCELLED"}}"""))
+        assertTrue(esRechazoPorTrasladoYaCambiado("""{"message":"x","code":"TRANSFER_STATE_CHANGED"}"""))
+        assertFalse(esRechazoPorTrasladoYaCambiado("""{"message":"Existencia insuficiente"}"""))
+        assertFalse(esRechazoPorTrasladoYaCambiado("""{"message":"x","code":"OTRO"}"""))
+        assertFalse(esRechazoPorTrasladoYaCambiado("no es json"))
     }
 }
