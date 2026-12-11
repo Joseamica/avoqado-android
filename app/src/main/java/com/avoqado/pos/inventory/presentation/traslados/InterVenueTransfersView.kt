@@ -382,7 +382,14 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                     PrimaryButton(text = "Aprobar", onClick = { viewModel.approve(d.id) }, isLoading = isMutating)
                 }
                 if (TransferAction.DISPATCH in actions) {
-                    PrimaryButton(text = "Despachar", onClick = { confirmDispatch = true }, isLoading = isMutating)
+                    PrimaryButton(
+                        text = "Despachar",
+                        onClick = {
+                            viewModel.abrirDespacho()
+                            confirmDispatch = true
+                        },
+                        isLoading = isMutating,
+                    )
                 }
                 if (TransferAction.RECEIVE in actions) {
                     PrimaryButton(text = "Recibir…", onClick = { viewModel.openReceive(d.id) }, isLoading = isMutating)
@@ -698,6 +705,32 @@ private fun OptionPickerDialog(
 private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, transferId: String) {
     val lines by viewModel.receiveLines.collectAsState()
     val isMutating by viewModel.isMutating.collectAsState()
+    val repetida by viewModel.repetida.collectAsState()
+
+    // «¿Son otras?» (hz:35560d5d:D1, la misma regla que compras, founder 8-dic «A»): esa misma cantidad entró hace minutos. Nada se
+    // registró todavía: «Sí, llegaron otras» manda la captura con la confirmación; «Ver lo que ya se recibió» vuelve al traslado.
+    repetida?.takeIf { it.transferId == transferId }?.let { r ->
+        AvoqadoDialog(
+            title = "¿Son otras?",
+            onDismiss = { viewModel.cerrarRepetida() },
+            actionButton = {
+                Column {
+                    PrimaryButton(text = "Sí, llegaron otras", onClick = { viewModel.sonOtras(transferId) }, fullWidth = true)
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.verLoRecibido(transferId) },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Ver lo que ya se recibió") }
+                }
+            },
+        ) {
+            Text(
+                text = r.texto + "\n\nSi son las mismas, toca «Ver lo que ya se recibió»: ya están en «Recibido».",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SubHeader(title = "Recibir traslado", onBack = { viewModel.openDetail(transferId) })

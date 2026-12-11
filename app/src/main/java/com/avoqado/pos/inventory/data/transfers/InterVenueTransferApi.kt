@@ -14,7 +14,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
-import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Named
 import javax.inject.Singleton
@@ -25,7 +24,8 @@ import javax.inject.Singleton
  * del contrato del dashboard web (`interVenueTransfer.service.ts`):
  *
  * - Envelope SIEMPRE `{ success, data }` — aquí se desenvuelve `data`.
- * - `dispatch` y `receive` llevan header `Idempotency-Key` (UUID), igual que el web.
+ * - `dispatch` y `receive` llevan header `Idempotency-Key`: la llave de la CAPTURA, que pone quien llama (hz:35560d5d:D1). Si
+ *   cada envío inventara la suya, «Confirmar» otra vez tras perder la respuesta registraría dos veces una recepción parcial.
  * - El server es la autoridad de permisos/feature (INVENTORY_TRACKING +
  *   inventory-transfers:*): un 403/409 se traduce a mensaje en español vía
  *   `apiErrorMessage`.
@@ -66,11 +66,11 @@ class InterVenueTransferApi @Inject constructor(
     suspend fun cancel(id: String, reason: String): Result<InterVenueTransferDetail> =
         action(id, "cancel", json.encodeToString(TransferReasonBody.serializer(), TransferReasonBody(reason)))
 
-    suspend fun dispatch(id: String, body: DispatchTransferBody): Result<InterVenueTransferDetail> =
-        action(id, "dispatch", json.encodeToString(DispatchTransferBody.serializer(), body), idempotent = true)
+    suspend fun dispatch(id: String, body: DispatchTransferBody, llave: String): Result<InterVenueTransferDetail> =
+        action(id, "dispatch", json.encodeToString(DispatchTransferBody.serializer(), body), llave)
 
-    suspend fun receive(id: String, body: ReceiveTransferBody): Result<InterVenueTransferDetail> =
-        action(id, "receive", json.encodeToString(ReceiveTransferBody.serializer(), body), idempotent = true)
+    suspend fun receive(id: String, body: ReceiveTransferBody, llave: String): Result<InterVenueTransferDetail> =
+        action(id, "receive", json.encodeToString(ReceiveTransferBody.serializer(), body), llave)
 
     /**
      * Insumos activos del venue ORIGEN para el picker de crear (requiere membresía
@@ -89,12 +89,12 @@ class InterVenueTransferApi @Inject constructor(
         id: String,
         path: String,
         payload: String,
-        idempotent: Boolean = false,
+        llave: String? = null,
     ): Result<InterVenueTransferDetail> = call {
         val builder = Request.Builder()
             .url("${base() ?: error("No venue")}/$id/$path")
             .post(payload.toRequestBody(jsonMedia))
-        if (idempotent) builder.header("Idempotency-Key", UUID.randomUUID().toString())
+        if (llave != null) builder.header("Idempotency-Key", llave)
         builder.build()
     }.mapCatching { body -> json.decodeFromString(InterVenueTransferDetail.serializer(), unwrap(body)) }
 
@@ -120,7 +120,17 @@ class InterVenueTransferApi @Inject constructor(
             Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
             // 502-504 los contesta el intermediario, no Avoqado: no se sabe si la acción entró. Es «sin conexión».
             if (code in 502..504) throw IOException("HTTP $code")
-            error(apiErrorMessage(code, body))
+            throw RechazoDelServidor(codigoDe(body), body, apiErrorMessage(code, body))
         }
     }
+
+    private fun codigoDe(body: String): String? = runCatching {
+        ((json.parseToJsonElement(body) as? JsonObject)?.get("code") as? kotlinx.serialization.json.JsonPrimitive)?.content
+    }.getOrNull()
 }
+
+/**
+ * Una respuesta clara del SERVIDOR que no es éxito. `message` es su texto en llano; `codigo` (`TRANSFER_CHANGED`,
+ * `IDEMPOTENCY_KEY_REUSED`, `RECEIVE_LOOKS_REPEATED`…) decide qué hace la pantalla y `cuerpo` trae el detalle (hz:35560d5d:D1).
+ */
+class RechazoDelServidor(val codigo: String?, val cuerpo: String, message: String) : Exception(message)
