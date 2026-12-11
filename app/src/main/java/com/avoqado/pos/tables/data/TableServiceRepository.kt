@@ -835,6 +835,14 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ getOrderDetail failed: ${it.message}") }
 
     /**
+     * hz:39c8d06e:D1: la cuenta abierta, pedida sola cada 10 s para ver si OTRO aparato la cambió (un descuento desde la TPV). En segundo
+     * plano: un 403 no abre el PIN de gerente. Sin respuesta, `null`: la pantalla se queda con lo que tiene.
+     */
+    suspend fun cuentaEnSegundoPlano(venueId: String, orderId: String): OrderDetail? = try {
+        apiService.getOrderDetailEnSegundoPlano(venueId, orderId).order?.takeIf { it.id == orderId }
+    } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+
+    /**
      * D87 (16-nov): tras un cobro completo, ¿el SERVIDOR ya tiene cobrada ESTA cuenta? «Liberar mesa» también se rechaza cuando
      * ya se pagó y OTRA cuenta de la mesa todavía debe (cuenta aparte, «Separar en otra cuenta»). Se pregunta por la cuenta misma,
      * en segundo plano (un 403 no abre el PIN): el plano no lo prueba (una provisional local conservada o una cuenta movida a otra

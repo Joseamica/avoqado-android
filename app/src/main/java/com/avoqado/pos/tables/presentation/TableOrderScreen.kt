@@ -383,6 +383,11 @@ fun TableOrderScreen(
         if (!cobroDeLaMesa.abierto) viewModel.loadCheck()
         cargaPedida = true
     }
+    // hz:39c8d06e:D1: con la pantalla al frente, se entera sola de lo que otra caja le cambió a la cuenta (un descuento desde la TPV).
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        viewModel.vigilarCambiosDeOtrosAparatos()
+        onPauseOrDispose { viewModel.dejarDeVigilarOtrosAparatos() }
+    }
     // TODOS los avisos de esta pantalla pasan por aquí: por qué no se puede mover
     // una cuenta, que un producto está agotado, que la cuenta no tiene cargos.
     //
