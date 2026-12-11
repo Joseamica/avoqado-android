@@ -117,7 +117,38 @@ data class InterVenueTransferDetail(
     val dispatchedAt: String? = null,
     val completedAt: String? = null,
     val items: List<InterVenueTransferItem> = emptyList(),
+    /** Las diferencias que el panel ya cerró («Cerrar diferencia»); un servidor viejo no las manda. */
+    val varianceResolutions: List<TransferVarianceResolution> = emptyList(),
 )
+
+@Serializable
+data class TransferVarianceLine(
+    val itemId: String,
+    val quantity: String,
+    val reason: String,
+)
+
+@Serializable
+data class TransferVarianceResolution(
+    val lines: List<TransferVarianceLine> = emptyList(),
+)
+
+/**
+ * Lo que todavía puede llegar de un renglón: enviado − recibido − lo que el panel ya cerró como perdido EN EL CAMINO
+ * (hz:385fe583:D3). Lo cerrado como «No despachado» no cuenta: nunca salió. Igual que `receiptAvailable` del DASHBOARD
+ * y la validación del servidor (`interVenueTransfer.service.ts`, recibir). Con los 3 decimales que guarda el servidor.
+ */
+fun pendienteDeRecibir(detail: InterVenueTransferDetail, item: InterVenueTransferItem): Double {
+    fun dec(v: String) = v.trim().toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
+    val cerradoEnElCamino = detail.varianceResolutions
+        .flatMap { it.lines }
+        .filter { it.itemId == item.id && it.reason != "NOT_DISPATCHED" }
+        .fold(java.math.BigDecimal.ZERO) { suma, linea -> suma + dec(linea.quantity) }
+    return (dec(item.quantityDispatched) - dec(item.quantityReceived) - cerradoEnElCamino)
+        .max(java.math.BigDecimal.ZERO)
+        .setScale(3, java.math.RoundingMode.HALF_UP)
+        .toDouble()
+}
 
 @Serializable
 data class TransferListPage(

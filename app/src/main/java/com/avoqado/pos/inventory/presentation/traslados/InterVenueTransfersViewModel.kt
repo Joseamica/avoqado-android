@@ -17,6 +17,7 @@ import com.avoqado.pos.inventory.data.transfers.ReceiveTransferBody
 import com.avoqado.pos.inventory.data.transfers.TransferMode
 import com.avoqado.pos.inventory.data.transfers.TransferPickerRawMaterial
 import com.avoqado.pos.inventory.data.transfers.TransferStatus
+import com.avoqado.pos.inventory.data.transfers.pendienteDeRecibir
 import com.avoqado.pos.inventory.domain.StockRefresher
 import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -139,13 +140,16 @@ class InterVenueTransfersViewModel @Inject constructor(
         loadDestinationMaterials()
     }
 
+    /**
+     * Se arma con el traslado que la pantalla tiene, al instante. Que esté al día lo cuida la versión de la captura
+     * (hz:35560d5d:D1): si cambió desde entonces, el SERVIDOR no registra nada y la pantalla se vuelve a leer. Releer aquí
+     * abría carreras (dos toques, cambiar de traslado mientras carga: Codex r2 y r3 de hz:385fe583:D3).
+     */
     fun openReceive(transferId: String) {
-        val d = _detail.value ?: return
-        _receiveLines.value = d.items.map { item ->
-            val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
-            val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
-            // Redondeado como se propone: si no, «0.9» sería «más de lo despachado» (0.8999999999999999).
-            val pending = trimNumber((dispatched - received).coerceAtLeast(0.0)).toDouble()
+        val d = _detail.value?.takeIf { it.id == transferId } ?: return
+        val lines = d.items.map { item ->
+            // Sin lo que el panel ya cerró como diferencia (hz:385fe583:D3): el servidor rechazaría proponerlo.
+            val pending = pendienteDeRecibir(d, item)
             ReceiveLine(
                 itemId = item.id,
                 materialName = item.destinationRawMaterial.name,
@@ -154,6 +158,12 @@ class InterVenueTransfersViewModel @Inject constructor(
                 quantityText = trimNumber(pending),
             )
         }.filter { it.dispatched > 0.0 }
+        if (lines.isEmpty()) {
+            // Sin decir por qué: pudo cerrarse en el panel o recibirse en otro aparato (Codex r2 #5); el detalle lo enseña.
+            _error.value = "De este traslado ya no queda nada por recibir."
+            return
+        }
+        _receiveLines.value = lines
         _screen.value = TrasladosScreen.Receive(transferId)
     }
 
