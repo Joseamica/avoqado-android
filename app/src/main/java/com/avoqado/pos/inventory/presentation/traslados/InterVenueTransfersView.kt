@@ -16,7 +16,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
@@ -258,6 +260,21 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
     val isMutating by viewModel.isMutating.collectAsState()
 
     var reasonDialog by remember { mutableStateOf<TransferAction?>(null) }
+    var confirmDispatch by remember { mutableStateOf(false) }
+    // Despachar saca el inventario y ya no se puede cancelar: se confirma con la lista a la vista (hz:35560d5d:D6).
+    // Sólo mientras el traslado siga despachable: si el detalle se refresca a otro estado (otro lo canceló), la ventana se va.
+    val toDispatch = detail?.takeIf { d ->
+        d.id == transferId &&
+            viewModel.roleManager.canDecideInventoryTransfers &&
+            TransferAction.DISPATCH in availableTransferActions(
+                d.status,
+                isSource = d.sourceVenueId == viewModel.currentVenueId,
+                isDestination = d.destinationVenueId == viewModel.currentVenueId,
+            )
+    }
+    // Si deja de ser despachable (otro estado u otro folio cargado), se olvida la intención: una respuesta vieja no la reabre.
+    // Va antes del `return` de «cargando», para que también corra cuando llega el detalle de otro traslado.
+    LaunchedEffect(toDispatch == null) { if (toDispatch == null) confirmDispatch = false }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SubHeader(title = detail?.number ?: "Traslado", onBack = { viewModel.openList() })
@@ -359,10 +376,40 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                     PrimaryButton(text = "Aprobar", onClick = { viewModel.approve(d.id) }, isLoading = isMutating)
                 }
                 if (TransferAction.DISPATCH in actions) {
-                    PrimaryButton(text = "Despachar", onClick = { viewModel.dispatchAll(d.id) }, isLoading = isMutating)
+                    PrimaryButton(text = "Despachar", onClick = { confirmDispatch = true }, isLoading = isMutating)
                 }
                 if (TransferAction.RECEIVE in actions) {
                     PrimaryButton(text = "Recibir…", onClick = { viewModel.openReceive(d.id) }, isLoading = isMutating)
+                }
+            }
+        }
+    }
+
+    if (confirmDispatch && toDispatch != null) {
+        AvoqadoDialog(
+            title = "¿Despachar traslado?",
+            description = "Se envía todo lo solicitado a ${toDispatch.destinationVenue.name} y sale de tu inventario ahora. " +
+                "Ya en tránsito no se puede cancelar.",
+            onDismiss = { confirmDispatch = false },
+            actionButton = {
+                PrimaryButton(
+                    text = "Despachar",
+                    onClick = {
+                        confirmDispatch = false
+                        viewModel.dispatchAll(toDispatch.id)
+                    },
+                    fullWidth = true,
+                )
+            },
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 320.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs),
+            ) {
+                InterVenueTransfersViewModel.dispatchSummary(toDispatch).forEach { line ->
+                    Text(line, style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
