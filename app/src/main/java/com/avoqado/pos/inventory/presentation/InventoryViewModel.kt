@@ -44,12 +44,14 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.waste.presentation.ArticuloPreseleccionado
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.avoqado.pos.inventory.presentation.purchaseorders.BorradorDeOrden
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -522,6 +524,25 @@ class InventoryViewModel @Inject constructor(
     /** Lo ya pedido de los artículos de la hoja «Nueva orden», por id del artículo. Si la consulta falla, nada: la hoja no avisa. */
     suspend fun yaPedidoDe(ids: List<String>): Map<String, ArticuloYaPedido> =
         yaPedidoPorArticulo(repository.fetchYaPedido(ids).getOrDefault(emptyList()))
+
+    // MARK: - Nueva orden de compra: la captura (hz:e0204fcf:D12)
+
+    /** La hoja «Nueva orden de compra» abierta y lo capturado; `null` = cerrada. Ver [BorradorDeOrden]. */
+    private val _nuevaOrden = MutableStateFlow<BorradorDeOrden?>(null)
+    internal val nuevaOrden: StateFlow<BorradorDeOrden?> = _nuevaOrden.asStateFlow()
+
+    /** Abre la hoja; si ya había una captura, la deja como estaba. */
+    fun abrirNuevaOrden() {
+        _nuevaOrden.update { it ?: BorradorDeOrden() }
+    }
+
+    internal fun cambiarNuevaOrden(cambio: (BorradorDeOrden) -> BorradorDeOrden) {
+        _nuevaOrden.update { it?.let(cambio) }
+    }
+
+    fun cerrarNuevaOrden() {
+        _nuevaOrden.value = null
+    }
 
     // MARK: - Create Purchase Order
 

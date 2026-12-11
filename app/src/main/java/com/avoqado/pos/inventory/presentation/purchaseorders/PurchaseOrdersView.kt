@@ -32,7 +32,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,7 +59,8 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     val scope = rememberCoroutineScope()
     var reintentando by remember { mutableStateOf(false) }
     val searchQuery by viewModel.poSearchQuery.collectAsState()
-    var showCreateSheet by rememberSaveable { mutableStateOf(false) } // D12: sigue abierta si se recrea la pantalla
+    // hz:e0204fcf:D12 — la hoja abierta la guarda el ViewModel (sobrevive a recrear la pantalla al volver de Inicio).
+    val showCreateSheet = viewModel.nuevaOrden.collectAsState().value != null
 
     val filteredOrders = if (searchQuery.isBlank()) {
         purchaseOrders
@@ -99,7 +99,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                     .size(44.dp)
                     .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
                     .background(MaterialTheme.colorScheme.primary)
-                    .clickable { showCreateSheet = true },
+                    .clickable { viewModel.abrirNuevaOrden() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -189,7 +189,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                         PrimaryButton(
                             text = "Crear orden de compra",
-                            onClick = { showCreateSheet = true },
+                            onClick = { viewModel.abrirNuevaOrden() },
                         )
                     }
                 }
@@ -217,7 +217,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     if (showCreateSheet) {
         CreatePurchaseOrderSheet(
             viewModel = viewModel,
-            onDismiss = { showCreateSheet = false },
+            onDismiss = { viewModel.cerrarNuevaOrden() },
         )
     }
 }

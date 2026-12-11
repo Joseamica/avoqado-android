@@ -46,8 +46,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.Saver
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,9 +64,6 @@ import com.avoqado.pos.inventory.data.yaPedidoSigueVigente
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
-import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -76,7 +71,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 // MARK: - Selected PO Item (local UI state)
 
-@Serializable
 internal data class SelectedPOItem(
     val productId: String,
     val productName: String,
@@ -84,12 +78,19 @@ internal data class SelectedPOItem(
 )
 
 /**
- * hz:e0204fcf:D12 — lo capturado en la hoja se guarda con rememberSaveable: al salir a Inicio y volver, Android puede
- * recrear la pantalla (giro a propósito, D15) y con `remember` se perdían proveedor y artículos. Proveedor y artículos se
- * guardan como JSON porque no son Parcelable.
+ * hz:e0204fcf:D12 — lo capturado en «Nueva orden de compra». Vive en [InventoryViewModel.nuevaOrden], no en la pantalla:
+ * al salir a Inicio y volver, Android puede recrear la pantalla (el giro la recrea a propósito, D15) y lo que estaba en
+ * `remember` se perdía. El ViewModel sobrevive a eso, a un cambio de diseño teléfono/tablet y al cargador que desmonta la
+ * sección, y es él quien cierra la hoja al crear la orden (una hoja restaurada no se queda con «Crear orden» de una orden
+ * ya guardada). Cambiar de sucursal, de modo o de usuario monta Inventario de cero: ahí la captura se va, como antes.
  */
-internal inline fun <reified T> jsonSaver(): Saver<T, String> =
-    Saver(save = { Json.encodeToString(it) }, restore = { Json.decodeFromString(it) })
+internal data class BorradorDeOrden(
+    val proveedor: Supplier? = null,
+    /** Dígitos DDMMYYYY, como los teclea la persona. */
+    val fechaEsperada: String = "",
+    val notas: String = "",
+    val articulos: List<SelectedPOItem> = emptyList(),
+)
 
 // MARK: - Date helpers
 
@@ -127,16 +128,18 @@ fun CreatePurchaseOrderSheet(
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
 ) {
+    val borrador = viewModel.nuevaOrden.collectAsState().value ?: return
     val isSaving by viewModel.isSaving.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
     val suppliers by viewModel.suppliers.collectAsState()
-    var selectedSupplier by rememberSaveable(stateSaver = jsonSaver<Supplier?>()) { mutableStateOf(null) }
+    val selectedSupplier = borrador.proveedor
     val invSheetError by viewModel.errorMessage.collectAsState()
     LaunchedEffect(Unit) { viewModel.clearErrorMessage() }
     // Raw digit-only date string (DDMMYYYY), formatted visually via DateVisualTransformation
-    var expectedDate by rememberSaveable { mutableStateOf("") }
-    var notes by rememberSaveable { mutableStateOf("") }
-    var selectedItems by rememberSaveable(stateSaver = jsonSaver<List<SelectedPOItem>>()) { mutableStateOf(emptyList()) }
+    val expectedDate = borrador.fechaEsperada
+    val notes = borrador.notas
+    val selectedItems = borrador.articulos
+    fun cambiar(cambio: (BorradorDeOrden) -> BorradorDeOrden) = viewModel.cambiarNuevaOrden(cambio)
     var showProductPicker by remember { mutableStateOf(false) }
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -246,7 +249,7 @@ fun CreatePurchaseOrderSheet(
             OutlinedTextField(
                 value = expectedDate,
                 onValueChange = { raw ->
-                    expectedDate = raw.filter { it.isDigit() }.take(8)
+                    cambiar { it.copy(fechaEsperada = raw.filter { c -> c.isDigit() }.take(8)) }
                 },
                 placeholder = { Text("DD/MM/AAAA") },
                 singleLine = true,
@@ -363,8 +366,11 @@ fun CreatePurchaseOrderSheet(
                                 else MaterialTheme.colorScheme.outlineVariant,
                                 modifier = Modifier
                                     .clickable(enabled = item.quantity > 1) {
-                                        selectedItems = selectedItems.toMutableList().also {
-                                            it[index] = item.copy(quantity = item.quantity - 1)
+                                        // Sobre lo que hay AL TOCAR (dos toques rápidos no pisan uno al otro).
+                                        cambiar { b ->
+                                            b.copy(articulos = b.articulos.map {
+                                                if (it.productId == item.productId && it.quantity > 1) it.copy(quantity = it.quantity - 1) else it
+                                            })
                                         }
                                     }
                                     .padding(horizontal = 8.dp),
@@ -383,8 +389,10 @@ fun CreatePurchaseOrderSheet(
                                 color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier
                                     .clickable {
-                                        selectedItems = selectedItems.toMutableList().also {
-                                            it[index] = item.copy(quantity = item.quantity + 1)
+                                        cambiar { b ->
+                                            b.copy(articulos = b.articulos.map {
+                                                if (it.productId == item.productId) it.copy(quantity = it.quantity + 1) else it
+                                            })
                                         }
                                     }
                                     .padding(horizontal = 8.dp),
@@ -393,9 +401,7 @@ fun CreatePurchaseOrderSheet(
                             // Remove item
                             IconButton(
                                 onClick = {
-                                    selectedItems = selectedItems.toMutableList().also {
-                                        it.removeAt(index)
-                                    }
+                                    cambiar { b -> b.copy(articulos = b.articulos.filterNot { it.productId == item.productId }) }
                                 },
                                 modifier = Modifier.size(24.dp),
                             ) {
@@ -429,7 +435,7 @@ fun CreatePurchaseOrderSheet(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
             OutlinedTextField(
                 value = notes,
-                onValueChange = { notes = it },
+                onValueChange = { nota -> cambiar { it.copy(notas = nota) } },
                 placeholder = { Text("Notas adicionales...") },
                 minLines = 3,
                 maxLines = 5,
@@ -460,7 +466,7 @@ fun CreatePurchaseOrderSheet(
                         items = items,
                         notes = notes.ifBlank { null },
                         expectedDeliveryDate = ddMMYYYYToIsoOrNull(expectedDate),
-                        onSuccess = { onDismiss() },
+                        onSuccess = { viewModel.cerrarNuevaOrden() }, // el ViewModel, no esta pantalla: sigue vivo si se recreó
                     )
                 },
                 enabled = selectedSupplier != null && selectedItems.isNotEmpty() && !isSaving,
@@ -477,11 +483,10 @@ fun CreatePurchaseOrderSheet(
         ProductPickerSheet(
             products = availableProducts,
             onProductSelected = { stock ->
-                selectedItems = selectedItems + SelectedPOItem(
-                    productId = stock.id,
-                    productName = stock.name,
-                    quantity = 1,
-                )
+                cambiar { b ->
+                    if (b.articulos.any { it.productId == stock.id }) b
+                    else b.copy(articulos = b.articulos + SelectedPOItem(productId = stock.id, productName = stock.name, quantity = 1))
+                }
             },
             onDismiss = { showProductPicker = false },
         )
@@ -491,7 +496,7 @@ fun CreatePurchaseOrderSheet(
     if (showSupplierPicker) {
         SupplierPickerSheet(
             suppliers = suppliers,
-            onSupplierSelected = { selectedSupplier = it },
+            onSupplierSelected = { proveedor -> cambiar { it.copy(proveedor = proveedor) } },
             onDismiss = { showSupplierPicker = false },
         )
     }
@@ -505,7 +510,7 @@ fun CreatePurchaseOrderSheet(
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
-                            expectedDate = millisToDDMMYYYY(millis)
+                            cambiar { it.copy(fechaEsperada = millisToDDMMYYYY(millis)) }
                         }
                         showDatePicker = false
                     },
