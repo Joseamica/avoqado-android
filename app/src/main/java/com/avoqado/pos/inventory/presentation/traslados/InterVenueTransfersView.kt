@@ -87,8 +87,8 @@ fun InterVenueTransfersView(viewModel: InterVenueTransfersViewModel = hiltViewMo
             AvoqadoDialog(
                 title = "No se pudo completar",
                 description = message,
-                onDismiss = { viewModel.consumeError() },
-                actionButton = { PrimaryButton(text = "Entendido", onClick = { viewModel.consumeError() }, fullWidth = true) },
+                onDismiss = { viewModel.consumeError(message) },
+                actionButton = { PrimaryButton(text = "Entendido", onClick = { viewModel.consumeError(message) }, fullWidth = true) },
             ) {}
         }
 

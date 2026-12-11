@@ -8,6 +8,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -120,7 +123,11 @@ class InterVenueTransferApi @Inject constructor(
             Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
             // 502-504 los contesta el intermediario, no Avoqado: no se sabe si la acción entró. Es «sin conexión».
             if (code in 502..504) throw IOException("HTTP $code")
-            throw RechazoDelServidor(codigoDe(body), body, apiErrorMessage(code, body))
+            val mensaje = apiErrorMessage(code, body)
+            // 409 con ese código = otro encargado ya cambió el traslado (D2). Los demás rechazos llevan su código para que la
+            // pantalla decida (hz:35560d5d:D1).
+            if (code == 409 && esRechazoPorTrasladoYaCambiado(body)) throw TrasladoYaCambio(mensaje)
+            throw RechazoDelServidor(codigoDe(body), body, mensaje)
         }
     }
 
@@ -134,3 +141,13 @@ class InterVenueTransferApi @Inject constructor(
  * `IDEMPOTENCY_KEY_REUSED`, `RECEIVE_LOOKS_REPEATED`…) decide qué hace la pantalla y `cuerpo` trae el detalle (hz:35560d5d:D1).
  */
 class RechazoDelServidor(val codigo: String?, val cuerpo: String, message: String) : Exception(message)
+
+/** El SERVIDOR contestó 409 «el traslado ya cambió» (otro encargado lo canceló, despachó o recibió). */
+class TrasladoYaCambio(message: String) : IllegalStateException(message)
+
+private val jsonDelRechazo = Json { ignoreUnknownKeys = true }
+
+/** `{ code: "TRANSFER_STATE_CHANGED", … }` → true; cualquier otro cuerpo → false. */
+internal fun esRechazoPorTrasladoYaCambiado(body: String): Boolean = runCatching {
+    jsonDelRechazo.parseToJsonElement(body).jsonObject["code"]?.jsonPrimitive?.contentOrNull == "TRANSFER_STATE_CHANGED"
+}.getOrDefault(false)
