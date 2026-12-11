@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -108,6 +109,14 @@ private fun TrasladosListContent(viewModel: InterVenueTransfersViewModel) {
 
     val visible = if (onlyAction) transfers.filter { viewModel.requiresMyAction(it) } else transfers
 
+    // Un traslado nuevo llega arriba: sin esto la lista se queda anclada en el renglón que se veía (key = id)
+    // y el nuevo queda fuera de la vista. Sólo se mueve si cambia el primero y el dedo no está en la lista.
+    val listState = rememberLazyListState()
+    val primeroId = visible.firstOrNull()?.id
+    LaunchedEffect(primeroId) {
+        if (!listState.isScrollInProgress) listState.scrollToItem(0)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier
@@ -156,6 +165,7 @@ private fun TrasladosListContent(viewModel: InterVenueTransfersViewModel) {
                 }
             }
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                     horizontal = AvoqadoTheme.spacing.lg,
