@@ -127,4 +127,45 @@ class InterVenueTransferModelsTest {
         assertEquals("Recibido", TransferStatus.label(TransferStatus.COMPLETED))
         assertEquals("Recibido con diferencias", TransferStatus.label(TransferStatus.COMPLETED_WITH_VARIANCE))
     }
+
+    // MARK: - Permiso por acción (hz:def4cf7a:D2): cada botón pide el MISMO permiso que su ruta del SERVIDOR
+
+    @Test
+    fun `cada accion pide el permiso de su ruta y cancelar depende del lado`() {
+        assertEquals("inventory-transfers:approve", transferActionPermission(TransferAction.APPROVE, isSource = true))
+        assertEquals("inventory-transfers:approve", transferActionPermission(TransferAction.REJECT, isSource = true))
+        assertEquals("inventory-transfers:dispatch", transferActionPermission(TransferAction.DISPATCH, isSource = true))
+        assertEquals("inventory-transfers:receive", transferActionPermission(TransferAction.RECEIVE, isSource = false))
+        assertEquals("inventory-transfers:approve", transferActionPermission(TransferAction.CANCEL, isSource = true))
+        assertEquals("inventory-transfers:request", transferActionPermission(TransferAction.CANCEL, isSource = false))
+    }
+
+    @Test
+    fun `el destino que puede pedir pero no aprobar ve Cancelar`() {
+        val actions = allowedTransferActions(TransferStatus.REQUESTED, isSource = false, isDestination = true) {
+            it == "inventory-transfers:request"
+        }
+        assertEquals(setOf(TransferAction.CANCEL), actions)
+    }
+
+    @Test
+    fun `el origen que sólo aprueba no ve Despachar, y el que sólo despacha no ve Aprobar ni Cancelar`() {
+        val soloAprueba = allowedTransferActions(TransferStatus.APPROVED, isSource = true, isDestination = false) {
+            it == "inventory-transfers:approve"
+        }
+        assertEquals(setOf(TransferAction.CANCEL), soloAprueba)
+
+        val soloDespacha = allowedTransferActions(TransferStatus.APPROVED, isSource = true, isDestination = false) {
+            it == "inventory-transfers:dispatch"
+        }
+        assertEquals(setOf(TransferAction.DISPATCH), soloDespacha)
+    }
+
+    @Test
+    fun `el destino que sólo recibe ve Recibir`() {
+        val actions = allowedTransferActions(TransferStatus.IN_TRANSIT, isSource = false, isDestination = true) {
+            it == "inventory-transfers:receive"
+        }
+        assertEquals(setOf(TransferAction.RECEIVE), actions)
+    }
 }

@@ -216,3 +216,26 @@ fun availableTransferActions(status: String, isSource: Boolean, isDestination: B
         else -> emptySet()
     }
 }
+
+/**
+ * hz:def4cf7a:D2: el permiso que pide el SERVIDOR para cada acción, el MISMO nombre que su ruta
+ * (avoqado-server `routes/dashboard/inventory.routes.ts`). Cancelar depende del lado, como
+ * `interVenueTransferCancelPermission.middleware.ts`: el origen con `approve`, el destino con `request`.
+ * Igual que iOS (`InterVenueTransfersViewModel.canCancel`).
+ */
+fun transferActionPermission(action: TransferAction, isSource: Boolean): String = when (action) {
+    TransferAction.APPROVE, TransferAction.REJECT -> "inventory-transfers:approve"
+    TransferAction.DISPATCH -> "inventory-transfers:dispatch"
+    TransferAction.RECEIVE -> "inventory-transfers:receive"
+    TransferAction.CANCEL -> if (isSource) "inventory-transfers:approve" else "inventory-transfers:request"
+}
+
+/** Los botones que se pintan: lo que permite el estado y, de eso, sólo lo que esta sesión tiene permiso de hacer. */
+fun allowedTransferActions(
+    status: String,
+    isSource: Boolean,
+    isDestination: Boolean,
+    hasPermission: (String) -> Boolean,
+): Set<TransferAction> =
+    availableTransferActions(status, isSource, isDestination)
+        .filterTo(mutableSetOf()) { hasPermission(transferActionPermission(it, isSource)) }

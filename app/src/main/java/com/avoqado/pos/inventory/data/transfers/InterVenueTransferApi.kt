@@ -13,6 +13,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Named
@@ -117,6 +118,8 @@ class InterVenueTransferApi @Inject constructor(
             body
         } else {
             Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
+            // 502-504 los contesta el intermediario, no Avoqado: no se sabe si la acción entró. Es «sin conexión».
+            if (code in 502..504) throw IOException("HTTP $code")
             error(apiErrorMessage(code, body))
         }
     }

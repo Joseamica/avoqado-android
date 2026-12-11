@@ -528,10 +528,13 @@ class RoleManager internal constructor(
     val canViewInventoryTransfers: Boolean
         get() = hasVenuePermission("inventory-transfers:read", fallbackRoles = MANAGER_UP)
 
-    /** Decidir traslados — aprobar/rechazar/despachar/recibir/cancelar
-     *  — espejo de `inventory-transfers:approve`. */
+    /** Aprobar o rechazar traslados — espejo de `inventory-transfers:approve`. */
     val canDecideInventoryTransfers: Boolean
         get() = hasVenuePermission("inventory-transfers:approve", fallbackRoles = MANAGER_UP)
+
+    /** hz:def4cf7a:D2: un botón del detalle del traslado, con el permiso exacto de su ruta (`transferActionPermission`). */
+    fun canDoInventoryTransfer(permission: String): Boolean =
+        hasVenuePermission(permission, fallbackRoles = MANAGER_UP)
 
     // MARK: - PIN de autorización de gerente
 

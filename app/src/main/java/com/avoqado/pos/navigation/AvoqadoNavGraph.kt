@@ -452,6 +452,8 @@ private fun MainScaffold(
     val pendientesDeTarjetas by solicitudesDeTarjetas.solicitudes.collectAsState()
     val resultadosRecuperados by resolutorDeTarjetas.ventasListas.collectAsState()
     val cobrosRecuperadosDeSaldo by resolutorDeTarjetas.recuperados.collectAsState()
+    // hz:655766e6:D1: la sesión de AHORA; «Cambiar usuario» entre dos puestos iguales no rearma esta pantalla (D17).
+    val sesionDeTarjetas by resolutorDeTarjetas.sesion.collectAsState()
     val cuentasPorOfrecerDeSaldo by resolutorDeTarjetas.porOfrecerAlArrancar.collectAsState()
     val almacenDeTarjetas = remember { entryPoint.secureStorage() }
     val contextoDeTarjetas = remember { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }
@@ -577,7 +579,7 @@ private fun MainScaffold(
         },
     ) {
     com.avoqado.pos.giftcards.presentation.AvisoDeCobroRecuperado(cobrosRecuperadosDeSaldo, cuentasPorOfrecerDeSaldo,
-        contextoDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
+        sesionDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
             when (aviso) {
                 is AvisoDeSaldo.Cobro -> { resolutorDeTarjetas.visto(aviso.cobro.paymentId); resolutorDeTarjetas.ofrecido(aviso.cobro.orderId) }
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
