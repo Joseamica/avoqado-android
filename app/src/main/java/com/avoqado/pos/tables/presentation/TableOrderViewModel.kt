@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.tables.data.categoriaDelCatalogo
 import com.avoqado.pos.pos.domain.etiquetaEnCocina
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -753,7 +754,7 @@ class TableOrderViewModel @Inject constructor(
             PendingLine(CartItem(
                 type = CartItemType.ProductItem(selection.opcion.productId), name = selection.opcion.productName.ifBlank { promotion.name },
                 subtitle = "${promotion.name} · ${snapshot.label}", unitPrice = prices[index], quantity = selection.opcion.quantity.coerceAtLeast(1),
-                categoryId = product?.categoryId, imageUrl = product?.imageUrl,
+                categoryId = product?.let { categoriaDelCatalogo(it) }, imageUrl = product?.imageUrl,
                 selectedModifiers = if (selection.grupo.id in piezasConExtras) extras[selection.grupo.id].orEmpty() else emptyList(), comboConExtras = selection.grupo.id in piezasConExtras,
                 promotionInstanceId = instance, promotionId = promotion.id, promotionName = promotion.name,
                 promotionGroupId = selection.grupo.id, promotionOptionId = selection.opcion.id, serviceCourse = snapshot,
@@ -1158,7 +1159,7 @@ class TableOrderViewModel @Inject constructor(
                     unitPrice = product.priceInCents,
                     imageUrl = product.imageUrl,
                     colorHex = product.color,
-                    categoryId = product.categoryId,
+                    categoryId = categoriaDelCatalogo(product),
                     serviceCourse = selectedSnapshot(),
                 ),
                 course = course,
@@ -1188,7 +1189,7 @@ class TableOrderViewModel @Inject constructor(
                 quantity = quantity,
                 imageUrl = product.imageUrl,
                 colorHex = product.color,
-                categoryId = product.categoryId,
+                categoryId = categoriaDelCatalogo(product),
                 selectedModifiers = modifiers,
                 itemNote = note,
                 isCortesia = isCortesia,
@@ -3022,7 +3023,7 @@ class TableOrderViewModel @Inject constructor(
                             productId = item.productId,
                             // D18: la línea de la cuenta no trae la categoría; sale del catálogo guardado, como en la
                             // primera impresión (el carrito la toma de `product.categoryId`).
-                            categoryId = item.productId?.let { productsRepository.getProduct(it)?.categoryId },
+                            categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } },
                             productName = item.productName ?: "Artículo",
                             quantity = item.quantity,
                             modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
@@ -3159,7 +3160,7 @@ class TableOrderViewModel @Inject constructor(
                 RoutableItem(
                     orderItemId = item.id,
                     productId = item.productId,
-                    categoryId = item.productId?.let { productsRepository.getProduct(it)?.categoryId }, // D18, como reimprimir
+                    categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
                     productName = item.productName ?: "Artículo",
                     quantity = item.quantity,
                     modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
@@ -3193,7 +3194,9 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val copies = try {
-            com.avoqado.pos.tables.data.buildRepeatedTableLines(courseItems).map { PendingLine(it, course) }
+            com.avoqado.pos.tables.data.buildRepeatedTableLines(courseItems) { id ->
+                productsRepository.getProduct(id)?.let { categoriaDelCatalogo(it) }
+            }.map { PendingLine(it, course) }
         } catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         pendingLines = _pending.value + copies
         _selectedCourse.value = course

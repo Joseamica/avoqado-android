@@ -51,8 +51,15 @@ fun stampTableRoundLines(lines: List<com.avoqado.pos.tables.presentation.TableOr
     }
 }
 
-/** Preserve ordinary history; never repeat package components as separately priced products. */
-fun buildRepeatedTableLines(items: List<OrderDetailItem>): List<CartItem> {
+/** La categoría de un producto del catálogo: a veces llega sólo anidada (`category.id`). Decide su impresora (hz:a029cb6b:D24). */
+fun categoriaDelCatalogo(product: com.avoqado.pos.pos.data.model.Product): String? = product.categoryId ?: product.category?.id
+
+/**
+ * Preserve ordinary history; never repeat package components as separately priced products.
+ * La línea de la cuenta no trae categoría: [categoriaDe] la toma del catálogo, o la comanda repetida saldría en la estación por
+ * default en vez de la de su categoría (hz:a029cb6b:D24).
+ */
+fun buildRepeatedTableLines(items: List<OrderDetailItem>, categoriaDe: (productId: String) -> String? = { null }): List<CartItem> {
     require(items.none { it.orderPromotionId != null }) { "Este tiempo incluye un combo. Elige el paquete completo desde Combos para conservar su precio." }
     return items.mapNotNull { item ->
         val productId = item.productId ?: return@mapNotNull null
@@ -61,7 +68,7 @@ fun buildRepeatedTableLines(items: List<OrderDetailItem>): List<CartItem> {
             selectedModifiers = item.modifiers.map {
                 com.avoqado.pos.pos.data.model.SelectedModifier("", "", it.id, it.name, kotlin.math.round(it.price * 100).toInt(), note = it.notes)
             },
-            itemNote = item.notes, serviceCourse = item.serviceCourse)
+            itemNote = item.notes, serviceCourse = item.serviceCourse, categoryId = categoriaDe(productId))
     }
 }
 
