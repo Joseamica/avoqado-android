@@ -708,7 +708,8 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
     val repetida by viewModel.repetida.collectAsState()
 
     // «¿Son otras?» (hz:35560d5d:D1, la misma regla que compras, founder 8-dic «A»): esa misma cantidad entró hace minutos. Nada se
-    // registró todavía: «Sí, llegaron otras» manda la captura con la confirmación; «Ver lo que ya se recibió» vuelve al traslado.
+    // registró todavía: «Sí, llegaron otras» manda lo mismo con la confirmación; «Volver» deja la captura para poner en 0 lo repetido
+    // (lo demás sí se registra al confirmar; Codex r3 #4).
     repetida?.takeIf { it.transferId == transferId }?.let { r ->
         AvoqadoDialog(
             title = "¿Son otras?",
@@ -717,14 +718,15 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                 Column {
                     PrimaryButton(text = "Sí, llegaron otras", onClick = { viewModel.sonOtras(transferId) }, fullWidth = true)
                     androidx.compose.material3.TextButton(
-                        onClick = { viewModel.verLoRecibido(transferId) },
+                        onClick = { viewModel.cerrarRepetida() },
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text("Ver lo que ya se recibió") }
+                    ) { Text("Volver") }
                 }
             },
         ) {
             Text(
-                text = r.texto + "\n\nSi son las mismas, toca «Ver lo que ya se recibió»: ya están en «Recibido».",
+                text = r.texto + "\n\nSi son las mismas, toca «Volver» y pon esas cantidades en 0: ya se registraron. " +
+                    "Lo demás sí se registra al confirmar.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.verticalScroll(rememberScrollState()),

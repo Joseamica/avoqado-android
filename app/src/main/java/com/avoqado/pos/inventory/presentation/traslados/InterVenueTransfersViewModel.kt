@@ -131,6 +131,8 @@ class InterVenueTransfersViewModel @Inject constructor(
     private data class Captura(val transferId: String, val llave: String, val version: Int?)
     private var capturaDeRecibir: Captura? = null
     private var capturaDeDespacho: Captura? = null
+    /** Lo que se mandó al recibir: «Sí, llegaron otras» repite ESO, aunque el campo se haya cambiado mientras esperaba (Codex r3 #2). */
+    private var envioDeRecibir: Pair<String, ReceiveTransferBody>? = null
 
     /** «¿Son otras?» (la misma regla que compras, founder 8-dic «A»): el SERVIDOR vio esa misma cantidad recibida hace minutos. */
     data class PreguntaRepetida(val transferId: String, val texto: String)
@@ -287,26 +289,27 @@ class InterVenueTransfersViewModel @Inject constructor(
             expectedVersion = captura.version,
             confirmarRepetida = if (confirmarRepetida) true else null,
         )
+        mandarRecepcion(id, captura, body)
+        return true
+    }
+
+    private fun mandarRecepcion(id: String, captura: Captura, body: ReceiveTransferBody) {
+        envioDeRecibir = id to body
         // TRANSFER_IN: el insumo entra a ESTE venue.
         mutate("Recepción registrada", movesStock = true, transferId = id, sinRed = SIN_RED_AL_RECIBIR) {
             api.receive(id, body, captura.llave)
         }
-        return true
     }
 
-    /** «Sí, llegaron otras»: la misma captura, con la misma llave, y la confirmación. */
+    /** «Sí, llegaron otras»: lo mismo que se mandó y por lo que preguntó el SERVIDOR, con la misma llave y la confirmación. */
     fun sonOtras(id: String) {
         _repetida.value = null
-        submitReceive(id, confirmarRepetida = true)
+        val captura = capturaDeRecibir?.takeIf { it.transferId == id } ?: return
+        val enviado = envioDeRecibir?.takeIf { it.first == id }?.second ?: return
+        mandarRecepcion(id, captura, enviado.copy(confirmarRepetida = true))
     }
 
-    /** «Ver lo que ya se recibió»: se suelta la captura y se vuelve al traslado al día. */
-    fun verLoRecibido(id: String) {
-        _repetida.value = null
-        capturaDeRecibir = null
-        openDetail(id)
-    }
-
+    /** «Volver»: sólo cierra la pregunta; la captura sigue para poner en 0 lo que eran las mismas (Codex r3 #4). */
     fun cerrarRepetida() { _repetida.value = null }
 
     // MARK: - Crear

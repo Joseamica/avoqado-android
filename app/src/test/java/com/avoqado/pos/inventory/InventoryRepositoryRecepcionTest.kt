@@ -285,7 +285,7 @@ class InventoryRepositoryRecepcionTest {
             org.json.JSONObject(repetida),
             ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
         )
-        assertEquals("Hace 3 min ya se registraron 2 de Harina, por Ana López.", t)
+        assertEquals("Hace 3 min ya se registraron 2 kg de Harina, por Ana López.", t)
     }
 
     @Test

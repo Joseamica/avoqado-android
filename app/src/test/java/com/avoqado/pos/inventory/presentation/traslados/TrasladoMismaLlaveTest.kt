@@ -118,13 +118,15 @@ class TrasladoMismaLlaveTest {
     }
 
     @Test
-    fun `una lectura que llega con la pantalla abierta no cambia la versión de la captura`() = runTest {
+    fun `una lectura del traslado que llega con la captura abierta no cambia su versión (Codex r3)`() = runTest {
         val vm = vm()
         vm.openDetail("t1")
         recibir(vm)
         vm.submitReceive("t1")
+        // Llega una lectura del DETALLE con la versión 4 (la del envío que sí entró): la captura sigue con la que vio la persona.
         version = 4
-        vm.refresh()
+        vm.openDetail("t1")
+        assertEquals(4, vm.detail.value?.version)
         vm.submitReceive("t1")
         assertEquals(llavesDeRecepcion[0], llavesDeRecepcion[1])
         assertEquals(3, cuerposDeRecepcion[1].expectedVersion)
@@ -145,10 +147,12 @@ class TrasladoMismaLlaveTest {
         recibir(vm)
         vm.submitReceive("t1")
         val pregunta = vm.repetida.value
-        assertTrue(pregunta!!.texto.contains("ya se registraron 4 de Clavo destino, por Ana"))
+        assertTrue(pregunta!!.texto, pregunta.texto.contains("ya se registraron 4 kg de Clavo destino, por Ana"))
         assertNull(vm.error.value)
         assertEquals(TrasladosScreen.Receive("t1"), vm.screen.value)
 
+        // Mientras esperaba, el ENCARGADO corrigió el campo a 5: «Sí, llegaron otras» confirma las 4 de la pregunta (Codex r3 #2).
+        vm.updateReceiveLine("item-t1", "5")
         vm.sonOtras("t1")
         assertEquals(llavesDeRecepcion[0], llavesDeRecepcion[1])
         assertEquals(cuerposDeRecepcion[0].copy(confirmarRepetida = true), cuerposDeRecepcion[1])
@@ -158,17 +162,17 @@ class TrasladoMismaLlaveTest {
     }
 
     @Test
-    fun `¿Son otras? - Ver lo que ya se recibió vuelve al traslado al día sin mandar nada`() = runTest {
+    fun `¿Son otras? - Volver no manda nada y deja la captura para poner en 0 lo repetido (Codex r3 #4)`() = runTest {
         coEvery { api.receive(any(), capture(cuerposDeRecepcion), capture(llavesDeRecepcion)) } returns rechazo("RECEIVE_LOOKS_REPEATED")
         val vm = vm()
         vm.openDetail("t1")
         recibir(vm)
         vm.submitReceive("t1")
-        vm.verLoRecibido("t1")
+        vm.cerrarRepetida()
         assertEquals(1, llavesDeRecepcion.size)
         assertNull(vm.repetida.value)
-        assertEquals(TrasladosScreen.Detail("t1"), vm.screen.value)
-        coVerify(exactly = 2) { api.get("t1") }
+        assertEquals(TrasladosScreen.Receive("t1"), vm.screen.value)
+        assertEquals("4", vm.receiveLines.value.single().quantityText)
     }
 
     @Test
