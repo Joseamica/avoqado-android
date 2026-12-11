@@ -168,7 +168,8 @@ class InterVenueTransferRechazoTest {
 
         assertEquals(TrasladosScreen.Detail("tr-1"), vm.screen.value)
         assertEquals("APPROVED", vm.detail.value?.status)
-        assertEquals("Sin conexión. Revisa la red y mira cómo quedó el traslado antes de repetir.", vm.error.value)
+        // Despachar repite su llave (hz:35560d5d:D1): el aviso dice que se puede volver a tocar sin que salga dos veces.
+        assertEquals(InterVenueTransfersViewModel.SIN_RED_AL_DESPACHAR, vm.error.value)
     }
 
     @Test
