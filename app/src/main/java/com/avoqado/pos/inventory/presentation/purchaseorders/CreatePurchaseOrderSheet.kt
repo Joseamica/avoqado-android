@@ -46,6 +46,8 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -64,6 +66,9 @@ import com.avoqado.pos.inventory.data.yaPedidoSigueVigente
 import com.avoqado.pos.inventory.data.model.Supplier
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -71,11 +76,20 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
 // MARK: - Selected PO Item (local UI state)
 
-private data class SelectedPOItem(
+@Serializable
+internal data class SelectedPOItem(
     val productId: String,
     val productName: String,
     val quantity: Int = 1,
 )
+
+/**
+ * hz:e0204fcf:D12 — lo capturado en la hoja se guarda con rememberSaveable: al salir a Inicio y volver, Android puede
+ * recrear la pantalla (giro a propósito, D15) y con `remember` se perdían proveedor y artículos. Proveedor y artículos se
+ * guardan como JSON porque no son Parcelable.
+ */
+internal inline fun <reified T> jsonSaver(): Saver<T, String> =
+    Saver(save = { Json.encodeToString(it) }, restore = { Json.decodeFromString(it) })
 
 // MARK: - Date helpers
 
@@ -116,13 +130,13 @@ fun CreatePurchaseOrderSheet(
     val isSaving by viewModel.isSaving.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
     val suppliers by viewModel.suppliers.collectAsState()
-    var selectedSupplier by remember { mutableStateOf<Supplier?>(null) }
+    var selectedSupplier by rememberSaveable(stateSaver = jsonSaver<Supplier?>()) { mutableStateOf(null) }
     val invSheetError by viewModel.errorMessage.collectAsState()
     LaunchedEffect(Unit) { viewModel.clearErrorMessage() }
     // Raw digit-only date string (DDMMYYYY), formatted visually via DateVisualTransformation
-    var expectedDate by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var selectedItems by remember { mutableStateOf(listOf<SelectedPOItem>()) }
+    var expectedDate by rememberSaveable { mutableStateOf("") }
+    var notes by rememberSaveable { mutableStateOf("") }
+    var selectedItems by rememberSaveable(stateSaver = jsonSaver<List<SelectedPOItem>>()) { mutableStateOf(emptyList()) }
     var showProductPicker by remember { mutableStateOf(false) }
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }

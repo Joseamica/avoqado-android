@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,7 +60,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     val scope = rememberCoroutineScope()
     var reintentando by remember { mutableStateOf(false) }
     val searchQuery by viewModel.poSearchQuery.collectAsState()
-    var showCreateSheet by remember { mutableStateOf(false) }
+    var showCreateSheet by rememberSaveable { mutableStateOf(false) } // D12: sigue abierta si se recrea la pantalla
 
     val filteredOrders = if (searchQuery.isBlank()) {
         purchaseOrders
