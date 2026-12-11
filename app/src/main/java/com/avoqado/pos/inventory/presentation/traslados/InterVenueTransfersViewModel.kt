@@ -124,6 +124,7 @@ class InterVenueTransfersViewModel @Inject constructor(
     fun openList() {
         _screen.value = TrasladosScreen.List
         _detail.value = null
+        lecturaDeDetalle++ // la lectura del detalle que sigue en camino ya no es de nadie
         refresh()
     }
 
@@ -160,21 +161,29 @@ class InterVenueTransfersViewModel @Inject constructor(
 
     // MARK: - Data
 
+    // Gana la lectura más nueva: una respuesta que llega después de otra pedida más tarde (o después de salir del
+    // detalle) se descarta y no vuelve a poner un estado viejo (D2, Codex r3-r4).
+    private var lecturaDeLista = 0
+    private var lecturaDeDetalle = 0
+
     fun refresh() {
+        val mia = ++lecturaDeLista
         viewModelScope.launch {
             _isLoading.value = true
             api.list()
-                .onSuccess { page -> _transfers.value = page.items }
-                .onFailure { _error.value = aviso(it) }
+                .onSuccess { page -> if (mia == lecturaDeLista) _transfers.value = page.items }
+                // Un aviso que ya está en pantalla (p. ej. «ya está cancelado») no lo tapa el fallo de la recarga.
+                .onFailure { if (_error.value == null) _error.value = aviso(it) }
             _isLoading.value = false
         }
     }
 
     private fun loadDetail(transferId: String) {
+        val mia = ++lecturaDeDetalle
         viewModelScope.launch {
             _isLoading.value = true
             api.get(transferId)
-                .onSuccess { _detail.value = it }
+                .onSuccess { if (mia == lecturaDeDetalle) _detail.value = it }
                 .onFailure { _error.value = aviso(it) }
             _isLoading.value = false
         }

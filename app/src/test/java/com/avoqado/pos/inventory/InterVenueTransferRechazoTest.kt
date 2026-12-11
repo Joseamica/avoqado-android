@@ -192,6 +192,56 @@ class InterVenueTransferRechazoTest {
     }
 
     @Test
+    fun `si la recarga de la lista falla, el aviso del rechazo no se tapa`() = runTest {
+        coEvery { api.list() } returns Result.failure(IOException("Failed to connect"))
+        coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
+        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
+        val vm = viewModel()
+        vm.openDetail("tr-1")
+
+        vm.dispatchAll("tr-1")
+
+        assertEquals(TrasladosScreen.List, vm.screen.value)
+        assertEquals(rechazo, vm.error.value)
+    }
+
+    @Test
+    fun `una lista vieja que llega tarde no pisa la recien recargada`() = runTest {
+        val vieja = CompletableDeferred<Unit>()
+        var lecturas = 0
+        coEvery { api.list() } coAnswers {
+            if (++lecturas == 1) { vieja.await(); Result.success(TransferListPage(items = listOf(fila("APPROVED")))) }
+            else Result.success(TransferListPage(items = listOf(fila("CANCELLED"))))
+        }
+        val vm = viewModel()
+        vm.refresh() // queda esperando
+        vm.refresh() // la nueva llega primero
+
+        vieja.complete(Unit)
+
+        assertEquals("CANCELLED", vm.transfers.value.single().status)
+    }
+
+    @Test
+    fun `una lectura vieja del detalle no regresa el estado despues de reabrirlo`() = runTest {
+        val vieja = CompletableDeferred<Unit>()
+        var lecturas = 0
+        coEvery { api.list() } returns Result.success(TransferListPage())
+        coEvery { api.get("tr-1") } coAnswers {
+            if (++lecturas == 1) { vieja.await(); Result.success(traslado("IN_TRANSIT")) }
+            else Result.success(traslado("RECEIVED"))
+        }
+        val vm = viewModel(venueId = "venue-1")
+        vm.openDetail("tr-1") // la primera lectura se queda en camino
+        vm.openList()
+        vm.openDetail("tr-1")
+
+        vieja.complete(Unit)
+
+        assertEquals("RECEIVED", vm.detail.value?.status)
+    }
+
+    @Test
     fun `solo el 409 con su codigo dice que el traslado cambio`() {
         assertTrue(esRechazoPorTrasladoYaCambiado("""{"message":"x","code":"TRANSFER_STATE_CHANGED","details":{"status":"CANCELLED"}}"""))
         assertTrue(esRechazoPorTrasladoYaCambiado("""{"message":"x","code":"TRANSFER_STATE_CHANGED"}"""))
