@@ -160,21 +160,28 @@ class InterVenueTransfersViewModel @Inject constructor(
 
     // MARK: - Data
 
+    // Cada lectura anota su número: si una respuesta vieja llega después de otra más nueva (o del estado que dijo el
+    // SERVIDOR en un rechazo), se descarta y no pisa lo que el encargado ya ve.
+    private var lecturaDeLista = 0
+    private var lecturaDeDetalle = 0
+
     fun refresh() {
+        val mia = ++lecturaDeLista
         viewModelScope.launch {
             _isLoading.value = true
             api.list()
-                .onSuccess { page -> _transfers.value = page.items }
+                .onSuccess { page -> if (mia == lecturaDeLista) _transfers.value = page.items }
                 .onFailure { _error.value = aviso(it) }
             _isLoading.value = false
         }
     }
 
     private fun loadDetail(transferId: String) {
+        val mia = ++lecturaDeDetalle
         viewModelScope.launch {
             _isLoading.value = true
             api.get(transferId)
-                .onSuccess { _detail.value = it }
+                .onSuccess { if (mia == lecturaDeDetalle) _detail.value = it }
                 .onFailure { _error.value = aviso(it) }
             _isLoading.value = false
         }
@@ -324,7 +331,6 @@ class InterVenueTransfersViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _isMutating.value = true
-            var releer = false
             block()
                 .onSuccess { updated ->
                     _detail.value = updated
@@ -335,30 +341,29 @@ class InterVenueTransfersViewModel @Inject constructor(
                 }
                 .onFailure { e ->
                     _error.value = aviso(e, SIN_RED_AL_CAMBIAR)
-                    // 409: otro encargado ya cambió el traslado y la pantalla dejó de decir la verdad. Un 403, un fallo
-                    // local o la falta de red NO prueban eso (Codex r1 D2).
-                    releer = e is TrasladoYaCambio && idAlTocar != null
+                    // Otro encargado ya cambió el traslado: el SERVIDOR dijo en qué estado quedó. Un 403, otro 409 (falta
+                    // existencia), un fallo local o la falta de red NO prueban eso (Codex r1 y r2 D2).
+                    if (e is TrasladoYaCambio && idAlTocar != null) ponerEstadoAjeno(idAlTocar, e.estado)
                 }
             _isMutating.value = false
-            // Después de soltar los botones: el aviso ya salió y una lectura lenta no los deja esperando.
-            if (releer) idAlTocar?.let { releerTrasCambioAjeno(it) }
         }
     }
 
     /**
-     * Sin avisos: si esta lectura falla, el aviso del 409 ya dijo lo importante. Sólo se aplica si el encargado sigue en ESE
-     * traslado (una lectura tardía no pisa lo que ya está viendo) y, si estaba en «Recibir», lo saca de un formulario que el
-     * SERVIDOR ya cerró. La lista se relee sola al volver a ella (`openList`).
+     * Sin pedir nada a la red: el rechazo ya trae el estado real, así que no hay lectura que llegue tarde ni botones que
+     * esperen. Sólo si el encargado sigue en ESE traslado; si estaba en «Recibir», sale de un formulario que el SERVIDOR ya
+     * cerró. La fila de la lista se corrige también, y una lectura que ya iba en camino no vuelve a poner el estado viejo.
      */
-    private suspend fun releerTrasCambioAjeno(id: String) {
-        api.get(id).onSuccess { fresco ->
-            val pantalla = _screen.value
-            val sigueAqui = (pantalla as? TrasladosScreen.Detail)?.transferId == id ||
-                (pantalla as? TrasladosScreen.Receive)?.transferId == id
-            if (!sigueAqui) return@onSuccess
-            _detail.value = fresco
-            if (pantalla is TrasladosScreen.Receive) _screen.value = TrasladosScreen.Detail(id)
-        }
+    private fun ponerEstadoAjeno(id: String, estado: String) {
+        if (_detail.value?.id == id) lecturaDeDetalle++
+        lecturaDeLista++
+        _transfers.value = _transfers.value.map { if (it.id == id) it.copy(status = estado) else it }
+        val pantalla = _screen.value
+        val sigueAqui = (pantalla as? TrasladosScreen.Detail)?.transferId == id ||
+            (pantalla as? TrasladosScreen.Receive)?.transferId == id
+        if (!sigueAqui) return
+        _detail.value = _detail.value?.takeIf { it.id == id }?.copy(status = estado) ?: _detail.value
+        if (pantalla is TrasladosScreen.Receive) _screen.value = TrasladosScreen.Detail(id)
     }
 
     /**

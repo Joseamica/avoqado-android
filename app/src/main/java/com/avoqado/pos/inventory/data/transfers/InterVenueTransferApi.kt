@@ -8,6 +8,9 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.builtins.ListSerializer
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -121,12 +124,22 @@ class InterVenueTransferApi @Inject constructor(
             // 502-504 los contesta el intermediario, no Avoqado: no se sabe si la acción entró. Es «sin conexión».
             if (code in 502..504) throw IOException("HTTP $code")
             val mensaje = apiErrorMessage(code, body)
-            // 409 = el traslado ya cambió de estado (otro encargado). Se distingue de los demás rechazos para volver a leerlo.
-            if (code == 409) throw TrasladoYaCambio(mensaje)
+            // 409 con ese código = otro encargado ya cambió el traslado; el SERVIDOR manda su estado actual. Los demás 409
+            // (falta existencia, llave repetida) siguen siendo un rechazo normal: el traslado no cambió.
+            if (code == 409) estadoActualDelRechazo(body)?.let { throw TrasladoYaCambio(mensaje, it) }
             error(mensaje)
         }
     }
 }
 
-/** El SERVIDOR contestó 409: el traslado ya no está en el estado que la pantalla enseñaba. Sigue siendo un IllegalStateException. */
-class TrasladoYaCambio(message: String) : IllegalStateException(message)
+/** El SERVIDOR contestó 409 «el traslado ya cambió»: [estado] es el que tiene ahora (REQUESTED, CANCELLED…). */
+class TrasladoYaCambio(message: String, val estado: String) : IllegalStateException(message)
+
+private val jsonDelRechazo = Json { ignoreUnknownKeys = true }
+
+/** `{ code: "TRANSFER_STATE_CHANGED", details: { status } }` → el estado; cualquier otro cuerpo → null. */
+internal fun estadoActualDelRechazo(body: String): String? = runCatching {
+    val raiz = jsonDelRechazo.parseToJsonElement(body).jsonObject
+    if (raiz["code"]?.jsonPrimitive?.contentOrNull != "TRANSFER_STATE_CHANGED") return@runCatching null
+    raiz["details"]?.jsonObject?.get("status")?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+}.getOrNull()
