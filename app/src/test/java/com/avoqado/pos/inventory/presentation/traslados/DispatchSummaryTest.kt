@@ -15,11 +15,12 @@ class DispatchSummaryTest {
         unit = unit,
         quantityRequested = qty,
         sourceRawMaterial = TransferRawMaterialRef(id = "s-$id", name = name, unit = refUnit),
-        destinationRawMaterial = TransferRawMaterialRef(id = "d-$id", name = name, unit = refUnit),
+        // El destino lo puede haber ligado a otro insumo suyo: la ventana del ORIGEN no debe enseñar ese nombre.
+        destinationRawMaterial = TransferRawMaterialRef(id = "d-$id", name = "$name (destino)", unit = refUnit),
     )
 
     @Test
-    fun `cada insumo con su cantidad solicitada y su unidad en corto (kg, L), no el código del servidor`() {
+    fun `cada insumo de ORIGEN con su cantidad solicitada exacta y su unidad en corto (kg, L), no el código del servidor`() {
         val detail = InterVenueTransferDetail(
             id = "t1",
             number = "TR-1",
@@ -33,12 +34,13 @@ class DispatchSummaryTest {
                 item("1", "Harina", "5.000", "KILOGRAM"),
                 item("2", "Leche", "2.5", null, refUnit = "LITER"),
                 item("3", "Vasos", "100", "UNIT"),
-                item("4", "Roto", "no-es-numero", "kg"),
+                item("4", "Cable", "1.234", "METER"),
+                item("5", "Roto", "no-es-numero", "kg"),
             ),
         )
 
         assertEquals(
-            listOf("Harina · 5 kg", "Leche · 2.5 L", "Vasos · 100"),
+            listOf("Harina · 5 kg", "Leche · 2.5 L", "Vasos · 100", "Cable · 1.234 m"),
             InterVenueTransfersViewModel.dispatchSummary(detail),
         )
     }

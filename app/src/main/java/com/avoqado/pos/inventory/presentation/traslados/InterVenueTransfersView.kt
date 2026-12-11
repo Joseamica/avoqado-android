@@ -372,7 +372,16 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
     }
 
     // Despachar saca el inventario y ya no se puede cancelar: se confirma con la lista a la vista (hz:35560d5d:D6).
-    val toDispatch = detail
+    // Sólo mientras el traslado siga despachable: si el detalle se refresca a otro estado (otro lo canceló), la ventana se va.
+    val toDispatch = detail?.takeIf { d ->
+        d.id == transferId &&
+            viewModel.roleManager.canDecideInventoryTransfers &&
+            TransferAction.DISPATCH in availableTransferActions(
+                d.status,
+                isSource = d.sourceVenueId == viewModel.currentVenueId,
+                isDestination = d.destinationVenueId == viewModel.currentVenueId,
+            )
+    }
     if (confirmDispatch && toDispatch != null) {
         AvoqadoDialog(
             title = "¿Despachar traslado?",

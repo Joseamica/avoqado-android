@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.domain.RoleManager
-import com.avoqado.pos.inventory.data.model.formatInvQty
 import com.avoqado.pos.inventory.data.model.unitSuffixOf
 import com.avoqado.pos.inventory.data.transfers.CreateTransferInput
 import com.avoqado.pos.inventory.data.transfers.CreateTransferItemInput
@@ -331,11 +330,15 @@ class InterVenueTransfersViewModel @Inject constructor(
     fun consumeSuccess() { _successMessage.value = null }
 
     companion object {
-        /** Lo que la ventana de «Despachar» enseña: lo mismo que manda [dispatchAll] (todo lo solicitado). */
+        /**
+         * Lo que la ventana de «Despachar» enseña: lo mismo que manda [dispatchAll] (todo lo solicitado), con la cantidad
+         * exacta (sin redondear: 1.234 m no puede leerse «1.23 m») y el insumo de ORIGEN, que es el que sale de aquí.
+         */
         fun dispatchSummary(d: InterVenueTransferDetail): List<String> = d.items.mapNotNull { item ->
-            val qty = item.quantityRequested.toDoubleOrNull() ?: return@mapNotNull null
-            val unit = item.unit ?: item.destinationRawMaterial.unit
-            "${item.destinationRawMaterial.name} · ${formatInvQty(qty, unit)}${unitSuffixOf(unit)}"
+            item.quantityRequested.toDoubleOrNull() ?: return@mapNotNull null
+            val qty = java.math.BigDecimal(item.quantityRequested.trim()).stripTrailingZeros().toPlainString()
+            val unit = item.unit ?: item.sourceRawMaterial.unit
+            "${item.sourceRawMaterial.name} · $qty${unitSuffixOf(unit)}"
         }
 
         fun trimNumber(value: Double): String =
