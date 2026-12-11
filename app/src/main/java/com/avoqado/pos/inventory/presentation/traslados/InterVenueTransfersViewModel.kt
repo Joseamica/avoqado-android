@@ -229,7 +229,7 @@ class InterVenueTransfersViewModel @Inject constructor(
             _error.value = when {
                 qty == null -> "Captura la cantidad recibida de ${line.materialName}"
                 qty < 0.0 -> "La cantidad de ${line.materialName} no puede ser negativa"
-                else -> "No puedes recibir más de lo despachado en ${line.materialName} (${trimNumber(line.dispatched)})"
+                else -> "No puedes recibir más de lo que falta de ${line.materialName} (${cantidadConUnidad(line.dispatched, line.unit)})"
             }
             return false
         }

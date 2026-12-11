@@ -75,5 +75,9 @@ class TrasladosAvisoSinRedTest {
         vm.openReceive("t1")
         assertEquals("0.9", vm.receiveLines.value.single().quantityText)
         assertEquals(true, vm.submitReceive("t1"))
+
+        vm.updateReceiveLine("i", "2")
+        assertEquals(false, vm.submitReceive("t1"))
+        assertEquals("No puedes recibir más de lo que falta de Harina (0.9 kg)", vm.error.value)
     }
 }
