@@ -62,8 +62,10 @@ import javax.inject.Singleton
     @kotlinx.serialization.Serializable private data class AvisoGuardado(val venueId: String, val cobro: CobroConSaldo)
     private val jsonAvisos = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
     private val listaDeAvisos = kotlinx.serialization.builtins.ListSerializer(AvisoGuardado.serializer())
+    // Auditor r1 #6: uno por uno, para que un aviso que ya no se lee (otra versión) no se lleve a los demás.
     private fun avisosEnDisco(): List<AvisoGuardado> = secureStorage.avisosDeSaldoRecuperadoJson
-        ?.let { runCatching { jsonAvisos.decodeFromString(listaDeAvisos, it) }.getOrNull() }.orEmpty()
+        ?.let { runCatching { jsonAvisos.parseToJsonElement(it) as? kotlinx.serialization.json.JsonArray }.getOrNull() }.orEmpty()
+        .mapNotNull { runCatching { jsonAvisos.decodeFromJsonElement(AvisoGuardado.serializer(), it) }.getOrNull() }
     @Synchronized private fun publicarAvisos() {
         val venue = if (sesionDisponible) identidad.second else null
         cobrosRecuperados.value = avisosEnDisco().filter { venue != null && it.venueId == venue }.map { it.cobro }
@@ -87,8 +89,8 @@ import javax.inject.Singleton
             programada = null
             listas.value = emptyList()
             venueDeLasListas = null
-            sesionActual.value = if (sesionDisponible) actual else null to null
             publicarAvisos()
+            sesionActual.value = if (sesionDisponible) actual else null to null
             recuperables.value = emptyList()
             cuentasPorOfrecer.value = emptyList()
             sondeo?.cancel()
@@ -167,9 +169,9 @@ import javax.inject.Singleton
                     }
                 } finally { store.enVueloDeEsteProceso.remove(fila.llave) }
             } else {
-                val r = cobroConSaldo?.resolver(fila.llave)
-                // hz:655766e6:D1: sin `vigente(t)`: si entró otra cajera de la sucursal mientras se revisaba, también lo ve.
-                if (r is DesenlaceDeCobro.Cobrado) guardarAviso(fila.venueId, r.cobro.copy(deFolio = fila.deFolio))
+                // hz:655766e6:D1: el coordinador guarda el aviso ANTES de soltar la duda (auditor r1 #1), y sin `vigente(t)`: si entró
+                // otra cajera de la sucursal mientras se revisaba, también lo ve.
+                cobroConSaldo?.resolver(fila.llave, alConfirmar = { guardarAviso(fila.venueId, it) })
             }
         }
         recuperables.value = store.delNegocio(venue).filter { it.porRecuperar }

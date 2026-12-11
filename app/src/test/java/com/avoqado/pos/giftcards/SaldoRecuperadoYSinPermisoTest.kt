@@ -115,4 +115,44 @@ class SaldoRecuperadoYSinPermisoTest {
         assertNull(avisoDeSaldoSinConfirmar(emptyList(), "a", sinPermiso = true))
         assertTrue(TextosDeTarjetas.SALDO_SIN_PERMISO_PARA_REVISAR.contains("permiso de tarjetas de regalo"))
     }
+
+    /** Auditor r1 #1: el aviso se guarda ANTES de soltar la duda; si el proceso muere en medio, la duda sigue y se vuelve a revisar. */
+    @Test fun elAvisoSeGuardaAntesDeSoltarLaDuda() = runBlocking {
+        assertTrue(store.guardar(enDuda()))
+        coEvery { repo.recuperarCobro("a", "red") } returns Respuesta.Ok(cobro)
+        var dudasAlGuardar = -1
+        coordinador.resolver("red", alConfirmar = { dudasAlGuardar = store.delNegocio("a").size })
+        assertEquals("La duda sigue en disco mientras se guarda el aviso", 1, dudasAlGuardar)
+        assertTrue(store.delNegocio("a").isEmpty())
+    }
+
+    /** Auditor r1 #2: sólo el 403 de permisos (sin código o PERMISSION_DENIED); otros 403 traen su propio motivo. */
+    @Test fun unForbiddenConOtroMotivoNoSeLeeComoFaltaDePermiso() = runBlocking {
+        assertTrue(store.guardar(enDuda()))
+        coEvery { repo.recuperarCobro("a", "red") } returns Respuesta.Rechazo(FalloDeTarjeta(403, "LEGACY_TOKEN_NOT_ALLOWED", "x", null, null))
+        coordinador.resolver("red")
+        assertFalse(coordinador.sinPermisoParaRevisar("a", "A"))
+        coEvery { repo.recuperarCobro("a", "red") } returns Respuesta.Rechazo(FalloDeTarjeta(403, "PERMISSION_DENIED", "x", null, null))
+        coordinador.resolver("red")
+        assertTrue(coordinador.sinPermisoParaRevisar("a", "A"))
+    }
+
+    /** Auditor r1 #3: la marca es de quien PREGUNTÓ, aunque a media petición entre otra cajera. */
+    @Test fun laMarcaEsDeQuienPregunto() = runBlocking {
+        assertTrue(store.guardar(enDuda()))
+        coEvery { repo.recuperarCobro("a", "red") } coAnswers { storage.userId = "B"; prohibido() }
+        coordinador.resolver("red")
+        assertTrue(coordinador.sinPermisoParaRevisar("a", "A"))
+        assertFalse(coordinador.sinPermisoParaRevisar("a", "B"))
+    }
+
+    /** Auditor r1 #6: un aviso que ya no se lee no se lleva a los demás. */
+    @Test fun unAvisoIlegibleNoBorraLosDemas() = runBlocking {
+        assertTrue(store.guardar(enDuda()))
+        coEvery { repo.recuperarCobro("a", "red") } returns Respuesta.Ok(cobro)
+        resolutor().resolverAhora()
+        val crudo = storage.avisosDeSaldoRecuperadoJson!!
+        assertTrue(storage.escribirAvisosDeSaldoRecuperado("[{\"venueId\":\"a\",\"cobro\":{\"raro\":1}}," + crudo.removePrefix("[")))
+        assertEquals(listOf("p"), resolutor().recuperados.value.map { it.paymentId })
+    }
 }

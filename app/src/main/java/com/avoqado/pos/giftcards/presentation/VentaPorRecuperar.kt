@@ -22,10 +22,13 @@ import javax.inject.Inject
 @HiltViewModel class RecuperacionDeSaldoViewModel @Inject constructor(
     private val store: SolicitudesDeTarjetaStore, private val storage: SecureStorage,
     private val coordinator: CobroConSaldoCoordinator, private val locales: CobrosLocalesDeLaCuenta,
+    private val resolutor: com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta? = null,
 ) : ViewModel() {
     val solicitudes = store.solicitudes
     val pendiente = coordinator.pendienteDeConfirmar
     val sinPermiso = coordinator.llavesSinPermiso
+    /** Auditor r1 #3: la sesión actual, para recalcular la franja al «Cambiar usuario» (D17 no rearma Cobrar). */
+    val sesion = resolutor?.sesion
     /** hz:655766e6:D1: ¿a ESTA sesión le contestaron 403 al revisar alguno de los cobros en duda de [rows]? */
     fun sinPermisoParaRevisar(rows: List<SolicitudDeTarjeta>): Boolean =
         coordinator.sinPermisoParaRevisar(venue, storage.userId, dudasDeSaldo(rows, venue).map { it.llave }.toSet())

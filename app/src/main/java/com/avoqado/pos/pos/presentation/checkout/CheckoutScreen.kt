@@ -198,7 +198,8 @@ fun CheckoutScreen(
     val solicitudesDeTarjeta by recuperacionDeSaldo.solicitudes.collectAsState()
     // hz:655766e6:D1: y si a esta sesión el SERVIDOR no la deja revisarlo (403), la franja dice a quién pedírselo.
     val saldoSinPermiso by recuperacionDeSaldo.sinPermiso.collectAsState()
-    val saldoSinConfirmar = remember(solicitudesDeTarjeta, recuperacionDeSaldo.venue, saldoSinPermiso) {
+    val sesionDeSaldo = recuperacionDeSaldo.sesion?.collectAsState()?.value
+    val saldoSinConfirmar = remember(solicitudesDeTarjeta, recuperacionDeSaldo.venue, saldoSinPermiso, sesionDeSaldo) {
         com.avoqado.pos.giftcards.presentation.avisoDeSaldoSinConfirmar(solicitudesDeTarjeta, recuperacionDeSaldo.venue,
             sinPermiso = recuperacionDeSaldo.sinPermisoParaRevisar(solicitudesDeTarjeta))
     }
