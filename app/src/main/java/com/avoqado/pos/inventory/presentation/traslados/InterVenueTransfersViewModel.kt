@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.inventory.data.model.unitSuffixOf
 import com.avoqado.pos.inventory.data.transfers.CreateTransferInput
 import com.avoqado.pos.inventory.data.transfers.CreateTransferItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchItemInput
@@ -42,7 +43,7 @@ data class CreateLine(
     val quantityText: String = "",
 )
 
-/** Renglón editable de la recepción (merma = recibir menos de lo despachado). */
+/** Renglón editable de la recepción. */
 data class ReceiveLine(
     val itemId: String,
     val materialName: String,
@@ -214,8 +215,9 @@ class InterVenueTransfersViewModel @Inject constructor(
         }
     }
 
-    /** Valida y ejecuta la recepción. Merma = cantidad menor a lo despachado (el server
-     *  la deriva y marca COMPLETED_WITH_VARIANCE / PARTIALLY_RECEIVED). */
+    /** Valida y ejecuta la recepción. Si llega menos de lo despachado, el server deja el
+     *  traslado en PARTIALLY_RECEIVED con lo faltante pendiente: no registra merma sola
+     *  (se cierra en el panel con «Cerrar diferencia» → COMPLETED_WITH_VARIANCE). */
     fun submitReceive(id: String): Boolean {
         val lines = _receiveLines.value
         val parsed = lines.map { line -> line to line.quantityText.trim().toDoubleOrNull() }
@@ -329,6 +331,17 @@ class InterVenueTransfersViewModel @Inject constructor(
     fun consumeSuccess() { _successMessage.value = null }
 
     companion object {
+        /**
+         * Lo que la ventana de «Despachar» enseña: lo mismo que manda [dispatchAll] (todo lo solicitado), con la cantidad
+         * exacta (sin redondear: 1.234 m no puede leerse «1.23 m») y el insumo de ORIGEN, que es el que sale de aquí.
+         */
+        fun dispatchSummary(d: InterVenueTransferDetail): List<String> = d.items.mapNotNull { item ->
+            item.quantityRequested.toDoubleOrNull() ?: return@mapNotNull null
+            val qty = java.math.BigDecimal(item.quantityRequested.trim()).stripTrailingZeros().toPlainString()
+            val unit = item.unit ?: item.sourceRawMaterial.unit
+            "${item.sourceRawMaterial.name} · $qty${unitSuffixOf(unit)}"
+        }
+
         fun trimNumber(value: Double): String =
             if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
     }
