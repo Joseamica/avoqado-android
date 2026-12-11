@@ -140,48 +140,31 @@ class InterVenueTransfersViewModel @Inject constructor(
         loadDestinationMaterials()
     }
 
-    /** Hay una apertura de «Recibir» leyendo el traslado: un segundo toque no lanza otra (Codex r2 #1). */
-    private var abriendoRecibir = false
-
     /**
-     * Se arma con el traslado leído de nuevo (Codex r1 de hz:385fe583:D3): si en el panel cerraron una diferencia con esta
-     * pantalla abierta, el detalle viejo propondría de más y el servidor lo rechazaría.
-     * - Una apertura a la vez, y su respuesta sólo cuenta si sigues en el detalle de ESE traslado (Codex r2 #1 y #2).
-     * - Sin red se abre con lo que ya se tenía: al confirmar, el servidor revisa de todos modos. Un «no» del servidor se dice.
+     * Se arma con el traslado que la pantalla tiene, al instante. Que esté al día lo cuida la versión de la captura
+     * (hz:35560d5d:D1): si cambió desde entonces, el SERVIDOR no registra nada y la pantalla se vuelve a leer. Releer aquí
+     * abría carreras (dos toques, cambiar de traslado mientras carga: Codex r2 y r3 de hz:385fe583:D3).
      */
     fun openReceive(transferId: String) {
-        val aqui = TrasladosScreen.Detail(transferId)
-        if (abriendoRecibir || _screen.value != aqui) return
-        abriendoRecibir = true
-        viewModelScope.launch {
-            _isLoading.value = true
-            val leido = api.get(transferId)
-            _isLoading.value = false
-            abriendoRecibir = false
-            if (_screen.value != aqui) return@launch
-            leido.onSuccess { if (it.id == transferId) _detail.value = it }
-            val falla = leido.exceptionOrNull()
-            if (falla != null && falla !is IOException) { _error.value = aviso(falla); return@launch }
-            val d = _detail.value?.takeIf { it.id == transferId } ?: return@launch
-            val lines = d.items.map { item ->
-                // Sin lo que el panel ya cerró como diferencia (hz:385fe583:D3): el servidor rechazaría proponerlo.
-                val pending = pendienteDeRecibir(d, item)
-                ReceiveLine(
-                    itemId = item.id,
-                    materialName = item.destinationRawMaterial.name,
-                    unit = item.unit ?: item.destinationRawMaterial.unit.orEmpty(),
-                    dispatched = pending,
-                    quantityText = trimNumber(pending),
-                )
-            }.filter { it.dispatched > 0.0 }
-            if (lines.isEmpty()) {
-                // Sin decir por qué: pudo cerrarse en el panel o recibirse en otro aparato (Codex r2 #5); el detalle ya lo enseña.
-                _error.value = "De este traslado ya no queda nada por recibir."
-                return@launch
-            }
-            _receiveLines.value = lines
-            _screen.value = TrasladosScreen.Receive(transferId)
+        val d = _detail.value?.takeIf { it.id == transferId } ?: return
+        val lines = d.items.map { item ->
+            // Sin lo que el panel ya cerró como diferencia (hz:385fe583:D3): el servidor rechazaría proponerlo.
+            val pending = pendienteDeRecibir(d, item)
+            ReceiveLine(
+                itemId = item.id,
+                materialName = item.destinationRawMaterial.name,
+                unit = item.unit ?: item.destinationRawMaterial.unit.orEmpty(),
+                dispatched = pending,
+                quantityText = trimNumber(pending),
+            )
+        }.filter { it.dispatched > 0.0 }
+        if (lines.isEmpty()) {
+            // Sin decir por qué: pudo cerrarse en el panel o recibirse en otro aparato (Codex r2 #5); el detalle lo enseña.
+            _error.value = "De este traslado ya no queda nada por recibir."
+            return
         }
+        _receiveLines.value = lines
+        _screen.value = TrasladosScreen.Receive(transferId)
     }
 
     // MARK: - Data
