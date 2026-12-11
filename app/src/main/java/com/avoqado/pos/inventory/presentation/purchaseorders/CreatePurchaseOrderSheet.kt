@@ -117,6 +117,8 @@ private fun ddMMYYYYToIsoOrNull(raw: String): String? {
 fun CreatePurchaseOrderSheet(
     viewModel: InventoryViewModel,
     onDismiss: () -> Unit,
+    /** La orden ya existe: la lista sube para enseñarla (full-testing en la SAMSUNG: quedaba arriba, fuera de la vista). */
+    onCreada: () -> Unit = {},
 ) {
     val isSaving by viewModel.isSaving.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
@@ -481,7 +483,7 @@ fun CreatePurchaseOrderSheet(
                 },
                 onClick = {
                     if (hayReintento) {
-                        viewModel.reintentarOrden { onDismiss() }
+                        viewModel.reintentarOrden { onCreada(); onDismiss() }
                         return@PrimaryButton
                     }
                     val supplier = selectedSupplier ?: return@PrimaryButton
@@ -506,7 +508,7 @@ fun CreatePurchaseOrderSheet(
                             items = renglones,
                         ),
                         proveedorNombre = supplier.name,
-                    ) { onDismiss() }
+                    ) { onCreada(); onDismiss() }
                 },
                 enabled = !isSaving && (hayReintento || (selectedSupplier != null && listos)),
                 modifier = Modifier.testTag("crear-orden"),

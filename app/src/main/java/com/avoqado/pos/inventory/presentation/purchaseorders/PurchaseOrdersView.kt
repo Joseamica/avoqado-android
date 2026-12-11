@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -60,6 +61,10 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     var reintentando by remember { mutableStateOf(false) }
     val searchQuery by viewModel.poSearchQuery.collectAsState()
     var showCreateSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+    // La orden recién creada entra arriba DESPUÉS de cerrar la hoja; si la lista sube antes, se queda anclada en la que era la
+    // primera y la nueva queda escondida encima (full-testing en la SAMSUNG). Por eso sube cuando cambia la primera.
+    var subirAlCrear by remember { mutableStateOf(false) }
 
     val filteredOrders = if (searchQuery.isBlank()) {
         purchaseOrders
@@ -69,6 +74,13 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
             it.supplierName.lowercase().contains(query) ||
                 it.statusDisplay.lowercase().contains(query) ||
                 it.createdByName.lowercase().contains(query)
+        }
+    }
+
+    LaunchedEffect(filteredOrders.firstOrNull()?.id) {
+        if (subirAlCrear) {
+            subirAlCrear = false
+            listState.scrollToItem(0)
         }
     }
 
@@ -195,6 +207,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
             }
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
             ) {
                 items(filteredOrders, key = { it.id }) { order ->
@@ -217,6 +230,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
         CreatePurchaseOrderSheet(
             viewModel = viewModel,
             onDismiss = { showCreateSheet = false },
+            onCreada = { subirAlCrear = true },
         )
     }
 }
