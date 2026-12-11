@@ -129,7 +129,7 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
      */
     private var alConfirmarEstaConsulta: ((CobroConSaldo) -> Unit)? = null
     suspend fun resolver(llave: String, destinoVigente: () -> Boolean = { true },
-        entregar: ((FotoDeLaVenta) -> Boolean)? = null, alConfirmar: ((CobroConSaldo) -> Unit)? = null): DesenlaceDeCobro = exclusivo {
+        alConfirmar: ((CobroConSaldo) -> Unit)? = null, entregar: ((FotoDeLaVenta) -> Boolean)? = null): DesenlaceDeCobro = exclusivo {
         val venue = secureStorage.venueId ?: return@exclusivo DesenlaceDeCobro.Incierto
         if (!store.enVueloDeEsteProceso.add(llave)) return@exclusivo DesenlaceDeCobro.Incierto
         alConfirmarEstaConsulta = alConfirmar
