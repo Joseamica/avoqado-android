@@ -1,0 +1,45 @@
+package com.avoqado.pos.inventory.presentation.traslados
+
+import com.avoqado.pos.inventory.data.transfers.InterVenueTransferDetail
+import com.avoqado.pos.inventory.data.transfers.InterVenueTransferItem
+import com.avoqado.pos.inventory.data.transfers.TransferRawMaterialRef
+import com.avoqado.pos.inventory.data.transfers.TransferVenue
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** La ventana de «Despachar» enseña lo mismo que se manda: todo lo solicitado (hz:35560d5d:D6). */
+class DispatchSummaryTest {
+
+    private fun item(id: String, name: String, qty: String, unit: String?, refUnit: String? = null) = InterVenueTransferItem(
+        id = id,
+        unit = unit,
+        quantityRequested = qty,
+        sourceRawMaterial = TransferRawMaterialRef(id = "s-$id", name = name, unit = refUnit),
+        destinationRawMaterial = TransferRawMaterialRef(id = "d-$id", name = name, unit = refUnit),
+    )
+
+    @Test
+    fun `cada insumo con su cantidad solicitada y su unidad`() {
+        val detail = InterVenueTransferDetail(
+            id = "t1",
+            number = "TR-1",
+            mode = "PULL",
+            status = "APPROVED",
+            sourceVenueId = "a",
+            destinationVenueId = "b",
+            sourceVenue = TransferVenue(id = "a", name = "CEDIS"),
+            destinationVenue = TransferVenue(id = "b", name = "Sucursal Centro"),
+            items = listOf(
+                item("1", "Harina", "5.000", "kg"),
+                item("2", "Leche", "2.5", null, refUnit = "L"),
+                item("3", "Vasos", "100", null),
+                item("4", "Roto", "no-es-numero", "kg"),
+            ),
+        )
+
+        assertEquals(
+            listOf("Harina · 5 kg", "Leche · 2.5 L", "Vasos · 100"),
+            InterVenueTransfersViewModel.dispatchSummary(detail),
+        )
+    }
+}

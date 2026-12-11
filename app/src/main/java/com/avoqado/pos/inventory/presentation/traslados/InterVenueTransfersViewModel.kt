@@ -329,6 +329,13 @@ class InterVenueTransfersViewModel @Inject constructor(
     fun consumeSuccess() { _successMessage.value = null }
 
     companion object {
+        /** Lo que la ventana de «Despachar» enseña: lo mismo que manda [dispatchAll] (todo lo solicitado). */
+        fun dispatchSummary(d: InterVenueTransferDetail): List<String> = d.items.mapNotNull { item ->
+            val qty = item.quantityRequested.toDoubleOrNull() ?: return@mapNotNull null
+            val unit = item.unit ?: item.destinationRawMaterial.unit.orEmpty()
+            "${item.destinationRawMaterial.name} · ${trimNumber(qty)} $unit".trimEnd()
+        }
+
         fun trimNumber(value: Double): String =
             if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
     }
