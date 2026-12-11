@@ -142,6 +142,9 @@ class GiftCardsRepositoryTest {
         val repo = GiftCardsRepository(OkHttpClient(), storage)
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         assertEquals(Respuesta.SinRespuesta, repo.cobrar("v", "o", "{}"))
+        // Si el runner se atora, el plazo de 10 s puede vencer antes de que el servidor de prueba lea la
+        // petición (requestCount aún en 0): se espera a que la lea; un reenvío se vería como 2.
+        assertNotNull(server.takeRequest(30, TimeUnit.SECONDS))
         assertEquals(1, server.requestCount)
     }
     @Test fun `todas las acciones usan rutas cuerpos y unidades del contrato`() = runBlocking {
