@@ -26,6 +26,10 @@ import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.QuienEntro
+import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.NonCancellable
@@ -84,6 +88,8 @@ class CashDrawerViewModel @Inject constructor(
     private val permissionOverrideRepository: PermissionOverrideRepository,
     private val comprobantes: ComprobantesDeRetiroPorImprimir,
     private val secureStorage: SecureStorage,
+    /** hz:45c542ef:D1: el dedo en «Autorizar retiro». Default para las pruebas que lo construyen a mano. */
+    private val dedoAPin: DedoAPin? = null,
 ) : ViewModel() {
 
     /**
@@ -584,16 +590,30 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    /** El gerente teclea su PIN. Lo que no sea `Granted` se queda en el teclado, que ya sabe pintarlo. */
-    suspend fun teclearPinDelRetiro(pin: String): OverrideResult {
+    /** La sucursal cuyo dedo escucha el teclado del retiro (hz:45c542ef:D1). */
+    val venueId: String? get() = secureStorage.venueId
+
+    /**
+     * El gerente teclea su PIN (o pone su dedo: [dedo], hz:45c542ef:D1, como en cualquier autorización). Lo que no sea `Granted` se
+     * queda en el teclado, que ya sabe pintarlo.
+     */
+    suspend fun teclearPinDelRetiro(pin: String, dedo: DelDedo? = null): OverrideResult {
         val p = _retiro.value as? RetiroUi.PidiendoPin ?: return OverrideResult.Failed("Este retiro ya no espera autorización.")
+        val venueId = secureStorage.venueId.orEmpty()
         val r = permissionOverrideRepository.requestToken(
-            secureStorage.venueId.orEmpty(), pin, PERMISO_RETIRAR, llaveDelRetiro(p.hoja.localId, p.amountCents),
+            venueId, pin, PERMISO_RETIRAR, llaveDelRetiro(p.hoja.localId, p.amountCents), dedo.huellaDelPin(),
         )
         // Sólo si sigue abierto ESTE teclado: si lo cancelaron con el PIN en camino, no se manda nada.
         if (r is OverrideResult.Granted && _retiro.value === p) {
             enviar(p.hoja, p.amountCents, p.concepto, r.token, autorizadoPor = r.authorizedByName.ifBlank { "Gerente" })
         }
+        // Después de mandar el retiro: lo del dedo nunca se interpone en él.
+        dedoAPin?.alContestar(
+            venueId, dedo, pin,
+            entro = (r as? OverrideResult.Granted)?.authorizedById?.let { QuienEntro.StaffVenue(it) },
+            code = (r as? OverrideResult.Failed)?.code,
+            alcance = viewModelScope,
+        )
         return r
     }
 

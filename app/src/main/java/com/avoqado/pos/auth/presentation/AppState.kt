@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import javax.inject.Inject
@@ -73,6 +75,10 @@ class AppState @Inject constructor(
     private val maquinaDeEfectivo: com.avoqado.pos.maquina.MaquinaDeEfectivo? = null,
     /** hz:52819893:D4: los cambios por entregar de las mesas se olvidan al cerrar la sesión. Default para las pruebas de JVM. */
     private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** Huella (hz:45c542ef:D1): baja la lista de la sucursal mientras hay sesión. Default para las pruebas de JVM. */
+    private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
+    /** Huella: la lista y los PINs se vacían al terminar la sesión del aparato (el secreto de la caja se queda). Default para las pruebas de JVM. */
+    private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
 ) : ViewModel() {
 
     /**
@@ -219,6 +225,8 @@ class AppState @Inject constructor(
             // sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar sesión no hay
             // «tropezó» falso).
             if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope, venueId)
+            // Huella (hz:45c542ef:D1): la lista de la sucursal se baja sola con el lector listo. Idempotente por venue.
+            sincronizadorDeHuellas?.arrancar(venueId)
         }
     }
 
@@ -351,7 +359,12 @@ class AppState @Inject constructor(
                 tableSyncCoordinator.onSessionInvalidated()
                 stopInventorySync()
                 detenerRedLocal()
-                _isLoggedIn.value = false
+                // Huella (hz:45c542ef:D1): la lista y los PINs no sobreviven a la sesión del aparato; el secreto de la caja sí. Vaciar abre
+                // y escribe el archivo cifrado: fuera del hilo de pantalla, y antes de dar la sesión por cerrada (revisión final, menor 4).
+                sincronizadorDeHuellas?.detener()
+                almacenDactilar?.let { almacen -> withContext(Dispatchers.IO) { almacen.vaciar() } }
+                // Codex windows r2 #5: mientras se vaciaba pudo entrar otra persona; a ella no se le apaga la sesión.
+                if (!secureStorage.siSigueLaGeneracion(generacionDelCierre) { _isLoggedIn.value = false }) return@collect
                 notifyDeviceSessionChanged()
             }
         }
@@ -610,6 +623,10 @@ class AppState @Inject constructor(
                 startOfflineOutbox()
                 refreshPlanAndSettings(sesionNueva = true)
             }
+        } else {
+            // Huella (hz:45c542ef:D1, Codex windows r1 #5): sin sesión del aparato no quedan lista ni cajita, aunque el proceso muriera
+            // entre guardar el cierre de sesión y vaciarlas. El lector y el secreto de cada caja se quedan. Fuera del hilo de pantalla.
+            almacenDactilar?.let { almacen -> viewModelScope.launch(Dispatchers.IO) { almacen.vaciar() } }
         }
     }
 
