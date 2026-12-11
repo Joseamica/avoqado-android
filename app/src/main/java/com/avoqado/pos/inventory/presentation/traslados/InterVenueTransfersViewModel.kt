@@ -45,7 +45,7 @@ data class CreateLine(
     val quantityText: String = "",
 )
 
-/** Renglón editable de la recepción (merma = recibir menos de lo despachado). */
+/** Renglón editable de la recepción. */
 data class ReceiveLine(
     val itemId: String,
     val materialName: String,
@@ -218,8 +218,9 @@ class InterVenueTransfersViewModel @Inject constructor(
         }
     }
 
-    /** Valida y ejecuta la recepción. Merma = cantidad menor a lo despachado (el server
-     *  la deriva y marca COMPLETED_WITH_VARIANCE / PARTIALLY_RECEIVED). */
+    /** Valida y ejecuta la recepción. Si llega menos de lo despachado, el server deja el
+     *  traslado en PARTIALLY_RECEIVED con lo faltante pendiente: no registra merma sola
+     *  (se cierra en el panel con «Cerrar diferencia» → COMPLETED_WITH_VARIANCE). */
     fun submitReceive(id: String): Boolean {
         val lines = _receiveLines.value
         val parsed = lines.map { line -> line to line.quantityText.trim().toDoubleOrNull() }
