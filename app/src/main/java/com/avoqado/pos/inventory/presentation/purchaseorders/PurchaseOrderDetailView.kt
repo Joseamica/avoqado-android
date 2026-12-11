@@ -424,7 +424,7 @@ private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPor
     ) {
         val texto = c.error ?: buildString {
             append("Se lo mandamos a ${c.correo} con los artículos y precios de esta orden.")
-            c.yaSeLeMando?.let { append("\n\n$it") }
+            c.mismoEnvio?.let { append("\n\n$it") }
         }
         Text(
             text = texto,

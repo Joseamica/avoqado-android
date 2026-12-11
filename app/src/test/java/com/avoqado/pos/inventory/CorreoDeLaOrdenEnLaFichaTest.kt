@@ -219,21 +219,6 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P2 si ya se le mando, la pregunta lo dice`() = runTest(scheduler) {
-        val vm = viewModel()
-        vm.ofrecerCorreo(
-            enviada.copy(
-                correoAlProveedor = correo.copy(
-                    ultimo = UltimoCorreo("ENVIADO", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z"),
-                    pudoLlegar = UltimoCorreo("ENVIADO", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z"),
-                ),
-            ),
-        )
-
-        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.startsWith("Correo enviado a compras@proveedor.mx"))
-    }
-
-    @Test
     fun `P2 al abrir la ficha se queda con la orden del servidor entera, con su version y su correo (Codex r9 8)`() = runTest(scheduler) {
         val vm = viewModel()
         val delServidor = enviada.copy(updatedAt = "2026-12-09T19:00:00.000Z")
@@ -354,16 +339,15 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P1 Codex r13 1 - tras correo enviado, la siguiente ventana avisa aunque la ficha no se pudo releer`() = runTest(scheduler) {
+    fun `P1 Codex r13 1 - tras correo enviado, la ficha dice Correo enviado aunque no se pudo releer`() = runTest(scheduler) {
         correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
         coEvery { repository.leerOrden(any(), any()) } returns null
         val vm = viewModel()
         enviarOrden(vm)
+
         vm.mandarCorreo()
 
-        assertTrue(vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
-
-        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.endsWith("le llegará otra vez."))
+        assertEquals("ENVIADO", vm.selectedPurchaseOrder.value!!.correoAlProveedor!!.ultimo!!.estado)
     }
 
     @Test
@@ -405,8 +389,22 @@ class CorreoDeLaOrdenEnLaFichaTest {
 
         vieja.complete(enviada)
 
-        assertTrue(vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
-        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.endsWith("le llegará otra vez."))
+        assertEquals("ENVIADO", vm.selectedPurchaseOrder.value!!.correoAlProveedor!!.ultimo!!.estado)
+    }
+
+    @Test
+    fun `P1 founder B - la ventana no avisa de un envio anterior, como Square - eso lo dice la ficha`() = runTest(scheduler) {
+        val salio = UltimoCorreo("ENVIADO", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
+        val enDuda = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
+        val noSalio = UltimoCorreo("NO_SALIO", "compras@proveedor.mx", "2026-12-09T18:20:00.000Z")
+        val vm = viewModel()
+
+        listOf(correo.copy(ultimo = salio, pudoLlegar = salio), correo.copy(ultimo = enDuda, pudoLlegar = enDuda), correo.copy(ultimo = noSalio, pudoLlegar = salio))
+            .forEach { info ->
+                assertTrue(vm.ofrecerCorreo(enviada.copy(correoAlProveedor = info)))
+                assertNull(vm.correoPorMandar.value!!.mismoEnvio)
+                vm.cerrarCorreo()
+            }
     }
 
     @Test
@@ -462,24 +460,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
 
         assertEquals(llaves[0], llaves[1])
         // Es la misma confirmación: si ya le llegó, no se le manda otro (no «podría recibirlo dos veces»).
-        assertTrue(pregunta.yaSeLeMando!!.endsWith("Si ya le llegó, no se le manda otro."))
-    }
-
-    @Test
-    fun `P2 Codex r10 4 - la pregunta avisa del que ya salio aunque el ultimo no saliera`() = runTest(scheduler) {
-        val vm = viewModel()
-        vm.ofrecerCorreo(
-            enviada.copy(
-                correoAlProveedor = correo.copy(
-                    ultimo = UltimoCorreo("NO_SALIO", "pedidos@proveedor.mx", "2026-12-09T18:20:00.000Z"),
-                    pudoLlegar = UltimoCorreo("ENVIADO", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z"),
-                ),
-            ),
-        )
-
-        val aviso = vm.correoPorMandar.value!!.yaSeLeMando!!
-        assertTrue(aviso.startsWith("Correo enviado a compras@proveedor.mx"))
-        assertTrue(aviso.endsWith("le llegará otra vez."))
+        assertTrue(pregunta.mismoEnvio!!.endsWith("Si ya le llegó, no se le manda otro."))
     }
 
     @Test
@@ -500,7 +481,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P1 Codex r11 2 - si el ultimo no salio pero uno anterior quedo en duda, la ficha y la pregunta lo dicen`() = runTest(scheduler) {
+    fun `P1 Codex r11 2 - si el ultimo no salio pero uno anterior quedo en duda, la ficha lo dice`() = runTest(scheduler) {
         val enDuda = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
         val info = correo.copy(ultimo = UltimoCorreo("NO_SALIO", "compras@proveedor.mx", "2026-12-09T18:20:00.000Z"), pudoLlegar = enDuda)
 
@@ -509,25 +490,6 @@ class CorreoDeLaOrdenEnLaFichaTest {
         assertTrue(lineas[1].startsWith("No sabemos si salió el correo a compras@proveedor.mx"))
         // El mismo intento en duda como último: una sola línea.
         assertEquals(1, info.copy(ultimo = enDuda).textoDeLaFicha()!!.lines().size)
-
-        val vm = viewModel()
-        vm.ofrecerCorreo(enviada.copy(correoAlProveedor = info))
-        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.endsWith("podría recibirlo dos veces."))
-    }
-
-    @Test
-    fun `P1 Codex r8 2 - si no se supo como termino el anterior, la pregunta avisa que podria recibirlo dos veces`() = runTest(scheduler) {
-        val vm = viewModel()
-        vm.ofrecerCorreo(
-            enviada.copy(
-                correoAlProveedor = correo.copy(
-                    ultimo = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z"),
-                    pudoLlegar = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z"),
-                ),
-            ),
-        )
-
-        assertTrue(vm.correoPorMandar.value!!.yaSeLeMando!!.endsWith("podría recibirlo dos veces."))
     }
 
     @Test

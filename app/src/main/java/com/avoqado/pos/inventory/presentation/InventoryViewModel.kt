@@ -125,7 +125,8 @@ internal const val SIN_CONEXION_ESTADO_DE_ORDEN = "Sin conexión. Revisa la orde
 /**
  * hz:99a60f18:D1 (founder, «A», como Square): el aviso «¿Mandar el pedido por correo?» de la ficha. [llave] es de ESTA confirmación
  * («Reintentar» la repite: al proveedor no le llega dos veces), [version] es la orden que se vio. [enDuda]: el correo pudo haber
- * salido (título «El correo no se confirmó»).
+ * salido (título «El correo no se confirmó»). [mismoEnvio]: la ventana se reabrió con la llave de un intento sin desenlace.
+ * No avisa de un correo anterior (founder, 10-dic, «B», como Square): eso lo dice la ficha de la orden.
  */
 data class CorreoPorMandar(
     val poId: String,
@@ -133,7 +134,7 @@ data class CorreoPorMandar(
     val correo: String,
     val llave: String,
     val version: String,
-    val yaSeLeMando: String? = null,
+    val mismoEnvio: String? = null,
     val enviando: Boolean = false,
     val error: String? = null,
     val reintentar: Boolean = false,
@@ -520,21 +521,14 @@ class InventoryViewModel @Inject constructor(
         val pendiente = llavesSinDesenlace[order.id]?.takeIf {
             it.version == version && it.correo == correo && it.persona == repository.personaEnSesion() && it.venue == repository.venueIdActual()
         }
-        val llego = info.pudoLlegar
         _correoPorMandar.value = CorreoPorMandar(
             poId = order.id,
             proveedor = order.supplierName,
             correo = correo,
             llave = pendiente?.llave ?: java.util.UUID.randomUUID().toString(),
             version = version,
-            yaSeLeMando = when {
-                // La misma confirmación: si el primero ya le llegó, el SERVIDOR no manda otro.
-                pendiente != null -> "${info.ultimo?.textoDeLaFicha() ?: "No sabemos si salió el correo"}. Si ya le llegó, no se le manda otro."
-                // Codex r10 #4 y r11 #2: el que ya salió, aunque el último no saliera; si ninguno, el que pudo salir.
-                llego?.estado == "ENVIADO" -> "${llego.textoDeLaFicha()}: le llegará otra vez."
-                llego?.estado == "EN_DUDA" -> "${llego.textoDeLaFicha()}: podría recibirlo dos veces."
-                else -> null
-            },
+            // La misma confirmación: si el primero ya le llegó, el SERVIDOR no manda otro.
+            mismoEnvio = pendiente?.let { "${info.ultimo?.textoDeLaFicha() ?: "No sabemos si salió el correo"}. Si ya le llegó, no se le manda otro." },
         )
         return true
     }
@@ -577,7 +571,7 @@ class InventoryViewModel @Inject constructor(
                 is DesenlaceDelCorreo.Enviado -> {
                     _correoPorMandar.value = null
                     _avisoDeExito.value = AvisoDeExito("¡Correo enviado!", desenlace.correo.ifBlank { actual.correo })
-                    // Codex r13 #1: la ficha ya dice que salió, aunque su relectura tarde o falle: si se vuelve a mandar, avisa «le llegará otra vez».
+                    // Codex r13 #1: la ficha ya dice que salió, aunque su relectura tarde o falle (es lo único que avisa de un envío anterior).
                     val salio = UltimoCorreo("ENVIADO", desenlace.correo.ifBlank { actual.correo }, java.time.Instant.now().toString())
                     _selectedPurchaseOrder.value?.takeIf { it.id == actual.poId }?.let { o ->
                         _selectedPurchaseOrder.value = o.copy(correoAlProveedor = o.correoAlProveedor?.copy(ultimo = salio, pudoLlegar = salio))
