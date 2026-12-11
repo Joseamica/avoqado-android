@@ -44,12 +44,14 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.waste.presentation.ArticuloPreseleccionado
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.avoqado.pos.inventory.presentation.purchaseorders.BorradorDeOrden
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -523,6 +525,36 @@ class InventoryViewModel @Inject constructor(
     suspend fun yaPedidoDe(ids: List<String>): Map<String, ArticuloYaPedido> =
         yaPedidoPorArticulo(repository.fetchYaPedido(ids).getOrDefault(emptyList()))
 
+    // MARK: - Nueva orden de compra: la captura (hz:e0204fcf:D12)
+
+    /** La hoja «Nueva orden de compra» abierta y lo capturado; `null` = cerrada. Ver [BorradorDeOrden]. */
+    private val _nuevaOrden = MutableStateFlow<BorradorDeOrden?>(null)
+    internal val nuevaOrden: StateFlow<BorradorDeOrden?> = _nuevaOrden.asStateFlow()
+
+    private var ultimaNuevaOrden = 0L
+    private var capturaEnviandose: Long? = null
+
+    /** Abre la hoja; si ya había una captura, la deja como estaba. */
+    fun abrirNuevaOrden() {
+        if (_nuevaOrden.value != null) return
+        _nuevaOrden.value = BorradorDeOrden(id = ++ultimaNuevaOrden)
+        clearErrorMessage()
+        // hz:7dc9092c:D8: si la primera carga del catálogo falló, «Seleccionar artículo» abría vacío. Se pide UNA vez al abrir,
+        // no al montar la hoja: el cargador la desmonta y la vuelve a montar, y eso pedía otra vez sin fin (Codex D12 r2 #1).
+        asegurarCatalogo()
+    }
+
+    internal fun cambiarNuevaOrden(cambio: (BorradorDeOrden) -> BorradorDeOrden) {
+        // La captura que va en camino no se edita: lo que se toque ya no viaja y el éxito cierra la hoja (Codex D12 r3 #3).
+        // Sólo ESA: otra hoja abierta mientras tanto sí se llena (r4 #1).
+        _nuevaOrden.update { if (it == null || it.id == capturaEnviandose) it else cambio(it) }
+    }
+
+    /** Cierra la hoja. Con [soloSi], sólo si sigue abierta ESA captura (la respuesta de una orden ya enviada). */
+    fun cerrarNuevaOrden(soloSi: Long? = null) {
+        _nuevaOrden.update { if (soloSi == null || it?.id == soloSi) null else it }
+    }
+
     // MARK: - Create Purchase Order
 
     fun createPurchaseOrder(
@@ -530,8 +562,10 @@ class InventoryViewModel @Inject constructor(
         items: List<CreatePOItemRequest> = emptyList(),
         notes: String? = null,
         expectedDeliveryDate: String? = null,
+        captura: Long? = null,
         onSuccess: () -> Unit = {},
     ) {
+        capturaEnviandose = captura
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -549,6 +583,7 @@ class InventoryViewModel @Inject constructor(
                     _errorMessage.value = ServerErrorText.humanize(e.message, "Error al crear orden de compra")
                 }
             } finally {
+                if (capturaEnviandose == captura) capturaEnviandose = null
                 _isSaving.value = false
             }
         }
