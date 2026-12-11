@@ -196,8 +196,11 @@ fun CheckoutScreen(
     // hz:6855eadb:D1: un cobro con saldo de este aparato sigue sin respuesta (tras «Lo reviso después» el carrito quedó vacío).
     val recuperacionDeSaldo: com.avoqado.pos.giftcards.presentation.RecuperacionDeSaldoViewModel = hiltViewModel()
     val solicitudesDeTarjeta by recuperacionDeSaldo.solicitudes.collectAsState()
-    val saldoSinConfirmar = remember(solicitudesDeTarjeta, recuperacionDeSaldo.venue) {
-        com.avoqado.pos.giftcards.presentation.avisoDeSaldoSinConfirmar(solicitudesDeTarjeta, recuperacionDeSaldo.venue)
+    // hz:655766e6:D1: y si a esta sesión el SERVIDOR no la deja revisarlo (403), la franja dice a quién pedírselo.
+    val saldoSinPermiso by recuperacionDeSaldo.sinPermiso.collectAsState()
+    val saldoSinConfirmar = remember(solicitudesDeTarjeta, recuperacionDeSaldo.venue, saldoSinPermiso) {
+        com.avoqado.pos.giftcards.presentation.avisoDeSaldoSinConfirmar(solicitudesDeTarjeta, recuperacionDeSaldo.venue,
+            sinPermiso = recuperacionDeSaldo.sinPermisoParaRevisar(solicitudesDeTarjeta))
     }
     val scaleCaptureViewModel: ScaleCaptureViewModel = hiltViewModel()
     val scaleState by scaleCaptureViewModel.state.collectAsState()

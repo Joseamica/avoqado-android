@@ -134,8 +134,24 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         } finally { store.enVueloDeEsteProceso.remove(llave) }
     }
 
+    /**
+     * hz:655766e6:D1: llave → (sucursal, usuario) de los cobros en duda que el SERVIDOR no dejó revisar (403: la sesión no tiene
+     * `giftCards:redeem`). Sólo en memoria: el sondeo de 5 s lo vuelve a marcar tras reabrir. Lo usa la franja de Cobrar.
+     */
+    private val sinPermiso = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Pair<String, String?>>>(emptyMap())
+    val llavesSinPermiso = sinPermiso.asStateFlow()
+    fun sinPermisoParaRevisar(venueId: String?, usuario: String?, llaves: Set<String>? = null): Boolean = venueId != null &&
+        sinPermiso.value.any { (llave, quien) -> quien == (venueId to usuario) && (llaves == null || llave in llaves) }
+
     private suspend fun consultar(s: SolicitudDeTarjeta, entregar: ((FotoDeLaVenta) -> Boolean)?,
-        destinoVigente: () -> Boolean): DesenlaceDeCobro = when (val r = repo.recuperarCobro(s.venueId, s.llave)) {
+        destinoVigente: () -> Boolean): DesenlaceDeCobro = repo.recuperarCobro(s.venueId, s.llave).let { r ->
+        sinPermiso.value = if (r is Respuesta.Rechazo && r.fallo.http == 403) sinPermiso.value + (s.llave to (s.venueId to secureStorage.userId))
+            else sinPermiso.value - s.llave
+        consultado(s, r, entregar, destinoVigente)
+    }
+
+    private suspend fun consultado(s: SolicitudDeTarjeta, r: Respuesta<CobroConSaldo?>, entregar: ((FotoDeLaVenta) -> Boolean)?,
+        destinoVigente: () -> Boolean): DesenlaceDeCobro = when (r) {
         is Respuesta.Ok -> r.valor?.let { confirmar(s,it) } ?: enviar(s, entregar, destinoVigente = destinoVigente)
         is Respuesta.Rechazo -> if (r.fallo.http == 404) enviar(s, entregar, destinoVigente = destinoVigente) else DesenlaceDeCobro.Incierto
         Respuesta.SinRespuesta -> DesenlaceDeCobro.Incierto

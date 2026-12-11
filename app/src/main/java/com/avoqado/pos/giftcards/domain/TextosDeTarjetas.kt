@@ -147,6 +147,8 @@ object TextosDeTarjetas {
      * no se pudo leer. No promete cuándo se resuelve (Codex r1 #3: una sesión sin permiso lo deja esperando aun con red). iOS lo
      * copia igual.
      */
+    /** hz:655766e6:D1: la sesión no tiene `giftCards:redeem` y el SERVIDOR no le deja revisar el cobro (403). */
+    const val SALDO_SIN_PERMISO_PARA_REVISAR = "Pide a alguien con permiso de tarjetas de regalo que entre para revisarlo."
     fun saldoSinConfirmar(n: Int, cents: Int?): String {
         val monto = cents?.let { ": se pidieron ${formatMoneyFromCents(it)}" }.orEmpty()
         return if (n == 1) "Cobro con saldo sin confirmar$monto. Todavía puede cobrarse: no cobres otra vez esa venta."
