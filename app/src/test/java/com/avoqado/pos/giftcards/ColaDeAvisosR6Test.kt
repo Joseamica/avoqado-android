@@ -21,8 +21,12 @@ class ColaDeAvisosR6Test {
             val f=File(dir,"app/src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt")
             if(f.isFile) {raiz=f.readText().replace(Regex("\\s+"), ""); break};dir=dir.parentFile
         }
+        val venta=dir?.let { File(it,"app/src/main/java/com/avoqado/pos/giftcards/presentation/VentaPorRecuperar.kt").readText().replace(Regex("\\s+"), "") }
         val fuente=raiz ?: throw AssertionError("Falta raiz")
         assertTrue(fuente.contains("cuentaConSaldoDeArranquebyrememberSaveable"))
-        assertTrue(fuente.contains("otraPantallaAbierta=resultadosDeTarjetas.isNotEmpty()||cuentaConSaldoDeArranque!=null"))
+        // hz:a23ac506:D1: con la caja tapada (bloqueo de pantalla) los avisos de saldo esperan a que se destape.
+        assertTrue(fuente.contains("otraPantallaAbierta=tapada||resultadosDeTarjetas.isNotEmpty()||cuentaConSaldoDeArranque!=null"))
+        assertTrue(fuente.contains("LaunchedEffect(resultadosRecuperados,pendientesDeTarjetas,tapada){if(tapada)return@LaunchedEffect"))
+        assertTrue(venta!!.contains("PantallaDelPos.tapada.collectAsState()if(tapada)return"))
     }
 }
