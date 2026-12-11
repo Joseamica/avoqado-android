@@ -243,6 +243,13 @@ internal const val REIMPRIMIR_RONDA_POR_LLEGAR =
 internal fun valorDelManual(value: Double): Double =
     java.math.BigDecimal(value.toString()).setScale(2, java.math.RoundingMode.HALF_UP).toDouble()
 
+/** hz:39c8d06e:D1: cada cuánto la cuenta abierta pregunta si otro aparato la cambió (lo mismo que el plano de Mesas). */
+internal const val VIGIA_DE_OTROS_APARATOS_MS = 10_000L
+
+/** hz:39c8d06e:D1: la misma cuenta, y el SERVIDOR la tiene distinta de la que se ve (total, descuentos, renglones, pagos…). */
+internal fun cuentaCambioEnOtroAparato(vista: OrderDetail?, fresca: OrderDetail?): Boolean =
+    vista != null && fresca != null && vista.id == fresca.id && vista != fresca
+
 /** No changes to Cart formulas: reject nonrepresentable intermediates before reading its Int total. */
 internal fun valorRondaSinRedComprobado(items: List<CartItem>): Int = items.fold(0) { total, item ->
     val line = if (item.isCortesia) 0 else {
@@ -1051,6 +1058,51 @@ class TableOrderViewModel @Inject constructor(
             // falló) se leería el saldo de una clienta que otra caja pudo quitar (Codex android r6 #2).
             if (cuentaAlDiaAqui) loadLoyalty()
         }
+    }
+
+    // MARK: - Cambios de otro aparato (hz:39c8d06e:D1)
+
+    private var vigiaDeOtrosAparatos: Job? = null
+
+    /**
+     * hz:39c8d06e:D1 (visto en la D3, 9-dic): con la cuenta abierta, otra caja (la TPV) le puso un descuento y «Pagar $109.50» se
+     * quedó así: nada releía la cuenta mientras la pantalla seguía abierta. Cada 10 s, con la pantalla al frente, se pide la cuenta en
+     * segundo plano y, sólo si el SERVIDOR la tiene distinta de la que se ve, se relee con [loadCheck] (sin parpadeo cuando nada cambió).
+     * Mismas guardas que la relectura al volver la red: nada en vuelo, ni provisional, ni con el cobro abierto (el cobro relee solo).
+     */
+    fun vigilarCambiosDeOtrosAparatos() {
+        if (vigiaDeOtrosAparatos?.isActive == true) return
+        vigiaDeOtrosAparatos = viewModelScope.launch {
+            while (isActive) {
+                kotlinx.coroutines.delay(VIGIA_DE_OTROS_APARATOS_MS)
+                revisarCambiosDeOtroAparato()
+            }
+        }
+    }
+
+    fun dejarDeVigilarOtrosAparatos() {
+        vigiaDeOtrosAparatos?.cancel()
+        vigiaDeOtrosAparatos = null
+    }
+
+    private fun puedeReleerSola(s: TableSession.Active?): Boolean =
+        s != null && !s.isProvisional && s.mode == TableSession.Mode.ORDERING && !hayMutacionEnVuelo && !_isLoadingCheck.value &&
+            !cobroDeLaMesa.abierto && preparandoCobro == 0 && !draftRecoveryFailed &&
+            tableSession.contextoActual() == contextoDeSesion && venueId == venueDeSesion
+
+    internal suspend fun revisarCambiosDeOtroAparato() {
+        val s = tableSession.current()
+        if (!puedeReleerSola(s)) return
+        val vId = venueId ?: return
+        val vista = _check.value
+        val alDia = _chequeAlDia.value
+        val fresca = repository.cuentaEnSegundoPlano(vId, s!!.orderId) ?: return
+        // Revisión r1 #1: también si la cuenta no está al día (se abrió sin red o con la copia del aparato) y el SERVIDOR ya contesta:
+        // sin esto, al volver la red «Pagar» decía «La cuenta se actualiza…» hasta el segundo toque.
+        val releer = !alDia || vista == null || cuentaCambioEnOtroAparato(vista, fresca)
+        // Lo de la pantalla pudo cambiar mientras se preguntaba (una ronda propia, otra lectura): sólo se relee si nada se movió.
+        if (releer && fresca.id == s.orderId && _check.value === vista && tableSession.current()?.orderId == s.orderId &&
+            puedeReleerSola(tableSession.current())) loadCheck()
     }
 
     fun toggleHideSent() {
