@@ -120,7 +120,13 @@ class InterVenueTransferApi @Inject constructor(
             Log.e(tag, "${req.method} ${req.url} -> $code: ${body.take(300)}")
             // 502-504 los contesta el intermediario, no Avoqado: no se sabe si la acción entró. Es «sin conexión».
             if (code in 502..504) throw IOException("HTTP $code")
-            error(apiErrorMessage(code, body))
+            val mensaje = apiErrorMessage(code, body)
+            // 409 = el traslado ya cambió de estado (otro encargado). Se distingue de los demás rechazos para volver a leerlo.
+            if (code == 409) throw TrasladoYaCambio(mensaje)
+            error(mensaje)
         }
     }
 }
+
+/** El SERVIDOR contestó 409: el traslado ya no está en el estado que la pantalla enseñaba. Sigue siendo un IllegalStateException. */
+class TrasladoYaCambio(message: String) : IllegalStateException(message)

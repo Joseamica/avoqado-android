@@ -9,6 +9,7 @@ import com.avoqado.pos.inventory.data.transfers.CreateTransferInput
 import com.avoqado.pos.inventory.data.transfers.CreateTransferItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchTransferBody
+import com.avoqado.pos.inventory.data.transfers.TrasladoYaCambio
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferApi
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferDetail
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferListItem
@@ -315,8 +316,15 @@ class InterVenueTransfersViewModel @Inject constructor(
         block: suspend () -> Result<InterVenueTransferDetail>,
     ) {
         if (_isMutating.value) return
+        // El traslado que la pantalla enseñaba al tocar (null en «Nueva solicitud»).
+        val idAlTocar = when (val pantalla = _screen.value) {
+            is TrasladosScreen.Detail -> pantalla.transferId
+            is TrasladosScreen.Receive -> pantalla.transferId
+            else -> null
+        }
         viewModelScope.launch {
             _isMutating.value = true
+            var releer = false
             block()
                 .onSuccess { updated ->
                     _detail.value = updated
@@ -325,8 +333,31 @@ class InterVenueTransfersViewModel @Inject constructor(
                     refresh()
                     if (movesStock) stockRefresher.refreshAfterStockChange()
                 }
-                .onFailure { _error.value = aviso(it, SIN_RED_AL_CAMBIAR) }
+                .onFailure { e ->
+                    _error.value = aviso(e, SIN_RED_AL_CAMBIAR)
+                    // 409: otro encargado ya cambió el traslado y la pantalla dejó de decir la verdad. Un 403, un fallo
+                    // local o la falta de red NO prueban eso (Codex r1 D2).
+                    releer = e is TrasladoYaCambio && idAlTocar != null
+                }
             _isMutating.value = false
+            // Después de soltar los botones: el aviso ya salió y una lectura lenta no los deja esperando.
+            if (releer) idAlTocar?.let { releerTrasCambioAjeno(it) }
+        }
+    }
+
+    /**
+     * Sin avisos: si esta lectura falla, el aviso del 409 ya dijo lo importante. Sólo se aplica si el encargado sigue en ESE
+     * traslado (una lectura tardía no pisa lo que ya está viendo) y, si estaba en «Recibir», lo saca de un formulario que el
+     * SERVIDOR ya cerró. La lista se relee sola al volver a ella (`openList`).
+     */
+    private suspend fun releerTrasCambioAjeno(id: String) {
+        api.get(id).onSuccess { fresco ->
+            val pantalla = _screen.value
+            val sigueAqui = (pantalla as? TrasladosScreen.Detail)?.transferId == id ||
+                (pantalla as? TrasladosScreen.Receive)?.transferId == id
+            if (!sigueAqui) return@onSuccess
+            _detail.value = fresco
+            if (pantalla is TrasladosScreen.Receive) _screen.value = TrasladosScreen.Detail(id)
         }
     }
 
