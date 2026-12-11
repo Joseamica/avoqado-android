@@ -51,7 +51,8 @@ data class TarjetaIdentificada(val prueba: PruebaDeTarjeta, val tarjeta: Tarjeta
 }
 @Serializable data class ConsultaDeSaldo(val usableBalance: Double, val cards: List<TarjetaConsultada>)
 @Serializable data class Redimido(val giftCardId: String, val last4: String, val amount: Double, val balanceAfter: Double)
-data class CobroConSaldo(
+/** hz:655766e6:D1: serializable para guardar el aviso «Cobro con saldo recuperado» en el aparato hasta «Entendido». */
+@Serializable data class CobroConSaldo(
     val paymentId: String, val orderId: String, val orderNumber: String, val amount: Double, val tipAmount: Double,
     val redeemed: List<Redimido>, val orderRemaining: Double, val orderPaymentStatus: String,
     val receiptAccessKey: String?, val receiptUrl: String?, val replay: Boolean = false,

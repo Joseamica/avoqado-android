@@ -38,7 +38,11 @@ import javax.inject.Singleton
     private val cuentasPorOfrecer = MutableStateFlow<List<SolicitudDeTarjeta>>(emptyList())
     val porOfrecerAlArrancar = cuentasPorOfrecer.asStateFlow()
     private val ofrecidas = mutableSetOf<String>()
-    fun visto(paymentId: String) { cobrosRecuperados.value = cobrosRecuperados.value.filterNot { it.paymentId == paymentId } }
+    /** hz:655766e6:D1: «Entendido» lo borra del disco, lo haya tocado quien sea de la sucursal. */
+    @Synchronized fun visto(paymentId: String) {
+        secureStorage.escribirAvisosDeSaldoRecuperado(jsonAvisos.encodeToString(listaDeAvisos, avisosEnDisco().filterNot { it.cobro.paymentId == paymentId }))
+        cobrosRecuperados.value = cobrosRecuperados.value.filterNot { it.paymentId == paymentId }
+    }
     fun ofrecido(orderId: String) { ofrecidas.add(orderId); cuentasPorOfrecer.value = cuentasPorOfrecer.value.filterNot { it.orderId == orderId } }
     private var venueDeLasListas: String? = null
     private data class Turno(val version: Long, val usuario: String?, val venue: String?)
@@ -46,6 +50,35 @@ import javax.inject.Singleton
     private var sesionDisponible = secureStorage.isLoggedIn
     private var version = 0L
     private var programada: Turno? = null
+    private val sesionActual = MutableStateFlow(if (sesionDisponible) identidad else null to null)
+    /** hz:655766e6:D1: (usuario, sucursal) de la sesión: el aviso la sigue aunque «Cambiar usuario» no rearme la pantalla (D17). */
+    val sesion = sesionActual.asStateFlow()
+
+    /**
+     * hz:655766e6:D1: el aviso «Cobro con saldo recuperado» vive en disco, por sucursal, hasta que alguien de ella toque «Entendido».
+     * Antes vivía en memoria y sólo para la sesión que lo pidió: si la app moría o entraba otra cajera antes de verlo, nadie decía que
+     * sí se cobró. No es dinero (el cobro ya está en Ventas): un aviso. Tope de 20 por si nadie los ve nunca.
+     */
+    @kotlinx.serialization.Serializable private data class AvisoGuardado(val venueId: String, val cobro: CobroConSaldo)
+    private val jsonAvisos = kotlinx.serialization.json.Json { ignoreUnknownKeys = true; encodeDefaults = true }
+    private val listaDeAvisos = kotlinx.serialization.builtins.ListSerializer(AvisoGuardado.serializer())
+    // Auditor r1 #6: uno por uno, para que un aviso que ya no se lee (otra versión) no se lleve a los demás.
+    private fun avisosEnDisco(): List<AvisoGuardado> = secureStorage.avisosDeSaldoRecuperadoJson
+        ?.let { runCatching { jsonAvisos.parseToJsonElement(it) as? kotlinx.serialization.json.JsonArray }.getOrNull() }.orEmpty()
+        .mapNotNull { runCatching { jsonAvisos.decodeFromJsonElement(AvisoGuardado.serializer(), it) }.getOrNull() }
+    @Synchronized private fun publicarAvisos() {
+        val venue = if (sesionDisponible) identidad.second else null
+        cobrosRecuperados.value = avisosEnDisco().filter { venue != null && it.venueId == venue }.map { it.cobro }
+    }
+    @Synchronized private fun guardarAviso(venue: String, cobro: CobroConSaldo) {
+        val enDisco = avisosEnDisco()
+        val guardado = enDisco.any { it.cobro.paymentId == cobro.paymentId } ||
+            secureStorage.escribirAvisosDeSaldoRecuperado(jsonAvisos.encodeToString(listaDeAvisos, (enDisco + AvisoGuardado(venue, cobro)).takeLast(20)))
+        publicarAvisos()
+        // Si el disco no lo aceptó, al menos se ve en esta sesión (lo de antes).
+        if (!guardado && venue == identidad.second && sesionDisponible) cobrosRecuperados.value = (cobrosRecuperados.value + cobro).distinctBy { it.paymentId }
+    }
+    init { publicarAvisos() }
 
     @Synchronized fun onSessionChanged(sesionDisponible: Boolean) {
         val actual = if (sesionDisponible) secureStorage.userId to secureStorage.venueId else null to null
@@ -56,7 +89,8 @@ import javax.inject.Singleton
             programada = null
             listas.value = emptyList()
             venueDeLasListas = null
-            cobrosRecuperados.value = emptyList()
+            publicarAvisos()
+            sesionActual.value = if (sesionDisponible) actual else null to null
             recuperables.value = emptyList()
             cuentasPorOfrecer.value = emptyList()
             sondeo?.cancel()
@@ -135,9 +169,9 @@ import javax.inject.Singleton
                     }
                 } finally { store.enVueloDeEsteProceso.remove(fila.llave) }
             } else {
-                val r = cobroConSaldo?.resolver(fila.llave)
-                if (r is DesenlaceDeCobro.Cobrado && vigente(t)) cobrosRecuperados.value =
-                    (cobrosRecuperados.value + r.cobro.copy(deFolio = fila.deFolio)).distinctBy { it.paymentId }
+                // hz:655766e6:D1: el coordinador guarda el aviso ANTES de soltar la duda (auditor r1 #1), y sin `vigente(t)`: si entró
+                // otra cajera de la sucursal mientras se revisaba, también lo ve.
+                cobroConSaldo?.resolver(fila.llave, alConfirmar = { guardarAviso(fila.venueId, it) })
             }
         }
         recuperables.value = store.delNegocio(venue).filter { it.porRecuperar }
