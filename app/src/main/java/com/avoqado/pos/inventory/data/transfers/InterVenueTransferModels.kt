@@ -119,6 +119,8 @@ data class InterVenueTransferDetail(
     val items: List<InterVenueTransferItem> = emptyList(),
     /** Las diferencias que el panel ya cerró («Cerrar diferencia»); un servidor viejo no las manda. */
     val varianceResolutions: List<TransferVarianceResolution> = emptyList(),
+    /** Sube con cada acción de una persona. Viaja como `expectedVersion`: una captura vieja no entra (hz:35560d5d:D1). */
+    val version: Int? = null,
 )
 
 @Serializable
@@ -190,7 +192,11 @@ data class DispatchItemInput(
 )
 
 @Serializable
-data class DispatchTransferBody(val items: List<DispatchItemInput>)
+data class DispatchTransferBody(
+    val items: List<DispatchItemInput>,
+    /** La versión del traslado que vio la persona al abrir «¿Despachar traslado?». `null` se omite (hz:35560d5d:D1). */
+    val expectedVersion: Int? = null,
+)
 
 @Serializable
 data class ReceiveItemInput(
@@ -202,6 +208,10 @@ data class ReceiveItemInput(
 data class ReceiveTransferBody(
     val notes: String? = null,
     val items: List<ReceiveItemInput>,
+    /** La versión del traslado que vio la persona al abrir «Recibir». `null` se omite (hz:35560d5d:D1). */
+    val expectedVersion: Int? = null,
+    /** «Sí, llegaron otras» tras el 409 `RECEIVE_LOOKS_REPEATED`. `null` se omite. */
+    val confirmarRepetida: Boolean? = null,
 )
 
 // MARK: - Insumos del venue origen (picker de crear)

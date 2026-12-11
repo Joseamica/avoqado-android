@@ -382,7 +382,14 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                     PrimaryButton(text = "Aprobar", onClick = { viewModel.approve(d.id) }, isLoading = isMutating)
                 }
                 if (TransferAction.DISPATCH in actions) {
-                    PrimaryButton(text = "Despachar", onClick = { confirmDispatch = true }, isLoading = isMutating)
+                    PrimaryButton(
+                        text = "Despachar",
+                        onClick = {
+                            viewModel.abrirDespacho()
+                            confirmDispatch = true
+                        },
+                        isLoading = isMutating,
+                    )
                 }
                 if (TransferAction.RECEIVE in actions) {
                     PrimaryButton(text = "Recibir…", onClick = { viewModel.openReceive(d.id) }, isLoading = isMutating)
@@ -698,6 +705,34 @@ private fun OptionPickerDialog(
 private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, transferId: String) {
     val lines by viewModel.receiveLines.collectAsState()
     val isMutating by viewModel.isMutating.collectAsState()
+    val repetida by viewModel.repetida.collectAsState()
+
+    // «¿Son otras?» (hz:35560d5d:D1, la misma regla que compras, founder 8-dic «A»): esa misma cantidad entró hace minutos. Nada se
+    // registró todavía: «Sí, llegaron otras» manda lo mismo con la confirmación; «Volver» deja la captura para poner en 0 lo repetido
+    // (lo demás sí se registra al confirmar; Codex r3 #4).
+    repetida?.takeIf { it.transferId == transferId }?.let { r ->
+        AvoqadoDialog(
+            title = "¿Son otras?",
+            onDismiss = { viewModel.cerrarRepetida() },
+            actionButton = {
+                Column {
+                    PrimaryButton(text = "Sí, llegaron otras", onClick = { viewModel.sonOtras(transferId) }, fullWidth = true)
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.cerrarRepetida() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Volver") }
+                }
+            },
+        ) {
+            Text(
+                text = r.texto + "\n\nSi son las mismas, toca «Volver» y pon esas cantidades en 0: ya se registraron. " +
+                    "Lo demás sí se registra al confirmar.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SubHeader(title = "Recibir traslado", onBack = { viewModel.openDetail(transferId) })
@@ -734,6 +769,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                     OutlinedTextField(
                         value = line.quantityText,
                         onValueChange = { raw -> viewModel.updateReceiveLine(line.itemId, raw) },
+                        enabled = !isMutating,
                         label = { Text("Cantidad recibida") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,

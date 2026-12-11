@@ -15,10 +15,12 @@ import com.avoqado.pos.inventory.data.transfers.InterVenueTransferDetail
 import com.avoqado.pos.inventory.data.transfers.InterVenueTransferListItem
 import com.avoqado.pos.inventory.data.transfers.ReceiveItemInput
 import com.avoqado.pos.inventory.data.transfers.ReceiveTransferBody
+import com.avoqado.pos.inventory.data.transfers.RechazoDelServidor
 import com.avoqado.pos.inventory.data.transfers.TransferMode
 import com.avoqado.pos.inventory.data.transfers.TransferPickerRawMaterial
 import com.avoqado.pos.inventory.data.transfers.TransferStatus
 import com.avoqado.pos.inventory.data.transfers.pendienteDeRecibir
+import com.avoqado.pos.inventory.data.textoDeRepetida
 import com.avoqado.pos.inventory.domain.StockRefresher
 import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -28,6 +30,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.math.RoundingMode
+import java.util.UUID
 import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
 
@@ -120,6 +123,23 @@ class InterVenueTransfersViewModel @Inject constructor(
     private val _receiveLines = MutableStateFlow<List<ReceiveLine>>(emptyList())
     val receiveLines: StateFlow<List<ReceiveLine>> = _receiveLines.asStateFlow()
 
+    /**
+     * hz:35560d5d:D1: la captura abierta. Nace con su llave y con la versión del traslado que vio la persona; «Confirmar» otra vez
+     * la repite y, si el primero sí entró, el SERVIDOR devuelve lo ya registrado. Una captura sobre una versión vieja no entra
+     * (409 `TRANSFER_CHANGED`). Recibir estrena una al abrir la pantalla: volver a abrirla es otra entrega (Codex r2 #2).
+     * Despachar es de una sola vez: la misma versión vista es el mismo despacho, así que su llave se queda mientras la versión no cambie.
+     */
+    private data class Captura(val transferId: String, val llave: String, val version: Int?)
+    private var capturaDeRecibir: Captura? = null
+    private var capturaDeDespacho: Captura? = null
+    /** Lo que se mandó al recibir: «Sí, llegaron otras» repite ESO, aunque el campo se haya cambiado mientras esperaba (Codex r3 #2). */
+    private var envioDeRecibir: Pair<String, ReceiveTransferBody>? = null
+
+    /** «¿Son otras?» (la misma regla que compras, founder 8-dic «A»): el SERVIDOR vio esa misma cantidad recibida hace minutos. */
+    data class PreguntaRepetida(val transferId: String, val texto: String)
+    private val _repetida = MutableStateFlow<PreguntaRepetida?>(null)
+    val repetida: StateFlow<PreguntaRepetida?> = _repetida.asStateFlow()
+
     // MARK: - Navegación interna
 
     fun openList() {
@@ -166,6 +186,8 @@ class InterVenueTransfersViewModel @Inject constructor(
             return
         }
         _receiveLines.value = lines
+        capturaDeRecibir = Captura(d.id, UUID.randomUUID().toString(), d.version)
+        _repetida.value = null
         _screen.value = TrasladosScreen.Receive(transferId)
     }
 
@@ -223,21 +245,36 @@ class InterVenueTransfersViewModel @Inject constructor(
     fun reject(id: String, reason: String) = mutate("Traslado rechazado") { api.reject(id, reason) }
     fun cancel(id: String, reason: String) = mutate("Traslado cancelado") { api.cancel(id, reason) }
 
+    /** Al abrir «¿Despachar traslado?»: la captura toma la versión que la persona tiene a la vista (Codex r2). */
+    fun abrirDespacho() {
+        val d = _detail.value ?: return
+        val previa = capturaDeDespacho
+        if (previa == null || previa.transferId != d.id || previa.version != d.version) {
+            capturaDeDespacho = Captura(d.id, UUID.randomUUID().toString(), d.version)
+        }
+    }
+
     /** Despacho v1: manda TODO lo solicitado (short-ship se hace en dashboard). */
     fun dispatchAll(id: String) {
         val d = _detail.value ?: return
+        val captura = capturaDeDespacho?.takeIf { it.transferId == id } ?: run { abrirDespacho(); capturaDeDespacho } ?: return
         val body = DispatchTransferBody(
             items = d.items.mapNotNull { item ->
                 val qty = item.quantityRequested.toDoubleOrNull() ?: return@mapNotNull null
                 DispatchItemInput(itemId = item.id, quantity = qty)
             },
+            expectedVersion = captura.version,
         )
         if (body.items.isEmpty()) { _error.value = "El traslado no tiene renglones para despachar"; return }
         // TRANSFER_OUT: el insumo sale de ESTE venue.
-        mutate("Traslado despachado", movesStock = true) { api.dispatch(id, body) }
+        mutate("Traslado despachado", movesStock = true, transferId = id, sinRed = SIN_RED_AL_DESPACHAR) {
+            api.dispatch(id, body, captura.llave)
+        }
     }
 
     fun updateReceiveLine(itemId: String, quantityText: String) {
+        // Mientras se envía no se edita: «Sí, llegaron otras» manda lo enviado, y es lo que se ve (Codex r4 #3).
+        if (_isMutating.value) return
         _receiveLines.value = _receiveLines.value.map {
             if (it.itemId == itemId) it.copy(quantityText = quantityText) else it
         }
@@ -246,7 +283,7 @@ class InterVenueTransfersViewModel @Inject constructor(
     /** Valida y ejecuta la recepción. Si llega menos de lo despachado, el server deja el
      *  traslado en PARTIALLY_RECEIVED con lo faltante pendiente: no registra merma sola
      *  (se cierra en el panel con «Cerrar diferencia» → COMPLETED_WITH_VARIANCE). */
-    fun submitReceive(id: String): Boolean {
+    fun submitReceive(id: String, confirmarRepetida: Boolean = false): Boolean {
         val lines = _receiveLines.value
         val parsed = lines.map { line -> line to line.quantityText.trim().toDoubleOrNull() }
         val invalid = parsed.firstOrNull { (line, qty) -> qty == null || qty < 0.0 || qty > line.dispatched }
@@ -262,10 +299,35 @@ class InterVenueTransfersViewModel @Inject constructor(
         val items = parsed.filter { (_, qty) -> (qty ?: 0.0) > 0.0 }
             .map { (line, qty) -> ReceiveItemInput(itemId = line.itemId, quantity = qty!!) }
         if (items.isEmpty()) { _error.value = "Captura al menos una cantidad recibida"; return false }
-        // TRANSFER_IN: el insumo entra a ESTE venue.
-        mutate("Recepción registrada", movesStock = true) { api.receive(id, ReceiveTransferBody(items = items)) }
+        val captura = capturaDeRecibir?.takeIf { it.transferId == id }
+            ?: Captura(id, UUID.randomUUID().toString(), _detail.value?.takeIf { it.id == id }?.version).also { capturaDeRecibir = it }
+        val body = ReceiveTransferBody(
+            items = items,
+            expectedVersion = captura.version,
+            confirmarRepetida = if (confirmarRepetida) true else null,
+        )
+        mandarRecepcion(id, captura, body)
         return true
     }
+
+    private fun mandarRecepcion(id: String, captura: Captura, body: ReceiveTransferBody) {
+        envioDeRecibir = id to body
+        // TRANSFER_IN: el insumo entra a ESTE venue.
+        mutate("Recepción registrada", movesStock = true, transferId = id, sinRed = SIN_RED_AL_RECIBIR) {
+            api.receive(id, body, captura.llave)
+        }
+    }
+
+    /** «Sí, llegaron otras»: lo mismo que se mandó y por lo que preguntó el SERVIDOR, con la misma llave y la confirmación. */
+    fun sonOtras(id: String) {
+        _repetida.value = null
+        val captura = capturaDeRecibir?.takeIf { it.transferId == id } ?: return
+        val enviado = envioDeRecibir?.takeIf { it.first == id }?.second ?: return
+        mandarRecepcion(id, captura, enviado.copy(confirmarRepetida = true))
+    }
+
+    /** «Volver»: sólo cierra la pregunta; la captura sigue para poner en 0 lo que eran las mismas (Codex r3 #4). */
+    fun cerrarRepetida() { _repetida.value = null }
 
     // MARK: - Crear
 
@@ -337,6 +399,8 @@ class InterVenueTransfersViewModel @Inject constructor(
     private fun mutate(
         successMessage: String,
         movesStock: Boolean = false,
+        transferId: String? = null,
+        sinRed: String = SIN_RED_AL_CAMBIAR,
         block: suspend () -> Result<InterVenueTransferDetail>,
     ) {
         if (_isMutating.value) return
@@ -352,7 +416,7 @@ class InterVenueTransfersViewModel @Inject constructor(
                     if (movesStock) stockRefresher.refreshAfterStockChange()
                 }
                 .onFailure { e ->
-                    _error.value = aviso(e, SIN_RED_AL_CAMBIAR)
+                    alFallar(e, transferId, sinRed)
                     // Otro encargado ya cambió el traslado: lo que la pantalla enseña es viejo (estado y cantidades). Si
                     // sigue en ESE traslado, vuelve a la lista recargada; al abrirlo de nuevo se lee completo. Un 403,
                     // otro 409 (falta existencia), un fallo local o la falta de red NO prueban eso (D2, Codex r1-r3).
@@ -369,6 +433,34 @@ class InterVenueTransfersViewModel @Inject constructor(
     }
 
     /**
+     * hz:35560d5d:D1: con un rechazo de la captura (`TRANSFER_CHANGED`: el traslado cambió; `IDEMPOTENCY_KEY_REUSED`: esa llave ya
+     * entró con otras cantidades) nada de ella se registró: se suelta, se vuelve al traslado al día y se dice por qué. «¿Son otras?»
+     * deja la captura como está y pregunta. Cualquier otra falla deja la captura abierta con su llave.
+     */
+    private fun alFallar(e: Throwable, transferId: String?, sinRed: String) {
+        val codigo = (e as? RechazoDelServidor)?.codigo
+        when {
+            transferId != null && codigo == "RECEIVE_LOOKS_REPEATED" -> _repetida.value = PreguntaRepetida(
+                transferId,
+                runCatching { textoDeRepetida(org.json.JSONObject((e as RechazoDelServidor).cuerpo)) }.getOrDefault(e.message.orEmpty()),
+            )
+            // El traslado ya cambió de estado (D2): no se registró nada de la captura; se suelta y `mutate` vuelve a la lista.
+            e is TrasladoYaCambio -> {
+                capturaDeRecibir = null
+                capturaDeDespacho = null
+                _error.value = aviso(e, sinRed)
+            }
+            transferId != null && (codigo == "TRANSFER_CHANGED" || codigo == "IDEMPOTENCY_KEY_REUSED") -> {
+                capturaDeRecibir = null
+                capturaDeDespacho = null
+                openDetail(transferId)
+                _error.value = aviso(e, sinRed)
+            }
+            else -> _error.value = aviso(e, sinRed)
+        }
+    }
+
+    /**
      * Se decide con la excepción, no con su texto: OkHttp lo escribe en inglés («Failed to connect to…»).
      * Tras una ACCIÓN no se pide repetir a ciegas: la respuesta se pudo perder con el traslado ya movido.
      */
@@ -382,6 +474,10 @@ class InterVenueTransfersViewModel @Inject constructor(
     companion object {
         private const val SIN_RED = "Sin conexión. Revisa la red e inténtalo de nuevo."
         private const val SIN_RED_AL_CAMBIAR = "Sin conexión. Revisa la red y mira cómo quedó el traslado antes de repetir."
+        internal const val SIN_RED_AL_RECIBIR =
+            "Sin conexión. Cuando vuelva la red, toca otra vez «Confirmar recepción»: no se suma dos veces."
+        internal const val SIN_RED_AL_DESPACHAR =
+            "Sin conexión. Cuando vuelva la red, toca otra vez «Despachar»: no sale dos veces."
 
         /** «3 kg», «2 caja»: nunca el código del servidor («KILOGRAM») ni la cantidad sin su unidad. */
         fun cantidadConUnidad(qty: Double, unit: String?): String =
