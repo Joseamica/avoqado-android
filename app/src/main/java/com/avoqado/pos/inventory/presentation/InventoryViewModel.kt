@@ -531,17 +531,25 @@ class InventoryViewModel @Inject constructor(
     private val _nuevaOrden = MutableStateFlow<BorradorDeOrden?>(null)
     internal val nuevaOrden: StateFlow<BorradorDeOrden?> = _nuevaOrden.asStateFlow()
 
+    private var ultimaNuevaOrden = 0L
+
     /** Abre la hoja; si ya había una captura, la deja como estaba. */
     fun abrirNuevaOrden() {
-        _nuevaOrden.update { it ?: BorradorDeOrden() }
+        if (_nuevaOrden.value != null) return
+        _nuevaOrden.value = BorradorDeOrden(id = ++ultimaNuevaOrden)
+        clearErrorMessage()
+        // hz:7dc9092c:D8: si la primera carga del catálogo falló, «Seleccionar artículo» abría vacío. Se pide UNA vez al abrir,
+        // no al montar la hoja: el cargador la desmonta y la vuelve a montar, y eso pedía otra vez sin fin (Codex D12 r2 #1).
+        asegurarCatalogo()
     }
 
     internal fun cambiarNuevaOrden(cambio: (BorradorDeOrden) -> BorradorDeOrden) {
         _nuevaOrden.update { it?.let(cambio) }
     }
 
-    fun cerrarNuevaOrden() {
-        _nuevaOrden.value = null
+    /** Cierra la hoja. Con [soloSi], sólo si sigue abierta ESA captura (la respuesta de una orden ya enviada). */
+    fun cerrarNuevaOrden(soloSi: Long? = null) {
+        _nuevaOrden.update { if (soloSi == null || it?.id == soloSi) null else it }
     }
 
     // MARK: - Create Purchase Order

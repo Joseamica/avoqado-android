@@ -2,7 +2,6 @@ package com.avoqado.pos.inventory.presentation.purchaseorders
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
-import androidx.compose.runtime.LaunchedEffect
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -85,6 +84,8 @@ internal data class SelectedPOItem(
  * ya guardada). Cambiar de sucursal, de modo o de usuario monta Inventario de cero: ahí la captura se va, como antes.
  */
 internal data class BorradorDeOrden(
+    /** Qué captura es: la respuesta de una orden vieja no cierra la captura que se abrió después (Codex D12 r2 #2). */
+    val id: Long = 0,
     val proveedor: Supplier? = null,
     /** Dígitos DDMMYYYY, como los teclea la persona. */
     val fechaEsperada: String = "",
@@ -133,8 +134,9 @@ fun CreatePurchaseOrderSheet(
     val stockItems by viewModel.stockItems.collectAsState()
     val suppliers by viewModel.suppliers.collectAsState()
     val selectedSupplier = borrador.proveedor
+    // El error viejo se limpia al ABRIR la hoja (InventoryViewModel.abrirNuevaOrden), no al montarla: una hoja restaurada
+    // tras recrear la pantalla no debe borrar el «No se pudo completar» de su propio intento (Codex D12 r2 #5).
     val invSheetError by viewModel.errorMessage.collectAsState()
-    LaunchedEffect(Unit) { viewModel.clearErrorMessage() }
     // Raw digit-only date string (DDMMYYYY), formatted visually via DateVisualTransformation
     val expectedDate = borrador.fechaEsperada
     val notes = borrador.notas
@@ -453,8 +455,11 @@ fun CreatePurchaseOrderSheet(
             PrimaryButton(
                 text = if (isSaving) "Creando..." else "Crear orden",
                 onClick = {
-                    val supplier = selectedSupplier ?: return@PrimaryButton
-                    val items = selectedItems.map { item ->
+                    // Lo que hay AL TOCAR, no lo de la última vez que se pintó la hoja (Codex D12 r2 #3).
+                    val actual = viewModel.nuevaOrden.value ?: return@PrimaryButton
+                    val supplier = actual.proveedor ?: return@PrimaryButton
+                    if (actual.articulos.isEmpty()) return@PrimaryButton
+                    val items = actual.articulos.map { item ->
                         CreatePOItemRequest(
                             productId = item.productId,
                             productName = item.productName,
@@ -464,9 +469,10 @@ fun CreatePurchaseOrderSheet(
                     viewModel.createPurchaseOrder(
                         supplierName = supplier.name,
                         items = items,
-                        notes = notes.ifBlank { null },
-                        expectedDeliveryDate = ddMMYYYYToIsoOrNull(expectedDate),
-                        onSuccess = { viewModel.cerrarNuevaOrden() }, // el ViewModel, no esta pantalla: sigue vivo si se recreó
+                        notes = actual.notas.ifBlank { null },
+                        expectedDeliveryDate = ddMMYYYYToIsoOrNull(actual.fechaEsperada),
+                        // El ViewModel, no esta pantalla (sigue vivo si se recreó), y sólo ESTA captura.
+                        onSuccess = { viewModel.cerrarNuevaOrden(soloSi = actual.id) },
                     )
                 },
                 enabled = selectedSupplier != null && selectedItems.isNotEmpty() && !isSaving,

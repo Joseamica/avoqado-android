@@ -75,7 +75,7 @@ class NuevaOrdenSobreviveTest {
         assertNull(vm.nuevaOrden.value)
         vm.capturar()
         vm.abrirNuevaOrden() // la pantalla recreada / el «+» no borran lo capturado
-        assertEquals(BorradorDeOrden(proveedor, "15122026", "Entregar temprano", listOf(leche)), vm.nuevaOrden.value)
+        assertEquals(BorradorDeOrden(1, proveedor, "15122026", "Entregar temprano", listOf(leche)), vm.nuevaOrden.value)
     }
 
     @Test
@@ -85,7 +85,7 @@ class NuevaOrdenSobreviveTest {
         vm.cerrarNuevaOrden()
         assertNull(vm.nuevaOrden.value)
         vm.abrirNuevaOrden()
-        assertEquals(BorradorDeOrden(), vm.nuevaOrden.value)
+        assertEquals(BorradorDeOrden(id = 2), vm.nuevaOrden.value)
     }
 
     @Test
@@ -101,12 +101,41 @@ class NuevaOrdenSobreviveTest {
         coEvery { repository.createPurchaseOrder(any(), any(), any(), any()) } coAnswers { respuesta.await() }
         val vm = vm()
         vm.capturar()
-        vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = { vm.cerrarNuevaOrden() })
+        val id = vm.nuevaOrden.value!!.id
+        vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = { vm.cerrarNuevaOrden(soloSi = id) })
         // Mientras viaja, la pantalla se recrea: la hoja sigue (con «Creando...»), sin perder nada.
         assertEquals(listOf(leche), vm.nuevaOrden.value?.articulos)
         respuesta.complete(Result.success(mockk(relaxed = true)))
         scheduler.advanceUntilIdle()
         assertNull(vm.nuevaOrden.value) // no queda una hoja con «Crear orden» de una orden ya guardada
+    }
+
+    @Test
+    fun `P1 la respuesta de una orden ya enviada no cierra la captura que se abrio despues`() = runTest(scheduler) {
+        val respuesta = CompletableDeferred<Result<com.avoqado.pos.inventory.data.model.PurchaseOrder>>()
+        coEvery { repository.createPurchaseOrder(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        val vm = vm()
+        vm.capturar()
+        val primera = vm.nuevaOrden.value!!.id
+        vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = { vm.cerrarNuevaOrden(soloSi = primera) })
+        vm.cerrarNuevaOrden() // la cierra con Atrás mientras viaja
+        vm.capturar() // y empieza otra
+        respuesta.complete(Result.success(mockk(relaxed = true)))
+        scheduler.advanceUntilIdle()
+        assertEquals(listOf(leche), vm.nuevaOrden.value?.articulos)
+    }
+
+    @Test
+    fun `abrir limpia el error viejo y pide el catalogo una vez, reabrir la misma captura no`() {
+        var pedidas = 0
+        coEvery { repository.fetchStockOverview() } coAnswers { pedidas++; Result.success(Unit) }
+        val vm = vm()
+        val alArrancar = pedidas
+        vm.abrirNuevaOrden()
+        assertEquals("abrir pide el catálogo que falta", alArrancar + 1, pedidas)
+        vm.abrirNuevaOrden() // la hoja restaurada o montada otra vez por el cargador
+        vm.abrirNuevaOrden()
+        assertEquals("reabrir la misma captura no vuelve a pedir", alArrancar + 1, pedidas)
     }
 
     @Test

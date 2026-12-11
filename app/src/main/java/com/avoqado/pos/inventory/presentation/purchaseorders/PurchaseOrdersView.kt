@@ -26,7 +26,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -209,12 +208,9 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
         }
     }
 
-    // hz:7dc9092c:D8 (Codex r1 #2): si la primera carga del catálogo falló, «Seleccionar artículo» abría vacío y
-    // esta sección no lo volvía a pedir. Al abrir la nueva orden de compra se usa el rescate del cíclico.
-    LaunchedEffect(showCreateSheet) { if (showCreateSheet) viewModel.asegurarCatalogo() }
-
-    // Create sheet
-    if (showCreateSheet) {
+    // Create sheet. El rescate del catálogo (hz:7dc9092c:D8) va en abrirNuevaOrden. Con la sección bajo el candado del plan
+    // (vista previa), la captura guardada no se pinta encima (Codex D12 r2 #4).
+    if (showCreateSheet && viewModel.hasInventoryTracking) {
         CreatePurchaseOrderSheet(
             viewModel = viewModel,
             onDismiss = { viewModel.cerrarNuevaOrden() },
