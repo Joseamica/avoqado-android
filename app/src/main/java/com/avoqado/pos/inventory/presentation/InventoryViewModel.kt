@@ -544,6 +544,8 @@ class InventoryViewModel @Inject constructor(
     }
 
     internal fun cambiarNuevaOrden(cambio: (BorradorDeOrden) -> BorradorDeOrden) {
+        // Con «Creando...» no se edita: lo que se toque ya no viaja y el éxito cierra la hoja (Codex D12 r3 #3).
+        if (_isSaving.value) return
         _nuevaOrden.update { it?.let(cambio) }
     }
 

@@ -119,10 +119,26 @@ class NuevaOrdenSobreviveTest {
         val primera = vm.nuevaOrden.value!!.id
         vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = { vm.cerrarNuevaOrden(soloSi = primera) })
         vm.cerrarNuevaOrden() // la cierra con Atrás mientras viaja
-        vm.capturar() // y empieza otra
+        vm.abrirNuevaOrden() // y empieza otra
+        val segunda = vm.nuevaOrden.value!!.id
         respuesta.complete(Result.success(mockk(relaxed = true)))
         scheduler.advanceUntilIdle()
+        assertEquals(segunda, vm.nuevaOrden.value?.id)
+    }
+
+    @Test
+    fun `con Creando la captura no se edita, asi no se pierde algo que no viajo`() = runTest(scheduler) {
+        val respuesta = CompletableDeferred<Result<com.avoqado.pos.inventory.data.model.PurchaseOrder>>()
+        coEvery { repository.createPurchaseOrder(any(), any(), any(), any()) } coAnswers { respuesta.await() }
+        val vm = vm()
+        vm.capturar()
+        vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = {})
+        vm.cambiarNuevaOrden { b -> b.copy(articulos = b.articulos.map { it.copy(quantity = 5) }) }
         assertEquals(listOf(leche), vm.nuevaOrden.value?.articulos)
+        respuesta.complete(Result.failure(Exception("rechazo")))
+        scheduler.advanceUntilIdle()
+        vm.cambiarNuevaOrden { b -> b.copy(notas = "otra vez") } // al fallar ya se puede corregir
+        assertEquals("otra vez", vm.nuevaOrden.value?.notas)
     }
 
     @Test
