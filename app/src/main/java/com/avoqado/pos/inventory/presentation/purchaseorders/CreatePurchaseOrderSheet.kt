@@ -471,6 +471,7 @@ fun CreatePurchaseOrderSheet(
                         items = items,
                         notes = actual.notas.ifBlank { null },
                         expectedDeliveryDate = ddMMYYYYToIsoOrNull(actual.fechaEsperada),
+                        captura = actual.id,
                         // El ViewModel, no esta pantalla (sigue vivo si se recreó), y sólo ESTA captura.
                         onSuccess = { viewModel.cerrarNuevaOrden(soloSi = actual.id) },
                     )

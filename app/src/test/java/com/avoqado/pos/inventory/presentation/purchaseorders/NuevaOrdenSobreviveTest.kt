@@ -102,7 +102,7 @@ class NuevaOrdenSobreviveTest {
         val vm = vm()
         vm.capturar()
         val id = vm.nuevaOrden.value!!.id
-        vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = { vm.cerrarNuevaOrden(soloSi = id) })
+        vm.createPurchaseOrder(supplierName = proveedor.name, captura = id, onSuccess = { vm.cerrarNuevaOrden(soloSi = id) })
         // Mientras viaja, la pantalla se recrea: la hoja sigue (con «Creando...»), sin perder nada.
         assertEquals(listOf(leche), vm.nuevaOrden.value?.articulos)
         respuesta.complete(Result.success(mockk(relaxed = true)))
@@ -117,10 +117,11 @@ class NuevaOrdenSobreviveTest {
         val vm = vm()
         vm.capturar()
         val primera = vm.nuevaOrden.value!!.id
-        vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = { vm.cerrarNuevaOrden(soloSi = primera) })
+        vm.createPurchaseOrder(supplierName = proveedor.name, captura = primera, onSuccess = { vm.cerrarNuevaOrden(soloSi = primera) })
         vm.cerrarNuevaOrden() // la cierra con Atrás mientras viaja
-        vm.abrirNuevaOrden() // y empieza otra
+        vm.capturar() // y empieza otra: se llena aunque la primera siga viajando (Codex D12 r4 #1)
         val segunda = vm.nuevaOrden.value!!.id
+        assertEquals(listOf(leche), vm.nuevaOrden.value?.articulos)
         respuesta.complete(Result.success(mockk(relaxed = true)))
         scheduler.advanceUntilIdle()
         assertEquals(segunda, vm.nuevaOrden.value?.id)
@@ -132,7 +133,7 @@ class NuevaOrdenSobreviveTest {
         coEvery { repository.createPurchaseOrder(any(), any(), any(), any()) } coAnswers { respuesta.await() }
         val vm = vm()
         vm.capturar()
-        vm.createPurchaseOrder(supplierName = proveedor.name, onSuccess = {})
+        vm.createPurchaseOrder(supplierName = proveedor.name, captura = vm.nuevaOrden.value!!.id, onSuccess = {})
         vm.cambiarNuevaOrden { b -> b.copy(articulos = b.articulos.map { it.copy(quantity = 5) }) }
         assertEquals(listOf(leche), vm.nuevaOrden.value?.articulos)
         respuesta.complete(Result.failure(Exception("rechazo")))

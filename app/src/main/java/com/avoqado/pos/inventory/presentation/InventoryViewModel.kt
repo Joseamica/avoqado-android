@@ -532,6 +532,7 @@ class InventoryViewModel @Inject constructor(
     internal val nuevaOrden: StateFlow<BorradorDeOrden?> = _nuevaOrden.asStateFlow()
 
     private var ultimaNuevaOrden = 0L
+    private var capturaEnviandose: Long? = null
 
     /** Abre la hoja; si ya había una captura, la deja como estaba. */
     fun abrirNuevaOrden() {
@@ -544,9 +545,9 @@ class InventoryViewModel @Inject constructor(
     }
 
     internal fun cambiarNuevaOrden(cambio: (BorradorDeOrden) -> BorradorDeOrden) {
-        // Con «Creando...» no se edita: lo que se toque ya no viaja y el éxito cierra la hoja (Codex D12 r3 #3).
-        if (_isSaving.value) return
-        _nuevaOrden.update { it?.let(cambio) }
+        // La captura que va en camino no se edita: lo que se toque ya no viaja y el éxito cierra la hoja (Codex D12 r3 #3).
+        // Sólo ESA: otra hoja abierta mientras tanto sí se llena (r4 #1).
+        _nuevaOrden.update { if (it == null || it.id == capturaEnviandose) it else cambio(it) }
     }
 
     /** Cierra la hoja. Con [soloSi], sólo si sigue abierta ESA captura (la respuesta de una orden ya enviada). */
@@ -561,8 +562,10 @@ class InventoryViewModel @Inject constructor(
         items: List<CreatePOItemRequest> = emptyList(),
         notes: String? = null,
         expectedDeliveryDate: String? = null,
+        captura: Long? = null,
         onSuccess: () -> Unit = {},
     ) {
+        capturaEnviandose = captura
         viewModelScope.launch {
             _isSaving.value = true
             try {
@@ -580,6 +583,7 @@ class InventoryViewModel @Inject constructor(
                     _errorMessage.value = ServerErrorText.humanize(e.message, "Error al crear orden de compra")
                 }
             } finally {
+                if (capturaEnviandose == captura) capturaEnviandose = null
                 _isSaving.value = false
             }
         }
