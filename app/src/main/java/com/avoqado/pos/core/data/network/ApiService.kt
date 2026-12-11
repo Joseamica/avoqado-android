@@ -566,4 +566,68 @@ interface ApiService {
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
+    // MARK: - Huella (hz:45c542ef:D1)
+    // Las siete rutas presentan su propio error (`X-Avoqado-Local-Error`): un 403 vuelve como respuesta y la página pide la autorización
+    // del gerente; nunca un teclado por su cuenta. El secreto de la caja va en `X-Dactilar-Caja` en todas menos al activar (todavía
+    // no lo tiene). Un nulo omite el encabezado. Todas devuelven la respuesta cruda: `DactilarRepository` la lee.
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/dactilar/caja")
+    suspend fun activarCajaDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) override: String?,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.CajaActivada>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @GET("mobile/venues/{venueId}/dactilar/permiso")
+    suspend fun permisoDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Query("staffVenueId") staffVenueId: String,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.PermisoDeHuella>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/dactilar/altas")
+    suspend fun empezarAltaDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @retrofit2.http.Header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) override: String?,
+        @Body body: com.avoqado.pos.dactilar.EmpezarAltaBody,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.AltaEmpezada>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @POST("mobile/venues/{venueId}/dactilar/altas/guardar")
+    suspend fun guardarAltaDactilar(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Body body: com.avoqado.pos.dactilar.GuardarAltaBody,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.AltaGuardada>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @GET("mobile/venues/{venueId}/dactilar")
+    suspend fun huellasDactilares(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Query("version") version: Int,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.ListaDeHuellas>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @GET("mobile/venues/{venueId}/dactilar/personas")
+    suspend fun personasDactilares(
+        @Path("venueId") venueId: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @Query("buscar") buscar: String?,
+        @Query("pagina") pagina: Int,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.PaginaDePersonas>
+
+    @Headers("X-Avoqado-Local-Error: 1")
+    @retrofit2.http.DELETE("mobile/venues/{venueId}/dactilar/{staffVenueId}")
+    suspend fun quitarDactilar(
+        @Path("venueId") venueId: String,
+        @Path("staffVenueId") staffVenueId: String,
+        @Query("revision") revision: String,
+        @retrofit2.http.Header(com.avoqado.pos.dactilar.DactilarRepository.ENCABEZADO_CAJA) secreto: String?,
+        @retrofit2.http.Header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) override: String?,
+    ): retrofit2.Response<com.avoqado.pos.dactilar.Quitada>
 }

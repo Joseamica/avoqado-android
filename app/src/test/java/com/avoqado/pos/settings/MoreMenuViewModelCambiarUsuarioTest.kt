@@ -1,6 +1,7 @@
 package com.avoqado.pos.settings
 
 import android.content.Context
+import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.SwitchUserResult
@@ -9,6 +10,9 @@ import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DedoDePrueba
+import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.payment.Q16PrecioCapturadoTest
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.tpvsettings.data.TerminalNavigationSettings
@@ -17,9 +21,13 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.job
+import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -279,6 +287,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
         pagos: PaymentSyncService,
         puedeResolver: Boolean = false,
         avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+        dedoAPin: DedoAPin? = null,
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -311,6 +320,143 @@ class MoreMenuViewModelCambiarUsuarioTest {
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
             cashDrawerRepository = null,
             avisosDeCambioDeMesa = avisos,
+            dedoAPin = dedoAPin,
         )
+    }
+
+    // MARK: - El dedo en «Cambiar usuario» (hz:45c542ef:D1)
+
+    private val dedo = DedoDePrueba(venue)
+    private val suMensaje = "No pude usar tu huella: escribe tu PIN"
+
+    /** Cambia de usuario con [d] y la cola vacía. */
+    private suspend fun cambiarCon(pin: String, d: DelDedo, cola: SyncOutbox = cola()): SwitchUserResult =
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            construir(cola, f.service, dedoAPin = dedo.dedoAPin).switchUser(pin, d)
+        }
+
+    @Test
+    fun `PrimeraVez con el PIN de otra persona entra esa persona y no guarda`() = runTest {
+        val primera = dedo.primeraVez()
+        coEvery { auth.switchUser("5555", any()) } returns SwitchUserResult.Success("st-otra", "Otra", "WAITER")
+
+        val r = cambiarCon("5555", primera)
+
+        assertTrue(r is SwitchUserResult.Success)
+        coVerify { auth.switchUser("5555", null) }   // lo tecleado va sin huella: entra quien diga el PIN
+        assertNull(dedo.guardado())
+    }
+
+    @Test
+    fun `PrimeraVez con su PIN guarda`() = runTest {
+        val primera = dedo.primeraVez()
+        coEvery { auth.switchUser("1234", any()) } returns SwitchUserResult.Success("st-1", "Persona", "MANAGER")
+
+        cambiarCon("1234", primera)
+
+        coVerify { auth.switchUser("1234", null) }
+        assertEquals("1234", dedo.guardado())
+    }
+
+    /** Review Focus 4: el relevo instala otra sesión (`saveLogin` sube la generación); el PIN se guarda con la época del aparato. */
+    @Test
+    fun `PrimeraVez en Cambiar usuario guarda aunque saveLogin subió la generación`() = runTest {
+        var generacion = 7L
+        every { storage.generacion } answers { generacion }
+        val primera = dedo.primeraVez()
+        coEvery { auth.switchUser("1234", any()) } answers {
+            generacion++   // lo que hace saveLogin al instalar a quien entra
+            SwitchUserResult.Success("st-1", "Persona", "MANAGER")
+        }
+
+        cambiarCon("1234", primera)
+
+        assertEquals(8L, generacion)
+        assertEquals("1234", dedo.guardado())
+    }
+
+    /** La época es la de cuando puso el dedo: si mientras tecleaba se vació el almacén (otra sucursal, fin de sesión), no se guarda. */
+    @Test
+    fun `PrimeraVez no guarda si el almacén se vació entre el dedo y el PIN`() = runTest {
+        val primera = dedo.primeraVez()
+        dedo.almacen.vaciar()
+        coEvery { auth.switchUser("1234", any()) } returns SwitchUserResult.Success("st-1", "Persona", "MANAGER")
+
+        cambiarCon("1234", primera)
+
+        assertNull(dedo.guardado())
+    }
+
+    @Test
+    fun `MandarPin manda la huella con su revisión`() = runTest {
+        val mandar = dedo.conPinGuardado("4321")
+        coEvery { auth.switchUser("4321", any()) } returns SwitchUserResult.Success("st-1", "Persona", "MANAGER")
+
+        cambiarCon(mandar.pin, mandar)
+
+        coVerify { auth.switchUser("4321", dedo.suHuella) }
+        assertEquals("4321", dedo.guardado())
+    }
+
+    /** El aviso sale sin esperar la lista de la sucursal (que aquí no contesta hasta el final). */
+    @Test
+    fun `MandarPin con HUELLA_PIN_VIEJO quita de la cajita y avisa`() = runTest {
+        val mandar = dedo.conPinGuardado("4321")
+        coEvery { auth.switchUser("4321", dedo.suHuella) } returns SwitchUserResult.Error(suMensaje, DedoAPin.HUELLA_PIN_VIEJO)
+
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val vm = construir(cola(), f.service, dedoAPin = dedo.dedoAPin)
+            val trabajos = vm.viewModelScope.coroutineContext.job
+            val siempre = trabajos.children.count()
+
+            val r = vm.switchUser(mandar.pin, mandar)
+
+            assertEquals(suMensaje, (r as SwitchUserResult.Error).message)
+            dedo.esperarQueSeQuite()
+            coVerify(timeout = 5_000) { dedo.sinc.pedirAhora(venue, true) }
+            // Ola E: la lista contesta cuando ya no hay hilo de pantalla, como tras el `resetMain` del final de cada prueba. Lo que
+            // sigue del olvido no vuelve a él: antes volvía y, si caía entre dos pruebas, tumbaba a la siguiente
+            // (UncaughtExceptionsBeforeTest).
+            Dispatchers.resetMain()
+            dedo.soltarLaLista()
+            val limite = System.currentTimeMillis() + 5_000
+            while (trabajos.children.count() > siempre && System.currentTimeMillis() < limite) Thread.sleep(5)
+            assertEquals("el olvido terminó sin el hilo de pantalla", siempre, trabajos.children.count())
+        }
+    }
+
+    @Test
+    fun `401, 403, 429 y sin red no tocan la cajita`() = runTest {
+        val mandar = dedo.conPinGuardado("4321")
+        for (texto in listOf(
+            "PIN incorrecto",
+            "No puedes cambiar de usuario en este aparato.",
+            "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña.",
+            "Sin conexión. Para cambiar de usuario necesitas internet.",
+        )) {
+            coEvery { auth.switchUser("4321", any()) } returns SwitchUserResult.Error(texto)
+
+            assertEquals(texto, (cambiarCon(mandar.pin, mandar) as SwitchUserResult.Error).message)
+        }
+
+        assertEquals("4321", dedo.guardado())
+        coVerify(exactly = 0) { dedo.sinc.pedirAhora(any(), any()) }
+    }
+
+    /** El mismo freno que con PIN: con algo sin enviar no se llama al SERVIDOR y la cajita no se toca. */
+    @Test
+    fun `MandarPin con operaciones sin enviar frena igual y no toca la cajita`() = runTest {
+        val mandar = dedo.conPinGuardado("4321")
+
+        val r = cambiarCon(mandar.pin, mandar, cola(pendientes = 1))
+
+        assertEquals(
+            "Hay 1 operación sin enviar. Espera a que se sincronice antes de cambiar de usuario.",
+            (r as SwitchUserResult.Error).message,
+        )
+        coVerify(exactly = 0) { auth.switchUser(any(), any()) }
+        assertEquals("4321", dedo.guardado())
     }
 }

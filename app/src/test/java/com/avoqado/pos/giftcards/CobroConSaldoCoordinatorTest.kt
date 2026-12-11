@@ -126,6 +126,18 @@ class CobroConSaldoCoordinatorTest {
         server.enqueue(respuesta(403, """{"success":false,"code":"PERMISSION_DENIED","message":"Forbidden"}"""))
         assertEquals(TextosDeTarjetas.SIN_PERMISO_COBRAR, (nueva() as DesenlaceDeCobro.Rechazado).texto)
     }
+    @Test fun unRechazo403ConCodigoNoSeDisfrazaDeFaltaDePermiso() = runBlocking {
+        suspend fun texto(cuerpo: String): String {
+            server.enqueue(respuesta(403, cuerpo)); return (nueva() as DesenlaceDeCobro.Rechazado).texto
+        }
+        assertEquals(com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS,
+            texto("""{"code":"VENUE_SALES_DISABLED","message":"La sucursal \"X\" no está habilitada para registrar ventas"}"""))
+        assertEquals("Las tarjetas de regalo están apagadas en este negocio.",
+            texto("""{"code":"GIFT_CARDS_DISABLED","message":"Las tarjetas de regalo están apagadas en este negocio."}"""))
+        // El 403 de permiso del SERVIDOR llega sin código y en inglés: se queda el texto de la caja.
+        assertEquals(TextosDeTarjetas.SIN_PERMISO_COBRAR,
+            texto("""{"error":"Forbidden","message":"Permission 'giftCards:redeem' required"}"""))
+    }
     @Test fun conflictoSegundoIntentoExitoso() = runBlocking {
         server.enqueue(rechazo("ORDER_PAYMENT_CONFLICT")); server.enqueue(respuesta())
         assertTrue(cuenta() is DesenlaceDeCobro.Cobrado); assertEquals(2, server.requestCount)

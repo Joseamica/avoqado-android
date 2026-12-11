@@ -12,6 +12,7 @@ import com.avoqado.pos.auth.data.model.PaseDeGoogle
 import com.avoqado.pos.auth.data.model.LoginResult
 import com.avoqado.pos.auth.data.model.RefreshRequest
 import com.avoqado.pos.auth.data.model.SwitchUserRequest
+import kotlinx.serialization.json.contentOrNull
 import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
@@ -61,6 +62,10 @@ class AuthRepository @Inject constructor(
      * sesión del cajero. Ver `RefrescoExclusivo`.
      */
     private val refrescoExclusivo: RefrescoExclusivo,
+    /** Huella (hz:45c542ef:D1): la lista y los PINs son de la sucursal; se vacían al cambiar de sucursal. Default para las pruebas de JVM. */
+    private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
+    /** Huella: el sondeo de la sucursal anterior se detiene ANTES de vaciar (Codex windows r1 #4). Default para las pruebas de JVM. */
+    private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
 ) {
     // Event emitted when venue changes — CartViewModel observes this to clear the cart
     private val _venueSwitched = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
@@ -224,7 +229,8 @@ class AuthRepository @Inject constructor(
      * 🔴 Sin red no se cambia de usuario, y se dice. No se guarda ningún verificador de PIN en el
      * aparato: cuatro dígitos se rompen probando diez mil veces.
      */
-    suspend fun switchUser(pin: String): SwitchUserResult {
+    /** [huella]: el PIN viene de la cajita de esa persona (hz:45c542ef:D1); sin ella, el cuerpo es el de hoy. */
+    suspend fun switchUser(pin: String, huella: com.avoqado.pos.dactilar.HuellaDelPin? = null): SwitchUserResult {
         val venueId = secureStorage.venueId
         if (venueId.isNullOrBlank()) {
             Log.e("🔐", "switchUser sin venue local")
@@ -240,13 +246,20 @@ class AuthRepository @Inject constructor(
             enRelevo(pin) { derivado ->
                 // hz:4e87da3e:D15: tope total sólo a la llamada (nunca a la instalación): con el SERVIDOR mudo la CAJERA esperaba ~40 s.
                 // Si vence, la caja se queda con quien estaba; perder la respuesta es seguro desde D2 (la sesión nueva queda pendiente).
-                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) { apiService.switchUser(venueId, SwitchUserRequest(pin)) }
+                val response = kotlinx.coroutines.withTimeoutOrNull(PLAZO_DEL_PIN_MS) { apiService.switchUser(venueId, SwitchUserRequest(pin, huella?.paraStaffVenueId, huella?.huellaRevision)) }
                     ?: throw java.net.SocketTimeoutException("switch-user sin respuesta en $PLAZO_DEL_PIN_MS ms")
                 instalarRelevo(response, sello, derivado)
             }
         } catch (e: retrofit2.HttpException) {
+            // hz:45c542ef:D1: el `code` del SERVIDOR (sólo en el 422 de la huella) viaja con el rechazo.
+            var codigo: String? = null
             // 401 es el rechazo esperado del PIN; el resto se nombra sin adornos.
             val message = when (e.code()) {
+                // Un 422 con `code` (p. ej. `HUELLA_PIN_VIEJO`) trae su texto tal cual; sin `code`, lo de hoy.
+                422 -> mensajeYCodigoDelServidor(e).let { (texto, c) ->
+                    codigo = c
+                    if (c != null && texto != null) texto else "Error del servidor (422)"
+                }
                 // hz:4e87da3e:D5: la sesión de este aparato ya se cerró (la sacaron desde el panel, se cerró en otro lado): no es el PIN.
                 401 -> if (esSesionCerrada(e)) SESION_YA_CERRADA else "PIN incorrecto"
                 429 -> "Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña."
@@ -264,7 +277,7 @@ class AuthRepository @Inject constructor(
                 else -> "Error del servidor (${e.code()})"
             }
             Log.e("🔐", "❌ switchUser HTTP ${e.code()}")
-            SwitchUserResult.Error(message)
+            SwitchUserResult.Error(message, codigo)
         } catch (e: Exception) {
             Log.e("🔐", "❌ switchUser: ${e.message}")
             SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet.")
@@ -390,14 +403,18 @@ class AuthRepository @Inject constructor(
      * «Cambiar usuario» de hoy y aquí se instala con [instalarRelevo]. Sin respuesta (sin red, DNS, plazo vencido) o con 5xx ⇒
      * [com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta]; cualquier otra respuesta se respeta.
      */
-    suspend fun destaparPantalla(pin: String, puedeRelevo: Boolean): com.avoqado.pos.bloqueo.RespuestaDelServidor {
+    suspend fun destaparPantalla(
+        pin: String,
+        puedeRelevo: Boolean,
+        huella: com.avoqado.pos.dactilar.HuellaDelPin? = null,
+    ): com.avoqado.pos.bloqueo.RespuestaDelServidor {
         val venueId = secureStorage.venueId
             ?: return com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Vuelve a iniciar sesión para continuar.")
         val sello = secureStorage.generacion
         return try {
             // Sólo con [puedeRelevo] el SERVIDOR puede relevar (y cerrar la sesión de quien la tiene): sólo entonces cuenta.
             enRelevo(pin, esRelevo = puedeRelevo) { derivado ->
-                val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo))
+                val r = apiService.screenUnlock(venueId, com.avoqado.pos.auth.data.model.ScreenUnlockRequest(pin, puedeRelevo, huella?.paraStaffVenueId, huella?.huellaRevision))
                 when (r.result) {
                     "UNLOCKED" -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Abierto(r.pinVersion)
                     "SWITCHED" -> when (val entro = instalarRelevo(r.comoLogin(), sello, derivado)) {
@@ -433,7 +450,11 @@ class AuthRepository @Inject constructor(
     }
 
     private fun respuestaDelCandado(e: retrofit2.HttpException): com.avoqado.pos.bloqueo.RespuestaDelServidor = when {
-        e.code() == 422 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto
+        // hz:45c542ef:D1: un 422 de la huella (`HUELLA_*`) NO es «PIN incorrecto»: trae su `code` y su texto tal cual.
+        e.code() == 422 -> mensajeYCodigoDelServidor(e).let { (texto, c) ->
+            if (c != null && c.startsWith("HUELLA_") && texto != null) com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(texto, c)
+            else com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto
+        }
         e.code() >= 500 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.SinRespuesta
         e.code() == 429 -> com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje(
             mensajeDelServidor(e) ?: "Demasiados intentos. Espera unos minutos.",
@@ -553,6 +574,12 @@ class AuthRepository @Inject constructor(
 
         // 1. Update SecureStorage with new venue
         secureStorage.switchVenue(venue)
+        // Huella (hz:45c542ef:D1): la lista y los PINs eran de la sucursal anterior (la época sube: lo que venía en camino no escribe).
+        // El secreto de cada caja se queda: la activación vive en el SERVIDOR. Primero se detiene el sondeo de la anterior: un tic suyo
+        // después de vaciar preguntaría ya con la época nueva (Codex windows r1 #4); arranca otra vez con la nueva al rearmar la sesión.
+        // Vaciar abre y escribe el archivo cifrado: fuera del hilo de pantalla, y antes de seguir (revisión final, menor 4).
+        sincronizadorDeHuellas?.detener()
+        almacenDactilar?.let { almacen -> withContext(Dispatchers.IO) { almacen.vaciar() } }
         // 1.a D8: los carritos guardados ya no se borran: cada uno se queda con su sucursal y se enseña sólo en ella.
         savedCartsRepository.alCambiarLaSesion()
 
@@ -668,6 +695,17 @@ class AuthRepository @Inject constructor(
         null
     }
 
+    /** `message` y `code` del cuerpo de error global (`{ message, code? }`), leído UNA vez; lo que no se pueda leer, `null`. */
+    private fun mensajeYCodigoDelServidor(e: retrofit2.HttpException): Pair<String?, String?> = try {
+        val raiz = kotlinx.serialization.json.Json.parseToJsonElement(e.response()?.errorBody()?.string().orEmpty())
+            as? kotlinx.serialization.json.JsonObject
+        fun texto(llave: String) =
+            (raiz?.get(llave) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
+        texto("message") to texto("code")
+    } catch (_: Exception) {
+        null to null
+    }
+
     /** El cuerpo de un error sólo se puede leer UNA vez: quien ya lo leyó le pasa el texto. */
     private fun mensajeDelCuerpo(body: String?): String? = try {
         if (body.isNullOrBlank()) null
@@ -715,5 +753,6 @@ internal const val PLAZO_DEL_PIN_MS = 15_000L
 
 sealed class SwitchUserResult {
     data class Success(val userId: String, val firstName: String?, val role: String?) : SwitchUserResult()
-    data class Error(val message: String) : SwitchUserResult()
+    /** [code]: el `code` del SERVIDOR cuando contesta uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`); si no, `null` y todo como hoy. */
+    data class Error(val message: String, val code: String? = null) : SwitchUserResult()
 }

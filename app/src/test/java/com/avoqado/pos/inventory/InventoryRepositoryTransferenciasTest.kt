@@ -53,7 +53,7 @@ class InventoryRepositoryTransferenciasTest {
 
     private suspend fun crear() = repo.createTransfer("Almacén", "Barra", emptyList()).exceptionOrNull()?.message
 
-    private suspend fun enviar() = repo.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull()?.message
+    private suspend fun enviar() = repo.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT").exceptionOrNull()?.message
 
     @Test
     fun `P2 D5 sin red se dice que se necesita internet y la recarga de la lista termina`() = runBlocking {
@@ -101,7 +101,20 @@ class InventoryRepositoryTransferenciasTest {
 
         server.enqueue(MockResponse().setBody("""{"success":true,"data":{"id":"tr-1","status":"IN_TRANSIT"}}"""))
         server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}"""))
-        assertTrue(repo.updateTransferStatus("tr-1", "IN_TRANSIT").isSuccess)
+        assertTrue(repo.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT").isSuccess)
+    }
+
+    @Test
+    fun `D2 la tablet manda el estado que vio para que el servidor no guarde sobre uno que ya cambio`() = runBlocking {
+        server.start()
+        apuntarA(server.url("/api/v1").toString())
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"id":"tr-1","status":"CANCELLED"}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[]}"""))
+
+        repo.updateTransferStatus("tr-1", "CANCELLED", "DRAFT")
+
+        val cuerpo = server.takeRequest().body.readUtf8()
+        assertTrue(cuerpo, cuerpo.contains("\"status\":\"CANCELLED\"") && cuerpo.contains("\"fromStatus\":\"DRAFT\""))
     }
 
     @Test
@@ -111,7 +124,7 @@ class InventoryRepositoryTransferenciasTest {
         server.enqueue(MockResponse().setResponseCode(401))
         val repoSinSesion = repositorio(client.newBuilder().authenticator { _, _ -> throw SesionSinRenovar("sin red") }.build())
 
-        val dicho = repoSinSesion.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull()?.message
+        val dicho = repoSinSesion.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT").exceptionOrNull()?.message
 
         assertEquals(TRANSFERENCIA_SIN_CONFIRMAR, dicho)
     }
@@ -145,8 +158,8 @@ class InventoryRepositoryTransferenciasTest {
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"message":"Sin permiso","required":"inventory:create"}"""))
         server.enqueue(MockResponse().setResponseCode(403).setBody("<html>bloqueado</html>"))
 
-        assertTrue(repo.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull() is RechazoYaAvisado)
-        assertFalse(repo.updateTransferStatus("tr-1", "IN_TRANSIT").exceptionOrNull() is RechazoYaAvisado)
+        assertTrue(repo.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT").exceptionOrNull() is RechazoYaAvisado)
+        assertFalse(repo.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT").exceptionOrNull() is RechazoYaAvisado)
     }
 
     private fun listaCon(estado: String) = MockResponse().setBody(

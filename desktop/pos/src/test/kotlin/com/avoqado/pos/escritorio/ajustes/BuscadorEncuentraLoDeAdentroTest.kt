@@ -49,7 +49,7 @@ import kotlin.test.assertTrue
  * lo escribe en el buscador: tiene que salir esa página. Así un botón, una opción o un aviso nuevo sin su palabra en el
  * catálogo truena aquí, no en la tableta de una cajera. «Impresoras y cajón» se revisa vacía y con una impresora de recibos
  * y una de cocina guardadas, y «Configurar impresora» con la de recibos. «Bloqueo de pantalla» se revisa prendido a 5 min y con
- * quien puede cambiarlo (dueña), sin nombre en la sesión.
+ * quien puede cambiarlo (dueña), sin nombre en la sesión. «Lector de huellas» se revisa como sale en una PC sin lector ni caja activada.
  *
  * No se rinde: «Comandas del local» y su «Editar en el panel web» (piden impresoras del panel, que vienen del servidor) y la
  * hoja de una impresora de cocina (lo suyo es lo mismo que la de recibos, menos el cajón). Lo que depende de quién mira lo
@@ -97,7 +97,7 @@ class BuscadorEncuentraLoDeAdentroTest {
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "",
             bloqueoDePantalla = bloqueo, puedeCambiarBloqueo = true,
         )
-        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada, nada))
+        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada, nada, nada))
             .filter { it.destino is DestinoDeAjuste.Pagina }
     }
 

@@ -21,6 +21,8 @@ val excluidos: Set<String> = file("excluidos.txt").readLines()
 
 dependencies {
     implementation(project(":plataforma"))
+    implementation(project(":lector4500"))                      // el lector de huellas U.are.U 4500 por USB (hz:45c542ef:D1)
+    implementation("com.machinezoo.sourceafis:sourceafis:3.18.1") // plantillas y comparación de huellas
     implementation("org.jetbrains.compose.material3:material3-window-size-class:$cmp")
     implementation("org.jetbrains.compose.material:material-icons-extended:$cmp")
     implementation("org.jetbrains.androidx.navigation:navigation-compose:2.8.0-alpha10")
@@ -346,6 +348,23 @@ val jarDeSqlite = provider {
         ?: throw GradleException("No encontré $prefijoDelJarDeSqlite entre las dependencias de Windows: sin su DLL nativa, SQLite se copiaría a %TEMP% en cada arranque")
 }
 
+// La DLL del lector de huellas (hz:45c542ef:D1): usb4java carga libusb4java.dll desde su jar win32-x86-64, que :lector4500 declara
+// runtimeOnly. El ZIP (y el MSIX, que se arma desde el lib/ del ZIP) llevan lo que trae runtimeWindows: si el jar se cae, el lector
+// no abre en la PC y nadie lo ve hasta tener un cliente enfrente. Corre antes de las pruebas y antes de empaquetar.
+// -Pavoqado.prefijoJarUsb: sólo para PROBAR el mensaje cuando el jar falta (un prefijo que no existe).
+val prefijoDelJarDeUsb = providers.gradleProperty("avoqado.prefijoJarUsb").getOrElse("libusb4java-")
+val rutaDeLaDllDeUsb = "org/usb4java/win32-x86-64/libusb4java.dll"
+val verificarDllUsb by tasks.registering {
+    inputs.files(runtimeWindows)
+    doLast {
+        val jar = runtimeWindows.files.firstOrNull { it.name.startsWith(prefijoDelJarDeUsb) && it.name.endsWith("win32-x86-64.jar") }
+            ?: throw GradleException("No encontré $prefijoDelJarDeUsb…win32-x86-64.jar entre las dependencias de Windows: sin su DLL, el lector de huellas no abre")
+        val trae = ZipFile(jar).use { it.getEntry(rutaDeLaDllDeUsb) != null }
+        if (!trae) throw GradleException("${jar.name} no trae $rutaDeLaDllDeUsb: sin ella el lector de huellas no abre")
+    }
+}
+tasks.test { dependsOn(verificarDllUsb) }
+
 // --- MSIX: el ZIP lleva msix/ (manifiesto sellado por modo, logo, version.txt y los scripts de PowerShell) ---
 // Versión MSIX = versionName de Android + «.0» (2.21.1 → 2.21.1.0); cada parte 0-65535. Perezosa: sólo truena al empaquetar.
 val versionMsix: Provider<String> = provider {
@@ -372,6 +391,7 @@ val empaquetarWindows by tasks.registering(Zip::class) {
     val jre = providers.gradleProperty("avoqado.jreWindows")        // carpeta del JRE ya descomprimido
     val salida = providers.gradleProperty("avoqado.salida")
     val ipMac = providers.gradleProperty("avoqado.ipMac")
+    dependsOn(verificarDllUsb)
     archiveFileName.set(if (produccion) "avoqado-pos-windows-produccion.zip" else "avoqado-pos-windows-prueba.zip")
     destinationDirectory.set(layout.dir(salida.map { File(it) }))
     doFirst {

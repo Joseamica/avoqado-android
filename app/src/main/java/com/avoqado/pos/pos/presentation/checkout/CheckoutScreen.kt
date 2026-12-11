@@ -193,6 +193,12 @@ fun CheckoutScreen(
     // D8: cualquier lectura pendiente, también la de una venta vaciada a media lectura: es lo que hace esperar a «Cobrar»
     // (`hayConsultasDeCodigo`), y sin el aviso el toque no haría nada en silencio (Codex r5 #4 sobre r4 #2).
     val buscandoCliente = tarjetasEnLectura.isNotEmpty()
+    // hz:6855eadb:D1: un cobro con saldo de este aparato sigue sin respuesta (tras «Lo reviso después» el carrito quedó vacío).
+    val recuperacionDeSaldo: com.avoqado.pos.giftcards.presentation.RecuperacionDeSaldoViewModel = hiltViewModel()
+    val solicitudesDeTarjeta by recuperacionDeSaldo.solicitudes.collectAsState()
+    val saldoSinConfirmar = remember(solicitudesDeTarjeta, recuperacionDeSaldo.venue) {
+        com.avoqado.pos.giftcards.presentation.avisoDeSaldoSinConfirmar(solicitudesDeTarjeta, recuperacionDeSaldo.venue)
+    }
     val scaleCaptureViewModel: ScaleCaptureViewModel = hiltViewModel()
     val scaleState by scaleCaptureViewModel.state.collectAsState()
 
@@ -978,6 +984,7 @@ fun CheckoutScreen(
                         .fillMaxHeight(),
                 ) {
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    saldoSinConfirmar?.let { AvisoSaldoSinConfirmar(it) }
                     if (buscandoCliente) AvisoBuscandoCliente()
                     Box(modifier = Modifier.weight(1f)) {
                     CartPanelView(
@@ -1183,6 +1190,7 @@ fun CheckoutScreen(
                     }
 
                     saldoDeVales?.let { AvisoSaldoDeVales(it, onCobrar = cartViewModel::cobrarSaldoDeVales) }
+                    saldoSinConfirmar?.let { AvisoSaldoSinConfirmar(it) }
                     if (buscandoCliente) AvisoBuscandoCliente()
 
                     // Bottom cart bar (iPhone only)
@@ -1537,6 +1545,7 @@ fun CheckoutScreen(
         IPhoneCartSheet(
             cartState = cartState,
             buscandoCliente = buscandoCliente,
+            saldoSinConfirmar = saldoSinConfirmar,
             onTarjetaDeRegalo = abrirTarjetas?.let { abrir -> {
                 showIPhoneCart = false
                 abrir()
@@ -2945,6 +2954,8 @@ private fun IPhoneCartSheet(
     cartState: com.avoqado.pos.pos.presentation.cart.CartState,
     /** D8: la tarjeta del cliente se está leyendo (Codex r1 #3: el carrito a pantalla completa tapaba el aviso de atrás). */
     buscandoCliente: Boolean,
+    /** hz:6855eadb:D1 (Codex r1 #1): el carrito a pantalla completa del teléfono también lleva la franja del saldo sin confirmar. */
+    saldoSinConfirmar: String?,
     onItemTap: (CartItem) -> Unit,
     onCharge: () -> Unit,
     onOrderTypeChange: (String) -> Unit = {},
@@ -3032,6 +3043,7 @@ private fun IPhoneCartSheet(
             }
 
             HorizontalDivider()
+            saldoSinConfirmar?.let { AvisoSaldoSinConfirmar(it) }
             if (buscandoCliente) AvisoBuscandoCliente()
 
             // Reuse CartPanelView
@@ -3614,6 +3626,20 @@ private fun AvisoSaldoDeVales(saldo: com.avoqado.pos.pos.presentation.cart.Saldo
         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
         PrimaryButton(text = "Cobrar saldo", onClick = onCobrar)
     }
+}
+
+/** hz:6855eadb:D1: fija mientras un cobro con saldo de este aparato siga sin respuesta; se quita sola al confirmarse o rechazarse. */
+@Composable
+private fun AvisoSaldoSinConfirmar(texto: String) {
+    Text(
+        text = texto,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(com.avoqado.pos.designsystem.theme.Warning.copy(alpha = 0.15f))
+            .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+    )
 }
 
 /**

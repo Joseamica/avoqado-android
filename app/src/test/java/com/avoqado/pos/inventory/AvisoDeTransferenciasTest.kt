@@ -93,10 +93,10 @@ class AvisoDeTransferenciasTest {
 
     @Test
     fun `enviar, completar y cancelar dicen cada uno lo suyo`() = runTest(scheduler) {
-        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.success(Unit)
+        coEvery { repository.updateTransferStatus(any(), any(), any()) } returns Result.success(Unit)
         val vm = viewModel()
         val dicho = listOf("IN_TRANSIT", "COMPLETED", "CANCELLED").map { estado ->
-            vm.updateTransferStatus("tr-1", estado)
+            vm.updateTransferStatus("tr-1", estado, "DRAFT")
             vm.avisoDeExito.value
         }
 
@@ -123,11 +123,11 @@ class AvisoDeTransferenciasTest {
     @Test
     fun `si el servidor no la guarda no se festeja`() = runTest(scheduler) {
         coEvery { repository.createTransfer(any(), any(), any(), any()) } returns Result.failure(Exception("sin red"))
-        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("sin red"))
+        coEvery { repository.updateTransferStatus(any(), any(), any()) } returns Result.failure(Exception("sin red"))
         val vm = viewModel()
 
         vm.createTransfer("Almacén", "Barra")
-        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT")
 
         assertNull(vm.avisoDeExito.value)
     }
@@ -151,7 +151,7 @@ class AvisoDeTransferenciasTest {
 
     @Test
     fun `P2 D5 tras un rechazo la ficha abierta dice lo que dice la lista recien leida y no se cierra`() = runTest(scheduler) {
-        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("ya está «Cancelado»"))
+        coEvery { repository.updateTransferStatus(any(), any(), any()) } returns Result.failure(Exception("ya está «Cancelado»"))
         coEvery { repository.fetchTransfers() } coAnswers {
             lista.value = listOf(transferencia.copy(status = "CANCELLED"))
             Result.success(Unit)
@@ -160,7 +160,7 @@ class AvisoDeTransferenciasTest {
         vm.selectTransfer(transferencia)
         var cerrado = false
 
-        vm.updateTransferStatus("tr-1", "IN_TRANSIT") { cerrado = true }
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT") { cerrado = true }
 
         assertEquals("CANCELLED", vm.selectedTransfer.value?.status)
         assertEquals("ya está «Cancelado»", vm.errorDeTransferencia.value)
@@ -169,7 +169,7 @@ class AvisoDeTransferenciasTest {
 
     @Test
     fun `P2 D5 si tras fallar la transferencia ya no viene en la pagina se cierra su ficha y solo la suya`() = runTest(scheduler) {
-        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(Exception("ya está «Completado»"))
+        coEvery { repository.updateTransferStatus(any(), any(), any()) } returns Result.failure(Exception("ya está «Completado»"))
         coEvery { repository.fetchTransfers() } coAnswers {
             lista.value = emptyList()
             Result.success(Unit)
@@ -177,12 +177,12 @@ class AvisoDeTransferenciasTest {
         val vm = viewModel()
 
         vm.selectTransfer(transferencia)
-        vm.updateTransferStatus("tr-1", "COMPLETED")
+        vm.updateTransferStatus("tr-1", "COMPLETED", "IN_TRANSIT")
         assertNull(vm.selectedTransfer.value)
 
         // La falla de una no cierra la ficha de otra.
         vm.selectTransfer(transferencia.copy(id = "tr-2"))
-        vm.updateTransferStatus("tr-1", "COMPLETED")
+        vm.updateTransferStatus("tr-1", "COMPLETED", "IN_TRANSIT")
         assertEquals("tr-2", vm.selectedTransfer.value?.id)
     }
 
@@ -205,10 +205,10 @@ class AvisoDeTransferenciasTest {
 
     @Test
     fun `P2 D5 si el aviso de permiso ya salio no se pone otro ni se vuelve a leer`() = runTest(scheduler) {
-        coEvery { repository.updateTransferStatus(any(), any()) } returns Result.failure(RechazoYaAvisado())
+        coEvery { repository.updateTransferStatus(any(), any(), any()) } returns Result.failure(RechazoYaAvisado())
         val vm = viewModel()
 
-        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT")
 
         assertNull(vm.errorDeTransferencia.value)
         assertNull(vm.avisoDeExito.value)
@@ -219,13 +219,13 @@ class AvisoDeTransferenciasTest {
     @Test
     fun `P2 D5 con un cambio en camino otro toque no manda otro`() = runTest(scheduler) {
         val respuesta = CompletableDeferred<Result<Unit>>()
-        coEvery { repository.updateTransferStatus(any(), any()) } coAnswers { respuesta.await() }
+        coEvery { repository.updateTransferStatus(any(), any(), any()) } coAnswers { respuesta.await() }
         val vm = viewModel()
 
-        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
-        vm.updateTransferStatus("tr-1", "IN_TRANSIT")
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT")
+        vm.updateTransferStatus("tr-1", "IN_TRANSIT", "DRAFT")
         respuesta.complete(Result.success(Unit))
 
-        coVerify(exactly = 1) { repository.updateTransferStatus(any(), any()) }
+        coVerify(exactly = 1) { repository.updateTransferStatus(any(), any(), any()) }
     }
 }

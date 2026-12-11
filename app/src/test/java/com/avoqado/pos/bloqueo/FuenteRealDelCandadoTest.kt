@@ -36,6 +36,7 @@ class FuenteRealDelCandadoTest {
         solicitudesDeTarjeta = mockk(relaxed = true),
         maquina = mockk { every { cobrandoAhora() } returns false },
         cobrosEnMaquinaDao = mockk { coEvery { puedenFrenar() } returns folios.toList() },
+        conexion = mockk(relaxed = true),
     )
 
     @Test fun `P1 un folio en duda tras reiniciar cuenta como la maquina a medias`() = runTest {

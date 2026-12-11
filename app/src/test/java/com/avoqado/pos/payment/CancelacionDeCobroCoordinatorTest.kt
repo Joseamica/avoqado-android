@@ -631,4 +631,130 @@ class CancelacionDeCobroCoordinatorTest {
 
         assertTrue(store.todas().isEmpty())
     }
+
+    // MARK: - D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel y la venta se conserva para reintentar
+
+    private val cerradoPorSilencio = ChargeStatusProbe.Known(
+        "FAILED", inProgress = false, outcome = "NOT_CHARGED", outcomeEvidence = "NO_EVIDENCE_AFTER_WINDOW",
+    )
+
+    @Test
+    fun `D1 - cancel aceptado con la marca cierra sin borrar`() = runTest {
+        val transporte = CancelacionTransportFalso().apply {
+            llave = "req-1"
+            programarEstados(cancelado)
+        }
+        val c = coordinador(transporte)
+        assertTrue(c.registrar(intencion().copy(conservarSiCancelAceptado = true)))
+
+        c.procesar("req-1")
+
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = null, ventaConservada = true), c.estadoActual("req-1"))
+        assertTrue("la orden no se borra", transporte.llamadasBorrar.isEmpty())
+        assertNull("consta que no se cobró: se suelta la llave", transporte.llave)
+        assertTrue("la intención sale del disco", store.todas().isEmpty())
+    }
+
+    @Test
+    fun `D1 - cierre por silencio con la marca borra como hoy`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cerradoPorSilencio) }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+
+        c.procesar("req-1")
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - sin la marca el cancel aceptado borra como hoy`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+        val c = coordinador(transporte)
+        c.registrar(intencion())
+
+        c.procesar("req-1")
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - olvidarConservar hace que el cancel aceptado borre`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+
+        assertTrue(c.olvidarConservar("req-1"))
+        assertEquals(false, store.leer("req-1")!!.conservarSiCancelAceptado)
+        assertEquals(false, c.olvidarConservar("no-existe"))
+        c.procesar("req-1")
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - olvidarConservar con una corrida en vuelo tambien borra`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val transporte = CancelacionTransportFalso().apply {
+            antesDeContestarEstado = { gate.await() }
+            programarEstados(cancelado)
+        }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+
+        val corrida = launch { c.procesar("req-1") }
+        runCurrent()
+        // La corrida ya leyó la intención con la marca; la pantalla se va antes de que conste.
+        assertTrue(c.olvidarConservar("req-1"))
+        gate.complete(Unit)
+        corrida.join()
+
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - al arrancar, una intencion guardada con la marca se reescribe sin ella y borra`() = runTest {
+        store.registrar(intencion().copy(conservarSiCancelAceptado = true))
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+
+        // Proceso nuevo: un coordinador nuevo sobre el MISMO disco.
+        val c = coordinador(transporte)
+
+        assertEquals(false, store.leer("req-1")!!.conservarSiCancelAceptado)
+        c.procesar("req-1")
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - al arrancar, si el disco rechaza la reescritura, el cancel aceptado igual borra`() = runTest {
+        store.registrar(intencion().copy(conservarSiCancelAceptado = true))
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+
+        almacen.fallarAlEscribir = true
+        val c = coordinador(transporte)
+        almacen.fallarAlEscribir = false
+
+        assertEquals("el disco no aceptó: la marca sigue guardada", true, store.leer("req-1")!!.conservarSiCancelAceptado)
+        c.procesar("req-1")
+        assertEquals(listOf("DELETE:order-1"), transporte.llamadasBorrar)
+        assertEquals(EstadoDeCancelacion.Cerrada(ordenAnulada = "order-1"), c.estadoActual("req-1"))
+    }
+
+    @Test
+    fun `D1 - registrar una intencion nueva con el mismo id limpia el estado publicado`() = runTest {
+        val transporte = CancelacionTransportFalso().apply { programarEstados(cancelado) }
+        val c = coordinador(transporte)
+        c.registrar(intencion().copy(conservarSiCancelAceptado = true))
+        c.procesar("req-1")
+        val viejo = EstadoDeCancelacion.Cerrada(ordenAnulada = null, ventaConservada = true)
+        assertEquals(viejo, c.estadoActual("req-1"))
+
+        assertTrue(c.registrar(intencion()))
+
+        assertNull("el desenlace viejo no se lee como el de la intención nueva", c.estadoActual("req-1"))
+    }
 }

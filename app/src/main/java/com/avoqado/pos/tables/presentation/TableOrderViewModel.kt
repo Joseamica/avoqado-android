@@ -38,7 +38,9 @@ import com.avoqado.pos.tables.domain.soloLaCuenta
 import com.avoqado.pos.tables.data.paraLaCuenta
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.retryWhen
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -240,6 +242,13 @@ internal const val REIMPRIMIR_RONDA_POR_LLEGAR =
 /** 7133e3: el valor como lo guarda el SERVIDOR (2 decimales, mitad hacia arriba). */
 internal fun valorDelManual(value: Double): Double =
     java.math.BigDecimal(value.toString()).setScale(2, java.math.RoundingMode.HALF_UP).toDouble()
+
+/** hz:39c8d06e:D1: cada cuánto la cuenta abierta pregunta si otro aparato la cambió (lo mismo que el plano de Mesas). */
+internal const val VIGIA_DE_OTROS_APARATOS_MS = 10_000L
+
+/** hz:39c8d06e:D1: la misma cuenta, y el SERVIDOR la tiene distinta de la que se ve (total, descuentos, renglones, pagos…). */
+internal fun cuentaCambioEnOtroAparato(vista: OrderDetail?, fresca: OrderDetail?): Boolean =
+    vista != null && fresca != null && vista.id == fresca.id && vista != fresca
 
 /** No changes to Cart formulas: reject nonrepresentable intermediates before reading its Int total. */
 internal fun valorRondaSinRedComprobado(items: List<CartItem>): Int = items.fold(0) { total, item ->
@@ -796,6 +805,13 @@ class TableOrderViewModel @Inject constructor(
         /** D55: un renglón que «Enviar» ya está mandando no se quita ni se cambia hasta que termine (D16: sólo «Enviar» decide). */
         const val RENGLON_EN_VUELO = "Ya se está enviando a cocina. Espera a que termine para cambiarlo."
 
+        /** hz:61702e3d:D4: «Pagar» gris con productos por enviar. Se va solo cuando ya no queda nada por enviar. */
+        const val PRIMERO_ENVIA_PARA_COBRAR = "Primero envía los productos a cocina. Toca «Enviar» y después podrás cobrar."
+
+        /** hz:61702e3d:D4: «Pagar» gris mientras «Enviar» va en camino (red lenta). Se va solo al terminar el envío. No promete el cobro:
+         *  la ronda puede rechazarse o quedar en la cola (Codex r1 #3). */
+        const val PAGAR_EN_VUELO = "Ya se está enviando a cocina. Espera a que termine para cobrar."
+
         /** D16: la ronda no entró a la cola y el disco no dejó deshacerla: sigue en el borrador y se manda sola al reabrir. */
         const val RONDA_SE_RECUPERA_AL_REABRIR = "No se pudo terminar de guardar la ronda. No la vuelvas a enviar: se manda sola al reabrir la cuenta."
 
@@ -1042,6 +1058,51 @@ class TableOrderViewModel @Inject constructor(
             // falló) se leería el saldo de una clienta que otra caja pudo quitar (Codex android r6 #2).
             if (cuentaAlDiaAqui) loadLoyalty()
         }
+    }
+
+    // MARK: - Cambios de otro aparato (hz:39c8d06e:D1)
+
+    private var vigiaDeOtrosAparatos: Job? = null
+
+    /**
+     * hz:39c8d06e:D1 (visto en la D3, 9-dic): con la cuenta abierta, otra caja (la TPV) le puso un descuento y «Pagar $109.50» se
+     * quedó así: nada releía la cuenta mientras la pantalla seguía abierta. Cada 10 s, con la pantalla al frente, se pide la cuenta en
+     * segundo plano y, sólo si el SERVIDOR la tiene distinta de la que se ve, se relee con [loadCheck] (sin parpadeo cuando nada cambió).
+     * Mismas guardas que la relectura al volver la red: nada en vuelo, ni provisional, ni con el cobro abierto (el cobro relee solo).
+     */
+    fun vigilarCambiosDeOtrosAparatos() {
+        if (vigiaDeOtrosAparatos?.isActive == true) return
+        vigiaDeOtrosAparatos = viewModelScope.launch {
+            while (isActive) {
+                kotlinx.coroutines.delay(VIGIA_DE_OTROS_APARATOS_MS)
+                revisarCambiosDeOtroAparato()
+            }
+        }
+    }
+
+    fun dejarDeVigilarOtrosAparatos() {
+        vigiaDeOtrosAparatos?.cancel()
+        vigiaDeOtrosAparatos = null
+    }
+
+    private fun puedeReleerSola(s: TableSession.Active?): Boolean =
+        s != null && !s.isProvisional && s.mode == TableSession.Mode.ORDERING && !hayMutacionEnVuelo && !_isLoadingCheck.value &&
+            !cobroDeLaMesa.abierto && preparandoCobro == 0 && !draftRecoveryFailed &&
+            tableSession.contextoActual() == contextoDeSesion && venueId == venueDeSesion
+
+    internal suspend fun revisarCambiosDeOtroAparato() {
+        val s = tableSession.current()
+        if (!puedeReleerSola(s)) return
+        val vId = venueId ?: return
+        val vista = _check.value
+        val alDia = _chequeAlDia.value
+        val fresca = repository.cuentaEnSegundoPlano(vId, s!!.orderId) ?: return
+        // Revisión r1 #1: también si la cuenta no está al día (se abrió sin red o con la copia del aparato) y el SERVIDOR ya contesta:
+        // sin esto, al volver la red «Pagar» decía «La cuenta se actualiza…» hasta el segundo toque.
+        val releer = !alDia || vista == null || cuentaCambioEnOtroAparato(vista, fresca)
+        // Lo de la pantalla pudo cambiar mientras se preguntaba (una ronda propia, otra lectura): sólo se relee si nada se movió.
+        if (releer && fresca.id == s.orderId && _check.value === vista && tableSession.current()?.orderId == s.orderId &&
+            puedeReleerSola(tableSession.current())) loadCheck()
     }
 
     fun toggleHideSent() {
@@ -1324,7 +1385,14 @@ class TableOrderViewModel @Inject constructor(
             val roundKey = java.util.UUID.randomUUID().toString()
             rondaEnVuelo = roundKey
             try { enviarRondaGuardada(vId, session, lines, requests, roundKey, onDone) }
-            finally { if (rondaEnVuelo == roundKey) rondaEnVuelo = null }
+            finally {
+                if (rondaEnVuelo == roundKey) rondaEnVuelo = null
+                // hz:61702e3d:D3 (Codex r2 #1): lo que la cola dijo de ESTA ronda mientras viajaba (p. ej. ya resuelta) se aplica ahora.
+                // Codex r3 #1 / r4: sólo si la ronda sigue pintada en la cuenta a la vista (si el mesero cambió de cuenta, no se relee
+                // la otra). No por el id del borrador: el folio que el SERVIDOR le da a una mesa abierta sin red lo cambia.
+                if (_queued.value.any { rondaDe(it.externalId) == roundKey })
+                    estadosDeRondas?.takeIf { roundKey in it }?.let { aplicarEstadosDeRondas(it) }
+            }
         }
     }
 
@@ -1517,7 +1585,11 @@ class TableOrderViewModel @Inject constructor(
 
     init {
         // D55 (Codex r1 #2): «Ya se está enviando…» describe el envío; al terminar deja de ser cierto y se quita (sólo ESE aviso).
-        viewModelScope.launch { _isSending.collect { if (!it && _blockedNotice.value == RENGLON_EN_VUELO) invalidateBlockedNotice() } }
+        viewModelScope.launch {
+            _isSending.collect { if (!it && (_blockedNotice.value == RENGLON_EN_VUELO || _blockedNotice.value == PAGAR_EN_VUELO)) invalidateBlockedNotice() }
+        }
+        // hz:61702e3d:D4: «Toca «Enviar»…» deja de ser cierto en cuanto no queda nada por enviar (envío terminado o borrado).
+        viewModelScope.launch { _pending.collect { if (it.isEmpty() && _blockedNotice.value == PRIMERO_ENVIA_PARA_COBRAR) invalidateBlockedNotice() } }
         // hz:52819893:D7 (Codex D7 r2 #2): igual con «Primero entrega el cambio…» al irse el aviso («Listo», relevo, vencido).
         viewModelScope.launch {
             cambiosPorEntregar.collect { if (it.isEmpty() && _blockedNotice.value == PRIMERO_ENTREGA_EL_CAMBIO) invalidateBlockedNotice() }
@@ -1588,10 +1660,19 @@ class TableOrderViewModel @Inject constructor(
     val actionHint: StateFlow<String?> = _actionHint.asStateFlow()
 
     fun showBlockedReason(motivo: String) {
+        // hz:61702e3d:D4 (Codex r1 #1): la pantalla manda el texto de su último dibujo; un toque que cae entre el fin del envío y el
+        // repintado traería uno viejo. El de «Pagar» gris se decide aquí, con el estado de este momento.
+        val aviso = if (motivo == PAGAR_EN_VUELO || motivo == PRIMERO_ENVIA_PARA_COBRAR) motivoDePagarSinEnviar() ?: return else motivo
         pararAvisoDeColas()
-        _blockedNotice.value = motivo
+        _blockedNotice.value = aviso
         avisoDeRecompensas = false
         ponerAlDiaElAvisoDeLaCola() // la cola pudo cambiar entre leerla y escribir el aviso
+    }
+
+    private fun motivoDePagarSinEnviar(): String? = when {
+        _isSending.value -> PAGAR_EN_VUELO
+        _pending.value.isNotEmpty() -> PRIMERO_ENVIA_PARA_COBRAR
+        else -> null
     }
 
     /**
@@ -1617,6 +1698,55 @@ class TableOrderViewModel @Inject constructor(
                 trabajo.intents > 0 -> if (preCuenta) PRE_CUENTA_CON_PENDIENTES else CAMBIOS_SIN_SINCRONIZAR
                 else -> null
             }
+        }
+    }
+
+    /**
+     * hz:61702e3d:D3: las rondas «por sincronizar» de ESTA cuenta que el SERVIDOR rechazó. Nunca van a sincronizar: la pantalla
+     * las pinta como rechazadas (las resuelve un gerente) en vez de con el relojito.
+     */
+    private val _rondasRechazadas = MutableStateFlow<Set<String>>(emptySet())
+    val rondasRechazadas: StateFlow<Set<String>> = _rondasRechazadas.asStateFlow()
+
+    /**
+     * hz:61702e3d:D3: lo que la cola dice de cada ronda pintada «por sincronizar» (llave → estado; `null` = ya no tiene fila). La
+     * rechazada se marca. La que un gerente marcó resuelta («Marcar resuelta» la saca del borrador en disco ANTES que su fila, D29, y
+     * no manda acuse) se quita y se relee la cuenta, en vez de esperar a que el mesero salga al plano. Una ronda sin fila pero todavía
+     * en el borrador (la app no alcanzó a encolarla), en vuelo o ya confirmada no se quita.
+     */
+    private var estadosDeRondas: Map<String, String?>? = null
+    private fun aplicarEstadosDeRondas(estados: Map<String, String?>) {
+        estadosDeRondas = estados
+        _rondasRechazadas.value = estados.filterValues { it == com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED }.keys
+        val sinFila = estados.filter { (llave, estado) -> estado == null && llave != rondaEnVuelo && llave !in rondasConfirmadas }.keys
+        if (sinFila.isEmpty()) return
+        val scope = draftScope ?: return
+        val enDisco = try { draftStore?.load(scope.first, scope.second)?.rounds?.keys ?: return } catch (_: Exception) { return }
+        val resueltas = sinFila - enDisco
+        if (resueltas.isEmpty()) return
+        // Codex r1 #5 / r2 #3: sin la ronda, el saldo guardado puede ser viejo (otra caja pudo cambiar la cuenta): «por confirmar»
+        // hasta que llegue la relectura, no «Pagar $X» con el número de antes.
+        tableSession.current()?.let { s -> venueId?.let { v -> tableSession.marcarSaldoDesconocido(v, s.idsDeLaOrden, contextoDeSesion) } }
+        saldoSinRedDelServidor = null // Codex r3 #2: con el piloto sin red, el saldo guardado en memoria también incluía la ronda
+        draftRounds = draftRounds - resueltas
+        _queued.value = _queued.value.filterNot { rondaDe(it.externalId) in resueltas }
+        loadCheck()
+    }
+
+    init { // va DESPUÉS de declarar `_rondasRechazadas`: viewModelScope arranca la observación en el acto
+        // hz:61702e3d:D3 (Codex r1 #1 y #2): cada ronda pintada «por sincronizar» se OBSERVA en la cola: Room avisa cada cambio de su
+        // fila (el rechazo, «Marcar resuelta»), sin depender de un acuse, del contador de rechazos ni de que «Guardar» haya terminado.
+        viewModelScope.launch {
+            @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
+            _queued.map { lineas -> lineas.mapNotNull { rondaDe(it.externalId) }.distinct() }
+                .distinctUntilChanged()
+                .flatMapLatest { llaves ->
+                    if (llaves.isEmpty()) kotlinx.coroutines.flow.flowOf(emptyMap())
+                    else combine(llaves.map { llave -> syncOutbox.observarEstado(llave).map { llave to it } }) { it.toMap() }
+                }
+                // Codex r2 #2: si Room falla una vez, se vuelve a observar en 2 s (no se apaga para toda la pantalla).
+                .retryWhen { causa, _ -> if (causa is CancellationException) false else { kotlinx.coroutines.delay(2_000); true } }
+                .collect { aplicarEstadosDeRondas(it) }
         }
     }
 
@@ -2045,9 +2175,13 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val sinCola = pideAprobacion || conGerente
-        viewModelScope.launch {
+        // hz:39c8d06e:D2: un toque, un envío, y «Aplicando…» mientras el SERVIDOR contesta (colgado, tarda más de un minuto en rendirse).
+        unSoloEnvio(discountId) {
             mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo) }}.fold(
-                onSuccess = { showMessage("Descuento aplicado"); repository.refresh(vId) },
+                onSuccess = {
+                    showMessage("Descuento aplicado")
+                    viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+                },
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
                     else if (conGerente && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_MANUAL_SIN_RESPUESTA)

@@ -2,6 +2,7 @@ package com.avoqado.pos.core.data.network
 
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.dactilar.HuellaDelPin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -15,20 +16,29 @@ import javax.inject.Singleton
 
 /** Lo que puede pasar al teclear el código de un encargado. */
 sealed interface OverrideResult {
-    data class Granted(val token: String, val authorizedByName: String) : OverrideResult
+    /** [authorizedById]: el `staffVenueId` de quien autorizó (hz:45c542ef:D1: la caja guarda su PIN si fue la primera vez con su dedo). */
+    data class Granted(val token: String, val authorizedByName: String, val authorizedById: String? = null) : OverrideResult
     data object WrongPin : OverrideResult
     data object Insufficient : OverrideResult
     data object TooManyAttempts : OverrideResult
-    data class Failed(val message: String) : OverrideResult
+    /** [code]: el `code` del SERVIDOR cuando contesta uno (hz:45c542ef:D1: `HUELLA_PIN_VIEJO`); si no, `null`. */
+    data class Failed(val message: String, val code: String? = null) : OverrideResult
 }
 
 @Serializable
-private data class OverrideRequestBody(
+internal data class OverrideRequestBody(
     val pin: String,
     val permission: String,
     /** Sólo si viene (el `Json` de aquí no escribe los default): ata la autorización a UNA operación, p. ej. `llaveDelRetiro`. */
     val operationKey: String? = null,
-)
+    /** Huella en lugar del PIN (hz:45c542ef:D1): sólo si viene, como [operationKey]. */
+    val paraStaffVenueId: String? = null,
+    val huellaRevision: String? = null,
+) {
+    /** hz:45c542ef:D1 (Codex windows r1 #11): con el dedo el PIN sale de la cajita; nunca en el texto de la petición. */
+    override fun toString() =
+        "OverrideRequestBody(permission=$permission, operationKey=$operationKey, paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"
+}
 
 @Serializable
 private data class OverrideResponseBody(val success: Boolean = false, val data: OverrideData? = null)
@@ -72,14 +82,21 @@ open class PermissionOverrideRepository internal constructor(
     private val json = Json { ignoreUnknownKeys = true }
 
     /** [operationKey]: la autorización sólo servirá para esa operación (el retiro: `llaveDelRetiro`). Sin ella, la suelta de siempre. */
-    open suspend fun requestToken(venueId: String, pin: String, permission: String, operationKey: String? = null): OverrideResult =
+    open suspend fun requestToken(
+        venueId: String,
+        pin: String,
+        permission: String,
+        operationKey: String? = null,
+        /** El PIN viene de la cajita de esa persona: el SERVIDOR sólo lo acepta como ella y con esa revisión de su huella. */
+        huella: HuellaDelPin? = null,
+    ): OverrideResult =
         withContext(Dispatchers.IO) {
             // Con su sello, como las del principal: si mientras viaja entra otra persona, su 401 no se renueva con la sesión de ella.
             val (sello, accessToken) = secureStorage.selloYAccess()
             if (accessToken == null) return@withContext OverrideResult.Failed("Tu sesión expiró. Vuelve a entrar.")
 
             val body = json
-                .encodeToString(OverrideRequestBody.serializer(), OverrideRequestBody(pin, permission, operationKey))
+                .encodeToString(OverrideRequestBody.serializer(), OverrideRequestBody(pin, permission, operationKey, huella?.paraStaffVenueId, huella?.huellaRevision))
                 .toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -104,7 +121,7 @@ open class PermissionOverrideRepository internal constructor(
                             if (data == null) {
                                 OverrideResult.Failed("No se pudo obtener la autorización.")
                             } else {
-                                OverrideResult.Granted(data.token, data.authorizedBy?.name.orEmpty())
+                                OverrideResult.Granted(data.token, data.authorizedBy?.name.orEmpty(), data.authorizedBy?.id)
                             }
                         }
                         // 🔴 Dos 401 distintos llegan por aquí y sólo uno es un
@@ -128,7 +145,17 @@ open class PermissionOverrideRepository internal constructor(
                             if (err?.code == "OVERRIDE_INSUFFICIENT") {
                                 OverrideResult.Insufficient
                             } else {
-                                OverrideResult.Failed(err?.message ?: "No se pudo autorizar.")
+                                // El `code` viaja (p. ej. `OVERRIDE_DISABLED`): la página del lector cierra la ventana en vez de repetir el rojo.
+                                OverrideResult.Failed(err?.message ?: "No se pudo autorizar.", err?.code)
+                            }
+                        }
+                        // hz:45c542ef:D1: un 422 con `code` (p. ej. `HUELLA_PIN_VIEJO`) trae su texto y su code tal cual; sin `code`, lo de hoy.
+                        422 -> {
+                            val err = runCatching { json.decodeFromString<OverrideErrorBody>(raw) }.getOrNull()
+                            if (err?.code != null && !err.message.isNullOrBlank()) {
+                                OverrideResult.Failed(err.message, err.code)
+                            } else {
+                                OverrideResult.Failed(ServerErrorText.fromResponseBody(raw, "No se pudo autorizar."))
                             }
                         }
                         429 -> OverrideResult.TooManyAttempts

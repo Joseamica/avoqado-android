@@ -67,6 +67,11 @@ data class IntencionDeCancelarCobro(
      * versión anterior se lee igual.
      */
     val terminalLibre: Boolean = false,
+    /**
+     * D1 (hz:34b8fc6d:D1): si la terminal ACEPTÓ el cancel, la venta se conserva para «Reintentar tarjeta» en vez de borrarse.
+     * [borrarOrden] sigue en `true` a propósito: una versión vieja que no conoce este campo borra como hoy. `false` por omisión.
+     */
+    val conservarSiCancelAceptado: Boolean = false,
 ) {
     val faseActual: FaseDeCancelacion get() = FaseDeCancelacion.de(fase)
 }
