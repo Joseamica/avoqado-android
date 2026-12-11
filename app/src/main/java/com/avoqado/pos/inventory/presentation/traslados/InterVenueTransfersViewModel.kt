@@ -5,6 +5,8 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.inventory.data.model.formatInvQty
+import com.avoqado.pos.inventory.data.model.unitSuffixOf
 import com.avoqado.pos.inventory.data.transfers.CreateTransferInput
 import com.avoqado.pos.inventory.data.transfers.CreateTransferItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchItemInput
@@ -332,8 +334,8 @@ class InterVenueTransfersViewModel @Inject constructor(
         /** Lo que la ventana de «Despachar» enseña: lo mismo que manda [dispatchAll] (todo lo solicitado). */
         fun dispatchSummary(d: InterVenueTransferDetail): List<String> = d.items.mapNotNull { item ->
             val qty = item.quantityRequested.toDoubleOrNull() ?: return@mapNotNull null
-            val unit = item.unit ?: item.destinationRawMaterial.unit.orEmpty()
-            "${item.destinationRawMaterial.name} · ${trimNumber(qty)} $unit".trimEnd()
+            val unit = item.unit ?: item.destinationRawMaterial.unit
+            "${item.destinationRawMaterial.name} · ${formatInvQty(qty, unit)}${unitSuffixOf(unit)}"
         }
 
         fun trimNumber(value: Double): String =

@@ -19,7 +19,7 @@ class DispatchSummaryTest {
     )
 
     @Test
-    fun `cada insumo con su cantidad solicitada y su unidad`() {
+    fun `cada insumo con su cantidad solicitada y su unidad en corto (kg, L), no el código del servidor`() {
         val detail = InterVenueTransferDetail(
             id = "t1",
             number = "TR-1",
@@ -30,9 +30,9 @@ class DispatchSummaryTest {
             sourceVenue = TransferVenue(id = "a", name = "CEDIS"),
             destinationVenue = TransferVenue(id = "b", name = "Sucursal Centro"),
             items = listOf(
-                item("1", "Harina", "5.000", "kg"),
-                item("2", "Leche", "2.5", null, refUnit = "L"),
-                item("3", "Vasos", "100", null),
+                item("1", "Harina", "5.000", "KILOGRAM"),
+                item("2", "Leche", "2.5", null, refUnit = "LITER"),
+                item("3", "Vasos", "100", "UNIT"),
                 item("4", "Roto", "no-es-numero", "kg"),
             ),
         )
