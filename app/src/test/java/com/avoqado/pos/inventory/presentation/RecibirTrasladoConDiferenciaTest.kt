@@ -82,7 +82,7 @@ class RecibirTrasladoConDiferenciaTest {
         vm.openReceive("tr-1")
 
         assertEquals(TrasladosScreen.Detail("tr-1"), vm.screen.value)
-        assertTrue(vm.error.value.orEmpty().contains("no queda nada por recibir"))
+        assertEquals("De este traslado ya no queda nada por recibir.", vm.error.value)
     }
 
     @Test
@@ -96,5 +96,51 @@ class RecibirTrasladoConDiferenciaTest {
 
         assertEquals(TrasladosScreen.Receive("tr-1"), vm.screen.value)
         assertEquals(2.0, vm.receiveLines.value.single().dispatched, 0.0)
+    }
+
+    @Test
+    fun `un segundo toque mientras lee no vuelve a llenar lo que ya se capturó`() = runTest {
+        val vm = viewModel()
+        coEvery { api.get("tr-1") } returns Result.success(detalle(cerrado = null))
+        vm.openDetail("tr-1")
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<InterVenueTransferDetail>>()
+        coEvery { api.get("tr-1") } coAnswers { respuesta.await() }
+
+        vm.openReceive("tr-1")
+        vm.openReceive("tr-1") // segundo toque con la lectura en vuelo: no lanza otra
+        respuesta.complete(Result.success(detalle(cerrado = null)))
+        vm.updateReceiveLine("item-1", "1")
+        vm.openReceive("tr-1") // ya en Recibir: no hace nada
+
+        assertEquals("1", vm.receiveLines.value.single().quantityText)
+        io.mockk.coVerify(exactly = 2) { api.get("tr-1") } // la del detalle y UNA de Recibir
+    }
+
+    @Test
+    fun `si cambia de traslado mientras lee, la respuesta vieja no abre Recibir`() = runTest {
+        val vm = viewModel()
+        coEvery { api.get("tr-1") } returns Result.success(detalle(cerrado = null))
+        vm.openDetail("tr-1")
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<InterVenueTransferDetail>>()
+        coEvery { api.get("tr-1") } coAnswers { respuesta.await() }
+
+        vm.openReceive("tr-1")
+        vm.openList()
+        respuesta.complete(Result.success(detalle(cerrado = null)))
+
+        assertEquals(TrasladosScreen.List, vm.screen.value)
+    }
+
+    @Test
+    fun `un no del servidor al leer se dice y no abre Recibir con lo viejo`() = runTest {
+        val vm = viewModel()
+        coEvery { api.get("tr-1") } returns Result.success(detalle(cerrado = null))
+        vm.openDetail("tr-1")
+        coEvery { api.get("tr-1") } returns Result.failure(IllegalStateException("Traslado no encontrado"))
+
+        vm.openReceive("tr-1")
+
+        assertEquals(TrasladosScreen.Detail("tr-1"), vm.screen.value)
+        assertTrue(vm.error.value != null)
     }
 }
