@@ -360,6 +360,7 @@ class InterVenueTransfersViewModel @Inject constructor(
 
         /** Los 3 decimales que guarda el servidor: sin redondear de más y sin el «0.8999999999999999» de restar. */
         fun trimNumber(value: Double): String =
-            value.toBigDecimal().setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+            if (!value.isFinite()) value.toString() // pegado en el campo: BigDecimal truena
+            else value.toBigDecimal().setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     }
 }

@@ -346,8 +346,8 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                             val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
                             val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
                             append("Solicitado ${InterVenueTransfersViewModel.cantidadConUnidad(requested, unit)}")
-                            if (dispatched > 0.0) append(" · Enviado ${InterVenueTransfersViewModel.trimNumber(dispatched)}")
-                            if (received > 0.0) append(" · Recibido ${InterVenueTransfersViewModel.trimNumber(received)}")
+                            if (dispatched > 0.0) append(" · Enviado ${InterVenueTransfersViewModel.cantidadConUnidad(dispatched, unit)}")
+                            if (received > 0.0) append(" · Recibido ${InterVenueTransfersViewModel.cantidadConUnidad(received, unit)}")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -723,7 +723,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                 ) {
                     Text(line.materialName, fontWeight = FontWeight.Medium)
                     Text(
-                        "Enviado: ${InterVenueTransfersViewModel.cantidadConUnidad(line.dispatched, line.unit)}",
+                        "Por recibir: ${InterVenueTransfersViewModel.cantidadConUnidad(line.dispatched, line.unit)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
