@@ -264,7 +264,7 @@ class InventoryRepositoryRecepcionTest {
         // Una sola petición, el envío: la pregunta no espera a la lista ni a la orden (Codex r20 #2).
         assertEquals(1, server.requestCount - antes)
         assertTrue(r.exceptionOrNull() is RecepcionRepetida)
-        assertTrue(r.exceptionOrNull()!!.message!!.contains("ya se registraron 2 de Harina, por Ana López."))
+        assertTrue(r.exceptionOrNull()!!.message!!.contains("ya se registraron 2 kg de Harina, por Ana López."))
         assertFalse(recepcion().body.readUtf8().contains("confirmarRepetida"))
     }
 
