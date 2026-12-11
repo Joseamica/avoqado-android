@@ -3,7 +3,16 @@ package com.avoqado.pos.timeclock.data.model
 import kotlinx.serialization.Serializable
 
 @Serializable
-data class StaffIdentifyRequest(val pin: String)
+data class StaffIdentifyRequest(
+    val pin: String,
+    // Huella en lugar del PIN (hz:45c542ef:D1): sin huella el cuerpo es el de hoy (el `Json` del checador escribe los default).
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val paraStaffVenueId: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val huellaRevision: String? = null,
+) {
+    override fun toString() = "StaffIdentifyRequest(paraStaffVenueId=$paraStaffVenueId, huellaRevision=$huellaRevision)"   // el PIN no
+}
 
 @Serializable
 data class StaffIdentifyResponse(
@@ -17,6 +26,16 @@ data class StaffIdentifyResponse(
      * Un servidor viejo no lo manda: false, y la entrada sigue como siempre.
      */
     val requireClockInPhoto: Boolean = false,
+    /** El último turno cerrado (el SERVIDOR lo manda sólo sin turno abierto): con él, una salida cuya respuesta se perdió dice su hora. */
+    val lastEntry: LastEntryPayload? = null,
+)
+
+@Serializable
+data class LastEntryPayload(
+    /** El turno (hz:45c542ef:D1, W2): con él, la caja sabe si el turno cerrado es el que enseñaba. */
+    val id: String? = null,
+    val clockInTime: String? = null,
+    val clockOutTime: String? = null,
 )
 
 @Serializable
@@ -29,7 +48,8 @@ data class IdentifiedStaffPayload(
 
 @Serializable
 data class CurrentEntryPayload(
-    val id: String,
+    /** El turno abierto: la Salida lo manda como `timeEntryId` (W2). Opcional: sin él, la Salida va como siempre. */
+    val id: String? = null,
     val status: String,
     val isOnBreak: Boolean = false,
     // El server ya lo manda desde siempre; Android lo ignoraba y por eso, a
@@ -48,6 +68,10 @@ data class StaffData(
     val clockInTime: String? = null,
     /** El negocio pide selfie al marcar Entrada (ver [StaffIdentifyResponse.requireClockInPhoto]). */
     val requireClockInPhoto: Boolean = false,
+    /** Ver [StaffIdentifyResponse.lastEntry]. */
+    val lastEntry: LastEntryPayload? = null,
+    /** El id del turno abierto ([CurrentEntryPayload.id]); null sin turno o si el SERVIDOR no lo manda. */
+    val entryId: String? = null,
 )
 
 @Serializable
@@ -82,6 +106,8 @@ fun StaffIdentifyResponse.toStaffDataOrNull(): StaffData? {
         clockedIn = currentEntryPayload != null,
         onBreak = currentEntryPayload?.isOnBreak == true || currentEntryPayload?.status == "ON_BREAK",
         clockInTime = currentEntryPayload?.clockInTime,
+        entryId = currentEntryPayload?.id,
         requireClockInPhoto = requireClockInPhoto,
+        lastEntry = lastEntry,
     )
 }

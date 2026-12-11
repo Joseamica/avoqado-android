@@ -4,4 +4,4 @@
 pluginManagement { repositories { gradlePluginPortal(); google(); mavenCentral() } }
 dependencyResolutionManagement { repositories { google(); mavenCentral() } }
 rootProject.name = "avoqado-pos-escritorio"
-include(":plataforma", ":pos")
+include(":plataforma", ":pos", ":lector4500")

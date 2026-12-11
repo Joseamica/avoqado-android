@@ -1267,6 +1267,8 @@ fun MoreMenuScreen(
                     modifier = Modifier.fillMaxSize(),
                 )
             }),
+            // Sólo WINDOWS (hz:45c542ef:D1): el lector, activar la caja, registrar y quitar huellas.
+            lectorDeHuellas = DestinoDeAjuste.Pagina(contenido = { c -> com.avoqado.pos.dactilar.ajustes.PaginaDelLector(c) }),
         )
         VentanaDeAjustes(
             entradas = combinar(catalogoDelPos(contexto, contenidos), entradasDe(FUENTES_DE_AJUSTES)),
@@ -1330,7 +1332,8 @@ fun MoreMenuScreen(
     // Cambiar de usuario con PIN
     if (showSwitchUser) {
         SwitchUserSheet(
-            onSubmit = { pin -> viewModel.switchUser(pin) },
+            venueId = viewModel.currentVenueId,
+            onSubmit = { pin, dedo -> viewModel.switchUser(pin, dedo) },
             onSuccess = { result ->
                 showSwitchUser = false
                 // Reiniciar la navegación es lo que hace que la UI se repinte con los permisos de

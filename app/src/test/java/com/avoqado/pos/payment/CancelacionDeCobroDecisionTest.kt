@@ -349,4 +349,16 @@ class CancelacionDeCobroDecisionTest {
         assertEquals(false, CancelacionDeCobro.filaPuedeDeclarar(terminalLibre = true, sinRed = false, requestId = "req-1", esAvisoDeCobro = true))
         assertEquals(false, CancelacionDeCobro.filaPuedeDeclarar(terminalLibre = true, sinRed = true, requestId = "req-1", esAvisoDeCobro = false))
     }
+
+    @Test
+    fun `D1 - canceloLaTerminal solo con CANCELLED y ACCEPTED`() {
+        assertTrue(CancelacionDeCobro.canceloLaTerminal(known("CANCELLED", cancelDisposition = "ACCEPTED")))
+        assertTrue(CancelacionDeCobro.canceloLaTerminal(known("CANCELLED", cancelDisposition = "ACCEPTED", outcome = "NOT_CHARGED")))
+        assertEquals(false, CancelacionDeCobro.canceloLaTerminal(known("CANCELLED", cancelDisposition = "ACTIVE")))
+        assertEquals(false, CancelacionDeCobro.canceloLaTerminal(known("CANCELLED")))
+        assertEquals(false, CancelacionDeCobro.canceloLaTerminal(known("FAILED", outcome = "NOT_CHARGED")))
+        assertEquals(false, CancelacionDeCobro.canceloLaTerminal(known("FAILED", cancelDisposition = "ACCEPTED")))
+        assertEquals(false, CancelacionDeCobro.canceloLaTerminal(ChargeStatusProbe.NotFound))
+        assertEquals(false, CancelacionDeCobro.canceloLaTerminal(ChargeStatusProbe.Unreachable))
+    }
 }

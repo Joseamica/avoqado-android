@@ -43,6 +43,7 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreHoriz
+import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Search
@@ -102,6 +103,8 @@ import com.avoqado.pos.pos.presentation.product.ProductGridView
 import com.avoqado.pos.pos.presentation.search.SearchOverlayView
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.clientaLigada
+import com.avoqado.pos.tables.data.nombreParaElCobro
 import java.time.Instant
 import java.time.OffsetDateTime
 import java.time.format.DateTimeFormatter
@@ -205,6 +208,8 @@ fun TableOrderScreen(
     val isConnected by viewModel.isConnected.collectAsState()
     val blockedNotice by viewModel.blockedNotice.collectAsState()
     val revisarCobro = onRevisarCobro.takeIf { blockedNotice == MESA_COBRO_POR_REVISAR }
+    val rechazados by viewModel.outboxRechazados.collectAsState()
+    LaunchedEffect(rechazados) { viewModel.ponerAlDiaElAvisoDeLaCola() }
     val isLoadingCheck by viewModel.isLoadingCheck.collectAsState()
     val cuentaCompletaAqui = chequeAlDia.let { viewModel.cuentaCompletaAqui }
     // Un cambio propio en curso (asignar, comensales…) baja `chequeAlDia` un momento: es «actualizando», no «no se puede leer».
@@ -214,6 +219,7 @@ fun TableOrderScreen(
     val cuentaSinLeer = !cuentaCompletaAqui && !cargandoCuenta
     val pendingLines by viewModel.pending.collectAsState()
     val queuedLines by viewModel.queued.collectAsState()
+    val rondasRechazadas by viewModel.rondasRechazadas.collectAsState()
     val selectedCourse by viewModel.selectedCourse.collectAsState()
     val availableCourses by viewModel.availableCourses.collectAsState()
     val courseNotice by viewModel.courseNotice.collectAsState()
@@ -376,6 +382,11 @@ fun TableOrderScreen(
     LaunchedEffect(Unit) {
         if (!cobroDeLaMesa.abierto) viewModel.loadCheck()
         cargaPedida = true
+    }
+    // hz:39c8d06e:D1: con la pantalla al frente, se entera sola de lo que otra caja le cambió a la cuenta (un descuento desde la TPV).
+    androidx.lifecycle.compose.LifecycleResumeEffect(Unit) {
+        viewModel.vigilarCambiosDeOtrosAparatos()
+        onPauseOrDispose { viewModel.dejarDeVigilarOtrosAparatos() }
     }
     // TODOS los avisos de esta pantalla pasan por aquí: por qué no se puede mover
     // una cuenta, que un producto está agotado, que la cuenta no tiene cargos.
@@ -598,6 +609,7 @@ fun TableOrderScreen(
                                 isLoadingCheck = isLoadingCheck,
                                 pendingLines = pendingLines,
                                 queuedLines = queuedLines,
+                                rondasRechazadas = rondasRechazadas,
                                 selectedCourse = selectedCourse,
                                 availableCourses = availableCourses,
                                 hideSent = hideSent,
@@ -705,7 +717,7 @@ fun TableOrderScreen(
                                 onRewardsBlocked = { viewModel.mostrarAvisoDeRecompensas(it); viewModel.releerRecompensas() },
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
-                                customerName = check?.customerName,
+                                customerName = check?.clientaLigada(),
                                 onPickCustomer = { showCustomerPicker = true },
                                 onDetachCustomer = { viewModel.updateDetails(customerId = "") },
                             )
@@ -800,6 +812,7 @@ fun TableOrderScreen(
                                 isLoadingCheck = isLoadingCheck,
                                 pendingLines = pendingLines,
                                 queuedLines = queuedLines,
+                                rondasRechazadas = rondasRechazadas,
                                 selectedCourse = selectedCourse,
                                 availableCourses = availableCourses,
                                 hideSent = hideSent,
@@ -907,7 +920,7 @@ fun TableOrderScreen(
                                 onRewardsBlocked = { viewModel.mostrarAvisoDeRecompensas(it); viewModel.releerRecompensas() },
                             )
                             PanelTab.CLIENTE -> TableClientePanel(
-                                customerName = check?.customerName,
+                                customerName = check?.clientaLigada(),
                                 onPickCustomer = { showCustomerPicker = true },
                                 onDetachCustomer = { viewModel.updateDetails(customerId = "") },
                             )
@@ -920,12 +933,14 @@ fun TableOrderScreen(
 
         if (!showPayment) actionMessage?.let { mensaje ->
             if (actionIsError) {
-                AvoqadoErrorToast(
-                    message = mensaje,
-                    subtitle = actionHint,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                    durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint),
-                )
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoErrorToast(
+                        message = mensaje,
+                        subtitle = actionHint,
+                        onDismiss = { viewModel.consumeActionMessage() },
+                        durationMs = TableOrderViewModel.duracionDelAvisoDeError(actionHint, mensaje),
+                    )
+                }
             } else if (mensaje == mensajeSinRed) {
                 // D14: «Sin conexión… necesita internet» es un estado normal: gris con el wifi, y con tiempo para leerlo.
                 com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
@@ -935,10 +950,15 @@ fun TableOrderScreen(
                     sinRed = true,
                 )
             } else {
-                AvoqadoSuccessToast(
-                    message = mensaje,
-                    onDismiss = { viewModel.consumeActionMessage() },
-                )
+                // hz:d8f737a3:D3 (Codex r11 #3): cada aviso distinto monta el suyo con su propio reloj; sin esto, el de lo quitado
+                // heredaba lo que le quedaba al de 1.6 s (o al revés) si llegaban dos seguidos.
+                androidx.compose.runtime.key(mensaje) {
+                    AvoqadoSuccessToast(
+                        message = mensaje,
+                        onDismiss = { viewModel.consumeActionMessage() },
+                        durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
+                    )
+                }
             }
         }
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
@@ -1250,7 +1270,7 @@ fun TableOrderScreen(
                 // El cheque ya trae su cliente asignado; el recibo lo
                 // muestra en vez de pedirlo otra vez al cerrar la mesa.
                 preselectedCustomerId = check?.customerId,
-                preselectedCustomerName = check?.customerName,
+                preselectedCustomerName = check?.nombreParaElCobro(),
                 onSplitImporte = dividir@{ saldoConfirmadoCents ->
                     // D7 v22: false = no sale de aquí (la pantalla o la apertura ya no son ésta; su propia salida anula).
                     if (!pantallaViva.get() || !showPayment || cobroDeLaMesa.apertura != aperturaActiva) return@dividir false
@@ -1404,7 +1424,11 @@ fun TableOrderScreen(
     }
 
     if (showServiceCharges) {
+        val cargoEnCurso by viewModel.botonEnCurso.collectAsState()
+        val cargosQuitados by viewModel.botonesQuitados.collectAsState()
         ServiceChargesDialog(
+            enCurso = cargoEnCurso,
+            quitados = cargosQuitados,
             options = serviceChargeOptions,
             applied = check?.serviceCharges ?: emptyList(),
             onDismiss = { showServiceCharges = false },
@@ -1687,6 +1711,8 @@ internal fun TableCheckPanel(
     pendingLines: List<TableOrderViewModel.PendingLine>,
     /** Offline-first: rondas enviadas SIN red (impresas + en outbox), esperando sync. */
     queuedLines: List<TableOrderViewModel.PendingLine> = emptyList(),
+    /** hz:61702e3d:D3: las rondas de [queuedLines] que el SERVIDOR rechazó (no van a sincronizar). */
+    rondasRechazadas: Set<String> = emptySet(),
     selectedCourse: String?,
     availableCourses: List<com.avoqado.pos.pos.data.model.ServiceCourseSnapshot>,
     hideSent: Boolean,
@@ -1781,8 +1807,15 @@ internal fun TableCheckPanel(
             }
 
             // ── Offline: rondas impresas esperando sincronizar ───────────
-            if (queuedLines.isNotEmpty()) {
-                QueuedRoundsCard(queuedLines = queuedLines)
+            val (lineasRechazadas, porSincronizar) = queuedLines.partition { linea ->
+                rondasRechazadas.any { linea.externalId?.startsWith("sync:$it:") == true }
+            }
+            if (porSincronizar.isNotEmpty()) {
+                QueuedRoundsCard(queuedLines = porSincronizar)
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+            }
+            if (lineasRechazadas.isNotEmpty()) {
+                QueuedRoundsCard(queuedLines = lineasRechazadas, rechazada = true)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
             }
 
@@ -1878,7 +1911,7 @@ internal fun TableCheckPanel(
         ) {
             if (hasPending) {
                 BlockedTapOverlay(
-                    reason = "Primero envía los productos a cocina. Toca «Enviar» y después podrás cobrar.",
+                    reason = if (isSending) TableOrderViewModel.PAGAR_EN_VUELO else TableOrderViewModel.PRIMERO_ENVIA_PARA_COBRAR,
                     onBlocked = onBlocked,
                     modifier = Modifier.weight(0.35f),
                 ) {
@@ -2382,7 +2415,7 @@ internal fun ReadOnlyOwnershipBanner(ownerName: String?, puedeCobrar: Boolean = 
 /** Rondas enviadas SIN red: ya se imprimieron en cocina y viven en el outbox.
  *  Relojito, nunca error — offline es estado normal, no falla. */
 @Composable
-internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>) {
+internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>, rechazada: Boolean = false) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2395,18 +2428,21 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         ) {
+            // hz:61702e3d:D3: una ronda rechazada no va a sincronizar; lo dice y dice quién la resuelve (no es la cuenta del servidor).
             Icon(
-                Icons.Default.Schedule,
+                if (rechazada) Icons.Default.ErrorOutline else Icons.Default.Schedule,
                 contentDescription = null,
                 modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = if (queuedLines.any { it.item.serviceCourse?.preparationVersion == 1 })
-                    "Comanda registrada — por sincronizar"
-                else "Por sincronizar — enviado a cocina",
+                text = when {
+                    rechazada -> "El servidor rechazó esta ronda: un gerente la revisa en Operaciones por revisar"
+                    queuedLines.any { it.item.serviceCourse?.preparationVersion == 1 } -> "Comanda registrada — por sincronizar"
+                    else -> "Por sincronizar — enviado a cocina"
+                },
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
         queuedLines.forEach { line ->
@@ -3283,7 +3319,11 @@ private fun DescuentosDeLaCuenta(
         val aplicandoCupon by viewModel.aplicandoCupon.collectAsState()
         // hz:3f9045b4:D2: al abrir se vuelve a pedir la lista (un cupón puesto en pleno turno ya no sale).
         LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
+        val botonEnCurso by viewModel.botonEnCurso.collectAsState()
+        val botonesQuitados by viewModel.botonesQuitados.collectAsState()
         OrderDiscountsDialog(
+            enCurso = botonEnCurso,
+            quitados = botonesQuitados,
             // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
             available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
             applied = aplicados,
@@ -3344,6 +3384,8 @@ private data class DescuentoManualPendiente(val type: String, val value: Double,
 private fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
+    enCurso: String?,
+    quitados: Set<String>,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
     onDismiss: () -> Unit,
@@ -3398,10 +3440,15 @@ private fun OrderDiscountsDialog(
                                     }
                                 }
                             }
-                            TextButton(onClick = { onRemove(d.id) }, enabled = quitar.quitarActivo) {
+                            val libre = quitar.quitarActivo && enCurso == null && d.id !in quitados
+                            TextButton(onClick = { onRemove(d.id) }, enabled = libre) {
                                 Text(
-                                    "Quitar",
-                                    color = if (quitar.quitarActivo) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    when {
+                                        enCurso == d.id -> "Quitando…"
+                                        d.id in quitados -> "Quitado"
+                                        else -> "Quitar"
+                                    },
+                                    color = if (libre) Color(0xFFD32F2F) else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -3462,18 +3509,21 @@ private fun OrderDiscountsDialog(
                 }
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text("Disponibles", fontWeight = FontWeight.SemiBold)
-                if (available.isEmpty()) {
+                // hz:39c8d06e:D2: lo que ya está arriba en «Aplicados» no se vuelve a ofrecer (como en «Cobros por servicio»).
+                val disponibles = descuentosSinAplicar(available, applied, quitados)
+                if (disponibles.isEmpty()) {
                     Text(
-                        "No hay descuentos de orden configurados.",
+                        if (available.isEmpty()) "No hay descuentos de orden configurados." else "Todos los descuentos ya están en la cuenta.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                available.forEach { d ->
+                disponibles.forEach { d ->
+                    val libre = !aplicandoCupon && enCurso == null
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable(enabled = !aplicandoCupon) { onApply(d.id) }
+                            .clickable(enabled = libre) { onApply(d.id) }
                             .padding(vertical = AvoqadoTheme.spacing.xs),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -3493,7 +3543,10 @@ private fun OrderDiscountsDialog(
                                 )
                             }
                         }
-                        Text("Aplicar", color = MaterialTheme.colorScheme.primary)
+                        Text(
+                            if (enCurso == d.id) "Aplicando…" else "Aplicar",
+                            color = if (libre) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
             }
@@ -3701,6 +3754,8 @@ private fun MenusDialog(
 private fun ServiceChargesDialog(
     options: List<com.avoqado.pos.tables.data.ServiceChargeOption>,
     applied: List<com.avoqado.pos.tables.data.AppliedServiceCharge>,
+    enCurso: String?,
+    quitados: Set<String>,
     onDismiss: () -> Unit,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -3731,7 +3786,17 @@ private fun ServiceChargesDialog(
                             // Un cargo automático se retira solo al corregir los
                             // comensales; quitarlo a mano volvería a aparecer.
                             if (!a.isAutomatic) {
-                                TextButton(onClick = { onRemove(a.id) }) { Text("Quitar", color = MaterialTheme.colorScheme.error) }
+                                val libre = enCurso == null && a.id !in quitados
+                                TextButton(onClick = { onRemove(a.id) }, enabled = libre) {
+                                    Text(
+                                        when {
+                                            enCurso == a.id -> "Quitando…"
+                                            a.id in quitados -> "Quitado"
+                                            else -> "Quitar"
+                                        },
+                                        color = if (libre) MaterialTheme.colorScheme.error else Color.Unspecified,
+                                    )
+                                }
                             }
                         }
                     }
@@ -3761,7 +3826,9 @@ private fun ServiceChargesDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = { onApply(op.id) }) { Text("Aplicar") }
+                        TextButton(onClick = { onApply(op.id) }, enabled = enCurso == null) {
+                            Text(if (enCurso == op.id) "Aplicando…" else "Aplicar")
+                        }
                     }
                 }
             }

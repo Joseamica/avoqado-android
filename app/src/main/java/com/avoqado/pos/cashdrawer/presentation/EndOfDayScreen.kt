@@ -336,15 +336,26 @@ private fun TablaDeCajas(filas: List<FilaDelCierre>) {
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         filas.forEach { f ->
             if (f.esTotal) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            FilaDeLaTabla(caja = f.caja, columnas = listOf(f.debeHaber, f.contado, f.diferencia), negrita = f.esTotal)
+            FilaDeLaTabla(
+                caja = f.caja,
+                columnas = listOf(f.debeHaber, f.contado, f.diferencia),
+                negrita = f.esTotal,
+                detalle = f.esDetalle,
+            )
         }
     }
 }
 
 @Composable
-private fun FilaDeLaTabla(caja: String, columnas: List<String>, encabezado: Boolean = false, negrita: Boolean = false) {
+private fun FilaDeLaTabla(
+    caja: String,
+    columnas: List<String>,
+    encabezado: Boolean = false,
+    negrita: Boolean = false,
+    detalle: Boolean = false,
+) {
     val estilo = if (encabezado) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall
-    val color = if (encabezado) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+    val color = if (encabezado || detalle) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
     val peso = if (negrita) FontWeight.SemiBold else FontWeight.Normal
     Row(
         modifier = Modifier
@@ -352,7 +363,15 @@ private fun FilaDeLaTabla(caja: String, columnas: List<String>, encabezado: Bool
             .padding(vertical = AvoqadoTheme.spacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = caja, style = estilo, color = color, fontWeight = peso, modifier = Modifier.weight(1.4f))
+        Text(
+            text = caja,
+            style = estilo,
+            color = color,
+            fontWeight = peso,
+            modifier = Modifier
+                .weight(1.4f)
+                .padding(start = if (detalle) AvoqadoTheme.spacing.md else 0.dp),
+        )
         columnas.forEach { c ->
             Text(
                 text = c,

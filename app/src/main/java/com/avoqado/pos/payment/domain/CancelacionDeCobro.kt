@@ -108,6 +108,11 @@ object CancelacionDeCobro {
     const val BOTON_SALIR_PENDIENTE = "Salir (queda pendiente)"
     const val BOTON_CANCELAR_VENTA = "Cancelar la venta"
 
+    // D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel y la venta se conservó.
+    const val TEXTO_CANCELADO_REINTENTAR = "El cobro se canceló. No se cobró la tarjeta."
+    const val BOTON_REINTENTAR_TARJETA = "Reintentar tarjeta"
+    const val BOTON_CANCELAR_VENTA_CONSERVADA = "Cancelar venta"
+
     // ── La declaración del cajero: «ya revisé la terminal y no se cobró» (etapa 2, 19-sep).
     //    🔴 Los MISMOS textos, cadena por cadena, que iOS: la divergencia `Atendio/Atendió` del
     //    ticket nació de dos apps escribiendo por su cuenta lo que parecía lo mismo.
@@ -308,6 +313,13 @@ object CancelacionDeCobro {
         val canceladoPorLaTerminal = probe.status == "CANCELLED" && probe.cancelDisposition == "ACCEPTED"
         return if (lapidaDeAdmision || canceladoPorLaTerminal) DesenlaceDeCancelacion.NoSeCobro else DesenlaceDeCancelacion.Pendiente()
     }
+
+    /**
+     * D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel antes de cobrar. Sólo esto deja conservar la venta para reintentar; un
+     * cierre por silencio u otro `NOT_CHARGED` borran como hoy.
+     */
+    fun canceloLaTerminal(probe: ChargeStatusProbe): Boolean =
+        probe is ChargeStatusProbe.Known && probe.status == "CANCELLED" && probe.cancelDisposition == "ACCEPTED"
 
     /**
      * El servidor RECHAZÓ crear el cobro y nombró a MI solicitud: consta que no se envió nada.

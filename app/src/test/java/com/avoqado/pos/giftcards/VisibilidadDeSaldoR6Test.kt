@@ -73,10 +73,10 @@ class VisibilidadDeSaldoR6Test {
         assertTrue(pago.contains("else viewModel.cuentaParaContinuarConSaldo?.let { onCuentaConSaldo?.invoke(it) }"))
         val descartaAntesDeAbrir = Regex(
             // 175d80ef: la segunda hoja conserva de dónde se abrió (`hojaMostrada.alIdentificar(it)`).
-            """(?m)^[ \t]*viewModel\.descartarSaldoInsuficienteAlIdentificar\(\)\s+hojaDelSaldo\s*=\s*(HojaDeSaldo\(it\)|hojaMostrada\.alIdentificar\(it\))""",
+            """(?m)^[ \t]*viewModel\.descartarAvisoAlIdentificar\(\)\s+hojaDelSaldo\s*=\s*(HojaDeSaldo\(it\)|hojaMostrada\.alIdentificar\(it\))""",
         )
         assertEquals(2, descartaAntesDeAbrir.findAll(pago).count())
-        assertEquals(2, Regex("viewModel\\.descartarSaldoInsuficienteAlIdentificar\\(\\)").findAll(pago).count())
+        assertEquals(2, Regex("viewModel\\.descartarAvisoAlIdentificar\\(\\)").findAll(pago).count())
     }
     private fun fuente(nombre: String): String {
         var d: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile

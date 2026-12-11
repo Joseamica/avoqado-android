@@ -15,6 +15,8 @@ data class FilaDelCierre(
     val contado: String,
     val diferencia: String,
     val esTotal: Boolean = false,
+    /** Un renglón que cuelga de la caja de arriba («Llegó después del corte»): se pinta tenue y con sangría. */
+    val esDetalle: Boolean = false,
 )
 
 /** Sin red: la caja de ESTE aparato, con lo que Room sabe (Task 17). [debeHaberCents] null = no se enseña (conteo ciego). */
@@ -38,6 +40,7 @@ object CierreDelDiaPorCaja {
     const val SIN_DATO = "—"
     const val ABIERTA = " (abierta)"
     const val NOMBRE_DE_LA_PRINCIPAL = "Caja principal"
+    const val LLEGO_DESPUES = "Llegó después del corte"
 
     /** Aviso sin red: lo de este aparato se ve, lo de los demás llega al reconectar. */
     const val AVISO_SIN_RED =
@@ -67,13 +70,18 @@ object CierreDelDiaPorCaja {
         val sinCaja = s.sinCajaCents?.takeIf { it != 0 }
         if (filas.isEmpty() && sinCaja == null) return emptyList()
         fun esperado(cents: Int?) = if (!puedeVerEsperado) SE_REVELA else cents?.let(::dinero) ?: SIN_DATO
-        val cajas = filas.map { f ->
-            FilaDelCierre(
+        val cajas = filas.flatMap { f ->
+            val caja = FilaDelCierre(
                 caja = (f.nombre.takeIf { it.isNotBlank() } ?: NOMBRE_DE_LA_PRINCIPAL) + if (f.abierta) ABIERTA else "",
                 debeHaber = esperado(f.debeHaberCents),
                 contado = f.contadoCents?.let(::dinero) ?: SIN_DATO,
                 diferencia = esperado(f.diferenciaCents),
             )
+            // hz:e442c30d:D2: el SERVIDOR ya lo suma al «Debe haber» del Total; sin su renglón la columna no cuadra. En conteo ciego no
+            // se enseña (revelaría el esperado), igual que el resto de la columna.
+            val llego = f.llegoDespuesCents?.takeIf { it != 0 && puedeVerEsperado }
+                ?.let { FilaDelCierre(LLEGO_DESPUES, (if (it > 0) "+" else "") + dinero(it), SIN_DATO, SIN_DATO, esDetalle = true) }
+            listOfNotNull(caja, llego)
         }
         // «Sin caja» no es una gaveta: no revela el esperado de ninguna, así que se enseña también en conteo ciego.
         val filaSinCaja = sinCaja?.let { FilaDelCierre(SIN_CAJA, dinero(it), SIN_DATO, SIN_DATO) }

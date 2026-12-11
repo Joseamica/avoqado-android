@@ -24,6 +24,8 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import okhttp3.MediaType.Companion.toMediaType
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -334,5 +336,117 @@ class AuthRepositorySwitchUserTest {
         assertEquals(SwitchUserResult.Error("Sin conexión. Para cambiar de usuario necesitas internet."), r)
         assertEquals(PLAZO_DEL_PIN_MS, currentTime)
         verify(exactly = 0) { secureStorage.instalarSiSigue(any(), any()) }
+    }
+
+    /** El `@Body` real: ApiService de Retrofit con el `Json` compartido de producción sobre un MockWebServer. */
+    private fun apiReal(server: okhttp3.mockwebserver.MockWebServer): ApiService =
+        retrofit2.Retrofit.Builder()
+            .baseUrl(server.url("/"))
+            .addConverterFactory(
+                com.avoqado.pos.core.di.NetworkModule.provideJson()
+                    .asConverterFactory("application/json".toMediaType()),
+            )
+            .build()
+            .create(ApiService::class.java)
+
+    @Test
+    fun `con paraStaffVenueId lo manda, sin él el cuerpo es el de hoy - switch-user y screen-unlock`() = runTest {
+        val server = okhttp3.mockwebserver.MockWebServer().apply { start() }
+        try {
+            val api = apiReal(server)
+            val persona = "csv0000000000000000000001"
+            val revision = "crv0000000000000000000001"
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"success":true}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"success":true}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"result":"UNLOCKED"}"""))
+            server.enqueue(okhttp3.mockwebserver.MockResponse().setBody("""{"result":"UNLOCKED"}"""))
+
+            api.switchUser("v1", SwitchUserRequest("1234", persona, revision))
+            api.switchUser("v1", SwitchUserRequest("1234"))
+            api.screenUnlock("v1", com.avoqado.pos.auth.data.model.ScreenUnlockRequest("1234", true, persona, revision))
+            api.screenUnlock("v1", com.avoqado.pos.auth.data.model.ScreenUnlockRequest("1234", true))
+
+            fun cuerpo() = server.takeRequest(2, java.util.concurrent.TimeUnit.SECONDS)!!.body.readUtf8()
+            assertEquals("""{"pin":"1234","paraStaffVenueId":"$persona","huellaRevision":"$revision"}""", cuerpo())
+            assertEquals("""{"pin":"1234"}""", cuerpo())
+            assertEquals("""{"pin":"1234","puedeRelevo":true,"paraStaffVenueId":"$persona","huellaRevision":"$revision"}""", cuerpo())
+            assertEquals("""{"pin":"1234","puedeRelevo":true}""", cuerpo())
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
+    fun `el repositorio pasa la huella a switch-user y a screen-unlock`() = runTest {
+        val huella = com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001")
+        every { secureStorage.venueId } returns "venue-1"
+        val enviados = mutableListOf<SwitchUserRequest>()
+        coEvery { apiService.switchUser(any(), capture(enviados)) } throws java.io.IOException("sin red")
+        coEvery { apiService.screenUnlock(any(), any()) } throws java.io.IOException("sin red")
+
+        repository.switchUser("1234", huella)
+        repository.switchUser("1234")
+        repository.destaparPantalla("1234", false, huella)
+
+        assertEquals(
+            listOf(SwitchUserRequest("1234", huella.paraStaffVenueId, huella.huellaRevision), SwitchUserRequest("1234")),
+            enviados,
+        )
+        coVerify {
+            apiService.screenUnlock(
+                "venue-1",
+                com.avoqado.pos.auth.data.model.ScreenUnlockRequest("1234", false, huella.paraStaffVenueId, huella.huellaRevision),
+            )
+        }
+    }
+
+    private fun http(codigo: Int, cuerpo: String) =
+        retrofit2.HttpException(retrofit2.Response.error<Any>(codigo, okhttp3.ResponseBody.create(null, cuerpo)))
+
+    private val rechazoDeLaHuella =
+        """{"success":false,"code":"HUELLA_PIN_VIEJO","message":"No pude usar tu huella: escribe tu PIN"}"""
+
+    @Test
+    fun `un 422 HUELLA_PIN_VIEJO trae su code y su mensaje - switch-user`() = runTest {
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.switchUser(any(), any()) } throws http(422, rechazoDeLaHuella)
+
+        val r = repository.switchUser("1234", com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001"))
+
+        assertEquals(com.avoqado.pos.auth.data.SwitchUserResult.Error("No pude usar tu huella: escribe tu PIN", "HUELLA_PIN_VIEJO"), r)
+    }
+
+    @Test
+    fun `un 422 HUELLA_PIN_VIEJO trae su code y su mensaje - screen-unlock`() = runTest {
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.screenUnlock(any(), any()) } throws http(422, rechazoDeLaHuella)
+
+        val r = repository.destaparPantalla("1234", true, com.avoqado.pos.dactilar.HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001"))
+
+        assertEquals(com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No pude usar tu huella: escribe tu PIN", "HUELLA_PIN_VIEJO"), r)
+    }
+
+    @Test
+    fun `un 401, 403 y 429 dejan el resultado de hoy y sin code - switch-user y screen-unlock`() = runTest {
+        every { secureStorage.venueId } returns "venue-1"
+        coEvery { apiService.switchUser(any(), any()) } throws http(401, """{"message":"x"}""")
+        assertEquals(com.avoqado.pos.auth.data.SwitchUserResult.Error("PIN incorrecto"), repository.switchUser("1234"))
+        coEvery { apiService.switchUser(any(), any()) } throws http(403, """{"message":"Sin permiso en este aparato"}""")
+        assertEquals(com.avoqado.pos.auth.data.SwitchUserResult.Error("Sin permiso en este aparato"), repository.switchUser("1234"))
+        coEvery { apiService.switchUser(any(), any()) } throws http(429, "{}")
+        assertEquals(
+            com.avoqado.pos.auth.data.SwitchUserResult.Error("Demasiados intentos. Espera unos minutos o inicia sesión con tu contraseña."),
+            repository.switchUser("1234"),
+        )
+        // Un 422 sin code sigue diciendo lo de siempre.
+        coEvery { apiService.switchUser(any(), any()) } throws http(422, """{"message":"otra cosa"}""")
+        assertEquals(com.avoqado.pos.auth.data.SwitchUserResult.Error("Error del servidor (422)"), repository.switchUser("1234"))
+
+        coEvery { apiService.screenUnlock(any(), any()) } throws http(422, """{"code":"PIN_INCORRECTO","message":"PIN incorrecto"}""")
+        assertEquals(com.avoqado.pos.bloqueo.RespuestaDelServidor.Incorrecto, repository.destaparPantalla("1234", true))
+        coEvery { apiService.screenUnlock(any(), any()) } throws http(429, """{"message":"Calma"}""")
+        assertEquals(com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("Calma"), repository.destaparPantalla("1234", true))
+        coEvery { apiService.screenUnlock(any(), any()) } throws http(403, """{"message":"No"}""")
+        assertEquals(com.avoqado.pos.bloqueo.RespuestaDelServidor.Mensaje("No"), repository.destaparPantalla("1234", true))
     }
 }

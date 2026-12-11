@@ -4,6 +4,21 @@ import com.avoqado.pos.core.util.formatMoney
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
+/** El estado de una orden de compra como lo lee el personal. Uno que la app no conoce sale tal cual. */
+fun estadoDeOrdenDeCompra(status: String): String = when (status) {
+    "DRAFT" -> "Borrador"
+    "PENDING_APPROVAL" -> "Por aprobar"
+    "REJECTED" -> "Rechazada"
+    "APPROVED" -> "Aprobada"
+    "SENT" -> "Enviada al proveedor"
+    "CONFIRMED" -> "Confirmada"
+    "SHIPPED" -> "En camino"
+    "PARTIAL" -> "Recibida en parte"
+    "RECEIVED" -> "Recibida"
+    "CANCELLED" -> "Cancelada"
+    else -> status
+}
+
 @Serializable
 data class PurchaseOrder(
     val id: String,
@@ -36,24 +51,12 @@ data class PurchaseOrder(
         get() = status !in setOf("RECEIVED", "CANCELLED", "REJECTED")
 
     val statusDisplay: String
-        get() = when (status) {
-            "DRAFT" -> "Borrador"
-            "PENDING_APPROVAL" -> "Por aprobar"
-            "REJECTED" -> "Rechazada"
-            "APPROVED" -> "Aprobada"
-            "SENT" -> "Enviada al proveedor"
-            "CONFIRMED" -> "Confirmada"
-            "SHIPPED" -> "En camino"
-            "PARTIAL" -> "Recibida en parte"
-            "RECEIVED" -> "Recibida"
-            "CANCELLED" -> "Cancelada"
-            else -> status
-        }
+        get() = estadoDeOrdenDeCompra(status)
 
-    val totalItems: Int
+    val totalItems: Double
         get() = items.sumOf { it.orderedQuantity }
 
-    val totalReceived: Int
+    val totalReceived: Double
         get() = items.sumOf { it.receivedQuantity }
 
     val isFullyReceived: Boolean
@@ -78,8 +81,9 @@ data class PurchaseOrderItem(
     val id: String,
     @SerialName("rawMaterialId") val productId: String? = null,
     @SerialName("rawMaterialName") val productName: String? = null,
-    @SerialName("quantityOrdered") val orderedQuantity: Int = 0,
-    @SerialName("quantityReceived") val receivedQuantity: Int = 0,
+    // Con decimales: el SERVIDOR guarda 1.5 kg y leerlo como entero tumbaba la lista entera (hz:8a5afd58:D2).
+    @SerialName("quantityOrdered") val orderedQuantity: Double = 0.0,
+    @SerialName("quantityReceived") val receivedQuantity: Double = 0.0,
     val unitCost: Double? = null,
     /** PENDING · RECEIVED · DAMAGED · NOT_PROCESSED (lo manda el SERVIDOR; una versión vieja no lo trae). */
     val receiveStatus: String? = null,
@@ -89,7 +93,7 @@ data class PurchaseOrderItem(
      * (hz:b269897f:D1, Codex r14 #3). Si sí llegó, primero lo regresan a pendiente en el panel.
      */
     val cerradoSinMercancia: Boolean
-        get() = (receiveStatus == "DAMAGED" || receiveStatus == "NOT_PROCESSED") && receivedQuantity == 0
+        get() = (receiveStatus == "DAMAGED" || receiveStatus == "NOT_PROCESSED") && receivedQuantity == 0.0
 
     val isComplete: Boolean
         get() = receivedQuantity >= orderedQuantity
@@ -109,3 +113,11 @@ data class PurchaseOrdersResponse(
     val resolved: List<PurchaseOrder>
         get() = orders.ifEmpty { purchaseOrders.ifEmpty { data } }
 }
+
+/** Una cantidad como la lee una persona: «10», «2.5», «1.125» (hasta 3 decimales, como la guarda el SERVIDOR). */
+fun cantidadLegible(cantidad: Double): String =
+    java.math.BigDecimal.valueOf(cantidad).setScale(3, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
+
+/** Un renglón pedido o recibido con fracción (1.5 kg) no se captura en la tablet: se recibe desde el panel. */
+fun renglonConDecimales(item: PurchaseOrderItem): Boolean =
+    item.orderedQuantity % 1.0 != 0.0 || item.receivedQuantity % 1.0 != 0.0

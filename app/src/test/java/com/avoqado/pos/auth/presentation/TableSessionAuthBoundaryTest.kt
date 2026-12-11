@@ -94,6 +94,88 @@ class TableSessionAuthBoundaryTest {
             assertFalse(restore().saldoSinRedConocido)
         } finally { app.viewModelScope.cancel() }
     }
+    @Test fun `al cerrarse la sesión del aparato se vacían lista y cajita y el secreto se queda`() = runTest {
+        // hz:45c542ef:D1: la lista y los PINs no sobreviven a la sesión del aparato; la activación de la caja sí.
+        val almacen = com.avoqado.pos.dactilar.AlmacenEnMemoria().apply {
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue), "lista")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue), "pines")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue), "secreto")
+        }
+        val sincronizador = mockk<com.avoqado.pos.dactilar.SincronizadorDeHuellas>(relaxed = true)
+        val app = createAppState(storage, tableCoordinator, true, {}, {}, {}, onOutboxStart = {},
+            sincronizadorDeHuellas = sincronizador, almacenDactilar = almacen)
+        try {
+            advanceUntilIdle()
+            io.mockk.verify { sincronizador.arrancar(venue) }
+
+            invalidated.emit(1L); runCurrent()
+
+            io.mockk.verify { sincronizador.detener() }
+            // Hasta que la sesión se da por cerrada, no sólo la lista vacía: lo que sigue al vaciado vuelve al hilo de pantalla, y si la
+            // prueba ya terminó (su `resetMain`) cae en la siguiente (ola E).
+            esperar("se cierra la sesión") { !app.isLoggedIn.value }
+            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)))
+            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue)))
+            assertEquals("secreto", almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue)))
+            // Revisión final, menor 4: en ANDROID ese aviso llega en el hilo de pantalla, y vaciar el archivo cifrado tarda.
+            assertNotSame("se vació en el hilo del aviso", Thread.currentThread(), almacen.hiloDelVaciado)
+        } finally { app.viewModelScope.cancel() }
+    }
+    @Test fun `al arrancar sin sesión del aparato se vacían lista y cajita y el secreto se queda`() = runTest {
+        // Codex windows r1 #5: «Cerrar sesión» guardó el cierre y el proceso murió antes de vaciar el almacén de huellas.
+        every { storage.isLoggedIn } returns false
+        val almacen = com.avoqado.pos.dactilar.AlmacenEnMemoria().apply {
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue), "lista")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue), "pines")
+            escribir(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue), "secreto")
+        }
+        val app = createAppState(storage, tableCoordinator, true, {}, {}, {}, onOutboxStart = {}, almacenDactilar = almacen)
+        try {
+            esperar("se vacía al arrancar") { almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.lista(venue)) == null }
+            assertNull(almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.pines(venue)))
+            assertEquals("secreto", almacen.leer(com.avoqado.pos.dactilar.LlavesDactilares.caja(venue)))
+            assertNotSame("no en el hilo de pantalla", Thread.currentThread(), almacen.hiloDelVaciado)
+        } finally { app.viewModelScope.cancel() }
+    }
+    @Test fun `un cierre cuyo vaciado de huellas tarda no saca a quien entró mientras tanto`() = runTest {
+        // Codex windows r2 #5: la cajera cierra sesión, el gerente entra mientras el vaciado anterior sigue esperando el archivo, y al
+        // terminar el vaciado la pantalla de entrada volvía a salir aunque el SERVIDOR ya aceptó al gerente.
+        var generacion = 1L
+        every { storage.siSigueLaGeneracion(any(), any()) } answers {
+            if (firstArg<Long>() != generacion) false else { secondArg<() -> Unit>().invoke(); true }
+        }
+        val soltar = java.util.concurrent.CountDownLatch(1)
+        val vaciado = java.util.concurrent.CountDownLatch(1)
+        val base = com.avoqado.pos.dactilar.AlmacenEnMemoria()
+        val lento = object : com.avoqado.pos.dactilar.AlmacenDactilar by base {
+            override fun vaciar() {
+                soltar.await(5, java.util.concurrent.TimeUnit.SECONDS)   // el archivo, ocupado
+                base.vaciar()
+                vaciado.countDown()
+            }
+        }
+        val app = createAppState(storage, tableCoordinator, true, {}, {}, {}, onOutboxStart = {}, almacenDactilar = lento)
+        try {
+            advanceUntilIdle()
+            invalidated.emit(1L); runCurrent()   // el cierre de la cajera: el vaciado espera el archivo
+            generacion = 2L                       // entra el gerente (instalar su sesión sube la generación)
+
+            soltar.countDown()
+            assertTrue(vaciado.await(5, java.util.concurrent.TimeUnit.SECONDS))
+            val limite = System.currentTimeMillis() + 1_000
+            while (System.currentTimeMillis() < limite) { runCurrent(); Thread.sleep(5) }   // que el aviso termine en pantalla
+
+            assertTrue("el gerente sigue dentro", app.isLoggedIn.value)
+        } finally { app.viewModelScope.cancel() }
+    }
+    /** Lo del almacén de huellas corre fuera del hilo de pantalla: se espera con el reloj de verdad. */
+    private fun esperar(que: String, condicion: () -> Boolean) {
+        val limite = System.currentTimeMillis() + 5_000
+        while (!condicion()) {
+            if (System.currentTimeMillis() > limite) throw AssertionError("No pasó en 5 s: $que")
+            Thread.sleep(5)
+        }
+    }
     private fun createAppState(
         ownedStorage: SecureStorage,
         tableCoordinator: TableSyncCoordinator,
@@ -109,6 +191,8 @@ class TableSessionAuthBoundaryTest {
             mockk<com.avoqado.pos.printing.routing.PrintConfigRepository>(relaxed = true) {
                 every { config } returns MutableStateFlow(com.avoqado.pos.printing.routing.PrintConfig())
             },
+        sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
+        almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
     ): AppState {
         val secureStorage = ownedStorage
         val authRepository = mockk<AuthRepository>(relaxed = true) {
@@ -172,6 +256,8 @@ class TableSessionAuthBoundaryTest {
             venueSwitchState = mockk<VenueSwitchState>(relaxed = true),
             connectivityMonitor = connectivityMonitor,
             printConfigRepository = printConfigRepository,
+            sincronizadorDeHuellas = sincronizadorDeHuellas,
+            almacenDactilar = almacenDactilar,
         )
     }
 

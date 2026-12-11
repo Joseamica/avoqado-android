@@ -291,14 +291,16 @@ fun AvoqadoNavGraph(
                     encabezado = listOfNotNull("Pantalla bloqueada", secureStorageDelCandado.venueDisplayName).joinToString(" · "),
                     // «Cerrar sesión» del candado hace lo mismo que el de Más, con sus frenos y avisos aquí, visibles.
                     avisoDeSesion = sessionGuardMessage,
-                    onEntrar = { pin ->
+                    onEntrar = { pin, dedo ->
                         // Entró otra persona: el MISMO refresco de pestañas que «Cambiar usuario».
-                        if (candado.destapar(pin) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
+                        if (candado.destapar(pin, dedo) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
                             appState.refreshTabs()
                         }
                     },
                     onCerrarSesion = { appState.onLogout() },
                     onCerrarAviso = appState::clearSessionGuard,
+                    // hz:45c542ef:D1: el dedo de la sucursal de la sesión (la de antes de un relevo).
+                    venueId = secureStorageDelCandado.venueId,
                 )
             }
         }
@@ -520,11 +522,13 @@ private fun MainScaffold(
     overridePrompt?.let { prompt ->
         ManagerOverrideSheet(
             prompt = prompt,
+            // hz:45c542ef:D1: el dedo del encargado, en la sucursal activa.
+            venueId = overrideSecureStorage.venueId,
             // El venue se lee AL ENVIAR, no al componer: si alguien cambió de
             // sucursal, el código tiene que validarse contra la sucursal activa.
             // Con el id del teclado (D24, Codex r1 #2): si éste ya se cerró y otra acción de la fila instaló el suyo, el
             // PIN tecleado aquí no la autoriza.
-            onSubmit = { pin -> overrideCoordinator.submitPin(overrideSecureStorage.venueId.orEmpty(), pin, prompt.id) },
+            onSubmit = { pin, dedo -> overrideCoordinator.submitPin(overrideSecureStorage.venueId.orEmpty(), pin, prompt.id, dedo) },
             // Con el id: una cancelación que llega tarde (el teclado ya se cerró
             // solo al autorizar o al vencer) no tumba la espera de la siguiente
             // acción de la fila.
