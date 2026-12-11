@@ -35,7 +35,8 @@ class SaldoRecuperadoYSinPermisoTest {
     private fun enDuda(llave: String = "red") = SolicitudDeTarjeta(tipo = "GIFT_CARD_REDEEM", llave = llave, venueId = "a",
         creadaEn = 1, orderId = "o", deMostrador = true, cuerpo = """{"amount":80.0,"tip":0.0}""", mandado = true)
     private val cobro = CobroConSaldo("p", "o", "n", 80.0, 0.0, listOf(Redimido("g", "1234", 80.0, 20.0)), 0.0, "PAID", null, null)
-    private fun prohibido() = Respuesta.Rechazo(FalloDeTarjeta(403, "FORBIDDEN", null, null, null))
+    /** El 403 real de `checkPermission` del SERVIDOR: `{"error":"Forbidden","message":…}`, sin `code` (GiftCardsApi.leerFallo). */
+    private fun prohibido() = Respuesta.Rechazo(GiftCardsApi.leerFallo(403, """{"error":"Forbidden","message":"Permission 'giftCards:redeem' required"}"""))
 
     @Test fun elAvisoSobreviveAQueLaAppSeCierre() = runBlocking {
         assertTrue(store.guardar(enDuda()))
