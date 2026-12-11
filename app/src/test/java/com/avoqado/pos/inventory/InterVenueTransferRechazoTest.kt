@@ -265,6 +265,43 @@ class InterVenueTransferRechazoTest {
     }
 
     @Test
+    fun `Entendido sobre el aviso viejo no borra lo que se le sumo despues`() = runTest {
+        val recarga = CompletableDeferred<Unit>()
+        coEvery { api.list() } coAnswers { recarga.await(); Result.failure(IOException("504")) }
+        coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
+        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
+        val vm = viewModel()
+        vm.openDetail("tr-1")
+        vm.dispatchAll("tr-1") // sale el aviso y la recarga queda en camino
+        recarga.complete(Unit) // la recarga falla y se suma al aviso
+
+        vm.consumeError(rechazo) // el encargado tocó «Entendido» sobre el texto que vio
+
+        assertEquals("$rechazo\n\nLa lista no se pudo actualizar. Sin conexión. Revisa la red e inténtalo de nuevo.", vm.error.value)
+        vm.consumeError(vm.error.value)
+        assertNull(vm.error.value)
+    }
+
+    @Test
+    fun `una lista descartada no apaga el cargando de la mas nueva`() = runTest {
+        val vieja = CompletableDeferred<Unit>()
+        val nueva = CompletableDeferred<Unit>()
+        var lecturas = 0
+        coEvery { api.list() } coAnswers {
+            if (++lecturas == 1) vieja.await() else nueva.await()
+            Result.success(TransferListPage(items = listOf(fila("APPROVED"))))
+        }
+        val vm = viewModel()
+        vm.refresh()
+        vm.refresh()
+
+        vieja.complete(Unit)
+        assertTrue(vm.isLoading.value)
+        nueva.complete(Unit)
+        assertFalse(vm.isLoading.value)
+    }
+
+    @Test
     fun `solo el 409 con su codigo dice que el traslado cambio`() {
         assertTrue(esRechazoPorTrasladoYaCambiado("""{"message":"x","code":"TRANSFER_STATE_CHANGED","details":{"status":"CANCELLED"}}"""))
         assertTrue(esRechazoPorTrasladoYaCambiado("""{"message":"x","code":"TRANSFER_STATE_CHANGED"}"""))

@@ -179,7 +179,7 @@ class InterVenueTransfersViewModel @Inject constructor(
                     val previo = _error.value
                     _error.value = if (previo == null) aviso(e) else "$previo\n\nLa lista no se pudo actualizar. ${aviso(e)}"
                 }
-            _isLoading.value = false
+            if (mia == lecturaDeLista) _isLoading.value = false
         }
     }
 
@@ -190,7 +190,7 @@ class InterVenueTransfersViewModel @Inject constructor(
             api.get(transferId)
                 .onSuccess { if (mia == lecturaDeDetalle) _detail.value = it }
                 .onFailure { if (mia == lecturaDeDetalle) _error.value = aviso(it) }
-            _isLoading.value = false
+            if (mia == lecturaDeDetalle) _isLoading.value = false
         }
     }
 
@@ -365,7 +365,8 @@ class InterVenueTransfersViewModel @Inject constructor(
     private fun aviso(e: Throwable, sinRed: String = SIN_RED): String =
         if (e is IOException) sinRed else ServerErrorText.humanize(e)
 
-    fun consumeError() { _error.value = null }
+    /** Cierra sólo el aviso que el encargado vio: si mientras tanto se le sumó algo (la lista no se actualizó), se queda. */
+    fun consumeError(visto: String? = null) { if (visto == null || _error.value == visto) _error.value = null }
     fun consumeSuccess() { _successMessage.value = null }
 
     companion object {
