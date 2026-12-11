@@ -258,6 +258,8 @@ class InterVenueTransfersViewModel @Inject constructor(
     }
 
     fun updateReceiveLine(itemId: String, quantityText: String) {
+        // Mientras se envía no se edita: «Sí, llegaron otras» manda lo enviado, y es lo que se ve (Codex r4 #3).
+        if (_isMutating.value) return
         _receiveLines.value = _receiveLines.value.map {
             if (it.itemId == itemId) it.copy(quantityText = quantityText) else it
         }

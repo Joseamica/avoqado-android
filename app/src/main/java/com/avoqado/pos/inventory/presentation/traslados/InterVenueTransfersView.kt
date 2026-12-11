@@ -769,6 +769,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                     OutlinedTextField(
                         value = line.quantityText,
                         onValueChange = { raw -> viewModel.updateReceiveLine(line.itemId, raw) },
+                        enabled = !isMutating,
                         label = { Text("Cantidad recibida") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,

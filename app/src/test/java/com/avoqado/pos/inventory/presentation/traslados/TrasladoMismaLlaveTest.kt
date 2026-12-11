@@ -162,6 +162,24 @@ class TrasladoMismaLlaveTest {
     }
 
     @Test
+    fun `mientras se envía no se editan las cantidades - Sí, llegaron otras confirma lo que se ve (Codex r4 #3)`() = runTest {
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<InterVenueTransferDetail>>()
+        coEvery { api.receive(any(), capture(cuerposDeRecepcion), capture(llavesDeRecepcion)) } coAnswers { respuesta.await() } andThen
+            Result.success(detalle("t1", "PARTIALLY_RECEIVED", "8"))
+        val vm = vm()
+        vm.openDetail("t1")
+        recibir(vm)
+        vm.submitReceive("t1")
+        assertTrue(vm.isMutating.value)
+        // El ENCARGADO intenta corregir a 2 con el envío en el aire: el campo no cambia.
+        vm.updateReceiveLine("item-t1", "2")
+        assertEquals("4", vm.receiveLines.value.single().quantityText)
+        respuesta.complete(rechazo("RECEIVE_LOOKS_REPEATED"))
+        vm.sonOtras("t1")
+        assertEquals(4.0, cuerposDeRecepcion[1].items.single().quantity, 0.0)
+    }
+
+    @Test
     fun `¿Son otras? - Volver no manda nada y deja la captura para poner en 0 lo repetido (Codex r3 #4)`() = runTest {
         coEvery { api.receive(any(), capture(cuerposDeRecepcion), capture(llavesDeRecepcion)) } returns rechazo("RECEIVE_LOOKS_REPEATED")
         val vm = vm()
