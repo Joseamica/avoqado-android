@@ -202,6 +202,29 @@ class InterVenueTransferRechazoTest {
         vm.dispatchAll("tr-1")
 
         assertEquals(TrasladosScreen.List, vm.screen.value)
+        assertEquals("$rechazo\n\nLa lista no se pudo actualizar. Sin conexión. Revisa la red e inténtalo de nuevo.", vm.error.value)
+    }
+
+    @Test
+    fun `una lectura vieja del detalle que falla no cambia el aviso del rechazo`() = runTest {
+        val vieja = CompletableDeferred<Unit>()
+        var lecturas = 0
+        coEvery { api.list() } returns Result.success(TransferListPage())
+        coEvery { api.get("tr-1") } coAnswers {
+            if (++lecturas == 2) { vieja.await(); Result.failure(IOException("504")) } else Result.success(traslado("APPROVED"))
+        }
+        val despacho = CompletableDeferred<Unit>()
+        coEvery { api.dispatch(any(), any()) } coAnswers { despacho.await(); Result.failure(TrasladoYaCambio(rechazo)) }
+        val vm = viewModel()
+        vm.openDetail("tr-1")
+        vm.dispatchAll("tr-1") // el despacho queda esperando
+        vm.openList()
+        vm.openDetail("tr-1") // reabre el mismo folio: esta lectura se queda en camino
+        despacho.complete(Unit) // llega el 409 y vuelve a la lista
+
+        vieja.complete(Unit) // la lectura vieja falla después
+
+        assertEquals(TrasladosScreen.List, vm.screen.value)
         assertEquals(rechazo, vm.error.value)
     }
 

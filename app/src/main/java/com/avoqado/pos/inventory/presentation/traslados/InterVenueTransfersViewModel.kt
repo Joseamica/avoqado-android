@@ -172,8 +172,13 @@ class InterVenueTransfersViewModel @Inject constructor(
             _isLoading.value = true
             api.list()
                 .onSuccess { page -> if (mia == lecturaDeLista) _transfers.value = page.items }
-                // Un aviso que ya está en pantalla (p. ej. «ya está cancelado») no lo tapa el fallo de la recarga.
-                .onFailure { if (_error.value == null) _error.value = aviso(it) }
+                // Un aviso que ya está en pantalla (p. ej. «ya está cancelado») no se tapa: se le suma que la lista
+                // no se actualizó, para que nadie confíe en las filas viejas.
+                .onFailure { e ->
+                    if (mia != lecturaDeLista) return@onFailure
+                    val previo = _error.value
+                    _error.value = if (previo == null) aviso(e) else "$previo\n\nLa lista no se pudo actualizar. ${aviso(e)}"
+                }
             _isLoading.value = false
         }
     }
@@ -184,7 +189,7 @@ class InterVenueTransfersViewModel @Inject constructor(
             _isLoading.value = true
             api.get(transferId)
                 .onSuccess { if (mia == lecturaDeDetalle) _detail.value = it }
-                .onFailure { _error.value = aviso(it) }
+                .onFailure { if (mia == lecturaDeDetalle) _error.value = aviso(it) }
             _isLoading.value = false
         }
     }
