@@ -264,7 +264,7 @@ class InventoryRepositoryRecepcionTest {
         // Una sola petición, el envío: la pregunta no espera a la lista ni a la orden (Codex r20 #2).
         assertEquals(1, server.requestCount - antes)
         assertTrue(r.exceptionOrNull() is RecepcionRepetida)
-        assertTrue(r.exceptionOrNull()!!.message!!.contains("ya se registraron 2 de Harina, por Ana López."))
+        assertTrue(r.exceptionOrNull()!!.message!!.contains("ya se registraron 2 kg de Harina, por Ana López."))
         assertFalse(recepcion().body.readUtf8().contains("confirmarRepetida"))
     }
 
@@ -285,7 +285,19 @@ class InventoryRepositoryRecepcionTest {
             org.json.JSONObject(repetida),
             ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
         )
-        assertEquals("Hace 3 min ya se registraron 2 de Harina, por Ana López.", t)
+        assertEquals("Hace 3 min ya se registraron 2 kg de Harina, por Ana López.", t)
+    }
+
+    @Test
+    fun `D1 traslados - la unidad sale como en la captura, también caja y galón (Codex r4 #5)`() {
+        val t = com.avoqado.pos.inventory.data.textoDeRepetida(
+            org.json.JSONObject(
+                """{"details":{"repetidos":[{"nombre":"Vasos","cantidad":2,"unidad":"BOX","recibidoEn":"2026-12-08T10:00:00Z"},""" +
+                    """{"nombre":"Aceite","cantidad":1,"unidad":"GALLON","recibidoEn":"2026-12-08T10:00:00Z"}]}}""",
+            ),
+            ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
+        )
+        assertEquals("Hace 3 min ya se registraron 2 caja de Vasos.\nHace 3 min ya se registró 1 gal de Aceite.", t)
     }
 
     @Test

@@ -96,7 +96,7 @@ class InterVenueTransferRechazoTest {
     fun `409 al despachar - aviso y la tablet vuelve a la lista recargada`() = runTest {
         coEvery { api.list() } returns Result.success(TransferListPage(items = listOf(fila("CANCELLED"))))
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
+        coEvery { api.dispatch(any(), any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
         val vm = viewModel()
         vm.openDetail("tr-1")
 
@@ -114,7 +114,7 @@ class InterVenueTransferRechazoTest {
     fun `409 al recibir - sale del formulario a la lista`() = runTest {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("IN_TRANSIT"))
-        coEvery { api.receive(any(), any()) } returns
+        coEvery { api.receive(any(), any(), any()) } returns
             Result.failure(TrasladoYaCambio("No se puede recibir este traslado: ya está recibido."))
         val vm = viewModel(venueId = "venue-1")
         vm.openDetail("tr-1")
@@ -131,7 +131,7 @@ class InterVenueTransferRechazoTest {
         var lecturas = 0
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } coAnswers { Result.success(traslado(if (++lecturas == 1) "APPROVED" else "CANCELLED")) }
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
+        coEvery { api.dispatch(any(), any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
         val vm = viewModel()
         vm.openDetail("tr-1")
         vm.dispatchAll("tr-1")
@@ -145,7 +145,7 @@ class InterVenueTransferRechazoTest {
     fun `un rechazo que no dice que el traslado cambio (permiso, falta de existencia) deja la pantalla igual`() = runTest {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(IllegalStateException("Existencia insuficiente para despachar"))
+        coEvery { api.dispatch(any(), any(), any()) } returns Result.failure(IllegalStateException("Existencia insuficiente para despachar"))
         val vm = viewModel()
         vm.openDetail("tr-1")
 
@@ -160,7 +160,7 @@ class InterVenueTransferRechazoTest {
     fun `sin red la pantalla no se mueve y el aviso dice que mire como quedo`() = runTest {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(IOException("Failed to connect"))
+        coEvery { api.dispatch(any(), any(), any()) } returns Result.failure(IOException("Failed to connect"))
         val vm = viewModel()
         vm.openDetail("tr-1")
 
@@ -168,7 +168,8 @@ class InterVenueTransferRechazoTest {
 
         assertEquals(TrasladosScreen.Detail("tr-1"), vm.screen.value)
         assertEquals("APPROVED", vm.detail.value?.status)
-        assertEquals("Sin conexión. Revisa la red y mira cómo quedó el traslado antes de repetir.", vm.error.value)
+        // Despachar repite su llave (hz:35560d5d:D1): el aviso dice que se puede volver a tocar sin que salga dos veces.
+        assertEquals(InterVenueTransfersViewModel.SIN_RED_AL_DESPACHAR, vm.error.value)
     }
 
     @Test
@@ -177,7 +178,7 @@ class InterVenueTransferRechazoTest {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
         coEvery { api.get("tr-2") } returns Result.success(traslado("APPROVED").copy(id = "tr-2", number = "TR-002"))
-        coEvery { api.dispatch(any(), any()) } coAnswers { puerta.await(); Result.failure(TrasladoYaCambio(rechazo)) }
+        coEvery { api.dispatch(any(), any(), any()) } coAnswers { puerta.await(); Result.failure(TrasladoYaCambio(rechazo)) }
         val vm = viewModel()
         vm.openDetail("tr-1")
         vm.dispatchAll("tr-1") // el rechazo queda esperando la puerta
@@ -195,7 +196,7 @@ class InterVenueTransferRechazoTest {
     fun `si la recarga de la lista falla, el aviso del rechazo no se tapa`() = runTest {
         coEvery { api.list() } returns Result.failure(IOException("Failed to connect"))
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
+        coEvery { api.dispatch(any(), any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
         val vm = viewModel()
         vm.openDetail("tr-1")
 
@@ -214,7 +215,7 @@ class InterVenueTransferRechazoTest {
             if (++lecturas == 2) { vieja.await(); Result.failure(IOException("504")) } else Result.success(traslado("APPROVED"))
         }
         val despacho = CompletableDeferred<Unit>()
-        coEvery { api.dispatch(any(), any()) } coAnswers { despacho.await(); Result.failure(TrasladoYaCambio(rechazo)) }
+        coEvery { api.dispatch(any(), any(), any()) } coAnswers { despacho.await(); Result.failure(TrasladoYaCambio(rechazo)) }
         val vm = viewModel()
         vm.openDetail("tr-1")
         vm.dispatchAll("tr-1") // el despacho queda esperando
@@ -269,7 +270,7 @@ class InterVenueTransferRechazoTest {
         val recarga = CompletableDeferred<Unit>()
         coEvery { api.list() } coAnswers { recarga.await(); Result.failure(IOException("504")) }
         coEvery { api.get("tr-1") } returns Result.success(traslado("APPROVED"))
-        coEvery { api.dispatch(any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
+        coEvery { api.dispatch(any(), any(), any()) } returns Result.failure(TrasladoYaCambio(rechazo))
         val vm = viewModel()
         vm.openDetail("tr-1")
         vm.dispatchAll("tr-1") // sale el aviso y la recarga queda en camino
