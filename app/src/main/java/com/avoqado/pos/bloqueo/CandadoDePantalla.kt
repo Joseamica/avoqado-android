@@ -143,7 +143,8 @@ class CandadoDePantalla internal constructor(
      * Arranque en frío con el candado armado: la pantalla de arranque se queda hasta que se conoce la ruta restaurada (Codex bloqueo r1
      * #3: sin tiempo fijo). La caja la publica cuando ya compuso la pestaña restaurada, y con ella lo de dentro (ventanas, paneles,
      * capturas y el cobro abierto se componen antes); el carrito vive en memoria y no sobrevive al proceso, así que su saldo ya se
-     * conoce, y los cobros en disco se leen aquí. Si todo es reposo, arranca tapada; si no, normal y el reloj espera.
+     * conoce, y los cobros en disco se leen aquí. Si todo es reposo (las ventanas no cuentan: ver abajo), arranca tapada; si no, normal y
+     * el reloj espera.
      */
     internal suspend fun decidirArranque() {
         if (arranqueDecidido) return
@@ -159,7 +160,10 @@ class CandadoDePantalla internal constructor(
                 // ponytail: tope de seguridad para no dejar la pantalla de arranque para siempre si la caja nunca se compone; pasado el
                 // tope arranca normal y el reloj espera al reposo.
                 withTimeoutOrNull(TOPE_DEL_ARRANQUE_MS) { PantallaDelPos.rutaConocida.first { it } } ?: return
-                val listo = suspend { armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales()) }
+                // Una ventana aquí no es trabajo de nadie (hz:d1835da2:D1, Codex r1 #1-#3): la pantalla de arranque tapa la caja, así que
+                // la abrió sola la app («La mesa se borró del plano», el teclado del gerente por un 403, «No se pudo guardar»). Lo que sí
+                // queda a medias tras reabrir (cobro, abono, cobros en disco, máquina) sigue contando; lo restaurado queda bajo el candado.
+                val listo = suspend { armadoAhora(fuente.sesion()) == Armado.ARMADO && enReposo(senales().copy(ventanasAbiertas = 0)) }
                 if (listo()) tapar(listo)
             } finally {
                 _estado.update { it.copy(cubriendoArranque = false) }

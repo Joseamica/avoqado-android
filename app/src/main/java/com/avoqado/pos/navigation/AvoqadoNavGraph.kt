@@ -391,7 +391,8 @@ private fun MainScaffold(
         if (rutaConocida) com.avoqado.pos.bloqueo.PantallaDelPos.rutaConocida.value = true
     }
     DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
-    // Los avisos que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
+    val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
+    // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
     val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
     fun navigateToTab(tab: MainTab) {
@@ -507,7 +508,7 @@ private fun MainScaffold(
         }
     }
     // Con la caja tapada el aviso espera a que se destape (bloqueo de pantalla, hz:5e806e4b).
-    forbiddenDialog?.takeIf { !avisosEsperan }?.let { aviso ->
+    forbiddenDialog?.takeIf { !tapada }?.let { aviso ->
         AvoqadoDialog(
             title = aviso.titulo,
             description = aviso.mensaje,

@@ -32,11 +32,6 @@ fun PapelDelAparatoGate(
 
     LaunchedEffect(consulta) { viewModel.consultar(consulta) }
 
-    // hz:d1835da2:D1: la pregunta vuelve en cada arranque; mientras el arranque decide (o con la caja tapada) espera, para no contar
-    // como ventana abierta y dejar la caja sin PIN. Sigue en el ViewModel: sale en cuanto se puede.
-    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
-    if (avisosEsperan) return
-
     hoja?.let { estado ->
         PapelDelAparatoSheet(
             estado = estado,

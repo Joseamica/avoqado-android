@@ -125,6 +125,7 @@ class CandadoDePantallaTest {
         PantallaDelPos.enRaiz.value = false
         PantallaDelPos.rutaConocida.value = false
         PantallaDelPos.soltarTapada()
+        // Como en la app ya andando: las demás pruebas suponen que el arranque ya decidió y los avisos no esperan.
         PantallaDelPos.marcarArranqueDecidido(true)
     }
 
@@ -295,6 +296,18 @@ class CandadoDePantallaTest {
         vigila.join()
         assertFalse("Algo a medias: arranca normal y el reloj espera", candado.estado.value.tapada)
         assertFalse(candado.estado.value.cubriendoArranque)
+    }
+
+    @Test fun `P1 una ventana que se abrio sola en el arranque no deja la caja sin PIN`() = runTest {
+        // hz:d1835da2:D1, Codex r1 #1-#3: «La mesa se borró del plano», el teclado del gerente por un 403 o «No se pudo guardar»
+        // en WINDOWS se abren solos encima de la pantalla de arranque. Una ventana ahí no es trabajo de nadie: arranca tapada.
+        PantallaDelPos.rutaConocida.value = false
+        val vigila = launch { candado.decidirArranque() }
+        runCurrent()
+        PantallaDelPos.ventanasAbiertas.value = 1
+        PantallaDelPos.rutaConocida.value = true
+        vigila.join()
+        assertTrue(candado.estado.value.tapada)
     }
 
     @Test fun `P1 si la ruta tarda en restaurarse el arranque sigue esperando y luego arranca tapada`() = runTest {
