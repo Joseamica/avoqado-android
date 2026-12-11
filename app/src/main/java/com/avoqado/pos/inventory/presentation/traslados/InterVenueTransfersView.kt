@@ -338,12 +338,15 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                 ) {
                     Text(item.destinationRawMaterial.name, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(2.dp))
-                    val unit = item.unit ?: item.destinationRawMaterial.unit.orEmpty()
+                    val unit = item.unit ?: item.destinationRawMaterial.unit
                     Text(
                         buildString {
-                            append("Solicitado ${item.quantityRequested} $unit")
-                            if ((item.quantityDispatched.toDoubleOrNull() ?: 0.0) > 0.0) append(" · Enviado ${item.quantityDispatched}")
-                            if ((item.quantityReceived.toDoubleOrNull() ?: 0.0) > 0.0) append(" · Recibido ${item.quantityReceived}")
+                            val requested = item.quantityRequested.toDoubleOrNull() ?: 0.0
+                            val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
+                            val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
+                            append("Solicitado ${InterVenueTransfersViewModel.cantidadConUnidad(requested, unit)}")
+                            if (dispatched > 0.0) append(" · Enviado ${InterVenueTransfersViewModel.cantidadConUnidad(dispatched, unit)}")
+                            if (received > 0.0) append(" · Recibido ${InterVenueTransfersViewModel.cantidadConUnidad(received, unit)}")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -719,7 +722,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                 ) {
                     Text(line.materialName, fontWeight = FontWeight.Medium)
                     Text(
-                        "Enviado: ${InterVenueTransfersViewModel.trimNumber(line.dispatched)} ${line.unit}",
+                        "Por recibir: ${InterVenueTransfersViewModel.cantidadConUnidad(line.dispatched, line.unit)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -736,7 +739,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                     if (entered != null && entered < line.dispatched) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Falta: ${InterVenueTransfersViewModel.trimNumber(line.dispatched - entered)} ${line.unit}",
+                            "Falta: ${InterVenueTransfersViewModel.cantidadConUnidad(line.dispatched - entered, line.unit)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Warning,
                             fontWeight = FontWeight.Medium,

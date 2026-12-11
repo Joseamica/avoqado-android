@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.domain.RoleManager
-import com.avoqado.pos.inventory.data.model.unitSuffixOf
 import com.avoqado.pos.inventory.data.transfers.CreateTransferInput
 import com.avoqado.pos.inventory.data.transfers.CreateTransferItemInput
 import com.avoqado.pos.inventory.data.transfers.DispatchItemInput
@@ -19,11 +18,14 @@ import com.avoqado.pos.inventory.data.transfers.TransferMode
 import com.avoqado.pos.inventory.data.transfers.TransferPickerRawMaterial
 import com.avoqado.pos.inventory.data.transfers.TransferStatus
 import com.avoqado.pos.inventory.domain.StockRefresher
+import com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.io.IOException
+import java.math.RoundingMode
 import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
 
@@ -142,7 +144,8 @@ class InterVenueTransfersViewModel @Inject constructor(
         _receiveLines.value = d.items.map { item ->
             val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
             val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
-            val pending = (dispatched - received).coerceAtLeast(0.0)
+            // Redondeado como se propone: si no, «0.9» sería «más de lo despachado» (0.8999999999999999).
+            val pending = trimNumber((dispatched - received).coerceAtLeast(0.0)).toDouble()
             ReceiveLine(
                 itemId = item.id,
                 materialName = item.destinationRawMaterial.name,
@@ -161,7 +164,7 @@ class InterVenueTransfersViewModel @Inject constructor(
             _isLoading.value = true
             api.list()
                 .onSuccess { page -> _transfers.value = page.items }
-                .onFailure { _error.value = ServerErrorText.humanize(it.message) }
+                .onFailure { _error.value = aviso(it) }
             _isLoading.value = false
         }
     }
@@ -171,7 +174,7 @@ class InterVenueTransfersViewModel @Inject constructor(
             _isLoading.value = true
             api.get(transferId)
                 .onSuccess { _detail.value = it }
-                .onFailure { _error.value = ServerErrorText.humanize(it.message) }
+                .onFailure { _error.value = aviso(it) }
             _isLoading.value = false
         }
     }
@@ -227,7 +230,7 @@ class InterVenueTransfersViewModel @Inject constructor(
             _error.value = when {
                 qty == null -> "Captura la cantidad recibida de ${line.materialName}"
                 qty < 0.0 -> "La cantidad de ${line.materialName} no puede ser negativa"
-                else -> "No puedes recibir más de lo despachado en ${line.materialName} (${trimNumber(line.dispatched)})"
+                else -> "No puedes recibir más de lo que falta de ${line.materialName} (${cantidadConUnidad(line.dispatched, line.unit)})"
             }
             return false
         }
@@ -247,7 +250,7 @@ class InterVenueTransfersViewModel @Inject constructor(
         viewModelScope.launch {
             api.rawMaterials(venueId)
                 .onSuccess { _sourceMaterials.value = it }
-                .onFailure { _error.value = ServerErrorText.humanize(it.message) }
+                .onFailure { _error.value = aviso(it) }
         }
     }
 
@@ -255,7 +258,7 @@ class InterVenueTransfersViewModel @Inject constructor(
         viewModelScope.launch {
             api.rawMaterials(currentVenueId)
                 .onSuccess { _destinationMaterials.value = it }
-                .onFailure { _error.value = ServerErrorText.humanize(it.message) }
+                .onFailure { _error.value = aviso(it) }
         }
     }
 
@@ -322,15 +325,29 @@ class InterVenueTransfersViewModel @Inject constructor(
                     refresh()
                     if (movesStock) stockRefresher.refreshAfterStockChange()
                 }
-                .onFailure { _error.value = ServerErrorText.humanize(it.message) }
+                .onFailure { _error.value = aviso(it, SIN_RED_AL_CAMBIAR) }
             _isMutating.value = false
         }
     }
+
+    /**
+     * Se decide con la excepción, no con su texto: OkHttp lo escribe en inglés («Failed to connect to…»).
+     * Tras una ACCIÓN no se pide repetir a ciegas: la respuesta se pudo perder con el traslado ya movido.
+     */
+    private fun aviso(e: Throwable, sinRed: String = SIN_RED): String =
+        if (e is IOException) sinRed else ServerErrorText.humanize(e)
 
     fun consumeError() { _error.value = null }
     fun consumeSuccess() { _successMessage.value = null }
 
     companion object {
+        private const val SIN_RED = "Sin conexión. Revisa la red e inténtalo de nuevo."
+        private const val SIN_RED_AL_CAMBIAR = "Sin conexión. Revisa la red y mira cómo quedó el traslado antes de repetir."
+
+        /** «3 kg», «2 caja»: nunca el código del servidor («KILOGRAM») ni la cantidad sin su unidad. */
+        fun cantidadConUnidad(qty: Double, unit: String?): String =
+            "${trimNumber(qty)} ${etiquetaDeUnidad(unit.orEmpty())}".trim()
+
         /**
          * Lo que la ventana de «Despachar» enseña: lo mismo que manda [dispatchAll] (todo lo solicitado), con la cantidad
          * exacta (sin redondear: 1.234 m no puede leerse «1.23 m») y el insumo de ORIGEN, que es el que sale de aquí.
@@ -339,10 +356,12 @@ class InterVenueTransfersViewModel @Inject constructor(
             item.quantityRequested.toDoubleOrNull() ?: return@mapNotNull null
             val qty = java.math.BigDecimal(item.quantityRequested.trim()).stripTrailingZeros().toPlainString()
             val unit = item.unit ?: item.sourceRawMaterial.unit
-            "${item.sourceRawMaterial.name} · $qty${unitSuffixOf(unit)}"
+            "${item.sourceRawMaterial.name} · $qty ${etiquetaDeUnidad(unit.orEmpty())}".trim()
         }
 
+        /** Los 3 decimales que guarda el servidor: sin redondear de más y sin el «0.8999999999999999» de restar. */
         fun trimNumber(value: Double): String =
-            if (value % 1.0 == 0.0) value.toLong().toString() else value.toString()
+            if (!value.isFinite()) value.toString() // pegado en el campo: BigDecimal truena
+            else value.toBigDecimal().setScale(3, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()
     }
 }
