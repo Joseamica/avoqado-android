@@ -36,9 +36,19 @@ class FuenteDelCandadoTest {
     }
 
     @Test fun `P1 los avisos que se abren solos revisan el candado`() {
-        val anuncio = fuente("com/avoqado/pos/announcements/presentation/AnnouncementGate.kt")
-        assertTrue("El anuncio espera a que se destape", anuncio.contains("PantallaDelPos.tapada"))
+        // hz:d1835da2:D1: los avisos con dinero (y el anuncio) esperan con la caja tapada Y en el arranque, hasta que el candado decide.
+        // Se exige la línea que de verdad los detiene, no sólo que lean la señal (Codex r1 #6).
+        val espera = "PantallaDelPos.avisosEsperan.collectAsState()\n    if (avisosEsperan) return"
+        for (ruta in listOf(
+            "com/avoqado/pos/announcements/presentation/AnnouncementGate.kt",
+            "com/avoqado/pos/giftcards/presentation/VentaPorRecuperar.kt",
+        )) {
+            assertTrue("$ruta no se abre mientras los avisos esperan", fuente(ruta).contains(espera))
+        }
         val navegacion = fuente("com/avoqado/pos/navigation/AvoqadoNavGraph.kt")
+        assertTrue("El resultado de la tarjeta de regalo espera",
+            navegacion.contains("if (avisosEsperan) return@LaunchedEffect"))
+        assertTrue("El cobro recuperado espera", navegacion.contains("otraPantallaAbierta = avisosEsperan ||"))
         val aviso403 = Regex("""forbiddenDialog\?\.takeIf\s*\{\s*!tapada\s*}""")
         assertTrue("El aviso global de 403 espera a que se destape", aviso403.containsMatchIn(navegacion))
     }

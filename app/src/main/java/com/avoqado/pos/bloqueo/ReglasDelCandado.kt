@@ -107,8 +107,26 @@ fun trasUnFallo(i: IntentosDelCandado, ahora: Long): IntentosDelCandado =
 object PantallaDelPos {
     private val _tapada = MutableStateFlow(false)
 
-    /** La caja está tapada: el lector descarta, los atajos no hacen nada y los avisos automáticos esperan. */
+    /** La caja está tapada: el lector descarta y los atajos no hacen nada. Los avisos automáticos leen [avisosEsperan]. */
     val tapada: StateFlow<Boolean> = _tapada.asStateFlow()
+
+    private var arranqueDecidido = false
+    private val _avisosEsperan = MutableStateFlow(true)
+
+    /**
+     * Los avisos que se abren solos (anuncio, 403, saldo recuperado, venta por recuperar) esperan: con la caja tapada y, en un proceso
+     * nuevo, hasta que el candado decide el arranque (hz:d1835da2:D1). Si no, al reabrir la app el aviso salía encima de la pantalla
+     * de arranque (que no es una ventana), contaba como ventana abierta y la caja arrancaba sin PIN.
+     */
+    val avisosEsperan: StateFlow<Boolean> = _avisosEsperan.asStateFlow()
+
+    /** Lo llama el candado al terminar de decidir el arranque, por cualquier camino. [si] = false sólo en pruebas (proceso nuevo). */
+    internal fun marcarArranqueDecidido(si: Boolean = true) = synchronized(guarda) {
+        arranqueDecidido = si
+        recalcularAvisos()
+    }
+
+    private fun recalcularAvisos() { _avisosEsperan.value = _tapada.value || !arranqueDecidido }
 
     /** La ruta actual es la raíz de una pestaña visible. */
     val enRaiz = MutableStateFlow(false)
@@ -154,9 +172,13 @@ object PantallaDelPos {
     internal fun taparSi(visto: Long): Boolean = synchronized(guarda) {
         if (cambiosDeLaMaquina != visto) return false
         _tapada.value = true
+        recalcularAvisos()
         true
     }
 
-    internal fun marcarTapada(si: Boolean) { _tapada.value = si }
+    internal fun marcarTapada(si: Boolean) = synchronized(guarda) {
+        _tapada.value = si
+        recalcularAvisos()
+    }
     internal fun soltarTapada() = marcarTapada(false)
 }

@@ -84,9 +84,9 @@ internal fun avisoDeSaldoSinConfirmar(rows: List<SolicitudDeTarjeta>, venue: Str
     val scope = rememberCoroutineScope()
     var vistas by remember(vm.venue) { mutableStateOf(setOf<String>()) }
     var mensaje by remember { mutableStateOf<String?>(null) }
-    // hz:a23ac506:D1: con la caja tapada (bloqueo de pantalla) el aviso espera a que se destape.
-    val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
-    if (tapada) return
+    // hz:a23ac506:D1: con la caja tapada (bloqueo de pantalla) el aviso espera a que se destape; hz:d1835da2:D1: y en el arranque.
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
+    if (avisosEsperan) return
     if (pendiente != null) AvoqadoDialog(onDismiss = {}, title = TextosDeTarjetas.NO_SE_PUDO_RECUPERAR, dismissOnClickOutside = false) {
         PrimaryButton(text = TextosDeTarjetas.REINTENTAR, onClick = { pendiente?.let(vm::confirmar) })
     } else {
