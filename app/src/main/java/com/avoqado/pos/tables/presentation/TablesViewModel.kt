@@ -1256,7 +1256,7 @@ class TablesViewModel @Inject constructor(
                 val balance = order.preBillBalance
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
-                    orderType = "${table.etiqueta} - PRE-CUENTA",
+                    orderType = "${table.etiqueta} - PRECUENTA",
                     items = renglonesDePreCuenta(order.items),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),

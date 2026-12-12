@@ -1,5 +1,7 @@
 package com.avoqado.pos.printing.data
 
+import com.avoqado.pos.printing.receiptlayout.ReceiptLabels
+
 /**
  * El texto que va encima del QR del recibo.
  *
@@ -11,4 +13,4 @@ package com.avoqado.pos.printing.data
  * el mismo texto (`LeyendaDelQr.swift`).
  */
 fun leyendaDelQr(autofacturaAvailable: Boolean): String =
-    if (autofacturaAvailable) "Escanea para tu recibo y factura" else "Escanea para tu recibo digital"
+    if (autofacturaAvailable) ReceiptLabels.QR_DEFAULT_CAPTION else ReceiptLabels.QR_SIN_FACTURA
