@@ -1248,7 +1248,7 @@ private fun OrderRow(
     val versionDelRegistro by diario.versionDelRegistro.collectAsState()
     val cobradaEn by androidx.compose.runtime.produceState<String?>(null, order.id, order.status, order.saldoPendienteCents, lecturaDelServidorEn,
         versionDelRegistro) {
-        value = if (order.orderStatus == OrderStatus.PENDING) diario.textoDeLaLista(order.id, order.saldoPendienteCents, lecturaDelServidorEn) else null
+        value = if (order.orderStatus.abierta) diario.textoDeLaLista(order.id, order.saldoPendienteCents, lecturaDelServidorEn) else null
     }
     Row(
         modifier = Modifier
@@ -1271,8 +1271,8 @@ private fun OrderRow(
         ) {
             val (icon, iconTint) = when (order.orderStatus) {
                 OrderStatus.COMPLETED, OrderStatus.CONFIRMED -> Icons.Filled.CheckCircle to Success
-                OrderStatus.PENDING -> Icons.Filled.Schedule to Warning
-                OrderStatus.CANCELLED -> Icons.Filled.Cancel to Error
+                OrderStatus.PENDING, OrderStatus.PREPARING, OrderStatus.READY -> Icons.Filled.Schedule to Warning
+                OrderStatus.CANCELLED, OrderStatus.DELETED -> Icons.Filled.Cancel to Error
             }
             Icon(
                 imageVector = icon,
@@ -1341,10 +1341,10 @@ private fun OrderRow(
 @Composable
 private fun OrderStatusBadge(status: OrderStatus) {
     val (bgColor, textColor) = when (status) {
-        OrderStatus.PENDING -> OrderPendingBg to Warning
+        OrderStatus.PENDING, OrderStatus.PREPARING -> OrderPendingBg to Warning
         OrderStatus.COMPLETED -> OrderCompletedBg to Success
-        OrderStatus.CONFIRMED -> OrderConfirmedBg to Info
-        OrderStatus.CANCELLED -> OrderCancelledBg to Error
+        OrderStatus.CONFIRMED, OrderStatus.READY -> OrderConfirmedBg to Info
+        OrderStatus.CANCELLED, OrderStatus.DELETED -> OrderCancelledBg to Error
     }
 
     Box(
@@ -1368,6 +1368,7 @@ private fun PaymentStatusBadge(status: PaymentStatus) {
         PaymentStatus.PENDING -> PaymentPendingBg to Warning
         PaymentStatus.PARTIAL -> PaymentPartialBg to Info
         PaymentStatus.PAID -> PaymentPaidBg to Success
+        PaymentStatus.REFUNDED -> OrderCancelledBg to Error
     }
 
     Box(

@@ -25,17 +25,26 @@ fun puedeCobrarseDesdeLaLista(cobrosConSaldo: Int?, detalle: OrderDetail, porTer
 
 // MARK: - Enums
 
+// D3 (hz:abdd85a0:D3): un valor por cada estado del SERVIDOR (`OrderStatus`/`PaymentStatus` de su schema). Antes un pedido
+// en línea «Listo» se pintaba «Pendiente» y la venta de una devolución «Sin pagar».
 enum class OrderStatus(val label: String) {
     PENDING("Pendiente"),
     COMPLETED("Completado"),
     CONFIRMED("Confirmado"),
-    CANCELLED("Cancelado");
+    PREPARING("En preparación"),
+    READY("Listo"),
+    CANCELLED("Cancelado"),
+    DELETED("Eliminado");
+
+    /** La cuenta sigue viva (se puede seguir cobrando): lo que antes era «PENDING» a secas. */
+    val abierta: Boolean get() = this == PENDING || this == PREPARING || this == READY
 }
 
 enum class PaymentStatus(val label: String) {
     PENDING("Sin pagar"),
     PARTIAL("Parcial"),
-    PAID("Pagado");
+    PAID("Pagado"),
+    REFUNDED("Reembolsado");
 }
 
 enum class OrderType(val label: String) {
@@ -123,7 +132,10 @@ data class OrderSummary(
         "PENDING" -> OrderStatus.PENDING
         "COMPLETED" -> OrderStatus.COMPLETED
         "CONFIRMED" -> OrderStatus.CONFIRMED
+        "PREPARING" -> OrderStatus.PREPARING
+        "READY" -> OrderStatus.READY
         "CANCELLED" -> OrderStatus.CANCELLED
+        "DELETED" -> OrderStatus.DELETED
         else -> OrderStatus.PENDING
     }
 
@@ -131,6 +143,7 @@ data class OrderSummary(
     val orderPaymentStatus: PaymentStatus = when (paymentStatus.uppercase()) {
         "PARTIAL" -> PaymentStatus.PARTIAL
         "PAID" -> PaymentStatus.PAID
+        "REFUNDED" -> PaymentStatus.REFUNDED
         else -> PaymentStatus.PENDING
     }
 
@@ -270,7 +283,10 @@ data class OrderDetail(
         "PENDING" -> OrderStatus.PENDING
         "COMPLETED" -> OrderStatus.COMPLETED
         "CONFIRMED" -> OrderStatus.CONFIRMED
+        "PREPARING" -> OrderStatus.PREPARING
+        "READY" -> OrderStatus.READY
         "CANCELLED" -> OrderStatus.CANCELLED
+        "DELETED" -> OrderStatus.DELETED
         else -> OrderStatus.PENDING
     }
 
@@ -278,6 +294,7 @@ data class OrderDetail(
     val orderPaymentStatus: PaymentStatus = when (paymentStatus.uppercase()) {
         "PARTIAL" -> PaymentStatus.PARTIAL
         "PAID" -> PaymentStatus.PAID
+        "REFUNDED" -> PaymentStatus.REFUNDED
         else -> PaymentStatus.PENDING
     }
 
