@@ -711,7 +711,7 @@ class TablesCobroDelPlanoTest {
             subject.printPreBill(table); advanceUntilIdle()
             assertTrue(receipt.isCaptured)
             val text = PreCuentaProducto4Fixtures.text(receipt.captured, listOf(com.avoqado.pos.printing.receiptlayout.ReceiptBlock.OrderInfo(showOrderType = false)))
-            assertTrue(text.contains("PRE-CUENTA"))
+            assertTrue(text.contains("PRECUENTA"))
             assertTrue(text.contains("NO ACREDITA PAGO"))
         } finally { subject.viewModelScope.cancel() }
     }
@@ -722,7 +722,7 @@ class TablesCobroDelPlanoTest {
             subject.printPreBill(table); advanceUntilIdle()
             assertTrue(receipt.isCaptured)
             val text = PreCuentaProducto4Fixtures.text(receipt.captured, emptyList())
-            assertTrue(text.contains("PRE-CUENTA"))
+            assertTrue(text.contains("PRECUENTA"))
             assertTrue(text.contains("NO ACREDITA PAGO"))
         } finally { subject.viewModelScope.cancel() }
     }

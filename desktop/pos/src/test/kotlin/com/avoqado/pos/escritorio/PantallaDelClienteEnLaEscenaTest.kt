@@ -265,14 +265,14 @@ class PantallaDelClienteEnLaEscenaTest {
         val state = conMarca().apply { offerDesign(AppliedDesign(ficha(thanks = "¡Vuelve pronto!"), logoFile = null)) }.tactil()
         state.show(CustomerContent.Done(totalCents = 12_345, receiptUrl = "https://x"))
         pantalla(state)
-        onNodeWithText("¿Cómo quieres tu recibo?").assertIsDisplayed()
+        onNodeWithText("¿Cómo quieres tu ticket?").assertIsDisplayed()
         onNodeWithText("¡Vuelve pronto!").assertIsDisplayed()
         onAllNodesWithText("¡Gracias por tu compra!").assertCountEquals(0)
 
         state.setReceiptSend(CustomerDisplayState.ReceiptSend.Sent)
         avanzar()
 
-        onNodeWithText("¡Recibo enviado!").assertIsDisplayed()
+        onNodeWithText("¡Ticket enviado!").assertIsDisplayed()
         onNodeWithText("¡Vuelve pronto!").assertIsDisplayed()
         onAllNodesWithText("Gracias por tu compra").assertCountEquals(0)
     }

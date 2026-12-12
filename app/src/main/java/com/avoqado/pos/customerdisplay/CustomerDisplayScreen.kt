@@ -1183,7 +1183,7 @@ private fun DoneQrOnly(totalCents: Int, url: String?, lineaDeRedondeo: String? =
         url?.let { link ->
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
             Text(
-                text = "Escanea tu recibo",
+                text = "Escanea tu ticket",
                 fontSize = CdActionMain,
                 lineHeight = CdActionMain * 1.15f,
                 fontWeight = FontWeight.Bold,
@@ -1294,7 +1294,7 @@ private fun SentConfirmation() {
         Text(text = "✓", fontSize = 96.sp, color = com.avoqado.pos.designsystem.theme.Success, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
         Text(
-            text = "¡Recibo enviado!",
+            text = "¡Ticket enviado!",
             fontSize = CdTitle,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,
@@ -1332,7 +1332,7 @@ private fun DoneOptions(
         LineaDeRedondeo(lineaDeRedondeo)
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Text(
-            text = "¿Cómo quieres tu recibo?",
+            text = "¿Cómo quieres tu ticket?",
             fontSize = CdActionMain,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,

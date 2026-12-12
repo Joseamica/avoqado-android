@@ -78,7 +78,7 @@ class ReciboOpcionalEnLaEscenaTest {
             mainClock.advanceTimeBy(1_000)
             onNodeWithText("¡Gracias por tu compra!").assertIsDisplayed()
             onNodeWithText(money(12_345)).assertIsDisplayed()
-            listOf("¿Cómo quieres tu recibo?", "Escanea tu recibo", "o escanéalo con tu teléfono", "WhatsApp", "Correo")
+            listOf("¿Cómo quieres tu ticket?", "Escanea tu ticket", "o escanéalo con tu teléfono", "WhatsApp", "Correo")
                 .forEach { onAllNodesWithText(it, substring = true).assertCountEquals(0) }
         }
         soloGraciasYTotal()
