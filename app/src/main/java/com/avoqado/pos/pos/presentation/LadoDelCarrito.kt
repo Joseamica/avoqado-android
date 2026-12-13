@@ -33,4 +33,4 @@ fun FilaConElCarrito(modifier: Modifier = Modifier, content: @Composable RowScop
 /** Dónde se abre el panel que sale del lado del carrito (detalle de un renglón o de un producto). */
 @Composable
 fun ladoDelPanel(): Alignment =
-    if (LocalAjustesDelAparato.current.carritoALaIzquierda) AbsoluteAlignment.CenterLeft else Alignment.CenterEnd
+    if (LocalAjustesDelAparato.current.carritoALaIzquierda) AbsoluteAlignment.CenterLeft else AbsoluteAlignment.CenterRight

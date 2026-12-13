@@ -29,6 +29,7 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     var familyId by rememberSaveable { mutableStateOf<String?>(null) }
     var sourceId by rememberSaveable { mutableStateOf<String?>(null) }
     var scanner by rememberSaveable { mutableStateOf(false) }
+    var codigoDoble by rememberSaveable { mutableStateOf<String?>(null) }
     val families = remember(catalog) { familiasDe(catalog) }
     val selected = state.returned.filter { it.quantity > 0 }
     val struckProductIds = selected.mapNotNull { it.item.productId }.toSet()
@@ -38,7 +39,7 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SearchPillField(query, { query = it }, TextosCambio.BUSCAR, Modifier.weight(1f))
+                    SearchPillField(query, { query = it; codigoDoble = null }, TextosCambio.BUSCAR, Modifier.weight(1f))
                     IconButton(onClick = { scanner = true }) { Icon(Icons.Filled.QrCodeScanner, TextosCambio.ESCANEAR) }
                 }
             }
@@ -61,6 +62,7 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
                     }
                 }
             }
+            codigoDoble?.let { aviso -> item { Text(aviso, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error) } }
             item { Text(TextosCambio.TODOS_PRODUCTOS, style = MaterialTheme.typography.labelLarge) }
             if (loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
             if (error != null) item {
@@ -92,11 +94,16 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
             val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
             LaunchedEffect(ciclo) {
                 ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                    viewModel.codigosEscaneados.collect { leido -> query = viewModel.lecturaParaBuscar(leido); scanner = false }
+                    viewModel.codigosEscaneados.collect { leido ->
+                        val buscar = viewModel.lecturaParaBuscar(leido)
+                        query = buscar.orEmpty()
+                        codigoDoble = if (buscar == null) com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(leido.texto.trim(), leido.lecturaUs.orEmpty().trim()) else null
+                        scanner = false
+                    }
                 }
             }
             // Con lector integrado (Sunmi) abre con la cámara apagada: la cámara lo duerme (Codex código r1 #4).
-            BarcodeScannerView(onBarcodeScanned = { code -> query = code; scanner = false }, onDismiss = { scanner = false },
+            BarcodeScannerView(onBarcodeScanned = { code -> query = code; codigoDoble = null; scanner = false }, onDismiss = { scanner = false },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() })
         }
     }

@@ -1,13 +1,15 @@
 package com.avoqado.pos.payment.presentation
 
 import android.content.Context
-import android.media.RingtoneManager
 import com.avoqado.pos.settings.domain.PreferenciasDelAparato
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** Reemplazo de WINDOWS: misma firma que el de ANDROID, sin `ToneGenerator`; toca el sonido de notificación del sistema. */
+/**
+ * Reemplazo de WINDOWS: misma firma que el de ANDROID, sin `ToneGenerator`. Toca el bip del sistema, no el sonido de notificación:
+ * ése es el de los pedidos en línea y la cajera creería que llegó un pedido (Codex código r2 #1).
+ */
 @Singleton
 class SonidoDeNoCobro @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -15,6 +17,6 @@ class SonidoDeNoCobro @Inject constructor(
 ) {
     fun sonar() {
         if (!preferencias.ajustes.value.sonarSiNoSeCobra) return
-        runCatching { RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION))?.play() }
+        runCatching { java.awt.Toolkit.getDefaultToolkit().beep() }
     }
 }

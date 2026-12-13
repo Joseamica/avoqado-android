@@ -2,10 +2,9 @@ package com.avoqado.pos.payment.presentation
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import com.avoqado.pos.payment.data.model.PaymentErrorSource
 import com.avoqado.pos.payment.data.model.PaymentFlowState
@@ -30,13 +29,22 @@ val LocalTonoDeNoCobro = staticCompositionLocalOf<() -> Unit> { {} }
  * (el aviso está pintado; el sonido es justo para quien no está mirando; Codex código r1 #1, decidido).
  */
 @Composable
-fun TonoDeNoCobro(clave: String?) {
+fun TonoDeNoCobro(clave: String?, sonada: MutableState<String?> = rememberTonoSonado(clave)) {
     val tono = LocalTonoDeNoCobro.current
-    var sonada by rememberSaveable { mutableStateOf<String?>(null) }
     LaunchedEffect(clave) {
-        if (clave == null) sonada = null
-        else if (clave != sonada) { sonada = clave; tono() }
+        if (clave != null && clave != sonada.value) { sonada.value = clave; tono() }
     }
+}
+
+/**
+ * Lo que ya sonó, y se olvida cuando el aviso se quita. Va arriba de la pantalla, antes de las hojas que la reemplazan (saldo):
+ * taparla y destaparla no repite el tono (Codex código r2 #3).
+ */
+@Composable
+fun rememberTonoSonado(clave: String?): MutableState<String?> {
+    val sonada = rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(clave) { if (clave == null) sonada.value = null }
+    return sonada
 }
 
 /** El aviso rojo del cobro: el error de la terminal ([suenaElNoCobro]) y, en una mesa, el rechazo del último pago. */

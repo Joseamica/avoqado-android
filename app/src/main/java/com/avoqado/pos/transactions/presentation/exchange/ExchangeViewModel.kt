@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
 import com.avoqado.pos.transactions.data.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
@@ -183,9 +184,22 @@ class ExchangeViewModel @Inject constructor(
         recalculate()
     }
 
-    /** La lectura de la pistola que se busca: la del aparato y, si no encuentra nada, la del teclado de EE. UU. (como Cobrar y Mesas). */
-    fun lecturaParaBuscar(codigo: com.avoqado.pos.pos.data.CodigoLeido): String =
-        codigo.lecturaUs?.takeIf { searchProducts(codigo.texto).isEmpty() && searchProducts(it).isNotEmpty() } ?: codigo.texto
+    /**
+     * Qué se busca con lo que leyó la pistola, con la misma regla que Cobrar (`conLasDosLecturas`, por códigos exactos): la lectura del
+     * aparato; la del teclado de EE. UU. sólo si la del aparato no es código de nada; y si cada una es un producto distinto, no se
+     * adivina: `null` (Codex código r2 #5).
+     */
+    fun lecturaParaBuscar(codigo: com.avoqado.pos.pos.data.CodigoLeido): String? {
+        val enIngles = codigo.lecturaUs ?: return codigo.texto
+        val delAparato = products.value.coincidenciasDeLaLectura(codigo.texto)
+        val deLaOtra = products.value.coincidenciasDeLaLectura(enIngles)
+        return when {
+            delAparato.isNotEmpty() -> codigo.texto.takeIf { deLaOtra.all { p -> delAparato.any { it.id == p.id } } }
+            deLaOtra.size > 1 -> null
+            deLaOtra.size == 1 -> enIngles
+            else -> codigo.texto
+        }
+    }
 
     fun searchProducts(query: String): List<Product> =
         (productsRepository.searchProducts(query) + products.value.filter { query.isNotBlank() && it.barcode.equals(query, ignoreCase = true) })

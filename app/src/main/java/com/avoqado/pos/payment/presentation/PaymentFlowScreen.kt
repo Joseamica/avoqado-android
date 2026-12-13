@@ -192,6 +192,8 @@ fun PaymentFlowScreen(
     // tarjeta rechazada, por ejemplo), se suelta, igual que con «Cancelar» (Codex r4 #6).
     val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel() }
     val state by viewModel.state.collectAsState()
+    // Ajustes › Sonidos: lo que ya sonó vive aquí arriba, antes de las hojas que reemplazan la pantalla (Codex código r2 #3).
+    val tonoSonado = rememberTonoSonado(claveDelTonoDelCobro(state))
     val pagoMixtoDisponible by viewModel.pagoMixtoDisponible.collectAsState()
     val cuentaMixta by viewModel.estadoDeLaCuenta.collectAsState()
     val preparacionActual by viewModel.preparacionDeMesa.collectAsState()
@@ -579,7 +581,7 @@ fun PaymentFlowScreen(
     ) {
         // Ajustes › Sonidos: el tono del aviso rojo de la terminal. Aquí (pasadas las hojas que tapan el cobro) y no dentro del
         // aviso, para que acomodar la pantalla no lo repita (Codex código r1 #2).
-        TonoDeNoCobro(claveDelTonoDelCobro(state))
+        TonoDeNoCobro(claveDelTonoDelCobro(state), tonoSonado)
         val abonoAbierto = idDelPagoAbierto?.let { id -> cuentaMixta?.pagos?.firstOrNull { it.paymentId == id } }
         val montoDeTarjeta = montoParaTerminal
         if (abonoAbierto != null && puedeEditarPreparacion(state)) {

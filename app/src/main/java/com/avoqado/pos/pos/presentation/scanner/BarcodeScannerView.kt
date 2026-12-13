@@ -16,6 +16,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -346,11 +347,19 @@ fun BarcodeScannerView(
                 .padding(AvoqadoTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
-            Text(
-                text = manualTitle,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = manualTitle,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.weight(1f),
+                )
+                // Ajustes › Escáner con la cámara apagado: la salida a la cámara, junto al título: el teclado ni el poco alto la
+                // tapan (Codex código r1 #3 y r2 #4).
+                if (!usarCamara && !lectorIntegrado) {
+                    androidx.compose.material3.TextButton(onClick = { usarCamara = true }) { Text("Usar cámara") }
+                }
+            }
             OutlinedTextField(
                 value = manualCode,
                 onValueChange = { manualCode = it },
@@ -375,12 +384,6 @@ fun BarcodeScannerView(
                 enabled = manualCode.isNotBlank() && !hasScanned,
                 onClick = { submitCode(manualCode) },
             )
-            // Ajustes › Escáner con la cámara apagado: la salida a la cámara va aquí, donde nada la tapa (Codex código r1 #3).
-            if (!usarCamara && !lectorIntegrado) {
-                androidx.compose.material3.TextButton(onClick = { usarCamara = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
-                    Text("Usar cámara")
-                }
-            }
         }
     }
 }

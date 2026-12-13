@@ -24,7 +24,7 @@ com/avoqado/pos/printing/data/SunmiInnerPrinter.kt              # reemplazo: imp
 com/avoqado/pos/printing/data/UsbPrinterManager.kt              # reemplazo: USB host de Android | huella: 940752b42e8fc20a9363fe4c04c6b8ee2e6f8605e66edc1f2cf8ae95a3e99730
 com/avoqado/pos/printing/data/AreaTicketPdfGenerator.kt         # reemplazo: android.graphics.pdf | huella: 568ac1dc894b10ba5ff166b9fee1561f2f53c1474bc41c6218d168c23793900d
 com/avoqado/pos/scale/UsbSerialScaleManager.kt                  # reemplazo: báscula por un puerto COM de Windows (escritorio/bascula/), misma lógica de tramas | huella: 71997fa94f2cfa6a6d94f3b90298c8cd20aa8924f416407d79d5c6c7f27ed315
-com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: 972d7bedbfdc8c10995cd382d8470eec6df5b5706b06b7af5d85deba22b2b87c
+com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: 05aa4287b41967685fc3b8d22344a63ad44a57ef49b81df7bd3be9422854b291
 com/avoqado/pos/settings/domain/ScreenPinningManager.kt         # reemplazo: fijar pantalla (modo kiosco) de Android | huella: d23efb3da30e0a9846ac6f9183d9b6504d24ed380120d25a604d577a8e240228
 com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: CameraX (selfie de entrada); en la PC la entrada queda «Sin foto» | huella: 100b7b87012b167df527ac2fd0b293a347cf3590e7ee9c6eb0bb28eb5494969d
 #
