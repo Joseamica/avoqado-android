@@ -186,7 +186,8 @@ class ExchangeViewModel @Inject constructor(
     /**
      * Lo que enseña la búsqueda de «Cambio». La pistola sólo LLENA la búsqueda y la cajera toca el producto, así que no se adivina
      * cuál de las dos lecturas es la buena (la del aparato y la del teclado de EE. UU.): se buscan las dos y sale lo de cada una; lo
-     * que no se puede elegir sale en gris, como en cualquier búsqueda (Codex código r2 #5, r3 #1 y r4 #1: adivinar abría esquinas).
+     * agotado y lo que se devuelve salen en gris, y lo que «Cambio» no maneja (por peso, servicios) no sale, como siempre (Codex
+     * código r2 #5, r3 #1 y r4 #1: adivinar abría esquinas).
      */
     fun buscarLecturas(lecturas: List<String>): List<Product> = lecturas.flatMap(::searchProducts).distinctBy { it.id }
 

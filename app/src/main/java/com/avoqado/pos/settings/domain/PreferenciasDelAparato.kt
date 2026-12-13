@@ -3,10 +3,12 @@ package com.avoqado.pos.settings.domain
 import android.content.Context
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.compositionLocalOf
+import androidx.annotation.VisibleForTesting
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executors
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -44,21 +46,29 @@ class PreferenciasDelAparato @Inject constructor(@ApplicationContext context: Co
     )
     val ajustes: StateFlow<AjustesDelAparato> = _ajustes.asStateFlow()
 
+    /** Un solo hilo, en orden: `commit()` en el hilo de la pantalla la puede trabar si el disco tarda (Codex código r5 #2). */
+    @VisibleForTesting
+    internal var enSegundoPlano: (Runnable) -> Unit =
+        Executors.newSingleThreadExecutor { Thread(it, "ajustes-del-aparato").apply { isDaemon = true } }::execute
+
     /**
      * La pantalla cambia sólo si el aparato lo guardó: en WINDOWS un disco lleno deja todo como estaba (y sale «No se pudo
      * guardar»), y la pantalla no puede enseñar un ajuste que al reabrir desaparece (Codex código r4 #4). En ANDROID un `commit`
      * fallido ya cambió la memoria de las preferencias, pero aquí nadie la vuelve a leer: manda [_ajustes], que se queda igual.
+     * Cada cambio parte de lo último guardado, así dos toques seguidos no se pisan.
      */
-    fun cambiar(cambio: (AjustesDelAparato) -> AjustesDelAparato) {
-        val nuevos = cambio(_ajustes.value)
-        val guardado = prefs.edit()
-            .putString(KEY_ASPECTO, nuevos.aspecto.name)
-            .putBoolean(KEY_CARRITO_IZQUIERDA, nuevos.carritoALaIzquierda)
-            .putBoolean(KEY_ESCANER_CAMARA, nuevos.escanerConCamara)
-            .putBoolean(KEY_SONAR_NO_COBRO, nuevos.sonarSiNoSeCobra)
-            .commit()
-        if (guardado) _ajustes.value = nuevos
-    }
+    fun cambiar(cambio: (AjustesDelAparato) -> AjustesDelAparato) = enSegundoPlano(
+        Runnable {
+            val nuevos = cambio(_ajustes.value)
+            val guardado = prefs.edit()
+                .putString(KEY_ASPECTO, nuevos.aspecto.name)
+                .putBoolean(KEY_CARRITO_IZQUIERDA, nuevos.carritoALaIzquierda)
+                .putBoolean(KEY_ESCANER_CAMARA, nuevos.escanerConCamara)
+                .putBoolean(KEY_SONAR_NO_COBRO, nuevos.sonarSiNoSeCobra)
+                .commit()
+            if (guardado) _ajustes.value = nuevos
+        },
+    )
 
     private companion object {
         const val KEY_ASPECTO = "aspecto"

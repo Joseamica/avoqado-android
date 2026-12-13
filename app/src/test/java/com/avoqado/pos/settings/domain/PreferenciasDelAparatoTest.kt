@@ -9,6 +9,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** Lo que ESTE aparato recuerda de sí mismo (Ajustes › Este aparato). Patrón de `KdsPrefsTest`. */
 class PreferenciasDelAparatoTest {
@@ -35,7 +37,7 @@ class PreferenciasDelAparatoTest {
 
     @Test
     fun `cambiar guarda y una instancia nueva lo lee igual`() {
-        val p = PreferenciasDelAparato(context)
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = Runnable::run }
         p.cambiar { it.copy(aspecto = Aspecto.OSCURO, carritoALaIzquierda = true, escanerConCamara = false, sonarSiNoSeCobra = false) }
         val esperado = AjustesDelAparato(Aspecto.OSCURO, carritoALaIzquierda = true, escanerConCamara = false, sonarSiNoSeCobra = false)
         assertEquals(esperado, p.ajustes.value)
@@ -44,10 +46,24 @@ class PreferenciasDelAparatoTest {
 
     @Test
     fun `si el aparato no lo guarda la pantalla se queda como estaba (Codex codigo r4 #4)`() {
-        val p = PreferenciasDelAparato(context)
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = Runnable::run }
         every { editor.commit() } returns false
         p.cambiar { it.copy(aspecto = Aspecto.OSCURO, sonarSiNoSeCobra = false) }
         assertEquals(AjustesDelAparato(), p.ajustes.value)
+    }
+
+    @Test
+    fun `guardar no traba la pantalla - se escribe en otro hilo y luego se ve (Codex codigo r5 #2)`() {
+        val listo = CountDownLatch(1)
+        var hiloDelGuardado: Thread? = null
+        every { editor.commit() } answers { hiloDelGuardado = Thread.currentThread(); listo.countDown(); true }
+        val p = PreferenciasDelAparato(context)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        assertTrue(listo.await(5, TimeUnit.SECONDS))
+        assertTrue(hiloDelGuardado != Thread.currentThread())
+        val hasta = System.currentTimeMillis() + 5_000
+        while (p.ajustes.value.aspecto != Aspecto.OSCURO && System.currentTimeMillis() < hasta) Thread.sleep(5)
+        assertEquals(Aspecto.OSCURO, p.ajustes.value.aspecto)
     }
 
     @Test
