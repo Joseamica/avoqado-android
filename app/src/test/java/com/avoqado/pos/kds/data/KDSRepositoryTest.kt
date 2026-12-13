@@ -214,12 +214,12 @@ class KDSRepositoryTest {
     }
 
     @Test
-    fun `un pedido de la tienda web (PICKUP) dice Para recoger y uno de app de delivery sigue diciendo Delivery`() = runTest {
+    fun `un pedido de la tienda web (PICKUP) dice Para recoger y uno de app de delivery dice A domicilio`() = runTest {
         server.enqueue(MockResponse().setBody(lista(comanda().replace("\"DINE_IN\"", "\"PICKUP\""), comanda().replace("\"DINE_IN\"", "\"DELIVERY\""))))
 
         val tipos = repo.fetchOrders("st-barra").getOrThrow().map { it.orderType }
 
-        assertEquals(listOf("Para recoger", "Delivery"), tipos)
+        assertEquals(listOf("Para recoger", "A domicilio"), tipos)
     }
 
     @Test

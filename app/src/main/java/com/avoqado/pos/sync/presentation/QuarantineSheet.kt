@@ -354,7 +354,7 @@ fun QuarantineSheet(
                             Column(Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                                 Text("Cobro sin confirmar", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Text(formatMoney(payment.amountCents), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
-                                payment.orderNumber?.let { Text("Orden $it", style = MaterialTheme.typography.bodyMedium) }
+                                payment.orderNumber?.let { Text("Folio $it", style = MaterialTheme.typography.bodyMedium) }
                                 ReferenciaDeRevision("Folio ${payment.id.take(8)}", formatTime(payment.createdAt), abierto, { abierto = !abierto })
                                 viewModel.loVendido(payment)?.let { Text(it, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium) }
                                 Text(viewModel.paymentResolutionHint(payment), style = MaterialTheme.typography.bodyMedium)

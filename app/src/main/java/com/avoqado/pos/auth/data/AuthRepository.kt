@@ -135,7 +135,7 @@ class AuthRepository @Inject constructor(
 
         if (primaryVenue == null) {
             Log.e("🔐", "Login failed: no venues")
-            return LoginResult.Error("No tienes acceso a ningún establecimiento.")
+            return LoginResult.Error("No tienes acceso a ninguna sucursal.")
         }
 
         // Save session data (y la lista de venues del MISMO login, en el mismo paso: D4)
@@ -723,7 +723,7 @@ class AuthRepository @Inject constructor(
                 body.contains("locked", ignoreCase = true) ->
                     "Cuenta bloqueada temporalmente. Intenta de nuevo más tarde."
                 body.contains("NO_VENUE_ACCESS", ignoreCase = true) ->
-                    "No tienes acceso a ningún establecimiento."
+                    "No tienes acceso a ninguna sucursal."
                 // Cualquier otro rechazo (negocio suspendido o cerrado, alta sin terminar…) trae en `message` qué pasa
                 // y qué hacer: se muestra tal cual. «Acceso denegado.» a secas no le decía nada al dueño (D7, 26-oct).
                 else -> mensajeDelCuerpo(body) ?: "Acceso denegado."

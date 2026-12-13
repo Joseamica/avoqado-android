@@ -60,7 +60,7 @@ fun VenueSwitcherSheet(
                 .padding(horizontal = AvoqadoTheme.spacing.lg),
         ) {
             Text(
-                text = "Seleccionar establecimiento",
+                text = "Seleccionar sucursal",
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.lg),
             )

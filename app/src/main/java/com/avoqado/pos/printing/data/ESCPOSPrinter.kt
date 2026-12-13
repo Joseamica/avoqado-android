@@ -777,7 +777,7 @@ class ESCPOSPrinter(
         // Order info
         setAlignment(TextAlignment.LEFT)
         setBold(true)
-        printTwoColumns("Orden #:", ticket.orderNumber)
+        printTwoColumns("Folio:", ticket.orderNumber)
         setBold(false)
         printTwoColumns("Hora:", ticket.formattedTime)
         printTwoColumns("Tipo:", ticket.orderType)

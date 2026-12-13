@@ -186,7 +186,7 @@ class OrdersReimprimirComandaTest {
         val viewModel = createViewModel()
         viewModel.selectOrder("orden-1")
         viewModel.reimprimirComanda("orden-1")
-        assertEquals("No hay artículos para reimprimir en este pedido", viewModel.mensajeDeReimpresion.value)
+        assertEquals("No hay artículos para reimprimir en esta cuenta", viewModel.mensajeDeReimpresion.value)
     }
 
     /**
