@@ -284,7 +284,7 @@ internal fun estadoDelDetalle(
         EstadoDelDetalle.Detalle(ultimo)
     isLoadingDetail -> EstadoDelDetalle.Cargando
     selectedOrder?.id == selectedOrderId -> EstadoDelDetalle.Detalle(selectedOrder)
-    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar el pedido")
+    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar la venta")
 }
 
 /**
@@ -438,7 +438,7 @@ private fun OrderListView(
             CircleBackButton(onClick = onBack)
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Pedidos",
+                text = "Ventas",
                 style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f),
             )
@@ -613,7 +613,7 @@ private fun OrderDetailPanel(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Selecciona un pedido",
+                        text = "Selecciona una venta",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -669,7 +669,7 @@ fun OrderDetailView(
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             }
             Text(
-                text = if (order.esCuentaDeTarjetas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Pedido #${order.orderNumber}",
+                text = if (order.esCuentaDeTarjetas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Folio ${order.orderNumber}",
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -1497,7 +1497,7 @@ private fun OrderSearchBar(
             onValueChange = onValueChange,
             placeholder = {
                 Text(
-                    "Buscar por número de orden...",
+                    "Buscar por folio...",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -1552,13 +1552,13 @@ private fun OrdersEmptyState() {
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
             Text(
-                text = "No hay pedidos",
+                text = "No hay ventas",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "No se encontraron pedidos para los filtros seleccionados",
+                text = "No se encontraron ventas con los filtros seleccionados",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

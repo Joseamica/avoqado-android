@@ -251,5 +251,5 @@ internal fun nombreDeProveedor(codigo: String?): String = when (codigo) {
     "RAPPI" -> "Rappi"
     "UBER_EATS" -> "Uber Eats"
     "DIDI_FOOD" -> "DiDi Food"
-    else -> "delivery"
+    else -> "reparto"
 }

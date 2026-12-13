@@ -283,7 +283,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             subject.loadCheck(); advanceUntilIdle()
             assertNull(subject.check.value); assertFalse(subject.chequeAlDia.value)
-            assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta.", subject.motivoDePreCuentaAhora())
+            assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la precuenta.", subject.motivoDePreCuentaAhora())
         } finally { subject.viewModelScope.cancel() }
     }
 

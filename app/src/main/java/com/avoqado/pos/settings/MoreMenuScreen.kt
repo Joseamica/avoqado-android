@@ -628,7 +628,7 @@ fun MoreMenuScreen(
             if (visible(PreferenciasDelMenu.PEDIDOS)) add(
                 MenuEntry(
                     icon = Icons.AutoMirrored.Outlined.ReceiptLong,
-                    label = "Pedidos",
+                    label = "Ventas",
                     onClick = {
                         // Botón normal: sin filtro, igual que siempre (Task 7b).
                         ordersInitialStatusFilter = null

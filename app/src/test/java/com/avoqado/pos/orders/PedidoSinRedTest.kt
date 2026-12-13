@@ -90,26 +90,26 @@ class PedidoSinRedTest {
     @Test fun `sin red no dice que el pedido no existe`() = runTest {
         val r = repo { throw UnknownHostException("sin red") }
         r.loadOrderDetail("B")
-        assertEquals("Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
+        assertEquals("Sin conexión: para ver esta venta necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
         assertNull(r.selectedOrder.value)
     }
 
     @Test fun `un 404 sigue diciendo que no se encontro`() = runTest {
         val r = repo { http(it, 404, """{"success":false,"message":"Order not found"}""") }
         r.loadOrderDetail("B")
-        assertEquals("No se encontró la orden", r.errorMessage.value)
+        assertEquals("No se encontró la venta", r.errorMessage.value)
     }
 
     @Test fun `un 500 no dice que el pedido no existe`() = runTest {
         val r = repo { http(it, 500, """{"message":"boom"}""") }
         r.loadOrderDetail("B")
-        assertEquals("Error al cargar detalle de orden", r.errorMessage.value)
+        assertEquals("No se pudo cargar la venta", r.errorMessage.value)
     }
 
     @Test fun `un 200 sin pedido no dice que no existe`() = runTest {
         val r = repo { http(it, 200, """{"success":true}""") }
         r.loadOrderDetail("B")
-        assertEquals("Error al cargar detalle de orden", r.errorMessage.value)
+        assertEquals("No se pudo cargar la venta", r.errorMessage.value)
     }
 
     /** Codex r1 #1: la conexión se corta al leer el cuerpo. */
@@ -126,14 +126,14 @@ class PedidoSinRedTest {
     @Test fun `un 500 que se corta al leer no dice Sin conexion`() = runTest {
         val r = repo { http(it, 500, "").newBuilder().body(cuerpoQueSeCorta).build() }
         r.loadOrderDetail("B")
-        assertEquals("Error al cargar detalle de orden", r.errorMessage.value)
+        assertEquals("No se pudo cargar la venta", r.errorMessage.value)
     }
 
     @Test fun `un 200 que se corta al leer es sin red`() = runTest {
         val r = repo { http(it, 200, "").newBuilder().body(cuerpoQueSeCorta).build() }
         r.loadOrderDetail("B")
         assertEquals("B", r.detalleSinRed.value)
-        assertEquals("Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
+        assertEquals("Sin conexión: para ver esta venta necesitas internet. Se abre solo al volver la conexión.", r.errorMessage.value)
     }
 
     /** Codex r2 #3: cerrar «Pedidos» corta la consulta, y con ella la llamada (su 403 no sale encima de otra pantalla). */
@@ -778,7 +778,7 @@ class PedidoSinRedTest {
         detalle = { http(it, 404, """{"message":"x"}""") }
         q.loadOrderDetail("A", reintento = true)
         assertNull("404: el pedido ya no existe", q.selectedOrder.value)
-        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("No se encontró la orden"), estado(q, otro, cobrando = false))
+        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("No se encontró la venta"), estado(q, otro, cobrando = false))
         assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Detalle(otro), estado(q, otro, cobrando = true))
     }
 
@@ -928,7 +928,7 @@ class PedidoSeAbreAlVolverLaRedTest {
         io.mockk.coEvery { nadieContesta() } answers { nadie }
     }
     private lateinit var vm: com.avoqado.pos.orders.presentation.OrdersViewModel
-    private val sinRed = "Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión."
+    private val sinRed = "Sin conexión: para ver esta venta necesitas internet. Se abre solo al volver la conexión."
     private var consultas = 0
 
     @org.junit.Before fun armar() {
@@ -993,10 +993,10 @@ class PedidoSeAbreAlVolverLaRedTest {
         backgroundScope.launch { vm.reabrirAlVolverLaRed() }
         responde("X") { null }
         vm.selectOrder("X"); runCurrent()
-        assertEquals("No se encontró la orden", vm.errorMessage.value)
+        assertEquals("No se encontró la venta", vm.errorMessage.value)
         responde("Y") { throw com.avoqado.pos.core.data.network.LecturaFallida(com.avoqado.pos.core.data.network.FalloDeLectura.SERVIDOR) }
         vm.selectOrder("Y"); runCurrent()
-        assertEquals("Error al cargar detalle de orden", vm.errorMessage.value)
+        assertEquals("No se pudo cargar la venta", vm.errorMessage.value)
         advanceTimeBy(300_000); runCurrent()
         assertEquals(2, consultas)
     }
@@ -1095,7 +1095,7 @@ class PedidoSeAbreAlVolverLaRedTest {
         vm.selectOrder("A"); runCurrent()
         responde("A") { throw com.avoqado.pos.core.data.network.LecturaFallida(com.avoqado.pos.core.data.network.FalloDeLectura.SERVIDOR) }
         vm.selectOrder("A"); runCurrent()
-        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("Error al cargar detalle de orden"),
+        assertEquals(com.avoqado.pos.orders.presentation.EstadoDelDetalle.Fallo("No se pudo cargar la venta"),
             com.avoqado.pos.orders.presentation.estadoDelDetalle(com.avoqado.pos.orders.presentation.HostDelDetalle.TABLETA,
                 vm.selectedOrderId.value, vm.isLoadingDetail.value, vm.selectedOrder.value, vm.errorMessage.value))
     }
@@ -1155,7 +1155,7 @@ class PedidoSeAbreAlVolverLaRedTest {
         vm.selectOrder("A"); runCurrent() // la respuesta 5xx primero…
         alcanzable.value = false; runCurrent() // …y la bandera después
         io.mockk.coVerify(exactly = 0) { repository.alPerderLaRed() }
-        assertEquals("como develop", "Error al cargar detalle de orden", vm.errorMessage.value)
+        assertEquals("como develop", "No se pudo cargar la venta", vm.errorMessage.value)
         assertNull(vm.lista.value.aviso)
     }
 

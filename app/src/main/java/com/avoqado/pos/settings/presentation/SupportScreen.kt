@@ -365,7 +365,7 @@ private val faqItems = listOf(
     ),
     FaqItem(
         question = "¿Cómo proceso un reembolso?",
-        answer = "Ve a Pedidos, selecciona la transaccion y toca \"Reembolsar\". Puedes hacer reembolsos parciales o totales.",
+        answer = "Ve a Ventas, selecciona la venta y toca \"Reembolsar\". Puedes hacer reembolsos parciales o totales.",
     ),
     FaqItem(
         question = "¿Cómo agrego un producto?",

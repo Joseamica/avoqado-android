@@ -1874,7 +1874,7 @@ class CartViewModel @Inject constructor(
                     aplicarVendedores(staff)
                 },
                 onFailure = { error ->
-                    _staffError.value = error.message ?: "No se pudo cargar staff"
+                    _staffError.value = error.message ?: "No se pudo cargar el personal"
                 },
             )
             _isStaffLoading.value = false

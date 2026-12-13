@@ -40,7 +40,7 @@ import java.io.IOException
 private const val TAG = "🧾 OrdersRepo"
 
 /** D22: un pedido que no se pudo abrir porque nadie contestó. Con «Pedidos» a la vista, [com.avoqado.pos.orders.presentation.OrdersViewModel.reabrirAlVolverLaRed] lo vuelve a pedir. */
-internal const val TEXTO_PEDIDO_SIN_RED = "Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión."
+internal const val TEXTO_PEDIDO_SIN_RED = "Sin conexión: para ver esta venta necesitas internet. Se abre solo al volver la conexión."
 
 /**
  * D12: cuánto prueba una lectura de la lista. Sólo la página 1 SIN búsqueda y con «Todos» o «Abiertas» puede retirar ausentes
@@ -491,7 +491,7 @@ class OrdersRepository(
             l._selectedOrder.value = detail
             l._detalleSinRed.value = null
             if (detail == null) {
-                l._errorMessage.value = "No se encontró la orden"
+                l._errorMessage.value = "No se encontró la venta"
             } else if (reintento) {
                 l._errorMessage.value = null // el «Sin conexión…» que se quedó a la vista mientras consultaba
             }
@@ -525,7 +525,7 @@ class OrdersRepository(
             // Como antes de D22 (ahí el fallo llegaba como `null`): volver a pedir el pedido que se ve y fallar enseña el
             // fallo, no la foto anterior sin aviso (Codex r5).
             l._selectedOrder.value = null
-            l._errorMessage.value = if (sinRed) TEXTO_PEDIDO_SIN_RED else "Error al cargar detalle de orden"
+            l._errorMessage.value = if (sinRed) TEXTO_PEDIDO_SIN_RED else "No se pudo cargar la venta"
             l._detalleSinRed.value = orderId.takeIf { sinRed }
         } finally {
             if (l.detalleSolicitado == solicitud) l._isLoadingDetail.value = false

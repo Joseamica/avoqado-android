@@ -2771,10 +2771,10 @@ internal fun TableActionsPanel(
                     modifier = Modifier.weight(1f),
                 )
                 ActionPill(
-                    label = if (isReprinting) "Reimprimiendo…" else "Volver a imprimir pedido",
+                    label = if (isReprinting) "Reimprimiendo…" else "Volver a imprimir comanda",
                     enabled = puedeReimprimir && !isReprinting,
                     blockedReason = if (isReprinting) null else if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA
-                        else "Aún no se ha enviado ningún pedido a cocina.",
+                        else "Aún no se ha enviado ninguna comanda a cocina.",
                     onBlocked = onBlocked,
                     onClick = onReprintComandas,
                     modifier = Modifier.weight(1f),

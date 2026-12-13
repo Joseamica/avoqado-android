@@ -49,8 +49,8 @@ class FrenoConRechazosTest {
         )
         assertEquals(
             "Hay 2 operaciones pendientes: 1 operación por revisar y 1 más. Sincroniza o resuelve lo demás y " +
-                "resuelve lo rechazado en Ventas › Pendientes › «Otras operaciones y revisiones anteriores» antes de cambiar de establecimiento.",
-            textoDelFrenoConRechazos(total = 2, rechazadas = 1, puedeResolver = true, antesDe = "cambiar de establecimiento"),
+                "resuelve lo rechazado en Ventas › Pendientes › «Otras operaciones y revisiones anteriores» antes de cambiar de sucursalto.",
+            textoDelFrenoConRechazos(total = 2, rechazadas = 1, puedeResolver = true, antesDe = "cambiar de sucursalto"),
         )
     }
 

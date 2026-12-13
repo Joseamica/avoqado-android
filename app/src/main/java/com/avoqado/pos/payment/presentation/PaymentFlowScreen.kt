@@ -1255,14 +1255,14 @@ fun PaymentFlowScreen(
     when (val aviso = comandaWarning) {
         is EstadoDeComanda.Insistiendo -> AvoqadoWarningToast(
             message = "Reintentando la comanda",
-            subtitle = "${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber} · " +
+            subtitle = "${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber} · " +
                 "intento ${aviso.intento} de ${aviso.de}",
             // 🔴 Sin botones: se cierra SOLO a los 2.6 s (y con Atrás / tocar fuera). Ese cierre no es «Ya la canté»:
             // sólo oculta. Si resolviera, soltaría la libreta de OTRA comanda y cerraría sus entregas (KDS 3.5, N-I1).
             onDismiss = { viewModel.ocultarAvisoDeComanda() },
         )
         is EstadoDeComanda.NoSalio -> AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber}",
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
             subtitle = aviso.causa ?: "La impresora no respondió.",
             // 🔴 Sin trabajo pendiente no hay nada que reenviar (camino legado, o todas las
             // estaciones SALTADAS por no tener impresora): ofrecer el botón lo dejaría MUERTO
