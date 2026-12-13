@@ -1310,7 +1310,7 @@ fun MoreMenuScreen(
                     version = com.avoqado.pos.BuildConfig.VERSION_NAME,
                     esEscritorio = contexto.esEscritorio,
                     esSunmi = contexto.esSunmi,
-                ) { url -> runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }.isSuccess }
+                ) { url -> runCatching { context.startActivity(com.avoqado.pos.settings.ajustes.intentDeLaTienda(url)) }.isSuccess }
             }),
         )
         VentanaDeAjustes(

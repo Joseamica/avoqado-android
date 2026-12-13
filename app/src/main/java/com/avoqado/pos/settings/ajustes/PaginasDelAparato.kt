@@ -53,6 +53,15 @@ fun ligasDeLaTienda(esEscritorio: Boolean): List<String> =
     if (esEscritorio) listOf("https://apps.microsoft.com/detail/9PCZG05M3PVC")
     else listOf("market://details?id=com.avoqado.pos", "https://play.google.com/store/apps/details?id=com.avoqado.pos")
 
+/**
+ * La liga `market://` va directo a Google Play. Sin el paquete, una Samsung pregunta «Abrir con: Google Play Store / Galaxy Store»
+ * y en la Galaxy no está Avoqado (visto en la SAMSUNG del laboratorio, 13-dic). Sin Play, `startActivity` falla y sigue la web.
+ */
+fun intentDeLaTienda(url: String): android.content.Intent =
+    android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).apply {
+        if (url.startsWith("market:")) setPackage("com.android.vending")
+    }
+
 /** Las Sunmi no traen Play: su app se reparte por la tienda de Sunmi (`docs/proyectos/actualizador-del-pos.md`). */
 fun esSunmi(fabricante: String = Build.MANUFACTURER): Boolean = fabricante.trim().equals("SUNMI", ignoreCase = true)
 
