@@ -118,11 +118,11 @@ class OrdersSelectionLifetimeTest {
     @Test fun elFalloDeLaSolicitudVigenteSigueVisible() = runTest {
         coEvery { repository.fetchOrderDetail("A") } returns null
         vm.selectOrder("A"); runCurrent()
-        assertEquals("No se encontró la venta", vm.errorMessage.value)
+        assertEquals("No se encontró la cuenta", vm.errorMessage.value)
         assertFalse(vm.isLoadingDetail.value)
         coEvery { repository.fetchOrderDetail("A") } throws IllegalStateException("vigente")
         vm.selectOrder("A"); runCurrent()
-        assertEquals("No se pudo cargar la venta", vm.errorMessage.value)
+        assertEquals("No se pudo cargar la cuenta", vm.errorMessage.value)
         assertFalse(vm.isLoadingDetail.value)
     }
 
@@ -132,7 +132,7 @@ class OrdersSelectionLifetimeTest {
         }
         vm.selectOrder("B")
         if (excepcion) b.completeExceptionally(IllegalStateException("B vigente")) else b.complete(null)
-        val mensaje = if (excepcion) "No se pudo cargar la venta" else "No se encontró la venta"
+        val mensaje = if (excepcion) "No se pudo cargar la cuenta" else "No se encontró la cuenta"
         assertEquals("B", vm.selectedOrderId.value)
         assertFalse(vm.isLoadingDetail.value)
         assertEquals(EstadoDelDetalle.Fallo(mensaje), estadoDelDetalle(host, vm.selectedOrderId.value,
@@ -193,11 +193,11 @@ class OrdersDetailStateTableTest(private val fila: Int, private val host: String
             arrayOf<Any?>(10, "TELEFONO", null, true, "X", "Fallo literal", "LISTA", null),
             arrayOf<Any?>(11, "TELEFONO", null, true, "A", null, "LISTA", null),
             arrayOf<Any?>(12, "TELEFONO", null, true, "A", "Fallo literal", "LISTA", null),
-            arrayOf<Any?>(13, "TELEFONO", "X", false, null, null, "ERROR", "No se pudo cargar la venta"),
+            arrayOf<Any?>(13, "TELEFONO", "X", false, null, null, "ERROR", "No se pudo cargar la cuenta"),
             arrayOf<Any?>(14, "TELEFONO", "X", false, null, "Fallo literal", "ERROR", "Fallo literal"),
             arrayOf<Any?>(15, "TELEFONO", "X", false, "X", null, "DETALLE", null),
             arrayOf<Any?>(16, "TELEFONO", "X", false, "X", "Fallo literal", "DETALLE", null),
-            arrayOf<Any?>(17, "TELEFONO", "X", false, "A", null, "ERROR", "No se pudo cargar la venta"),
+            arrayOf<Any?>(17, "TELEFONO", "X", false, "A", null, "ERROR", "No se pudo cargar la cuenta"),
             arrayOf<Any?>(18, "TELEFONO", "X", false, "A", "Fallo literal", "ERROR", "Fallo literal"),
             arrayOf<Any?>(19, "TELEFONO", "X", true, null, null, "CARGANDO", null),
             arrayOf<Any?>(20, "TELEFONO", "X", true, null, "Fallo literal", "CARGANDO", null),
@@ -217,11 +217,11 @@ class OrdersDetailStateTableTest(private val fila: Int, private val host: String
             arrayOf<Any?>(34, "TABLETA", null, true, "X", "Fallo literal", "VACIO", null),
             arrayOf<Any?>(35, "TABLETA", null, true, "A", null, "VACIO", null),
             arrayOf<Any?>(36, "TABLETA", null, true, "A", "Fallo literal", "VACIO", null),
-            arrayOf<Any?>(37, "TABLETA", "X", false, null, null, "ERROR", "No se pudo cargar la venta"),
+            arrayOf<Any?>(37, "TABLETA", "X", false, null, null, "ERROR", "No se pudo cargar la cuenta"),
             arrayOf<Any?>(38, "TABLETA", "X", false, null, "Fallo literal", "ERROR", "Fallo literal"),
             arrayOf<Any?>(39, "TABLETA", "X", false, "X", null, "DETALLE", null),
             arrayOf<Any?>(40, "TABLETA", "X", false, "X", "Fallo literal", "DETALLE", null),
-            arrayOf<Any?>(41, "TABLETA", "X", false, "A", null, "ERROR", "No se pudo cargar la venta"),
+            arrayOf<Any?>(41, "TABLETA", "X", false, "A", null, "ERROR", "No se pudo cargar la cuenta"),
             arrayOf<Any?>(42, "TABLETA", "X", false, "A", "Fallo literal", "ERROR", "Fallo literal"),
             arrayOf<Any?>(43, "TABLETA", "X", true, null, null, "CARGANDO", null),
             arrayOf<Any?>(44, "TABLETA", "X", true, null, "Fallo literal", "CARGANDO", null),

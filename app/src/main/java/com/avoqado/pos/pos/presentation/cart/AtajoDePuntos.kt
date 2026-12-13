@@ -23,19 +23,19 @@ const val USAR_PUNTOS = "Usar puntos"
 const val USAR_PUNTOS_SIN_PRODUCTOS = "Agrega productos para usar los puntos."
 const val USAR_PUNTOS_SIN_CLIENTE = "Agrega el cliente para usar sus puntos."
 const val USAR_PUNTOS_YA_SE_INTENTO =
-    "Esta venta ya se mandó una vez a «Pagar después»: termínala desde Atajos › «Pagar después» y canjea los puntos en Más › Ventas."
+    "Esta venta ya se mandó una vez a «Pagar después»: termínala desde Atajos › «Pagar después» y canjea los puntos en Más › Cuentas."
 const val USAR_PUNTOS_SIN_PERMISO_DE_CUENTA = "No tienes permiso para dejar cuentas por cobrar. Pídeselo a tu gerente."
 const val USAR_PUNTOS_SIN_FILA =
-    "Con cupón, premio de sellos o un descuento que pide aprobación, usa «Pagar después» y canjea los puntos en Más › Ventas."
+    "Con cupón, premio de sellos o un descuento que pide aprobación, usa «Pagar después» y canjea los puntos en Más › Cuentas."
 const val USAR_PUNTOS_LEYENDO = "Leyendo los puntos del cliente…"
 const val USAR_PUNTOS_CLIENTE_CAMBIO = "El cliente cambió: vuelve a tocar «Usar puntos»."
 /** Sin red o con el SERVIDOR sin contestar (503), la cuenta queda en la fila de «Pagar después»: neutro para los dos (Codex r2/r3 #7). */
 fun usarPuntosCuentaEnLaFila(cliente: String) =
-    "La cuenta de $cliente quedó guardada en el aparato y se sube sola. Cuando suba, canjea los puntos en Más › Ventas."
+    "La cuenta de $cliente quedó guardada en el aparato y se sube sola. Cuando suba, canjea los puntos en Más › Cuentas."
 
 /** Lo que dice la ventana antes de *Continuar* (Codex r1 #3 y #7): la venta queda como cuenta por cobrar y los puntos se gastan al canjear. */
 fun explicacionDelAtajo(cliente: String) =
-    "Se guardará una cuenta por cobrar a nombre de $cliente y se abrirá en Ventas para canjear. Los puntos se descuentan cuando toques " +
+    "Se guardará una cuenta por cobrar a nombre de $cliente y se abrirá en Cuentas para canjear. Los puntos se descuentan cuando toques " +
         "«Canjear»; si no alcanzan, la cuenta se cobra normal o se cancela."
 
 /** El saldo del cliente leído para el atajo, sin cuenta todavía (`getCustomerLoyalty(..., orderId = null)`): sólo orienta. */
@@ -147,14 +147,14 @@ fun cierraLaVentana(vioAbierta: Boolean, cerrada: Boolean): Boolean = vioAbierta
  * Con el cliente y el folio si se conoce, sin prometer una ruta del menú que el aparato pudo esconder (Codex v3 #8).
  */
 fun avisoCuentaEnPedidos(cliente: String, folio: String) =
-    "La cuenta de $cliente${if (folio.isBlank()) "" else " ($folio)"} quedó por cobrar: está en Ventas y en Cuentas por cobrar del panel web."
+    "La cuenta de $cliente${if (folio.isBlank()) "" else " ($folio)"} quedó por cobrar: está en Cuentas y en Cuentas por cobrar del panel web."
 
 /**
  * Codex C1-r1 #5: el cobro terminó («Listo») pero la relectura no confirmó que la cuenta quedó en $0.00 (la terminal aprobó y la consulta
  * del saldo falló, o se cortó la relectura): no se dice «quedó por cobrar».
  */
 fun avisoCobradaSinConfirmar(cliente: String, folio: String) =
-    "Se cobró la cuenta de $cliente${if (folio.isBlank()) "" else " ($folio)"}, pero no se pudo confirmar que quedó en \$0.00: revísala en Ventas."
+    "Se cobró la cuenta de $cliente${if (folio.isBlank()) "" else " ($folio)"}, pero no se pudo confirmar que quedó en \$0.00: revísala en Cuentas."
 
 /**
  * Codex C1-r2…r5 #5: se abrió un cobro en la ventana y la ventana se fue sin «Listo» confirmado (el cobro desde la copia sin red siempre
@@ -162,7 +162,7 @@ fun avisoCobradaSinConfirmar(cliente: String, folio: String) =
  * el aviso no promete ninguno, manda a revisar.
  */
 fun avisoCobroPorRevisar(cliente: String, folio: String) =
-    "La cuenta de $cliente${if (folio.isBlank()) "" else " ($folio)"} quedó en Ventas: revisa ahí si el cobro quedó registrado."
+    "La cuenta de $cliente${if (folio.isBlank()) "" else " ($folio)"} quedó en Cuentas: revisa ahí si el cobro quedó registrado."
 
 /** La cuenta que pidió el atajo ya está pagada o cancelada cuando Pedidos la abre (Codex r3 #5). */
 fun avisoCuentaYaCerrada(folio: String) = "La cuenta $folio ya no está abierta (pagada o cancelada): ya no admite puntos."
@@ -170,8 +170,8 @@ fun avisoCuentaYaCerrada(folio: String) = "La cuenta $folio ya no está abierta 
 /** Qué hace Pedidos con la cuenta que pidió el atajo (Codex r1 #6). */
 fun aperturaDeRecompensas(ofrece: Boolean, consultando: Boolean, motivo: String?, folio: String): AperturaDeRecompensas = when {
     consultando -> AperturaDeRecompensas.Esperar
-    !ofrece -> AperturaDeRecompensas.Avisar("La cuenta $folio quedó en Ventas, pero ya no admite puntos: revísala antes de cobrar.")
+    !ofrece -> AperturaDeRecompensas.Avisar("La cuenta $folio quedó en Cuentas, pero ya no admite puntos: revísala antes de cobrar.")
     motivo == null -> AperturaDeRecompensas.Abrir
     motivo in ESPERAS -> AperturaDeRecompensas.Esperar
-    else -> AperturaDeRecompensas.Avisar("La cuenta $folio quedó en Ventas: $motivo")
+    else -> AperturaDeRecompensas.Avisar("La cuenta $folio quedó en Cuentas: $motivo")
 }

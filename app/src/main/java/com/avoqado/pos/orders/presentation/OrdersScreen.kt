@@ -284,7 +284,7 @@ internal fun estadoDelDetalle(
         EstadoDelDetalle.Detalle(ultimo)
     isLoadingDetail -> EstadoDelDetalle.Cargando
     selectedOrder?.id == selectedOrderId -> EstadoDelDetalle.Detalle(selectedOrder)
-    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar la venta")
+    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar la cuenta")
 }
 
 /**
@@ -438,7 +438,7 @@ private fun OrderListView(
             CircleBackButton(onClick = onBack)
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Ventas",
+                text = "Cuentas",
                 style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f),
             )
@@ -613,7 +613,7 @@ private fun OrderDetailPanel(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Selecciona una venta",
+                        text = "Selecciona una cuenta",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1552,13 +1552,13 @@ private fun OrdersEmptyState() {
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
             Text(
-                text = "No hay ventas",
+                text = "No hay cuentas",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "No se encontraron ventas con los filtros seleccionados",
+                text = "No se encontraron cuentas con los filtros seleccionados",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

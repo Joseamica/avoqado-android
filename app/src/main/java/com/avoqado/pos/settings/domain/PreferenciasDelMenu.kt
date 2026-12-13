@@ -41,7 +41,7 @@ object PreferenciasDelMenu {
 
     /** Las que el comerciante puede esconder, en el orden en que se le ofrecen. */
     val configurables: List<Pair<String, String>> = listOf(
-        PEDIDOS to "Ventas",
+        PEDIDOS to "Cuentas",
         ARTICULOS to "Artículos",
         CLIENTES to "Clientes",
         PRESUPUESTOS to "Presupuestos",

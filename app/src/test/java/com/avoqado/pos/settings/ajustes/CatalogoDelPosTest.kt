@@ -271,7 +271,7 @@ class CatalogoDelPosTest {
             ),
             IdsDeAjustes.MODO to listOf("Mostrador", "Mesas", "Citas"),
             IdsDeAjustes.PERSONALIZAR_MENU to listOf(
-                "Ventas", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
+                "Cuentas", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
                 "Pantalla de cocina", "Atención al cliente",
             ),
             IdsDeAjustes.ESCONDER_BARRAS to listOf("Fijar Avoqado en pantalla", "Salir de la app"),

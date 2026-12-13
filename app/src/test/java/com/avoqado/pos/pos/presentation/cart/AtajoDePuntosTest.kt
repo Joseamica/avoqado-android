@@ -126,12 +126,12 @@ class AtajoDePuntosTest {
     }
 
     @Test fun `una razon final avisa con el folio`() = assertEquals(
-        AperturaDeRecompensas.Avisar("La cuenta ORD-14 quedó en Ventas: Ana tiene 5 puntos; se necesitan al menos 10 para canjear."),
+        AperturaDeRecompensas.Avisar("La cuenta ORD-14 quedó en Cuentas: Ana tiene 5 puntos; se necesitan al menos 10 para canjear."),
         aperturaDeRecompensas(true, false, motivo = "Ana tiene 5 puntos; se necesitan al menos 10 para canjear.", folio = "ORD-14"),
     )
 
     @Test fun `la cuenta que ya no admite puntos tambien avisa`() = assertEquals(
-        AperturaDeRecompensas.Avisar("La cuenta ORD-14 quedó en Ventas, pero ya no admite puntos: revísala antes de cobrar."),
+        AperturaDeRecompensas.Avisar("La cuenta ORD-14 quedó en Cuentas, pero ya no admite puntos: revísala antes de cobrar."),
         aperturaDeRecompensas(ofrece = false, consultando = false, motivo = null, folio = "ORD-14"),
     )
 
@@ -152,19 +152,19 @@ class AtajoDePuntosTest {
 
     // Codex v3 #8: con el nombre del cliente y el folio si se conoce; sin prometer una ruta del menú que el aparato pudo esconder.
     @Test fun `al cerrarla sin cobrar dice dónde quedó`() {
-        assertEquals("La cuenta de Ana (#ORD-14) quedó por cobrar: está en Ventas y en Cuentas por cobrar del panel web.",
+        assertEquals("La cuenta de Ana (#ORD-14) quedó por cobrar: está en Cuentas y en Cuentas por cobrar del panel web.",
             avisoCuentaEnPedidos("Ana", "#ORD-14"))
-        assertEquals("La cuenta de Ana quedó por cobrar: está en Ventas y en Cuentas por cobrar del panel web.", avisoCuentaEnPedidos("Ana", ""))
+        assertEquals("La cuenta de Ana quedó por cobrar: está en Cuentas y en Cuentas por cobrar del panel web.", avisoCuentaEnPedidos("Ana", ""))
     }
 
     // Codex C1-r1 #5: se cobró pero no se confirmó que quedó en $0: no se dice «quedó por cobrar».
     @Test fun `cobrada sin confirmar el saldo lo dice así`() =
-        assertEquals("Se cobró la cuenta de Ana (#ORD-14), pero no se pudo confirmar que quedó en \$0.00: revísala en Ventas.",
+        assertEquals("Se cobró la cuenta de Ana (#ORD-14), pero no se pudo confirmar que quedó en \$0.00: revísala en Cuentas.",
             avisoCobradaSinConfirmar("Ana", "#ORD-14"))
 
     // Codex C1-r2/r3 #5: cobrada en efectivo desde la copia sin red: pudo subir, seguir en cola o quedar por revisar; el aviso no promete.
     @Test fun `con un cobro abierto sin Listo el aviso manda a revisar`() =
-        assertEquals("La cuenta de Ana (#ORD-14) quedó en Ventas: revisa ahí si el cobro quedó registrado.",
+        assertEquals("La cuenta de Ana (#ORD-14) quedó en Cuentas: revisa ahí si el cobro quedó registrado.",
             avisoCobroPorRevisar("Ana", "#ORD-14"))
 
     // Codex C1-r5 #2: sin candado de plan en el aparato; un 403 del SERVIDOR dice lo mismo que «Recompensas» en Pedidos.
