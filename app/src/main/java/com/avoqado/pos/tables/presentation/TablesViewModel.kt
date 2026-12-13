@@ -889,7 +889,7 @@ class TablesViewModel @Inject constructor(
                     _selectedTableId.value = null
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                        _actionState.value = TableActionState.Success("Cuenta anulada — ${table.etiqueta} liberada")
+                        _actionState.value = TableActionState.Success("Cuenta cancelada — ${table.etiqueta} liberada")
                     } else {
                         _actionState.value = TableActionState.Idle
                         showAviso(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
@@ -900,7 +900,7 @@ class TablesViewModel @Inject constructor(
                     // Un cobro con tarjeta vivo tiene texto propio: dice QUÉ hacer (cancelarlo o
                     // esperar), no sólo qué pasó.
                     _actionState.value = TableActionState.Error(
-                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo anular la cuenta"),
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"),
                     )
                 },
             )
@@ -1033,7 +1033,7 @@ class TablesViewModel @Inject constructor(
                         fail++
                         if (primerMotivo == null) {
                             primerMotivo = com.avoqado.pos.core.data.network.ServerErrorText
-                                .humanizeCancelacionDeCuenta(e, "No se pudo anular la cuenta")
+                                .humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta")
                         }
                     },
                 )
@@ -1244,7 +1244,7 @@ class TablesViewModel @Inject constructor(
     /** Prints the pre-cuenta (items + total, no payment info) on the RECEIPT printer. */
     fun printPreBill(table: DiningTable) {
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT) ?: run {
-            _actionState.value = TableActionState.Error("No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.")
+            _actionState.value = TableActionState.Error("No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.")
             return
         }
         viewModelScope.launch {

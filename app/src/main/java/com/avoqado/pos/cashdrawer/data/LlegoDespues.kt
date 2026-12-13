@@ -154,8 +154,8 @@ object LlegoDespues {
 
     fun etiquetaDelTipo(m: MovimientoQueLlegoDespues): String = when (m.tipo) {
         "CASH_SALE" -> "Venta en efectivo"
-        "PAY_IN" -> "Ingreso"
-        "PAY_OUT" -> if (m.llave?.startsWith("srv-refund:") == true) "Devolución en efectivo" else "Retiro"
+        "PAY_IN" -> "Entrada de efectivo"
+        "PAY_OUT" -> if (m.llave?.startsWith("srv-refund:") == true) "Reembolso en efectivo" else "Retiro de efectivo"
         else -> "Movimiento"
     }
 

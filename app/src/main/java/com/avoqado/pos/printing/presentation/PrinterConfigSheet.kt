@@ -436,7 +436,7 @@ fun PrinterConfigContent(
                 .padding(vertical = AvoqadoTheme.spacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("Imprimir recibos automáticamente", modifier = Modifier.weight(1f))
+            Text("Imprimir tickets automáticamente", modifier = Modifier.weight(1f))
             Switch(
                 checked = autoPrintReceipts,
                 onCheckedChange = {

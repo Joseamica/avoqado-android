@@ -53,7 +53,7 @@ class ReciboOpcionalEnLaEscenaTest {
 
     @Test fun `recibo apagado oculta correo y WhatsApp`() = runComposeUiTest {
         caja(offerReceipt = false)
-        onNodeWithText("Imprimir recibo").assertExists()
+        onNodeWithText("Imprimir ticket").assertExists()
         onNodeWithText("Venta nueva").assertExists()
         onAllNodesWithText("Enviar por correo").assertCountEquals(0)
         onAllNodesWithText("Enviar por WhatsApp").assertCountEquals(0)
@@ -61,7 +61,7 @@ class ReciboOpcionalEnLaEscenaTest {
 
     @Test fun `recibo prendido los muestra`() = runComposeUiTest {
         caja(offerReceipt = true)
-        onNodeWithText("Imprimir recibo").assertExists()
+        onNodeWithText("Imprimir ticket").assertExists()
         onNodeWithText("Enviar por correo").assertExists()
         onNodeWithText("Enviar por WhatsApp").assertExists()
     }

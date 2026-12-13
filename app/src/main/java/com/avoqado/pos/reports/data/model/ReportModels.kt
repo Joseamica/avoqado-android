@@ -97,7 +97,7 @@ data class PaymentMethodBreakdown(
             "CASH" -> "Efectivo"
             "CARD", "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
             "TRANSFER", "BANK_TRANSFER" -> "Transferencia"
-            "WALLET" -> "Monedero"
+            "WALLET" -> "Cartera digital"
             "DIGITAL_WALLET" -> "Cartera digital"
             "GIFT_CARD" -> "Tarjeta de regalo"
             "CRYPTOCURRENCY" -> "Criptomoneda"

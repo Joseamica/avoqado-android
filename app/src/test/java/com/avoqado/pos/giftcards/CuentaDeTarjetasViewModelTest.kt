@@ -66,7 +66,7 @@ class CuentaDeTarjetasViewModelTest {
     @Test fun cancelarCargaSoloCompletedYDiceDevolverCompleto() = runBlocking {
         vm.abrir(order).join();vm.abrirDialogo();vm.confirmarCancelacion()?.join()
         assertEquals("DEVUELVE_COMPLETO",vm.paso.value)
-        assertEquals("Ahora devuelve completo cada cobro de esta venta.",vm.aviso.value)
+        assertEquals("Ahora reembolsa completo cada cobro de esta venta.",vm.aviso.value)
         assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id})
         coVerify(exactly=0){txs.fetchTransactionDetail("p2")}
     }

@@ -2127,7 +2127,7 @@ class PagoMixtoViewModelTest {
             primeraRespuesta.complete(Unit)
             runCurrent()
             assertFalse(vm.printSending.value)
-            assertEquals("Recibo impreso en TPV", vm.printResult.value)
+            assertEquals("Ticket impreso en la terminal", vm.printResult.value)
 
             val otraRespuesta = CompletableDeferred<Unit>()
             coEvery { terminal.printReceiptOnTerminal("terminal-1", any(), "p-card", "acceso-tarjeta") } coAnswers {
@@ -2175,7 +2175,7 @@ class PagoMixtoViewModelTest {
 
         coVerify(exactly = 1) { terminal.printReceiptOnTerminal("terminal-1", any(), "p-card", "acceso-tarjeta") }
         assertFalse(vm.printSending.value)
-        assertEquals("Recibo impreso en TPV", vm.printResult.value)
+        assertEquals("Ticket impreso en la terminal", vm.printResult.value)
     }
 
     @Test fun `P1 la tarjeta aprobada permite imprimir aunque falle la lectura y salir revoca la accion`() = runTest {
