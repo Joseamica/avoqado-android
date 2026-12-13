@@ -222,7 +222,7 @@ class ExchangeViewModelTest {
         assertEquals("La clienta paga $1.25", exchangeBar(125).label)
         assertEquals("Cobrar $1.25", exchangeBar(125).action)
         assertEquals("A favor de la clienta $1.25", exchangeBar(-125).label)
-        assertEquals("Devolver $1.25", exchangeBar(-125).action)
+        assertEquals("Reembolsar $1.25", exchangeBar(-125).action)
         assertTrue(exchangeBar(-125).isPayout)
     }
 
