@@ -15,7 +15,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.avoqado.pos.settings.domain.LocalAjustesDelAparato
+import com.avoqado.pos.settings.domain.esOscuro
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -40,6 +45,10 @@ class MainActivity : FragmentActivity() {
      *  similares). Se ata al ciclo de vida de la Activity: sin el detach la
      *  ventana de la segunda pantalla se filtra. */
     @Inject lateinit var customerDisplay: CustomerDisplayManager
+
+    /** Ajustes › Este aparato (aspecto, lado del carrito…): la raíz los publica en `LocalAjustesDelAparato`. */
+    @Inject lateinit var preferenciasDelAparato: com.avoqado.pos.settings.domain.PreferenciasDelAparato
+    @Inject lateinit var sonidoDeNoCobro: com.avoqado.pos.payment.presentation.SonidoDeNoCobro
 
     /** Esconder las barras de Android: sin esto el navbar del sistema se asoma
      *  al pasar el mouse. No es el autoservicio — ver [ScreenPinningManager]. */
@@ -182,7 +191,14 @@ class MainActivity : FragmentActivity() {
                 }
             }
 
-            AvoqadoTheme(windowSizeClass = windowSizeClass) {
+            val ajustesDelAparato by preferenciasDelAparato.ajustes.collectAsState()
+            AvoqadoTheme(
+                darkTheme = ajustesDelAparato.aspecto.esOscuro(isSystemInDarkTheme()),
+                windowSizeClass = windowSizeClass,
+            ) { CompositionLocalProvider(
+                LocalAjustesDelAparato provides ajustesDelAparato,
+                com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides sonidoDeNoCobro::sonar,
+            ) {
                 // 🔴 `imePadding` GLOBAL de la ventana principal. La app corre
                 // edge-to-edge, y con eso el `adjustResize` del manifiesto deja
                 // de encoger la ventana: sin esto, el teclado tapa lo que haya
@@ -220,7 +236,7 @@ class MainActivity : FragmentActivity() {
                         AvoqadoLaunchSplash()
                     }
                 }
-            }
+            } }
         }
     }
 

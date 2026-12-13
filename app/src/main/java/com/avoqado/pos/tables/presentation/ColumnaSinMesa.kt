@@ -1,10 +1,10 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.designsystem.theme.LocalEsOscuro
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -165,7 +165,7 @@ private fun CuentaSinMesaCard(
     val nowMs = rememberFloorClock(ajuste)
     // La tarjeta es la ficha reducida a ESTA cuenta (`soloLaCuenta`): su color y su reloj son los de esta cuenta.
     val nivel = nivelDeEspera(table, ajuste, nowMs)
-    val colors = tableColors(occupied = true, dark = isSystemInDarkTheme(), nivel = nivel)
+    val colors = tableColors(occupied = true, dark = LocalEsOscuro.current, nivel = nivel)
     // Sobre naranja o rojo, blanco sin transparencia (contraste).
     fun tenue(alpha: Float) = if (nivel == NivelDeEspera.NORMAL) colors.content.copy(alpha = alpha) else colors.content
     // El lector de pantalla: el nombre, la etiqueta de la mesa (con el umbral que ya pasó) y el mesero.

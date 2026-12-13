@@ -812,8 +812,8 @@ fun CheckoutScreen(
             LaunchedEffect(pestanasTablet) {
                 if (selectedTab !in pestanasTablet) selectedTab = pestanasTablet.first()
             }
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Left panel - Input area
+            com.avoqado.pos.pos.presentation.FilaConElCarrito(modifier = Modifier.fillMaxSize()) {
+                // Left panel - Input area (Ajustes › Lado del carrito puede ponerlo a la derecha)
                 Box(
                     modifier = Modifier
                         .weight(0.5f)
@@ -3117,7 +3117,7 @@ internal fun CartItemDetailPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(com.avoqado.pos.pos.presentation.ladoDelPanel())
                     .width(400.dp)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.surface)

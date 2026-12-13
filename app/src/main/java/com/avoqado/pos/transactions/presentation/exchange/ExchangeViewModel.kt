@@ -72,7 +72,11 @@ fun exchangeBar(difference: Long): ExchangeBar {
 class ExchangeViewModel @Inject constructor(
     private val productsRepository: ProductsRepository,
     private val connectivityMonitor: ConnectivityMonitor,
+    /** La pistola y el lector integrado entregan por aquí, no por el campo (sin él, en pruebas, nada llega). */
+    lectorHidBus: com.avoqado.pos.pos.data.LectorHidBus? = null,
 ) : ViewModel() {
+    val codigosEscaneados: kotlinx.coroutines.flow.Flow<com.avoqado.pos.pos.data.CodigoLeido> =
+        lectorHidBus?.leidos ?: kotlinx.coroutines.flow.emptyFlow()
     private val _state = MutableStateFlow(ExchangeUiState())
     val state: StateFlow<ExchangeUiState> = _state.asStateFlow()
     val products = productsRepository.products
@@ -178,6 +182,10 @@ class ExchangeViewModel @Inject constructor(
         })
         recalculate()
     }
+
+    /** La lectura de la pistola que se busca: la del aparato y, si no encuentra nada, la del teclado de EE. UU. (como Cobrar y Mesas). */
+    fun lecturaParaBuscar(codigo: com.avoqado.pos.pos.data.CodigoLeido): String =
+        codigo.lecturaUs?.takeIf { searchProducts(codigo.texto).isEmpty() && searchProducts(it).isNotEmpty() } ?: codigo.texto
 
     fun searchProducts(query: String): List<Product> =
         (productsRepository.searchProducts(query) + products.value.filter { query.isNotBlank() && it.barcode.equals(query, ignoreCase = true) })

@@ -1,0 +1,58 @@
+package com.avoqado.pos.settings.domain
+
+import android.content.Context
+import android.content.SharedPreferences
+import io.mockk.Runs
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+/** Lo que ESTE aparato recuerda de sí mismo (Ajustes › Este aparato). Patrón de `KdsPrefsTest`. */
+class PreferenciasDelAparatoTest {
+
+    private val guardado = mutableMapOf<String, Any?>()
+    private val editor = mockk<SharedPreferences.Editor>()
+    private val prefs = mockk<SharedPreferences>()
+    private val context = mockk<Context>()
+
+    @Before
+    fun armar() {
+        every { context.getSharedPreferences("avoqado_ajustes_del_aparato", Context.MODE_PRIVATE) } returns prefs
+        every { prefs.getString(any(), any()) } answers { guardado[firstArg<String>()] as String? ?: secondArg<String?>() }
+        every { prefs.getBoolean(any(), any()) } answers { guardado[firstArg<String>()] as Boolean? ?: secondArg<Boolean>() }
+        every { prefs.edit() } returns editor
+        every { editor.putString(any(), any()) } answers { guardado[firstArg<String>()] = secondArg<String?>(); editor }
+        every { editor.putBoolean(any(), any()) } answers { guardado[firstArg<String>()] = secondArg<Boolean>(); editor }
+        every { editor.apply() } just Runs
+    }
+
+    @Test
+    fun `sin nada guardado - todo como hoy`() =
+        assertEquals(AjustesDelAparato(), PreferenciasDelAparato(context).ajustes.value)
+
+    @Test
+    fun `cambiar guarda y una instancia nueva lo lee igual`() {
+        val p = PreferenciasDelAparato(context)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO, carritoALaIzquierda = true, escanerConCamara = false, sonarSiNoSeCobra = false) }
+        val esperado = AjustesDelAparato(Aspecto.OSCURO, carritoALaIzquierda = true, escanerConCamara = false, sonarSiNoSeCobra = false)
+        assertEquals(esperado, p.ajustes.value)
+        assertEquals(esperado, PreferenciasDelAparato(context).ajustes.value)
+    }
+
+    @Test
+    fun `un aspecto desconocido guardado cae a Como el sistema`() {
+        guardado["aspecto"] = "AZUL"
+        assertEquals(Aspecto.SISTEMA, PreferenciasDelAparato(context).ajustes.value.aspecto)
+    }
+
+    @Test
+    fun `esOscuro - sistema sigue al aparato, claro y oscuro mandan`() {
+        assertTrue(Aspecto.SISTEMA.esOscuro(true)); assertFalse(Aspecto.SISTEMA.esOscuro(false))
+        assertFalse(Aspecto.CLARO.esOscuro(true)); assertTrue(Aspecto.OSCURO.esOscuro(false))
+    }
+}

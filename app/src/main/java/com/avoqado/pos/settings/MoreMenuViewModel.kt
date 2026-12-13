@@ -73,6 +73,8 @@ class MoreMenuViewModel @Inject constructor(
     private val dedoAPin: DedoAPin? = null,
     /** Varias cajas (Task 17): la caja del aparato, para volver a pintar «Más» cuando cambia. Default para las pruebas a mano. */
     private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
+    /** Ajustes › Este aparato: lo escriben sus páginas; lo leen todas por `LocalAjustesDelAparato`. */
+    val preferenciasDelAparato: com.avoqado.pos.settings.domain.PreferenciasDelAparato? = null,
 ) : ViewModel() {
 
     // MARK: - Pedidos en línea (A3)

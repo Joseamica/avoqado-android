@@ -65,6 +65,15 @@ import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
 import java.util.concurrent.Executors
 
+/** Cómo abre el escáner: con el lector integrado de Sunmi (cámara apagada), con la cámara, o sin cámara (Ajustes › Escáner). */
+internal enum class ArranqueDelEscaner { CAMARA, LECTOR_INTEGRADO, MANUAL }
+
+internal fun arranqueDelEscaner(lectorIntegrado: Boolean, escanerConCamara: Boolean): ArranqueDelEscaner = when {
+    lectorIntegrado -> ArranqueDelEscaner.LECTOR_INTEGRADO
+    escanerConCamara -> ArranqueDelEscaner.CAMARA
+    else -> ArranqueDelEscaner.MANUAL
+}
+
 @OptIn(ExperimentalGetImage::class)
 @Composable
 fun BarcodeScannerView(
@@ -93,7 +102,8 @@ fun BarcodeScannerView(
             ) == PackageManager.PERMISSION_GRANTED,
         )
     }
-    var usarCamara by remember { mutableStateOf(!lectorIntegrado) }
+    val escanerConCamara = com.avoqado.pos.settings.domain.LocalAjustesDelAparato.current.escanerConCamara
+    var usarCamara by remember { mutableStateOf(arranqueDelEscaner(lectorIntegrado, escanerConCamara) == ArranqueDelEscaner.CAMARA) }
     var hasScanned by remember { mutableStateOf(false) }
     var manualCode by remember { mutableStateOf("") }
 
@@ -124,7 +134,7 @@ fun BarcodeScannerView(
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (!usarCamara) {
-            LectorListo(onUsarCamara = { usarCamara = true }, onDismiss = onDismiss)
+            LectorListo(onUsarCamara = { usarCamara = true }, onDismiss = onDismiss, conBotonNaranja = lectorIntegrado)
         } else if (hasCameraPermission) {
             // Camera preview with barcode analysis
             val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -365,13 +375,22 @@ fun BarcodeScannerView(
                 enabled = manualCode.isNotBlank() && !hasScanned,
                 onClick = { submitCode(manualCode) },
             )
+            // Ajustes › Escáner con la cámara apagado: la salida a la cámara va aquí, donde nada la tapa (Codex código r1 #3).
+            if (!usarCamara && !lectorIntegrado) {
+                androidx.compose.material3.TextButton(onClick = { usarCamara = true }, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                    Text("Usar cámara")
+                }
+            }
         }
     }
 }
 
-/** Cámara apagada: el lector integrado lee con el botón naranja y el código llega por el aviso de Sunmi. */
+/**
+ * Cámara apagada: con lector integrado, lee con el botón naranja y el código llega por el aviso de Sunmi. Sin él (Ajustes › Escáner
+ * con la cámara apagado), sólo la X: la entrada de arriba recibe la pistola o el teclado y trae «Usar cámara».
+ */
 @Composable
-private fun LectorListo(onUsarCamara: () -> Unit, onDismiss: () -> Unit) {
+private fun LectorListo(onUsarCamara: () -> Unit, onDismiss: () -> Unit, conBotonNaranja: Boolean) {
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -398,18 +417,20 @@ private fun LectorListo(onUsarCamara: () -> Unit, onDismiss: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
         ) {
-            Icon(
-                Icons.Outlined.QrCodeScanner,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(64.dp),
-            )
-            Text(
-                text = "Apunta a la etiqueta y aprieta el botón naranja",
-                style = MaterialTheme.typography.titleMedium,
-                color = Color.White,
-            )
-            PrimaryButton(text = "Usar cámara", onClick = onUsarCamara)
+            if (conBotonNaranja) {
+                Icon(
+                    Icons.Outlined.QrCodeScanner,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(64.dp),
+                )
+                Text(
+                    text = "Apunta a la etiqueta y aprieta el botón naranja",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                )
+                PrimaryButton(text = "Usar cámara", onClick = onUsarCamara)
+            }
         }
     }
 }

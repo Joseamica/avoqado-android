@@ -1,6 +1,7 @@
 package com.avoqado.pos.transactions.presentation.exchange
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -87,7 +88,16 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
         } }
         if (scanner) {
             BackHandler { scanner = false }
-            BarcodeScannerView(onBarcodeScanned = { code -> query = code; scanner = false }, onDismiss = { scanner = false })
+            // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa. Sólo con la pantalla RESUMED.
+            val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            LaunchedEffect(ciclo) {
+                ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    viewModel.codigosEscaneados.collect { leido -> query = viewModel.lecturaParaBuscar(leido); scanner = false }
+                }
+            }
+            // Con lector integrado (Sunmi) abre con la cámara apagada: la cámara lo duerme (Codex código r1 #4).
+            BarcodeScannerView(onBarcodeScanned = { code -> query = code; scanner = false }, onDismiss = { scanner = false },
+                lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() })
         }
     }
 }

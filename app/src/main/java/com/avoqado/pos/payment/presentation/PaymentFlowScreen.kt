@@ -577,6 +577,9 @@ fun PaymentFlowScreen(
             // «botón» para TalkBack (y las pruebas no veían sus partes). Este bloqueo no toca la accesibilidad.
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
+        // Ajustes › Sonidos: el tono del aviso rojo de la terminal. Aquí (pasadas las hojas que tapan el cobro) y no dentro del
+        // aviso, para que acomodar la pantalla no lo repita (Codex código r1 #2).
+        TonoDeNoCobro(claveDelTonoDelCobro(state))
         val abonoAbierto = idDelPagoAbierto?.let { id -> cuentaMixta?.pagos?.firstOrNull { it.paymentId == id } }
         val montoDeTarjeta = montoParaTerminal
         if (abonoAbierto != null && puedeEditarPreparacion(state)) {

@@ -57,6 +57,16 @@ class ExchangeViewModelTest {
         assertEquals(listOf("scan"), vm.searchProducts("750123456").map { it.id })
     }
 
+    @Test fun `la pistola en ingles con el teclado en espanol busca la lectura que encuentra (como Cobrar)`() {
+        catalog.value = listOf(Product("scan", "Pizza", barcode = "PIZZAS-003"))
+        val vm = vm(item())
+        assertEquals("PIZZAS-003", vm.lecturaParaBuscar(com.avoqado.pos.pos.data.CodigoLeido("PIZZAS'003", lecturaUs = "PIZZAS-003")))
+        // Si la del aparato encuentra algo, se queda (una etiqueta que de verdad dice eso no hereda la traducción).
+        catalog.value = listOf(Product("a", "A", barcode = "AB'1"), Product("b", "B", barcode = "AB-1"))
+        assertEquals("AB'1", vm.lecturaParaBuscar(com.avoqado.pos.pos.data.CodigoLeido("AB'1", lecturaUs = "AB-1")))
+        assertEquals("XYZ", vm.lecturaParaBuscar(com.avoqado.pos.pos.data.CodigoLeido("XYZ")))
+    }
+
     @Test fun `barcode search does not distinguish upper and lower case`() {
         catalog.value = listOf(Product("scan", "Shampoo", barcode = "ABC-750"))
         val vm = vm(item())
