@@ -29,6 +29,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 /** Los textos de las páginas de «Este aparato»: la página y el buscador (`palabras`) leen los mismos. */
 internal object TextosDelAparato {
     const val ASPECTO = "Cómo se ve la app en este aparato. La pantalla del cliente no cambia."
+    const val NO_SE_GUARDO = "No se pudo guardar en este aparato. Revisa que tenga espacio libre y vuelve a intentarlo."
     const val DERECHA = "Derecha"
     const val IZQUIERDA = "Izquierda"
     const val LADO_DEL_CARRITO = "En Cobrar y en Mesas, de qué lado va la cuenta."
@@ -82,10 +83,23 @@ private fun CuerpoDePagina(content: @Composable () -> Unit) {
 private fun Descripcion(texto: String) =
     Text(texto, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
+/** El cambio regresó porque el aparato no lo guardó (Codex código r5 #3): sin esto el toque parecía ignorado. */
+@Composable
+private fun AvisoDeNoSeGuardo(mostrar: Boolean) {
+    if (mostrar) Text(TextosDelAparato.NO_SE_GUARDO, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
+}
+
 /** Una opción de varias, con radios (como los renglones de «Modo»). */
 @Composable
-fun PaginaDeOpciones(descripcion: String, opciones: List<String>, elegida: Int, alElegir: (Int) -> Unit) = CuerpoDePagina {
+fun PaginaDeOpciones(
+    descripcion: String,
+    opciones: List<String>,
+    elegida: Int,
+    noSeGuardo: Boolean = false,
+    alElegir: (Int) -> Unit,
+) = CuerpoDePagina {
     Descripcion(descripcion)
+    AvisoDeNoSeGuardo(noSeGuardo)
     opciones.forEachIndexed { i, opcion ->
         Row(
             Modifier.fillMaxWidth().clickable { alElegir(i) }.padding(vertical = AvoqadoTheme.spacing.sm),
@@ -99,7 +113,14 @@ fun PaginaDeOpciones(descripcion: String, opciones: List<String>, elegida: Int, 
 
 /** Un interruptor con su explicación (como «Fijar Avoqado en pantalla»). */
 @Composable
-fun PaginaDeInterruptor(titulo: String, descripcion: String, prendido: Boolean, alCambiar: (Boolean) -> Unit) = CuerpoDePagina {
+fun PaginaDeInterruptor(
+    titulo: String,
+    descripcion: String,
+    prendido: Boolean,
+    noSeGuardo: Boolean = false,
+    alCambiar: (Boolean) -> Unit,
+) = CuerpoDePagina {
+    AvisoDeNoSeGuardo(noSeGuardo)
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         // `weight(1f)`: el texto cede y envuelve; el interruptor nunca se aplasta contra el borde.
         Column(Modifier.weight(1f).padding(end = AvoqadoTheme.spacing.md)) {

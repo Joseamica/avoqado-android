@@ -51,6 +51,11 @@ class PreferenciasDelAparato @Inject constructor(@ApplicationContext context: Co
     internal var enSegundoPlano: (Runnable) -> Unit =
         Executors.newSingleThreadExecutor { Thread(it, "ajustes-del-aparato").apply { isDaemon = true } }::execute
 
+    private val _noSeGuardo = MutableStateFlow(false)
+
+    /** El último cambio no se guardó (disco lleno): Ajustes lo dice en ANDROID; WINDOWS ya enseña su «No se pudo guardar». */
+    val noSeGuardo: StateFlow<Boolean> = _noSeGuardo.asStateFlow()
+
     /** Lo último que el aparato sí guardó. Sólo lo toca el hilo que escribe. */
     private var ultimoGuardado = _ajustes.value
 
@@ -71,6 +76,7 @@ class PreferenciasDelAparato @Inject constructor(@ApplicationContext context: Co
                     .putBoolean(KEY_SONAR_NO_COBRO, nuevos.sonarSiNoSeCobra)
                     .commit()
                 if (guardado) ultimoGuardado = nuevos else _ajustes.compareAndSet(nuevos, ultimoGuardado)
+                _noSeGuardo.value = !guardado
             },
         )
     }

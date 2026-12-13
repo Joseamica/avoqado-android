@@ -87,6 +87,16 @@ class PreferenciasDelAparatoTest {
     }
 
     @Test
+    fun `si el aparato no lo guarda queda marcado para avisar y el siguiente guardado bueno lo quita (Codex codigo r5 #3)`() {
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = Runnable::run }
+        every { editor.commit() } returnsMany listOf(false, true)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        assertTrue(p.noSeGuardo.value)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        assertFalse(p.noSeGuardo.value)
+    }
+
+    @Test
     fun `un aspecto desconocido guardado cae a Como el sistema`() {
         guardado["aspecto"] = "AZUL"
         assertEquals(Aspecto.SISTEMA, PreferenciasDelAparato(context).ajustes.value.aspecto)

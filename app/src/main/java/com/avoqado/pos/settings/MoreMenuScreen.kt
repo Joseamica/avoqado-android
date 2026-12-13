@@ -1171,6 +1171,7 @@ fun MoreMenuScreen(
         val delAparato = com.avoqado.pos.settings.domain.LocalAjustesDelAparato.current
         val cambiarDelAparato: ((com.avoqado.pos.settings.domain.AjustesDelAparato) -> com.avoqado.pos.settings.domain.AjustesDelAparato) -> Unit =
             { cambio -> viewModel.preferenciasDelAparato?.cambiar(cambio) }
+        val delAparatoNoSeGuardo = viewModel.preferenciasDelAparato?.noSeGuardo?.collectAsState()?.value == true
         val contexto = ContextoDeAjustes(
             esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             // Las ligas «sólo para quien administra» siguen por puesto (hz:5fad4f26:D3 separó este candado del de crear productos).
@@ -1282,6 +1283,7 @@ fun MoreMenuScreen(
                     descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.ASPECTO,
                     opciones = opciones.map { it.etiqueta },
                     elegida = opciones.indexOf(delAparato.aspecto),
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
                 ) { i -> cambiarDelAparato { it.copy(aspecto = opciones[i]) } }
             }),
             ladoDelCarrito = DestinoDeAjuste.Pagina(contenido = {
@@ -1289,6 +1291,7 @@ fun MoreMenuScreen(
                     descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.LADO_DEL_CARRITO,
                     opciones = listOf(com.avoqado.pos.settings.ajustes.TextosDelAparato.DERECHA, com.avoqado.pos.settings.ajustes.TextosDelAparato.IZQUIERDA),
                     elegida = if (delAparato.carritoALaIzquierda) 1 else 0,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
                 ) { i -> cambiarDelAparato { it.copy(carritoALaIzquierda = i == 1) } }
             }),
             sonidoSinCobro = DestinoDeAjuste.Pagina(contenido = {
@@ -1296,6 +1299,7 @@ fun MoreMenuScreen(
                     titulo = com.avoqado.pos.settings.ajustes.TextosDelAparato.SONAR,
                     descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.SONAR_DESCRIPCION,
                     prendido = delAparato.sonarSiNoSeCobra,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
                 ) { v -> cambiarDelAparato { it.copy(sonarSiNoSeCobra = v) } }
             }),
             escanerConCamara = DestinoDeAjuste.Pagina(contenido = {
@@ -1303,6 +1307,7 @@ fun MoreMenuScreen(
                     titulo = com.avoqado.pos.settings.ajustes.TextosDelAparato.ESCANER,
                     descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.ESCANER_DESCRIPCION,
                     prendido = delAparato.escanerConCamara,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
                 ) { v -> cambiarDelAparato { it.copy(escanerConCamara = v) } }
             }),
             actualizarApp = DestinoDeAjuste.Pagina(contenido = {
