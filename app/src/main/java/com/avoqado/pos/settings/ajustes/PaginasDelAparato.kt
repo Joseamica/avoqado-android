@@ -17,6 +17,10 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -37,6 +41,7 @@ internal object TextosDelAparato {
     const val BUSCAR_EN_PLAY = "Buscar actualización en Google Play"
     const val BUSCAR_EN_STORE = "Buscar actualización en Microsoft Store"
     const val SI_NO_SE_ABRE = "Si no se abre, entra a apps.microsoft.com y busca Avoqado."
+    const val NO_SE_ABRIO_PLAY = "No se pudo abrir Google Play en este aparato. Busca Avoqado en la tienda de apps del aparato."
     const val SUNMI = "Esta caja se actualiza desde la tienda de Sunmi."
     const val PRENDIDO = "Prendido"
     const val APAGADO = "Apagado"
@@ -114,11 +119,14 @@ fun PaginaDeActualizar(version: String, esEscritorio: Boolean, esSunmi: Boolean,
     if (esSunmi && !esEscritorio) {
         Descripcion(TextosDelAparato.SUNMI)
     } else {
+        // Sin Play ni navegador, las dos ligas fallan: se dice en vez de quedarse callado (Codex código r3 #3).
+        var noSeAbrio by remember { mutableStateOf(false) }
         PrimaryButton(
             text = if (esEscritorio) TextosDelAparato.BUSCAR_EN_STORE else TextosDelAparato.BUSCAR_EN_PLAY,
-            onClick = { ligasDeLaTienda(esEscritorio).firstOrNull(abrir) },
+            onClick = { noSeAbrio = ligasDeLaTienda(esEscritorio).firstOrNull(abrir) == null },
             fullWidth = true,
         )
         if (esEscritorio) Descripcion(TextosDelAparato.SI_NO_SE_ABRE)
+        else if (noSeAbrio) Descripcion(TextosDelAparato.NO_SE_ABRIO_PLAY)
     }
 }

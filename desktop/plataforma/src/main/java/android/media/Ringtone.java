@@ -39,6 +39,15 @@ public class Ringtone {
             Ringtone::enHiloAparte);
     }
 
+    /**
+     * Otro sonido de {@code <windir>\Media} por su nombre, con el mismo respaldo (el bip). Lo usa el aviso de «no se cobró» con
+     * «Windows Critical Stop.wav»: distinto del de pedidos y de cocina (Codex código r3 #2).
+     */
+    public static Ringtone deWindows(String nombre) {
+        return new Ringtone(esWindows(), sonidoDeWindows(System.getenv("WINDIR"), nombre), new ReproductorDeClip(),
+            Ringtone::bipDelSistema, Ringtone::enHiloAparte);
+    }
+
     /** Para pruebas: si es Windows, qué archivo, quién lo toca, qué es «bip» y en qué hilo se toca. */
     Ringtone(boolean enWindows, File wav, Reproductor reproductor, Runnable bip, Executor hilo) {
         this.enWindows = enWindows;
@@ -97,9 +106,13 @@ public class Ringtone {
 
     /** {@code <windir>\Media\Windows Notify System Generic.wav}; sin %WINDIR% (o con uno inválido), null. */
     static File sonidoDeWindows(String windir) {
+        return sonidoDeWindows(windir, NOMBRE_DEL_SONIDO);
+    }
+
+    static File sonidoDeWindows(String windir, String nombre) {
         if (windir == null || windir.isBlank()) return null;
         try {
-            return Paths.get(windir, "Media", NOMBRE_DEL_SONIDO).toFile();
+            return Paths.get(windir, "Media", nombre).toFile();
         } catch (RuntimeException e) {
             return null;
         }

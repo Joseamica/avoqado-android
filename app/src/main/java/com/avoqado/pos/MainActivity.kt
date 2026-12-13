@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.colorResource
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -233,7 +234,9 @@ class MainActivity : FragmentActivity() {
                             ),
                         ),
                     ) {
-                        AvoqadoLaunchSplash()
+                        // Continúa la pantalla de arranque de Android con SU color, que sigue al sistema (aún no sabe el
+                        // Aspecto): sin destello, y al desvanecerse ya se ve el Aspecto elegido (Codex código r3 #4).
+                        AvoqadoLaunchSplash(fondo = colorResource(R.color.avoqado_launch_background))
                     }
                 }
             } }

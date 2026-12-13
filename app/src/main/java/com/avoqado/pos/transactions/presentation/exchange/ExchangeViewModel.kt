@@ -187,12 +187,14 @@ class ExchangeViewModel @Inject constructor(
     /**
      * Qué se busca con lo que leyó la pistola, con la misma regla que Cobrar (`conLasDosLecturas`, por códigos exactos): la lectura del
      * aparato; la del teclado de EE. UU. sólo si la del aparato no es código de nada; y si cada una es un producto distinto, no se
-     * adivina: `null` (Codex código r2 #5).
+     * adivina: `null` (Codex código r2 #5). Sólo cuenta lo que «Cambio» deja elegir ([sellable]): uno vendido por peso no estorba
+     * a la etiqueta del que sí (Codex código r3 #1).
      */
     fun lecturaParaBuscar(codigo: com.avoqado.pos.pos.data.CodigoLeido): String? {
         val enIngles = codigo.lecturaUs ?: return codigo.texto
-        val delAparato = products.value.coincidenciasDeLaLectura(codigo.texto)
-        val deLaOtra = products.value.coincidenciasDeLaLectura(enIngles)
+        val elegibles = products.value.filter(::sellable)
+        val delAparato = elegibles.coincidenciasDeLaLectura(codigo.texto)
+        val deLaOtra = elegibles.coincidenciasDeLaLectura(enIngles)
         return when {
             delAparato.isNotEmpty() -> codigo.texto.takeIf { deLaOtra.all { p -> delAparato.any { it.id == p.id } } }
             deLaOtra.size > 1 -> null

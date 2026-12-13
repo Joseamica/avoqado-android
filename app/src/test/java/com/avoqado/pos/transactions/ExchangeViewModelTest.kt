@@ -70,6 +70,11 @@ class ExchangeViewModelTest {
         catalog.value = listOf(Product("a", "A", barcode = "AB'1"))
         assertEquals("AB'1", vm.lecturaParaBuscar(leido("AB'1", "AB-1")))
         assertEquals("XYZ", vm.lecturaParaBuscar(leido("XYZ")))
+        // Uno vendido por peso no se puede elegir en Cambio: no estorba a la etiqueta del que sí (Codex código r3 #1).
+        catalog.value = listOf(Product("a", "A", barcode = "AB'1"), Product("p", "Por kilo", barcode = "AB-1", soldByWeight = true))
+        assertEquals("AB'1", vm.lecturaParaBuscar(leido("AB'1", "AB-1")))
+        catalog.value = listOf(Product("p", "Por kilo", barcode = "AB'1", soldByWeight = true), Product("b", "B", barcode = "AB-1"))
+        assertEquals("AB-1", vm.lecturaParaBuscar(leido("AB'1", "AB-1")))
     }
 
     @Test fun `barcode search does not distinguish upper and lower case`() {
