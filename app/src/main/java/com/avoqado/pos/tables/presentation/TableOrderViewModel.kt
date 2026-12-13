@@ -104,7 +104,7 @@ internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptIte
 /** Cuenta de esta orden, sin escrituras en vuelo ni trabajo local por resolver. */
 internal fun motivoParaNoImprimirPreCuenta(hayImpresora: Boolean, cheque: OrderDetail?, orderId: String,
     chequeAlDia: Boolean, enVuelo: Boolean, trabajo: TrabajoSinResolver?): String? = when {
-    !hayImpresora -> "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
+    !hayImpresora -> "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón."
     cheque == null || cheque.id != orderId -> PRE_CUENTA_SIN_LEER
     trabajo == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
     trabajo.intents > 0 -> avisoDePreCuentaConCambios(trabajo)
@@ -223,7 +223,7 @@ internal const val DESCUENTO_MANUAL_SIN_RESPUESTA =
 
 /** «Anular producto» (Codex r1 #9): la red cayó a media llamada; no se sabe si se anuló. La cuenta se relee al volver la señal. */
 internal const val ANULAR_SIN_CONFIRMAR =
-    "Sin conexión: no supimos si el producto se anuló. Revisa la cuenta al volver la red antes de anularlo otra vez."
+    "Sin conexión: no supimos si el producto se canceló. Revisa la cuenta al volver la red antes de cancelarlo otra vez."
 
 /**
  * «Anular producto», decisión 2 = A (founder por delegación, 20-nov): sin internet, «Volver a imprimir» no saca una ronda que el
@@ -1277,7 +1277,7 @@ class TableOrderViewModel @Inject constructor(
     val printPreBillBlockedReason: String?
         get() = when {
             printerService.getDefaultPrinter(PrinterRole.RECEIPT) == null ->
-                "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
+                "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón."
             _check.value?.id != tableSession.current()?.orderId || _check.value == null ->
                 PRE_CUENTA_SIN_LEER
             hayMutacionEnVuelo -> "La cuenta se está actualizando. Intenta en un momento."
@@ -1292,13 +1292,13 @@ class TableOrderViewModel @Inject constructor(
     /** "Caja abierta": pulso ESC/POS al cajón por la impresora de recibos. */
     fun openCashDrawer() {
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT) ?: run {
-            showMessage("No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.")
+            showMessage("No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.")
             return
         }
         viewModelScope.launch {
             try {
                 printerService.openCashDrawer(printer)
-                showMessage("Caja abierta")
+                showMessage("Cajón abierto")
             } catch (e: Exception) {
                 showError("No se pudo abrir la caja: ${e.message}")
             }
@@ -2034,14 +2034,14 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        if (!requireOnline("anular un producto enviado")) return
+        if (!requireOnline("cancelar un producto enviado")) return
         viewModelScope.launch {
             mutarCuenta(vId, session) { mutar { repository.voidItem(vId, session.orderId, itemId, reason) } }.fold(
                 onSuccess = { version ->
                     // La versión que devolvió el SERVIDOR: sin ella, el siguiente Enviar daría 409 hasta releer la cuenta.
                     if (version != null && tableSession.contextoActual() == contextoDeSesion && tableSession.current()?.orderId == session.orderId)
                         tableSession.updateVersion(version)
-                    showMessage("Producto anulado — $reason")
+                    showMessage("Producto cancelado — $reason")
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
@@ -2049,7 +2049,7 @@ class TableOrderViewModel @Inject constructor(
                     // gris, y la relectura de `mutar` enseña la cuenta real en cuanto vuelva la señal. Nunca «no se anuló» a ciegas.
                     // Codex r4 #5: un 502–504 del intermediario tampoco dice si el SERVIDOR lo anuló (igual que al enviar una ronda).
                     if (com.avoqado.pos.core.data.network.ServerErrorText.isOffline(e) || isNetworkError(e)) showSinRed(ANULAR_SIN_CONFIRMAR)
-                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo anular el producto"))
+                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo cancelar el producto"))
                 },
             )
         }
@@ -2863,7 +2863,7 @@ class TableOrderViewModel @Inject constructor(
                     if (aplicado != com.avoqado.pos.tables.data.Aplicado.AHORA) {
                         repository.avisarAlPlano(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                     }
-                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta anulada — ${session.etiqueta} liberada"
+                    onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta cancelada — ${session.etiqueta} liberada"
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
                 onFailure = { e ->
@@ -2871,7 +2871,7 @@ class TableOrderViewModel @Inject constructor(
                     onDone(
                         false,
                         com.avoqado.pos.core.data.network.ServerErrorText
-                            .humanizeCancelacionDeCuenta(e, "No se pudo anular la cuenta"),
+                            .humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"),
                     )
                 },
             )
@@ -3249,7 +3249,7 @@ class TableOrderViewModel @Inject constructor(
     fun printPreBill() {
         val session = tableSession.current() ?: return
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT) ?: run {
-            showBlockedReason("No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.")
+            showBlockedReason("No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.")
             return
         }
         viewModelScope.launch {

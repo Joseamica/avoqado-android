@@ -424,7 +424,7 @@ fun IssueRefundSheet(
     if (terminalesParaElegir.isNotEmpty()) {
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "¿En cuál terminal?",
-            description = "Ahí se abrirá la devolución para que la confirmen con la tarjeta.",
+            description = "Ahí se abrirá el reembolso para que lo confirmen con la tarjeta.",
             onDismiss = { terminalesParaElegir = emptyList() },
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(spacing.sm)) {
@@ -640,9 +640,9 @@ fun IssueRefundSheet(
                                         Text(
                                             text = if (terminalAbierta) {
                                                 "Abierta en la terminal. Falta que la confirmen ahí con la tarjeta — hasta " +
-                                                    "entonces no se ha devuelto nada. Cuando se haga, la venta se actualiza sola."
+                                                    "entonces no se ha reembolsado nada. Cuando se haga, la venta se actualiza sola."
                                             } else {
-                                                "La devolución a la tarjeta se hace en la terminal. Ábrela desde aquí y que la " +
+                                                "El reembolso a la tarjeta se hace en la terminal. Ábrelo desde aquí y que lo " +
                                                     "confirmen con la tarjeta."
                                             },
                                             style = MaterialTheme.typography.bodySmall,
@@ -932,7 +932,7 @@ fun IssueRefundSheet(
                     submitting -> null
                     faltaSaldo != null -> faltaSaldo
                     necesitaRed && (!conectado || !servidor) -> com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED
-                    soloCompleto && enTerminal -> "Abre la devolución en la terminal."
+                    soloCompleto && enTerminal -> "Abre el reembolso en la terminal."
                     amountToRefund <= 0.0 -> if (tab == RefundTab.ITEMS) {
                         "Selecciona al menos un artículo."
                     } else {
@@ -958,7 +958,7 @@ fun IssueRefundSheet(
                 // devuelve el dinero a la tarjeta.
                 if (enTerminal) {
                     Text(
-                        text = "Esto no devuelve el dinero a la tarjeta: eso se hace en la terminal.",
+                        text = "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Medium,
@@ -1681,7 +1681,7 @@ internal fun textoDeFalloAlAbrirEnTerminal(error: Throwable): String =
     if (error is java.io.IOException) {
         TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RESPUESTA
     } else {
-        error.message ?: "No se pudo abrir la devolución en la terminal."
+        error.message ?: "No se pudo abrir el reembolso en la terminal."
     }
 
 /** «Devolver con»: una pastilla por medio posible y la leyenda de lo que pasa con el dinero. */
@@ -1714,7 +1714,7 @@ private fun FilaDevolverCon(
     }
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(spacing.xs)) {
         Text(
-            text = "Devolver con",
+            text = "Reembolsar con",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

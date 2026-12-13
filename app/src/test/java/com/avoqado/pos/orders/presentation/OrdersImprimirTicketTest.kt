@@ -121,7 +121,7 @@ class OrdersImprimirTicketTest {
         coVerify(exactly = 1) { transactions.leerDetalle("pago-1", "staff-1", "venue-1") }
         // Sin liga (SinRed) el papel sale igual y lo dice en ámbar, como en Ventas.
         assertEquals(TonoDelAviso.AVISO, vm.avisoDelTicket.value?.tono)
-        assertTrue(vm.avisoDelTicket.value!!.mensaje.startsWith("Recibo impreso"))
+        assertTrue(vm.avisoDelTicket.value!!.mensaje.startsWith("Ticket impreso"))
     }
 
     @Test

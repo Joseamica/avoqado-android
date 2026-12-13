@@ -65,7 +65,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
             pagos.forEach { pago ->
                 TextButton(enabled=!ocupado && conectado && servidor && viewModel.roles.canIssueRefund,onClick={
                     if (vigente()) devolucion=pago
-                }) { Text("Devolver completo · ${pago.methodDescription} · ${formatMoney(pago.remainingRefundable)}") }
+                }) { Text("Reembolsar completo · ${pago.methodDescription} · ${formatMoney(pago.remainingRefundable)}") }
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
             TextButton(enabled=!ocupado && conectado && servidor,onClick={

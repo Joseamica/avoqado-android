@@ -71,10 +71,9 @@ internal const val MENSAJE_CIERRE_NO_GUARDADO = "No se pudo guardar el cierre. I
 private fun esAvisoDeCajaYaCerrada(mensaje: String?) = mensaje == MENSAJE_CAJA_YA_CERRADA || mensaje == MENSAJE_CAJA_SE_CERRO_SOLA
 
 enum class CashDrawerSection(val label: String) {
-    // "Turno en curso": el encabezado de la pantalla ya dice "Turno de caja" (decisión del
-    // founder, 27-ago/2-sep) — dejar esta pestaña como "Caja en curso" se leía inconsistente
-    // justo debajo, porque las dos conviven a la vista en el mismo sidebar.
-    CURRENT("Turno en curso"),
+    // D2 (un mismo nombre, 12-dic): el encabezado dice "Caja" y la pestaña "Caja actual"; «Turno» queda sólo
+    // para la jornada de una persona (checador).
+    CURRENT("Caja actual"),
     HISTORY("Historial"),
 }
 
@@ -647,7 +646,7 @@ class CashDrawerViewModel @Inject constructor(
                         repository.addPayOut(amountCents, concepto, hoja.localId, autorizacion, c)
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ Error adding pay-out: ${e.message}")
-                        _retiro.value = hoja.copy(error = "No se pudo registrar la salida de efectivo.")
+                        _retiro.value = hoja.copy(error = "No se pudo registrar el retiro de efectivo.")
                         loadCurrentSession()
                         return@withContext
                     }
@@ -1108,7 +1107,7 @@ class CashDrawerViewModel @Inject constructor(
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT)
         if (printer == null) {
             _printCorteResult.value = PrintCorteResult.Failure(
-                "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.",
+                "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.",
             )
             return
         }
@@ -1254,6 +1253,6 @@ private const val RETIRO_SOLO_GERENTE =
     "Sólo un gerente puede retirar efectivo. Pídele que lo haga con su usuario, o que el dueño active el PIN de gerente en el panel."
 private const val RETIRO_SIN_CONFIRMAR = "Retiro registrado. Se subirá al servidor cuando vuelva la conexión."
 private const val RETIRO_NO_SE_IMPRIMIO = "El retiro quedó registrado, pero no se imprimió el comprobante."
-private const val RETIRO_SIN_IMPRESORA = "El retiro quedó registrado, pero no hay impresora de recibos en esta caja."
+private const val RETIRO_SIN_IMPRESORA = "El retiro quedó registrado, pero no hay impresora de tickets en esta caja."
 private const val REIMPRESION_NO_SALIO = "No se pudo reimprimir el retiro. Revisa la impresora y vuelve a intentarlo."
-private const val REIMPRESION_SIN_IMPRESORA = "No se pudo reimprimir el retiro: no hay impresora de recibos en esta caja."
+private const val REIMPRESION_SIN_IMPRESORA = "No se pudo reimprimir el retiro: no hay impresora de tickets en esta caja."

@@ -1148,7 +1148,7 @@ private fun ManualMethodSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
             )
-            if (esPagoMixto && tenderTypes.isNotEmpty()) Text("Métodos del negocio", style = MaterialTheme.typography.labelLarge)
+            if (esPagoMixto && tenderTypes.isNotEmpty()) Text("Formas de pago del negocio", style = MaterialTheme.typography.labelLarge)
             tenderTypes
                 .sortedWith(compareBy({ it.posSection != "PRIMARY" }, { it.displayOrder }, { it.name }))
                 .forEach { tender ->
@@ -1168,7 +1168,7 @@ private fun ManualMethodSheet(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = if (tender.captureTip) "Tipo de pago del negocio" else "Tipo de pago del negocio · sin propina",
+                                text = if (tender.captureTip) "Forma de pago del negocio" else "Forma de pago del negocio · sin propina",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1856,7 +1856,7 @@ private fun BotonesDePagoMixto(
             color = color.surface,
             contentColor = if (metodosHabilitados) color.onSurface else color.onSurface.copy(alpha = 0.38f),
         ) {
-            BotonDeMetodoDeMesa("Otro método", otraForma, metodosHabilitados, enWindows, icono = Icons.Filled.ChevronRight)
+            BotonDeMetodoDeMesa("Otra forma de pago", otraForma, metodosHabilitados, enWindows, icono = Icons.Filled.ChevronRight)
         }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = espacio.xxs)) {
@@ -1996,7 +1996,7 @@ private fun ColumnaDeMetodosDeMesa(
                     }
                 }
                 TeclaDeMetodoDeMesa(
-                    "Otro método", null, habilitados, enWindows, onOtroMetodo, renglon.fillMaxWidth(), llenar = true,
+                    "Otra forma de pago", null, habilitados, enWindows, onOtroMetodo, renglon.fillMaxWidth(), llenar = true,
                 )
             }
         }

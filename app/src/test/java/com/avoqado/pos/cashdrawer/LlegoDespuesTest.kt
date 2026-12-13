@@ -113,8 +113,8 @@ class LlegoDespuesTest {
     fun `el aparato que no se sabe dice Aparato no disponible y la devolucion se nombra`() {
         val m = MovimientoQueLlegoDespues("PAY_OUT", -5_000, cobro, llave = "srv-refund:r1", aparato = null)
         assertTrue(LlegoDespues.detalle(m, cerrada).endsWith(LlegoDespues.APARATO_NO_DISPONIBLE))
-        assertEquals("Devolución en efectivo", LlegoDespues.etiquetaDelTipo(m))
-        assertEquals("Retiro", LlegoDespues.etiquetaDelTipo(m.copy(llave = "loc-1")))
+        assertEquals("Reembolso en efectivo", LlegoDespues.etiquetaDelTipo(m))
+        assertEquals("Retiro de efectivo", LlegoDespues.etiquetaDelTipo(m.copy(llave = "loc-1")))
         assertEquals("-$50.00", LlegoDespues.importeConSigno(-5_000))
         assertEquals("+$80.00", LlegoDespues.importeConSigno(8_000))
     }

@@ -417,7 +417,7 @@ internal fun RevisionDelUltimoPagoDeMesa(
                 }
                 if (saldoPorConfirmar) pago.urlDelReciboDelPago?.let { url ->
                     TextButton(onClick = { abrirRecibo.openUri(url) }, enabled = !sinRed) {
-                        Text("Ver recibo del pago")
+                        Text("Ver ticket del pago")
                     }
                 }
                 if (!registrando) TextButton(onClick = onCambiar) {
@@ -769,7 +769,7 @@ internal fun EditorDeMontoMixto(
                 prepararEnLista -> "Quedarían ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
                 sinRed -> "Sin conexión: cobra el saldo completo con una sola forma."
                 montoCents > porPagarCents -> "Puedes aplicar hasta ${formatMoneyFromCents(porPagarCents)} a la cuenta."
-                montoCents == porPagarCents -> "Elige el método del último pago para finalizar."
+                montoCents == porPagarCents -> "Elige la forma de pago del último pago para finalizar."
                 montoCents == 0 -> "Ingresa cuánto paga esta persona."
                 else -> "Quedarán ${formatMoneyFromCents(porPagarCents - montoCents)} por pagar"
             }

@@ -720,7 +720,7 @@ private fun DecisionesDelCobro(onConservar: () -> Unit, onConfirmar: () -> Unit)
 internal fun tituloDelCobroInterrumpido(metodo: String, tipoDelCatalogo: String?, nombreDelTipo: String? = null): String {
     // D68 #5 (prueba final del 13-nov): con un tipo del negocio decía «Cobro con otro tipo de pago» aunque el aparato sabe su nombre
     // («Transferencia»). Se dice con el nombre que le puso el negocio; sin él (otra sucursal, catálogo sin bajar), el genérico.
-    if (tipoDelCatalogo != null) return nombreDelTipo?.trim()?.takeIf { it.isNotEmpty() }?.let { "Cobro con $it" } ?: "Cobro con otro tipo de pago"
+    if (tipoDelCatalogo != null) return nombreDelTipo?.trim()?.takeIf { it.isNotEmpty() }?.let { "Cobro con $it" } ?: "Cobro con otra forma de pago"
     val manual = runCatching { com.avoqado.pos.payment.domain.ManualPaymentMethod.valueOf(metodo) }.getOrNull()
     return if (manual != null) "Cobro con ${manual.label.lowercase()}" else "Cobro en efectivo"
 }

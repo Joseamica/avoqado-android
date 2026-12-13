@@ -224,7 +224,7 @@ class EmitirReembolsoEnLaEscenaTest {
     @Test fun `la tablet de 8 7 acostada va en dos columnas y con 8 articulos Reembolsar queda a la vista`() = pantalla(1007, 601) {
         val mitad = 1007.dp / 2
         aLaIzquierda(mitad, "Reembolsar artículos", "Reembolsos por importe", "Artículo 1")
-        aLaDerecha(mitad, "Devolver con", "Motivo del reembolso", "Importe a reembolsar", "Cancelar", "Reembolsar")
+        aLaDerecha(mitad, "Reembolsar con", "Motivo del reembolso", "Importe a reembolsar", "Cancelar", "Reembolsar")
         aLaVista("Motivo del reembolso", "Importe a reembolsar", "Cancelar", "Reembolsar")
         assertEquals(bordes("Efectivo de la caja").top, bordes("Transferencia").top, "con dos medios caben en un renglón")
 
@@ -417,8 +417,8 @@ class EmitirReembolsoEnLaEscenaTest {
     @Test fun `el aviso de la terminal va a la izquierda y lo que no devuelve junto al boton`() = pantalla(1007, 601, ventaEnTerminal) {
         val mitad = 1007.dp / 2
         aLaIzquierda(mitad, "Este cobro fue con tarjeta", "Abrir en la terminal")
-        aLaDerecha(mitad, "Esto no devuelve el dinero a la tarjeta: eso se hace en la terminal.", "Reembolsar")
-        aLaVista("Abrir en la terminal", "Esto no devuelve el dinero a la tarjeta: eso se hace en la terminal.")
+        aLaDerecha(mitad, "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.", "Reembolsar")
+        aLaVista("Abrir en la terminal", "Esto no reembolsa el dinero a la tarjeta: eso se hace en la terminal.")
         assertTrue(bordes("Abrir en la terminal").left > bordes("Este cobro fue con tarjeta").left, "con 503 dp de columna van en un renglón")
     }
 
@@ -470,7 +470,7 @@ class EmitirReembolsoEnLaEscenaTest {
     // MARK: - Una columna: lo mismo de antes
 
     @Test fun `la tablet de 8 7 parada va en una columna con el orden de hoy`() = pantalla(601, 1007) {
-        val orden = listOf("Reembolsar artículos", "Artículo 1", "Incluir propina en el reembolso", "Devolver con", "Motivo del reembolso", "Importe a reembolsar", "Reembolsar")
+        val orden = listOf("Reembolsar artículos", "Artículo 1", "Incluir propina en el reembolso", "Reembolsar con", "Motivo del reembolso", "Importe a reembolsar", "Reembolsar")
         val arriba = orden.map { bordes(it).top }
         assertEquals(arriba.sortedBy { it.value }, arriba, "cambió el orden de: $orden")
         orden.forEach { assertTrue(bordes(it).left < 601.dp / 2, "«$it» se salió de la columna: ${bordes(it)}") }
@@ -501,7 +501,7 @@ class EmitirReembolsoEnLaEscenaTest {
         aLaVista("Selecciona el importe a reembolsar", "Incluir propina en el reembolso", "Reembolsar")
         assertTrue(bordes("Incluir propina en el reembolso").bottom < 640.dp, "el campo y su casilla se fueron de la mitad de arriba: ${bordes("Incluir propina en el reembolso")}")
         assertTrue(bordes("Reembolsar").bottom >= 1280.dp - 40.dp, "el pie no tocó el fondo: ${bordes("Reembolsar")}")
-        assertTrue(bordes("Devolver con").top - bordes("Incluir propina en el reembolso").bottom > 300.dp, "lo que sobra va abajo del campo")
+        assertTrue(bordes("Reembolsar con").top - bordes("Incluir propina en el reembolso").bottom > 300.dp, "lo que sobra va abajo del campo")
     }
 
     /** 800×1280 px: a densidad 1 el pie es fijo; a 2.5 (320×512 dp) se desliza todo junto, y no cabe. Es el mismo cambio de alto que abrir y cerrar el teclado. */

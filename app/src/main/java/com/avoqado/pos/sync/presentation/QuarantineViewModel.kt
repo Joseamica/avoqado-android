@@ -647,7 +647,7 @@ class QuarantineViewModel @Inject constructor(
         "APPLY_SERVICE_CHARGE" -> "Cargo por servicio"
         "COMP_ORDER" -> "Cortesía de cuenta"
         "UPDATE_DETAILS" -> "Editar detalles"
-        "CANCEL_ORDER" -> "Anular cuenta"
+        "CANCEL_ORDER" -> "Cancelar cuenta"
         "MOVE_ORDER" -> "Mover mesa"
         "ASSIGN_ORDER" -> "Asignar mesero"
         "CLEAR_TABLE" -> "Liberar mesa"

@@ -201,7 +201,7 @@ fun textoDeCuentaCambiada(aviso: PaymentFlowViewModel.CuentaDeValesCambio, carri
         "No se cobró la tarjeta: otro cobro ya pagó esta cuenta completa mientras se cobraba. No hay nada más que cobrarle; " +
             "vacía el carrito para seguir."
     } else if (carritoAlDia && saldo != null) {
-        "No se cobró la tarjeta: la cuenta cambió mientras se cobraba (se registró otro pago o una devolución). " +
+        "No se cobró la tarjeta: la cuenta cambió mientras se cobraba (se registró otro pago o un reembolso). " +
             "Ahora falta ${com.avoqado.pos.core.util.formatMoneyFromCents(saldo)} y el carrito ya trae ese saldo. " +
             "Revísalo con el cliente y vuelve a cobrar."
     } else {
@@ -2664,7 +2664,7 @@ class PaymentFlowViewModel @Inject constructor(
             if (usarTerminal) {
                 _printResult.value = LOCAL_PRINTER_UNAVAILABLE
             } else {
-                _printResult.value = "No hay recibo disponible para reimprimir"
+                _printResult.value = "No hay ticket disponible para reimprimir"
             }
             return
         }
@@ -2678,14 +2678,14 @@ class PaymentFlowViewModel @Inject constructor(
                 // acciones distintas, y decir "Recibo impreso" cuando no salió
                 // nada deja al cajero sin ticket creyendo que sí se imprimió.
                 val resultado = when (val outcome = printerService.manualPrintReceipt(receipt)) {
-                    is PrinterService.PrintOutcome.Printed -> "Recibo impreso"
+                    is PrinterService.PrintOutcome.Printed -> "Ticket impreso"
                     is PrinterService.PrintOutcome.OutOfPaper -> "La impresora no tiene papel"
                     is PrinterService.PrintOutcome.Failed ->
                         if (usarTerminal) LOCAL_PRINTER_UNAVAILABLE
                         else "No se pudo imprimir: ${outcome.reason}"
                     is PrinterService.PrintOutcome.NoPrinter ->
                         if (usarTerminal) LOCAL_PRINTER_UNAVAILABLE
-                        else "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
+                        else "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón."
                 }
                 if (!otraVenta(venta)) _printResult.value = resultado
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2706,11 +2706,11 @@ class PaymentFlowViewModel @Inject constructor(
             _printResult.value = null
             val resultado = try {
                 when (val outcome = maquina.imprimirPapelDelFolio(referenceCC, receipt, aPedido = true)) {
-                    is PrinterService.PrintOutcome.Printed -> "Recibo impreso"
+                    is PrinterService.PrintOutcome.Printed -> "Ticket impreso"
                     is PrinterService.PrintOutcome.OutOfPaper -> "La impresora no tiene papel"
                     is PrinterService.PrintOutcome.Failed -> "No se pudo imprimir: ${outcome.reason}"
-                    is PrinterService.PrintOutcome.NoPrinter -> "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
-                    null -> "El recibo de este cobro se está imprimiendo"
+                    is PrinterService.PrintOutcome.NoPrinter -> "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón."
+                    null -> "El ticket de este cobro se está imprimiendo"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -2731,7 +2731,7 @@ class PaymentFlowViewModel @Inject constructor(
         val terminalId = selectedTerminalId
         if (receipt == null) {
             estadoDeImpresionEsMixto = false
-            _printResult.value = "No hay recibo disponible para imprimir"
+            _printResult.value = "No hay ticket disponible para imprimir"
             return
         }
         if (terminalId.isNullOrBlank()) {
@@ -2794,7 +2794,7 @@ class PaymentFlowViewModel @Inject constructor(
                     paymentId = pago,
                     receiptAccessKey = llaveDelRecibo,
                 ).fold(
-                    onSuccess = { "Recibo impreso en TPV" },
+                    onSuccess = { "Ticket impreso en la terminal" },
                     onFailure = { error -> error.message ?: "No se pudo imprimir en TPV" },
                 )
                 if (dueñaDeLaImpresion()) _printResult.value = resultado
@@ -5869,7 +5869,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val cajaCapturada = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
                 val preparado = preparacionDeMesa.value.intento?.takeIf { registroEnEstaMesa && it.llave == llaveCapturada }
                 if (preparado != null && (preparado.turnoId != cajaCapturada || preparado.operadorId != secureStorage.userId)) {
-                    if (generacion == paymentGeneration) detenerPreparacion("Cambió el turno de caja. Revisa la preparación.")
+                    if (generacion == paymentGeneration) detenerPreparacion("Cambió la caja. Revisa la preparación.")
                     return@launch
                 }
                 // Agregado 4 de la ronda corta, corregido: con TARJETA todavía no hubo dinero; si otra venta empezó mientras se leía la
@@ -6458,7 +6458,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
             null -> {
                 _state.value = PaymentFlowState.Error(
-                    message = "Método de pago no seleccionado",
+                    message = "Forma de pago no seleccionada",
                     source = PaymentErrorSource.UNKNOWN,
                 )
             }
@@ -6702,7 +6702,7 @@ class PaymentFlowViewModel @Inject constructor(
                     val preparado = intentoMixto?.preparado
                     if (preparado != null && (preparado.turnoId != cajaCapturada || preparado.operadorId != secureStorage.userId ||
                             generacion != paymentGeneration)) {
-                        if (generacion == paymentGeneration) detenerPreparacion("Cambió el turno de caja. Revisa la preparación.")
+                        if (generacion == paymentGeneration) detenerPreparacion("Cambió la caja. Revisa la preparación.")
                         return@launch
                     }
                     // D12 (Codex r1 #4): la caja va con el id del servidor desde el PRIMER envío, traducida UNA vez. Leerla nunca detiene
@@ -7730,7 +7730,7 @@ class PaymentFlowViewModel @Inject constructor(
         val paymentId = lastPaymentId
         val receiptAccessKey = lastReceiptAccessKey
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
-            _whatsAppResult.value = "No se encontró identificador del recibo"
+            _whatsAppResult.value = "No se encontró el identificador del ticket"
             return
         }
         // 🔴 Codex r14 B5: el envío de A termina; su resultado y su bandera sólo se publican si A sigue en pantalla.
@@ -7743,13 +7743,13 @@ class PaymentFlowViewModel @Inject constructor(
                 phone = phone,
                 receiptAccessKey = receiptAccessKey,
             ).fold(
-                onSuccess = { "Recibo enviado por WhatsApp" },
+                onSuccess = { "Ticket enviado por WhatsApp" },
                 onFailure = { e ->
                     when (e) {
                         is OrderRepository.ServerException -> "Error del servidor (${e.code}). Intenta de nuevo."
                         is java.net.UnknownHostException -> "Sin conexión a internet"
                         is java.net.SocketTimeoutException -> "Tiempo de espera agotado"
-                        else -> e.message ?: "Error al enviar recibo"
+                        else -> e.message ?: "Error al enviar el ticket"
                     }
                 },
             )
@@ -7763,7 +7763,7 @@ class PaymentFlowViewModel @Inject constructor(
         val paymentId = lastPaymentId
         val receiptAccessKey = lastReceiptAccessKey
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
-            _emailResult.value = "No se encontró identificador del recibo"
+            _emailResult.value = "No se encontró el identificador del ticket"
             return
         }
         // 🔴 Codex r14 B5: el envío de A termina; su resultado y su bandera sólo se publican si A sigue en pantalla.
@@ -7776,13 +7776,13 @@ class PaymentFlowViewModel @Inject constructor(
                 email = email,
                 receiptAccessKey = receiptAccessKey,
             ).fold(
-                onSuccess = { "Recibo enviado por correo" },
+                onSuccess = { "Ticket enviado por correo" },
                 onFailure = { e ->
                     when (e) {
                         is OrderRepository.ServerException -> "Error del servidor (${e.code}). Intenta de nuevo."
                         is java.net.UnknownHostException -> "Sin conexión a internet"
                         is java.net.SocketTimeoutException -> "Tiempo de espera agotado"
-                        else -> e.message ?: "Error al enviar recibo"
+                        else -> e.message ?: "Error al enviar el ticket"
                     }
                 },
             )
