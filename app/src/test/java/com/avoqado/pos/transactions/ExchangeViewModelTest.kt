@@ -57,24 +57,17 @@ class ExchangeViewModelTest {
         assertEquals(listOf("scan"), vm.searchProducts("750123456").map { it.id })
     }
 
-    @Test fun `la pistola en ingles con el teclado en espanol busca la lectura que encuentra (como Cobrar)`() {
-        fun leido(texto: String, us: String? = null) = com.avoqado.pos.pos.data.CodigoLeido(texto, lecturaUs = us)
-        // Un nombre que contiene la lectura del aparato no la vuelve «encontrada»: sólo cuentan los códigos.
-        catalog.value = listOf(Product("scan", "Pizza", barcode = "PIZZAS-003"), Product("n", "Caja PIZZAS'003", barcode = "999"))
+    @Test fun `la pistola con dos lecturas ensena lo de las dos y la cajera elige (no se adivina)`() {
         val vm = vm(item())
-        assertEquals("PIZZAS-003", vm.lecturaParaBuscar(leido("PIZZAS'003", "PIZZAS-003")))
-        // Cada lectura es un producto distinto: no se adivina.
-        catalog.value = listOf(Product("a", "A", barcode = "AB'1"), Product("b", "B", barcode = "AB-1"))
-        assertEquals(null, vm.lecturaParaBuscar(leido("AB'1", "AB-1")))
-        // La del aparato es el código y la otra no es nada: se queda la del aparato.
-        catalog.value = listOf(Product("a", "A", barcode = "AB'1"))
-        assertEquals("AB'1", vm.lecturaParaBuscar(leido("AB'1", "AB-1")))
-        assertEquals("XYZ", vm.lecturaParaBuscar(leido("XYZ")))
-        // Uno vendido por peso no se puede elegir en Cambio: no estorba a la etiqueta del que sí (Codex código r3 #1).
-        catalog.value = listOf(Product("a", "A", barcode = "AB'1"), Product("p", "Por kilo", barcode = "AB-1", soldByWeight = true))
-        assertEquals("AB'1", vm.lecturaParaBuscar(leido("AB'1", "AB-1")))
-        catalog.value = listOf(Product("p", "Por kilo", barcode = "AB'1", soldByWeight = true), Product("b", "B", barcode = "AB-1"))
-        assertEquals("AB-1", vm.lecturaParaBuscar(leido("AB'1", "AB-1")))
+        catalog.value = listOf(Product("a", "A AB'1"), Product("b", "B AB-1"))
+        assertEquals(listOf("a", "b"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        // Lo agotado sale (en gris en la lista); lo vendido por peso no se puede elegir en Cambio y no sale.
+        catalog.value = listOf(Product("a", "A AB'1"), Product("p", "Por kilo AB-1", soldByWeight = true))
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        // El mismo producto por las dos lecturas sale una vez.
+        catalog.value = listOf(Product("a", "A AB'1 AB-1"))
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1")).map { it.id })
     }
 
     @Test fun `barcode search does not distinguish upper and lower case`() {

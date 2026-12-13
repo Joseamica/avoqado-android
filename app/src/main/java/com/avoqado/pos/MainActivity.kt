@@ -13,6 +13,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi
 import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -234,9 +235,13 @@ class MainActivity : FragmentActivity() {
                             ),
                         ),
                     ) {
-                        // Continúa la pantalla de arranque de Android con SU color, que sigue al sistema (aún no sabe el
-                        // Aspecto): sin destello, y al desvanecerse ya se ve el Aspecto elegido (Codex código r3 #4).
-                        AvoqadoLaunchSplash(fondo = colorResource(R.color.avoqado_launch_background))
+                        // Con animaciones, continúa la pantalla de arranque de Android con SU color (sigue al sistema: aún no
+                        // sabe el Aspecto) y se desvanece al Aspecto elegido (Codex código r3 #4). Sin animaciones no hay
+                        // desvanecido: el Aspecto elegido desde el primer cuadro, como antes (r4 #3).
+                        AvoqadoLaunchSplash(
+                            fondo = if (animationsEnabled) colorResource(R.color.avoqado_launch_background)
+                            else MaterialTheme.colorScheme.background,
+                        )
                     }
                 }
             } }

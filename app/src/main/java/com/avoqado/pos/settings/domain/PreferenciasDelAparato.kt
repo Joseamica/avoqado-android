@@ -44,15 +44,20 @@ class PreferenciasDelAparato @Inject constructor(@ApplicationContext context: Co
     )
     val ajustes: StateFlow<AjustesDelAparato> = _ajustes.asStateFlow()
 
+    /**
+     * La pantalla cambia sólo si el aparato lo guardó: en WINDOWS un disco lleno deja todo como estaba (y sale «No se pudo
+     * guardar»), y la pantalla no puede enseñar un ajuste que al reabrir desaparece (Codex código r4 #4). En ANDROID un `commit`
+     * fallido ya cambió la memoria de las preferencias, pero aquí nadie la vuelve a leer: manda [_ajustes], que se queda igual.
+     */
     fun cambiar(cambio: (AjustesDelAparato) -> AjustesDelAparato) {
         val nuevos = cambio(_ajustes.value)
-        prefs.edit()
+        val guardado = prefs.edit()
             .putString(KEY_ASPECTO, nuevos.aspecto.name)
             .putBoolean(KEY_CARRITO_IZQUIERDA, nuevos.carritoALaIzquierda)
             .putBoolean(KEY_ESCANER_CAMARA, nuevos.escanerConCamara)
             .putBoolean(KEY_SONAR_NO_COBRO, nuevos.sonarSiNoSeCobra)
-            .apply()
-        _ajustes.value = nuevos
+            .commit()
+        if (guardado) _ajustes.value = nuevos
     }
 
     private companion object {

@@ -40,13 +40,28 @@ public class Ringtone {
     }
 
     /**
-     * Otro sonido de {@code <windir>\Media} por su nombre, con el mismo respaldo (el bip). Lo usa el aviso de «no se cobró» con
-     * «Windows Critical Stop.wav»: distinto del de pedidos y de cocina (Codex código r3 #2).
+     * Otro sonido de {@code <windir>\Media} por su nombre, con SU respaldo. Lo usa el aviso de «no se cobró» con «Windows Critical
+     * Stop.wav» y, si no se puede tocar (sin el archivo o sin mezclador), dos bips: el respaldo de los pedidos es UN bip, así que
+     * nunca suenan igual (Codex código r3 #2 y r4 #2).
      */
     public static Ringtone deWindows(String nombre) {
         return new Ringtone(esWindows(), sonidoDeWindows(System.getenv("WINDIR"), nombre), new ReproductorDeClip(),
-            Ringtone::bipDelSistema, Ringtone::enHiloAparte);
+            Ringtone::dosBips, Ringtone::enHiloAparte);
     }
+
+    /** Dos bips del sistema separados, en su propio hilo: quien llama (la pantalla) nunca espera. */
+    static void dosBips() {
+        enHiloAparte(() -> {
+            try {
+                bipDelSistema();
+                Thread.sleep(SEPARACION_DE_LOS_BIPS_MS);
+                bipDelSistema();
+            } catch (Throwable ignorada) { }   // sin bip: callado, el aviso rojo sigue en la pantalla
+        });
+    }
+
+    /** Lo bastante para oír dos: el bip de Windows dura ~0.5 s. */
+    static final long SEPARACION_DE_LOS_BIPS_MS = 700;
 
     /** Para pruebas: si es Windows, qué archivo, quién lo toca, qué es «bip» y en qué hilo se toca. */
     Ringtone(boolean enWindows, File wav, Reproductor reproductor, Runnable bip, Executor hilo) {

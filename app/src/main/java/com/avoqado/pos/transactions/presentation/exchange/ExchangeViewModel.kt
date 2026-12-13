@@ -5,7 +5,6 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.Product
-import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
 import com.avoqado.pos.transactions.data.model.*
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
@@ -185,23 +184,11 @@ class ExchangeViewModel @Inject constructor(
     }
 
     /**
-     * Qué se busca con lo que leyó la pistola, con la misma regla que Cobrar (`conLasDosLecturas`, por códigos exactos): la lectura del
-     * aparato; la del teclado de EE. UU. sólo si la del aparato no es código de nada; y si cada una es un producto distinto, no se
-     * adivina: `null` (Codex código r2 #5). Sólo cuenta lo que «Cambio» deja elegir ([sellable]): uno vendido por peso no estorba
-     * a la etiqueta del que sí (Codex código r3 #1).
+     * Lo que enseña la búsqueda de «Cambio». La pistola sólo LLENA la búsqueda y la cajera toca el producto, así que no se adivina
+     * cuál de las dos lecturas es la buena (la del aparato y la del teclado de EE. UU.): se buscan las dos y sale lo de cada una; lo
+     * que no se puede elegir sale en gris, como en cualquier búsqueda (Codex código r2 #5, r3 #1 y r4 #1: adivinar abría esquinas).
      */
-    fun lecturaParaBuscar(codigo: com.avoqado.pos.pos.data.CodigoLeido): String? {
-        val enIngles = codigo.lecturaUs ?: return codigo.texto
-        val elegibles = products.value.filter(::sellable)
-        val delAparato = elegibles.coincidenciasDeLaLectura(codigo.texto)
-        val deLaOtra = elegibles.coincidenciasDeLaLectura(enIngles)
-        return when {
-            delAparato.isNotEmpty() -> codigo.texto.takeIf { deLaOtra.all { p -> delAparato.any { it.id == p.id } } }
-            deLaOtra.size > 1 -> null
-            deLaOtra.size == 1 -> enIngles
-            else -> codigo.texto
-        }
-    }
+    fun buscarLecturas(lecturas: List<String>): List<Product> = lecturas.flatMap(::searchProducts).distinctBy { it.id }
 
     fun searchProducts(query: String): List<Product> =
         (productsRepository.searchProducts(query) + products.value.filter { query.isNotBlank() && it.barcode.equals(query, ignoreCase = true) })

@@ -2,9 +2,7 @@ package com.avoqado.pos.settings.domain
 
 import android.content.Context
 import android.content.SharedPreferences
-import io.mockk.Runs
 import io.mockk.every
-import io.mockk.just
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -28,7 +26,7 @@ class PreferenciasDelAparatoTest {
         every { prefs.edit() } returns editor
         every { editor.putString(any(), any()) } answers { guardado[firstArg<String>()] = secondArg<String?>(); editor }
         every { editor.putBoolean(any(), any()) } answers { guardado[firstArg<String>()] = secondArg<Boolean>(); editor }
-        every { editor.apply() } just Runs
+        every { editor.commit() } returns true
     }
 
     @Test
@@ -42,6 +40,14 @@ class PreferenciasDelAparatoTest {
         val esperado = AjustesDelAparato(Aspecto.OSCURO, carritoALaIzquierda = true, escanerConCamara = false, sonarSiNoSeCobra = false)
         assertEquals(esperado, p.ajustes.value)
         assertEquals(esperado, PreferenciasDelAparato(context).ajustes.value)
+    }
+
+    @Test
+    fun `si el aparato no lo guarda la pantalla se queda como estaba (Codex codigo r4 #4)`() {
+        val p = PreferenciasDelAparato(context)
+        every { editor.commit() } returns false
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO, sonarSiNoSeCobra = false) }
+        assertEquals(AjustesDelAparato(), p.ajustes.value)
     }
 
     @Test
