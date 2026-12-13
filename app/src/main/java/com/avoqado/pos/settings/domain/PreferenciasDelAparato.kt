@@ -51,24 +51,29 @@ class PreferenciasDelAparato @Inject constructor(@ApplicationContext context: Co
     internal var enSegundoPlano: (Runnable) -> Unit =
         Executors.newSingleThreadExecutor { Thread(it, "ajustes-del-aparato").apply { isDaemon = true } }::execute
 
+    /** Lo último que el aparato sí guardó. Sólo lo toca el hilo que escribe. */
+    private var ultimoGuardado = _ajustes.value
+
     /**
-     * La pantalla cambia sólo si el aparato lo guardó: en WINDOWS un disco lleno deja todo como estaba (y sale «No se pudo
-     * guardar»), y la pantalla no puede enseñar un ajuste que al reabrir desaparece (Codex código r4 #4). En ANDROID un `commit`
-     * fallido ya cambió la memoria de las preferencias, pero aquí nadie la vuelve a leer: manda [_ajustes], que se queda igual.
-     * Cada cambio parte de lo último guardado, así dos toques seguidos no se pisan.
+     * La pantalla cambia al momento (como antes, con `apply()`) y se escribe en otro hilo. Si el aparato no lo guarda (en WINDOWS,
+     * disco lleno: sale «No se pudo guardar»), la pantalla regresa a lo último guardado, porque no puede enseñar un ajuste que al
+     * reabrir desaparece (Codex código r4 #4). Si mientras tanto hubo otro cambio, se deja: su propio guardado lo escribe completo.
      */
-    fun cambiar(cambio: (AjustesDelAparato) -> AjustesDelAparato) = enSegundoPlano(
-        Runnable {
-            val nuevos = cambio(_ajustes.value)
-            val guardado = prefs.edit()
-                .putString(KEY_ASPECTO, nuevos.aspecto.name)
-                .putBoolean(KEY_CARRITO_IZQUIERDA, nuevos.carritoALaIzquierda)
-                .putBoolean(KEY_ESCANER_CAMARA, nuevos.escanerConCamara)
-                .putBoolean(KEY_SONAR_NO_COBRO, nuevos.sonarSiNoSeCobra)
-                .commit()
-            if (guardado) _ajustes.value = nuevos
-        },
-    )
+    fun cambiar(cambio: (AjustesDelAparato) -> AjustesDelAparato) {
+        val nuevos = cambio(_ajustes.value)
+        _ajustes.value = nuevos
+        enSegundoPlano(
+            Runnable {
+                val guardado = prefs.edit()
+                    .putString(KEY_ASPECTO, nuevos.aspecto.name)
+                    .putBoolean(KEY_CARRITO_IZQUIERDA, nuevos.carritoALaIzquierda)
+                    .putBoolean(KEY_ESCANER_CAMARA, nuevos.escanerConCamara)
+                    .putBoolean(KEY_SONAR_NO_COBRO, nuevos.sonarSiNoSeCobra)
+                    .commit()
+                if (guardado) ultimoGuardado = nuevos else _ajustes.compareAndSet(nuevos, ultimoGuardado)
+            },
+        )
+    }
 
     private companion object {
         const val KEY_ASPECTO = "aspecto"

@@ -53,17 +53,37 @@ class PreferenciasDelAparatoTest {
     }
 
     @Test
-    fun `guardar no traba la pantalla - se escribe en otro hilo y luego se ve (Codex codigo r5 #2)`() {
+    fun `guardar no traba la pantalla - se ve al momento y se escribe en otro hilo (Codex codigo r5 #2)`() {
         val listo = CountDownLatch(1)
         var hiloDelGuardado: Thread? = null
         every { editor.commit() } answers { hiloDelGuardado = Thread.currentThread(); listo.countDown(); true }
         val p = PreferenciasDelAparato(context)
         p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        assertEquals(Aspecto.OSCURO, p.ajustes.value.aspecto)
         assertTrue(listo.await(5, TimeUnit.SECONDS))
         assertTrue(hiloDelGuardado != Thread.currentThread())
-        val hasta = System.currentTimeMillis() + 5_000
-        while (p.ajustes.value.aspecto != Aspecto.OSCURO && System.currentTimeMillis() < hasta) Thread.sleep(5)
-        assertEquals(Aspecto.OSCURO, p.ajustes.value.aspecto)
+    }
+
+    @Test
+    fun `un guardado que falla no deshace lo que se cambio despues - lo guarda el siguiente`() {
+        val cola = mutableListOf<Runnable>()
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = { cola += it } }
+        every { editor.commit() } returnsMany listOf(false, true)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        p.cambiar { it.copy(carritoALaIzquierda = true) }
+        cola.forEach { it.run() }
+        assertEquals(AjustesDelAparato(Aspecto.OSCURO, carritoALaIzquierda = true), p.ajustes.value)
+    }
+
+    @Test
+    fun `si falla el ultimo guardado la pantalla regresa a lo ultimo que si se guardo`() {
+        val cola = mutableListOf<Runnable>()
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = { cola += it } }
+        every { editor.commit() } returnsMany listOf(true, false)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        p.cambiar { it.copy(carritoALaIzquierda = true) }
+        cola.forEach { it.run() }
+        assertEquals(AjustesDelAparato(Aspecto.OSCURO), p.ajustes.value)
     }
 
     @Test
