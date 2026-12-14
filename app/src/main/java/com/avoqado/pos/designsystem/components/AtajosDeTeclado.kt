@@ -107,11 +107,11 @@ internal fun teclaDeMandar(tecla: Key, tipo: KeyEventType): TeclaDeMandar = when
     else -> TeclaDeMandar.TRAGAR
 }
 
-fun Modifier.mandaAlSoltarEnter(mandar: () -> Unit): Modifier = onPreviewKeyEvent { e ->
+fun Modifier.mandaAlSoltarEnter(alSoltar: () -> Unit): Modifier = onPreviewKeyEvent { e ->
     when (teclaDeMandar(e.key, e.type)) {
         TeclaDeMandar.PASAR -> false
         TeclaDeMandar.TRAGAR -> true
-        TeclaDeMandar.MANDAR -> { mandar(); true }
+        TeclaDeMandar.MANDAR -> { alSoltar(); true }
     }
 }
 
