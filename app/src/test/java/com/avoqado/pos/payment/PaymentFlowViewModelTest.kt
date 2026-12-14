@@ -274,7 +274,11 @@ class PaymentFlowViewModelTest {
     }
 
     /** D12 · arreglo final: el MISMO ViewModel, con otra puerta de cuentas (la REAL, en las pruebas de dos cajas). */
-    private fun nuevoViewModel(cuentas: com.avoqado.pos.core.data.lan.CuentasEntreCajas = cuentasEntreCajas) =
+    private fun nuevoViewModel(
+        cuentas: com.avoqado.pos.core.data.lan.CuentasEntreCajas = cuentasEntreCajas,
+        /** hz:a5bfa5e4:D7: la MISMA pantalla del cliente para un segundo cobro, como en la app (es un singleton). */
+        pantalla: com.avoqado.pos.customerdisplay.CustomerDisplayState? = null,
+    ) =
         PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
@@ -308,7 +312,7 @@ class PaymentFlowViewModelTest {
             comandaDispatcher = comandaDispatcherReal,
             tableSession = sesionDeMesa,
             syncOutbox = mockk(relaxed = true),
-            customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState().also { customerDisplay = it },
+            customerDisplay = pantalla ?: com.avoqado.pos.customerdisplay.CustomerDisplayState().also { customerDisplay = it },
             areaTicketRepository = areaTicketRepository,
             cancelacionDeCobro = cancelacionDeCobro,
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
@@ -3788,6 +3792,27 @@ class PaymentFlowViewModelTest {
         viewModel.submitTip(tip.options[0].tipCents)
         val next = viewModel.state.value as PaymentFlowState.SelectingPaymentMethod
         assertEquals(tip.amountCents + tipCentsForPercent(base, 10), next.amount)
+    }
+
+    /**
+     * hz:a5bfa5e4:D7 (un café, 14-dic): al abrir una cuenta en «Cuentas abiertas», «Regresar saldo» crea su propio cobro
+     * (`hiltViewModel(key = "regreso-<orden>")`). Ese cobro nuevo se quedaba con los toques de la pantalla del cliente y,
+     * como nunca pide propina, el toque del cliente no hacía nada hasta reiniciar la app. Los toques son de quien pinta.
+     */
+    @Test
+    fun `P1 la propina del cliente llega al cobro aunque otra pantalla haya creado su propio cobro`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns
+            TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+        val pantalla = customerDisplay
+        nuevoViewModel(pantalla = pantalla) // el cobro de «Regresar saldo», creado DESPUÉS del de la caja
+        val cart = CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000)))
+        viewModel.startPaymentFlow(cart)
+
+        val tip = pantalla.content.value as CustomerContent.Tip
+        pantalla.onTipPicked!!.invoke(tip.options[0].tipCents)
+
+        val next = viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod
+        assertEquals("el toque del cliente pone la propina en ESTE cobro", 10_000 + tip.options[0].tipCents, next?.amount)
     }
 
     @Test
