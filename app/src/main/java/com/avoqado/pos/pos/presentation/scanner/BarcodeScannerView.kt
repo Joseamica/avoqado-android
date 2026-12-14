@@ -48,11 +48,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -61,6 +56,7 @@ import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.mandaAlSoltarEnter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.google.mlkit.vision.barcode.BarcodeScanning
 import com.google.mlkit.vision.common.InputImage
@@ -365,15 +361,7 @@ fun BarcodeScannerView(
                 onValueChange = { manualCode = it },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .onPreviewKeyEvent { event ->
-                        val isSubmitKey = event.key == Key.Enter || event.key == Key.Tab
-                        if (isSubmitKey && event.type == KeyEventType.KeyUp) {
-                            submitCode(manualCode)
-                            true
-                        } else {
-                            false
-                        }
-                    },
+                    .mandaAlSoltarEnter { submitCode(manualCode) },
                 label = { Text(manualLabel) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.unit.dp
@@ -91,6 +93,27 @@ fun HojaConAtajo(tecla: Key, activo: Boolean, accion: () -> Unit) =
  */
 fun Modifier.sinTeclasDeClic(enWindows: Boolean): Modifier =
     if (!enWindows) this else onPreviewKeyEvent { it.key == Key.Enter || it.key == Key.NumPadEnter || it.key == Key.Spacebar }
+
+internal enum class TeclaDeMandar { PASAR, TRAGAR, MANDAR }
+
+/**
+ * Enter o Tab en un campo que se quita de la pantalla al mandar (el escáner de «Cambio» y de Cobrar). Se tragan las DOS
+ * mitades y se manda sólo al SOLTAR: si mandaba al bajar (la acción «Listo» del campo), el campo ya no estaba al soltar y
+ * ese soltar caía en el botón con foco —la X de «Cambio»— y la cerraba (hz:66afeac5:D4). Como `CantidadTecleable`.
+ */
+internal fun teclaDeMandar(tecla: Key, tipo: KeyEventType): TeclaDeMandar = when {
+    tecla != Key.Enter && tecla != Key.NumPadEnter && tecla != Key.Tab -> TeclaDeMandar.PASAR
+    tipo == KeyEventType.KeyUp -> TeclaDeMandar.MANDAR
+    else -> TeclaDeMandar.TRAGAR
+}
+
+fun Modifier.mandaAlSoltarEnter(mandar: () -> Unit): Modifier = onPreviewKeyEvent { e ->
+    when (teclaDeMandar(e.key, e.type)) {
+        TeclaDeMandar.PASAR -> false
+        TeclaDeMandar.TRAGAR -> true
+        TeclaDeMandar.MANDAR -> { mandar(); true }
+    }
+}
 
 /**
  * Mientras [cobroAbierto], lo de atrás (la venta) sólo recibe las teclas de [pasaDetrasDelCobro]: un producto que quedó con
