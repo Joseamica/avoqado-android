@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables
 
+import com.avoqado.pos.tables.data.categoriaDelCatalogo
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
@@ -129,6 +130,21 @@ class ServiceCourseRoundTest {
         val copy = com.avoqado.pos.tables.data.buildRepeatedTableLines(listOf(item)).single()
         assertEquals(immediate, copy.serviceCourse)
         assertEquals(8000, copy.totalPrice)
+    }
+
+    @Test fun `repetir ronda conserva la categoria del catalogo para que la comanda salga en su impresora (D24)`() {
+        val cafe = com.avoqado.pos.tables.data.OrderDetailItem(id = "a", productId = "coffee", productName = "Café", unitPrice = 80.0)
+        val pan = com.avoqado.pos.tables.data.OrderDetailItem(id = "b", productId = "bread", productName = "Pan", unitPrice = 30.0)
+        val catalogo = listOf(
+            com.avoqado.pos.pos.data.model.Product(id = "coffee", name = "Café", categoryId = "barra"),
+            // Producto que trae la categoría sólo anidada.
+            com.avoqado.pos.pos.data.model.Product(id = "bread", name = "Pan",
+                category = com.avoqado.pos.pos.data.model.ProductCategory(id = "panaderia", name = "Panadería")),
+        )
+        val copies = com.avoqado.pos.tables.data.buildRepeatedTableLines(listOf(cafe, pan)) { id ->
+            catalogo.firstOrNull { it.id == id }?.let { categoriaDelCatalogo(it) }
+        }
+        assertEquals(listOf("barra", "panaderia"), copies.map { it.categoryId })
     }
 
     @Test fun `default immediate kitchen header remains compatible while renamed immediate is shown`() {

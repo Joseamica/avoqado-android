@@ -117,7 +117,40 @@ data class InterVenueTransferDetail(
     val dispatchedAt: String? = null,
     val completedAt: String? = null,
     val items: List<InterVenueTransferItem> = emptyList(),
+    /** Las diferencias que el panel ya cerró («Cerrar diferencia»); un servidor viejo no las manda. */
+    val varianceResolutions: List<TransferVarianceResolution> = emptyList(),
+    /** Sube con cada acción de una persona. Viaja como `expectedVersion`: una captura vieja no entra (hz:35560d5d:D1). */
+    val version: Int? = null,
 )
+
+@Serializable
+data class TransferVarianceLine(
+    val itemId: String,
+    val quantity: String,
+    val reason: String,
+)
+
+@Serializable
+data class TransferVarianceResolution(
+    val lines: List<TransferVarianceLine> = emptyList(),
+)
+
+/**
+ * Lo que todavía puede llegar de un renglón: enviado − recibido − lo que el panel ya cerró como perdido EN EL CAMINO
+ * (hz:385fe583:D3). Lo cerrado como «No despachado» no cuenta: nunca salió. Igual que `receiptAvailable` del DASHBOARD
+ * y la validación del servidor (`interVenueTransfer.service.ts`, recibir). Con los 3 decimales que guarda el servidor.
+ */
+fun pendienteDeRecibir(detail: InterVenueTransferDetail, item: InterVenueTransferItem): Double {
+    fun dec(v: String) = v.trim().toBigDecimalOrNull() ?: java.math.BigDecimal.ZERO
+    val cerradoEnElCamino = detail.varianceResolutions
+        .flatMap { it.lines }
+        .filter { it.itemId == item.id && it.reason != "NOT_DISPATCHED" }
+        .fold(java.math.BigDecimal.ZERO) { suma, linea -> suma + dec(linea.quantity) }
+    return (dec(item.quantityDispatched) - dec(item.quantityReceived) - cerradoEnElCamino)
+        .max(java.math.BigDecimal.ZERO)
+        .setScale(3, java.math.RoundingMode.HALF_UP)
+        .toDouble()
+}
 
 @Serializable
 data class TransferListPage(
@@ -159,7 +192,11 @@ data class DispatchItemInput(
 )
 
 @Serializable
-data class DispatchTransferBody(val items: List<DispatchItemInput>)
+data class DispatchTransferBody(
+    val items: List<DispatchItemInput>,
+    /** La versión del traslado que vio la persona al abrir «¿Despachar traslado?». `null` se omite (hz:35560d5d:D1). */
+    val expectedVersion: Int? = null,
+)
 
 @Serializable
 data class ReceiveItemInput(
@@ -171,6 +208,10 @@ data class ReceiveItemInput(
 data class ReceiveTransferBody(
     val notes: String? = null,
     val items: List<ReceiveItemInput>,
+    /** La versión del traslado que vio la persona al abrir «Recibir». `null` se omite (hz:35560d5d:D1). */
+    val expectedVersion: Int? = null,
+    /** «Sí, llegaron otras» tras el 409 `RECEIVE_LOOKS_REPEATED`. `null` se omite. */
+    val confirmarRepetida: Boolean? = null,
 )
 
 // MARK: - Insumos del venue origen (picker de crear)
@@ -216,3 +257,26 @@ fun availableTransferActions(status: String, isSource: Boolean, isDestination: B
         else -> emptySet()
     }
 }
+
+/**
+ * hz:def4cf7a:D2: el permiso que pide el SERVIDOR para cada acción, el MISMO nombre que su ruta
+ * (avoqado-server `routes/dashboard/inventory.routes.ts`). Cancelar depende del lado, como
+ * `interVenueTransferCancelPermission.middleware.ts`: el origen con `approve`, el destino con `request`.
+ * Igual que iOS (`InterVenueTransfersViewModel.canCancel`).
+ */
+fun transferActionPermission(action: TransferAction, isSource: Boolean): String = when (action) {
+    TransferAction.APPROVE, TransferAction.REJECT -> "inventory-transfers:approve"
+    TransferAction.DISPATCH -> "inventory-transfers:dispatch"
+    TransferAction.RECEIVE -> "inventory-transfers:receive"
+    TransferAction.CANCEL -> if (isSource) "inventory-transfers:approve" else "inventory-transfers:request"
+}
+
+/** Los botones que se pintan: lo que permite el estado y, de eso, sólo lo que esta sesión tiene permiso de hacer. */
+fun allowedTransferActions(
+    status: String,
+    isSource: Boolean,
+    isDestination: Boolean,
+    hasPermission: (String) -> Boolean,
+): Set<TransferAction> =
+    availableTransferActions(status, isSource, isDestination)
+        .filterTo(mutableSetOf()) { hasPermission(transferActionPermission(it, isSource)) }

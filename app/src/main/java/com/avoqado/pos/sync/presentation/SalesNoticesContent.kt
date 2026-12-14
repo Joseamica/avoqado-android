@@ -216,8 +216,8 @@ internal fun salesNoticeServerMoney(row:SalesNoticeSnapshot):String {
 }
 internal fun salesNoticeResultWarnings(row:SalesNoticeSnapshot):List<String> {
     val result=row.registeredResult() ?: return emptyList()
-    val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "método","splitType" to "reparto",
-        "tenderTypeId" to "tipo de pago","tenderRevision" to "versión del tipo de pago","totalDeLaOrden" to "total de la orden",
+    val labels=mapOf("amountCents" to "importe","tipCents" to "propina","method" to "forma de pago","splitType" to "reparto",
+        "tenderTypeId" to "forma de pago del negocio","tenderRevision" to "versión de la forma de pago","totalDeLaOrden" to "total de la orden",
         "saldoDeLaMesa" to "saldo de la mesa","saldoDeLaCuenta" to "saldo de la cuenta","cashRetainedCents" to "efectivo retenido",
         "cashRoundingCents" to "redondeo")
     val campos = listOf("camposDiferentes" to "Campos distintos","camposNoComprobados" to "Sin confirmar").mapNotNull { (key,title) ->

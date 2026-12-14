@@ -26,11 +26,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,14 +47,19 @@ import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import kotlinx.coroutines.launch
 
 // MARK: - Purchase Orders List
 
 @Composable
 fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     val purchaseOrders by viewModel.purchaseOrders.collectAsState()
+    val cargaFallo by viewModel.purchaseOrdersLoadFailed.collectAsState()
+    val scope = rememberCoroutineScope()
+    var reintentando by remember { mutableStateOf(false) }
     val searchQuery by viewModel.poSearchQuery.collectAsState()
-    var showCreateSheet by remember { mutableStateOf(false) }
+    // hz:e0204fcf:D12 — la hoja abierta la guarda el ViewModel (sobrevive a recrear la pantalla al volver de Inicio).
+    val showCreateSheet = viewModel.nuevaOrden.collectAsState().value != null
 
     val filteredOrders = if (searchQuery.isBlank()) {
         purchaseOrders
@@ -93,7 +98,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                     .size(44.dp)
                     .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
                     .background(MaterialTheme.colorScheme.primary)
-                    .clickable { showCreateSheet = true },
+                    .clickable { viewModel.abrirNuevaOrden() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -104,7 +109,53 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
             }
         }
 
-        if (filteredOrders.isEmpty()) {
+        // Con algo guardado, el aviso va arriba de todo: también si la búsqueda no encuentra nada (Codex D2 r1 #5).
+        if (cargaFallo && purchaseOrders.isNotEmpty()) {
+            Text(
+                text = "No se pudo actualizar: estas son las órdenes guardadas en este aparato.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+            )
+        }
+
+        if (cargaFallo && purchaseOrders.isEmpty()) {
+            // La carga falló y no hay nada guardado: decirlo, nunca «Sin órdenes de compra» (hz:8a5afd58:D2).
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "No se pudieron cargar las órdenes de compra",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = "Revisa tu conexión y vuelve a intentarlo.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                    PrimaryButton(
+                        text = "Reintentar",
+                        isLoading = reintentando,
+                        enabled = !reintentando,
+                        onClick = {
+                            reintentando = true
+                            scope.launch {
+                                try {
+                                    viewModel.reintentarOrdenesDeCompra().join()
+                                } finally {
+                                    reintentando = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        } else if (filteredOrders.isEmpty()) {
             // Empty state
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -137,7 +188,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                         PrimaryButton(
                             text = "Crear orden de compra",
-                            onClick = { showCreateSheet = true },
+                            onClick = { viewModel.abrirNuevaOrden() },
                         )
                     }
                 }
@@ -157,15 +208,12 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
         }
     }
 
-    // hz:7dc9092c:D8 (Codex r1 #2): si la primera carga del catálogo falló, «Seleccionar artículo» abría vacío y
-    // esta sección no lo volvía a pedir. Al abrir la nueva orden de compra se usa el rescate del cíclico.
-    LaunchedEffect(showCreateSheet) { if (showCreateSheet) viewModel.asegurarCatalogo() }
-
-    // Create sheet
-    if (showCreateSheet) {
+    // Create sheet. El rescate del catálogo (hz:7dc9092c:D8) va en abrirNuevaOrden. Con la sección bajo el candado del plan
+    // (vista previa), la captura guardada no se pinta encima (Codex D12 r2 #4).
+    if (showCreateSheet && viewModel.hasInventoryTracking) {
         CreatePurchaseOrderSheet(
             viewModel = viewModel,
-            onDismiss = { showCreateSheet = false },
+            onDismiss = { viewModel.cerrarNuevaOrden() },
         )
     }
 }

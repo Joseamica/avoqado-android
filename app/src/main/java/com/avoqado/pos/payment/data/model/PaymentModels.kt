@@ -30,6 +30,12 @@ enum class PaymentErrorSource {
      * hay nada que reintentar (daría el mismo 403): gris, «No se cobró» y la salida es «Volver al carrito».
      */
     RECHAZADO,
+
+    /**
+     * D1 (hz:34b8fc6d:D1): la cajera canceló el cobro en vuelo y la terminal aceptó el cancel. La venta se conserva: gris, «No
+     * se cobró», con «Reintentar tarjeta» (la misma orden) y «Cancelar venta» (la borra).
+     */
+    CANCELADO,
 }
 
 /** En qué cola quedó un cobro hecho sin red. Son dos: la de cobros y el outbox de mesas provisionales. */

@@ -759,6 +759,13 @@ class SecureStorage @Inject constructor(
         return true
     }
 
+    /**
+     * hz:655766e6:D1: los avisos «Cobro con saldo recuperado» que nadie ha visto (JSON del resolutor de tarjetas). Viven en disco
+     * para que la app cerrada o «Cambiar usuario» no los borre antes de que alguien de la sucursal toque «Entendido».
+     */
+    val avisosDeSaldoRecuperadoJson: String? get() = prefs.getString(KEY_AVISOS_SALDO_RECUPERADO, null)
+    fun escribirAvisosDeSaldoRecuperado(json: String): Boolean = prefs.edit().putString(KEY_AVISOS_SALDO_RECUPERADO, json).commit()
+
     var isBiometricLoginEnabled: Boolean
         get() = plainPrefs.getBoolean(KEY_BIOMETRIC_ENABLED, false)
         set(value) = plainPrefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, value).apply()
@@ -1372,11 +1379,13 @@ class SecureStorage @Inject constructor(
     fun clearAll() {
         val solicitudes = giftCardRequestsJson
         val respaldo = respaldoSolicitudesConfirmado
+        val avisosDeSaldo = avisosDeSaldoRecuperadoJson
         clearSession()
         clearBiometricCredentials()
         prefs.edit().clear().apply {
             solicitudes?.let { putString(KEY_GIFT_CARD_REQUESTS, it) }
             respaldo?.let { putString(KEY_GIFT_CARD_REQUESTS_ILEGIBLE, it) }
+            avisosDeSaldo?.let { putString(KEY_AVISOS_SALDO_RECUPERADO, it) }
         }.commit()
         plainPrefs.edit().clear().apply()
     }
@@ -1387,6 +1396,7 @@ class SecureStorage @Inject constructor(
             llaves.filter { it.startsWith("${KEY_SELECTED_STAFF_ID_PREFIX}_") || it.startsWith("${KEY_SELECTED_STAFF_NAME_PREFIX}_") }
 
         private const val KEY_GIFT_CARD_REQUESTS = "giftCardRequests"
+        private const val KEY_AVISOS_SALDO_RECUPERADO = "avisosDeSaldoRecuperado"
         private const val KEY_GIFT_CARD_REQUESTS_ILEGIBLE = "giftCardRequestsIlegible"
         // Session
         private const val KEY_USER_ID = "userId"

@@ -37,6 +37,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
+import com.avoqado.pos.inventory.data.model.cantidadLegible
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
 
 // MARK: - Purchase Order Detail
@@ -133,12 +134,12 @@ fun PurchaseOrderDetailView(
             )
             InfoCard(
                 label = "Pedidos",
-                value = "${order.totalItems}",
+                value = cantidadLegible(order.totalItems),
                 modifier = Modifier.weight(1f),
             )
             InfoCard(
                 label = "Recibidos",
-                value = "${order.totalReceived}",
+                value = cantidadLegible(order.totalReceived),
                 modifier = Modifier.weight(1f),
             )
         }
@@ -270,13 +271,13 @@ private fun PurchaseOrderItemRow(item: PurchaseOrderItem) {
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = "${item.orderedQuantity}",
+            text = cantidadLegible(item.orderedQuantity),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),
         )
         Text(
-            text = "${item.receivedQuantity}",
+            text = cantidadLegible(item.receivedQuantity),
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = if (item.isComplete) FontWeight.SemiBold else FontWeight.Normal,
             color = if (item.isComplete) Success else MaterialTheme.colorScheme.onSurface,

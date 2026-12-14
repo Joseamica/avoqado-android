@@ -471,7 +471,7 @@ class AjustesScreenTest {
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "Mostrador",
             bloqueoDePantalla = AjusteDelBloqueo(), puedeCambiarBloqueo = false,
         )
-        montar(base = catalogoDelPos(ctx, ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)))
+        montar(base = catalogoDelPos(ctx, ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)))
         buscar("quickpay")
         izquierda(hasTestTag("ajuste:${IdsDeAjustes.MAQUINA_DE_EFECTIVO}")).assertIsNotEnabled()
         izquierda(hasText(TEXTO_SIN_PERMISO)).assertExists()

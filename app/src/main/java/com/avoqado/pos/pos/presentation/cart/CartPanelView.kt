@@ -768,7 +768,7 @@ private fun CartItemRow(
             ) {
                 Icon(
                     Icons.Filled.Delete,
-                    contentDescription = "Eliminar",
+                    contentDescription = "Quitar",
                     tint = Color.White,
                 )
             }

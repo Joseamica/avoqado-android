@@ -330,7 +330,7 @@ enum class KioskPrint { Sending, Sent, Failed }
 fun textoDeImpresion(p: KioskPrint): String = when (p) {
     KioskPrint.Sending -> "Mandando a imprimir…"
     KioskPrint.Sent -> "Se mandó a imprimir"
-    KioskPrint.Failed -> "No se pudo imprimir. Tu recibo está en tu celular"
+    KioskPrint.Failed -> "No se pudo imprimir. Tu ticket está en tu celular"
 }
 
 /**

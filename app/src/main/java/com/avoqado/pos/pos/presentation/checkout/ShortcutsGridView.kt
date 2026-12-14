@@ -289,7 +289,7 @@ private fun ShortcutsMainGrid(
         ),
         ShortcutItem(
             id = "voiditems",
-            name = "Anular artículos",
+            name = "Cancelar productos",
             icon = Icons.Filled.Delete,
             color = ActionColors.voidItems,
             screen = ShortcutsScreen.VOID_ITEMS,
@@ -1174,7 +1174,7 @@ private fun VoidItemsSubView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        BreadcrumbHeader(title = "Anular artículos", onBack = onBack)
+        BreadcrumbHeader(title = "Cancelar productos", onBack = onBack)
 
         Column(
             modifier = Modifier
@@ -1184,7 +1184,7 @@ private fun VoidItemsSubView(
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         ) {
             Text(
-                text = "Selecciona los artículos a anular",
+                text = "Selecciona los productos a cancelar",
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1210,7 +1210,7 @@ private fun VoidItemsSubView(
                 OutlinedTextField(
                     value = voidReason,
                     onValueChange = { voidReason = it },
-                    label = { Text("Razón de anulacion (requerido)") },
+                    label = { Text("Motivo de la cancelación (obligatorio)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true,
                 )
@@ -1221,7 +1221,7 @@ private fun VoidItemsSubView(
             HorizontalDivider()
             Box(modifier = Modifier.padding(AvoqadoTheme.spacing.lg)) {
                 PrimaryButton(
-                    text = "Anular ${selectedItemIds.size} artículo${if (selectedItemIds.size == 1) "" else "s"}",
+                    text = "Cancelar ${selectedItemIds.size} producto${if (selectedItemIds.size == 1) "" else "s"}",
                     onClick = {
                         if (voidReason.isNotBlank()) {
                             // Un renglón de vale se lleva el vale completo: si quedan renglones suyos sin marcar, se avisa antes.
@@ -1320,7 +1320,7 @@ private fun CortesiaSubView(
             )
 
             Text(
-                text = "Se aplicará un descuento del 100% al pedido actual",
+                text = "Se aplicará un descuento del 100% a la cuenta actual",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1372,7 +1372,7 @@ private fun CortesiaSubView(
     if (showConfirmation) {
         AvoqadoDialog(
             title = "Confirmar cortesía",
-            description = "Se aplicará un descuento del 100% (${cartState.subtotalDisplay}) al pedido.",
+            description = "Se aplicará un descuento del 100% (${cartState.subtotalDisplay}) a la cuenta.",
             onDismiss = { showConfirmation = false },
             actionButton = {
                 PrimaryButton(
@@ -1448,7 +1448,7 @@ private fun PayLaterFullScreenModal(
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Vincula este pedido a un cliente para que pueda pagarlo mas tarde",
+                text = "Vincula esta cuenta a un cliente para que pueda pagarla más tarde",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.xl),

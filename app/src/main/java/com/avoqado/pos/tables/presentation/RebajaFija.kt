@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.tables.data.AppliedOrderDiscount
 
 /** D15: cómo se enseña el «Quitar» de una rebaja de la cuenta en el diálogo «Descuentos» de Mesas. */
@@ -26,3 +27,17 @@ internal fun quitarDeLaRebaja(d: AppliedOrderDiscount): QuitarDeLaRebaja =
     } else {
         QuitarDeLaRebaja(quitarActivo = true)
     }
+
+/**
+ * hz:39c8d06e:D2: «Disponibles» sin los del catálogo que ya están en la cuenta, con la regla con la que el SERVIDOR contesta «ya está
+ * aplicado»: una fila con ese `discountId` (la rebaja fija de vales no cuenta). [quitados] = filas que el SERVIDOR ya borró aunque la
+ * pantalla todavía las enseñe (la relectura falló): ésas ya no esconden nada. Con un SERVIDOR que no manda `discountId`, como antes.
+ */
+internal fun descuentosSinAplicar(
+    catalogo: List<Discount>,
+    aplicados: List<AppliedOrderDiscount>,
+    quitados: Set<String> = emptySet(),
+): List<Discount> {
+    val puestos = aplicados.filterNot { it.congeladoPorVales || it.id in quitados }.mapNotNullTo(HashSet()) { it.discountId }
+    return catalogo.filterNot { it.id in puestos }
+}

@@ -1489,7 +1489,7 @@ class TerminalPaymentService @Inject constructor(
                     JSONObject(body).optString("message")
                         .ifBlank { JSONObject(body).optString("errorMessage") }
                 }.getOrNull()?.takeIf { it.isNotBlank() }
-                Result.failure(Exception(message ?: "No se pudo abrir la devolución en la terminal ($code)"))
+                Result.failure(Exception(message ?: "No se pudo abrir el reembolso en la terminal ($code)"))
             }
         } catch (e: Exception) {
             Log.e("↩️", "❌ Error abriendo devolución en TPV: ${e.message}")

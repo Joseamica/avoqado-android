@@ -516,7 +516,7 @@ fun PaymentFlowScreen(
             if (!preseleccionConsumida && pruebaPreseleccionada != null) {
                 preseleccionConsumida = true
                 viewModel.abrirSaldoDesdeConsultar(pruebaPreseleccionada, desde) {
-                    viewModel.descartarSaldoInsuficienteAlIdentificar()
+                    viewModel.descartarAvisoAlIdentificar()
                     hojaDelSaldo = HojaDeSaldo(it)
                 }
             }
@@ -549,7 +549,7 @@ fun PaymentFlowScreen(
                 IdentificarTarjetaSheet(venue, viewModel.ajustesDelSaldo(),
                     onIdentificada = {
                         if (sigueLaHoja?.invoke() != false) {
-                            viewModel.descartarSaldoInsuficienteAlIdentificar()
+                            viewModel.descartarAvisoAlIdentificar()
                             hojaDelSaldo = hojaMostrada.alIdentificar(it)
                         }
                     },
@@ -1095,16 +1095,21 @@ fun PaymentFlowScreen(
                         sinRed = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NETWORK,
                         pideGerente = pideGerente,
                         noSeCobro = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.NO_SE_COBRO ||
-                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO,
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO ||
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO,
                         retryLabel = if (currentState.soloVolverAlCarrito || currentState.sinReintentar) null else when (fuente) {
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN -> "Volver a cobrar"
+                            // D1 (hz:34b8fc6d:D1): la terminal aceptó el cancel; se cobra la MISMA venta otra vez.
+                            com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO -> com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_REINTENTAR_TARJETA
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE,
                             com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> null
                             else -> "Reintentar"
                         },
-                        cancelLabel = if (pideGerente || currentState.soloVolverAlCarrito ||
-                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO
-                        ) "Volver al carrito" else "Cancelar",
+                        cancelLabel = when {
+                            pideGerente || currentState.soloVolverAlCarrito || fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO -> "Volver al carrito"
+                            fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.CANCELADO -> com.avoqado.pos.payment.domain.CancelacionDeCobro.BOTON_CANCELAR_VENTA_CONSERVADA
+                            else -> "Cancelar"
+                        },
                         onRetry = { if (errorVigente()) viewModel.retry() },
                         // Cancelar aquí NO borra la orden a ciegas: primero se resuelve el cobro (si
                         // llegó a existir) y sólo cuando conste que no se cobró se cancela la venta.
@@ -1259,14 +1264,14 @@ fun PaymentFlowScreen(
     when (val aviso = comandaWarning) {
         is EstadoDeComanda.Insistiendo -> AvoqadoWarningToast(
             message = "Reintentando la comanda",
-            subtitle = "${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber} · " +
+            subtitle = "${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber} · " +
                 "intento ${aviso.intento} de ${aviso.de}",
             // 🔴 Sin botones: se cierra SOLO a los 2.6 s (y con Atrás / tocar fuera). Ese cierre no es «Ya la canté»:
             // sólo oculta. Si resolviera, soltaría la libreta de OTRA comanda y cerraría sus entregas (KDS 3.5, N-I1).
             onDismiss = { viewModel.ocultarAvisoDeComanda() },
         )
         is EstadoDeComanda.NoSalio -> AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber}",
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
             subtitle = aviso.causa ?: "La impresora no respondió.",
             // 🔴 Sin trabajo pendiente no hay nada que reenviar (camino legado, o todas las
             // estaciones SALTADAS por no tener impresora): ofrecer el botón lo dejaría MUERTO

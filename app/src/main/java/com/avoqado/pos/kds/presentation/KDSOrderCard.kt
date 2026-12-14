@@ -186,7 +186,7 @@ fun KDSOrderCard(
             // ponerse a cocinar antes de aceptar es cocinar algo que quizá ya se canceló.
             if (order.needsAcceptance) {
                 Text(
-                    text = "Falta aceptarlo en la app de delivery",
+                    text = "Falta aceptarlo en la app de reparto",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = LateRedBorder,
@@ -262,12 +262,12 @@ fun KDSOrderCard(
 private fun OrderTypeBadge(orderType: String) {
     val backgroundColor = when (orderType.lowercase()) {
         "para llevar" -> Color(0xFFFFF3E0)
-        "delivery" -> Color(0xFFE3F2FD)
+        "a domicilio", "delivery" -> Color(0xFFE3F2FD)
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
     val textColor = when (orderType.lowercase()) {
         "para llevar" -> Color(0xFFE65100)
-        "delivery" -> Color(0xFF1565C0)
+        "a domicilio", "delivery" -> Color(0xFF1565C0)
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
 

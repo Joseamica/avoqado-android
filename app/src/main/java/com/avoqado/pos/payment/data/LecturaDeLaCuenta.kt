@@ -49,7 +49,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
                     "CASH" -> "Efectivo"
                     "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
                     "BANK_TRANSFER" -> "Transferencia"
-                    else -> "Otro método"
+                    else -> "Otra forma de pago"
                 },
                 montoCents = pago.amount.aCentavos() + pago.tipAmount.aCentavos(),
                 propinaCents = pago.tipAmount.aCentavos(),

@@ -1991,7 +1991,7 @@ class OrderRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📧", "❌ Email receipt failed ($code): $body")
-                Result.failure(ServerException(code, "Error al enviar recibo ($code)"))
+                Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📧", "❌ Email receipt error: ${e.message}")
@@ -2038,7 +2038,7 @@ class OrderRepository @Inject constructor(
                 Result.success(Unit)
             } else {
                 Log.e("📨", "❌ WhatsApp receipt failed ($code): $body")
-                Result.failure(ServerException(code, "Error al enviar recibo ($code)"))
+                Result.failure(ServerException(code, "Error al enviar el ticket ($code)"))
             }
         } catch (e: Exception) {
             Log.e("📨", "❌ WhatsApp receipt error: ${e.message}")

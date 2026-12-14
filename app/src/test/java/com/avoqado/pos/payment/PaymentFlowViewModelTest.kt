@@ -3645,7 +3645,7 @@ class PaymentFlowViewModelTest {
                 receiptAccessKey = "rak-123",
             )
         }
-        assertEquals("Recibo enviado por correo", viewModel.emailResult.value)
+        assertEquals("Ticket enviado por correo", viewModel.emailResult.value)
     }
 
     @Test
@@ -3691,7 +3691,7 @@ class PaymentFlowViewModelTest {
                 receiptAccessKey = "rak-456",
             )
         }
-        assertEquals("Recibo enviado por WhatsApp", viewModel.whatsAppResult.value)
+        assertEquals("Ticket enviado por WhatsApp", viewModel.whatsAppResult.value)
     }
 
     @Test

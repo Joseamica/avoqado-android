@@ -14,6 +14,12 @@ import kotlinx.coroutines.flow.update
  * 🔴 Sólo el nombre LÓGICO del archivo (`avoqado_secure_prefs`, no la ruta) y la hora: nunca un valor.
  */
 object FallasDeGuardado {
+    /**
+     * Archivos que avisan en su propia página y NO con este aviso global, cuyo texto habla de cobros, caja y cierres: la lista de
+     * huellas y su cajita de PINs avisan en «Lector de huellas» (hz:45c542ef:D1). Se compara el nombre lógico.
+     */
+    private val CON_AVISO_PROPIO = setOf("avoqado_dactilar")
+
     /** [despuesSiGuardo]: el siguiente guardado del MISMO archivo salió bien (se dice, pero el aviso no se va solo). */
     data class Falla(val archivo: String, val hora: LocalTime, val despuesSiGuardo: Boolean = false)
 
@@ -22,6 +28,7 @@ object FallasDeGuardado {
 
     /** Un archivo que no se pudo guardar. Si ya estaba en la lista, se actualiza su hora y vuelve a «sin guardar». */
     fun reportar(archivo: String, hora: LocalTime = LocalTime.now()) {
+        if (archivo in CON_AVISO_PROPIO) return
         _fallas.update { lista -> lista.filter { it.archivo != archivo } + Falla(archivo, hora.withNano(0)) }
     }
 

@@ -12,6 +12,7 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.core.data.network.PermissionOverrideRepository
 import com.avoqado.pos.core.di.registroDeRed
+import com.avoqado.pos.dactilar.HuellaDelPin
 import io.mockk.Runs
 import io.mockk.coEvery
 import io.mockk.every
@@ -603,10 +604,71 @@ class CashDrawerRetiroTest {
         )
         fun cuerpo(r: Request) = Json.parseToJsonElement(okio.Buffer().also { r.body!!.writeTo(it) }.readUtf8()).jsonObject
 
-        assertEquals(OverrideResult.Granted("tok-1", "Daniel"), pin.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", operationKey = "pay-out:loc-1:5000"))
+        assertEquals(OverrideResult.Granted("tok-1", "Daniel", "sv-9"), pin.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", operationKey = "pay-out:loc-1:5000"))
         assertEquals("pay-out:loc-1:5000", cuerpo(enElCable.last())["operationKey"]?.jsonPrimitive?.content)
 
         pin.requestToken(VENUE_ID, "1234", "payments:refund")
         assertFalse(cuerpo(enElCable.last()).containsKey("operationKey"))
+    }
+
+    @Test fun `Granted trae authorizedById`() = runBlocking {
+        val sesion = mockk<SecureStorage>(relaxed = true) { every { selloYAccess() } returns (1L to "sesion") }
+        val pin = PermissionOverrideRepository(
+            sesion,
+            servidor { 201 to """{"success":true,"data":{"token":"tok-1","authorizedBy":{"id":"sv-9","name":"Daniel"}}}""" },
+        )
+        val r = pin.requestToken(VENUE_ID, "1234", "payments:refund") as OverrideResult.Granted
+        assertEquals("sv-9", r.authorizedById)
+        assertEquals("Daniel", r.authorizedByName)
+    }
+
+    @Test fun `con paraStaffVenueId lo manda, sin él el cuerpo es el de hoy - autorización de gerente`() = runBlocking {
+        val sesion = mockk<SecureStorage>(relaxed = true) { every { selloYAccess() } returns (1L to "sesion") }
+        val pin = PermissionOverrideRepository(
+            sesion,
+            servidor { 201 to """{"success":true,"data":{"token":"tok-1","authorizedBy":{"id":"sv-9","name":"Daniel"}}}""" },
+        )
+        fun crudo(r: Request) = okio.Buffer().also { r.body!!.writeTo(it) }.readUtf8()
+
+        pin.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:loc-1:5000", HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001"))
+        assertEquals(
+            """{"pin":"1234","permission":"cash-drawer:pay-out","operationKey":"pay-out:loc-1:5000","paraStaffVenueId":"csv0000000000000000000001","huellaRevision":"crv0000000000000000000001"}""",
+            crudo(enElCable.last()),
+        )
+        pin.requestToken(VENUE_ID, "1234", "payments:refund", huella = HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001"))
+        assertEquals(
+            """{"pin":"1234","permission":"payments:refund","paraStaffVenueId":"csv0000000000000000000001","huellaRevision":"crv0000000000000000000001"}""",
+            crudo(enElCable.last()),
+        )
+        pin.requestToken(VENUE_ID, "1234", "payments:refund")
+        assertEquals("""{"pin":"1234","permission":"payments:refund"}""", crudo(enElCable.last()))
+        pin.requestToken(VENUE_ID, "1234", "cash-drawer:pay-out", "pay-out:loc-1:5000")
+        assertEquals("""{"pin":"1234","permission":"cash-drawer:pay-out","operationKey":"pay-out:loc-1:5000"}""", crudo(enElCable.last()))
+    }
+
+    @Test fun `un 422 HUELLA_PIN_VIEJO trae su code y su mensaje - autorización de gerente`() = runBlocking {
+        val sesion = mockk<SecureStorage>(relaxed = true) { every { selloYAccess() } returns (1L to "sesion") }
+        val pin = PermissionOverrideRepository(
+            sesion,
+            servidor { 422 to """{"success":false,"code":"HUELLA_PIN_VIEJO","message":"No pude usar tu huella: escribe tu PIN"}""" },
+        )
+        val r = pin.requestToken(VENUE_ID, "1234", "payments:refund", huella = HuellaDelPin("csv0000000000000000000001", "crv0000000000000000000001"))
+        assertEquals(OverrideResult.Failed("No pude usar tu huella: escribe tu PIN", "HUELLA_PIN_VIEJO"), r)
+    }
+
+    @Test fun `un 401, 403 y 429 dejan el resultado de hoy y sin code - autorización de gerente`() = runBlocking {
+        val sesion = mockk<SecureStorage>(relaxed = true) { every { selloYAccess() } returns (1L to "sesion") }
+        var respuesta = 401 to """{"code":"OVERRIDE_INVALID_PIN","message":"x"}"""
+        val pin = PermissionOverrideRepository(sesion, servidor { respuesta })
+        assertEquals(OverrideResult.WrongPin, pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        respuesta = 401 to """{"message":"Token has expired"}"""
+        assertEquals(OverrideResult.Failed("Tu sesión expiró. Vuelve a entrar."), pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        respuesta = 403 to """{"code":"OVERRIDE_INSUFFICIENT","message":"x"}"""
+        assertEquals(OverrideResult.Insufficient, pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        respuesta = 429 to "{}"
+        assertEquals(OverrideResult.TooManyAttempts, pin.requestToken(VENUE_ID, "1234", "payments:refund"))
+        // Un 422 sin code no cambia: el texto de siempre, sin code.
+        respuesta = 422 to """{"message":"otra cosa"}"""
+        assertEquals(null, (pin.requestToken(VENUE_ID, "1234", "payments:refund") as OverrideResult.Failed).code)
     }
 }

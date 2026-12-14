@@ -1,6 +1,7 @@
 package com.avoqado.pos.settings.ajustes
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocalAtm
 import androidx.compose.material.icons.outlined.Lock
@@ -11,6 +12,7 @@ import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Tune
 import com.avoqado.pos.bloqueo.AjusteDelBloqueo
 import com.avoqado.pos.bloqueo.subtituloDelBloqueo
+import com.avoqado.pos.dactilar.ajustes.TextosDelLector
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
@@ -34,6 +36,7 @@ object IdsDeAjustes {
     const val ESCONDER_BARRAS = "esconder-barras"
     const val MAQUINA_DE_EFECTIVO = "maquina-de-efectivo"
     const val BLOQUEO_DE_PANTALLA = "bloqueo-de-pantalla"
+    const val LECTOR_DE_HUELLAS = "lector-de-huellas"
 
     fun panel(destino: EnElPanelWeb): String = "panel:${destino.name}"
 }
@@ -72,6 +75,7 @@ data class ContenidosDelPos(
     val esconderBarras: DestinoDeAjuste.Pagina,
     val maquinaDeEfectivo: DestinoDeAjuste.Pagina,
     val bloqueoDePantalla: DestinoDeAjuste.Pagina,
+    val lectorDeHuellas: DestinoDeAjuste.Pagina,
 )
 
 fun valorDeImpresoras(guardadas: Int): String = when (guardadas) {
@@ -153,6 +157,17 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "¿Volver a la pantalla normal?",
             ),
         ),
+        // El lector de huellas sólo se conecta a la PC (WINDOWS; hz:45c542ef:D1). Todos la abren: activar, registrar y quitar piden
+        // `teams:update` o la autorización de un gerente adentro.
+        EntradaDeAjuste(
+            id = IdsDeAjustes.LECTOR_DE_HUELLAS,
+            seccion = SeccionDeAjustes.HARDWARE,
+            titulo = "Lector de huellas",
+            descripcion = "Entrar con el dedo en esta caja",
+            icono = Icons.Outlined.Fingerprint,
+            destino = contenidos.lectorDeHuellas,
+            palabras = listOf("huella", "dedo", "lector", "biometrico") + TextosDelLector.fijos,
+        ).takeIf { ctx.esEscritorio },
         EntradaDeAjuste(
             id = IdsDeAjustes.MODO,
             seccion = SeccionDeAjustes.ESTE_APARATO,
@@ -258,7 +273,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
 private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
     val aparato = esteAparato(ctx.esEscritorio)
     val lista = listOf(
-        "Recibos y cajón de esta caja", "Imprimir prueba", "Abrir cajón", "No configurada",
+        "Tickets y cajón de esta caja", "Imprimir prueba", "Abrir cajón", "No configurada",
         "${aparato.replaceFirstChar { it.uppercase() }} no tiene impresora de tickets: sin ella no sale el ticket ni abre el " +
             "cajón. Agrégala abajo, en «Disponibles para agregar».",
         "Comandas de cocina: sin impresora",
@@ -288,7 +303,7 @@ private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
         "Déjala en Normal salvo que los acentos salgan como símbolos (CAFETER═A). Imprime la página de prueba: trae una línea " +
             "con acentos por cada tabla. Elige aquí la que salga bien.",
         TEXTO_IMPRESORA_GENERICA, AYUDA_IMPRESORA_GENERICA,
-        "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
+        "Impresión automática", "Imprimir tickets automáticamente", "Imprimir comandas automáticamente",
         "Abrir cajón en ventas de efectivo", "Conector del cajón",
         "Elige el conector que indica el cable de tu cajón; el 2 es el más común. Si eliges el equivocado, el cajón no abre o " +
             "puede abrirse otro cajón conectado. Pruébalo con «Abrir cajón de dinero».",

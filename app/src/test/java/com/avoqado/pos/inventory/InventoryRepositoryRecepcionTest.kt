@@ -114,7 +114,7 @@ class InventoryRepositoryRecepcionTest {
 
         assertTrue(r.exceptionOrNull() is RecepcionYaResuelta)
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.single().items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -127,7 +127,7 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(recepcion().body.readUtf8().contains(""""quantityReceivedBefore":0"""))
 
         assertEquals(LA_ORDEN_CAMBIO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.single().items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -170,7 +170,7 @@ class InventoryRepositoryRecepcionTest {
         assertTrue(repo.receivePurchaseOrder("po-1", dos).isSuccess)
         recepcion()
 
-        assertEquals(2, repo.purchaseOrders.value.single().items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.single().items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -208,7 +208,7 @@ class InventoryRepositoryRecepcionTest {
         laOrden()
 
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -222,7 +222,7 @@ class InventoryRepositoryRecepcionTest {
         laOrden()
 
         assertEquals(NO_SUPIMOS_SI_SE_GUARDO, r.exceptionOrNull()!!.message)
-        assertEquals(2, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity)
+        assertEquals(2.0, repo.purchaseOrders.value.first { it.id == "po-1" }.items.single().receivedQuantity, 0.0)
     }
 
     @Test
@@ -242,7 +242,7 @@ class InventoryRepositoryRecepcionTest {
     @Test
     fun `r14 un renglon Danado o No se tramitara sin mercancia no se ofrece al recibir`() {
         val renglon = { estado: String?, recibido: Int ->
-            com.avoqado.pos.inventory.data.model.PurchaseOrderItem(id = "i", receivedQuantity = recibido, orderedQuantity = 10, receiveStatus = estado)
+            com.avoqado.pos.inventory.data.model.PurchaseOrderItem(id = "i", receivedQuantity = recibido.toDouble(), orderedQuantity = 10.0, receiveStatus = estado)
         }
         assertTrue(renglon("DAMAGED", 0).cerradoSinMercancia)
         assertTrue(renglon("NOT_PROCESSED", 0).cerradoSinMercancia)
@@ -264,7 +264,7 @@ class InventoryRepositoryRecepcionTest {
         // Una sola petición, el envío: la pregunta no espera a la lista ni a la orden (Codex r20 #2).
         assertEquals(1, server.requestCount - antes)
         assertTrue(r.exceptionOrNull() is RecepcionRepetida)
-        assertTrue(r.exceptionOrNull()!!.message!!.contains("ya se registraron 2 de Harina, por Ana López."))
+        assertTrue(r.exceptionOrNull()!!.message!!.contains("ya se registraron 2 kg de Harina, por Ana López."))
         assertFalse(recepcion().body.readUtf8().contains("confirmarRepetida"))
     }
 
@@ -285,7 +285,19 @@ class InventoryRepositoryRecepcionTest {
             org.json.JSONObject(repetida),
             ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
         )
-        assertEquals("Hace 3 min ya se registraron 2 de Harina, por Ana López.", t)
+        assertEquals("Hace 3 min ya se registraron 2 kg de Harina, por Ana López.", t)
+    }
+
+    @Test
+    fun `D1 traslados - la unidad sale como en la captura, también caja y galón (Codex r4 #5)`() {
+        val t = com.avoqado.pos.inventory.data.textoDeRepetida(
+            org.json.JSONObject(
+                """{"details":{"repetidos":[{"nombre":"Vasos","cantidad":2,"unidad":"BOX","recibidoEn":"2026-12-08T10:00:00Z"},""" +
+                    """{"nombre":"Aceite","cantidad":1,"unidad":"GALLON","recibidoEn":"2026-12-08T10:00:00Z"}]}}""",
+            ),
+            ahoraMs = java.time.Instant.parse("2026-12-08T10:03:10Z").toEpochMilli(),
+        )
+        assertEquals("Hace 3 min ya se registraron 2 caja de Vasos.\nHace 3 min ya se registró 1 gal de Aceite.", t)
     }
 
     @Test

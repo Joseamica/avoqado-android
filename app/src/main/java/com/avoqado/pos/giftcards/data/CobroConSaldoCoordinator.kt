@@ -1,5 +1,6 @@
 package com.avoqado.pos.giftcards.data
 
+import com.avoqado.pos.core.data.network.ErrorNotifier
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.giftcards.domain.*
 import com.avoqado.pos.loyalty.data.conMontoDelServidor
@@ -121,20 +122,45 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         } finally { store.enVueloDeEsteProceso.remove(s.llave) }
     }
 
+    /**
+     * [alConfirmar] (hz:655766e6:D1, auditor r1 #1): lo llama [confirmar] con el cobro ANTES de soltar la duda del disco; el resolutor
+     * guarda ahí el aviso «Cobro con saldo recuperado». Así no hay instante en que no quede ni la duda ni el aviso. Vive sólo durante
+     * esta llamada, dentro de [exclusivo] (un cobro o una consulta a la vez).
+     */
+    private var alConfirmarEstaConsulta: ((CobroConSaldo) -> Unit)? = null
     suspend fun resolver(llave: String, destinoVigente: () -> Boolean = { true },
-        entregar: ((FotoDeLaVenta) -> Boolean)? = null): DesenlaceDeCobro = exclusivo {
+        alConfirmar: ((CobroConSaldo) -> Unit)? = null, entregar: ((FotoDeLaVenta) -> Boolean)? = null): DesenlaceDeCobro = exclusivo {
         val venue = secureStorage.venueId ?: return@exclusivo DesenlaceDeCobro.Incierto
         if (!store.enVueloDeEsteProceso.add(llave)) return@exclusivo DesenlaceDeCobro.Incierto
+        alConfirmarEstaConsulta = alConfirmar
         try {
             val s = store.delNegocio(venue).firstOrNull { it.llave == llave && it.tipo == "GIFT_CARD_REDEEM" }
                 ?: return@exclusivo DesenlaceDeCobro.Incierto
             if (!s.mandado || s.porTerminar || s.porRecuperar) return@exclusivo DesenlaceDeCobro.Incierto
             consultar(s, entregar, destinoVigente)
-        } finally { store.enVueloDeEsteProceso.remove(llave) }
+        } finally { alConfirmarEstaConsulta = null; store.enVueloDeEsteProceso.remove(llave) }
     }
 
+    /**
+     * hz:655766e6:D1: llave → (sucursal, usuario) de los cobros en duda que el SERVIDOR no dejó revisar (403: la sesión no tiene
+     * `giftCards:redeem`). Sólo en memoria: el sondeo de 5 s lo vuelve a marcar tras reabrir. Lo usa la franja de Cobrar.
+     */
+    private val sinPermiso = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Pair<String, String?>>>(emptyMap())
+    val llavesSinPermiso = sinPermiso.asStateFlow()
+    fun sinPermisoParaRevisar(venueId: String?, usuario: String?, llaves: Set<String>? = null): Boolean = venueId != null &&
+        sinPermiso.value.any { (llave, quien) -> quien == (venueId to usuario) && (llaves == null || llave in llaves) }
+
     private suspend fun consultar(s: SolicitudDeTarjeta, entregar: ((FotoDeLaVenta) -> Boolean)?,
-        destinoVigente: () -> Boolean): DesenlaceDeCobro = when (val r = repo.recuperarCobro(s.venueId, s.llave)) {
+        destinoVigente: () -> Boolean): DesenlaceDeCobro {
+        val quienPregunta = secureStorage.userId // auditor r1 #3: la marca es de quien preguntó, aunque a media petición entre otra
+        val r = repo.recuperarCobro(s.venueId, s.llave)
+        // Auditor r1 #2: sólo el 403 de permisos (sin código o PERMISSION_DENIED, como `texto`); otro 403 trae su propio motivo.
+        val faltaPermiso = r is Respuesta.Rechazo && r.fallo.http == 403 && (r.fallo.code == null || r.fallo.code == "PERMISSION_DENIED")
+        sinPermiso.value = if (faltaPermiso) sinPermiso.value + (s.llave to (s.venueId to quienPregunta)) else sinPermiso.value - s.llave
+        return consultado(s, r, entregar, destinoVigente)
+    }
+    private suspend fun consultado(s: SolicitudDeTarjeta, r: Respuesta<CobroConSaldo?>, entregar: ((FotoDeLaVenta) -> Boolean)?,
+        destinoVigente: () -> Boolean): DesenlaceDeCobro = when (r) {
         is Respuesta.Ok -> r.valor?.let { confirmar(s,it) } ?: sinCobroEnElServidor(s, entregar, destinoVigente)
         is Respuesta.Rechazo -> if (r.fallo.http == 404) sinCobroEnElServidor(s, entregar, destinoVigente) else DesenlaceDeCobro.Incierto
         Respuesta.SinRespuesta -> DesenlaceDeCobro.Incierto
@@ -228,6 +254,7 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
                 return DesenlaceDeCobro.Cobrado(r)
             }
         }
+        alConfirmarEstaConsulta?.invoke(r.copy(deFolio = s.deFolio)) // hz:655766e6:D1: el aviso, antes de soltar la duda
         if (s.deMostrador && r.orderRemaining > 0) {
             store.dejarPorTerminar(s.llave, r.orderId, r.orderNumber, (r.orderRemaining * 100).roundToInt())
         } else store.quitar(s.llave)
@@ -278,17 +305,21 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         if (!mutex.tryLock()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COMPROBANDO_COBRO)
         return try { withContext(NonCancellable) { bloque() } } finally { mutex.unlock() }
     }
-    private fun texto(f: FalloDeTarjeta): String = when {
-        // D21: el PIN del descuento de cuenta no cubre esta venta: el SERVIDOR dice qué hacer (quitarlo y volver a ponerlo).
-        f.http == 403 && f.code == "DESCUENTO_DE_CUENTA_SIN_AUTORIZACION" && !f.message.isNullOrBlank() -> f.message
-        f.http == 403 -> TextosDeTarjetas.SIN_PERMISO_COBRAR
-        f.code == null && f.http == 400 && f.message == "Order is already paid" -> TextosDeTarjetas.CUENTA_YA_PAGADA
-        f.code == null && f.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA
-        else -> f.message ?: TextosDeTarjetas.SIN_RED
-    }
     companion object {
         /** Código local (no del SERVIDOR): la venta con combo no tiene cobro en el SERVIDOR y volvió al carrito sin reenviarse. */
         const val COMBO_NO_SALIO = "COMBO_NO_SALIO"
+        /** El texto de un rechazo del SERVIDOR al mover saldo (cobrar o regresarlo). */
+        internal fun texto(f: FalloDeTarjeta): String = when {
+            f.http == 403 && f.code == "VENUE_SALES_DISABLED" -> ErrorNotifier.VENTAS_APAGADAS
+            // Sólo es «falta de permiso» el 403 sin código (llega en inglés) o PERMISSION_DENIED. Los demás 403 traen su motivo
+            // (mesa de otro, tarjetas apagadas, plan, PIN que no cubre el descuento) y se dice tal cual.
+            f.http == 403 && (f.code == null || f.code == "PERMISSION_DENIED" || f.message.isNullOrBlank()) ->
+                TextosDeTarjetas.SIN_PERMISO_COBRAR
+            f.code == null && f.http == 400 && f.message == "Order is already paid" -> TextosDeTarjetas.CUENTA_YA_PAGADA
+            f.code == null && f.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA
+            else -> f.message ?: TextosDeTarjetas.SIN_RED
+        }
+
         // Contrato 1b Q94: sólo red/5xx, 429 y los dos conflictos nombrados conservan llave.
         fun esReintentable(status: Int?, code: String?): Boolean = status == null || status >= 500 || status == 429 ||
             code in setOf("ORDER_PAYMENT_CONFLICT", "ORDER_CANCEL_BLOCKED_BY_TERMINAL_CHARGE")

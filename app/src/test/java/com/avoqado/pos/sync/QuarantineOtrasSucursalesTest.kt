@@ -52,7 +52,7 @@ class QuarantineOtrasSucursalesTest {
 
     @Test fun `P1 D52 el texto dice de que sucursal es y como llegar`() {
         assertEquals(
-            "Es de Sucursal A. Cambia a Sucursal A para resolverla (Más › Cambiar de establecimiento).",
+            "Es de Sucursal A. Cambia a Sucursal A para resolverla (Más › Sucursal).",
             textoDeCobroDeOtraSucursal("Sucursal A"),
         )
         assertEquals(

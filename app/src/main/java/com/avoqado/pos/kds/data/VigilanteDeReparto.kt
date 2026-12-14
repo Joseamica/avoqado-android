@@ -242,7 +242,7 @@ class VigilanteDeReparto internal constructor(
     }
 }
 
-/** El nombre que dice la franja: el del único proveedor conectado, o «delivery» si hay varios o ninguno conocido. */
+/** El nombre que dice la franja: el del único proveedor conectado, o «reparto» si hay varios o ninguno conocido. */
 internal fun nombreDelProveedor(canales: List<CanalReparto>): String =
     nombreDeProveedor(canales.map { it.proveedor }.distinct().singleOrNull())
 
@@ -251,5 +251,5 @@ internal fun nombreDeProveedor(codigo: String?): String = when (codigo) {
     "RAPPI" -> "Rappi"
     "UBER_EATS" -> "Uber Eats"
     "DIDI_FOOD" -> "DiDi Food"
-    else -> "delivery"
+    else -> "reparto"
 }

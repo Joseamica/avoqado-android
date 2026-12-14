@@ -365,7 +365,7 @@ private val faqItems = listOf(
     ),
     FaqItem(
         question = "¿Cómo proceso un reembolso?",
-        answer = "Ve a Pedidos, selecciona la transaccion y toca \"Reembolsar\". Puedes hacer reembolsos parciales o totales.",
+        answer = "Ve a Cuentas, selecciona la cuenta y toca \"Reembolsar\". Puedes hacer reembolsos parciales o totales.",
     ),
     FaqItem(
         question = "¿Cómo agrego un producto?",
@@ -377,7 +377,7 @@ private val faqItems = listOf(
     ),
     FaqItem(
         question = "¿Cómo abro la caja?",
-        answer = "Ve a Más > Caja. Desde ahí puedes registrar ingresos y egresos de efectivo, y ver el balance actual de tu caja.",
+        answer = "Ve a Más > Caja. Desde ahí puedes registrar entradas y retiros de efectivo, y ver el balance actual de tu caja.",
     ),
     FaqItem(
         question = "¿Cómo cambio de sucursal?",
@@ -608,13 +608,13 @@ private fun HardwareContent() {
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
             ) {
                 Text(
-                    text = "Impresora Bluetooth de recibos",
+                    text = "Impresora Bluetooth de tickets",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Impresora termica portatil de 58mm o 80mm para imprimir recibos y tickets.",
+                    text = "Impresora térmica portátil de 58 mm o 80 mm para imprimir tickets y comandas.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

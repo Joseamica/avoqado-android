@@ -66,7 +66,7 @@ enum class EnElPanelWeb(
     MARCA("Marca", "Logo y colores del negocio", "branding", GrupoDelPanel.NEGOCIO),
 
     // ── Cobro y facturación ───────────────────────────────────────────────────────────────
-    TIPOS_DE_PAGO("Tipos de pago", "Vales, transferencia, apps de reparto", "settings/tender-types", GrupoDelPanel.COBRO),
+    TIPOS_DE_PAGO("Formas de pago", "Vales, transferencia, apps de reparto", "settings/tender-types", GrupoDelPanel.COBRO),
     IMPUESTOS("Impuestos", "Tasas y su tratamiento contable", "contabilidad/impuestos", GrupoDelPanel.COBRO),
     FACTURACION("Datos de facturación", "RFC, régimen y sellos para el CFDI", "cfdi/configuracion", GrupoDelPanel.COBRO),
     LIGAS_DE_PAGO("Ligas de pago", "Cobrar por WhatsApp o correo", "payment-links", GrupoDelPanel.COBRO, soloAdministradores = false),

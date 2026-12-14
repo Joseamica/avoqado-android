@@ -40,10 +40,11 @@ class EncabezadoDeComandaTest {
         return hex(bytes).replace(hexDe(fecha), hexDe("@@FECHA@@")).replace(hexDe(t.formattedTime), hexDe("@@HORA@@"))
     }
 
-    /** Bytes de este ticket capturados con el código ANTERIOR a Ruling 19 (la línea del encabezado quitada del ESCPOSPrinter). */
+    /** Bytes de este ticket capturados con el código ANTERIOR a Ruling 19 (la línea del encabezado quitada del ESCPOSPrinter).
+     *  hz:abdd85a0:D2 (fase 3): «Folio:» en vez de «Orden #:», con el relleno de la columna ajustado (dos espacios más). */
     private val dorado =
         "1b401b74101d4c00001d5740021b61011b213042415252410a1b21003d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d" +
-        "3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d0a1b61001b45014f7264656e20233a2020202020" +
+        "3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d3d0a1b61001b4501466f6c696f3a20202020202020" +
         "20202020202020202020202020202020202020202020202020202020202020203130310a1b4500486f72613a20202020" +
         "202020202020202020202020202020202020202020202020202020202020202020204040484f524140400a5469706f3a" +
         "20202020202020202020202020202020202020202020202020202020202020202020456e207469656e64610a1b21104d" +

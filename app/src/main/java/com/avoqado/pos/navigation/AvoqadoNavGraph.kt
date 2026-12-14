@@ -291,14 +291,16 @@ fun AvoqadoNavGraph(
                     encabezado = listOfNotNull("Pantalla bloqueada", secureStorageDelCandado.venueDisplayName).joinToString(" · "),
                     // «Cerrar sesión» del candado hace lo mismo que el de Más, con sus frenos y avisos aquí, visibles.
                     avisoDeSesion = sessionGuardMessage,
-                    onEntrar = { pin ->
+                    onEntrar = { pin, dedo ->
                         // Entró otra persona: el MISMO refresco de pestañas que «Cambiar usuario».
-                        if (candado.destapar(pin) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
+                        if (candado.destapar(pin, dedo) == com.avoqado.pos.bloqueo.ResultadoDelDestape.ENTRO_OTRA_PERSONA) {
                             appState.refreshTabs()
                         }
                     },
                     onCerrarSesion = { appState.onLogout() },
                     onCerrarAviso = appState::clearSessionGuard,
+                    // hz:45c542ef:D1: el dedo de la sucursal de la sesión (la de antes de un relevo).
+                    venueId = secureStorageDelCandado.venueId,
                 )
             }
         }
@@ -390,6 +392,8 @@ private fun MainScaffold(
     }
     DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
     val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
+    // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
     fun navigateToTab(tab: MainTab) {
         navController.navigate(tab.route) {
@@ -450,6 +454,8 @@ private fun MainScaffold(
     val pendientesDeTarjetas by solicitudesDeTarjetas.solicitudes.collectAsState()
     val resultadosRecuperados by resolutorDeTarjetas.ventasListas.collectAsState()
     val cobrosRecuperadosDeSaldo by resolutorDeTarjetas.recuperados.collectAsState()
+    // hz:655766e6:D1: la sesión de AHORA; «Cambiar usuario» entre dos puestos iguales no rearma esta pantalla (D17).
+    val sesionDeTarjetas by resolutorDeTarjetas.sesion.collectAsState()
     val cuentasPorOfrecerDeSaldo by resolutorDeTarjetas.porOfrecerAlArrancar.collectAsState()
     val almacenDeTarjetas = remember { entryPoint.secureStorage() }
     val contextoDeTarjetas = remember { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }
@@ -462,7 +468,10 @@ private fun MainScaffold(
         if (resultadosDeTarjetas.none { it.second == orderId }) resultadosDeTarjetas.add(s?.llave to orderId)
         s?.llave?.let { if (it !in resultadosVistos) resultadosVistos.add(it) }
     }
-    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas) {
+    // hz:a23ac506:D1: con la caja tapada el resultado que se abre solo espera a que se destape (si ya estaba abierto, queda debajo
+    // del candado con lo tecleado).
+    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas, avisosEsperan) {
+        if (avisosEsperan) return@LaunchedEffect
         pendientesDeTarjetas.filter { it.venueId == entryPoint.secureStorage().venueId && it.tipo == "GIFT_CARD_SALE" &&
             it.llave in resultadosRecuperados && it.llave !in resultadosVistos }.forEach { s -> s.orderId?.let(::abrirResultadoDeTarjetas) }
     }
@@ -520,11 +529,13 @@ private fun MainScaffold(
     overridePrompt?.let { prompt ->
         ManagerOverrideSheet(
             prompt = prompt,
+            // hz:45c542ef:D1: el dedo del encargado, en la sucursal activa.
+            venueId = overrideSecureStorage.venueId,
             // El venue se lee AL ENVIAR, no al componer: si alguien cambió de
             // sucursal, el código tiene que validarse contra la sucursal activa.
             // Con el id del teclado (D24, Codex r1 #2): si éste ya se cerró y otra acción de la fila instaló el suyo, el
             // PIN tecleado aquí no la autoriza.
-            onSubmit = { pin -> overrideCoordinator.submitPin(overrideSecureStorage.venueId.orEmpty(), pin, prompt.id) },
+            onSubmit = { pin, dedo -> overrideCoordinator.submitPin(overrideSecureStorage.venueId.orEmpty(), pin, prompt.id, dedo) },
             // Con el id: una cancelación que llega tarde (el teclado ya se cerró
             // solo al autorizar o al vencer) no tumba la espera de la siguiente
             // acción de la fila.
@@ -573,13 +584,13 @@ private fun MainScaffold(
         },
     ) {
     com.avoqado.pos.giftcards.presentation.AvisoDeCobroRecuperado(cobrosRecuperadosDeSaldo, cuentasPorOfrecerDeSaldo,
-        contextoDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
+        sesionDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
             when (aviso) {
                 is AvisoDeSaldo.Cobro -> { resolutorDeTarjetas.visto(aviso.cobro.paymentId); resolutorDeTarjetas.ofrecido(aviso.cobro.orderId) }
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        otraPantallaAbierta = resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
+        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 

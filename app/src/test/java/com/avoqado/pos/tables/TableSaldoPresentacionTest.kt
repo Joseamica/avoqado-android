@@ -32,13 +32,13 @@ class TableSaldoPresentacionTest {
     @Test fun precuenta_provisional_usa_motivo_canonico_aunque_no_haya_items_servidor() {
         val canon=motivoParaNoImprimirPreCuenta(true,null,"local_L",false,false,
             TrabajoSinResolver(2,0,setOf("OPEN_TABLE","ADD_ITEMS"),0))
-        assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta.",
+        assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la precuenta.",
             motivoPreCuentaEnPanel(false,canon))
     }
     @Test fun precuenta_con_ronda_encolada_no_dice_nada_enviado() {
         val canon=motivoParaNoImprimirPreCuenta(true,OrderDetail("R",total=80.0),"R",true,false,
             TrabajoSinResolver(1,0,setOf("ADD_ITEMS"),0))
-        assertEquals("Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen.",
+        assertEquals("Esta mesa tiene cambios sin sincronizar: la precuenta sale cuando se sincronicen.",
             motivoPreCuentaEnPanel(false,canon))
         assertEquals(canon,motivoPreCuentaEnPanel(true,canon))
     }

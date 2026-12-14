@@ -20,7 +20,7 @@ import kotlin.test.assertEquals
 @OptIn(ExperimentalTestApi::class)
 class AvisoDeFallaDeGuardadoEnLaEscenaTest {
     private val aviso = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (un cobro, un retiro, " +
-        "un ingreso o un cierre de caja) puede no haber quedado guardado. No cierres Avoqado POS y avisa a soporte."
+        "una entrada de efectivo o un cierre de caja) puede no haber quedado guardado. No cierres Avoqado POS y avisa a soporte."
 
     @BeforeTest @AfterTest fun limpiar() = FallasDeGuardado.entendido()
 

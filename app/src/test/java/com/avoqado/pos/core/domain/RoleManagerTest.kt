@@ -647,6 +647,17 @@ class RoleManagerTest {
         every { secureStorage.venuePermissions } returns listOf("inventory-transfers:*")
         assertTrue(roleManager.canViewInventoryTransfers)
         assertTrue(roleManager.canDecideInventoryTransfers)
+
+        // hz:def4cf7a:D2: un puesto a la medida que pide pero no aprueba puede cancelar lo que pidió
+        every { secureStorage.venuePermissions } returns listOf("inventory-transfers:read", "inventory-transfers:request")
+        assertTrue(roleManager.canDoInventoryTransfer("inventory-transfers:request"))
+        assertFalse(roleManager.canDoInventoryTransfer("inventory-transfers:approve"))
+
+        // Sin lista (sesión vieja) decide el puesto, como antes
+        every { secureStorage.venuePermissions } returns emptyList()
+        assertFalse(roleManager.canDoInventoryTransfer("inventory-transfers:request"))
+        every { secureStorage.userRole } returns "MANAGER"
+        assertTrue(roleManager.canDoInventoryTransfer("inventory-transfers:request"))
     }
 
     // MARK: - Unknown role treated as no access

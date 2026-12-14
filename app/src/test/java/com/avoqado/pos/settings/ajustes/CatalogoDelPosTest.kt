@@ -21,7 +21,7 @@ import org.junit.Test
 class CatalogoDelPosTest {
 
     private val pagina = DestinoDeAjuste.Pagina({})
-    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)
+    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)
 
     private fun ctx(
         esEscritorio: Boolean = false,
@@ -85,6 +85,26 @@ class CatalogoDelPosTest {
         assertNotNull(m)
         assertEquals(SeccionDeAjustes.ESTE_APARATO, m!!.seccion)
         assertNull(m.razonNoDisponible)
+    }
+
+    @Test
+    fun `lector de huellas sale en escritorio y no en ANDROID`() {
+        assertNull(porId(ctx(esEscritorio = false), IdsDeAjustes.LECTOR_DE_HUELLAS))
+        val l = porId(ctx(esEscritorio = true), IdsDeAjustes.LECTOR_DE_HUELLAS)
+        assertNotNull(l)
+        assertEquals("lector-de-huellas", l!!.id)
+        assertEquals("Lector de huellas", l.titulo)
+        assertEquals(SeccionDeAjustes.HARDWARE, l.seccion)
+        assertNull("todos la abren: registrar y quitar piden la autorización adentro", l.razonNoDisponible)
+    }
+
+    @Test
+    fun `el buscador encuentra el lector de huellas con huella`() {
+        val id = IdsDeAjustes.LECTOR_DE_HUELLAS
+        val pc = catalogo(ctx(esEscritorio = true))
+        listOf("huella", "dedo", "lector", "biometrico", "biométrico", "Activar en esta caja", "Registrar huella", "Elige el lector")
+            .forEach { assertTrue("«$it» no trae $id", trae(pc, it, id)) }
+        assertFalse("en ANDROID no hay lector", trae(catalogo(ctx(esEscritorio = false)), "huella", id))
     }
 
     @Test
@@ -192,7 +212,7 @@ class CatalogoDelPosTest {
 
         // los títulos reales de adentro de cada página (revisión de Task 2)
         trae("automáticamente", IdsDeAjustes.IMPRESORAS)
-        trae("imprimir recibos automáticamente", IdsDeAjustes.IMPRESORAS)
+        trae("imprimir tickets automáticamente", IdsDeAjustes.IMPRESORAS)
         trae("copias", IdsDeAjustes.IMPRESORAS)
         trae("conector del cajón", IdsDeAjustes.IMPRESORAS)
         trae("recorrer a la derecha", IdsDeAjustes.IMPRESORAS)
@@ -236,12 +256,12 @@ class CatalogoDelPosTest {
             IdsDeAjustes.IMPRESORAS to listOf(
                 // la lista
                 "Otras impresoras", "Comandas del local", "Editar en el panel web", "Disponibles para agregar",
-                "Buscar de nuevo", "Recibos y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
+                "Buscar de nuevo", "Tickets y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
                 "No aparece tu impresora", "Dirección IP", "Puerto", "Agregar impresora",
                 // «Configurar impresora»
-                "Configurar impresora", "Conectar", "Desconectar", "Funciones", "Recibos", "Cocina", "Etiquetas",
+                "Configurar impresora", "Conectar", "Desconectar", "Funciones", "Tickets", "Cocina", "Etiquetas",
                 "Ancho de papel", "58mm", "80mm", "Recorrer a la derecha", "Tabla de acentos", "PC850", "PC437",
-                "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
+                "Impresión automática", "Imprimir tickets automáticamente", "Imprimir comandas automáticamente",
                 "Abrir cajón en ventas de efectivo", "Conector del cajón", "Copias", "Imprimir página de prueba",
                 "Abrir cajón de dinero", "Eliminar impresora",
             ),
@@ -251,7 +271,7 @@ class CatalogoDelPosTest {
             ),
             IdsDeAjustes.MODO to listOf("Mostrador", "Mesas", "Citas"),
             IdsDeAjustes.PERSONALIZAR_MENU to listOf(
-                "Pedidos", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
+                "Cuentas", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
                 "Pantalla de cocina", "Atención al cliente",
             ),
             IdsDeAjustes.ESCONDER_BARRAS to listOf("Fijar Avoqado en pantalla", "Salir de la app"),
@@ -260,9 +280,15 @@ class CatalogoDelPosTest {
                 "Lo que la máquina les debe a clientes", "Imprimir comprobante",
             ),
             IdsDeAjustes.BLOQUEO_DE_PANTALLA to listOf("Bloquear la pantalla con PIN", "Se bloquea después de", "5 min"),
+            IdsDeAjustes.LECTOR_DE_HUELLAS to listOf(
+                "Con huella en esta sucursal", "Registrar huella", "Quitar", "Activar en esta caja", "Elige el lector",
+            ),
         )
-        // ANDROID no trae la máquina de efectivo y la PC no trae «Esconder barras»
-        listOf(false to IdsDeAjustes.MAQUINA_DE_EFECTIVO, true to IdsDeAjustes.ESCONDER_BARRAS).forEach { (escritorio, falta) ->
+        // ANDROID no trae la máquina de efectivo ni el lector de huellas, y la PC no trae «Esconder barras»
+        listOf(
+            false to setOf(IdsDeAjustes.MAQUINA_DE_EFECTIVO, IdsDeAjustes.LECTOR_DE_HUELLAS),
+            true to setOf(IdsDeAjustes.ESCONDER_BARRAS),
+        ).forEach { (escritorio, falta) ->
             val c = catalogo(ctx(esEscritorio = escritorio))
             val deLaTablet = c.filter { it.destino is DestinoDeAjuste.Pagina }.map { it.id }.toSet()
             assertEquals("falta una entrada de la tablet en la tabla", adentro.keys - falta, deLaTablet)

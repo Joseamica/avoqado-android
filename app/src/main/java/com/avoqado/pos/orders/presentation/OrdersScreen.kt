@@ -284,7 +284,7 @@ internal fun estadoDelDetalle(
         EstadoDelDetalle.Detalle(ultimo)
     isLoadingDetail -> EstadoDelDetalle.Cargando
     selectedOrder?.id == selectedOrderId -> EstadoDelDetalle.Detalle(selectedOrder)
-    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar el pedido")
+    else -> EstadoDelDetalle.Fallo(errorMessage ?: "No se pudo cargar la cuenta")
 }
 
 /**
@@ -438,7 +438,7 @@ private fun OrderListView(
             CircleBackButton(onClick = onBack)
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Pedidos",
+                text = "Cuentas",
                 style = MaterialTheme.typography.headlineLarge,
                 modifier = Modifier.weight(1f),
             )
@@ -613,7 +613,7 @@ private fun OrderDetailPanel(
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = "Selecciona un pedido",
+                        text = "Selecciona una cuenta",
                         style = MaterialTheme.typography.headlineMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -669,7 +669,7 @@ fun OrderDetailView(
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
             }
             Text(
-                text = if (order.esCuentaDeTarjetas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Pedido #${order.orderNumber}",
+                text = if (order.esCuentaDeTarjetas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Folio ${order.orderNumber}",
                 style = MaterialTheme.typography.headlineLarge,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
@@ -1248,7 +1248,7 @@ private fun OrderRow(
     val versionDelRegistro by diario.versionDelRegistro.collectAsState()
     val cobradaEn by androidx.compose.runtime.produceState<String?>(null, order.id, order.status, order.saldoPendienteCents, lecturaDelServidorEn,
         versionDelRegistro) {
-        value = if (order.orderStatus == OrderStatus.PENDING) diario.textoDeLaLista(order.id, order.saldoPendienteCents, lecturaDelServidorEn) else null
+        value = if (order.orderStatus.abierta) diario.textoDeLaLista(order.id, order.saldoPendienteCents, lecturaDelServidorEn) else null
     }
     Row(
         modifier = Modifier
@@ -1271,8 +1271,8 @@ private fun OrderRow(
         ) {
             val (icon, iconTint) = when (order.orderStatus) {
                 OrderStatus.COMPLETED, OrderStatus.CONFIRMED -> Icons.Filled.CheckCircle to Success
-                OrderStatus.PENDING -> Icons.Filled.Schedule to Warning
-                OrderStatus.CANCELLED -> Icons.Filled.Cancel to Error
+                OrderStatus.PENDING, OrderStatus.PREPARING, OrderStatus.READY -> Icons.Filled.Schedule to Warning
+                OrderStatus.CANCELLED, OrderStatus.DELETED -> Icons.Filled.Cancel to Error
             }
             Icon(
                 imageVector = icon,
@@ -1341,10 +1341,10 @@ private fun OrderRow(
 @Composable
 private fun OrderStatusBadge(status: OrderStatus) {
     val (bgColor, textColor) = when (status) {
-        OrderStatus.PENDING -> OrderPendingBg to Warning
+        OrderStatus.PENDING, OrderStatus.PREPARING -> OrderPendingBg to Warning
         OrderStatus.COMPLETED -> OrderCompletedBg to Success
-        OrderStatus.CONFIRMED -> OrderConfirmedBg to Info
-        OrderStatus.CANCELLED -> OrderCancelledBg to Error
+        OrderStatus.CONFIRMED, OrderStatus.READY -> OrderConfirmedBg to Info
+        OrderStatus.CANCELLED, OrderStatus.DELETED -> OrderCancelledBg to Error
     }
 
     Box(
@@ -1368,6 +1368,7 @@ private fun PaymentStatusBadge(status: PaymentStatus) {
         PaymentStatus.PENDING -> PaymentPendingBg to Warning
         PaymentStatus.PARTIAL -> PaymentPartialBg to Info
         PaymentStatus.PAID -> PaymentPaidBg to Success
+        PaymentStatus.REFUNDED -> OrderCancelledBg to Error
     }
 
     Box(
@@ -1496,7 +1497,7 @@ private fun OrderSearchBar(
             onValueChange = onValueChange,
             placeholder = {
                 Text(
-                    "Buscar por número de orden...",
+                    "Buscar por folio...",
                     style = MaterialTheme.typography.bodyMedium,
                 )
             },
@@ -1551,13 +1552,13 @@ private fun OrdersEmptyState() {
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
             Text(
-                text = "No hay pedidos",
+                text = "No hay cuentas",
                 style = MaterialTheme.typography.headlineMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "No se encontraron pedidos para los filtros seleccionados",
+                text = "No se encontraron cuentas con los filtros seleccionados",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

@@ -37,7 +37,7 @@ enum class PrinterRole(val value: String) {
 
     val displayName: String
         get() = when (this) {
-            RECEIPT -> "Recibos"
+            RECEIPT -> "Tickets"
             KITCHEN -> "Cocina"
             BAR -> "Bar"
             LABEL -> "Etiquetas"

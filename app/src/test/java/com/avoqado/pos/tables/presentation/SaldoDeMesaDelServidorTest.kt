@@ -58,7 +58,7 @@ class SaldoDeMesaDelServidorTest {
 
     @Test fun `rechazo, otro cambio sin subir, cobro en otra cola o algo previo sin subir dejan la mesa en gris`() {
         val r = mapOf("r1" to listOf(item(2000)))
-        assertEquals(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11, "REJECTED"))))
+        assertEquals(SaldoSinRed.EnGris(MESA_CAMBIO_RECHAZADO), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11, "REJECTED"))))
         assertEquals(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11), fila("d1", "APPLY_DISCOUNT", 12))))
         assertEquals(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11)), fuera = true))
         assertEquals(SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR), saldo(r, listOf(fila("r1", "ADD_ITEMS", 11), fila("c0", "PAY_CASH", 9, importe = 1))))

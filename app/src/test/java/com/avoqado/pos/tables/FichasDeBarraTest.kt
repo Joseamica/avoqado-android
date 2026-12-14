@@ -991,8 +991,8 @@ class FichasDeBarraTest {
         assertEquals(1, encoladas); assertEquals(Triple(0, 0, null), lote)
         assertEquals(1, uniones); assertEquals(Triple(0, 0, null), unidas)
         assertEquals("1 se aplicarán al sincronizar", com.avoqado.pos.tables.presentation.textoDeAnularLote(0, 1, 0))
-        assertEquals("2 anuladas, 1 se aplicarán al sincronizar, 1 fallaron", com.avoqado.pos.tables.presentation.textoDeAnularLote(2, 1, 1))
-        assertEquals("3 anuladas", com.avoqado.pos.tables.presentation.textoDeAnularLote(3, 0, 0))
+        assertEquals("2 canceladas, 1 se aplicarán al sincronizar, 1 fallaron", com.avoqado.pos.tables.presentation.textoDeAnularLote(2, 1, 1))
+        assertEquals("3 canceladas", com.avoqado.pos.tables.presentation.textoDeAnularLote(3, 0, 0))
         assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR,
             com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 0, 1, 0, null))
         assertEquals("Cuentas unidas en Mesa 7", com.avoqado.pos.tables.presentation.textoDeUnirLote("Mesa 7", 2, 0, 0, null))

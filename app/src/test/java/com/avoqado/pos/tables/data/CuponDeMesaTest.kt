@@ -121,7 +121,9 @@ class CuponDeMesaTest {
             assertTrue(firma, cuerpo.contains("if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }"))
         }
         val pantalla = fuente("TableOrderScreen.kt")
-        assertTrue(pantalla.contains(".clickable(enabled = !aplicandoCupon) { onApply(d.id) }"))
+        // hz:39c8d06e:D2: el renglón también se apaga mientras otro descuento va en camino; con cupón sigue apagado.
+        assertTrue(pantalla.contains("val libre = !aplicandoCupon && enCurso == null"))
+        assertTrue(pantalla.contains(".clickable(enabled = libre) { onApply(d.id) }"))
     }
 
     @Test fun `Codex r5 1 - todo cambio de la cuenta pasa por mutarCuenta y se rechaza mientras el cupon se valida, menos el propio cupon`() {

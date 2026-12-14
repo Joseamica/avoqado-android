@@ -47,7 +47,8 @@ class SaldoSinRedTest {
         for (otra in listOf(fila("x", "ADD_ITEMS", "REJECTED"), fila("x", "PAY_CASH", "REJECTED", 100), fila("x", "APPLY_DISCOUNT"),
             fila("x", "SPLIT_ORDER"), fila("x", "MERGE_ORDERS"), fila("x", "MOVE_ORDER"), fila("x", "CANCEL_ORDER"), fila("x", "COMP_ORDER"))) {
             val rondas = if (otra.id == "x" && otra.tipo == "ADD_ITEMS") mapOf("x" to listOf(item(100))) else emptyMap()
-            assertEquals(otra.toString(), SaldoSinRed.EnGris(CAMBIOS_SIN_SINCRONIZAR), saldoDeMesaProvisional(rondas, listOf(abierta, otra)))
+            val motivo = if (otra.estado == "REJECTED") motivoDeRechazo(otra.tipo == "PAY_CASH") else CAMBIOS_SIN_SINCRONIZAR
+            assertEquals(otra.toString(), SaldoSinRed.EnGris(motivo), saldoDeMesaProvisional(rondas, listOf(abierta, otra)))
         }
     }
 

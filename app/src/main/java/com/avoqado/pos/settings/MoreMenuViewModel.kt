@@ -13,6 +13,10 @@ import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.dactilar.DedoAPin
+import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.dactilar.QuienEntro
+import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.inventory.waste.presentation.planQueTraeLaMerma
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.pos.data.ActiveCartState
@@ -65,6 +69,8 @@ class MoreMenuViewModel @Inject constructor(
     private val cobrosEnMaquinaDao: com.avoqado.pos.maquina.CobroEnMaquinaDao? = null,
     /** hz:52819893:D4: el relevo por PIN olvida los cambios por entregar de las mesas. Default para las pruebas que lo construyen a mano. */
     private val avisosDeCambioDeMesa: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+    /** hz:45c542ef:D1: el dedo en «Cambiar usuario». Default para las pruebas que lo construyen a mano. */
+    private val dedoAPin: DedoAPin? = null,
     /** Varias cajas (Task 17): la caja del aparato, para volver a pintar «Más» cuando cambia. Default para las pruebas a mano. */
     private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
 ) : ViewModel() {
@@ -148,7 +154,7 @@ class MoreMenuViewModel @Inject constructor(
     val ligaDeImpresorasDelPanel: String?
         get() = com.avoqado.pos.printing.presentation.ligaDeImpresorasDelPanel(secureStorage.venueSlug, roleManager.canManagePrinters)
 
-    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin establecimiento")
+    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin sucursal")
     val venueName: StateFlow<String> = _venueName.asStateFlow()
 
     private val _venueRole = MutableStateFlow(secureStorage.userRole)
@@ -325,15 +331,15 @@ class MoreMenuViewModel @Inject constructor(
             val conRechazo = rechazadas?.coerceAtMost(blocking) ?: 0
             if (conRechazo > 0) {
                 _sessionGuardMessage.value = com.avoqado.pos.auth.presentation.textoDelFrenoConRechazos(
-                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de establecimiento",
+                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de sucursal",
                 )
                 return@launch
             }
             if (blocking > 0) {
                 _sessionGuardMessage.value = if (blocking == 1) {
-                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento."
+                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal."
                 } else {
-                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de establecimiento."
+                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de sucursal."
                 }
                 return@launch
             }
@@ -379,8 +385,11 @@ class MoreMenuViewModel @Inject constructor(
      * Lo rechazado («Operaciones por revisar») NO frena (D28): no vuelve a salir solo, y sólo un
      * gerente lo resuelve EN la sesión abierta, así que frenarlo dejaba al mesero sin poder dejarlo
      * entrar. Su reintento manda al autor original. Cerrar sesión y cambiar de sucursal sí lo cuentan.
+     *
+     * hz:45c542ef:D1: [dedo] es lo que dijo el lector de huellas. Con el PIN de la cajita ([DelDedo.MandarPin]) viaja su huella; con
+     * «Primera vez», lo tecleado va sin ella y se guarda si quien entró es la persona del dedo. El freno de arriba es el mismo.
      */
-    suspend fun switchUser(pin: String): SwitchUserResult {
+    suspend fun switchUser(pin: String, dedo: DelDedo? = null): SwitchUserResult {
         val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
         if (blocking > 0) {
             return SwitchUserResult.Error(
@@ -396,12 +405,20 @@ class MoreMenuViewModel @Inject constructor(
         // persona que sale, así que lo suyo se intenta subir ANTES, con un plazo corto; lo que no
         // alcance se queda con su dueño. No bloquea el cambio (a diferencia de las ventas).
         wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
-        val result = authRepository.switchUser(pin)
+        val venueId = secureStorage.venueId.orEmpty()   // la de antes del relevo: la del dedo
+        val result = authRepository.switchUser(pin, dedo.huellaDelPin())
         if (result is SwitchUserResult.Success) {
             _venueRole.value = result.role ?: _venueRole.value
             alEntrarConPin(posModeManager, addonsManager, avisosDeCambioDeMesa)
             Log.d("🔐", "✅ Cambio de usuario completo: ${result.firstName} (${result.role})")
         }
+        // Después de instalar a quien entró: lo del dedo nunca se interpone en el relevo.
+        dedoAPin?.alContestar(
+            venueId, dedo, pin,
+            entro = (result as? SwitchUserResult.Success)?.let { QuienEntro.Staff(it.userId) },
+            code = (result as? SwitchUserResult.Error)?.code,
+            alcance = viewModelScope,
+        )
         return result
     }
 
