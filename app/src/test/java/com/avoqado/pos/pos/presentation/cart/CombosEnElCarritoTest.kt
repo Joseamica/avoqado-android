@@ -504,6 +504,55 @@ class CombosEnElCarritoTest {
         assertEquals(com.avoqado.pos.pos.data.model.PREMIO_CAMBIO_CON_EL_CATALOGO, vm.avisoDelPremio.value)
     }
 
+    /** Codex r9: si ese cobro salió con su propio aviso («Faltó efectivo. No se cobró…»), ése manda sobre el del catálogo. */
+    @Test
+    fun `Codex r9 - el aviso de la salida del cobro manda sobre el del catalogo`() {
+        val catalogo = MutableStateFlow(listOf(Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-cafes")))
+        every { productsRepository.products } returns catalogo
+        val vm = createViewModel()
+        vm.restoreSavedCart(latteYAmericano.copy(items = latteYAmericano.items.drop(1)))
+        vm.setPendingStampReward(cafesYLatte)
+        usarSinConfirmado(vm)
+        vm.abrirCobro()
+        catalogo.value = listOf(Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-otros"))
+
+        vm.cerrarCobro(correccion = null, premioTrasSalir = com.avoqado.pos.pos.data.model.PremioTrasSalir(
+            vm.cartState.value.identidadDeVenta, cafesYLatte.id, com.avoqado.pos.pos.data.model.AVISO_FALTO_EFECTIVO_COMBO, quitar = false))
+
+        borrada(vm.cartState.value)
+        assertEquals(com.avoqado.pos.pos.data.model.AVISO_FALTO_EFECTIVO_COMBO, vm.avisoDelPremio.value)
+    }
+
+    /**
+     * Codex r9 §4: el DUEÑO archiva el Americano con la venta abierta. El catálogo de la caja ya no lo trae: el renglón conserva su
+     * categoría (la impresión enruta por ella) pero el premio deja de decidir con ella, porque el SERVIDOR mira la de hoy: «Se calcula
+     * al cobrar», sin «Agrega …» ni «Usar sin …». Si el producto regresa al catálogo, vuelve a decidir.
+     */
+    @Test
+    fun `Codex r9 4 - un producto que el catalogo ya no trae no decide el premio con su categoria vieja`() {
+        val latte = Product(id = "p-latte", name = "Latte", priceValue = 60.0, categoryId = "c-cafes")
+        val americano = Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-cafes")
+        val catalogo = MutableStateFlow(listOf(latte, americano))
+        every { productsRepository.products } returns catalogo
+        val vm = createViewModel()
+        vm.restoreSavedCart(latteYAmericano)
+        vm.setPendingStampReward(cafesYLatte)
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.APLICA, estado(vm.cartState.value))
+
+        catalogo.value = listOf(latte)
+
+        val archivado = vm.cartState.value
+        assertEquals("la categoría se conserva para la impresión", listOf<String?>("c-cafes", "c-cafes"), archivado.items.map { it.categoryId })
+        assertEquals(listOf(false, true), archivado.items.map { it.fueraDelCatalogo })
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.POR_CONFIRMAR, estado(archivado))
+        assertEquals(emptyList<com.avoqado.pos.loyalty.data.ParteDelPremio>(), archivado.partesQueFaltan)
+
+        catalogo.value = listOf(latte, americano)
+
+        assertEquals(listOf(false, false), vm.cartState.value.items.map { it.fueraDelCatalogo })
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.APLICA, estado(vm.cartState.value))
+    }
+
     /** Codex r7 §1, la contraria: si quien cambia la venta es la CAJERA (agrega otro producto), la elección se borra sin ese aviso. */
     @Test
     fun `Codex r7 1 - la cajera cambia la venta y Usar sin se borra sin el aviso del catalogo`() {

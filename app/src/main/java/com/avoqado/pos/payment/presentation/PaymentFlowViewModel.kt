@@ -1868,6 +1868,8 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** CPAD: la llave del alta en EFECTIVO que llevó un combo (también «Ya pagó de otra forma»). Ver [registrarLaLlaveDelAltaEnDuda]. */
     private var llaveDelAltaConCombo: String? = null
+    /** Codex r9 §1: la sucursal que mandó ESA alta. La intención va a ella aunque al salir la sesión ya sea de otra sucursal. */
+    private var venueDelAltaConCombo: String? = null
     /** La que borra la marca de alta en duda del carrito de ESA alta (D7 r10 #2: se captura al mandarla). */
     private var resolverDeLaAltaConCombo: (String) -> Unit = {}
 
@@ -1928,19 +1930,23 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /** `STAMP_COMBO_CASH_SHORT` o `STAMP_COMBO_ONE_PAYMENT` al crear: vuelve al carrito con el premio y el aviso. true = salió. */
-    private fun salirPorRechazoDelCombo(error: Throwable, cart: CartState): Boolean {
+    private fun salirPorRechazoDelCombo(error: Throwable, cart: CartState, llaveEnDuda: Boolean): Boolean {
         val codigo = (error as? OrderRepository.ServerException)?.codigo ?: return false
         val aviso = when (codigo) {
             "STAMP_COMBO_CASH_SHORT" -> com.avoqado.pos.pos.data.model.AVISO_FALTO_EFECTIVO_COMBO
             "STAMP_COMBO_ONE_PAYMENT" -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
             else -> return false
         }
+        // Codex r9 §2: un alta anterior de la misma llave sigue en duda y pudo quedarse con el premio. Como toda alta en duda, el premio
+        // sale del carrito y se escanea otra vez: para entonces el coordinador ya cerró esa llave o canceló su venta, y la caja no cobra
+        // por adelantado una venta sin el premio.
+        if (llaveEnDuda) return salirAlCarritoConElPremio(cart, com.avoqado.pos.pos.data.model.avisoDeRechazoConElAltaEnDuda(codigo), quitar = true)
         return salirAlCarritoConElPremio(cart, aviso)
     }
 
-    private fun salirAlCarritoConElPremio(cart: CartState?, aviso: String): Boolean {
+    private fun salirAlCarritoConElPremio(cart: CartState?, aviso: String, quitar: Boolean = false): Boolean {
         val premioId = cart?.pendingStampReward?.id ?: return false
-        avisoSinQuitarAlSalir = PremioTrasSalir(cart.identidadDeVenta, premioId, aviso, quitar = false)
+        avisoSinQuitarAlSalir = PremioTrasSalir(cart.identidadDeVenta, premioId, aviso, quitar = quitar)
         paymentGeneration++
         isProcessingPayment = false
         salirDelFlujo()
@@ -6224,6 +6230,7 @@ class PaymentFlowViewModel @Inject constructor(
                             // Codex r7 §2: igual que el efectivo. Si la cajera se va con esta llave en duda, se le encarga al coordinador.
                             if (comboEnviado != null) {
                                 llaveDelAltaConCombo = orderExternalId
+                                venueDelAltaConCombo = venueCapturado
                                 resolverDeLaAltaConCombo = resolverCreacion
                             }
                         }
@@ -6312,7 +6319,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 val sinVenta = altaSinVenta(error, orderExternalId, salioAntes)
                                 if (sinVenta) resolverCreacion(orderExternalId)
                                 if (!otraVenta(venta)) alFallarElAlta(error, sinVenta)
-                                if (!otraVenta(venta) && generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart)) return@fold
+                                if (!otraVenta(venta) && generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart, llaveEnDuda = !sinVenta)) return@fold
                                 if (!otraVenta(venta) && generacion == paymentGeneration && ventaConComboCanceladaAlCrear(error)) return@fold
                                 // Ronda final (A3): con otra venta en pantalla nada de ésta se escribe en ella. Agregado 7 de la ronda
                                 // corta: pero lo durable se conserva: el efectivo de ESTA venta que no llegó al servidor se encola igual.
@@ -7237,6 +7244,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 anotarComboEnviado(cart)
                                 if (comboEnviado != null) {
                                     llaveDelAltaConCombo = orderExternalId
+                                    venueDelAltaConCombo = venueCapturado
                                     resolverDeLaAltaConCombo = resolverCreacion
                                 }
                             }
@@ -7482,7 +7490,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     if (otraVenta(venta)) return@fold // ronda final (A3): otra venta en pantalla
                                     alFallarElAlta(error, sinVenta)
                                     // Fase 2 (r9 #4): el efectivo no alcanzó para el combo: el SERVIDOR no creó nada; vuelve al carrito con el premio.
-                                    if (generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart)) return@fold
+                                    if (generacion == paymentGeneration && salirPorRechazoDelCombo(error, cart, llaveEnDuda = !sinVenta)) return@fold
                                     if (generacion == paymentGeneration && ventaConComboCanceladaAlCrear(error)) return@fold
                                     // 🔴 D7: el SERVIDOR no creó la venta (su total no era el que vio el cliente): ni apartado ni registro; el
                                     // cobro se cierra y el CARRITO toma la corrección.
@@ -9133,7 +9141,7 @@ class PaymentFlowViewModel @Inject constructor(
         } ?: return true
         val intencion = com.avoqado.pos.payment.data.IntencionDeCancelarCobro(
             id = "alta:$llave",
-            venueId = secureStorage.venueId.orEmpty(),
+            venueId = venueDelAltaConCombo?.takeIf { it.isNotBlank() } ?: secureStorage.venueId.orEmpty(),
             externalId = llave,
             borrarOrden = true,
             actorStaffId = selectedStaffId().takeIf { it.isNotBlank() },

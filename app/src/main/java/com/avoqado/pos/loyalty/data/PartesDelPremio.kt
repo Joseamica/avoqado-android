@@ -86,7 +86,7 @@ private fun CartItem.comoRenglonParaPartes(): RenglonParaPartes? {
     return RenglonParaPartes(
         id = id,
         productId = productId,
-        categoryId = categoryId,
+        categoryId = categoryId.takeUnless { fueraDelCatalogo }, // Codex r9 §4: la categoría de un producto archivado no decide
         unitPriceCents = unitPrice,
         cantidad = if (weightKg != null) 0 else quantity,
         capacidadCents = if (isCortesia) 0 else minOf(unitPrice * quantity, totalPrice.coerceAtLeast(0)),

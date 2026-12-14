@@ -191,6 +191,13 @@ const val AVISO_FALTO_EFECTIVO_COMBO = "Faltó efectivo. No se cobró y el premi
 /** `STAMP_COMBO_ONE_PAYMENT` (S3) y las entradas de dividir o pago mixto en gris con un combo. */
 const val COMBO_UN_SOLO_PAGO = "El premio combo se cobra en un solo pago"
 
+/**
+ * Codex r9 §2: el mismo rechazo cuando un envío anterior de esa venta sigue sin respuesta y pudo quedarse con el premio: el premio
+ * sale del carrito, como en toda alta en duda, y se escanea otra vez.
+ */
+fun avisoDeRechazoConElAltaEnDuda(codigo: String): String =
+    (if (codigo == "STAMP_COMBO_CASH_SHORT") "Faltó efectivo. No se cobró. " else "$COMBO_UN_SOLO_PAGO. No se cobró. ") + AVISO_PREMIO_QUITADO
+
 /** Codex r7 §1: el catálogo movió un producto de categoría y el premio combo ya regalaría otra cosa: «Usar sin …» se vuelve a preguntar. */
 const val PREMIO_CAMBIO_CON_EL_CATALOGO = "Se actualizó el catálogo y cambió lo que regala el premio. Elige otra vez cómo usarlo y revisa el total."
 

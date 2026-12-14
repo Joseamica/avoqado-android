@@ -1082,6 +1082,7 @@ class CartViewModel @Inject constructor(
         val estabaAbierto = cobroAbierto
         if (estabaAbierto && correccion != null) delCobro { aplicarTotalCambiado(correccion) }
         cobroAbierto = false
+        var avisoDeLaSalida: String? = null
         premioTrasSalir?.let { tras ->
             val s = _cartState.value
             if (s.identidadDeVenta == tras.identidadDeVenta && s.pendingStampReward?.id == tras.premioId) {
@@ -1090,11 +1091,14 @@ class CartViewModel @Inject constructor(
                     ponerDescuentoDelClienteSiToca()
                 }
                 _avisoDelPremio.value = tras.aviso
+                avisoDeLaSalida = tras.aviso
             }
         }
         // Codex r8 §2: el catálogo que llegó con el cobro abierto se saltó el carrito (no se toca una venta que se está cobrando). Al
         // cerrar se pone al día, antes de que otro «Cobrar» copie la venta: si eso borra un «Usar sin …», lo avisa como siempre.
+        // Codex r9: el aviso con que salió el cobro («Faltó efectivo. No se cobró…») manda sobre el del catálogo.
         _cartState.update { it }
+        avisoDeLaSalida?.let { _avisoDelPremio.value = it }
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
         if (cocinaPorAplicar) { cocinaPorAplicar = false; freezePreparationForPendingProducts() }
@@ -4940,18 +4944,27 @@ internal fun huellaDeLaEleccion(s: CartState): String =
  * hz:ca384958:D3 (Codex r6 #4 y r7 §1): la categoría de cada renglón de producto es la del catálogo vivo de la caja, como la lee la
  * cuadrícula: la que le faltaba (carrito guardado, combo, la categoría que el catálogo trae anidada) y también la que el DUEÑO cambió
  * después de agregarlo. El premio de combo la necesita igual que el SERVIDOR, que mira la categoría de HOY. Un producto que el catálogo
- * no trae (borrado, o el catálogo aún sin cargar) conserva lo que tenga: sin categoría, el premio lo deja «Se calcula al cobrar».
+ * no trae conserva lo que tenga; si el catálogo ya cargó (archivado), queda marcado [CartItem.fueraDelCatalogo] y el premio lo trata
+ * como sin categoría: «Se calcula al cobrar» (Codex r9 §4).
  * ponytail: busca cada renglón en la lista del catálogo en cada escritura; con un índice por id si el carrito se siente lento.
  */
 internal fun CartState.conCategoriaDelCatalogo(catalogo: List<com.avoqado.pos.pos.data.model.Product>): CartState {
     var cambio = false
     val renglones = items.map { item ->
         val productId = (item.type as? CartItemType.ProductItem)?.productId ?: return@map item
-        val producto = catalogo.firstOrNull { it.id == productId } ?: return@map item
-        val categoria = producto.categoryId ?: producto.category?.id ?: return@map item
-        if (item.categoryId == categoria) return@map item
+        val producto = catalogo.firstOrNull { it.id == productId }
+        if (producto == null) {
+            // Codex r9 §4: el catálogo ya cargó y no lo trae (archivado): su categoría es la de cuando se agregó, y el SERVIDOR mira la
+            // de hoy. El renglón la conserva (la impresión enruta por ella), pero el premio no decide con ella: «Se calcula al cobrar».
+            val fuera = catalogo.isNotEmpty()
+            if (item.fueraDelCatalogo == fuera) return@map item
+            cambio = true
+            return@map item.copy(fueraDelCatalogo = fuera)
+        }
+        val categoria = producto.categoryId ?: producto.category?.id ?: item.categoryId
+        if (item.categoryId == categoria && !item.fueraDelCatalogo) return@map item
         cambio = true
-        item.copy(categoryId = categoria)
+        item.copy(categoryId = categoria, fueraDelCatalogo = false)
     }
     return if (cambio) copy(items = renglones) else this
 }

@@ -675,8 +675,24 @@ class ComboEnElCobroTest {
         esLaDeLaLlave(intencionGuardada(), llave)
         assertEquals("con la intención en disco el carrito deja de marcar el alta en duda", emptySet<String>(), enDuda.keys)
         val tras = paymentViewModel.tomarPremioTrasSalir()
-        assertEquals(com.avoqado.pos.pos.data.model.AVISO_FALTO_EFECTIVO_COMBO, tras?.aviso)
-        assertEquals("el premio sigue en el carrito", false, tras?.quitar)
+        // Codex r9 §2: ese envío anterior pudo quedarse con el premio: sale del carrito, como en toda alta en duda, y se escanea otra vez.
+        assertEquals(com.avoqado.pos.pos.data.model.avisoDeRechazoConElAltaEnDuda("STAMP_COMBO_CASH_SHORT"), tras?.aviso)
+        assertEquals("el premio sale del carrito mientras el coordinador cierra la llave", true, tras?.quitar)
+    }
+
+    /** Codex r9 §1: la intención va a la sucursal que mandó el alta, aunque al destruirse la pantalla la sesión ya sea de otra. */
+    @Test
+    fun `Codex r9 1 - la sesion cambia de sucursal antes de salir - la intencion lleva la sucursal del alta`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val llave = efectivoConComboSinRespuesta(mutableMapOf())
+        every { secureStorage.venueId } returns "venue-2"
+
+        paymentViewModel.alSalirSinCobrar()
+        advanceUntilIdle()
+
+        val intencion = intencionGuardada()
+        esLaDeLaLlave(intencion, llave)
+        assertEquals("venue-1", intencion.venueId)
     }
 
     /**
