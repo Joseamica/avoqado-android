@@ -122,6 +122,13 @@ object CorteTicketBuilder {
             .filter { it.renglones.isNotEmpty() }
     }
 
+    /**
+     * En el conteo ciego, ¿se esconde también lo que esconden las tres partes (propinas de lo que no es tarjeta, «Total propinas» y lo
+     * que está en el cajón)? Sí con las partes y sí con el corte prendido que salió por método (Codex r8 #1); apagado, como hoy.
+     */
+    fun escondeComoTresPartes(tenders: List<CashDrawerRepository.TenderRow>?, partes: List<ParteDelCorte>?): Boolean =
+        partes != null || (tenders as? CashDrawerRepository.Desglose)?.prendido == true
+
     /** Un renglón de «Propinas». [oculta]: conteo ciego, va sin importe. */
     data class PropinaDelCorte(val nombre: String, val cents: Int, val oculta: Boolean = false)
 
@@ -141,7 +148,10 @@ object CorteTicketBuilder {
                 parte.nombre, cents, oculta = ciego && parte.renglones.any { it.tipsCents != 0 && ocultoEnCiego(it.method) },
             )
         } ?: tenders.orEmpty().filter { it.tipsCents != 0 }.sortedByDescending { it.tipsCents }
-            .map { PropinaDelCorte(tenderLabel(it.method), it.tipsCents) }
+            .map {
+                val oculta = ciego && escondeComoTresPartes(tenders, null) && ocultoEnCiego(it.method)
+                PropinaDelCorte(tenderLabel(it.method), it.tipsCents, oculta)
+            }
 
     /**
      * «Ventas netas» = lo cobrado SIN propina. Los totales del desglose traen la propina adentro
@@ -485,7 +495,7 @@ object CorteTicketBuilder {
                 ReceiptText.twoColumnLines(it.nombre, if (it.oculta) "--" else money(it.cents), paperWidth.charsPerLine).forEach { l -> p.printLine(l) }
             }
             // hz:80ad6cb1:D1: con las tres partes, en el conteo ciego tampoco se ven el total ni lo que está en el cajón.
-            val ocultarTotales = ciego && partes != null
+            val ocultarTotales = ciego && escondeComoTresPartes(tenders, partes)
             p.setBold(true)
             p.printTwoColumns("Total propinas", if (ocultarTotales) "--" else money(tips.sumOf { it.tipsCents }))
             p.setBold(false)

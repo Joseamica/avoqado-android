@@ -50,11 +50,11 @@ class CorteQueCuadraTest {
 
     // MARK: - Lo que llega del SERVIDOR
 
-    private fun cuerpo(porOrigen: String?) =
+    private fun cuerpo(porOrigen: String?, extra: String = "") =
         """{"success":true,"data":{"tenderBreakdown":[""" +
             """{"method":"CASH","total":50.00,"tips":3.00},{"method":"CREDIT_CARD","total":120.00,"tips":15.00},""" +
             """{"method":"OTHER","total":8.00,"tips":0}]""" +
-            (porOrigen?.let { ""","porOrigen":$it""" } ?: "") + "}}"
+            (porOrigen?.let { ""","porOrigen":$it""" } ?: "") + extra + "}}"
 
     private val porOrigenBueno = """[
         {"seccion":"EFECTIVO","etiqueta":"Efectivo","method":"CASH","total":50.00,"tips":3.00},
@@ -62,10 +62,17 @@ class CorteQueCuadraTest {
         {"seccion":"OTRAS","etiqueta":"Tarjeta de crédito","method":"CREDIT_CARD","total":30.00,"tips":0},
         {"seccion":"OTRAS","etiqueta":"Uber Eats","method":"OTHER","total":8.00,"tips":0}]"""
 
-    private suspend fun leer(porOrigen: String?) = cashDrawerRepo(
+    private suspend fun leer(porOrigen: String?, extra: String = "") = cashDrawerRepo(
         dao = FakeCashDrawerDao(),
-        client = cashDrawerClient("/cash-drawer/tender-breakdown" to cuerpo(porOrigen)),
+        client = cashDrawerClient("/cash-drawer/tender-breakdown" to cuerpo(porOrigen, extra)),
     ).getTenderBreakdown(haceMinutos(60), haceMinutos(0))
+
+    @Test fun `P1 r8 #1 prendido sin partes llega marcado, y sólo con un true de JSON`() = runTest {
+        assertTrue((leer(null, ""","corteQueCuadra":true""") as Desglose).prendido)
+        for (malo in listOf(""","corteQueCuadra":"true"""", ""","corteQueCuadra":1""", ""","corteQueCuadra":false""", "")) {
+            assertFalse("se tomó por prendido: $malo", (leer(null, malo) as Desglose).prendido)
+        }
+    }
 
     @Test fun `P1 con porOrigen el desglose trae sus tres partes pegadas a sus filas`() = runTest {
         val d = leer(porOrigenBueno) as Desglose
@@ -173,6 +180,19 @@ class CorteQueCuadraTest {
         assertEquals("la propina de la terminal sí se ve", listOf("\$15.00"), valores(p, CorteTicketBuilder.LO_DEPOSITA_AVOQADO))
         assertEquals(listOf("--"), valores(p, "Total propinas"))
         assertFalse("la propina del cajón se veía", p.contains("estan en el cajon"))
+    }
+
+    @Test fun `P1 r8 #1 prendido pero por método (la base tardó), el conteo ciego sigue sin enseñar la propina del cajón`() {
+        val p = papel(Desglose(filas, null, prendido = true), abierta, showExpected = false)
+        assertEquals("el efectivo y su propina se veían", listOf("--", "--"), valores(p, "Efectivo"))
+        assertEquals(listOf("--"), valores(p, "Total propinas"))
+        assertFalse("la propina del cajón se veía", p.contains("estan en el cajon"))
+        // La de la tarjeta se ve, como hoy.
+        assertEquals(listOf("\$120.00", "\$15.00"), valores(p, tarjeta))
+        // Apagado (o un SERVIDOR viejo), el conteo ciego es el de hoy, byte por byte.
+        assertArrayEquals(bytes(filas, abierta, showExpected = false), bytes(Desglose(filas, null), abierta, showExpected = false))
+        // Y sin conteo ciego, prendido por método sale igual que hoy.
+        assertArrayEquals(bytes(filas, abierta), bytes(Desglose(filas, null, prendido = true), abierta))
     }
 
     @Test fun `P1 r7 #9 una propina y su devolución en la misma parte no borran «Propinas»`() {

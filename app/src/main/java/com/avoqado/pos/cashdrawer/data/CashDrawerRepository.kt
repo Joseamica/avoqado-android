@@ -1353,14 +1353,21 @@ class CashDrawerRepository @Inject constructor(
      * reciben igual) y, cuando la sucursal tiene prendido el corte en tres partes (o el corte firmado lo trae en su foto), lleva
      * pegado [porOrigen] de ESA misma lectura: el papel nunca junta filas de una lectura con partes de otra. Cualquier copia o
      * filtro de la lista lo pierde y el corte sale como hoy, nunca a medias.
+     *
+     * [prendido] (Codex r8 #1): la sucursal tiene prendido el corte en tres partes, pero esta lectura salió por método (la base tardó
+     * o hay demasiados grupos). El corte sale como hoy y el conteo ciego sigue sin enseñar lo que esconden las tres partes.
      */
-    class Desglose(val filas: List<TenderRow>, val porOrigen: List<RenglonPorOrigen>? = null) : List<TenderRow> by filas {
-        // Igual a cualquier lista con las mismas filas (contrato de List); entre dos Desglose también cuenta [porOrigen], para que la
-        // pantalla se entere si la segunda lectura trae las partes y la primera no.
+    class Desglose(
+        val filas: List<TenderRow>,
+        val porOrigen: List<RenglonPorOrigen>? = null,
+        val prendido: Boolean = false,
+    ) : List<TenderRow> by filas {
+        // Igual a cualquier lista con las mismas filas (contrato de List); entre dos Desglose también cuentan [porOrigen] y
+        // [prendido], para que la pantalla se entere si la segunda lectura trae las partes y la primera no.
         override fun equals(other: Any?): Boolean =
-            if (other is Desglose) filas == other.filas && porOrigen == other.porOrigen else filas == other
+            if (other is Desglose) filas == other.filas && porOrigen == other.porOrigen && prendido == other.prendido else filas == other
         override fun hashCode(): Int = filas.hashCode()
-        override fun toString(): String = "Desglose(filas=$filas, porOrigen=$porOrigen)"
+        override fun toString(): String = "Desglose(filas=$filas, porOrigen=$porOrigen, prendido=$prendido)"
     }
 
     /**
@@ -1461,7 +1468,9 @@ class CashDrawerRepository @Inject constructor(
                 Log.e(TAG, "❌ tender-breakdown con ${filas.count { it == null }} renglón(es) ilegibles: se reporta como NO consultado")
                 return null
             }
-            filas.filterNotNull().let { Desglose(it, leerPorOrigen(data, it)) }
+            // Sólo un `true` de JSON cuenta (nunca el texto "true"): ante la duda, el conteo ciego de hoy.
+            val prendido = (data["corteQueCuadra"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+            filas.filterNotNull().let { Desglose(it, leerPorOrigen(data, it), prendido) }
         } catch (e: Exception) {
             Log.e(TAG, "❌ tender-breakdown error: ${e.message}")
             null

@@ -352,7 +352,7 @@ fun DailyReportView(
             val propinas = tenderBreakdown.orEmpty().filter { it.tipsCents != 0 }
             val renglonesDePropina = CorteTicketBuilder.propinasDelCorte(tenderBreakdown, partes, ciego)
             // hz:80ad6cb1:D1: con las tres partes, en el conteo ciego tampoco se ven el total ni lo que está en el cajón.
-            val ocultarTotales = ciego && partes != null
+            val ocultarTotales = ciego && CorteTicketBuilder.escondeComoTresPartes(tenderBreakdown, partes)
             if (renglonesDePropina.isNotEmpty()) {
                 ReportSectionTitle(text = "Propinas")
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
