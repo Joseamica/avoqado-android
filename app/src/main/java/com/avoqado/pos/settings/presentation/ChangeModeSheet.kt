@@ -27,6 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.launch
+import androidx.compose.ui.platform.testTag
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +47,8 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 @Composable
 fun ChangeModeSheet(
     posModeManager: PosModeManager,
+    /** El candado del modo (`CambioDeModo.cambiar`, hz:66afeac5): nunca `switchMode` directo. */
+    cambiarModo: suspend (PosMode) -> com.avoqado.pos.settings.domain.ResultadoDelCambio,
     onDismiss: () -> Unit,
     /** Reservas solo se ofrece si el venue tiene la feature activa (+plan). */
     reservationsAvailable: Boolean = false,
@@ -54,6 +59,7 @@ fun ChangeModeSheet(
     ) {
         ChangeModeContent(
             posModeManager = posModeManager,
+            cambiarModo = cambiarModo,
             reservationsAvailable = reservationsAvailable,
             onListo = onDismiss,
         )
@@ -64,6 +70,8 @@ fun ChangeModeSheet(
 @Composable
 fun ChangeModeContent(
     posModeManager: PosModeManager,
+    /** El candado del modo (`CambioDeModo.cambiar`, hz:66afeac5): nunca `switchMode` directo. */
+    cambiarModo: suspend (PosMode) -> com.avoqado.pos.settings.domain.ResultadoDelCambio,
     /** Reservas solo se ofrece si el venue tiene la feature activa (+plan). */
     reservationsAvailable: Boolean = false,
     onListo: () -> Unit,
@@ -73,6 +81,10 @@ fun ChangeModeContent(
     val modes = PosMode.entries.filter { it != PosMode.RESERVATIONS || reservationsAvailable }
     // El giro del negocio no cambia mientras la hoja está abierta.
     val modoSugerido = remember { posModeManager.modoSugerido() }
+    // Un cambio a la vez (el PIN puede tardar); el aviso se queda hasta el siguiente toque.
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var enCurso by remember { androidx.compose.runtime.mutableStateOf(false) } // no `Saveable`: al girar muere la tarea y quedaría trabado
+    var aviso by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf<String?>(null) }
 
     com.avoqado.pos.designsystem.components.ImmersiveWindow()
     Column(
@@ -96,6 +108,16 @@ fun ChangeModeContent(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
+        aviso?.let {
+            Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.testTag("modo-aviso"),
+            )
+        }
+
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xl))
 
         modes.forEachIndexed { index, mode ->
@@ -106,7 +128,25 @@ fun ChangeModeContent(
                 mode = mode,
                 isSelected = mode == currentMode,
                 isSugerido = mode == modoSugerido,
-                onClick = { posModeManager.switchMode(mode) },
+                onClick = {
+                    // El modo que ya está no hace nada: no debe tragarse el siguiente toque (Codex b2 #3).
+                    if (!enCurso && mode != posModeManager.currentMode.value) {
+                        enCurso = true
+                        aviso = null
+                        scope.launch {
+                            try {
+                                when (val r = cambiarModo(mode)) {
+                                    is com.avoqado.pos.settings.domain.ResultadoDelCambio.Aviso -> aviso = r.texto
+                                    // La navegación se recrea con el modo nuevo (pulso de 700 ms); mientras, otro toque no cambia otra vez (Codex b1 #3).
+                                    com.avoqado.pos.settings.domain.ResultadoDelCambio.Cambiado -> kotlinx.coroutines.delay(1_000)
+                                    com.avoqado.pos.settings.domain.ResultadoDelCambio.Cancelado -> Unit
+                                }
+                            } finally {
+                                enCurso = false
+                            }
+                        }
+                    }
+                },
             )
         }
 

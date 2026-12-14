@@ -117,4 +117,20 @@ class ListaDePermisosVigenteTest {
         assertEquals(listOf("y"), s.venuePermissions)
         vigente(); s.clearSession(); assertFalse(s.listaDePermisosVigente, "clearSession")
     }
+
+    /** Candado del modo (hz:66afeac5, Codex b4 #1): tras salir no hay sucursal para escribir, aunque el disco no haya podido borrarla. */
+    @Test fun `tras salir, selloYSucursal no da sucursal aunque el disco no guarde la salida`() {
+        val folder = Files.createTempDirectory("salida-sin-disco")
+        try {
+            val s = SecureStorage(ContextoDeEscritorio(folder))
+            s.entrar()
+            assertEquals("venue-a", s.selloYSucursal().second)
+            folder.toFile().walk().forEach { it.setWritable(false) } // el disco ya no acepta la salida
+            s.clearSession()
+            assertEquals(null, s.selloYSucursal().second)
+        } finally {
+            folder.toFile().walk().forEach { it.setWritable(true) }
+            folder.toFile().deleteRecursively()
+        }
+    }
 }

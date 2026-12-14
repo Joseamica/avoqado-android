@@ -1247,6 +1247,7 @@ fun MoreMenuScreen(
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
                     ChangeModeContent(
                         posModeManager = viewModel.posModeManager,
+                        cambiarModo = viewModel::cambiarModo,
                         reservationsAvailable = viewModel.reservationsEnabled,
                         onListo = c::regresar,
                         mostrarEncabezado = false,
@@ -1400,6 +1401,7 @@ fun MoreMenuScreen(
     if (showChangeMode) {
         ChangeModeSheet(
             posModeManager = viewModel.posModeManager,
+            cambiarModo = viewModel::cambiarModo,
             onDismiss = { showChangeMode = false },
             reservationsAvailable = viewModel.reservationsEnabled,
         )

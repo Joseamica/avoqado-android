@@ -75,7 +75,13 @@ class MoreMenuViewModel @Inject constructor(
     private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
     /** Ajustes › Este aparato: lo escriben sus páginas; lo leen todas por `LocalAjustesDelAparato`. */
     val preferenciasDelAparato: com.avoqado.pos.settings.domain.PreferenciasDelAparato? = null,
+    /** El candado del modo (hz:66afeac5, Tanda B). Default para las pruebas que construyen este ViewModel a mano. */
+    private val cambioDeModo: com.avoqado.pos.settings.domain.CambioDeModo? = null,
 ) : ViewModel() {
+
+    /** Cambiar el modo de esta caja SIEMPRE por el candado; sin él (sólo en pruebas a mano) no cambia nada. */
+    suspend fun cambiarModo(modo: com.avoqado.pos.settings.domain.PosMode): com.avoqado.pos.settings.domain.ResultadoDelCambio =
+        cambioDeModo?.cambiar(modo) ?: com.avoqado.pos.settings.domain.ResultadoDelCambio.Cancelado
 
     // MARK: - Pedidos en línea (A3)
 
