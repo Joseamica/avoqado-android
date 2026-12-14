@@ -118,6 +118,13 @@ class CambioDeModoTest {
         verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
+    @Test fun `P1 si le quitan el permiso entre mirar y escribir, no cambia y dice a quién pedírselo (Codex b4 #2)`() = runTest {
+        every { roles.canChangeDeviceMode } returnsMany listOf(true, false) // la lista nueva llega justo después de mirar
+        pinPrendido.value = false
+        assertEquals(ResultadoDelCambio.Aviso(AVISO_SIN_PERMISO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
+    }
+
     @Test fun `sin sucursal (sin sesión) no cambia el modo`() = runTest {
         conPermiso(true)
         sucursal = null

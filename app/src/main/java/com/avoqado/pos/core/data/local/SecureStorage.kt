@@ -1024,9 +1024,15 @@ class SecureStorage @Inject constructor(
     fun refreshSiSigue(sello: Long, venueId: String): String? =
         if (generacion == sello && this.venueId == venueId) refreshToken?.takeIf { it.isNotBlank() } else null
 
-    /** El sello y la sucursal de la sesión, leídos juntos: [clearSession] no se cuela entre los dos (candado del modo, Codex b3 #1). */
+    /**
+     * El sello y la sucursal de la sesión, leídos juntos: [clearSession] no se cuela entre los dos (candado del modo, Codex b3 #1).
+     * Tras una salida no hay sucursal aunque el disco no haya podido borrarla (WINDOWS revierte la memoria si el disco falla, b4 #1).
+     */
     @Synchronized
-    fun selloYSucursal(): Pair<Long, String?> = generacion to venueId
+    fun selloYSucursal(): Pair<Long, String?> = generacion to (if (generacion == selloDelCierre) null else venueId)
+
+    /** La generación que dejó la última [clearSession]; -1 si en este proceso nadie ha salido. */
+    private var selloDelCierre = -1L
 
     /** Corre [efecto] sólo si la sesión sigue siendo la de [sello], sin que nada se cuele entre mirar y hacer. */
     @Synchronized
@@ -1236,6 +1242,7 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun clearSession() {
         generacion++
+        selloDelCierre = generacion
         _sessionInvalidated.tryEmit(generacion)
         prefs.edit()
             .remove(KEY_USER_ID)

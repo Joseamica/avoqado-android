@@ -45,7 +45,8 @@ class CambioDeModo @Inject constructor(
         val sucursal = sucursalLeida ?: return ResultadoDelCambio.Cancelado
         val pinPrendido = pedirPin && tpvSettingsRepository.managerPinOverrideEnabled.value
         return when (accesoAEditarCliente(roleManager.canChangeDeviceMode, pinPrendido)) {
-            AccesoAEditarCliente.DIRECTO -> guardar(modo, sucursal, sesion)
+            // El permiso se vuelve a mirar al escribir, bajo el mismo candado que instala la lista nueva (Codex b4 #2).
+            AccesoAEditarCliente.DIRECTO -> guardar(modo, sucursal, sesion) { roleManager.canChangeDeviceMode }
             AccesoAEditarCliente.CON_PIN -> conPin(modo, sucursal, sesion)
             AccesoAEditarCliente.SIN_PERMISO -> ResultadoDelCambio.Aviso(AVISO_SIN_PERMISO_CAMBIAR_MODO)
         }
@@ -65,8 +66,19 @@ class CambioDeModo @Inject constructor(
         }
     }
 
-    /** Escribe sólo si sigue la misma sesión, sin que una salida se cuele entre mirar y escribir (Codex b2 #2). */
-    private fun guardar(modo: PosMode, sucursal: String, sesion: Long): ResultadoDelCambio =
-        if (secureStorage.siSigueLaGeneracion(sesion) { posModeManager.switchMode(modo, sucursal) }) ResultadoDelCambio.Cambiado
-        else ResultadoDelCambio.Cancelado
+    /**
+     * Escribe sólo si sigue la misma sesión y, con [permitido], el permiso, todo bajo el candado de [SecureStorage] con el que se
+     * sale y se instalan los permisos: nada se cuela entre mirar y escribir (Codex b2 #2, b4 #2).
+     */
+    private fun guardar(modo: PosMode, sucursal: String, sesion: Long, permitido: () -> Boolean = { true }): ResultadoDelCambio {
+        var sinPermiso = false
+        val siguio = secureStorage.siSigueLaGeneracion(sesion) {
+            if (permitido()) posModeManager.switchMode(modo, sucursal) else sinPermiso = true
+        }
+        return when {
+            !siguio -> ResultadoDelCambio.Cancelado
+            sinPermiso -> ResultadoDelCambio.Aviso(AVISO_SIN_PERMISO_CAMBIAR_MODO)
+            else -> ResultadoDelCambio.Cambiado
+        }
+    }
 }
