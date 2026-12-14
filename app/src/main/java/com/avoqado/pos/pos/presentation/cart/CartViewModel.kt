@@ -133,6 +133,11 @@ data class CartState(
      * cobrar es lo que el servidor confirma — ver `totalACobrarCents`.
      */
     val pendingStampReward: com.avoqado.pos.loyalty.data.PremioPorAplicar? = null,
+    /**
+     * Rumbo A (hz:ca384958:D3), A1: la cotización del premio combo que contestó el SERVIDOR, con las entradas con que se pidió. Sólo
+     * cuenta mientras sea vigente ([cotizacionVigente]); nunca se copia a los campos que el armador manda (`pedidoDelAlta`).
+     */
+    val cotizacionDelCombo: com.avoqado.pos.loyalty.data.CotizacionDelCombo? = null,
     val orderDiscount: Discount? = null,
     /**
      * Encargo f998c8: el motivo (y comentario) que eligió la caja para [orderDiscount]. Se suelta al cambiar o quitar el descuento
@@ -481,9 +486,43 @@ data class CartState(
      * el premio lo canjea el servidor por su cuenta (mandarlo en los dos lo restaría dos veces).
      */
     val stampRewardCents: Int
-        get() = pendingStampReward?.takeIf { premioAplica }?.let {
+        get() = if (premioEsCombo) desgloseDelCombo?.rewardCents ?: 0 else pendingStampReward?.takeIf { premioAplica }?.let {
             com.avoqado.pos.loyalty.data.premioEstimadoCents(it, items, baseDelPremioCents)
         } ?: 0
+
+    /** A2: las entradas con que el SERVIDOR valora el combo de esta venta; una vez por estado, y sólo con combo. */
+    val huellaDeLaCotizacion: String? by lazy(LazyThreadSafetyMode.PUBLICATION) {
+        if (premioEsCombo) com.avoqado.pos.loyalty.data.huellaDelCombo(this) else null
+    }
+
+    /** A1: la cotización que vale para la venta de AHORA (misma venta, mismo premio y mismas entradas), o null. */
+    val cotizacionVigente: com.avoqado.pos.loyalty.data.CotizacionDelCombo?
+        get() = cotizacionDelCombo?.takeIf {
+            premioEsCombo && it.venta == identidadDeVenta && it.rewardId == pendingStampReward?.id && it.huella == huellaDeLaCotizacion
+        }
+
+    /**
+     * 🔴 DINERO. A1: el dinero del combo que manda en el carrito, la pantalla del cliente y el cobro (el del combo completo, o el de «Usar
+     * sin …» aceptado); null = todavía no se sabe (sin cotizar, sin respuesta, no aplica o faltan partes sin decidir).
+     */
+    val desgloseDelCombo: com.avoqado.pos.loyalty.data.DesgloseDelCombo?
+        get() = cotizacionVigente?.takeIf { comboQueAplica }?.desglose
+
+    /** El combo va en la venta y su importe todavía no lo dijo el SERVIDOR: «Cobrar» lo cotiza primero (A3). */
+    val comboSinCotizar: Boolean get() = comboQueAplica && desgloseDelCombo == null
+
+    /** A3: el carrito de una versión anterior (un producto sin la hora del catálogo): el combo no se cotiza hasta volver a agregarlo. */
+    val carritoDeVersionAnterior: Boolean
+        get() = items.any { it.type is CartItemType.ProductItem && it.promotionInstanceId == null && it.catalogAt == null }
+
+    /**
+     * Lo que se PINTA como descuento de la cuenta. Con la cotización, el que cuadra el total del SERVIDOR (él calcula el % de la cuenta
+     * sobre lo que queda tras el premio); nunca viaja: `discount` sigue siendo [orderDiscountCents].
+     */
+    val descuentoDeCuentaMostradoCents: Int
+        get() = if (desgloseDelCombo == null) orderDiscountCents
+        else (subtotalCents - itemDiscountCents - stampRewardCents - totalCents).coerceAtLeast(0)
+    val descuentosMostradosCents: Int get() = itemDiscountCents + descuentoDeCuentaMostradoCents
 
     /** La cuenta ya descontada (subtotal − descuentos de línea, de cuenta y cupón) sobre la que se estima el premio y se ata su corrección. */
     val baseDelPremioCents: Int get() = (subtotalCents - discountCents).coerceAtLeast(0)
@@ -512,30 +551,37 @@ data class CartState(
     val comboQueAplica: Boolean get() = premioEsCombo && premioAplica
 
     /** «Pagar después» y «Usar puntos» (r5 #5): la venta sin el premio combo (se usa al cobrar) y con su total sin él. */
-    fun sinCombo(): CartState = if (premioEsCombo) copy(pendingStampReward = null) else this
+    fun sinCombo(): CartState = if (premioEsCombo) copy(pendingStampReward = null, cotizacionDelCombo = null) else this
 
-    /**
-     * «Usar sin …»: lo que se puede dejar fuera (índices en las partes), o null. Nunca con vales en la venta (v17). r6 #9: tampoco si lo
-     * que regalaría vale $0 (con la elección el cuerpo siempre manda el importe): es la única regla de «se ofrece» y de «abre la ventana».
-     */
-    val partesQueSePuedenDejar: List<Int>?
-        get() = pendingStampReward?.takeIf { items.none { it.locked } }?.let { premio ->
-            com.avoqado.pos.loyalty.data.partesQueSePuedenDejar(premio, items)?.takeIf { sin ->
-                com.avoqado.pos.loyalty.data.premioEstimadoCents(premio.copy(sinPartes = sin), items, baseDelPremioCents) > 0
-            }
+    /** La respuesta vigente del SERVIDOR que dice «no aplica» (le faltan partes, o un «no» del canje) y la cajera aún no decide. */
+    val comboPorDecidir: com.avoqado.pos.loyalty.data.RespuestaDeCotizacion?
+        get() = cotizacionVigente?.takeIf { comboQueAplica && it.desglose == null }?.respuesta
+
+    /** Con «Usar sin …» aceptado, «sin Limonada» bajo la etiqueta del premio. */
+    val textoSinPartes: String?
+        get() = cotizacionVigente?.takeIf { it.usarSinAceptado }?.respuesta?.let { r ->
+            "sin " + com.avoqado.pos.loyalty.data.unirNombres(r.faltantes.map { it.nombre })
         }
 
-    /** Con «Usar sin …» vigente, «sin Limonada» bajo la etiqueta del premio. */
-    val textoSinPartes: String?
-        get() = pendingStampReward?.takeIf { com.avoqado.pos.loyalty.data.eleccionVigente(it, items) }
-            ?.let { "sin " + com.avoqado.pos.loyalty.data.nombresDePartes(it.partes.orEmpty(), it.sinPartes.sorted()) }
+    /** «Usar sin Limonada», sólo si el SERVIDOR lo ofrece en la respuesta vigente (`usarSin`). */
+    val usarSinEtiqueta: String?
+        get() = comboPorDecidir?.takeIf { it.usarSin != null }?.let { r ->
+            "Usar sin " + com.avoqado.pos.loyalty.data.unirNombres(r.faltantes.map { it.nombre })
+        }
 
-    /** Las partes de producto que faltan, para «Agregar {producto}» (nunca con vales: ahí el premio no se usa). */
+    /** Las partes de PRODUCTO que faltan según el SERVIDOR, para «Agregar {producto}» (nunca con vales: ahí el premio no se usa). */
     val partesQueFaltan: List<com.avoqado.pos.loyalty.data.ParteDelPremio>
-        get() = pendingStampReward?.takeIf { items.none { it.locked } }
-            ?.let { com.avoqado.pos.loyalty.data.partesQueFaltan(it, items, baseDelPremioCents) }.orEmpty()
+        get() = comboPorDecidir?.faltantes.orEmpty().mapNotNull { f ->
+            f.productId?.let { com.avoqado.pos.loyalty.data.ParteDelPremio(tipo = "PRODUCTO", productId = it, nombre = f.nombre) }
+        }
 
-    val totalCents: Int get() = (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
+    /** A5: con «Usar sin …» aceptado, las partes que viajan como `stampRewardSkipParts`. */
+    fun partesQueSeSaltan(): List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>? =
+        cotizacionVigente?.takeIf { comboQueAplica }?.partesQueSeSaltan
+
+    /** Con la cotización del combo, su total (A1); sin ella, el de la caja, y con un combo sin cotizar, sin el premio. */
+    val totalCents: Int
+        get() = desgloseDelCombo?.totalCents ?: (subtotalCents - discountCents - stampRewardCents + taxCents).coerceAtLeast(0)
     val isEmpty: Boolean get() = items.isEmpty()
 
     /**
@@ -556,11 +602,11 @@ data class CartState(
         }
 
     val subtotalDisplay: String get() = formatCents(subtotalCents)
-    val discountDisplay: String get() = formatCents(discountCents)
+    val discountDisplay: String get() = formatCents(descuentosMostradosCents)
     /** Los dos descuentos por separado: se pintan en renglones distintos, con su
      *  propio nombre, para no atribuirle a uno el monto del otro. */
     val itemDiscountDisplay: String get() = formatCents(itemDiscountCents)
-    val orderDiscountDisplay: String get() = formatCents(orderDiscountCents)
+    val orderDiscountDisplay: String get() = formatCents(descuentoDeCuentaMostradoCents)
     val taxDisplay: String get() = formatCents(taxCents)
     val totalDisplay: String get() = formatCents(totalCents)
 }
@@ -977,14 +1023,10 @@ class CartViewModel @Inject constructor(
 ) : ViewModel() {
 
     /**
-     * Fase 2 (hz:ca384958:D3): toda escritura del carrito pasa por [normalizarEleccion]. «Usar sin …» que dejó de valer (la Limonada
-     * entró, cambió la cuenta) se BORRA en ese momento y no queda dormida para revivir si la cuenta vuelve a como estaba. Antes, cada
-     * renglón de producto sin categoría la toma del catálogo ([conCategoriaDelCatalogo], Codex r6 #4).
+     * Rumbo A (hz:ca384958:D3): toda escritura del carrito pasa por [sinUsarSinVencido]: «Usar sin …» aceptado se BORRA en cuanto la venta
+     * cambia y no revive si vuelve a como estaba. Antes, cada renglón de producto sin categoría la toma del catálogo ([conCategoriaDelCatalogo]).
      */
-    private val _cartState = MutableStateFlow(defaultCartState()).normalizado(
-        // Codex r7 §1: ese cambio no lo hizo la cajera: se le dice.
-        alBorrarLaEleccion = { _avisoDelPremio.value = com.avoqado.pos.pos.data.model.PREMIO_CAMBIO_CON_EL_CATALOGO },
-    ) { it.conCategoriaDelCatalogo(productsRepository.products.value) }
+    private val _cartState = MutableStateFlow(defaultCartState()).normalizado { it.conCategoriaDelCatalogo(productsRepository.products.value) }
     val cartState: StateFlow<CartState> = _cartState.asStateFlow()
 
     /**
@@ -1082,7 +1124,6 @@ class CartViewModel @Inject constructor(
         val estabaAbierto = cobroAbierto
         if (estabaAbierto && correccion != null) delCobro { aplicarTotalCambiado(correccion) }
         cobroAbierto = false
-        var avisoDeLaSalida: String? = null
         premioTrasSalir?.let { tras ->
             val s = _cartState.value
             if (s.identidadDeVenta == tras.identidadDeVenta && s.pendingStampReward?.id == tras.premioId) {
@@ -1091,14 +1132,10 @@ class CartViewModel @Inject constructor(
                     ponerDescuentoDelClienteSiToca()
                 }
                 _avisoDelPremio.value = tras.aviso
-                avisoDeLaSalida = tras.aviso
             }
         }
-        // Codex r8 §2: el catálogo que llegó con el cobro abierto se saltó el carrito (no se toca una venta que se está cobrando). Al
-        // cerrar se pone al día, antes de que otro «Cobrar» copie la venta: si eso borra un «Usar sin …», lo avisa como siempre.
-        // Codex r9: el aviso con que salió el cobro («Faltó efectivo. No se cobró…») manda sobre el del catálogo.
-        _cartState.update { it }
-        avisoDeLaSalida?.let { _avisoDelPremio.value = it }
+        // Rumbo A (A5): un «no» del SERVIDOR (premio de vuelta al carrito, o el total cambiado de D7) vence la cotización del combo.
+        if (premioTrasSalir != null || correccion != null) _cartState.update { it.copy(cotizacionDelCombo = null) }
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
         if (cocinaPorAplicar) { cocinaPorAplicar = false; freezePreparationForPendingProducts() }
@@ -3492,54 +3529,116 @@ class CartViewModel @Inject constructor(
         if (nuevo != null) quitarElDelClientePorOtro()
         _cartState.update { it.copy(pendingStampReward = nuevo) }
         if (nuevo == null) ponerDescuentoDelClienteSiToca()
+        // Rumbo A (A3a): «Aplicar» un combo lo cotiza ya; quitarlo («Quitar premio», «Cobrar sin el premio») suelta la que iba.
+        if (nuevo == null) soltarCotizacion() else cotizarCombo()
         return true
     }
 
     /** false mientras la venta se cobra por partes contra una orden que ya existe. */
     fun puedeCambiarPremio(): Boolean = _pendingSplitOrder.value == null
 
-    // MARK: - Fase 2 (hz:ca384958:D3): «Usar sin …» y «Agregar …»
+    // MARK: - Rumbo A (hz:ca384958:D3): la cotización del premio combo, «Usar sin …» y «Agregar …»
 
-    /** La ventana de «Usar sin …» con lo que se ve AHORA, o null si no se ofrece. Los mismos candados que [setPendingStampReward]. */
+    private var cotizacion: kotlinx.coroutines.Job? = null
+    private val _cotizandoHuella = MutableStateFlow<String?>(null)
+    /** La huella de la venta que se está cotizando: el renglón dice «Calculando el premio…» si es la de AHORA. */
+    val cotizandoHuella: StateFlow<String?> = _cotizandoHuella.asStateFlow()
+
+    /**
+     * A3/A4: pide al SERVIDOR la cotización del combo de la venta de AHORA. Un solo vuelo: la misma venta no pide dos veces (doble toque)
+     * y una nueva cancela la anterior. La respuesta se escribe sólo si siguen la sesión, la sucursal, la venta y sus entradas, y el cobro
+     * no se abrió. Plazo: 8 s.
+     */
+    fun cotizarCombo() {
+        if (cobroAbierto) return
+        val s = _cartState.value
+        val premio = s.pendingStampReward ?: return
+        val huella = s.huellaDeLaCotizacion ?: return
+        if (!s.comboQueAplica || com.avoqado.pos.loyalty.data.comboNoSeCotiza(s) != null || _cotizandoHuella.value == huella) return
+        val venue = secureStorage.venueId ?: return
+        val sello = secureStorage.selloYAccess().first
+        val cuerpo = com.avoqado.pos.loyalty.data.cuerpoDeLaCotizacion(
+            s, s.selectedStaffId.ifBlank { secureStorage.userId.orEmpty() }, _selectedCustomer.value?.id,
+        )
+        cotizacion?.cancel()
+        _cotizandoHuella.value = huella
+        cotizacion = viewModelScope.launch {
+            val r = kotlinx.coroutines.withTimeoutOrNull(8_000) { orderRepository.cotizarCombo(venue, cuerpo) }
+                ?: com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta(sinRed = false)
+            _cotizandoHuella.compareAndSet(huella, null)
+            if (cobroAbierto || venue != secureStorage.venueId || sello != secureStorage.selloYAccess().first) return@launch
+            val ahora = _cartState.value
+            if (ahora.identidadDeVenta != s.identidadDeVenta || ahora.pendingStampReward?.id != premio.id || ahora.huellaDeLaCotizacion != huella) {
+                return@launch
+            }
+            val nueva = com.avoqado.pos.loyalty.data.CotizacionDelCombo(huella, s.identidadDeVenta, premio.id, System.nanoTime())
+            when (r) {
+                is com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Lista -> escribirCotizacion(ahora, nueva.copy(respuesta = r.respuesta))
+                is com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta -> escribirCotizacion(ahora, nueva.copy(
+                    fallo = if (r.sinRed) com.avoqado.pos.payment.data.model.MENSAJE_PREMIO_SIN_RED else com.avoqado.pos.loyalty.data.COMBO_SIN_CALCULAR,
+                ))
+                is com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Rechazo -> if (r.cambiosDePrecio.isEmpty()) {
+                    escribirCotizacion(ahora, nueva.copy(fallo = r.mensaje))
+                } else {
+                    // 409 de precio: el patrón del carrito (precios sin congelar, catálogo nuevo, aviso); «Cobrar» vuelve a cotizar.
+                    _cartState.update { if (it === ahora) it.conPreciosDelServidor(r.cambiosDePrecio, congelar = false) else it }
+                    refreshProducts()
+                    _avisoDelPremio.value = com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(r.cambiosDePrecio)
+                }
+            }
+        }
+    }
+
+    /** La escribe sólo sobre el carrito que se leyó (ninguna escritura se coló entre leerlo y escribirla). */
+    private fun escribirCotizacion(leido: CartState, cotizacion: com.avoqado.pos.loyalty.data.CotizacionDelCombo) {
+        _cartState.update { if (it === leido) it.copy(cotizacionDelCombo = cotizacion) else it }
+    }
+
+    private fun soltarCotizacion() {
+        cotizacion?.cancel()
+        _cotizandoHuella.value = null
+    }
+
+    /** «Reintentar»: vuelve a pedirla aunque nada haya cambiado. */
+    fun reintentarCotizacion() = cotizarCombo()
+
+    /**
+     * 🔴 DINERO. A3b: «Cobrar» con un combo sin su importe del SERVIDOR no abre el cobro. Sin cotización vigente la pide (una sola, aunque
+     * toquen dos veces) y la cajera vuelve a tocar con el total nuevo; con una que no contestó o faltan partes, el renglón dice qué hacer.
+     * true = no abrir.
+     */
+    fun comboDetieneElCobro(): Boolean {
+        val s = _cartState.value
+        if (!s.comboSinCotizar) return false
+        com.avoqado.pos.loyalty.data.comboNoSeCotiza(s)?.let { _avisoDelPremio.value = it }
+        if (s.cotizacionVigente == null) cotizarCombo()
+        return true
+    }
+
+    /** La ventana de «Usar sin …» con la cotización vigente, o null si el SERVIDOR no lo ofrece. Los candados de [setPendingStampReward]. */
     fun prepararUsarSin(): ConfirmacionSinPartes? {
         if (cobroLoImpide() || !puedeCambiarPremio()) return null
         val s = _cartState.value
-        val sin = s.partesQueSePuedenDejar ?: return null
-        return confirmacionSinPartes(s, sin)
-    }
-
-    private fun confirmacionSinPartes(s: CartState, sin: List<Int>): ConfirmacionSinPartes? {
-        val premio = s.pendingStampReward ?: return null
-        val partes = premio.partes ?: return null
-        val monto = com.avoqado.pos.loyalty.data.premioEstimadoCents(premio.copy(sinPartes = sin), s.items, s.baseDelPremioCents)
-        val sinNombres = com.avoqado.pos.loyalty.data.nombresDePartes(partes, sin)
-        val quedan = com.avoqado.pos.loyalty.data.nombresDePartes(partes, partes.indices.filter { it !in sin })
+        val etiqueta = s.usarSinEtiqueta ?: return null
+        val c = s.cotizacionVigente ?: return null
+        val sin = c.respuesta?.usarSin ?: return null
+        val sinNombres = etiqueta.removePrefix("Usar sin ")
+        val regala = com.avoqado.pos.loyalty.data.unirNombres(sin.regala.map { it.producto.ifBlank { it.nombreDeLaParte } })
         return ConfirmacionSinPartes(
-            premioId = premio.id,
-            version = premio.version,
-            sinPartes = sin,
-            montoCents = monto,
-            huellaDeMercancia = com.avoqado.pos.loyalty.data.huellaDeLaCuenta(s.items, s.baseDelPremioCents),
-            identidadDeVenta = s.identidadDeVenta,
-            staffId = s.selectedStaffId,
-            customerId = _selectedCustomer.value?.id,
+            cotizacion = c,
             pregunta = "¿El cliente quiere usar su premio sin $sinNombres?",
-            detalle = "Se regala $quedan (${formatCents(monto)}) y el premio se gasta.",
-            boton = "Usar sin $sinNombres",
+            detalle = "Se regala $regala (${formatCents(sin.desglose.rewardCents)}) y el premio se gasta.",
+            boton = etiqueta,
         )
     }
 
-    /** «Usar sin …» confirmado: se aplica sólo si todo sigue como lo enseñó la ventana (r4 #7); si no, no pasa nada. */
+    /** A3c: «Usar sin …» confirmado: toma el `usarSin` de la cotización vigente, sin otra petición, sólo si sigue siendo la que enseñó la ventana. */
     fun usarSinLoQueFalta(confirmacion: ConfirmacionSinPartes): Boolean {
         if (cobroLoImpide() || !puedeCambiarPremio()) return false
-        val s = _cartState.value
-        val ahora = s.partesQueSePuedenDejar?.let { confirmacionSinPartes(s, it) }
-        if (ahora != confirmacion) return false
+        if (_cartState.value.cotizacionVigente != confirmacion.cotizacion || confirmacion.cotizacion.usarSinAceptado) return false
         _cartState.update {
-            if (it.identidadDeVenta != confirmacion.identidadDeVenta) it
-            else it.copy(pendingStampReward = it.pendingStampReward?.copy(sinPartes = confirmacion.sinPartes,
-                montoSinPartesCents = confirmacion.montoCents,
-                mercanciaSinPartes = huellaDeLaEleccion(it)))
+            if (it.cotizacionDelCombo != confirmacion.cotizacion) it
+            else it.copy(cotizacionDelCombo = confirmacion.cotizacion.copy(usarSinAceptado = true))
         }
         return true
     }
@@ -4867,7 +4966,8 @@ class CartViewModel @Inject constructor(
     }
 
     fun marcarCreacionIncierta(identidad: String, externalId: String) {
-        _cartState.update { if (it.identidadDeVenta == identidad) it.copy(creacionIncierta = externalId) else it }
+        // Rumbo A (A5): el alta salió con esta cotización; si vuelve un «no», el siguiente «Cobrar» cotiza otra vez.
+        _cartState.update { if (it.identidadDeVenta == identidad) it.copy(creacionIncierta = externalId, cotizacionDelCombo = null) else it }
     }
     fun limpiarCreacionIncierta(externalId: String) {
         _cartState.update { if (it.creacionIncierta == externalId) it.copy(creacionIncierta = null) else it }
@@ -4911,86 +5011,41 @@ class CartViewModel @Inject constructor(
 }
 
 /**
- * Borra «Usar sin …» si ya no vale para la cuenta de [s] (fase 2, hz:ca384958:D3), o si el premio ya regalaría otro importe que el que
- * enseñó la ventana al confirmarse (Codex r2 #4): la fila vuelve a «Agrega …/Usar sin …» y nunca se cobra un importe no confirmado.
- * Codex r4 #2: es el único punto (corre en cada escritura del carrito) y la regla es «en cuanto la venta deja de cumplir lo que se
- * confirmó, se borra», por la causa que sea: si el premio deja de aplicar (un vale, otra cosa) o cambia cualquier renglón. Una
- * elección borrada no revive al deshacer el cambio: se vuelve a preguntar.
+ * Rumbo A (hz:ca384958:D3), A3c: «Usar sin …» aceptado vale sólo para las entradas de SU cotización. Cualquier cambio de la venta lo borra
+ * (la cotización se queda: si el cambio se deshace vuelve a valer, pero sin «Usar sin …»). Una nota o la pestaña no lo tocan.
  */
-internal fun normalizarEleccion(s: CartState): CartState {
-    val premio = s.pendingStampReward ?: return s
-    if (premio.sinPartes.isEmpty()) return s
-    val mismoImporte = premio.montoSinPartesCents?.let {
-        com.avoqado.pos.loyalty.data.premioEstimadoCents(premio, s.items, s.baseDelPremioCents) == it
-    } ?: true
-    // Codex r3 #2 y r5 #2: y la venta EXACTA que vio el cliente: otro producto del mismo precio, otro precio, un modificador, un
-    // descuento de cuenta o cupón también vuelven a preguntar.
-    val mismaVenta = premio.mercanciaSinPartes == huellaDeLaEleccion(s)
-    if (mismoImporte && mismaVenta && s.premioAplica && com.avoqado.pos.loyalty.data.eleccionVigente(premio, s.items)) return s
-    return s.copy(pendingStampReward = premio.copy(sinPartes = emptyList(), montoSinPartesCents = null, mercanciaSinPartes = null))
+internal fun sinUsarSinVencido(s: CartState): CartState {
+    val c = s.cotizacionDelCombo?.takeIf { it.usarSinAceptado } ?: return s
+    return if (s.cotizacionVigente != null) s else s.copy(cotizacionDelCombo = c.copy(usarSinAceptado = false))
 }
 
 /**
- * Codex r5 #2: la venta que cubre «Usar sin …»: cada renglón ([com.avoqado.pos.loyalty.data.huellaDeLaCuenta]: producto, cantidad, peso,
- * precio, total, cortesía, promoción; [com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta]: bloqueo y modificadores), la base del premio y
- * el descuento de cuenta o cupón (también uno que todavía no rebaja nada). Lo que no cambia la venta (una nota, la pestaña) no la toca.
- */
-internal fun huellaDeLaEleccion(s: CartState): String =
-    com.avoqado.pos.loyalty.data.huellaDeLaCuenta(s.items, s.baseDelPremioCents) + "#" +
-        com.avoqado.pos.loyalty.data.mercanciaDeLaCuenta(s.items) + "#cuenta=" +
-        s.orderDiscount?.let { "${it.id},${it.type},${it.value},${it.maxDiscountAmount},${it.minPurchaseAmount},${it.couponCode}" }
-
-/**
- * hz:ca384958:D3 (Codex r6 #4 y r7 §1): la categoría de cada renglón de producto es la del catálogo vivo de la caja, como la lee la
- * cuadrícula: la que le faltaba (carrito guardado, combo, la categoría que el catálogo trae anidada) y también la que el DUEÑO cambió
- * después de agregarlo. El premio de combo la necesita igual que el SERVIDOR, que mira la categoría de HOY. Un producto que el catálogo
- * no trae conserva lo que tenga; si el catálogo ya cargó (archivado), queda marcado [CartItem.fueraDelCatalogo] y el premio lo trata
- * como sin categoría: «Se calcula al cobrar» (Codex r9 §4).
+ * hz:ca384958:D3: la categoría de cada renglón de producto es la del catálogo vivo de la caja, como la lee la cuadrícula (la que le
+ * faltaba o la que el DUEÑO cambió después de agregarlo). Un producto que el catálogo no trae conserva lo que tenga.
  * ponytail: busca cada renglón en la lista del catálogo en cada escritura; con un índice por id si el carrito se siente lento.
  */
 internal fun CartState.conCategoriaDelCatalogo(catalogo: List<com.avoqado.pos.pos.data.model.Product>): CartState {
     var cambio = false
     val renglones = items.map { item ->
         val productId = (item.type as? CartItemType.ProductItem)?.productId ?: return@map item
-        val producto = catalogo.firstOrNull { it.id == productId }
-        if (producto == null) {
-            // Codex r9 §4: el catálogo ya cargó y no lo trae (archivado): su categoría es la de cuando se agregó, y el SERVIDOR mira la
-            // de hoy. El renglón la conserva (la impresión enruta por ella), pero el premio no decide con ella: «Se calcula al cobrar».
-            val fuera = catalogo.isNotEmpty()
-            if (item.fueraDelCatalogo == fuera) return@map item
-            cambio = true
-            return@map item.copy(fueraDelCatalogo = fuera)
-        }
+        val producto = catalogo.firstOrNull { it.id == productId } ?: return@map item
         val categoria = producto.categoryId ?: producto.category?.id ?: item.categoryId
-        if (item.categoryId == categoria && !item.fueraDelCatalogo) return@map item
+        if (item.categoryId == categoria) return@map item
         cambio = true
-        item.copy(categoryId = categoria, fueraDelCatalogo = false)
+        item.copy(categoryId = categoria)
     }
     return if (cambio) copy(items = renglones) else this
 }
 
-/**
- * El carrito con [completar] y [normalizarEleccion] en cada escritura (`value =`, `update {}` y `compareAndSet`). Codex r7 §1:
- * [alBorrarLaEleccion] avisa cuando lo que borra un «Usar sin …» ya confirmado es la categoría que trajo el catálogo, no la escritura.
- */
-private fun MutableStateFlow<CartState>.normalizado(
-    alBorrarLaEleccion: () -> Unit,
-    completar: (CartState) -> CartState,
-): MutableStateFlow<CartState> = CarritoNormalizado(this, completar, alBorrarLaEleccion)
+/** El carrito con [completar] y [sinUsarSinVencido] en cada escritura (`value =`, `update {}` y `compareAndSet`). */
+private fun MutableStateFlow<CartState>.normalizado(completar: (CartState) -> CartState): MutableStateFlow<CartState> =
+    CarritoNormalizado(this, completar)
 
 private class CarritoNormalizado(
     private val real: MutableStateFlow<CartState>,
     private val completar: (CartState) -> CartState,
-    private val alBorrarLaEleccion: () -> Unit,
 ) : MutableStateFlow<CartState> by real {
-    private fun normalizar(v: CartState): CartState {
-        val completo = completar(v)
-        val fin = normalizarEleccion(completo)
-        if (completo !== v && fin.pendingStampReward?.sinPartes?.isEmpty() == true &&
-            normalizarEleccion(v).pendingStampReward?.sinPartes?.isNotEmpty() == true
-        ) alBorrarLaEleccion()
-        return fin
-    }
+    private fun normalizar(v: CartState): CartState = sinUsarSinVencido(completar(v))
     override var value: CartState
         get() = real.value
         set(v) { real.value = normalizar(v) }
@@ -4999,19 +5054,9 @@ private class CarritoNormalizado(
     override fun tryEmit(value: CartState): Boolean = real.tryEmit(normalizar(value))
 }
 
-/**
- * «Usar sin …» tal como lo enseñó la ventana (r4 #7): se aplica sólo si al confirmar todo sigue igual. [huellaDeMercancia] se toma
- * ANTES de elegir y no incluye la elección (r5 #9).
- */
+/** «Usar sin …» tal como lo enseñó la ventana: se aplica sólo si al confirmar [cotizacion] sigue siendo la vigente. */
 data class ConfirmacionSinPartes(
-    val premioId: String,
-    val version: String?,
-    val sinPartes: List<Int>,
-    val montoCents: Int,
-    val huellaDeMercancia: String,
-    val identidadDeVenta: String,
-    val staffId: String,
-    val customerId: String?,
+    val cotizacion: com.avoqado.pos.loyalty.data.CotizacionDelCombo,
     /** «¿El cliente quiere usar su premio sin Limonada?» */
     val pregunta: String,
     /** «Se regala Gel ($80.00) y el premio se gasta.» */

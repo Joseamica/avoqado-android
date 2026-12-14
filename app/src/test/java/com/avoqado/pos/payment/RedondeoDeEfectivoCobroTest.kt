@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.loyalty.cotizado
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -197,7 +198,7 @@ class RedondeoDeEfectivoCobroTest {
                 linea(10000, "l-pan").copy(type = CartItemType.ProductItem("p-pan")),
             ),
             pendingStampReward = combo,
-        )
+        ).cotizado(11500)
         assertEquals("el combo deja la venta en \$100.00", 10000, cart.totalCents)
         val efectivo = mutableListOf<com.avoqado.pos.payment.data.EfectivoDelCombo?>()
         val versiones = mutableListOf<String?>()

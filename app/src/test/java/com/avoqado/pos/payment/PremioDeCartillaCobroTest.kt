@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.loyalty.cotizado
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -568,7 +569,7 @@ class PremioDeCartillaCobroTest {
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
             TerminalPaymentResult.Error("Terminal timeout")
 
-        paymentViewModel.startPaymentFlow(CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada))
+        paymentViewModel.startPaymentFlow(CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada).cotizado(11500))
         paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
         paymentViewModel.selectTerminalAndPay("t1")
         advanceUntilIdle()

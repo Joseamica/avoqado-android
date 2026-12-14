@@ -386,7 +386,9 @@ fun CheckoutScreen(
     }
     val categoriasDeLaCuadricula = com.avoqado.pos.pos.presentation.product.MenuDelAparato
         .filtroDeCobrar(visiblesDelAparato, verTodo, categoriasConProductos)
-    // Fase 2 (hz:ca384958:D3): «Agregar {producto}» por cada parte que falta (con la disponibilidad de la cuadrícula) y «Usar sin …».
+    // Fase 2 (hz:ca384958:D3): «Agregar {producto}» por cada parte que falta según el SERVIDOR (con la disponibilidad de la cuadrícula),
+    // «Usar sin …», «Reintentar» y «Cobrar sin el premio».
+    val cotizandoHuella by cartViewModel.cotizandoHuella.collectAsState()
     val accionesDelCombo: (com.avoqado.pos.pos.presentation.cart.CartState) -> com.avoqado.pos.pos.presentation.cart.AccionesDelCombo? = { carrito ->
         if (!carrito.premioEsCombo) null else com.avoqado.pos.pos.presentation.cart.AccionesDelCombo(
             productosParaAgregar = carrito.partesQueFaltan
@@ -394,6 +396,9 @@ fun CheckoutScreen(
             onAgregar = { producto -> handleProductTap(producto, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso) },
             prepararUsarSin = cartViewModel::prepararUsarSin,
             usarSin = { cartViewModel.usarSinLoQueFalta(it) },
+            calculando = cotizandoHuella != null && cotizandoHuella == carrito.huellaDeLaCotizacion,
+            reintentar = cartViewModel::reintentarCotizacion,
+            cobrarSinElPremio = { cartViewModel.setPendingStampReward(null) },
         )
     }
     var amountCents by remember { mutableIntStateOf(0) }
@@ -648,6 +653,9 @@ fun CheckoutScreen(
         // Regla 11 (vales) y tablero D3 (venta normal): una venta a medio cobrar sólo se cobra por su saldo; el carrito dice
         // qué quitar. Antes lo agregado se cobraba como venta nueva llevándose el saldo de la vieja.
         if (cartViewModel.detenerCobroDeVentaCambiada()) return
+        // 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3b: un premio combo sin su importe del SERVIDOR no abre el cobro: el carrito lo cotiza
+        // (una sola vez aunque toquen dos) y la cajera vuelve a tocar con el total nuevo. Va al final para cotizar la venta ya completa.
+        if (!isTablePaying && cartViewModel.comboDetieneElCobro()) return
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
             savedCartError = "No se pudo preparar el cobro del carrito guardado. Intenta de nuevo."
             return
@@ -1466,8 +1474,10 @@ fun CheckoutScreen(
                         tarjetaPreseleccionada = it; consultaDeTarjeta = null; proceedToPayment()
                         // D9 (Codex r3 #3): si una puerta frenó el cobro (el teclado del gerente, un aviso), la tarjeta no se queda
                         // elegida para el siguiente «Cobrar», que puede ser de otra venta. La ventana del motivo sigue con ESTE cobro
-                        // al tocar «Continuar» (r4 #2): ahí se conserva.
-                        if (!showPaymentFlow && motivosPorPedir == null) tarjetaPreseleccionada = null
+                        // al tocar «Continuar» (r4 #2): ahí se conserva. Rumbo A (A3b): también mientras se cotiza el combo de ESTA venta.
+                        if (!showPaymentFlow && motivosPorPedir == null && !cartViewModel.cartState.value.comboSinCotizar) {
+                            tarjetaPreseleccionada = null
+                        }
                     } }
                 })
         }
@@ -1912,7 +1922,10 @@ fun CheckoutScreen(
         // Fase 1: «no suma sello» cuando la cuenta no trae nada de lo que el negocio dijo que da sello.
         // Ronda 1, C7: con el premio que se ofrece (o el que ya está aplicado) o un descuento de la cuenta, ¿queda en $0 lo único que da
         // sello? Entonces no se promete «le suma otro»: sólo el avance.
-        val estaCompra = if (!puedeCambiarPremio) {
+        // Rumbo A (hz:ca384958:D3): con un combo (el que se ofrece o el aplicado) lo que regala lo sabe el SERVIDOR al cobrar: no se promete
+        // sello ni se dice qué falta (eso lo dice la cotización en el carrito).
+        val conCombo = com.avoqado.pos.loyalty.data.esCombo(premio?.parts) || cartState.premioEsCombo
+        val estaCompra = if (!puedeCambiarPremio || conCombo) {
             ""
         } else {
             val sinSello = puedeDejarSinSello(

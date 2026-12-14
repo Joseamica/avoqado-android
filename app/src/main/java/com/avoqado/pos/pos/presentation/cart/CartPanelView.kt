@@ -427,22 +427,25 @@ fun CartPanelView(
                     // Toast): el cajero y el cliente ven lo mismo que se va a cobrar. El monto es
                     // un estimado; al cobrar manda el que confirma el servidor.
                     cartState.pendingStampReward?.let { premio ->
+                        // Rumbo A (hz:ca384958:D3): el combo pinta lo que contestó el SERVIDOR; «Quitar premio» siempre, también calculando.
+                        val calculando = accionesDelCombo?.calculando == true
+                        val fallo = cartState.cotizacionVigente?.fallo
                         PremioDeCartillaRow(
                             etiqueta = premio.etiqueta,
                             // Tarjeta de sellos fase 1: sin la pieza que regala, en vez del monto dice qué agregar.
-                            faltante = cartState.faltanteDelPremio,
+                            faltante = cartState.faltanteDelPremio ?: com.avoqado.pos.loyalty.data.avisoDelCombo(cartState, calculando),
                             monto = when {
                                 !cartState.premioAplica -> "No aplica a esta venta"
-                                cartState.stampRewardCents > 0 -> "-${cartState.stampRewardDisplay}"
+                                calculando -> com.avoqado.pos.loyalty.data.COMBO_CALCULANDO
+                                cartState.stampRewardCents > 0 || cartState.desgloseDelCombo != null -> "-${cartState.stampRewardDisplay}"
                                 else -> "Se calcula al cobrar"
                             },
                             onQuitar = onRemoveStampReward.takeIf { premioEditable },
                             useDenseTabletLayout = useDenseTabletLayout,
                             sinPartes = cartState.textoSinPartes,
-                            acciones = accionesDelCombo?.takeIf { premioEditable },
-                            usarSinEtiqueta = cartState.partesQueSePuedenDejar?.let { sin ->
-                                premio.partes?.let { "Usar sin ${com.avoqado.pos.loyalty.data.nombresDePartes(it, sin)}" }
-                            },
+                            acciones = accionesDelCombo?.takeIf { premioEditable && !calculando && (fallo != null || cartState.comboPorDecidir != null) },
+                            usarSinEtiqueta = cartState.usarSinEtiqueta,
+                            conReintentar = fallo != null,
                         )
                     }
 
@@ -1126,8 +1129,10 @@ private fun PremioDeCartillaRow(
     /** Fase 2: «sin Limonada» bajo la etiqueta con la elección vigente. */
     sinPartes: String? = null,
     acciones: AccionesDelCombo? = null,
-    /** «Usar sin Limonada» (null = no se ofrece: sin importe que decir, una parte, promociones o piezas en duda). */
+    /** «Usar sin Limonada», sólo si la cotización vigente lo ofrece. */
     usarSinEtiqueta: String? = null,
+    /** La cotización no contestó: «Reintentar». */
+    conReintentar: Boolean = false,
 ) {
     var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
     confirmacion?.let { c ->
@@ -1202,6 +1207,8 @@ private fun PremioDeCartillaRow(
             if (usarSinEtiqueta != null) {
                 OutlinedButton(onClick = { confirmacion = acciones.prepararUsarSin() }) { Text(usarSinEtiqueta) }
             }
+            if (conReintentar) OutlinedButton(onClick = acciones.reintentar) { Text("Reintentar") }
+            OutlinedButton(onClick = acciones.cobrarSinElPremio) { Text("Cobrar sin el premio") }
         }
     }
     }
@@ -1214,6 +1221,11 @@ class AccionesDelCombo(
     val onAgregar: (com.avoqado.pos.pos.data.model.Product) -> Unit,
     val prepararUsarSin: () -> ConfirmacionSinPartes?,
     val usarSin: (ConfirmacionSinPartes) -> Unit,
+    /** Rumbo A: el SERVIDOR cotiza ESTA venta ahora: el renglón dice «Calculando el premio…». */
+    val calculando: Boolean = false,
+    val reintentar: () -> Unit = {},
+    /** Quita el premio del carrito; no se gasta. */
+    val cobrarSinElPremio: () -> Unit = {},
 )
 
 @Composable

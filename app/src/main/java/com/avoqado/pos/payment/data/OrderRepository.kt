@@ -149,6 +149,61 @@ class OrderRepository @Inject constructor(
         }
     }
 
+    /**
+     * Rumbo A (hz:ca384958:D3): la cotización del premio combo. Plazo de 8 s y sin el teclado del PIN (el SERVIDOR quita el permiso del
+     * gerente de esta ruta). Sin `RendirseRapido`: una cotización sin respuesta no debe mandar a la cola el siguiente cobro en efectivo.
+     */
+    private val quoteClient: OkHttpClient = client.newBuilder()
+        .callTimeout(8, TimeUnit.SECONDS)
+        .apply {
+            interceptors().add(0, okhttp3.Interceptor { chain ->
+                chain.proceed(chain.request().newBuilder().header(ForbiddenInterceptor.FAIL_FAST_HEADER, "1").build())
+            })
+        }
+        .build()
+
+    /**
+     * Rumbo A (hz:ca384958:D3): `POST /mobile/venues/:venueId/orders/stamp-reward-quote` con el cuerpo del alta ya armado
+     * (`cuerpoDeLaCotizacion`). Cancelar la corrutina cancela la llamada. Nunca lanza salvo la cancelación.
+     */
+    suspend fun cotizarCombo(venueId: String, cuerpo: String): com.avoqado.pos.loyalty.data.ResultadoDeCotizacion {
+        val token = secureStorage.accessToken ?: return com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta(sinRed = false)
+        val request = Request.Builder()
+            .url("$baseUrl/mobile/venues/$venueId/orders/stamp-reward-quote")
+            .header("Authorization", "Bearer $token")
+            .post(cuerpo.toRequestBody("application/json".toMediaType()))
+            .build()
+        val r = try {
+            quoteClient.newCall(request).respuestaCancelable()
+        } catch (e: java.io.IOException) {
+            // La renovación que el SERVIDOR sí contestó (5xx/429) no es falta de red (mismo criterio que el escaneo, D53 r1 #5).
+            val sinRed = !(e is com.avoqado.pos.core.data.network.SesionSinRenovar && e.motivo.startsWith("servidor"))
+            return com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta(sinRed)
+        }
+        return leerCotizacion(r.code, r.contentType, r.ngrokError, r.body)
+    }
+
+    /** Código, tipo y cuerpo de la respuesta. Cancelar la corrutina cancela la llamada HTTP ([okhttp3.Call.cancel]). */
+    private suspend fun okhttp3.Call.respuestaCancelable(): RespuestaCruda =
+        kotlinx.coroutines.suspendCancellableCoroutine { espera ->
+            espera.invokeOnCancellation { cancel() }
+            enqueue(object : okhttp3.Callback {
+                override fun onFailure(call: okhttp3.Call, e: java.io.IOException) {
+                    if (espera.isActive) espera.resumeWith(Result.failure(e))
+                }
+
+                override fun onResponse(call: okhttp3.Call, response: okhttp3.Response) {
+                    val leido = runCatching {
+                        response.use {
+                            RespuestaCruda(it.code, it.header("content-type"), it.header("ngrok-error-code"), it.body?.string().orEmpty(),
+                                it.header("X-Correlation-ID"))
+                        }
+                    }
+                    if (espera.isActive) espera.resumeWith(leido)
+                }
+            })
+        }
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     /**
@@ -362,6 +417,29 @@ class OrderRepository @Inject constructor(
             if (trimmed.isEmpty()) return true
             if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return true
             return false
+        }
+
+        /**
+         * Rumbo A (hz:ca384958:D3): cómo se lee la respuesta de la cotización. PURA. 2xx = la cotización (`quote`). 5xx, 429 o lo que
+         * contesta un intermediario = sin respuesta («Reintentar»); 502/504 cuentan como sin red. Otro 4xx = el «no» del alta, con su
+         * mensaje y los precios que cambiaron (409 `ORDER_PRICE_CHANGED`).
+         */
+        fun leerCotizacion(code: Int, contentType: String?, ngrokError: String?, body: String): com.avoqado.pos.loyalty.data.ResultadoDeCotizacion {
+            val sinRespuesta = com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta(sinRed = code == 502 || code == 504)
+            if (code in 200..299) {
+                return runCatching {
+                    val raiz = errorParserJson.parseToJsonElement(body).jsonObject
+                    val quote = (raiz["quote"] ?: raiz["data"])?.takeIf { it is JsonObject } ?: raiz
+                    com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Lista(
+                        errorParserJson.decodeFromJsonElement(com.avoqado.pos.loyalty.data.RespuestaDeCotizacion.serializer(), quote),
+                    )
+                }.getOrElse { sinRespuesta }
+            }
+            if (code !in 400..499 || code == 429 || isTransient4xx(code, contentType, ngrokError, body)) return sinRespuesta
+            return com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Rechazo(
+                mensaje = extractErrorMessage(body) ?: "No se pudo calcular el premio",
+                cambiosDePrecio = leerCambiosDePrecio(body),
+            )
         }
 
         /**

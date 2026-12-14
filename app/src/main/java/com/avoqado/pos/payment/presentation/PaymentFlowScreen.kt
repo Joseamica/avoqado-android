@@ -699,7 +699,6 @@ fun PaymentFlowScreen(
                         onCashPresetSelected = { viewModel.confirmCashPreset(it) },
                         onCashCustomSelected = { viewModel.confirmCashCustom(it) },
                         onManualMethodSelected = { viewModel.confirmManualChoice(it) },
-                        motivoSinOtraForma = viewModel.motivoSinOtraForma(),
                         tenderTypes = tenderTypes,
                         onCancel = cancelarElCobro,
                         terminalsUnavailable = terminalesNoConectadas,
@@ -769,7 +768,6 @@ fun PaymentFlowScreen(
                         }
                     },
                     onManualMethodSelected = { if (pagoMixto?.preparacion == null && toqueDeLaFaseVigente(currentState)) viewModel.confirmManualChoice(it) },
-                    motivoSinOtraForma = viewModel.motivoSinOtraForma(),
                     tenderTypes = tenderTypes,
                     onCancel = { if (toqueDeLaFaseVigente(currentState)) cancelarElCobro() },
                     terminalsUnavailable = terminalesNoConectadas,

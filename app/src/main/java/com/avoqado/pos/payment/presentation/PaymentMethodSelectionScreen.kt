@@ -121,8 +121,6 @@ fun PaymentMethodSelectionScreen(
     motivoSinDividir: String? = null,
     /** Cobro que NO pasó por Avoqado (terminal ajena, transferencia). */
     onManualMethodSelected: ((com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit)? = null,
-    /** Codex r1 #1 (hz:ca384958:D3): «Ya pagó de otra forma» en gris con este motivo (combo sin importe conocido). null = como hoy. */
-    motivoSinOtraForma: String? = null,
     /** Tipos de pago del catálogo del negocio, ya cacheados (vacío = sólo los fijos). */
     tenderTypes: List<com.avoqado.pos.payment.domain.TenderTypeOption> = emptyList(),
     metodosHabilitados: Boolean = true,
@@ -873,11 +871,10 @@ fun PaymentMethodSelectionScreen(
             // Antes el mesero sólo podía marcarlo como efectivo, y el corte
             // terminaba pidiendo dinero que nunca entró al cajón.
             if (!conMaquina && onManualMethodSelected != null && !saldoSinActualizar) {
-                val otraFormaHabilitada = metodosHabilitados && motivoSinOtraForma == null
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = otraFormaHabilitada) {
+                        .clickable(enabled = metodosHabilitados) {
                             if (metodosVigentes) {
                                 montoDeOtraForma = null
                                 onHojaAbierta()
@@ -892,19 +889,19 @@ fun PaymentMethodSelectionScreen(
                             text = "Ya pagó de otra forma",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Medium,
-                            color = if (otraFormaHabilitada) MaterialTheme.colorScheme.onSurface else gris,
+                            color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurface else gris,
                         )
                         Text(
-                            text = motivoSinOtraForma ?: "Tarjeta de otra terminal, transferencia…",
+                            text = "Tarjeta de otra terminal, transferencia…",
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (otraFormaHabilitada) MaterialTheme.colorScheme.onSurfaceVariant else gris,
+                            color = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris,
                         )
                     }
                     Icon(
                         Icons.Filled.ChevronRight,
                         contentDescription = null,
                         modifier = Modifier.size(20.dp),
-                        tint = if (otraFormaHabilitada) MaterialTheme.colorScheme.onSurfaceVariant else gris,
+                        tint = if (metodosHabilitados) MaterialTheme.colorScheme.onSurfaceVariant else gris,
                     )
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)

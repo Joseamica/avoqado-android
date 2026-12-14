@@ -62,11 +62,6 @@ data class CartItem(
     /** Esta pieza del combo manda su lista de extras (`modifierIds`, aunque vacía) y el SERVIDOR la revisa. false = como antes, sin la llave. */
     val comboConExtras: Boolean = false,
     val serviceCourse: ServiceCourseSnapshot? = null,
-    /**
-     * hz:ca384958:D3 (Codex r9 §4): el catálogo de la caja ya cargó y no trae este producto (archivado): [categoryId] es la de cuando se
-     * agregó. La impresión la sigue usando; el premio de combo no decide con ella. La pone `conCategoriaDelCatalogo` en cada escritura.
-     */
-    val fueraDelCatalogo: Boolean = false,
 
     // Customizations
     var selectedModifiers: List<SelectedModifier> = emptyList(),

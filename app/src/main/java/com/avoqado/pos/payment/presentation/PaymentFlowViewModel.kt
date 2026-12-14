@@ -31,7 +31,7 @@ import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.loyalty.data.SaleStampOutcome
 import com.avoqado.pos.loyalty.data.SaleStampReason
 import com.avoqado.pos.loyalty.data.versionSiEsCombo
-import com.avoqado.pos.loyalty.data.partesQueSeSaltan
+import com.avoqado.pos.pos.data.model.pedidoDelAlta
 import com.avoqado.pos.pos.data.model.PremioTrasSalir
 import com.avoqado.pos.loyalty.domain.RenglonDelSello
 import com.avoqado.pos.loyalty.domain.TextosDelSello
@@ -89,10 +89,7 @@ import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
 import com.avoqado.pos.payment.domain.repartirParte
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
-import com.avoqado.pos.pos.data.model.buildOrderItemRequests
 import com.avoqado.pos.pos.presentation.cart.CartState
-import com.avoqado.pos.pos.presentation.cart.comentarioDeCuentaQueViaja
-import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
 import com.avoqado.pos.core.data.local.AVISO_VENTAS_APAGADAS
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.formatMoney
@@ -1189,6 +1186,7 @@ class PaymentFlowViewModel @Inject constructor(
         estrenarLlaveTrasRechazoDeOrden(error)
         if (totalAntesDelRechazoDePrecio == null) totalAntesDelRechazoDePrecio = totalAntes
         corregirPrecios(cambios, congelar = false)
+        if (comboSinCotizarSale(cartState)) return // Rumbo A (A3): con los precios nuevos el combo se cotiza otra vez
         val nuevo = currentBaseAmount() + tipCapturado
         publicarAvisoDePrecio(totalNuevoCents = nuevo)
         refrescoDelCatalogo?.refrescarAhora()
@@ -2032,15 +2030,19 @@ class PaymentFlowViewModel @Inject constructor(
     /** Un solo pago (fase 2): con un combo que aplica no se divide ni se paga mixto. */
     fun unSoloPagoPorCombo(): Boolean = cartState?.comboQueAplica == true || ventaConCombo
 
-    /**
-     * Codex r1 #1: con un combo y la caja sin saber su importe (una promoción en la cuenta), «Ya pagó de otra forma» registraría el
-     * importe del SERVIDOR mientras el cliente transfirió el estimado: en gris con su motivo (efectivo o tarjeta). null = como hoy.
-     */
     /** Codex r2 #5: sin red, con un combo en el carrito el aviso es el del premio (no manda a cobrar en efectivo); un premio de una parte, como hoy. */
     private fun textoDeTarjetaSinRed(): String = if (cartState?.comboQueAplica == true) MENSAJE_PREMIO_SIN_RED else TARJETA_SIN_RED
 
-    fun motivoSinOtraForma(): String? = com.avoqado.pos.pos.data.model.COMBO_CON_PROMOCION_SIN_SALDO
-        .takeIf { cartState?.let { it.comboQueAplica && it.stampRewardCents <= 0 } == true }
+    /**
+     * 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3: con un combo ninguna puerta manda el alta sin su cotización vigente. Si dejó de valer
+     * dentro del cobro (precios corregidos, la venta restaurada tras el saldo), el cobro se cierra y la cajera vuelve a «Cobrar», que
+     * cotiza otra vez. Con un alta con combo en duda, como toda alta en duda, el premio sale del carrito (Codex r9 §2). true = salió.
+     */
+    private fun comboSinCotizarSale(cart: CartState?, aviso: String = com.avoqado.pos.loyalty.data.COMBO_TOCA_COBRAR_OTRA_VEZ): Boolean {
+        if (cart?.comboSinCotizar != true || createdOrderId != null) return false
+        val enDuda = comboEnviado != null && !comboSinCanjear
+        return salirAlCarritoConElPremio(cart, if (enDuda) com.avoqado.pos.pos.data.model.AVISO_PREMIO_QUITADO else aviso, quitar = enDuda)
+    }
 
     /** D9: consta que el SERVIDOR borró, sin dinero, la orden que creó ESTE cobro (su cancelación cerró con ESA orden). */
     private var ordenAnuladaPorEsteFlujo = false
@@ -4641,10 +4643,7 @@ class PaymentFlowViewModel @Inject constructor(
             mesaDelCobro != null,desdeCuentasDeSaldo,id != null,pendiente,
             rolesDeSaldo?.canReadGiftCards == true,rolesDeSaldo?.hasVenuePermission("orders:create") == true),
             origenDelCobro, cobroDeLaBandeja?.esFolio == true)
-        // Fase 2 (r7 #8): un combo con «Se calcula al cobrar» no se paga con saldo de regalo.
-        val conCombo = if (fila.visible && cart.comboQueAplica && cart.stampRewardCents <= 0)
-            fila.copy(habilitada = false, motivo = com.avoqado.pos.pos.data.model.COMBO_CON_PROMOCION_SIN_SALDO) else fila
-        return conductaDeSaldoDeLaMesa(conCombo, estadoDeLaCuenta.value)
+        return conductaDeSaldoDeLaMesa(fila, estadoDeLaCuenta.value)
     }
 
     internal fun conductaDeSaldoDeLaMesa(fila: ConductaDeTarjeta, cuenta: EstadoDeLaCuenta?): ConductaDeTarjeta =
@@ -4756,14 +4755,16 @@ class PaymentFlowViewModel @Inject constructor(
                         com.avoqado.pos.pos.presentation.cart.textoNoPuedeAplicarDescuentoDelCliente(_attachedCustomerName.value),
                     ).also { resultadoDeSaldo.value = it }
                 }
+                if (comboSinCotizarSale(snapshot)) return DesenlaceDeCobro.NoSalio(com.avoqado.pos.loyalty.data.COMBO_TOCA_COBRAR_OTRA_VEZ)
+                    .also { resultadoDeSaldo.value = it }
                 val foto = fotoDeSaldo?.invoke() ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val vaciar = vaciarDeSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val payload = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(buildOrderRequest(snapshot),selectedStaffId(),attachedCustomerId,
                     orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id?.takeIf { snapshot.premioAplica },
-                    // Fase 2 (r7 #8): con un combo de importe desconocido va null, nunca 0.
-                    stampRewardExpectedDiscount=snapshot.stampRewardCents.takeUnless { snapshot.comboQueAplica && it <= 0 },stampRewardExpectedZeroExplicit=true,
+                    // Rumbo A (A5): con un combo, el importe de su cotización vigente (`comboSinCotizarSale` lo garantiza arriba).
+                    stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true,
                     stampRewardVersion=snapshot.pendingStampReward?.takeIf { snapshot.premioAplica }?.versionSiEsCombo(),
-                    stampRewardSkipParts=partesQueSeSaltan(snapshot.pendingStampReward?.takeIf { snapshot.premioAplica }, snapshot.items))).jsonObject
+                    stampRewardSkipParts=snapshot.partesQueSeSaltan())).jsonObject
                 var identidadEntregada: String? = null
                 // Fix round 1 #7: el alta por saldo también anota el combo antes de tocar la red.
                 if (!otraVenta(apertura)) anotarComboEnviado(snapshot)
@@ -4801,15 +4802,25 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * Fase 2 (hz:ca384958:D3): el saldo de una venta con combo no se cobró y el premio sigue (`STAMP_COMBO_ONE_PAYMENT`, o Codex r2 #1:
      * el SERVIDOR no tiene el cobro de la llave). Se dice su texto y el flujo sale al carrito con el premio: la pantalla cierra la hoja
-     * al ver `debeSalir` (Codex r2 #3). null = no es ese caso.
+     * al ver `debeSalir` (Codex r2 #3). Rumbo A (A3): si no, una venta restaurada en este cobro, que nace sin cotización, también sale
+     * con el texto del desenlace. null = no es ese caso.
      */
     private fun salidaDelComboConSaldo(r: DesenlaceDeCobro): DesenlaceDeCobro? {
-        if (r !is DesenlaceDeCobro.Rechazado) return null
-        val texto = when (r.codigo) {
+        val texto = when ((r as? DesenlaceDeCobro.Rechazado)?.codigo) {
             "STAMP_COMBO_ONE_PAYMENT" -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
-            com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.COMBO_NO_SALIO -> r.texto
-            else -> return null
+            com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.COMBO_NO_SALIO -> (r as DesenlaceDeCobro.Rechazado).texto
+            else -> {
+                // El SERVIDOR probó que no se cobró y devolvió la venta: su texto («saldo insuficiente»…) va al carrito.
+                val dice = when (r) {
+                    is DesenlaceDeCobro.Rechazado -> r.texto
+                    is DesenlaceDeCobro.SaldoInsuficiente -> r.texto
+                    is DesenlaceDeCobro.NoSalio -> r.texto
+                    else -> com.avoqado.pos.loyalty.data.COMBO_TOCA_COBRAR_OTRA_VEZ
+                }
+                return if (comboSinCotizarSale(cartState, dice)) r else null
+            }
         }
+        r as DesenlaceDeCobro.Rechazado
         val conTexto = r.copy(texto = texto)
         resultadoDeSaldo.value = conTexto
         salirAlCarritoConElPremio(cartState, texto)
@@ -4823,7 +4834,9 @@ class PaymentFlowViewModel @Inject constructor(
         if (venue != secureStorage.venueId || epoch != paymentGeneration) return null
         alRestaurarSnapshotDeSaldo(nueva)
         cartState=nueva;createdOrderId=null;createdOrderNumber=null;paymentIdempotencyKey=null
-        _state.value=PaymentFlowState.SelectingPaymentMethod(nueva.totalCents)
+        // Rumbo A (A3): la venta restaurada nace sin cotización; con un combo sale al carrito tras leer el desenlace
+        // (`salidaDelComboConSaldo`), para que un «no» del SERVIDOR diga su texto.
+        if (!nueva.comboSinCotizar) _state.value=PaymentFlowState.SelectingPaymentMethod(nueva.totalCents)
         return nueva
     }
 
@@ -5726,7 +5739,6 @@ class PaymentFlowViewModel @Inject constructor(
         // R4-5: con la máquina, «Ya pagó de otra forma» no existe en esta PC (ni su propina en cero).
         if (conMaquina()) return
         if (isProcessingPayment || bloquearCuentaSinRed() || bloquearCobroMixto()) return
-        if (motivoSinOtraForma() != null) return // Codex r1 #1
         toqueDeLaCajera() // D7 v17
         siLaVentaNoEsperaALaMaquina { confirmarManual(choice, montoMixtoCents) }
     }
@@ -6119,6 +6131,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         val cart = cartState ?: return
         if (detenerSiHayValesSinApartado(cart)) return
+        if (comboSinCotizarSale(cart)) return
         isProcessingPayment = true
         // D7 (r10 #2): «Consultar saldo» vuelve a llamar a `startPaymentFlow` con la función vacía; el alta en vuelo usa la suya.
         val resolverCreacion = onCreacionResuelta
@@ -6251,7 +6264,7 @@ class PaymentFlowViewModel @Inject constructor(
                             capturedVenueId = venueCapturado,
                             permisoDeGerente = permisoCapturado,
                             stampRewardVersion = cart.pendingStampReward?.takeIf { cart.premioAplica }?.versionSiEsCombo(),
-                            stampRewardSkipParts = partesQueSeSaltan(cart.pendingStampReward?.takeIf { cart.premioAplica }, cart.items),
+                            stampRewardSkipParts = cart.partesQueSeSaltan(),
                         )
 
                         orderResult.fold(
@@ -6899,6 +6912,7 @@ class PaymentFlowViewModel @Inject constructor(
     ) {
         if (cerradoPorElTotal) return // D7: una continuación que esperó al disco ya pasó la guarda pública
         if (descartandoApartados) return
+        if (comboSinCotizarSale(cartState)) return
         val toqueDelAlta = generacionDeToques // D7 v19 (r20 #2): la continuación conserva el número de su toque
         if (bloquearSinVentas()) return
         if (bloquearCuentaSinRed() || bloquearCobroMixto()) return
@@ -7267,7 +7281,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 // queda null con ajuste 0, r12 #1). «Ya pagó de otra forma» y un tipo del catálogo: el total, OFF.
                                 stampRewardCash = efectivoDelCombo(cart, cashReceivedCents, total, tipCapturado, modoDelIntento,
                                     exacto = manualCapturado != null || tenderCapturado != null),
-                                stampRewardSkipParts = partesQueSeSaltan(cart.pendingStampReward?.takeIf { cart.premioAplica }, cart.items),
+                                stampRewardSkipParts = cart.partesQueSeSaltan(),
                             )
                             orderResult.fold(
                                 onSuccess = { orderResponse ->
@@ -10183,49 +10197,19 @@ class PaymentFlowViewModel @Inject constructor(
         )
     }
 
-    private fun buildOrderRequest(cart: CartState): CreateOrderRequest {
-        // Keep full cart context here. OrderRepository strips non-product lines
-        // when building the backend /orders payload, but mixed carts still need
-        // full totals locally for payment and offline queue handling.
-        //
-        // El mapeo vive en `buildOrderItemRequests` porque "pagar después"
-        // (CartViewModel.createPayLaterOrder) tiene que producir EXACTAMENTE lo
-        // mismo. Ahí es donde el combo se colapsa en una línea con promotionRef.
-        val items = buildOrderItemRequests(cart.items)
-
-        return CreateOrderRequest(
-            items = items,
-            subtotal = cart.subtotalCents,
-            // 🔴 SÓLO el descuento de ORDEN, nunca `discountCents` (que ya incluye
-            // los de línea). El server calcula los de línea POR SU CUENTA desde el
-            // `discountId` de cada item y los suma a éste:
-            // `discountDecimal = itemDiscountTotal + orderLevelDiscount`
-            // (`order.mobile.service.ts`). Mandar el combinado los restaría DOS
-            // veces y la orden saldría más barata de lo que se cobró.
-            discount = cart.orderDiscountCents,
-            tip = currentTipCents,
-            total = cart.totalCents + currentTipCents,
-            paymentMethod = selectedMethod?.value ?: "CARD",
-            rating = currentRating,
-            note = cart.orderNote,
-            splitType = _splitType.value,
-            reservationId = cart.reservationId,
-            orderType = cart.orderType,
-            couponCode = cart.couponCode,
-            // D2: la etiqueta y el PIN del descuento del cliente, igual en el cobro, `pay-new-order` y la cola sin red.
-            descuentoDelClienteId = cart.descuentoDelClienteQueViaja,
-            autorizacionDelDescuento = cart.autorizacionQueViaja,
-            // D21: el carrito que pidió el PIN del descuento de cuenta (sólo junto a ese PIN).
-            ventaDelDescuento = cart.ventaDelDescuentoQueViaja,
-            // D4: la etiqueta del descuento de cuenta del catálogo (el importe sigue en `discount`).
-            descuentoDeCatalogoId = cart.descuentoDeCatalogoQueViaja,
-            descuentoDeCatalogoPideAprobacion = cart.orderDiscount?.pideAprobacion == true,
-            descuentoDeCuentaCreaOrden = descuentoDeCuentaCreaOrden(cart),
-            // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
-            orderDiscountReason = cart.motivoDeCuentaQueViaja,
-            orderDiscountReasonComment = cart.comentarioDeCuentaQueViaja,
-        )
-    }
+    /**
+     * Keep full cart context here. OrderRepository strips non-product lines when building the backend /orders payload, but mixed carts
+     * still need full totals locally for payment and offline queue handling. El armador es el de la cotización del combo
+     * ([com.avoqado.pos.pos.data.model.pedidoDelAlta], A2) y el combo se colapsa en una línea con promotionRef en `buildOrderItemRequests`.
+     */
+    private fun buildOrderRequest(cart: CartState): CreateOrderRequest = cart.pedidoDelAlta(
+        totalCents = cart.totalCents,
+        tip = currentTipCents,
+        paymentMethod = selectedMethod?.value ?: "CARD",
+        rating = currentRating,
+        splitType = _splitType.value,
+        descuentoDeCuentaCreaOrden = descuentoDeCuentaCreaOrden(cart),
+    )
 
     /**
      * 🔴 DINERO. Guarda el saldo que el server le puso a la orden tras ESTE
@@ -10385,7 +10369,7 @@ class PaymentFlowViewModel @Inject constructor(
         return when (splitTypeValue) {
             "FULLPAYMENT" -> PaymentContext(
                 subtotalCents = cart.subtotalCents,
-                discountCents = cart.discountCents + premioEnLaCuenta(cart),
+                discountCents = cart.descuentosMostradosCents + premioEnLaCuenta(cart),
                 taxCents = cart.taxCents,
                 tipCents = currentTipCents,
                 totalCents = cart.totalCents + cart.stampRewardCents - premioEnLaCuenta(cart) + currentTipCents,

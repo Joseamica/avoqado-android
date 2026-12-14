@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.kds.data.KDSRepository
 import com.avoqado.pos.kds.domain.KDSOrderBus
+import com.avoqado.pos.loyalty.cotizado
 import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.CashPaymentResult
@@ -73,13 +74,13 @@ class ComboEnElCobroTest {
             com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada"),
         ),
     )
-    /** Gel $80 + Limonada $35 + otro $100: el combo estima $115 y el carrito dice $100. */
+    /** Gel $80 + Limonada $35 + otro $100: el SERVIDOR cotizó $115 de premio y el carrito dice $100 (rumbo A). */
     private val cuentaDelCombo = listOf(
         base.copy(id = "l-gel", type = CartItemType.ProductItem("p-gel"), unitPrice = 8000),
         base.copy(id = "l-limonada", type = CartItemType.ProductItem("p-limonada"), unitPrice = 3500),
         base.copy(id = "l-pan", type = CartItemType.ProductItem("p-pan"), unitPrice = 10000),
     )
-    private val carritoConCombo = CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada)
+    private val carritoConCombo = CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada).cotizado(11500)
     private val premio30 = PremioPorAplicar(id = "rw2", etiqueta = "\$30 de premio", tipo = "FIXED_AMOUNT", valor = 30.0)
     private val carritoConPremioDeUnaParte = CartState(items = listOf(base), pendingStampReward = premio30)
 
@@ -719,7 +720,7 @@ class ComboEnElCobroTest {
         val enDuda = mutableMapOf<String, String>()
         val llave = primerAltaSinRespuestaYVolverALosMetodos(carritoConCombo, enDuda)
 
-        paymentViewModel.startPaymentFlow(carritoConCombo.copy(identidadDeVenta = "otra-venta"))
+        paymentViewModel.startPaymentFlow(CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada, identidadDeVenta = "otra-venta").cotizado(11500))
         advanceUntilIdle()
 
         esLaDeLaLlave(intencionGuardada(), llave)
@@ -1079,35 +1080,6 @@ class ComboEnElCobroTest {
 
     // MARK: - Codex r1 del código ANDROID
 
-    /** El combo con una promoción aparte: la caja no sabe el importe («Se calcula al cobrar»). */
-    private val carritoConComboYPromocion = carritoConCombo.copy(
-        items = cuentaDelCombo + base.copy(id = "l-promo", type = CartItemType.ProductItem("p-x"), unitPrice = 4000, promotionInstanceId = "inst-1"),
-    )
-
-    @Test
-    fun `Codex r1 1 - combo sin importe conocido - Ya pago de otra forma no se ofrece ni registra nada`() = runTest {
-        creaLaVenta(comboCanjeado(debe = 4000))
-        assertTrue(carritoConComboYPromocion.comboQueAplica)
-        assertEquals(0, carritoConComboYPromocion.stampRewardCents)
-
-        paymentViewModel.startPaymentFlow(carritoConComboYPromocion)
-        assertEquals(com.avoqado.pos.pos.data.model.COMBO_CON_PROMOCION_SIN_SALDO, paymentViewModel.motivoSinOtraForma())
-        paymentViewModel.confirmManualChoice(
-            com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER),
-        )
-        advanceUntilIdle()
-
-        io.mockk.coVerify(exactly = 0) {
-            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
-                stampRewardVersion = any(), stampRewardCash = any())
-        }
-        // Con el importe conocido sigue como hoy; con un premio de una parte, también.
-        paymentViewModel.startPaymentFlow(carritoConCombo)
-        assertNull(paymentViewModel.motivoSinOtraForma())
-        paymentViewModel.startPaymentFlow(carritoConPremioDeUnaParte)
-        assertNull(paymentViewModel.motivoSinOtraForma())
-    }
-
     @Test
     fun `Codex r1 2 - la llave ya era de la venta con combo que la limpieza cancelo - Volver al carrito sin el premio`() = runTest {
         coEvery {
@@ -1301,6 +1273,97 @@ class ComboEnElCobroTest {
 
         paymentViewModel.startPaymentFlow(CartState(items = listOf(base)))
         assertEquals(PaymentFlowState.CollectingTip(amount = 10000, rating = null), paymentViewModel.state.value)
+    }
+
+    // MARK: - Rumbo A (hz:ca384958:D3): el alta manda los números de la cotización y nunca sale sin ella
+
+    private val sinLimonada = com.avoqado.pos.loyalty.data.RespuestaDeCotizacion(
+        rewardId = "rw1", aplica = false, motivo = "Le falta Limonada",
+        faltantes = listOf(com.avoqado.pos.loyalty.data.FaltanteDelCombo(1, "Limonada", productId = "p-limonada")),
+        usarSin = com.avoqado.pos.loyalty.data.UsarSinDelCombo(
+            partes = listOf(com.avoqado.pos.loyalty.data.ParteQueSeSalta(productId = "p-limonada")),
+            desglose = com.avoqado.pos.loyalty.data.DesgloseDelCombo(18000, 0, 8000, 10000),
+        ),
+    )
+
+    private fun capturaElAlta(esperado: MutableList<Int?>, partes: MutableList<List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>?>, debe: Int) = coEvery {
+        orderRepository.createOrder(any(), any(), any(), any(), any(), any(), captureNullable(esperado), capturedVenueId = any(),
+            permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = captureNullable(partes))
+    } returns alta(comboCanjeado(debe = debe))
+
+    @Test
+    fun `P1 Rumbo A - el alta con tarjeta manda el premio de la cotizacion`() = runTest {
+        val esperado = mutableListOf<Int?>()
+        val partes = mutableListOf<List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>?>()
+        capturaElAlta(esperado, partes, debe = 10000)
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns TerminalPaymentResult.Error("Tarjeta rechazada")
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        assertEquals(listOf<Int?>(11500), esperado)
+        assertEquals(listOf<List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>?>(null), partes)
+    }
+
+    @Test
+    fun `P1 Rumbo A - el alta en efectivo con Usar sin aceptado manda su premio y la parte que se salta`() = runTest {
+        val esperado = mutableListOf<Int?>()
+        val partes = mutableListOf<List<com.avoqado.pos.loyalty.data.ParteQueSeSalta>?>()
+        capturaElAlta(esperado, partes, debe = 10000)
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        val carrito = CartState(items = cuentaDelCombo.filter { it.id != "l-limonada" }, pendingStampReward = gelYLimonada)
+            .cotizado(0, sinLimonada, usarSin = true)
+        assertEquals(10000, carrito.totalCents)
+
+        cobrarEnEfectivo(carrito)
+        advanceUntilIdle()
+
+        assertEquals(listOf<Int?>(8000), esperado)
+        assertEquals(listOf(listOf(com.avoqado.pos.loyalty.data.ParteQueSeSalta(productId = "p-limonada"))), partes)
+    }
+
+    @Test
+    fun `P1 Rumbo A - una venta con combo sin cotizacion vigente no crea la venta y vuelve al carrito con Toca Cobrar otra vez`() = runTest {
+        val sinCotizar = CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada)
+        assertTrue(sinCotizar.comboSinCotizar)
+
+        cobrarConTarjeta(sinCotizar)
+        advanceUntilIdle()
+        val conTarjeta = paymentViewModel.tomarPremioTrasSalir()
+        paymentViewModel.startPaymentFlow(sinCotizar.copy(identidadDeVenta = "otra"))
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.processCashPayment(30000) // alcanza aun sin el premio: lo que frena es la cotización
+        advanceUntilIdle()
+        val conEfectivo = paymentViewModel.tomarPremioTrasSalir()
+
+        io.mockk.coVerify(exactly = 0) {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        }
+        sinTarjeta()
+        sinEfectivo()
+        for (tras in listOf(conTarjeta, conEfectivo)) {
+            assertEquals(com.avoqado.pos.loyalty.data.COMBO_TOCA_COBRAR_OTRA_VEZ, tras?.aviso)
+            assertFalse("el premio se queda en el carrito", tras!!.quitar)
+        }
+        assertTrue(paymentViewModel.debeSalir.value)
+    }
+
+    @Test
+    fun `Rumbo A - el 409 de precio con combo cierra el cobro y la correccion va al carrito, que cotiza otra vez`() = runTest {
+        altaFalla(OrderRepository.ServerException(409, "El precio de algunos productos cambió.", codigo = "ORDER_PRICE_CHANGED",
+            cambiosDePrecio = listOf(com.avoqado.pos.pos.data.model.CambioDePrecio(
+                externalId = "l-gel", productId = "p-gel", productName = "Gel", displayedUnitPriceCents = 8000, unitPriceCents = 9000))))
+
+        cobrarConTarjeta(carritoConCombo)
+        advanceUntilIdle()
+
+        sinTarjeta()
+        // D7, como hoy: la corrección espera al carrito, y al recibirla el carrito vence la cotización (`cerrarCobro`).
+        assertEquals(9000, paymentViewModel.tomarTotalCambiado()?.total?.cambiosDePrecio?.single()?.unitPriceCents)
+        assertNull(paymentViewModel.tomarPremioTrasSalir())
     }
 
     // MARK: - Andamiaje

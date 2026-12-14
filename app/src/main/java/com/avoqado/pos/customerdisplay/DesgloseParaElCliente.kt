@@ -76,7 +76,8 @@ fun descuentosParaElCliente(cart: CartState, premioCents: Int): List<DescuentoCl
     DescuentoCliente("Descuento en productos", cart.itemDiscountCents).takeIf { it.cents > 0 },
     DescuentoCliente(
         cart.orderDiscount?.name?.takeIf { it.isNotBlank() }?.let { "Descuento ($it)" } ?: "Descuento",
-        cart.orderDiscountCents,
+        // Rumbo A (hz:ca384958:D3): con la cotización del combo, el que cuadra su total (el mismo número que el carrito y el cobro).
+        cart.descuentoDeCuentaMostradoCents,
     ).takeIf { it.cents > 0 },
     DescuentoCliente(
         cart.pendingStampReward?.etiqueta?.takeIf { it.isNotBlank() }?.let { "Premio: $it" } ?: "Premio",

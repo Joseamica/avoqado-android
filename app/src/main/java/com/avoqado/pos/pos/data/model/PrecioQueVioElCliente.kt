@@ -202,9 +202,6 @@ const val AVISO_PREMIO_VOLVIENDO =
 fun avisoDeRechazoConElAltaEnDuda(codigo: String): String =
     (if (codigo == "STAMP_COMBO_CASH_SHORT") "Faltó efectivo. No se cobró. " else "$COMBO_UN_SOLO_PAGO. No se cobró. ") + AVISO_PREMIO_QUITADO
 
-/** Codex r7 §1: el catálogo movió un producto de categoría y el premio combo ya regalaría otra cosa: «Usar sin …» se vuelve a preguntar. */
-const val PREMIO_CAMBIO_CON_EL_CATALOGO = "Se actualizó el catálogo y cambió lo que regala el premio. Elige otra vez cómo usarlo y revisa el total."
-
 /** La venta con combo que la limpieza del SERVIDOR canceló (`cuentaCancelada`, v19). Un solo botón: «Volver al carrito». */
 const val VENTA_CON_COMBO_CANCELADA_SOLA =
     "Esta venta se canceló sola porque nadie la cobró. Si el premio sigue en la tarjeta del cliente, escanéala otra vez desde el carrito."
@@ -218,9 +215,6 @@ const val NO_SE_PUDO_LEER_LA_VENTA = "No se pudo leer la venta."
 /** Combo que deja la mercancía en $0 con propina por tarjeta (r12 #6). */
 const val CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA =
     "La cuenta quedó en $0: la propina no se puede cobrar con tarjeta; cóbrala en efectivo."
-
-/** «Se calcula al cobrar» con un combo: el saldo de regalo no se ofrece (r7 #8). */
-const val COMBO_CON_PROMOCION_SIN_SALDO = "Con promoción y premio combo, cobra en efectivo o con tarjeta"
 
 /**
  * 🔴 DINERO. D7: el total que vio el cliente (centavos, sin propina) que viaja con la venta de mostrador para que el SERVIDOR lo registre

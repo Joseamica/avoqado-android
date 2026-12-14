@@ -2,6 +2,7 @@ package com.avoqado.pos.payment
 
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.loyalty.cotizado
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -359,7 +360,7 @@ class PaymentFlowConSaldoTest {
         val combo=premioDeCafe.copy(version="2026-12-01T10:00:00.000Z",
             partes=listOf(parteCafe,com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO",productId="p-pan",nombre="Pan")))
         cart=cart.copy(items=cart.items+cafeEnLaCuenta()+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000),
-            pendingStampReward=combo)
+            pendingStampReward=combo).cotizado(6500)
         server.enqueue(response())
         // Con un combo el saldo paga la cuenta completa en un solo pago (A2): otro monto no sale.
         val subject=vm()
@@ -374,7 +375,7 @@ class PaymentFlowConSaldoTest {
         val combo=premioDeCafe.copy(version="2026-12-01T10:00:00.000Z",
             partes=listOf(parteCafe,com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO",productId="p-pan",nombre="Pan")))
         cart=cart.copy(items=cart.items+cafeEnLaCuenta()+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000),
-            pendingStampReward=combo)
+            pendingStampReward=combo).cotizado(6500)
     }
     /** Fix round 1 #6 (hz:ca384958:D3): `pay-new-order` rechaza con STAMP_COMBO_ONE_PAYMENT: vuelve al carrito con el texto fijo y el premio. */
     @Test fun saldoConComboYUnSoloPagoVuelveAlCarritoConElTextoFijo()=runTest {
