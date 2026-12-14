@@ -87,8 +87,8 @@ class ActivateReservationsViewModel @Inject constructor(
             // tomar citas sí quiere la agenda al frente.
             //
             // Por el candado del modo (hz:66afeac5, Tanda B): sólo quien puede cambiar el modo lo mueve, y sin abrir el PIN
-            // (Codex r3 #5). Sin el permiso, o con una venta a medias en Cobrar, las reservas quedan activadas igual y el modo
-            // se queda: el Calendario sale por las reservas, no por el modo (`MainTabsPolicy`).
+            // (Codex r3 #5). Sin el permiso las reservas quedan activadas igual y el modo se queda: el Calendario sale por las
+            // reservas, no por el modo (`MainTabsPolicy`).
             if (posModeManager.currentMode.value != com.avoqado.pos.settings.domain.PosMode.RESTAURANT) {
                 cambioDeModo.cambiar(com.avoqado.pos.settings.domain.PosMode.RESERVATIONS, pedirPin = false)
             }

@@ -29,6 +29,7 @@ class CambioDeModoTest {
     private val storage: SecureStorage = mockk(relaxed = true) {
         every { venueId } answers { sucursal }
         every { generacion } answers { this@CambioDeModoTest.generacion }
+        every { selloYSucursal() } answers { this@CambioDeModoTest.generacion to sucursal }
         // El candado de verdad: corre la escritura sólo si sigue la misma sesión.
         every { siSigueLaGeneracion(any(), any()) } answers {
             if (firstArg<Long>() == this@CambioDeModoTest.generacion) { secondArg<() -> Unit>()(); true } else false
@@ -102,11 +103,19 @@ class CambioDeModoTest {
         verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
-    @Test fun `P1 el modo se guarda en la sucursal donde se pidió aunque la sesión se cierre durante el PIN (Codex b1 #2)`() = runTest {
+    @Test fun `P1 el modo se guarda en la sucursal capturada al tocar, no en la que haya al escribir (Codex b1 #2)`() = runTest {
         conPermiso(false)
         coEvery { coord.preauthorize(any(), any(), any()) } returns true
         assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
         verify { pos.switchMode(PosMode.RESTAURANT, "v1") }
+    }
+
+    @Test fun `P1 si la sesión se cerró al tocar (sello nuevo, sin sucursal), no cambia aunque el permiso aún se lea (Codex b3 #1)`() = runTest {
+        conPermiso(true)                                        // el permiso de la sesión que sale
+        every { storage.selloYSucursal() } returns (6L to null) // clearSession ya subió el sello y borró la sucursal
+        generacion = 6L
+        assertEquals(ResultadoDelCambio.Cancelado, cambio.cambiar(PosMode.RESTAURANT))
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `sin sucursal (sin sesión) no cambia el modo`() = runTest {

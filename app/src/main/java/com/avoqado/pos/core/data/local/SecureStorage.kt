@@ -1024,6 +1024,10 @@ class SecureStorage @Inject constructor(
     fun refreshSiSigue(sello: Long, venueId: String): String? =
         if (generacion == sello && this.venueId == venueId) refreshToken?.takeIf { it.isNotBlank() } else null
 
+    /** El sello y la sucursal de la sesión, leídos juntos: [clearSession] no se cuela entre los dos (candado del modo, Codex b3 #1). */
+    @Synchronized
+    fun selloYSucursal(): Pair<Long, String?> = generacion to venueId
+
     /** Corre [efecto] sólo si la sesión sigue siendo la de [sello], sin que nada se cuele entre mirar y hacer. */
     @Synchronized
     fun siSigueLaGeneracion(sello: Long, efecto: () -> Unit = {}): Boolean {

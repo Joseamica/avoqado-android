@@ -40,8 +40,9 @@ class CambioDeModo @Inject constructor(
     suspend fun cambiar(modo: PosMode, pedirPin: Boolean = true): ResultadoDelCambio {
         if (posModeManager.currentMode.value == modo) return ResultadoDelCambio.Cambiado
         // Se guarda en ESTA sucursal aunque la sesión se cierre a media escritura (nunca en la llave sin sucursal; Codex b1 #2).
-        val sucursal = secureStorage.venueId ?: return ResultadoDelCambio.Cancelado
-        val sesion = secureStorage.generacion
+        // Juntos y ANTES del permiso: si la sesión se cierra después, `guardar` ya no escribe (Codex b3 #1).
+        val (sesion, sucursalLeida) = secureStorage.selloYSucursal()
+        val sucursal = sucursalLeida ?: return ResultadoDelCambio.Cancelado
         val pinPrendido = pedirPin && tpvSettingsRepository.managerPinOverrideEnabled.value
         return when (accesoAEditarCliente(roleManager.canChangeDeviceMode, pinPrendido)) {
             AccesoAEditarCliente.DIRECTO -> guardar(modo, sucursal, sesion)
