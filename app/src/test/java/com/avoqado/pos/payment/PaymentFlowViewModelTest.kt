@@ -3797,14 +3797,15 @@ class PaymentFlowViewModelTest {
     /**
      * hz:a5bfa5e4:D7 (un café, 14-dic): al abrir una cuenta en «Cuentas abiertas», «Regresar saldo» crea su propio cobro
      * (`hiltViewModel(key = "regreso-<orden>")`). Ese cobro nuevo se quedaba con los toques de la pantalla del cliente y,
-     * como nunca pide propina, el toque del cliente no hacía nada hasta reiniciar la app. Los toques son de quien pinta.
+     * como nunca pide propina, el toque del cliente no hacía nada hasta reiniciar la app. Los toques son del cobro a la vista.
      */
     @Test
     fun `P1 la propina del cliente llega al cobro aunque otra pantalla haya creado su propio cobro`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns
             TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
         val pantalla = customerDisplay
-        nuevoViewModel(pantalla = pantalla) // el cobro de «Regresar saldo», creado DESPUÉS del de la caja
+        viewModel.tomarLosToquesDelCliente() // la pantalla de cobro de la caja está a la vista
+        nuevoViewModel(pantalla = pantalla) // el cobro de «Regresar saldo», creado DESPUÉS del de la caja, nunca a la vista
         val cart = CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000)))
         viewModel.startPaymentFlow(cart)
 
@@ -3813,6 +3814,21 @@ class PaymentFlowViewModelTest {
 
         val next = viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod
         assertEquals("el toque del cliente pone la propina en ESTE cobro", 10_000 + tip.options[0].tipCents, next?.amount)
+    }
+
+    /** hz:a5bfa5e4:D7 (Codex r4): unos centavos calculados para OTRA venta (otro cobro repintó tarde la pantalla) no se cobran aquí. */
+    @Test
+    fun `P1 la propina del cliente con centavos de otra venta no se aplica a este cobro`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns
+            TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+        viewModel.startPaymentFlow(CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000))))
+        viewModel.tomarLosToquesDelCliente()
+
+        customerDisplay.onTipPicked!!.invoke(1_850) // el 15 % de una venta de $123.33: no es opción de ésta ($10.00 / $15.00)
+        assertTrue("una propina ajena no avanza el cobro", viewModel.state.value is PaymentFlowState.CollectingTip)
+
+        customerDisplay.onTipPicked!!.invoke(0) // «Sin propina» siempre vale
+        assertEquals(10_000, (viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod)?.amount)
     }
 
     @Test
