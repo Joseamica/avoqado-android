@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.presentation
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.EnviadoConAutorizacion
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.printing.routing.PrintConfig
@@ -9,14 +10,17 @@ import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -157,6 +161,74 @@ class TableOrderAvisoSinRedTest {
         s.clearPending() // escribe «Artículos sin enviar borrados» directo, sin pasar por showMessage
         assertEquals("Artículos sin enviar borrados", s.actionMessage.value)
         assertFalse(sinRed(s))
+        assertFalse(s.actionIsError.value)
+    }
+
+    // MARK: - hz:a3cf9914:D28: lo que se mandó con el PIN y perdió la respuesta
+
+    private fun marcada(): java.io.IOException =
+        java.io.IOException("unexpected end of stream").apply { addSuppressed(EnviadoConAutorizacion) }
+
+    /** La relectura de la cuenta no contesta (sin red): no pinta su propio «No se pudo actualizar la cuenta» encima del aviso. */
+    private fun relecturaSinRed() {
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(java.io.IOException("sin red en esta prueba"))
+    }
+
+    @Test
+    fun `D28 cortesia de la cuenta con PIN que pierde la respuesta - gris, no la cruz roja, y relee la cuenta`() = runTest {
+        enLinea.value = true
+        coEvery { repository.compWholeOrder(any(), any(), any()) } answers { Result.failure(marcada()) }
+        val s = vm()
+        relecturaSinRed()
+        advanceUntilIdle()
+        s.compWholeCheck("cumpleaños")
+        advanceUntilIdle()
+
+        assertEquals(NO_SE_PUDO_CONFIRMAR, s.actionMessage.value)
+        assertTrue(sinRed(s))
+        assertFalse(s.actionIsError.value)
+        coVerify(atLeast = 2) { repository.getOrderDetail(any(), any()) }
+    }
+
+    @Test
+    fun `D28 fusionar con PIN que pierde la respuesta - otro aviso mientras se recarga no se tapa, luego gris y nunca onDone false`() = runTest {
+        enLinea.value = true
+        val retenido = CompletableDeferred<Unit>()
+        coEvery { repository.refresh(any()) } coAnswers { retenido.await(); Result.success(emptyList()) }
+        coEvery { repository.mergeOrders(any(), any(), any(), any()) } answers { Result.failure(marcada()) }
+        val s = vm()
+        relecturaSinRed()
+        s.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext
+        runCurrent()
+        val respuestas = mutableListOf<Boolean>()
+        s.mergeFrom("o2") { ok, _ -> respuestas += ok }
+        runCurrent()
+
+        s.selectMenu(null) // otro aviso mientras se recarga: sale como siempre
+        assertEquals("Catálogo completo", s.actionMessage.value)
+        assertFalse(s.actionIsError.value)
+
+        retenido.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(NO_SE_PUDO_CONFIRMAR, s.actionMessage.value)
+        assertTrue(sinRed(s))
+        assertFalse(s.actionIsError.value)
+        assertEquals("nunca «no se pudo fusionar»", emptyList<Boolean>(), respuestas)
+    }
+
+    @Test
+    fun `D28 descuento con el PIN del gerente que pierde la respuesta - sigue diciendo su aviso de siempre`() = runTest {
+        enLinea.value = true
+        every { repository.esFalloDeRed(any()) } returns true
+        val s = vm()
+        // Después de vm(): vm() deja el descuento en éxito.
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } answers { Result.failure(marcada()) }
+        relecturaSinRed()
+        advanceUntilIdle()
+        s.applyDiscount("d-10")
+        advanceUntilIdle()
+
+        assertEquals(DESCUENTO_MANUAL_SIN_RESPUESTA, s.actionMessage.value)
         assertFalse(s.actionIsError.value)
     }
 }

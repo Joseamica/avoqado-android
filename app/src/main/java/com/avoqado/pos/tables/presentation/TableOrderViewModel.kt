@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
@@ -1632,7 +1633,17 @@ class TableOrderViewModel @Inject constructor(
         else -> showMessage(msg)
     }
 
-    fun showError(text: String, hint: String? = null) {
+    fun showError(text: String, hint: String? = null,
+        /**
+         * hz:a3cf9914:D28: el fallo de la operación. Si se mandó con el PIN del gerente y perdió la respuesta, no se sabe si el SERVIDOR
+         * lo hizo: aviso gris y la cuenta se relee. Lo decide cada resultado, sin bandera.
+         */
+        causa: Throwable? = null) {
+        if (causa?.sinConfirmarTrasAutorizar() == true) {
+            showSinRed(com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
+            loadCheck()
+            return
+        }
         _actionMessage.value = text
         _actionIsError.value = true
         _mensajeSinRed.value = null
@@ -2079,7 +2090,10 @@ class TableOrderViewModel @Inject constructor(
                     val target = repository.tables.value.firstOrNull { it.id == targetTableId }
                     onDone(true, "Cuenta movida a ${etiquetaDeMesa(target?.number ?: "")}".trim())
                 },
-                onFailure = { e -> onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover la cuenta")) },
+                onFailure = { e ->
+                    if (e.sinConfirmarTrasAutorizar()) showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover la cuenta"), causa = e)
+                    else onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover la cuenta"))
+                },
             )
         }
     }
@@ -2096,7 +2110,7 @@ class TableOrderViewModel @Inject constructor(
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) showMessage("Cuenta asignada a $staffName")
                     else mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo asignar la cuenta")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo asignar la cuenta"), causa = e) },
             )
         }
     }
@@ -2116,7 +2130,7 @@ class TableOrderViewModel @Inject constructor(
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
-                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar la cortesía"))
+                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar la cortesía"), causa = e)
                 },
             )
         }
@@ -2144,7 +2158,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                     repository.refresh(vId)
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta"), causa = e) },
             )
         }
     }
@@ -2189,7 +2203,7 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
                     else if (conGerente && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_MANUAL_SIN_RESPUESTA)
-                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"))
+                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"), causa = e)
                 },
             )
         }
@@ -2451,7 +2465,7 @@ class TableOrderViewModel @Inject constructor(
                     showMessage("Cobro por servicio aplicado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cobro")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cobro"), causa = e) },
             )
         }
     }
@@ -2739,11 +2753,9 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     // Ola 5 (r9 #2): el plano también se refresca en el fallo (con 409 `ORDER_MOVED` la cuenta ya está en otro lado).
                     repository.refresh(vId)
-                    onDone(
-                        false,
-                        com.avoqado.pos.core.data.network.ServerErrorText
-                            .humanizeCancelacionDeCuenta(e, "No se pudo fusionar"),
-                    )
+                    val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo fusionar")
+                    // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
+                    if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
                 },
             )
         }
@@ -2773,7 +2785,8 @@ class TableOrderViewModel @Inject constructor(
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     onDone(true, if (offline) "Cuenta dividida por puesto — se sincroniza al volver la señal" else "Cuenta dividida por puesto")
                 },
-                onFailure = { e -> onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto")) },
+                onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto"), causa = e)
+                    else onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto")) },
             )
         }
     }
@@ -2832,7 +2845,7 @@ class TableOrderViewModel @Inject constructor(
                     })
                     repository.refresh(vId)
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo separar la cuenta")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo separar la cuenta"), causa = e) },
             )
         }
     }
@@ -2868,11 +2881,9 @@ class TableOrderViewModel @Inject constructor(
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
-                    onDone(
-                        false,
-                        com.avoqado.pos.core.data.network.ServerErrorText
-                            .humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"),
-                    )
+                    val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta")
+                    // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
+                    if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
                 },
             )
         }
