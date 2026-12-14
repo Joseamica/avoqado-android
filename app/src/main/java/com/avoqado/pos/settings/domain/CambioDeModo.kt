@@ -55,7 +55,7 @@ class CambioDeModo @Inject constructor(
     private suspend fun conPin(modo: PosMode, sucursal: String, sesion: Long): ResultadoDelCambio {
         val antes = posModeManager.currentMode.value
         try {
-            if (!coordinador.preauthorize(PERMISO_CAMBIAR_MODO, contexto = "cambiar el modo de esta caja")) return ResultadoDelCambio.Cancelado
+            if (!coordinador.preauthorize(PERMISO_CAMBIAR_MODO, contexto = "Para cambiar el modo de esta caja")) return ResultadoDelCambio.Cancelado
             // Mientras se pedía el PIN pudo cambiar la sucursal o el modo; quién está lo revisa `guardar` al escribir.
             if (secureStorage.venueId != sucursal || posModeManager.currentMode.value != antes) {
                 return ResultadoDelCambio.Cancelado
