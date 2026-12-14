@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -641,10 +642,13 @@ class CancelacionDeCobroCoordinatorTest {
     fun `D3 la venta no nacio - el SERVIDOR cierra la llave y no se borra nada`() = runTest {
         val transporte = CancelacionTransportFalso()
         val c = coordinador(transporte)
+        assertFalse(c.hayAltaConComboPendiente())
         assertTrue(c.registrar(porLlave()))
+        assertTrue("Codex r10 #1: mientras se cancela, el escaneo avisa que el premio puede tardar", c.hayAltaConComboPendiente())
 
         c.procesar("alta:alta-1")
 
+        assertFalse(c.hayAltaConComboPendiente())
         assertEquals(listOf("RELEASE:alta-1"), transporte.llamadas)
         assertEquals(listOf("venue-1"), transporte.venues)
         assertTrue(store.todas().isEmpty())

@@ -195,6 +195,10 @@ const val COMBO_UN_SOLO_PAGO = "El premio combo se cobra en un solo pago"
  * Codex r9 §2: el mismo rechazo cuando un envío anterior de esa venta sigue sin respuesta y pudo quedarse con el premio: el premio
  * sale del carrito, como en toda alta en duda, y se escanea otra vez.
  */
+/** Codex r10 #1: al escanear sin premio mientras una venta con combo se cancela (su premio vuelve al terminar). */
+const val AVISO_PREMIO_VOLVIENDO =
+    "Se está cancelando una venta anterior con un premio. Si el premio de este cliente no aparece, espera unos segundos y escanea otra vez antes de cobrar."
+
 fun avisoDeRechazoConElAltaEnDuda(codigo: String): String =
     (if (codigo == "STAMP_COMBO_CASH_SHORT") "Faltó efectivo. No se cobró. " else "$COMBO_UN_SOLO_PAGO. No se cobró. ") + AVISO_PREMIO_QUITADO
 

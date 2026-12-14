@@ -1931,6 +1931,9 @@ fun CheckoutScreen(
             "🎁 Tiene un premio por cobrar, pero esta caja no lo puede leer. Avisa a soporte.\n\n$avance$estaCompra"
         } else if (premioBloqueado) {
             "Esta venta ya se está cobrando por partes: su premio no se puede cambiar.\n\n$avance"
+        } else if (paymentFlowViewModel.hayAltaConComboCancelandose()) {
+            // Codex r10 #1: el premio puede estar todavía en la venta que se cancela; sin esto la cajera sólo ve «Listo» y cobra completo.
+            "${com.avoqado.pos.pos.data.model.AVISO_PREMIO_VOLVIENDO}\n\n$avance$estaCompra"
         } else {
             "$avance$estaCompra"
         }

@@ -125,6 +125,12 @@ class CancelacionDeCobroCoordinator internal constructor(
     /** Lo que queda por cancelar, para el banner de Cobrar y la hoja de pendientes. */
     val pendientes: StateFlow<List<IntencionDeCancelarCobro>> = _pendientes.asStateFlow()
 
+    /**
+     * hz:ca384958:D3 (Codex r10 #1): hay una venta con premio combo cancelándose (su intención `alta:<llave>` sigue aquí). Mientras
+     * tanto su premio puede no salir al escanear: la caja lo dice en vez de dejar sólo «Listo».
+     */
+    fun hayAltaConComboPendiente(): Boolean = _pendientes.value.any { it.id.startsWith("alta:") }
+
     private val _enCurso = MutableStateFlow<Set<String>>(emptySet())
     val enCurso: StateFlow<Set<String>> = _enCurso.asStateFlow()
 
