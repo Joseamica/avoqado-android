@@ -3,6 +3,11 @@ package com.avoqado.pos.reservations.presentation.onboarding
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.reservations.domain.VenueMode
+import com.avoqado.pos.settings.domain.CambioDeModo
+import com.avoqado.pos.settings.domain.PosMode
+import com.avoqado.pos.settings.domain.ResultadoDelCambio
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -45,11 +50,14 @@ class ActivateReservationsViewModelTest {
         return m
     }
 
+    /** El candado del modo (Tanda B): por default cambia; cada prueba puede decirle que no. */
+    private val cambio: CambioDeModo = mockk { coEvery { cambiar(any(), any()) } returns ResultadoDelCambio.Cambiado }
+
     @Test
     fun `activate desde Retail persiste el flag y mueve el dispositivo a Reservas`() = runTest(dispatcher) {
         val storage = storageWith(planTier = null) // fail-open: plan unknown
         val posModeManager = posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager)
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio)
 
         vm.activate()
         advanceUntilIdle()
@@ -58,8 +66,26 @@ class ActivateReservationsViewModelTest {
         assertTrue(s.didSucceed)
         assertEquals(false, s.isActivating)
         verify { storage.reservationsEnabled = true }
-        // Una estética que empieza a tomar citas sí quiere la agenda al frente.
-        verify { posModeManager.switchMode(com.avoqado.pos.settings.domain.PosMode.RESERVATIONS) }
+        // Una estética que empieza a tomar citas sí quiere la agenda al frente, por el candado del modo y sin abrir el PIN.
+        coVerify { cambio.cambiar(PosMode.RESERVATIONS, false) }
+        verify(exactly = 0) { posModeManager.switchMode(any()) } // el modo lo escribe el candado, nunca esta pantalla
+    }
+
+    @Test
+    fun `P1 activar reservas sin el permiso del modo activa igual y no cambia el modo`() = runTest(dispatcher) {
+        val storage = storageWith(planTier = "PRO")
+        val posModeManager = posModeIn(PosMode.RETAIL)
+        coEvery { cambio.cambiar(any(), any()) } returns ResultadoDelCambio.Aviso("sin permiso")
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio)
+
+        vm.activate()
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.didSucceed)
+        assertEquals(null, vm.state.value.error) // el aviso del modo no se le enseña aquí: las reservas sí quedaron
+        verify { storage.reservationsEnabled = true }
+        coVerify { cambio.cambiar(PosMode.RESERVATIONS, false) }
+        verify(exactly = 0) { posModeManager.switchMode(any()) }
     }
 
     @Test
@@ -70,7 +96,7 @@ class ActivateReservationsViewModelTest {
         // citas. Medido en el iPad el 2026-08-04.
         val storage = storageWith(planTier = "PRO")
         val posModeManager = posModeIn(com.avoqado.pos.settings.domain.PosMode.RESTAURANT)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager)
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeManager, cambio)
 
         vm.activate()
         advanceUntilIdle()
@@ -78,12 +104,13 @@ class ActivateReservationsViewModelTest {
         assertTrue(vm.state.value.didSucceed)
         verify { storage.reservationsEnabled = true }      // el calendario SÍ se activa
         verify(exactly = 0) { posModeManager.switchMode(any()) }  // …sin tocar el modo
+        coVerify(exactly = 0) { cambio.cambiar(any(), any()) }
     }
 
     @Test
     fun `activate ignored after success`() = runTest(dispatcher) {
         val storage = storageWith(planTier = null)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL))
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio)
 
         vm.activate(); advanceUntilIdle()
         vm.activate(); advanceUntilIdle()
@@ -97,7 +124,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `activate refuses on FREE plan and never flips local toggle`() = runTest(dispatcher) {
         val storage = storageWith(planTier = "FREE")
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL))
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio)
 
         assertFalse(vm.hasReservationsFeature)
 
@@ -114,7 +141,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `activate works on PRO plan`() = runTest(dispatcher) {
         val storage = storageWith(planTier = "PRO")
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL))
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio)
 
         assertTrue(vm.hasReservationsFeature)
 
@@ -128,7 +155,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `activate works on exempt FREE venue (grandfathered)`() = runTest(dispatcher) {
         val storage = storageWith(planTier = "FREE", planExempt = true)
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL))
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio)
 
         assertTrue(vm.hasReservationsFeature)
 
@@ -141,7 +168,7 @@ class ActivateReservationsViewModelTest {
     @Test
     fun `requiredTierLabel is Pro`() {
         val storage = storageWith(planTier = "FREE")
-        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL))
+        val vm = ActivateReservationsViewModel(storage, PlanManager(storage), posModeIn(com.avoqado.pos.settings.domain.PosMode.RETAIL), cambio)
         assertEquals("Pro", vm.requiredTierLabel)
     }
 }

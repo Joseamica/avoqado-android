@@ -480,6 +480,13 @@ class RoleManager internal constructor(
         get() = hasVenuePermission("cash-machine:configure", fallbackRoles = MANAGER_UP)
 
     /**
+     * Cambiar el modo de ESTA caja (Mostrador, Mesas, Citas) directo: «cambiar los ajustes de esta terminal» (`tpv-terminal:settings`; de
+     * fábrica administrador y dueño). Sin él, `CambioDeModo` pide el PIN de gerente o dice a quién pedírselo (hz:66afeac5, Tanda B).
+     */
+    val canChangeDeviceMode: Boolean
+        get() = hasVenuePermission(com.avoqado.pos.settings.domain.PERMISO_CAMBIAR_MODO, fallbackRoles = ADMIN_UP)
+
+    /**
      * Varias cajas (hz:de3ca3e4:D1): administrar las cajas de la sucursal y cambiar de caja a un aparato (`cash-registers:manage`; de
      * fábrica gerente, admin y dueño). Espejo por nombre EXACTO del SERVIDOR; el juez sigue siendo él. Lo usan «Más» y la puerta.
      */

@@ -202,6 +202,8 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             palabras = listOf(
                 "punto de venta", "Elige el modo de operación para este dispositivo", "Sugerido para tu giro",
                 "Activo en 1 dispositivo", "¡Listo!",
+                // Los avisos del candado del modo (hz:66afeac5): «¿por qué no me deja cambiar el modo?» lleva aquí.
+                com.avoqado.pos.settings.domain.AVISO_SIN_PERMISO_CAMBIAR_MODO, com.avoqado.pos.settings.domain.AVISO_VENTA_EN_CURSO_CAMBIAR_MODO,
             ) + PosMode.entries.flatMap { listOf(it.displayName, it.description) },
         ),
         EntradaDeAjuste(
