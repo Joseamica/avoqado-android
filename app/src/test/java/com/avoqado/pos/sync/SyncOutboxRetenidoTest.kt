@@ -19,6 +19,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -60,9 +64,21 @@ class SyncOutboxRetenidoTest {
     private val startupReleases = java.util.concurrent.atomic.AtomicInteger()
     private val outboxesPropios = mutableListOf<SyncOutbox>()
     private val directoriosPropios = mutableListOf<File>()
+    /**
+     * hz:66afeac5:D3 · El trabajo de cada outbox de la prueba. `stop()` no corta el replay que lanzó `start()` ni el de
+     * `enqueue`/`soltar`: siguen vivos en `Dispatchers.IO`. Si la prueba vuelve a configurar los mocks (`outbox()` otra
+     * vez, como en el ciclo de «old disabled…») mientras ese replay los llama, MockK truena en los dos hilos y `runTest`
+     * culpa a la SIGUIENTE prueba (`UncaughtExceptionsBeforeTest`, CI 11-dic). Por eso se cancela y se espera aquí.
+     */
+    private val trabajosPropios = mutableListOf<Job>()
+
+    private fun terminarOutboxesPropios() {
+        outboxesPropios.forEach { it.stop() }
+        runBlocking { trabajosPropios.forEach { it.cancelAndJoin() } }
+    }
 
     @After fun limpiarRecursosPropios() {
-        try { outboxesPropios.forEach { it.stop() } }
+        try { terminarOutboxesPropios() }
         finally { directoriosPropios.forEach { it.deleteRecursively() } }
     }
 
@@ -81,6 +97,8 @@ class SyncOutboxRetenidoTest {
         SyncIntentEntity(id = id, venueId = VENUE, staffId = "staff-1", seq = seq, type = type, payloadJson = if (type == "OPEN_TABLE" || type == "ADD_ITEMS") ordenImpaga.toString() else "{}", status = status)
 
     private fun outbox(inicial: List<SyncIntentEntity> = emptyList(), filesDirectory: java.io.File? = null): SyncOutbox {
+        // Ningún replay de un outbox anterior puede seguir llamando a los mocks mientras se vuelven a configurar.
+        terminarOutboxesPropios()
         cola.clear(); cola.addAll(inicial); mandados.clear()
         val prefs = mockk<SharedPreferences>(relaxed = true)
         every { prefs.getString(any(), any()) } returns "device-fijo"
@@ -138,8 +156,9 @@ class SyncOutboxRetenidoTest {
                 SyncAck(id = wire.id, status = "ACKED", result = result)
             })
         }
+        val trabajo = SupervisorJob().also { trabajosPropios += it }
         return SyncOutbox(dao, apiService, connectivityMonitor, secureStorage, cajon, context, cachedPayloads)
-            .also { outboxesPropios += it }
+            .also { it.usarContextoDeSincronizacion(Dispatchers.IO + trabajo); outboxesPropios += it }
     }
 
     @Test fun `negotiated preparation passes held financial round without advancing cash`() = runTest {
