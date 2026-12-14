@@ -1092,6 +1092,9 @@ class CartViewModel @Inject constructor(
                 _avisoDelPremio.value = tras.aviso
             }
         }
+        // Codex r8 §2: el catálogo que llegó con el cobro abierto se saltó el carrito (no se toca una venta que se está cobrando). Al
+        // cerrar se pone al día, antes de que otro «Cobrar» copie la venta: si eso borra un «Usar sin …», lo avisa como siempre.
+        _cartState.update { it }
         _avisoDelCobroAbierto.value = null   // decía «cancela el cobro»: ya no aplica (Codex r2 #11)
         vendedoresPorAplicar?.let { vendedoresPorAplicar = null; aplicarVendedores(it, alCerrarElCobro = true) }
         if (cocinaPorAplicar) { cocinaPorAplicar = false; freezePreparationForPendingProducts() }

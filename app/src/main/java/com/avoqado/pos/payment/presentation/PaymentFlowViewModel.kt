@@ -748,13 +748,15 @@ class PaymentFlowViewModel @Inject constructor(
      * dejan la llave abierta, y un intento anterior todavía en camino podría crear la venta si el precio regresa. Con ellos la duda
      * sigue: en este cobro el reintento usa la MISMA llave (el SERVIDOR decide bajo su candado) y, al salir, [salirDelFlujo] se la
      * encarga al coordinador.
+     *
+     * Codex r8 §4: tampoco `STAMP_COMBO_CASH_SHORT` ni `STAMP_COMBO_ONE_PAYMENT`: revierten SU intento y dejan la llave abierta igual.
+     * Sólo `ORDER_KEY_RELEASED` (un cierre durable) prueba que esa llave ya no tendrá venta. Con ellos la venta vuelve al carrito con su
+     * aviso como siempre ([salirPorRechazoDelCombo]) y esa salida entrega la llave en duda.
      */
     private fun hablaDeLaLlave(error: Throwable): Boolean = error is OrderRepository.ServerException &&
         (error.codigo in NO_TRAS_EL_CANDADO_DE_LA_LLAVE || error.message == OrderRepository.VENTA_CANCELADA_CON_ESTA_LLAVE)
 
-    private val NO_TRAS_EL_CANDADO_DE_LA_LLAVE = setOf(
-        "ORDER_KEY_RELEASED", "STAMP_COMBO_CASH_SHORT", "STAMP_COMBO_ONE_PAYMENT",
-    )
+    private val NO_TRAS_EL_CANDADO_DE_LA_LLAVE = setOf("ORDER_KEY_RELEASED")
 
     /**
      * 🔴 D4 (5-nov): la identidad de este intento, en disco ANTES de salir, en la fila de los paquetes de esta venta. Si la app muere, con
@@ -2168,7 +2170,7 @@ class PaymentFlowViewModel @Inject constructor(
         desvincularRecuperacionDeFoto = null
         destruido = true
         // CPAD (hz:ca384958:D3): la pantalla se fue con un alta en efectivo con combo en duda: nadie la va a cobrar.
-        if (!registrarLaLlaveDelAltaEnDuda()) Log.e("PaymentFlow", "⚠️ No se pudo guardar la cancelación del alta en duda")
+        entregarLaLlaveDelAltaEnDudaAlSalir()
         // 🔴 D2 v7: la pantalla se fue sin que la cajera decidiera (con o sin el POST en vuelo): los apartados se quedan
         // guardados, nunca se borran aquí, y la cola los da por cobrados con su misma llave.
         // ponytail: un borrado ya decidido que el disco no dejó escribir ([porDescartar]) también se suelta y se da por cobrado:
@@ -2479,6 +2481,7 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** El mensaje de un cobro anterior resuelto; si SÍ pasó, trae su `requestId` para que «Entendido» lo quite (H2). */
     private fun resolverCobroAnterior(mensaje: String, cobroQueSiPaso: String? = null) {
+        entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3
         borrarLaVentaConservada() // D1 (Codex r5 #1): con este mensaje el flujo se cierra; es salir sin cobro nuevo
         cobroQueSiPasoPorReconocer = cobroQueSiPaso
         _previousChargeResolved.value = mensaje
@@ -5029,6 +5032,7 @@ class PaymentFlowViewModel @Inject constructor(
         cancelacionFallida = false
         // Una venta nueva arranca sin cobro propio: el pendiente de SU orden se lee vivo de la lista, al elegir tarjeta.
         undeterminedRequestId = null
+        entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3: con los datos del cobro anterior, antes de que el nuevo los reemplace
         borrarLaVentaConservada() // D1: con su orden y su importe, antes de que la venta nueva los reemplace
         cartState = cart
         venueDelSaldo = secureStorage.venueId; llaveDelSaldo = null; resultadoDeSaldo.value = null; volverAIntentarSaldoEn = 0
@@ -9147,6 +9151,15 @@ class PaymentFlowViewModel @Inject constructor(
         return true
     }
 
+    /**
+     * Codex r7 §2-§3 y r8 §3: toda salida del cobro que no pasa por «Cancelar» (la X, el cobro anterior resuelto, otra venta que empieza,
+     * la pantalla que se destruye, el cierre por el total) entrega la llave en duda: el siguiente «Cobrar» estrena llave y nadie más
+     * preguntaría por ésta. Aquí no hay a quién frenar si el disco no guarda: queda en el registro y la limpieza del SERVIDOR.
+     */
+    private fun entregarLaLlaveDelAltaEnDudaAlSalir() {
+        if (!registrarLaLlaveDelAltaEnDuda()) Log.e("PaymentFlow", "⚠️ No se pudo guardar la cancelación del alta en duda")
+    }
+
     private fun intencionSoloDeOrden(orderId: String) = com.avoqado.pos.payment.data.IntencionDeCancelarCobro(
         id = "orden:$orderId",
         requestId = null,
@@ -9421,6 +9434,7 @@ class PaymentFlowViewModel @Inject constructor(
      */
     /** El cajero salió sin cobrar sin pasar por «Cancelar»: una cuenta de vales que armó ESTE cobro se suelta (Codex r4 #6). */
     fun alSalirSinCobrar() {
+        entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3: la X también es salir
         borrarLaVentaConservada() // D1: la X también es salir
         cerrarEntradaDePagoMixto()
         if (areaTicketRepository.session.cobroQueLaArmo == cobroDeValesId) soltarApartadoDeVales()
@@ -9511,7 +9525,7 @@ class PaymentFlowViewModel @Inject constructor(
     private fun salirDelFlujo() {
         // Codex r7 §2 y §3: toda salida del cobro con la llave de un alta con combo en duda se la encarga al coordinador (el siguiente
         // «Cobrar» estrena llave y nadie más preguntaría por ésta). «Cancelar» ya lo hizo antes, y ahí sí frena si el disco no guarda.
-        if (!registrarLaLlaveDelAltaEnDuda()) Log.e("PaymentFlow", "⚠️ No se pudo guardar la cancelación del alta en duda")
+        entregarLaLlaveDelAltaEnDudaAlSalir()
         borrarLaVentaConservada() // D1
         // Codex código r3 #5: salir de este cobro cierra su apertura en la máquina: lo que regrese tarde ya no la enciende.
         maquina?.cerrar()

@@ -658,6 +658,58 @@ class ComboEnElCobroTest {
         assertEquals("con la intención en disco el carrito deja de marcar el alta en duda", emptySet<String>(), enDuda.keys)
     }
 
+    /**
+     * Codex r8 §4: «Faltó efectivo» revierte SU intento, pero no cierra la llave: el primer alta, todavía en camino, podría crear la
+     * venta. La venta vuelve al carrito con su aviso y el premio, como siempre, y esa salida entrega la llave en duda.
+     */
+    @Test
+    fun `Codex r8 4 - Reintentar recibe Falto efectivo con un alta anterior en camino - vuelve al carrito y la salida guarda la intencion`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = efectivoConComboSinRespuesta(enDuda)
+        altaFalla(OrderRepository.ServerException(409, "Cash short", codigo = "STAMP_COMBO_CASH_SHORT"))
+
+        paymentViewModel.retry()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertEquals("con la intención en disco el carrito deja de marcar el alta en duda", emptySet<String>(), enDuda.keys)
+        val tras = paymentViewModel.tomarPremioTrasSalir()
+        assertEquals(com.avoqado.pos.pos.data.model.AVISO_FALTO_EFECTIVO_COMBO, tras?.aviso)
+        assertEquals("el premio sigue en el carrito", false, tras?.quitar)
+    }
+
+    /**
+     * Codex r8 §3: tarjeta con combo, el alta sin respuesta, «Reintentar» → «Seleccionar terminal» sin red → «Cancelar» vuelve a las
+     * formas de pago, y la CAJERA sale con la X. Esa salida también entrega la llave: «Tarjeta de regalo» no se queda en gris.
+     */
+    @Test
+    fun `Codex r8 3 - la X con el alta en duda - guarda la intencion y borra la marca`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = primerAltaSinRespuestaYVolverALosMetodos(carritoConCombo, enDuda)
+
+        paymentViewModel.alSalirSinCobrar()
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertEquals(emptySet<String>(), enDuda.keys)
+    }
+
+    /** Codex r8 §3: y si lo que cierra ese cobro es otra venta que empieza, la llave del anterior se entrega antes de olvidarla. */
+    @Test
+    fun `Codex r8 3 - otra venta empieza con el alta anterior en duda - guarda la intencion de la anterior`() = runTest {
+        every { cancelacion.registrar(any()) } returns true
+        val enDuda = mutableMapOf<String, String>()
+        val llave = primerAltaSinRespuestaYVolverALosMetodos(carritoConCombo, enDuda)
+
+        paymentViewModel.startPaymentFlow(carritoConCombo.copy(identidadDeVenta = "otra-venta"))
+        advanceUntilIdle()
+
+        esLaDeLaLlave(intencionGuardada(), llave)
+        assertEquals(emptySet<String>(), enDuda.keys)
+    }
+
     /** Codex r6 #1, la contraria: un «no» que habla de la llave (`ORDER_KEY_RELEASED`, dentro de su candado) sí la asienta, como hoy. */
     @Test
     fun `Codex r6 1 - Reintentar recibe un no que habla de la llave - la asienta y Cancelar no guarda nada`() = runTest {

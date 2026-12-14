@@ -478,6 +478,32 @@ class CombosEnElCarritoTest {
         assertEquals(com.avoqado.pos.pos.data.model.PREMIO_CAMBIO_CON_EL_CATALOGO, vm.avisoDelPremio.value)
     }
 
+    /**
+     * Codex r8 §2: el catálogo llega con el cobro abierto y no toca la venta que se está cobrando. Al cerrar ese cobro (la X), el
+     * carrito se pone al día ANTES de que otro «Cobrar» copie la venta: toma la categoría de hoy y, si eso borra «Usar sin …», avisa.
+     */
+    @Test
+    fun `Codex r8 2 - el catalogo llega con el cobro abierto - al cerrarlo el carrito se pone al dia y avisa`() {
+        val catalogo = MutableStateFlow(listOf(Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-cafes")))
+        every { productsRepository.products } returns catalogo
+        val vm = createViewModel()
+        vm.restoreSavedCart(latteYAmericano.copy(items = latteYAmericano.items.drop(1)))
+        vm.setPendingStampReward(cafesYLatte)
+        usarSinConfirmado(vm)
+        vm.abrirCobro()
+
+        catalogo.value = listOf(Product(id = "p-americano", name = "Americano", priceValue = 40.0, categoryId = "c-otros"))
+        assertEquals("con el cobro abierto la venta no se toca", listOf<String?>("c-cafes"), vm.cartState.value.items.map { it.categoryId })
+        assertNull(vm.avisoDelPremio.value)
+
+        vm.cerrarCobro(correccion = null, premioTrasSalir = null)
+
+        val s = vm.cartState.value
+        assertEquals(listOf<String?>("c-otros"), s.items.map { it.categoryId })
+        borrada(s)
+        assertEquals(com.avoqado.pos.pos.data.model.PREMIO_CAMBIO_CON_EL_CATALOGO, vm.avisoDelPremio.value)
+    }
+
     /** Codex r7 §1, la contraria: si quien cambia la venta es la CAJERA (agrega otro producto), la elección se borra sin ese aviso. */
     @Test
     fun `Codex r7 1 - la cajera cambia la venta y Usar sin se borra sin el aviso del catalogo`() {
