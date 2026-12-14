@@ -382,7 +382,7 @@ object CorteTicketBuilder {
         p.printDivider()
 
         p.setBold(true)
-        p.printLine("DESGLOSE POR MÉTODO DE PAGO")
+        p.printLine("DESGLOSE POR FORMA DE PAGO")
         p.setBold(false)
 // 🔴 Tres casos, no dos. El servidor contestando "no hubo cobros" NO es lo mismo que no
         // haber podido preguntar, y el ticket impreso queda en el cajón como comprobante: decir
@@ -445,8 +445,8 @@ object CorteTicketBuilder {
             // Redondeo de efectivo: aparte, nunca dentro de las ventas; con el mismo candado del conteo ciego que las ventas.
             if (c.redondeoCents != 0) p.printTwoColumns("Redondeo de efectivo", importeDelRedondeo(c.redondeoCents))
         }
-        p.printTwoColumns("Ingresos", "+" + money(payIns))
-        p.printTwoColumns("Egresos", "-" + money(payOuts))
+        p.printTwoColumns("Entradas de efectivo", "+" + money(payIns))
+        p.printTwoColumns("Retiros de efectivo", "-" + money(payOuts))
         if (reembolsos > 0) {
             p.printTwoColumns("Reembolsos en efectivo", "-" + money(reembolsos))
         }

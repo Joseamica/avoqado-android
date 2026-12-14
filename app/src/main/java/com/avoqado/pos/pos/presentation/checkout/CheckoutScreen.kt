@@ -2068,7 +2068,7 @@ fun CheckoutScreen(
     previousChargeNotice?.let { message ->
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el recibo.",
+            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
             // Ronda 2 (founder): cerrarlo con la X también lo reconoce — nunca un lazo que exija «Entendido» para cobrar.
             onDismiss = {
                 previousChargeNotice = null
@@ -2148,7 +2148,7 @@ fun CheckoutScreen(
     val reintentandoFueraDelCobro by paymentFlowViewModel.reintentandoComandaManualmente.collectAsState()
     (avisoDeComandaFueraDelCobro as? EstadoDeComanda.NoSalio)?.takeIf { !showPaymentFlow }?.let { aviso ->
         AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber}",
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
             subtitle = aviso.causa ?: "La impresora no respondió.",
             // Sin trabajo pendiente no hay nada que reenviar: el botón quedaría muerto.
             primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
@@ -3406,7 +3406,7 @@ private fun CartItemDetailContent(
                 .padding(AvoqadoTheme.spacing.xl),
         ) {
             Text(
-                text = "Eliminar artículo",
+                text = "Quitar producto",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )

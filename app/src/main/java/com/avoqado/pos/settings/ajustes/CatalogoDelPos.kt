@@ -361,7 +361,7 @@ val PAGINAS_DE_ESTE_APARATO: Set<String> = setOf(
 private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
     val aparato = esteAparato(ctx.esEscritorio)
     val lista = listOf(
-        "Recibos y cajón de esta caja", "Imprimir prueba", "Abrir cajón", "No configurada",
+        "Tickets y cajón de esta caja", "Imprimir prueba", "Abrir cajón", "No configurada",
         "${aparato.replaceFirstChar { it.uppercase() }} no tiene impresora de tickets: sin ella no sale el ticket ni abre el " +
             "cajón. Agrégala abajo, en «Disponibles para agregar».",
         "Comandas de cocina: sin impresora",
@@ -391,7 +391,7 @@ private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
         "Déjala en Normal salvo que los acentos salgan como símbolos (CAFETER═A). Imprime la página de prueba: trae una línea " +
             "con acentos por cada tabla. Elige aquí la que salga bien.",
         TEXTO_IMPRESORA_GENERICA, AYUDA_IMPRESORA_GENERICA,
-        "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
+        "Impresión automática", "Imprimir tickets automáticamente", "Imprimir comandas automáticamente",
         "Abrir cajón en ventas de efectivo", "Conector del cajón",
         "Elige el conector que indica el cable de tu cajón; el 2 es el más común. Si eliges el equivocado, el cajón no abre o " +
             "puede abrirse otro cajón conectado. Pruébalo con «Abrir cajón de dinero».",

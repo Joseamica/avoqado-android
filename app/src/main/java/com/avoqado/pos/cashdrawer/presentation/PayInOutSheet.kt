@@ -49,9 +49,9 @@ fun PayInOutSheet(
     var noteText by remember { mutableStateOf("") }
     val ocupadoAhora by rememberUpdatedState(ocupado)
 
-    val title = if (isPayIn) "Registrar ingreso" else "Registrar egreso"
+    val title = if (isPayIn) "Registrar entrada de efectivo" else "Registrar retiro de efectivo"
     val subtitle = when {
-        isPayIn -> "Ingresa el monto y una nota opcional para el ingreso de efectivo."
+        isPayIn -> "Ingresa el monto y una nota opcional para la entrada de efectivo."
         conPin -> "Ingresa el monto y el concepto. Al confirmar, un gerente lo autoriza con su PIN."
         else -> "Ingresa el monto y el concepto del retiro de efectivo."
     }

@@ -1319,7 +1319,7 @@ fun TableOrderScreen(
         val paymentFlowViewModel: com.avoqado.pos.payment.presentation.PaymentFlowViewModel = hiltViewModel()
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el recibo.",
+            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
             onDismiss = {
                 previousChargeNotice = null
                 paymentFlowViewModel.reconocerCobroAnteriorResuelto()
@@ -2671,9 +2671,9 @@ internal fun TableActionsPanel(
         ) {
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
-                    label = "Borrar nuevos artículos",
+                    label = "Quitar productos nuevos",
                     enabled = hasPending,
-                    blockedReason = "No hay artículos nuevos que borrar.",
+                    blockedReason = "No hay productos nuevos que quitar.",
                     onBlocked = onBlocked,
                     onClick = onClearPending,
                     modifier = Modifier.weight(1f),
@@ -2687,7 +2687,7 @@ internal fun TableActionsPanel(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
-                    label = "Anular cuenta",
+                    label = "Cancelar cuenta",
                     enabled = true,
                     destructive = true,
                     onClick = onAnular,
@@ -2771,10 +2771,10 @@ internal fun TableActionsPanel(
                     modifier = Modifier.weight(1f),
                 )
                 ActionPill(
-                    label = if (isReprinting) "Reimprimiendo…" else "Volver a imprimir pedido",
+                    label = if (isReprinting) "Reimprimiendo…" else "Volver a imprimir comanda",
                     enabled = puedeReimprimir && !isReprinting,
                     blockedReason = if (isReprinting) null else if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA
-                        else "Aún no se ha enviado ningún pedido a cocina.",
+                        else "Aún no se ha enviado ninguna comanda a cocina.",
                     onBlocked = onBlocked,
                     onClick = onReprintComandas,
                     modifier = Modifier.weight(1f),
@@ -2884,9 +2884,9 @@ internal fun TableActionsPanel(
                     modifier = Modifier.weight(1f),
                 )
                 ActionPill(
-                    label = "Caja abierta",
+                    label = "Abrir cajón",
                     enabled = hasCashDrawer,
-                    blockedReason = "No hay impresora de recibos con cajón en esta caja. Agrégala en Más › Impresoras y cajón.",
+                    blockedReason = "No hay impresora de tickets con cajón en esta caja. Agrégala en Más › Impresoras y cajón.",
                     onBlocked = onBlocked,
                     onClick = onCajaAbierta,
                     modifier = Modifier.weight(1f),

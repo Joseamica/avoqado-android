@@ -601,7 +601,7 @@ internal fun Purchased(content: KioskContent.Purchased, onPrint: (() -> Unit)?, 
         Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
             if (imprimir != null) {
                 GhostAction(
-                    if (content.printing == KioskPrint.Sending) "Mandando…" else "Imprimir recibo",
+                    if (content.printing == KioskPrint.Sending) "Mandando…" else "Imprimir ticket",
                     modifier = Modifier.weight(1f),
                     onClick = imprimir,
                 )

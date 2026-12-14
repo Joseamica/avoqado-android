@@ -156,7 +156,7 @@ class MoreMenuViewModel @Inject constructor(
     val ligaDeImpresorasDelPanel: String?
         get() = com.avoqado.pos.printing.presentation.ligaDeImpresorasDelPanel(secureStorage.venueSlug, roleManager.canManagePrinters)
 
-    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin establecimiento")
+    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin sucursal")
     val venueName: StateFlow<String> = _venueName.asStateFlow()
 
     private val _venueRole = MutableStateFlow(secureStorage.userRole)
@@ -333,15 +333,15 @@ class MoreMenuViewModel @Inject constructor(
             val conRechazo = rechazadas?.coerceAtMost(blocking) ?: 0
             if (conRechazo > 0) {
                 _sessionGuardMessage.value = com.avoqado.pos.auth.presentation.textoDelFrenoConRechazos(
-                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de establecimiento",
+                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de sucursal",
                 )
                 return@launch
             }
             if (blocking > 0) {
                 _sessionGuardMessage.value = if (blocking == 1) {
-                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento."
+                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal."
                 } else {
-                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de establecimiento."
+                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de sucursal."
                 }
                 return@launch
             }

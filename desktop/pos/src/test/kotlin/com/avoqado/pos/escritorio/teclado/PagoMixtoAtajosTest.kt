@@ -187,7 +187,7 @@ class PagoMixtoAtajosTest {
         onNodeWithText("Efectivo exacto").assertIsNotEnabled()
         onNodeWithText("Otro billete").assertIsNotEnabled()
         onNodeWithText("Tarjeta").assertIsNotEnabled()
-        onNodeWithText("Otro método").assertIsNotEnabled()
+        onNodeWithText("Otra forma de pago").assertIsNotEnabled()
         runOnIdle {
             assertTrue(!AtajosDeTeclado.atender(Key.F4))
             assertTrue(!AtajosDeTeclado.atender(Key.F5))
@@ -615,7 +615,7 @@ class PagoMixtoAtajosTest {
         runOnIdle { assertEquals<List<Pair<Int, ManualPaymentChoice>>>(listOf(5_000 to ManualPaymentChoice.Tender(vales)), otros.toList()) }
         runOnIdle { ancho.value = 840.dp }
         onNodeWithTag("MetodosPagoMixto").assertDoesNotExist()
-        onNodeWithText("Otro método").assertIsDisplayed()
+        onNodeWithText("Otra forma de pago").assertIsDisplayed()
     }
 
     @Test fun `CERO una parte explícita igual al saldo permanece al volver al selector`() = runComposeUiTest {
@@ -694,7 +694,7 @@ class PagoMixtoAtajosTest {
         onNodeWithText("Efectivo exacto").assertIsNotEnabled()
         onNodeWithText("Otro billete").assertIsNotEnabled()
         onNodeWithText("Tarjeta").assertIsNotEnabled()
-        onNodeWithText("Otro método").assertIsNotEnabled()
+        onNodeWithText("Otra forma de pago").assertIsNotEnabled()
         onNodeWithText("Puedes aplicar hasta $60.08 a la cuenta.").assertExists()
         runOnIdle {
             AtajosDeTeclado.atender(Key.F4)
@@ -1069,7 +1069,7 @@ class PagoMixtoAtajosTest {
             }
         }
         onNodeWithText("Todo lo que falta").performClick()
-        onNodeWithText("Otro método").performClick()
+        onNodeWithText("Otra forma de pago").performClick()
         catalogo.forEach { onNodeWithText(it.name).assertExists() }
         ManualPaymentMethod.entries.forEach { onNodeWithText(it.label).assertExists() }
         onNodeWithText(ManualPaymentMethod.CARD_EXTERNAL.label).performScrollTo().performClick()
@@ -1088,11 +1088,11 @@ class PagoMixtoAtajosTest {
         onNodeWithText("Finalizar cobro").assertIsEnabled().performClick()
         runOnIdle { assertEquals(listOf(pagoExterno), finalizados) }
 
-        onNodeWithText("Otro método").performClick()
+        onNodeWithText("Otra forma de pago").performClick()
         onNodeWithText("Tarjeta de regalo").performScrollTo().performClick()
         runOnIdle { assertEquals(1, regalo) }
         onNodeWithText("4", useUnmergedTree = true).performClick()
-        onNodeWithText("Otro método").performClick()
+        onNodeWithText("Otra forma de pago").performClick()
         onNodeWithText("Tarjeta de regalo").performScrollTo().assertIsNotEnabled()
         onNodeWithText("Disponible al cobrar el saldo completo.").assertExists()
     }
@@ -1124,7 +1124,7 @@ class PagoMixtoAtajosTest {
         onNodeWithText("$100.00").assertIsDisplayed()
         onNodeWithText("$30.00").assertIsDisplayed()
         onNodeWithText("Quedarán $70.00 por pagar").assertIsDisplayed()
-        onNodeWithText("Otro método").performClick()
+        onNodeWithText("Otra forma de pago").performClick()
         onNodeWithText(otraTerminal.method.label).performClick()
         onNodeWithText("Fue otra terminal · Revisar último pago").assertDoesNotExist()
         onNodeWithText("Fue otra terminal: registrar $30.00").assertIsEnabled().performClick()
@@ -1132,7 +1132,7 @@ class PagoMixtoAtajosTest {
 
         onNodeWithText("Todo lo que falta").performClick()
         onAllNodesWithText("$100.00").assertCountEquals(2)
-        onNodeWithText("Otro método").performClick()
+        onNodeWithText("Otra forma de pago").performClick()
         onNodeWithText(otraTerminal.method.label).performClick()
         onNodeWithText("Fue otra terminal · Revisar último pago").assertIsDisplayed()
     }
@@ -1289,7 +1289,7 @@ class PagoMixtoAtajosTest {
                 }
             }
         }
-        onNodeWithText("Otro método").assertIsEnabled().performClick()
+        onNodeWithText("Otra forma de pago").assertIsEnabled().performClick()
         onNodeWithText(transferencia.method.label).performScrollTo().performClick()
         onNodeWithText("Último pago por confirmar").assertIsDisplayed()
         onNodeWithText("Al finalizar, el POS puede guardar el pago sin conexión y te mostrará el estado de la cuenta.").assertExists()

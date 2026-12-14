@@ -730,7 +730,7 @@ private fun TransactionFilterBar(
         // Método
         item {
             FilterPill(
-                label = "Método",
+                label = "Forma de pago",
                 dense = dense,
                 isActive = filters.methods.isNotEmpty(),
                 activeValue = if (filters.methods.isNotEmpty()) "${filters.methods.size}" else null,
@@ -916,7 +916,7 @@ private fun FilterSheets(
             ) {
                 com.avoqado.pos.designsystem.components.ImmersiveWindow()
                 FilterCheckboxContent(
-                    title = "Método",
+                    title = "Forma de pago",
                     options = viewModel.methodOptions(),
                     selection = filters.methods,
                     onSelectionChange = { viewModel.updateFilters(filters.copy(methods = it)) },

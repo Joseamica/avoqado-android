@@ -18,7 +18,7 @@ class MesaConCambioRechazadoTest {
 
     private val cobro = "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de cobrarla."
     private val preCuenta =
-        "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de imprimir la pre-cuenta."
+        "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de imprimir la precuenta."
 
     @Test
     fun `Pagar con un cambio rechazado manda con el gerente, no a esperar`() {
@@ -34,7 +34,7 @@ class MesaConCambioRechazadoTest {
     fun `la pre-cuenta tampoco promete salir cuando se sincronice un rechazo`() {
         assertEquals(preCuenta, motivoParaNoImprimirPreCuenta(true, cheque, "o1", true, false, rechazado))
         assertEquals(preCuenta, avisoDePreCuentaConCambios(rechazado))
-        assertEquals("Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen.", avisoDePreCuentaConCambios(enCamino))
+        assertEquals("Esta mesa tiene cambios sin sincronizar: la precuenta sale cuando se sincronicen.", avisoDePreCuentaConCambios(enCamino))
     }
 
     @Test

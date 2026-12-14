@@ -1008,11 +1008,11 @@ class TransactionsViewModel @Inject constructor(
             result.fold(
                 onSuccess = {
                     Log.d("📧", "✅ Email receipt sent for transaction $paymentId")
-                    _receiptResultMessage.value = "Recibo enviado por correo"
+                    _receiptResultMessage.value = "Ticket enviado por correo"
                 },
                 onFailure = { error ->
                     Log.e("📧", "❌ Email receipt failed: ${error.message}")
-                    _receiptResultMessage.value = error.message ?: "Error al enviar recibo"
+                    _receiptResultMessage.value = error.message ?: "Error al enviar el ticket"
                 },
             )
             _isSendingReceipt.value = false
@@ -1027,11 +1027,11 @@ class TransactionsViewModel @Inject constructor(
             result.fold(
                 onSuccess = {
                     Log.d("📨", "✅ WhatsApp receipt sent for transaction $paymentId")
-                    _receiptResultMessage.value = "Recibo enviado por WhatsApp"
+                    _receiptResultMessage.value = "Ticket enviado por WhatsApp"
                 },
                 onFailure = { error ->
                     Log.e("📨", "❌ WhatsApp receipt failed: ${error.message}")
-                    _receiptResultMessage.value = error.message ?: "Error al enviar recibo"
+                    _receiptResultMessage.value = error.message ?: "Error al enviar el ticket"
                 },
             )
             _isSendingReceipt.value = false

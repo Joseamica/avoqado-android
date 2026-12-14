@@ -255,7 +255,7 @@ class ForbiddenInterceptorTest {
         client.newCall(Request.Builder().url(server.url("/")).build()).execute()
 
         assertEquals(
-            "No tienes permiso para hacer esto. Pídele a un administrador que te active «anular artículos».",
+            "No tienes permiso para hacer esto. Pídele a un administrador que te active «cancelar productos».",
             errorNotifier.forbiddenError.value?.mensaje,
         )
     }

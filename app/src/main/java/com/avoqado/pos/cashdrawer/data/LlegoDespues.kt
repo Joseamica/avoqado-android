@@ -101,7 +101,7 @@ object LlegoDespues {
      * Debajo de [FRASE_CORTE_FIRMADO], sólo en pantalla, cuando el aparato ya no tiene al día el «Llegó después» de ese corte (salió de
      * los ~20 que trae el historial). Como Square, que manda al panel para las cajas anteriores.
      */
-    const val LINEA_DEL_PANEL = "Si a este corte le llegó algo después, se ve en el panel: Turnos › Caja física."
+    const val LINEA_DEL_PANEL = "Si a este corte le llegó algo después, se ve en el panel: Cortes de caja › Caja."
 
     const val APARATO_NO_DISPONIBLE = "Aparato no disponible"
     const val VER_MAS = "Ver más"
@@ -154,8 +154,8 @@ object LlegoDespues {
 
     fun etiquetaDelTipo(m: MovimientoQueLlegoDespues): String = when (m.tipo) {
         "CASH_SALE" -> "Venta en efectivo"
-        "PAY_IN" -> "Ingreso"
-        "PAY_OUT" -> if (m.llave?.startsWith("srv-refund:") == true) "Devolución en efectivo" else "Retiro"
+        "PAY_IN" -> "Entrada de efectivo"
+        "PAY_OUT" -> if (m.llave?.startsWith("srv-refund:") == true) "Reembolso en efectivo" else "Retiro de efectivo"
         else -> "Movimiento"
     }
 

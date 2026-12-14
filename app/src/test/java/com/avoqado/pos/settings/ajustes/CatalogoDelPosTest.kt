@@ -226,7 +226,7 @@ class CatalogoDelPosTest {
 
         // los títulos reales de adentro de cada página (revisión de Task 2)
         trae("automáticamente", IdsDeAjustes.IMPRESORAS)
-        trae("imprimir recibos automáticamente", IdsDeAjustes.IMPRESORAS)
+        trae("imprimir tickets automáticamente", IdsDeAjustes.IMPRESORAS)
         trae("copias", IdsDeAjustes.IMPRESORAS)
         trae("conector del cajón", IdsDeAjustes.IMPRESORAS)
         trae("recorrer a la derecha", IdsDeAjustes.IMPRESORAS)
@@ -270,12 +270,12 @@ class CatalogoDelPosTest {
             IdsDeAjustes.IMPRESORAS to listOf(
                 // la lista
                 "Otras impresoras", "Comandas del local", "Editar en el panel web", "Disponibles para agregar",
-                "Buscar de nuevo", "Recibos y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
+                "Buscar de nuevo", "Tickets y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
                 "No aparece tu impresora", "Dirección IP", "Puerto", "Agregar impresora",
                 // «Configurar impresora»
-                "Configurar impresora", "Conectar", "Desconectar", "Funciones", "Recibos", "Cocina", "Etiquetas",
+                "Configurar impresora", "Conectar", "Desconectar", "Funciones", "Tickets", "Cocina", "Etiquetas",
                 "Ancho de papel", "58mm", "80mm", "Recorrer a la derecha", "Tabla de acentos", "PC850", "PC437",
-                "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
+                "Impresión automática", "Imprimir tickets automáticamente", "Imprimir comandas automáticamente",
                 "Abrir cajón en ventas de efectivo", "Conector del cajón", "Copias", "Imprimir página de prueba",
                 "Abrir cajón de dinero", "Eliminar impresora",
             ),
@@ -285,7 +285,7 @@ class CatalogoDelPosTest {
             ),
             IdsDeAjustes.MODO to listOf("Mostrador", "Mesas", "Citas"),
             IdsDeAjustes.PERSONALIZAR_MENU to listOf(
-                "Pedidos", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
+                "Cuentas", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
                 "Pantalla de cocina", "Atención al cliente",
             ),
             IdsDeAjustes.ESCONDER_BARRAS to listOf("Fijar Avoqado en pantalla", "Salir de la app"),

@@ -445,8 +445,8 @@ class CorteTicketBuilderTest {
 
         assertTrue("debe existir su propio renglón", t.contains("Reembolsos en efectivo"))
         assertTrue("con su importe", t.contains("$25.00"))
-        // El egreso de $10.00 de los eventos base sigue en "Egresos", sin el reembolso.
-        assertTrue("los otros egresos siguen aparte", t.contains("Egresos"))
+        // El retiro de $10.00 de los eventos base sigue en "Retiros de efectivo", sin el reembolso.
+        assertTrue("los otros retiros siguen aparte", t.contains("Retiros de efectivo"))
     }
 
     @Test
