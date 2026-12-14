@@ -16,6 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.collectAsState
+import androidx.compose.foundation.isSystemInDarkTheme
+import com.avoqado.escritorio.Escritorio
+import com.avoqado.pos.settings.domain.AjustesDelAparato
+import com.avoqado.pos.settings.domain.LocalAjustesDelAparato
+import com.avoqado.pos.settings.domain.PreferenciasDelAparato
+import com.avoqado.pos.settings.domain.esOscuro
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -87,8 +94,14 @@ fun AppEscritorio(
         ConfiguracionDeAndroid(maxWidth, maxHeight) {
             var splash by remember { mutableStateOf(true) }
             LaunchedEffect(Unit) { delay(1_350L); splash = false }
-            AvoqadoTheme(windowSizeClass = windowSizeClass) {
-                ConModoLigero { CompositionLocalProvider(LocalRenglonesDeEscritorio provides renglones) { Box(Modifier.fillMaxSize()) {
+            // Ajustes › Este aparato: lo mismo que MainActivity (aspecto y lo demás en `LocalAjustesDelAparato`).
+            // Una prueba puede pintar la app sin armar el inyector (`Arranque.abrir`): entonces, los de hoy.
+            val preferencias = remember { runCatching { Escritorio.inyector.getInstance(PreferenciasDelAparato::class.java) }.getOrNull() }
+            val ajustesDelAparato = preferencias?.ajustes?.collectAsState()?.value ?: AjustesDelAparato()
+            val sonido = remember { runCatching { Escritorio.inyector.getInstance(com.avoqado.pos.payment.presentation.SonidoDeNoCobro::class.java) }.getOrNull() }
+            AvoqadoTheme(darkTheme = ajustesDelAparato.aspecto.esOscuro(isSystemInDarkTheme()), windowSizeClass = windowSizeClass) {
+                ConModoLigero { CompositionLocalProvider(LocalRenglonesDeEscritorio provides renglones, LocalAjustesDelAparato provides ajustesDelAparato,
+                    com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides { sonido?.sonar() }) { Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                         // La PC tarda en dibujar (hz:a5fa2439:D2): la banda va en su propio renglón y la app se recorre lo que
                         // mide mientras se ve. Nada queda debajo de ella y la pantalla no se vuelve a crear cuando se va.

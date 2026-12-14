@@ -1168,6 +1168,10 @@ fun MoreMenuScreen(
         val impresorasGuardadas by viewModel.printerService.savedPrinters.collectAsState()
         val configDeImpresion by viewModel.printConfigRepository.config.collectAsState()
         val bloqueoDePantalla by viewModel.bloqueoDePantalla.collectAsState()
+        val delAparato = com.avoqado.pos.settings.domain.LocalAjustesDelAparato.current
+        val cambiarDelAparato: ((com.avoqado.pos.settings.domain.AjustesDelAparato) -> com.avoqado.pos.settings.domain.AjustesDelAparato) -> Unit =
+            { cambio -> viewModel.preferenciasDelAparato?.cambiar(cambio) }
+        val delAparatoNoSeGuardo = viewModel.preferenciasDelAparato?.noSeGuardo?.collectAsState()?.value == true
         val contexto = ContextoDeAjustes(
             esEscritorio = com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             // Las ligas «sólo para quien administra» siguen por puesto (hz:5fad4f26:D3 separó este candado del de crear productos).
@@ -1186,6 +1190,10 @@ fun MoreMenuScreen(
             modoActual = currentMode.displayName,
             bloqueoDePantalla = bloqueoDePantalla,
             puedeCambiarBloqueo = viewModel.puedeCambiarBloqueo,
+            esTablet = configuration.screenWidthDp >= 600,
+            versionDeLaApp = com.avoqado.pos.BuildConfig.VERSION_NAME,
+            esSunmi = com.avoqado.pos.settings.ajustes.esSunmi(),
+            delAparato = delAparato,
         )
         val contenidos = ContenidosDelPos(
             propinas = DestinoDeAjuste.Pagina(contenido = { c ->
@@ -1269,6 +1277,46 @@ fun MoreMenuScreen(
             }),
             // Sólo WINDOWS (hz:45c542ef:D1): el lector, activar la caja, registrar y quitar huellas.
             lectorDeHuellas = DestinoDeAjuste.Pagina(contenido = { c -> com.avoqado.pos.dactilar.ajustes.PaginaDelLector(c) }),
+            aspecto = DestinoDeAjuste.Pagina(contenido = {
+                val opciones = com.avoqado.pos.settings.domain.Aspecto.entries
+                com.avoqado.pos.settings.ajustes.PaginaDeOpciones(
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.ASPECTO,
+                    opciones = opciones.map { it.etiqueta },
+                    elegida = opciones.indexOf(delAparato.aspecto),
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { i -> cambiarDelAparato { it.copy(aspecto = opciones[i]) } }
+            }),
+            ladoDelCarrito = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeOpciones(
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.LADO_DEL_CARRITO,
+                    opciones = listOf(com.avoqado.pos.settings.ajustes.TextosDelAparato.DERECHA, com.avoqado.pos.settings.ajustes.TextosDelAparato.IZQUIERDA),
+                    elegida = if (delAparato.carritoALaIzquierda) 1 else 0,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { i -> cambiarDelAparato { it.copy(carritoALaIzquierda = i == 1) } }
+            }),
+            sonidoSinCobro = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeInterruptor(
+                    titulo = com.avoqado.pos.settings.ajustes.TextosDelAparato.SONAR,
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.SONAR_DESCRIPCION,
+                    prendido = delAparato.sonarSiNoSeCobra,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { _ -> cambiarDelAparato { it.copy(sonarSiNoSeCobra = !it.sonarSiNoSeCobra) } }
+            }),
+            escanerConCamara = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeInterruptor(
+                    titulo = com.avoqado.pos.settings.ajustes.TextosDelAparato.ESCANER,
+                    descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.ESCANER_DESCRIPCION,
+                    prendido = delAparato.escanerConCamara,
+                    noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
+                ) { _ -> cambiarDelAparato { it.copy(escanerConCamara = !it.escanerConCamara) } }
+            }),
+            actualizarApp = DestinoDeAjuste.Pagina(contenido = {
+                com.avoqado.pos.settings.ajustes.PaginaDeActualizar(
+                    version = com.avoqado.pos.BuildConfig.VERSION_NAME,
+                    esEscritorio = contexto.esEscritorio,
+                    esSunmi = contexto.esSunmi,
+                ) { url -> runCatching { context.startActivity(com.avoqado.pos.settings.ajustes.intentDeLaTienda(url)) }.isSuccess }
+            }),
         )
         VentanaDeAjustes(
             entradas = combinar(catalogoDelPos(contexto, contenidos), entradasDe(FUENTES_DE_AJUSTES)),
