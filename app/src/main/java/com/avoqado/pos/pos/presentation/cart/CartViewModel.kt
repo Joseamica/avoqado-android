@@ -996,10 +996,11 @@ class CartViewModel @Inject constructor(
     /**
      * La pestaña Cobrar marca a ESTA copia como la de Cobrar (hz:66afeac5, Codex r3 #4): sólo ella publica su cuenta en
      * [ActiveCartState.itemsEnCobrar]. Las otras copias (catálogo de la mesa, «Asignar» en Mesas) no, porque su carrito no es la
-     * venta de Cobrar. Llamarla dos veces no hace nada.
+     * venta de Cobrar. Cada vez que Cobrar se pinta la vuelve a reclamar; la escucha arranca una sola vez.
      */
     private var esDeCobrar = false
     fun esElCarritoDeCobrar() {
+        activeCartState.reclamarCobrar(this, _cartState.value.itemCount)
         if (esDeCobrar) return
         esDeCobrar = true
         viewModelScope.launch { _cartState.collect { activeCartState.publicarCobrar(this@CartViewModel, it.itemCount) } }

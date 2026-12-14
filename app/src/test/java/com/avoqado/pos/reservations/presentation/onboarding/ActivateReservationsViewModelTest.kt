@@ -68,7 +68,7 @@ class ActivateReservationsViewModelTest {
         verify { storage.reservationsEnabled = true }
         // Una estética que empieza a tomar citas sí quiere la agenda al frente, por el candado del modo y sin abrir el PIN.
         coVerify { cambio.cambiar(PosMode.RESERVATIONS, false) }
-        verify(exactly = 0) { posModeManager.switchMode(any()) } // el modo lo escribe el candado, nunca esta pantalla
+        verify(exactly = 0) { posModeManager.switchMode(any(), any()) } // el modo lo escribe el candado, nunca esta pantalla
     }
 
     @Test
@@ -85,7 +85,7 @@ class ActivateReservationsViewModelTest {
         assertEquals(null, vm.state.value.error) // el aviso del modo no se le enseña aquí: las reservas sí quedaron
         verify { storage.reservationsEnabled = true }
         coVerify { cambio.cambiar(PosMode.RESERVATIONS, false) }
-        verify(exactly = 0) { posModeManager.switchMode(any()) }
+        verify(exactly = 0) { posModeManager.switchMode(any(), any()) }
     }
 
     @Test
@@ -103,7 +103,7 @@ class ActivateReservationsViewModelTest {
 
         assertTrue(vm.state.value.didSucceed)
         verify { storage.reservationsEnabled = true }      // el calendario SÍ se activa
-        verify(exactly = 0) { posModeManager.switchMode(any()) }  // …sin tocar el modo
+        verify(exactly = 0) { posModeManager.switchMode(any(), any()) }  // …sin tocar el modo
         coVerify(exactly = 0) { cambio.cambiar(any(), any()) }
     }
 

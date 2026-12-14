@@ -40,20 +40,21 @@ class CambioDeModo @Inject constructor(
     /** @param pedirPin `false` en «Activar reservas»: sin el permiso se activan igual y el modo se queda (Codex r3 #5). */
     suspend fun cambiar(modo: PosMode, pedirPin: Boolean = true): ResultadoDelCambio {
         if (posModeManager.currentMode.value == modo) return ResultadoDelCambio.Cambiado
+        // Se guarda en ESTA sucursal aunque la sesión se cierre a media escritura (nunca en la llave sin sucursal; Codex b1 #2).
+        val sucursal = secureStorage.venueId ?: return ResultadoDelCambio.Cancelado
         if (ventaEnCurso()) return ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO)
         val pinPrendido = pedirPin && tpvSettingsRepository.managerPinOverrideEnabled.value
         return when (accesoAEditarCliente(roleManager.canChangeDeviceMode, pinPrendido)) {
             AccesoAEditarCliente.DIRECTO -> {
-                posModeManager.switchMode(modo)
+                posModeManager.switchMode(modo, sucursal)
                 ResultadoDelCambio.Cambiado
             }
-            AccesoAEditarCliente.CON_PIN -> conPin(modo)
+            AccesoAEditarCliente.CON_PIN -> conPin(modo, sucursal)
             AccesoAEditarCliente.SIN_PERMISO -> ResultadoDelCambio.Aviso(AVISO_SIN_PERMISO_CAMBIAR_MODO)
         }
     }
 
-    private suspend fun conPin(modo: PosMode): ResultadoDelCambio {
-        val sucursal = secureStorage.venueId
+    private suspend fun conPin(modo: PosMode, sucursal: String): ResultadoDelCambio {
         val sesion = secureStorage.generacion
         val antes = posModeManager.currentMode.value
         try {
@@ -63,7 +64,7 @@ class CambioDeModo @Inject constructor(
                 return ResultadoDelCambio.Cancelado
             }
             if (ventaEnCurso()) return ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO)
-            posModeManager.switchMode(modo)
+            posModeManager.switchMode(modo, sucursal)
             return ResultadoDelCambio.Cambiado
         } finally {
             coordinador.descartarPreautorizado(PERMISO_CAMBIAR_MODO)

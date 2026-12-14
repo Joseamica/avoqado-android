@@ -134,7 +134,12 @@ fun ChangeModeContent(
                         aviso = null
                         scope.launch {
                             try {
-                                (cambiarModo(mode) as? com.avoqado.pos.settings.domain.ResultadoDelCambio.Aviso)?.let { aviso = it.texto }
+                                when (val r = cambiarModo(mode)) {
+                                    is com.avoqado.pos.settings.domain.ResultadoDelCambio.Aviso -> aviso = r.texto
+                                    // La navegación se recrea con el modo nuevo (pulso de 700 ms); mientras, otro toque no cambia otra vez (Codex b1 #3).
+                                    com.avoqado.pos.settings.domain.ResultadoDelCambio.Cambiado -> kotlinx.coroutines.delay(1_000)
+                                    com.avoqado.pos.settings.domain.ResultadoDelCambio.Cancelado -> Unit
+                                }
                             } finally {
                                 enCurso = false
                             }

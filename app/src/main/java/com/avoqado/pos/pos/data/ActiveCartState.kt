@@ -41,9 +41,25 @@ class ActiveCartState @Inject constructor() {
     val itemsEnCobrar: StateFlow<Int> = _itemsEnCobrar.asStateFlow()
     private var dueñoDeCobrar: Any? = null
 
-    @Synchronized fun publicarCobrar(dueño: Any, items: Int) {
+    /** La pestaña Cobrar, al pintarse, hace dueña a SU copia del carrito. */
+    @Synchronized fun reclamarCobrar(dueño: Any, items: Int) {
         dueñoDeCobrar = dueño
         _itemsEnCobrar.value = items
+    }
+
+    /** Sólo el dueño escribe: una copia vieja que sigue viva tras recrearse la navegación no pisa la venta (Codex b1 #1). */
+    @Synchronized fun publicarCobrar(dueño: Any, items: Int) {
+        if (dueñoDeCobrar !== dueño) return
+        _itemsEnCobrar.value = items
+    }
+
+    /**
+     * Cambiar de modo o de sucursal recrea toda la navegación; las copias del carrito que había ya no son las de Cobrar
+     * (pueden quedar vivas). La pestaña Cobrar nueva reclama la suya cuando se pinta.
+     */
+    @Synchronized fun olvidarCobrar() {
+        dueñoDeCobrar = null
+        _itemsEnCobrar.value = 0
     }
 
     /** Sólo el dueño que lo publicó lo suelta: una copia vieja que muere tarde no borra la venta de la nueva. */

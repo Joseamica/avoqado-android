@@ -40,7 +40,7 @@ class CambioDeModoTest {
     @Test fun `P1 con el permiso cambia directo, sin PIN`() = runTest {
         conPermiso(true)
         assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
-        verify { pos.switchMode(PosMode.RESTAURANT) }
+        verify { pos.switchMode(PosMode.RESTAURANT, "v1") }
         coVerify(exactly = 0) { coord.preauthorize(any(), any(), any()) }
     }
 
@@ -48,14 +48,14 @@ class CambioDeModoTest {
         conPermiso(false)
         coEvery { coord.preauthorize(PERMISO_CAMBIAR_MODO, any(), any()) } returns true
         assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
-        verifyOrder { pos.switchMode(PosMode.RESTAURANT); coord.descartarPreautorizado(PERMISO_CAMBIAR_MODO) }
+        verifyOrder { pos.switchMode(PosMode.RESTAURANT, "v1"); coord.descartarPreautorizado(PERMISO_CAMBIAR_MODO) }
     }
 
     @Test fun `P1 canceló o sin internet - no cambia y no queda token`() = runTest {
         conPermiso(false)
         coEvery { coord.preauthorize(any(), any(), any()) } returns false
         assertEquals(ResultadoDelCambio.Cancelado, cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
         verify { coord.descartarPreautorizado(PERMISO_CAMBIAR_MODO) }
     }
 
@@ -63,28 +63,28 @@ class CambioDeModoTest {
         conPermiso(false)
         coEvery { coord.preauthorize(any(), any(), any()) } answers { sucursal = "v2"; true }
         assertEquals(ResultadoDelCambio.Cancelado, cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `P1 si mientras se pide el PIN entra otra persona en la misma sucursal, no cambia el modo`() = runTest {
         conPermiso(false)
         coEvery { coord.preauthorize(any(), any(), any()) } answers { generacion = 6L; true }
         assertEquals(ResultadoDelCambio.Cancelado, cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `P1 si mientras se pide el PIN otro cambia el modo, no lo pisa`() = runTest {
         conPermiso(false)
         coEvery { coord.preauthorize(any(), any(), any()) } answers { modo.value = PosMode.RESERVATIONS; true }
         assertEquals(ResultadoDelCambio.Cancelado, cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `P1 si mientras se pide el PIN entra un producto al carrito de Cobrar, no cambia`() = runTest {
         conPermiso(false)
-        coEvery { coord.preauthorize(any(), any(), any()) } answers { carrito.publicarCobrar(dueñoDeCobrar, 1); true }
+        coEvery { coord.preauthorize(any(), any(), any()) } answers { carrito.reclamarCobrar(dueñoDeCobrar, 1); true }
         assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `sin permiso y con el PIN apagado - le dice a quién pedírselo`() = runTest {
@@ -98,19 +98,19 @@ class CambioDeModoTest {
         conPermiso(false)
         assertEquals(ResultadoDelCambio.Aviso(AVISO_SIN_PERMISO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESERVATIONS, pedirPin = false))
         coVerify(exactly = 0) { coord.preauthorize(any(), any(), any()) }
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `P1 con una venta a medias en Cobrar no cambia aunque tenga el permiso`() = runTest {
         conPermiso(true)
-        carrito.publicarCobrar(dueñoDeCobrar, 2)
+        carrito.reclamarCobrar(dueñoDeCobrar, 2)
         assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `P1 el carrito de otra pantalla (catálogo de la mesa) no tapa ni inventa la venta de Cobrar`() = runTest {
         conPermiso(true)
-        carrito.publicarCobrar(dueñoDeCobrar, 2)
+        carrito.reclamarCobrar(dueñoDeCobrar, 2)
         carrito.update(0, "$0.00") // otra copia del carrito (la de la mesa) escribe el espejo viejo
         assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
         carrito.soltarCobrar(Any()) // otro dueño no la suelta
@@ -119,10 +119,39 @@ class CambioDeModoTest {
         assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
     }
 
+    @Test fun `P1 una copia vieja del carrito que sigue viva tras recrearse la navegación no cuenta (Codex b1 #1)`() = runTest {
+        conPermiso(true)
+        val vieja = Any()
+        carrito.reclamarCobrar(vieja, 2)
+        carrito.olvidarCobrar()              // cambió el modo o se activaron las reservas: la navegación se recreó
+        carrito.publicarCobrar(vieja, 3)     // la copia vieja publica tarde (llegó la lista de vendedores)
+        assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
+
+        val nueva = Any()
+        carrito.reclamarCobrar(nueva, 1)     // la pestaña Cobrar nueva se pinta con su venta
+        carrito.publicarCobrar(vieja, 0)     // y la vieja no la tapa
+        modo.value = PosMode.RETAIL
+        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
+    }
+
+    @Test fun `P1 el modo se guarda en la sucursal donde se pidió aunque la sesión se cierre durante el PIN (Codex b1 #2)`() = runTest {
+        conPermiso(false)
+        coEvery { coord.preauthorize(any(), any(), any()) } returns true
+        assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
+        verify { pos.switchMode(PosMode.RESTAURANT, "v1") }
+    }
+
+    @Test fun `sin sucursal (sin sesión) no cambia el modo`() = runTest {
+        conPermiso(true)
+        sucursal = null
+        assertEquals(ResultadoDelCambio.Cancelado, cambio.cambiar(PosMode.RESTAURANT))
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
+    }
+
     @Test fun `tocar el modo que ya está no pide nada`() = runTest {
         conPermiso(false)
         assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RETAIL))
         coVerify(exactly = 0) { coord.preauthorize(any(), any(), any()) }
-        verify(exactly = 0) { pos.switchMode(any()) }
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 }
