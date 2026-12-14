@@ -1300,7 +1300,7 @@ fun MoreMenuScreen(
                     descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.SONAR_DESCRIPCION,
                     prendido = delAparato.sonarSiNoSeCobra,
                     noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
-                ) { v -> cambiarDelAparato { it.copy(sonarSiNoSeCobra = v) } }
+                ) { _ -> cambiarDelAparato { it.copy(sonarSiNoSeCobra = !it.sonarSiNoSeCobra) } }
             }),
             escanerConCamara = DestinoDeAjuste.Pagina(contenido = {
                 com.avoqado.pos.settings.ajustes.PaginaDeInterruptor(
@@ -1308,7 +1308,7 @@ fun MoreMenuScreen(
                     descripcion = com.avoqado.pos.settings.ajustes.TextosDelAparato.ESCANER_DESCRIPCION,
                     prendido = delAparato.escanerConCamara,
                     noSeGuardo = delAparatoNoSeGuardo && !contexto.esEscritorio,
-                ) { v -> cambiarDelAparato { it.copy(escanerConCamara = v) } }
+                ) { _ -> cambiarDelAparato { it.copy(escanerConCamara = !it.escanerConCamara) } }
             }),
             actualizarApp = DestinoDeAjuste.Pagina(contenido = {
                 com.avoqado.pos.settings.ajustes.PaginaDeActualizar(

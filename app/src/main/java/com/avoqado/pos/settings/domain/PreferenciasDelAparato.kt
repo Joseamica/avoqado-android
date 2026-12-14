@@ -56,26 +56,23 @@ class PreferenciasDelAparato @Inject constructor(@ApplicationContext context: Co
     /** El último cambio no se guardó (disco lleno): Ajustes lo dice en ANDROID; WINDOWS ya enseña su «No se pudo guardar». */
     val noSeGuardo: StateFlow<Boolean> = _noSeGuardo.asStateFlow()
 
-    /** Lo último que el aparato sí guardó. Sólo lo toca el hilo que escribe. */
-    private var ultimoGuardado = _ajustes.value
-
     /**
-     * La pantalla cambia al momento (como antes, con `apply()`) y se escribe en otro hilo. Si el aparato no lo guarda (en WINDOWS,
-     * disco lleno: sale «No se pudo guardar»), la pantalla regresa a lo último guardado, porque no puede enseñar un ajuste que al
-     * reabrir desaparece (Codex código r4 #4). Si mientras tanto hubo otro cambio, se deja: su propio guardado lo escribe completo.
+     * La pantalla sólo enseña lo que ya quedó en el disco (founder, 13-dic, «A»; como DataStore de Google). El cambio se calcula
+     * y se escribe en el hilo del guardado, en orden y contra lo guardado: dos toques a un interruptor cuentan los dos. Si el
+     * aparato no lo guarda, nada cambia y `noSeGuardo` lo avisa. Sin vuelta atrás que pueda dejar la pantalla distinta del disco
+     * (Codex código r6 #1), y lo que no se guardó al cerrar la app nunca se enseñó (r6 #2).
      */
     fun cambiar(cambio: (AjustesDelAparato) -> AjustesDelAparato) {
-        val nuevos = cambio(_ajustes.value)
-        _ajustes.value = nuevos
         enSegundoPlano(
             Runnable {
+                val nuevos = cambio(_ajustes.value)
                 val guardado = prefs.edit()
                     .putString(KEY_ASPECTO, nuevos.aspecto.name)
                     .putBoolean(KEY_CARRITO_IZQUIERDA, nuevos.carritoALaIzquierda)
                     .putBoolean(KEY_ESCANER_CAMARA, nuevos.escanerConCamara)
                     .putBoolean(KEY_SONAR_NO_COBRO, nuevos.sonarSiNoSeCobra)
                     .commit()
-                if (guardado) ultimoGuardado = nuevos else _ajustes.compareAndSet(nuevos, ultimoGuardado)
+                if (guardado) _ajustes.value = nuevos
                 _noSeGuardo.value = !guardado
             },
         )

@@ -53,30 +53,38 @@ class PreferenciasDelAparatoTest {
     }
 
     @Test
-    fun `guardar no traba la pantalla - se ve al momento y se escribe en otro hilo (Codex codigo r5 #2)`() {
-        val listo = CountDownLatch(1)
+    fun `guardar no traba la pantalla y la pantalla cambia hasta que el disco confirma (decision A, 13-dic)`() {
+        val escribiendo = CountDownLatch(1)
+        val suelta = CountDownLatch(1)
         var hiloDelGuardado: Thread? = null
-        every { editor.commit() } answers { hiloDelGuardado = Thread.currentThread(); listo.countDown(); true }
+        every { editor.commit() } answers {
+            hiloDelGuardado = Thread.currentThread(); escribiendo.countDown(); suelta.await(5, TimeUnit.SECONDS); true
+        }
         val p = PreferenciasDelAparato(context)
         p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        assertTrue(escribiendo.await(5, TimeUnit.SECONDS))
+        assertEquals(Aspecto.SISTEMA, p.ajustes.value.aspecto)
+        suelta.countDown()
+        val limite = System.currentTimeMillis() + 5_000
+        while (p.ajustes.value.aspecto != Aspecto.OSCURO && System.currentTimeMillis() < limite) Thread.sleep(5)
         assertEquals(Aspecto.OSCURO, p.ajustes.value.aspecto)
-        assertTrue(listo.await(5, TimeUnit.SECONDS))
         assertTrue(hiloDelGuardado != Thread.currentThread())
     }
 
     @Test
-    fun `un guardado que falla no deshace lo que se cambio despues - lo guarda el siguiente`() {
+    fun `un guardado que falla se pierde y el siguiente parte de lo guardado`() {
         val cola = mutableListOf<Runnable>()
         val p = PreferenciasDelAparato(context).apply { enSegundoPlano = { cola += it } }
         every { editor.commit() } returnsMany listOf(false, true)
         p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
         p.cambiar { it.copy(carritoALaIzquierda = true) }
         cola.forEach { it.run() }
-        assertEquals(AjustesDelAparato(Aspecto.OSCURO, carritoALaIzquierda = true), p.ajustes.value)
+        assertEquals(AjustesDelAparato(carritoALaIzquierda = true), p.ajustes.value)
+        assertEquals(AjustesDelAparato(carritoALaIzquierda = true), PreferenciasDelAparato(context).ajustes.value)
     }
 
     @Test
-    fun `si falla el ultimo guardado la pantalla regresa a lo ultimo que si se guardo`() {
+    fun `si falla el ultimo guardado la pantalla se queda en lo ultimo que si se guardo`() {
         val cola = mutableListOf<Runnable>()
         val p = PreferenciasDelAparato(context).apply { enSegundoPlano = { cola += it } }
         every { editor.commit() } returnsMany listOf(true, false)
@@ -84,6 +92,30 @@ class PreferenciasDelAparatoTest {
         p.cambiar { it.copy(carritoALaIzquierda = true) }
         cola.forEach { it.run() }
         assertEquals(AjustesDelAparato(Aspecto.OSCURO), p.ajustes.value)
+    }
+
+    @Test
+    fun `falla Oscuro y luego Oscuro se guarda - la pantalla dice Oscuro (Codex codigo r6 #1)`() {
+        guardado["aspecto"] = "CLARO"
+        val cola = mutableListOf<Runnable>()
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = { cola += it } }
+        every { editor.commit() } returnsMany listOf(false, true)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        assertEquals(Aspecto.CLARO, p.ajustes.value.aspecto)
+        cola.forEach { it.run() }
+        assertEquals(Aspecto.OSCURO, p.ajustes.value.aspecto)
+    }
+
+    @Test
+    fun `un interruptor tocado dos veces antes de guardar regresa a como estaba - cuenta cada toque`() {
+        val cola = mutableListOf<Runnable>()
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = { cola += it } }
+        p.cambiar { it.copy(sonarSiNoSeCobra = !it.sonarSiNoSeCobra) }
+        p.cambiar { it.copy(sonarSiNoSeCobra = !it.sonarSiNoSeCobra) }
+        cola.forEach { it.run() }
+        assertTrue(p.ajustes.value.sonarSiNoSeCobra)
+        assertEquals(true, guardado["sonar_no_cobro"])
     }
 
     @Test
