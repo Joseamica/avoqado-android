@@ -12,7 +12,8 @@ import javax.inject.Singleton
 
 /** «Cambiar los ajustes de esta terminal»: de fábrica administrador y dueño. Espejo por nombre EXACTO del SERVIDOR. */
 const val PERMISO_CAMBIAR_MODO = "tpv-terminal:settings"
-const val AVISO_SIN_PERMISO_CAMBIAR_MODO = "Sólo un administrador o el dueño puede cambiar el modo de esta caja. Pídele que entre con su usuario."
+// No nombra puestos: el negocio puede darle el permiso a otro (Codex b2 #4).
+const val AVISO_SIN_PERMISO_CAMBIAR_MODO = "Tu usuario no tiene permiso para cambiar el modo de esta caja. Pide a alguien con permiso que entre con su usuario."
 const val AVISO_VENTA_EN_CURSO_CAMBIAR_MODO = "Termina la venta en curso para cambiar de modo."
 
 sealed interface ResultadoDelCambio {
@@ -42,34 +43,35 @@ class CambioDeModo @Inject constructor(
         if (posModeManager.currentMode.value == modo) return ResultadoDelCambio.Cambiado
         // Se guarda en ESTA sucursal aunque la sesión se cierre a media escritura (nunca en la llave sin sucursal; Codex b1 #2).
         val sucursal = secureStorage.venueId ?: return ResultadoDelCambio.Cancelado
+        val sesion = secureStorage.generacion
         if (ventaEnCurso()) return ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO)
         val pinPrendido = pedirPin && tpvSettingsRepository.managerPinOverrideEnabled.value
         return when (accesoAEditarCliente(roleManager.canChangeDeviceMode, pinPrendido)) {
-            AccesoAEditarCliente.DIRECTO -> {
-                posModeManager.switchMode(modo, sucursal)
-                ResultadoDelCambio.Cambiado
-            }
-            AccesoAEditarCliente.CON_PIN -> conPin(modo, sucursal)
+            AccesoAEditarCliente.DIRECTO -> guardar(modo, sucursal, sesion)
+            AccesoAEditarCliente.CON_PIN -> conPin(modo, sucursal, sesion)
             AccesoAEditarCliente.SIN_PERMISO -> ResultadoDelCambio.Aviso(AVISO_SIN_PERMISO_CAMBIAR_MODO)
         }
     }
 
-    private suspend fun conPin(modo: PosMode, sucursal: String): ResultadoDelCambio {
-        val sesion = secureStorage.generacion
+    private suspend fun conPin(modo: PosMode, sucursal: String, sesion: Long): ResultadoDelCambio {
         val antes = posModeManager.currentMode.value
         try {
             if (!coordinador.preauthorize(PERMISO_CAMBIAR_MODO, contexto = "cambiar el modo de esta caja")) return ResultadoDelCambio.Cancelado
             // Mientras se pedía el PIN pudo cambiar la sucursal, quién está (generacion sube en cada entrada y salida) o el modo.
-            if (secureStorage.venueId != sucursal || secureStorage.generacion != sesion || posModeManager.currentMode.value != antes) {
+            if (secureStorage.venueId != sucursal || posModeManager.currentMode.value != antes) {
                 return ResultadoDelCambio.Cancelado
             }
             if (ventaEnCurso()) return ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO)
-            posModeManager.switchMode(modo, sucursal)
-            return ResultadoDelCambio.Cambiado
+            return guardar(modo, sucursal, sesion)
         } finally {
             coordinador.descartarPreautorizado(PERMISO_CAMBIAR_MODO)
         }
     }
 
-    private fun ventaEnCurso() = activeCartState.itemsEnCobrar.value > 0
+    /** Escribe sólo si sigue la misma sesión, sin que una salida se cuele entre mirar y escribir (Codex b2 #2). */
+    private fun guardar(modo: PosMode, sucursal: String, sesion: Long): ResultadoDelCambio =
+        if (secureStorage.siSigueLaGeneracion(sesion) { posModeManager.switchMode(modo, sucursal) }) ResultadoDelCambio.Cambiado
+        else ResultadoDelCambio.Cancelado
+
+    private fun ventaEnCurso() = activeCartState.itemsEnCobrar() > 0
 }

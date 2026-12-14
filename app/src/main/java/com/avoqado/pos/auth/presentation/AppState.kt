@@ -83,9 +83,9 @@ class AppState @Inject constructor(
     private val activeCartState: com.avoqado.pos.pos.data.ActiveCartState? = null,
 ) : ViewModel() {
 
-    /** La navegación se recreó (modo o sucursal): ninguna copia vieja del carrito es ya la de Cobrar (Codex b1 #1). */
-    fun olvidarCarritoDeCobrar() {
-        activeCartState?.olvidarCobrar()
+    /** La navegación que se pinta (sucursal + modo): una copia del carrito de otra anterior ya no es la de Cobrar (Codex b1 #1). */
+    fun navegacionActual(llave: String) {
+        activeCartState?.navegacionActual(llave)
     }
 
     /**

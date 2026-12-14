@@ -32,6 +32,10 @@ class CambioDeModoTest {
     private val storage: SecureStorage = mockk(relaxed = true) {
         every { venueId } answers { sucursal }
         every { generacion } answers { this@CambioDeModoTest.generacion }
+        // El candado de verdad: corre la escritura sólo si sigue la misma sesión.
+        every { siSigueLaGeneracion(any(), any()) } answers {
+            if (firstArg<Long>() == this@CambioDeModoTest.generacion) { secondArg<() -> Unit>()(); true } else false
+        }
     }
     private val cambio = CambioDeModo(pos, roles, ajustes, coord, carrito, storage)
 
@@ -122,8 +126,9 @@ class CambioDeModoTest {
     @Test fun `P1 una copia vieja del carrito que sigue viva tras recrearse la navegación no cuenta (Codex b1 #1)`() = runTest {
         conPermiso(true)
         val vieja = Any()
+        carrito.navegacionActual("v1:retail")
         carrito.reclamarCobrar(vieja, 2)
-        carrito.olvidarCobrar()              // cambió el modo o se activaron las reservas: la navegación se recreó
+        carrito.navegacionActual("v1:retail+reservas") // cambió el modo o se activaron las reservas: la navegación se recreó
         carrito.publicarCobrar(vieja, 3)     // la copia vieja publica tarde (llegó la lista de vendedores)
         assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
 
@@ -132,6 +137,21 @@ class CambioDeModoTest {
         carrito.publicarCobrar(vieja, 0)     // y la vieja no la tapa
         modo.value = PosMode.RETAIL
         assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
+    }
+
+    @Test fun `P1 girar la tablet no borra la venta de Cobrar (Codex b2 #1)`() = runTest {
+        conPermiso(true)
+        carrito.navegacionActual("v1:retail")
+        carrito.reclamarCobrar(dueñoDeCobrar, 2)
+        carrito.navegacionActual("v1:retail")  // la pantalla se recrea con la misma llave; Cobrar no se pinta (está en Más)
+        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
+    }
+
+    @Test fun `P1 si la sesión se cierra justo antes de escribir, no guarda el modo (Codex b2 #2)`() = runTest {
+        conPermiso(true)
+        every { storage.siSigueLaGeneracion(any(), any()) } returns false
+        assertEquals(ResultadoDelCambio.Cancelado, cambio.cambiar(PosMode.RESTAURANT))
+        verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
     @Test fun `P1 el modo se guarda en la sucursal donde se pidió aunque la sesión se cierre durante el PIN (Codex b1 #2)`() = runTest {

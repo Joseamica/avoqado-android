@@ -45,6 +45,22 @@ class PaginaDelModoTest {
         assertEquals(antes, modos.currentMode.value)
     }
 
+    @Test fun `tocar el modo que ya está no hace nada ni se traga el siguiente toque`() = runComposeUiTest {
+        banco.preparar()
+        val modos = Escritorio.inyector.getInstance(PosModeManager::class.java)
+        val actual = modos.currentMode.value
+        val otro = PosMode.entries.first { it != actual && it != PosMode.RESERVATIONS }
+        val pedidos = mutableListOf<PosMode>()
+        setContent {
+            AvoqadoTheme(darkTheme = false) {
+                ChangeModeContent(posModeManager = modos, cambiarModo = { pedidos += it; ResultadoDelCambio.Cambiado }, onListo = {})
+            }
+        }
+        onNodeWithText(actual.displayName).performClick()
+        onNodeWithText(otro.displayName).performClick()
+        assertEquals(listOf(otro), pedidos)
+    }
+
     @Test fun `el aviso se quita en el siguiente toque`() = runComposeUiTest {
         banco.preparar()
         val modos = Escritorio.inyector.getInstance(PosModeManager::class.java)

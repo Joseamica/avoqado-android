@@ -129,7 +129,8 @@ fun ChangeModeContent(
                 isSelected = mode == currentMode,
                 isSugerido = mode == modoSugerido,
                 onClick = {
-                    if (!enCurso) {
+                    // El modo que ya está no hace nada: no debe tragarse el siguiente toque (Codex b2 #3).
+                    if (!enCurso && mode != posModeManager.currentMode.value) {
                         enCurso = true
                         aviso = null
                         scope.launch {

@@ -202,8 +202,8 @@ fun AvoqadoNavGraph(
                 // montan de cero y recargan datos del contexto NUEVO. Antes las
                 // pantallas ya montadas seguían con los datos del venue anterior.
                 key(mainNavigation.contentKey) {
-                    // Al recrearse, las copias del carrito de la navegación anterior dejan de ser las de Cobrar (hz:66afeac5).
-                    DisposableEffect(Unit) { onDispose { appState.olvidarCarritoDeCobrar() } }
+                    // Las copias del carrito de una navegación anterior dejan de ser las de Cobrar; girar no cambia la llave (hz:66afeac5).
+                    SideEffect { appState.navegacionActual(mainNavigation.contentKey) }
                     val payLaterReviewCount by appState.payLaterReviewCount.collectAsState(initial = 0)
                     MainScaffold(
                         isTablet = isTablet,
