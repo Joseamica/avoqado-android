@@ -6,6 +6,7 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.presentation.tenderLabel
 import com.avoqado.pos.printing.data.ESCPOSPrinter
 import com.avoqado.pos.printing.data.model.PaperWidth
+import com.avoqado.pos.printing.receiptlayout.ReceiptText
 
 /**
  * Arma el ticket ESC/POS del corte de caja.
@@ -135,7 +136,8 @@ object CorteTicketBuilder {
     ): List<PropinaDelCorte> =
         partes?.mapNotNull { parte ->
             val cents = parte.renglones.sumOf { it.tipsCents }
-            if (cents == 0) null else PropinaDelCorte(
+            // Codex r7 #9: una propina y su devolución suman 0 pero la parte sí tuvo propinas; se queda su renglón, como el de hoy.
+            if (parte.renglones.none { it.tipsCents != 0 }) null else PropinaDelCorte(
                 parte.nombre, cents, oculta = ciego && parte.renglones.any { it.tipsCents != 0 && ocultoEnCiego(it.method) },
             )
         } ?: tenders.orEmpty().filter { it.tipsCents != 0 }.sortedByDescending { it.tipsCents }
@@ -448,8 +450,11 @@ object CorteTicketBuilder {
                     if (titulo == LO_DEPOSITA_AVOQADO) p.printLine(ANTES_DE_COMISIONES)
                 }
                 val sangria = if (parte.titulo == null) "" else "  "
+                // Codex r7 #10: el nombre se parte en renglones, nunca se recorta (dos vales largos salían iguales en 58 mm).
                 parte.renglones.forEach { r ->
-                    p.printTwoColumns(sangria + r.etiqueta, if (ciego && ocultoEnCiego(r.method)) "--" else money(r.totalCents))
+                    val importe = if (ciego && ocultoEnCiego(r.method)) "--" else money(r.totalCents)
+                    ReceiptText.twoColumnLines(r.etiqueta, importe, paperWidth.charsPerLine - sangria.length)
+                        .forEach { p.printLine(sangria + it) }
                 }
             }
         } else if (hasServerBreakdown) {
@@ -476,7 +481,9 @@ object CorteTicketBuilder {
             p.setBold(true)
             p.printLine("PROPINAS")
             p.setBold(false)
-            propinas.forEach { p.printTwoColumns(it.nombre, if (it.oculta) "--" else money(it.cents)) }
+            propinas.forEach {
+                ReceiptText.twoColumnLines(it.nombre, if (it.oculta) "--" else money(it.cents), paperWidth.charsPerLine).forEach { l -> p.printLine(l) }
+            }
             // hz:80ad6cb1:D1: con las tres partes, en el conteo ciego tampoco se ven el total ni lo que está en el cajón.
             val ocultarTotales = ciego && partes != null
             p.setBold(true)

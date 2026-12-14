@@ -1370,14 +1370,19 @@ class CashDrawerRepository @Inject constructor(
     internal fun leerPorOrigen(data: JsonObject, filas: List<TenderRow>): List<RenglonPorOrigen>? {
         return runCatching {
             val arr = data["porOrigen"] as? JsonArray ?: return null
+            // Codex r7 #8: estricto. Un campo de otro tipo («"tips":"sin dato"», un número en texto) descarta TODO `porOrigen` y el
+            // corte sale por método, como hoy: nunca se adivina un 0.
+            fun JsonObject.texto(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            fun JsonObject.centavos(k: String) =
+                (this[k] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.let { (it * 100).roundToInt() }
             val renglones = arr.map { el ->
-                val obj = el.jsonObject
+                val obj = el as? JsonObject ?: return null
                 RenglonPorOrigen(
-                    seccion = obj["seccion"]?.jsonPrimitive?.contentOrNull ?: return null,
-                    etiqueta = obj["etiqueta"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return null,
-                    method = obj["method"]?.jsonPrimitive?.contentOrNull ?: return null,
-                    totalCents = ((obj["total"]?.jsonPrimitive?.doubleOrNull ?: return null) * 100).roundToInt(),
-                    tipsCents = ((obj["tips"]?.jsonPrimitive?.doubleOrNull ?: 0.0) * 100).roundToInt(),
+                    seccion = obj.texto("seccion") ?: return null,
+                    etiqueta = obj.texto("etiqueta")?.takeIf { it.isNotBlank() } ?: return null,
+                    method = obj.texto("method") ?: return null,
+                    totalCents = obj.centavos("total") ?: return null,
+                    tipsCents = obj.centavos("tips") ?: return null,
                 )
             }
             val metodos = (filas.map { it.method } + renglones.map { it.method }).toSet()

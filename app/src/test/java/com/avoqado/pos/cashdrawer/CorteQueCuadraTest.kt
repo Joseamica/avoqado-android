@@ -87,6 +87,21 @@ class CorteQueCuadraTest {
         }
     }
 
+    @Test fun `P1 r7 #8 un campo de otro tipo descarta todas las partes (nunca se adivina un 0)`() = runTest {
+        val uber = """{"seccion":"OTRAS","etiqueta":"Uber Eats","method":"OTHER","total":8.00,"tips":0}"""
+        for (malo in listOf(
+            """{"seccion":"OTRAS","etiqueta":"Uber Eats","method":"OTHER","total":8.00,"tips":"sin dato"}""",
+            """{"seccion":"OTRAS","etiqueta":"Uber Eats","method":"OTHER","total":"8.00","tips":0}""",
+            """{"seccion":3,"etiqueta":"Uber Eats","method":"OTHER","total":8.00,"tips":0}""",
+            """{"seccion":"OTRAS","etiqueta":"Uber Eats","method":"OTHER","total":8.00}""",
+        )) {
+            assertTrue(porOrigenBueno.contains(uber))
+            val d = leer(porOrigenBueno.replace(uber, malo)) as Desglose
+            assertEquals(filas, d.filas)
+            assertNull("se aceptó $malo", d.porOrigen)
+        }
+    }
+
     @Test fun `P1 unas partes que no suman lo mismo que su método no se enseñan`() = runTest {
         val noCuadra = porOrigenBueno.replace(""""total":30.00""", """"total":31.00""")
         assertNull((leer(noCuadra) as Desglose).porOrigen)
@@ -110,14 +125,18 @@ class CorteQueCuadraTest {
         staffId = "st1", staffName = "Ana", createdAt = 1_785_005_000_000L,
     )
 
-    private fun bytes(tenders: List<TenderRow>?, session: CashDrawerSessionEntity = cerrada, showExpected: Boolean = true) =
-        CorteTicketBuilder.build(
-            session = session, events = listOf(venta), tenders = tenders, venueName = "Un negocio", paperWidth = PaperWidth.MM80,
-            isPartial = session.closedAt == null, showExpected = showExpected,
-        )
+    private fun bytes(
+        tenders: List<TenderRow>?, session: CashDrawerSessionEntity = cerrada, showExpected: Boolean = true,
+        ancho: PaperWidth = PaperWidth.MM80,
+    ) = CorteTicketBuilder.build(
+        session = session, events = listOf(venta), tenders = tenders, venueName = "Un negocio", paperWidth = ancho,
+        isPartial = session.closedAt == null, showExpected = showExpected,
+    )
 
-    private fun papel(tenders: List<TenderRow>?, session: CashDrawerSessionEntity = cerrada, showExpected: Boolean = true) =
-        String(bytes(tenders, session, showExpected), Charsets.ISO_8859_1)
+    private fun papel(
+        tenders: List<TenderRow>?, session: CashDrawerSessionEntity = cerrada, showExpected: Boolean = true,
+        ancho: PaperWidth = PaperWidth.MM80,
+    ) = String(bytes(tenders, session, showExpected, ancho), Charsets.ISO_8859_1)
 
     /** Los importes del renglón [etiqueta] (una expresión regular), en el orden del papel: «Uber Eats      $8.00» → «$8.00». */
     private fun valores(papel: String, etiqueta: String) =
@@ -154,6 +173,33 @@ class CorteQueCuadraTest {
         assertEquals("la propina de la terminal sí se ve", listOf("\$15.00"), valores(p, CorteTicketBuilder.LO_DEPOSITA_AVOQADO))
         assertEquals(listOf("--"), valores(p, "Total propinas"))
         assertFalse("la propina del cajón se veía", p.contains("estan en el cajon"))
+    }
+
+    @Test fun `P1 r7 #9 una propina y su devolución en la misma parte no borran «Propinas»`() {
+        val f = listOf(TenderRow("CREDIT_CARD", 9_000, tipsCents = 1_500), TenderRow("OTHER", 2_000, tipsCents = -1_500))
+        val d = Desglose(f, listOf(
+            RenglonPorOrigen("AVOQADO", "Tarjeta de crédito", "CREDIT_CARD", 9_000, 1_500),
+            RenglonPorOrigen("AVOQADO", "Liga de pago", "OTHER", 2_000, -1_500),
+        ))
+        assertEquals(
+            listOf(CorteTicketBuilder.PropinaDelCorte(CorteTicketBuilder.LO_DEPOSITA_AVOQADO, 0)),
+            CorteTicketBuilder.propinasDelCorte(d, CorteTicketBuilder.partesDelCorte(d), ciego = false),
+        )
+        assertTrue(papel(d).contains("PROPINAS"))
+    }
+
+    @Test fun `P1 r7 #10 dos nombres largos se parten en renglones y no salen iguales en 58 mm`() {
+        val f = listOf(TenderRow("OTHER", 800))
+        val d = Desglose(f, listOf(
+            RenglonPorOrigen("OTRAS", "Vale de despensa Sucursal Centro", "OTHER", 400),
+            RenglonPorOrigen("OTRAS", "Vale de despensa Sucursal Norte", "OTHER", 400),
+        ))
+        val p = papel(d, ancho = PaperWidth.MM58)
+        assertTrue("se recortó: $p", p.contains("Centro") && p.contains("Norte"))
+        assertEquals(2, Regex("\\$4\\.00").findAll(p).count())
+        // Los renglones de los vales caben en el papel (los demás llevan códigos de impresora que no se ven).
+        val vales = p.lines().filter { l -> listOf("Vale", "Centro", "Norte").any { it in l } }
+        assertTrue(vales.joinToString("|"), vales.size >= 4 && vales.all { it.length <= PaperWidth.MM58.charsPerLine })
     }
 
     // MARK: - La pantalla recibe las partes de SU lectura
