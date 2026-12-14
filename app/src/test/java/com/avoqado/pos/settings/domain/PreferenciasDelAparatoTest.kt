@@ -129,6 +129,21 @@ class PreferenciasDelAparatoTest {
     }
 
     @Test
+    fun `un guardado bueno que ya estaba en fila no borra el aviso de uno que fallo (Codex codigo r7 #1)`() {
+        val cola = mutableListOf<Runnable>()
+        val p = PreferenciasDelAparato(context).apply { enSegundoPlano = { cola += it } }
+        every { editor.commit() } returnsMany listOf(false, true, true)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        p.cambiar { it.copy(sonarSiNoSeCobra = !it.sonarSiNoSeCobra) }
+        cola.forEach { it.run() }; cola.clear()
+        assertTrue(p.noSeGuardo.value)
+        assertEquals(AjustesDelAparato(sonarSiNoSeCobra = false), p.ajustes.value)
+        p.cambiar { it.copy(aspecto = Aspecto.OSCURO) }
+        cola.forEach { it.run() }
+        assertFalse(p.noSeGuardo.value)
+    }
+
+    @Test
     fun `un aspecto desconocido guardado cae a Como el sistema`() {
         guardado["aspecto"] = "AZUL"
         assertEquals(Aspecto.SISTEMA, PreferenciasDelAparato(context).ajustes.value.aspecto)
