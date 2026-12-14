@@ -97,6 +97,50 @@ object CorteTicketBuilder {
      */
     fun ocultoEnCiego(method: String): Boolean = method != "CREDIT_CARD" && method != "DEBIT_CARD"
 
+    // MARK: - hz:80ad6cb1:D1 · «Corte que cuadra con el banco» (las tres partes, LAS MISMAS en pantalla y en papel)
+
+    const val LO_DEPOSITA_AVOQADO = "Lo deposita Avoqado"
+    const val OTRAS_FORMAS_DE_PAGO = "Otras formas de pago"
+    /** Lo de la terminal y en línea es lo COBRADO: el depósito llega sin las comisiones (el neto, en «Depósitos» del panel). */
+    const val ANTES_DE_COMISIONES = "Antes de comisiones"
+
+    /** Una parte del corte. [titulo] `null` = sus renglones van sin encabezado (el efectivo, como hoy). */
+    data class ParteDelCorte(val titulo: String?, val renglones: List<CashDrawerRepository.RenglonPorOrigen>) {
+        val nombre: String get() = titulo ?: renglones.first().etiqueta
+    }
+
+    /**
+     * Las partes del corte, en orden, si el desglose las trae ([CashDrawerRepository.Desglose.porOrigen]); `null` = el corte sale
+     * por método, como hoy. Una sección que la app no conoce va en «Otras formas de pago».
+     */
+    fun partesDelCorte(tenders: List<CashDrawerRepository.TenderRow>?): List<ParteDelCorte>? {
+        val porOrigen = (tenders as? CashDrawerRepository.Desglose)?.porOrigen?.takeIf { it.isNotEmpty() } ?: return null
+        val (efectivo, resto) = porOrigen.partition { it.seccion == "EFECTIVO" }
+        val (avoqado, otras) = resto.partition { it.seccion == "AVOQADO" }
+        return listOf(ParteDelCorte(null, efectivo), ParteDelCorte(LO_DEPOSITA_AVOQADO, avoqado), ParteDelCorte(OTRAS_FORMAS_DE_PAGO, otras))
+            .filter { it.renglones.isNotEmpty() }
+    }
+
+    /** Un renglón de «Propinas». [oculta]: conteo ciego, va sin importe. */
+    data class PropinaDelCorte(val nombre: String, val cents: Int, val oculta: Boolean = false)
+
+    /**
+     * Sin [partes], los renglones de hoy tal cual (uno por método). Con ellas, uno por parte, y en el conteo ciego se esconde la de una
+     * parte que trae propina en un renglón que se esconde ([ocultoEnCiego]).
+     */
+    fun propinasDelCorte(
+        tenders: List<CashDrawerRepository.TenderRow>?,
+        partes: List<ParteDelCorte>?,
+        ciego: Boolean,
+    ): List<PropinaDelCorte> =
+        partes?.mapNotNull { parte ->
+            val cents = parte.renglones.sumOf { it.tipsCents }
+            if (cents == 0) null else PropinaDelCorte(
+                parte.nombre, cents, oculta = ciego && parte.renglones.any { it.tipsCents != 0 && ocultoEnCiego(it.method) },
+            )
+        } ?: tenders.orEmpty().filter { it.tipsCents != 0 }.sortedByDescending { it.tipsCents }
+            .map { PropinaDelCorte(tenderLabel(it.method), it.tipsCents) }
+
     /**
      * «Ventas netas» = lo cobrado SIN propina. Los totales del desglose traen la propina adentro
      * (es lo que hay físicamente por método), pero la propina es del personal, no venta (regla 6
@@ -390,9 +434,24 @@ object CorteTicketBuilder {
         // Conteo ciego: el renglón se queda (se sabe que hubo ese método) pero sin importe.
         fun renglon(method: String, cents: Int) =
             p.printTwoColumns(tenderLabel(method), if (ciego && ocultoEnCiego(method)) "--" else money(cents))
+        val partes = partesDelCorte(tenders)
         if (hasServerBreakdown && tenders.orEmpty().isEmpty()) {
             renglon("CASH", cashSales)
             p.printLine("No hubo cobros en este corte.")
+        } else if (partes != null) {
+            // hz:80ad6cb1:D1: «Corte que cuadra con el banco»: Efectivo, «Lo deposita Avoqado» y «Otras formas de pago».
+            partes.forEach { parte ->
+                parte.titulo?.let { titulo ->
+                    p.setBold(true)
+                    p.printLine(titulo)
+                    p.setBold(false)
+                    if (titulo == LO_DEPOSITA_AVOQADO) p.printLine(ANTES_DE_COMISIONES)
+                }
+                val sangria = if (parte.titulo == null) "" else "  "
+                parte.renglones.forEach { r ->
+                    p.printTwoColumns(sangria + r.etiqueta, if (ciego && ocultoEnCiego(r.method)) "--" else money(r.totalCents))
+                }
+            }
         } else if (hasServerBreakdown) {
             tenders.orEmpty().sortedByDescending { it.totalCents }.forEach { renglon(it.method, it.totalCents) }
         } else {
@@ -412,18 +471,19 @@ object CorteTicketBuilder {
         // propinas que hay que sacar del cajón. El total de cada método sigue
         // incluyéndolas —es lo que hay físicamente— pero ahora se ve cuánto es.
         val tips = tenders.orEmpty().filter { it.tipsCents != 0 }
-        if (tips.isNotEmpty()) {
+        val propinas = propinasDelCorte(tenders, partes, ciego)
+        if (propinas.isNotEmpty()) {
             p.setBold(true)
             p.printLine("PROPINAS")
             p.setBold(false)
-            tips.sortedByDescending { it.tipsCents }.forEach {
-                p.printTwoColumns(tenderLabel(it.method), money(it.tipsCents))
-            }
+            propinas.forEach { p.printTwoColumns(it.nombre, if (it.oculta) "--" else money(it.cents)) }
+            // hz:80ad6cb1:D1: con las tres partes, en el conteo ciego tampoco se ven el total ni lo que está en el cajón.
+            val ocultarTotales = ciego && partes != null
             p.setBold(true)
-            p.printTwoColumns("Total propinas", money(tips.sumOf { it.tipsCents }))
+            p.printTwoColumns("Total propinas", if (ocultarTotales) "--" else money(tips.sumOf { it.tipsCents }))
             p.setBold(false)
             val propinaEfectivo = tips.firstOrNull { it.method == "CASH" }?.tipsCents ?: 0
-            if (propinaEfectivo > 0) {
+            if (propinaEfectivo > 0 && !ocultarTotales) {
                 // De lo que hay en el cajón, esto le toca al personal.
                 //
                 // NO se pide registrar un egreso: el arqueo se cuenta ANTES de repartir,

@@ -151,6 +151,8 @@ fun DailyReportView(
     // 🔴 «hay dato del server» NO es «la lista trae filas»: una lista vacía con 200 significa que no
     // hubo cobros, y decir «sin conexión» ahí es mentir (lo vio el founder, 28-ago).
     val hasServerBreakdown = tenderBreakdown != null
+    /** hz:80ad6cb1:D1: las tres partes, si este desglose las trae; si no, el corte por método de hoy. */
+    val partes = CorteTicketBuilder.partesDelCorte(tenderBreakdown)
 
     val transactionCount = cifras.transacciones
     // Sin propina: es del personal, no venta (regla 6). Misma cuenta que el ticket impreso, que también dice el alcance.
@@ -276,6 +278,34 @@ fun DailyReportView(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+            } else if (partes != null) {
+                // hz:80ad6cb1:D1: «Corte que cuadra con el banco», igual que el papel (CorteTicketBuilder.partesDelCorte).
+                partes.forEach { parte ->
+                    parte.titulo?.let { titulo ->
+                        Text(
+                            text = titulo,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                        )
+                        if (titulo == CorteTicketBuilder.LO_DEPOSITA_AVOQADO) {
+                            Text(
+                                text = CorteTicketBuilder.ANTES_DE_COMISIONES,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.padding(start = if (parte.titulo == null) 0.dp else AvoqadoTheme.spacing.lg)) {
+                        parte.renglones.forEach { r ->
+                            ReportRow(
+                                label = r.etiqueta,
+                                value = if (ciego && CorteTicketBuilder.ocultoEnCiego(r.method)) "Se revela al cerrar" else formatCurrency(r.totalCents),
+                            )
+                        }
+                    }
+                }
             } else if (hasServerBreakdown) {
                 // Un renglón por método REAL. Antes se colapsaba todo en tres cubetas
                 // (Efectivo / Tarjeta / Otros), así que el dueño no podía distinguir
@@ -320,19 +350,22 @@ fun DailyReportView(
             // sumada dentro de cada método sin distinguirse, así que el corte
             // enseñaba el efectivo sin avisar cuánto de ahí hay que sacar.
             val propinas = tenderBreakdown.orEmpty().filter { it.tipsCents != 0 }
-            if (propinas.isNotEmpty()) {
+            val renglonesDePropina = CorteTicketBuilder.propinasDelCorte(tenderBreakdown, partes, ciego)
+            // hz:80ad6cb1:D1: con las tres partes, en el conteo ciego tampoco se ven el total ni lo que está en el cajón.
+            val ocultarTotales = ciego && partes != null
+            if (renglonesDePropina.isNotEmpty()) {
                 ReportSectionTitle(text = "Propinas")
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
-                propinas.sortedByDescending { it.tipsCents }.forEach { t ->
-                    ReportRow(label = tenderLabel(t.method), value = formatCurrency(t.tipsCents))
+                renglonesDePropina.forEach { t ->
+                    ReportRow(label = t.nombre, value = if (t.oculta) "Se revela al cerrar" else formatCurrency(t.cents))
                 }
                 ReportRow(
                     label = "Total propinas",
-                    value = formatCurrency(propinas.sumOf { it.tipsCents }),
+                    value = if (ocultarTotales) "Se revela al cerrar" else formatCurrency(propinas.sumOf { it.tipsCents }),
                     isBold = true,
                 )
                 val propinaEfectivo = propinas.firstOrNull { it.method == "CASH" }?.tipsCents ?: 0
-                if (propinaEfectivo > 0) {
+                if (propinaEfectivo > 0 && !ocultarTotales) {
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xs))
                     Text(
                         // El arqueo se cuenta ANTES de repartir, así que la propina tiene que
