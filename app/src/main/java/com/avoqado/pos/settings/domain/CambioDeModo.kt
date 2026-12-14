@@ -5,7 +5,6 @@ import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.domain.AccesoAEditarCliente
 import com.avoqado.pos.customers.domain.accesoAEditarCliente
-import com.avoqado.pos.pos.data.ActiveCartState
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -14,7 +13,6 @@ import javax.inject.Singleton
 const val PERMISO_CAMBIAR_MODO = "tpv-terminal:settings"
 // No nombra puestos: el negocio puede darle el permiso a otro (Codex b2 #4).
 const val AVISO_SIN_PERMISO_CAMBIAR_MODO = "Tu usuario no tiene permiso para cambiar el modo de esta caja. Pide a alguien con permiso que entre con su usuario."
-const val AVISO_VENTA_EN_CURSO_CAMBIAR_MODO = "Termina la venta en curso para cambiar de modo."
 
 sealed interface ResultadoDelCambio {
     data object Cambiado : ResultadoDelCambio
@@ -25,7 +23,8 @@ sealed interface ResultadoDelCambio {
 /**
  * El candado del modo de la caja (Ajustes del POS como Square, bloque Rápido, Tanda B; hz:66afeac5). Todo cambio de modo pasa por
  * aquí: la pantalla del modo y «Activar reservas». Con el permiso cambia directo (también sin internet); sin él, con el PIN de gerente
- * prendido pide la autorización (con internet); si no, dice a quién pedírselo. Con una venta a medias en Cobrar no cambia.
+ * prendido pide la autorización (con internet); si no, dice a quién pedírselo. Como Square (visto el 14-dic): no mira el carrito;
+ * una venta a medias en Cobrar se pierde al cambiar de modo, como en su modo Estándar (founder, 14-dic, «como square»).
  * La regla de los tres casos es la misma de «Editar cliente» ([accesoAEditarCliente]). El modo es de este aparato: no hay petición
  * al SERVIDOR que consuma el token, así que se tira en cuanto se usa.
  */
@@ -35,7 +34,6 @@ class CambioDeModo @Inject constructor(
     private val roleManager: RoleManager,
     private val tpvSettingsRepository: TpvSettingsRepository,
     private val coordinador: ManagerOverrideCoordinator,
-    private val activeCartState: ActiveCartState,
     private val secureStorage: SecureStorage,
 ) {
     /** @param pedirPin `false` en «Activar reservas»: sin el permiso se activan igual y el modo se queda (Codex r3 #5). */
@@ -44,7 +42,6 @@ class CambioDeModo @Inject constructor(
         // Se guarda en ESTA sucursal aunque la sesión se cierre a media escritura (nunca en la llave sin sucursal; Codex b1 #2).
         val sucursal = secureStorage.venueId ?: return ResultadoDelCambio.Cancelado
         val sesion = secureStorage.generacion
-        if (ventaEnCurso()) return ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO)
         val pinPrendido = pedirPin && tpvSettingsRepository.managerPinOverrideEnabled.value
         return when (accesoAEditarCliente(roleManager.canChangeDeviceMode, pinPrendido)) {
             AccesoAEditarCliente.DIRECTO -> guardar(modo, sucursal, sesion)
@@ -57,11 +54,10 @@ class CambioDeModo @Inject constructor(
         val antes = posModeManager.currentMode.value
         try {
             if (!coordinador.preauthorize(PERMISO_CAMBIAR_MODO, contexto = "cambiar el modo de esta caja")) return ResultadoDelCambio.Cancelado
-            // Mientras se pedía el PIN pudo cambiar la sucursal, quién está (generacion sube en cada entrada y salida) o el modo.
+            // Mientras se pedía el PIN pudo cambiar la sucursal o el modo; quién está lo revisa `guardar` al escribir.
             if (secureStorage.venueId != sucursal || posModeManager.currentMode.value != antes) {
                 return ResultadoDelCambio.Cancelado
             }
-            if (ventaEnCurso()) return ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO)
             return guardar(modo, sucursal, sesion)
         } finally {
             coordinador.descartarPreautorizado(PERMISO_CAMBIAR_MODO)
@@ -72,6 +68,4 @@ class CambioDeModo @Inject constructor(
     private fun guardar(modo: PosMode, sucursal: String, sesion: Long): ResultadoDelCambio =
         if (secureStorage.siSigueLaGeneracion(sesion) { posModeManager.switchMode(modo, sucursal) }) ResultadoDelCambio.Cambiado
         else ResultadoDelCambio.Cancelado
-
-    private fun ventaEnCurso() = activeCartState.itemsEnCobrar() > 0
 }

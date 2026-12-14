@@ -79,14 +79,7 @@ class AppState @Inject constructor(
     private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
     /** Huella: la lista y los PINs se vacían al terminar la sesión del aparato (el secreto de la caja se queda). Default para las pruebas de JVM. */
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
-    /** El carrito de Cobrar que mira el candado del modo (hz:66afeac5). Default para las pruebas de JVM. */
-    private val activeCartState: com.avoqado.pos.pos.data.ActiveCartState? = null,
 ) : ViewModel() {
-
-    /** La navegación que se pinta (sucursal + modo): una copia del carrito de otra anterior ya no es la de Cobrar (Codex b1 #1). */
-    fun navegacionActual(llave: String) {
-        activeCartState?.navegacionActual(llave)
-    }
 
     /**
      * Member injection keeps the existing pure-JVM constructor callers usable;

@@ -144,8 +144,6 @@ fun CheckoutScreen(
     cartViewModel: CartViewModel = hiltViewModel(),
     onResultadoDeTarjetas: (String) -> Unit = {},
 ) {
-    // Esta copia del carrito es la de Cobrar: el candado del modo mira su venta, no la de otras pantallas (hz:66afeac5).
-    LaunchedEffect(cartViewModel) { cartViewModel.esElCarritoDeCobrar() }
     val creditsViewModel: com.avoqado.pos.customers.presentation.CustomerCreditsViewModel = hiltViewModel()
     // Membresías cobradas que NO se entregaron: dinero adentro sin su
     // contraparte. Se avisa aquí, en el mostrador, no sólo en el log.

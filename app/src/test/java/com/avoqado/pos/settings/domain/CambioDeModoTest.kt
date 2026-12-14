@@ -3,7 +3,6 @@ package com.avoqado.pos.settings.domain
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.domain.RoleManager
-import com.avoqado.pos.pos.data.ActiveCartState
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -25,8 +24,6 @@ class CambioDeModoTest {
     private val pinPrendido = MutableStateFlow(true)
     private val ajustes: TpvSettingsRepository = mockk(relaxed = true) { every { managerPinOverrideEnabled } returns pinPrendido }
     private val coord: ManagerOverrideCoordinator = mockk(relaxed = true)
-    private val carrito = ActiveCartState()
-    private val dueñoDeCobrar = Any()
     private var sucursal: String? = "v1"
     private var generacion = 5L
     private val storage: SecureStorage = mockk(relaxed = true) {
@@ -37,7 +34,7 @@ class CambioDeModoTest {
             if (firstArg<Long>() == this@CambioDeModoTest.generacion) { secondArg<() -> Unit>()(); true } else false
         }
     }
-    private val cambio = CambioDeModo(pos, roles, ajustes, coord, carrito, storage)
+    private val cambio = CambioDeModo(pos, roles, ajustes, coord, storage)
 
     private fun conPermiso(si: Boolean) = every { roles.canChangeDeviceMode } returns si
 
@@ -84,13 +81,6 @@ class CambioDeModoTest {
         verify(exactly = 0) { pos.switchMode(any(), any()) }
     }
 
-    @Test fun `P1 si mientras se pide el PIN entra un producto al carrito de Cobrar, no cambia`() = runTest {
-        conPermiso(false)
-        coEvery { coord.preauthorize(any(), any(), any()) } answers { carrito.reclamarCobrar(dueñoDeCobrar, 1); true }
-        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any(), any()) }
-    }
-
     @Test fun `sin permiso y con el PIN apagado - le dice a quién pedírselo`() = runTest {
         conPermiso(false)
         pinPrendido.value = false
@@ -103,48 +93,6 @@ class CambioDeModoTest {
         assertEquals(ResultadoDelCambio.Aviso(AVISO_SIN_PERMISO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESERVATIONS, pedirPin = false))
         coVerify(exactly = 0) { coord.preauthorize(any(), any(), any()) }
         verify(exactly = 0) { pos.switchMode(any(), any()) }
-    }
-
-    @Test fun `P1 con una venta a medias en Cobrar no cambia aunque tenga el permiso`() = runTest {
-        conPermiso(true)
-        carrito.reclamarCobrar(dueñoDeCobrar, 2)
-        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
-        verify(exactly = 0) { pos.switchMode(any(), any()) }
-    }
-
-    @Test fun `P1 el carrito de otra pantalla (catálogo de la mesa) no tapa ni inventa la venta de Cobrar`() = runTest {
-        conPermiso(true)
-        carrito.reclamarCobrar(dueñoDeCobrar, 2)
-        carrito.update(0, "$0.00") // otra copia del carrito (la de la mesa) escribe el espejo viejo
-        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
-        carrito.soltarCobrar(Any()) // otro dueño no la suelta
-        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
-        carrito.soltarCobrar(dueñoDeCobrar)
-        assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
-    }
-
-    @Test fun `P1 una copia vieja del carrito que sigue viva tras recrearse la navegación no cuenta (Codex b1 #1)`() = runTest {
-        conPermiso(true)
-        val vieja = Any()
-        carrito.navegacionActual("v1:retail")
-        carrito.reclamarCobrar(vieja, 2)
-        carrito.navegacionActual("v1:retail+reservas") // cambió el modo o se activaron las reservas: la navegación se recreó
-        carrito.publicarCobrar(vieja, 3)     // la copia vieja publica tarde (llegó la lista de vendedores)
-        assertEquals(ResultadoDelCambio.Cambiado, cambio.cambiar(PosMode.RESTAURANT))
-
-        val nueva = Any()
-        carrito.reclamarCobrar(nueva, 1)     // la pestaña Cobrar nueva se pinta con su venta
-        carrito.publicarCobrar(vieja, 0)     // y la vieja no la tapa
-        modo.value = PosMode.RETAIL
-        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
-    }
-
-    @Test fun `P1 girar la tablet no borra la venta de Cobrar (Codex b2 #1)`() = runTest {
-        conPermiso(true)
-        carrito.navegacionActual("v1:retail")
-        carrito.reclamarCobrar(dueñoDeCobrar, 2)
-        carrito.navegacionActual("v1:retail")  // la pantalla se recrea con la misma llave; Cobrar no se pinta (está en Más)
-        assertEquals(ResultadoDelCambio.Aviso(AVISO_VENTA_EN_CURSO_CAMBIAR_MODO), cambio.cambiar(PosMode.RESTAURANT))
     }
 
     @Test fun `P1 si la sesión se cierra justo antes de escribir, no guarda el modo (Codex b2 #2)`() = runTest {
