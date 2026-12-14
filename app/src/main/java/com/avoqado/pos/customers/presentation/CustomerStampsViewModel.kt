@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.data.network.guardarConCandado
 import com.avoqado.pos.core.data.network.pedirAutorizacion
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.ResultadoDeAjuste
@@ -13,7 +14,6 @@ import com.avoqado.pos.customers.data.TarjetaDeSellos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -197,47 +197,17 @@ class CustomerStampsViewModel @Inject constructor(
         }
     }
 
-    /**
-     * hz:a3cf9914:D28: «Guardar» con candado. Manda con el token de la apertura; si venció, o el SERVIDOR pide el PIN otra vez
-     * (403 renovable), la MISMA apertura lo pide con su sello: a lo más UN PIN de renovación por «Guardar», venga del token
-     * vencido o del 403. Nunca más de dos POST ni un bucle. Antes de pedirlo mira que siga abierta la misma apertura.
-     *
-     * @return el desenlace, o `null` si la apertura ya se cerró (termina sin aviso).
-     */
+    /** hz:a3cf9914:D28: «Guardar» con candado ([guardarConCandado]). `null` = la apertura ya se cerró (termina sin aviso). */
     private suspend fun ajustarConCandado(
         a: AjusteAbierto,
         inicial: AutorizacionDeApertura,
         total: Int,
         motivo: String,
-    ): ResultadoDeAjuste? {
-        var autorizacion = inicial
-        var yaRenovo = false
-        repeat(2) {
-            if (autorizacion.tokenVigente(reloj()) == null) {
-                if (_ajusteAbierto.value?.id != a.id) return null
-                yaRenovo = true
-                autorizacion = pedirEnEspera(autorizacion.sello)
-                    ?: return if (_ajusteAbierto.value?.id == a.id) ResultadoDeAjuste.SinAutorizar else null
-            }
-            // El token sirve una vez: la apertura se queda con su sello y sin token.
-            _ajusteAbierto.value?.takeIf { it.id == a.id }?.let { _ajusteAbierto.value = it.copy(autorizacion = autorizacion.gastada()) }
-            // El POST corre fuera de la espera: cerrar el diálogo no lo corta.
-            val r = repo.ajustar(a.customerId, total, motivo, a.foto, autorizacion)
-            if (r != ResultadoDeAjuste.PinOtraVez) return r
-            if (yaRenovo) return ResultadoDeAjuste.SinAutorizar // el PIN renovado tampoco sirvió
-            autorizacion = autorizacion.gastada()
-        }
-        return ResultadoDeAjuste.SinAutorizar
-    }
-
-    /** El PIN otra vez, con el [sello] de la apertura y dentro de la [espera] (cerrar lo retira). `null` = no hubo token. */
-    private suspend fun pedirEnEspera(sello: Long): AutorizacionDeApertura? {
-        val c = coordinador ?: return null
-        val pedido = viewModelScope.async {
-            pedirAutorizacion(c, generacion, SellosRepository.PERMISO, sello = sello, ahoraNanos = { reloj() })
-        }
-        espera = pedido
-        pedido.join()
-        return if (pedido.isCancelled) null else pedido.await()
-    }
+    ): ResultadoDeAjuste? = guardarConCandado(
+        inicial, coordinador, generacion, ahoraNanos = { reloj() }, scope = viewModelScope, ponerEspera = { espera = it },
+        sigueAbierta = { _ajusteAbierto.value?.id == a.id },
+        alGastar = { g -> _ajusteAbierto.value?.takeIf { it.id == a.id }?.let { _ajusteAbierto.value = it.copy(autorizacion = g) } },
+        pinOtraVez = ResultadoDeAjuste.PinOtraVez,
+    ) { repo.ajustar(a.customerId, total, motivo, a.foto, it) }
+        ?.let { if (it == ResultadoDeAjuste.PinOtraVez) ResultadoDeAjuste.SinAutorizar else it }
 }

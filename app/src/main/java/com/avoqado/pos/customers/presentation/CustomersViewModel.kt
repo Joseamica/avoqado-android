@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.guardarConCandado
 import com.avoqado.pos.core.data.network.pedirAutorizacion
 import com.avoqado.pos.customers.data.AltaPinOtraVez
 import com.avoqado.pos.customers.data.CustomersRepository
@@ -29,7 +30,6 @@ import com.avoqado.pos.customers.domain.filtrarClientesLocal
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -297,51 +297,27 @@ class CustomersViewModel @Inject constructor(
         espera = null
     }
 
-    /**
-     * «Guardar» con candado. Manda con el token de la apertura; si venció, o el SERVIDOR pide el PIN otra vez (403 renovable),
-     * la MISMA apertura lo pide con su sello: a lo más UN PIN de renovación por «Guardar», venga del token vencido o del 403.
-     * Nunca más de dos POST ni un bucle. Antes de pedirlo mira que siga abierto el mismo formulario; si no, termina sin aviso.
-     */
+    /** «Guardar» con candado ([guardarConCandado]); si el formulario ya se cerró, termina sin aviso. */
     private suspend fun altaConCandado(
         numero: Long,
         request: CreateCustomerRequest,
         inicial: AutorizacionDeApertura,
         miApertura: Long,
     ) {
-        var autorizacion = inicial
-        var yaRenovo = false
-        repeat(2) {
-            if (autorizacion.tokenVigente(reloj()) == null) {
-                if (apertura != miApertura) return
-                yaRenovo = true
-                autorizacion = pedirEnEspera(autorizacion.sello) ?: return sinAutorizar(numero, miApertura)
-            }
-            // El token sirve una vez: la apertura se queda con su sello y sin token.
-            if (apertura == miApertura) altaAbierta = autorizacion.gastada()
-            // El POST corre fuera de la espera: cerrar el formulario no lo corta.
-            val r = repository.createCustomer(request, autorizacion)
-            if (r.exceptionOrNull() !== AltaPinOtraVez) return terminar(numero, r)
-            if (yaRenovo) return sinAutorizar(numero, miApertura) // el PIN renovado tampoco sirvió
-            autorizacion = autorizacion.gastada()
-        }
-        sinAutorizar(numero, miApertura)
+        val pinOtraVez = Result.failure<Customer>(AltaPinOtraVez)
+        val r = guardarConCandado(
+            inicial, managerOverrideCoordinator, generacion, ahoraNanos = { reloj() }, scope = viewModelScope,
+            ponerEspera = { espera = it },
+            sigueAbierta = { apertura == miApertura },
+            alGastar = { if (apertura == miApertura) altaAbierta = it },
+            pinOtraVez = pinOtraVez,
+        ) { repository.createCustomer(request, it) } ?: return
+        if (r == pinOtraVez) sinAutorizar(numero, miApertura) else terminar(numero, r)
     }
 
     /** Sólo lo ve el formulario que lo pidió, si sigue abierto. */
     private fun sinAutorizar(numero: Long, miApertura: Long) {
         if (apertura == miApertura) _altaTerminada.value = AltaTerminada(numero, sinAutorizar = true)
-    }
-
-    /** El PIN otra vez, con el [sello] de la apertura y dentro de la [espera] (cerrar lo retira). `null` = no hubo token. */
-    private suspend fun pedirEnEspera(sello: Long): AutorizacionDeApertura? {
-        val pedido = viewModelScope.async {
-            pedirAutorizacion(
-                managerOverrideCoordinator, generacion, CustomersRepository.PERMISO_CREAR, sello = sello, ahoraNanos = { reloj() },
-            )
-        }
-        espera = pedido
-        pedido.join()
-        return if (pedido.isCancelled) null else pedido.await()
     }
 
     // MARK: - Editar cliente (26-oct-2026)

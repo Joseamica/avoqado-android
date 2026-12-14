@@ -1,5 +1,9 @@
 package com.avoqado.pos.core.data.network
 
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+
 /**
  * hz:a3cf9914:D28: la autorización de UNA apertura de un formulario con candado. El [sello] (la generación de la sesión) se
  * toma al tocar y se queda hasta cerrar: el PIN y «Guardar» salen siempre con él. El [token] sirve una vez y vence antes que en
@@ -32,4 +36,51 @@ suspend fun pedirAutorizacion(
     val token = coordinador.autorizarApertura(permiso, contexto, sello, sigue = { generacion() == sello }) ?: return null
     if (generacion() != sello) return null
     return AutorizacionDeApertura(permiso, sello, token, ahoraNanos())
+}
+
+/**
+ * «Guardar» de un formulario con candado, el mismo para todos. Manda con el token de [inicial]; si venció, o [mandar] contesta
+ * [pinOtraVez] (el 403 renovable), la MISMA apertura pide el PIN con su sello: a lo más UN PIN de renovación por «Guardar»,
+ * venga del token vencido o del 403. Nunca más de dos envíos ni un bucle.
+ * - Antes de cualquier segundo PIN mira [sigueAbierta]: si el formulario ya se cerró, no pide nada.
+ * - El PIN va dentro de una espera ([ponerEspera]): cerrar el formulario la cancela y retira el teclado. El envío corre fuera.
+ * - Antes de cada envío la apertura se queda sin token ([alGastar]): sirve una vez.
+ *
+ * @return lo que contestó [mandar]; [pinOtraVez] si no hubo autorización (cancelaron, o el PIN renovado tampoco sirvió);
+ *   `null` si el formulario ya se cerró (sin aviso).
+ */
+suspend fun <R> guardarConCandado(
+    inicial: AutorizacionDeApertura,
+    coordinador: ManagerOverrideCoordinator?,
+    generacion: () -> Long,
+    ahoraNanos: () -> Long,
+    scope: CoroutineScope,
+    ponerEspera: (Job) -> Unit,
+    sigueAbierta: () -> Boolean,
+    alGastar: (AutorizacionDeApertura) -> Unit,
+    pinOtraVez: R,
+    mandar: suspend (AutorizacionDeApertura) -> R,
+): R? {
+    var autorizacion = inicial
+    var yaRenovo = false
+    repeat(2) {
+        if (autorizacion.tokenVigente(ahoraNanos()) == null) {
+            if (!sigueAbierta()) return null
+            yaRenovo = true
+            val sello = autorizacion.sello
+            val pedido = scope.async {
+                coordinador?.let { pedirAutorizacion(it, generacion, inicial.permiso, sello = sello, ahoraNanos = ahoraNanos) }
+            }
+            ponerEspera(pedido)
+            pedido.join()
+            autorizacion = (if (pedido.isCancelled) null else pedido.await())
+                ?: return if (sigueAbierta()) pinOtraVez else null
+        }
+        alGastar(autorizacion.gastada())
+        val r = mandar(autorizacion)
+        if (r != pinOtraVez) return r
+        if (yaRenovo) return pinOtraVez // el PIN renovado tampoco sirvió
+        autorizacion = autorizacion.gastada()
+    }
+    return pinOtraVez
 }
