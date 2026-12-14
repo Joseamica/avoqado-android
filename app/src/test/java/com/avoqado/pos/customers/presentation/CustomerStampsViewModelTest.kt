@@ -548,6 +548,21 @@ class CustomerStampsViewModelTest {
         assertFalse(v.guardando.value)
     }
 
+    /** A lo más UN PIN de renovación por «Guardar»: el del token vencido ya lo gastó, el 403 renovable no pide otro. */
+    @Test
+    fun `Guardar tras vencer y PinOtraVez da SinAutorizar con un solo teclado mas`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.PinOtraVez)
+        ahora += vence
+        coordinador.contesta("tok-2")
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals("el de abrir y uno mas", listOf(7L, 7L), coordinador.sellos)
+        assertEquals(listOf("tok-2"), enviadas.map { it?.token })
+        assertEquals(ResultadoDeAjuste.SinAutorizar, v.resultado.value)
+        assertNotNull(v.ajusteAbierto.value)
+        assertFalse(v.guardando.value)
+    }
+
     @Test
     fun `Error del repositorio sale en rojo con su texto y sin teclado`() {
         val v = abiertoConCandado()

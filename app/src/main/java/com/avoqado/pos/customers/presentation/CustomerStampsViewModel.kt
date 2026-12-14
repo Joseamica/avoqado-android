@@ -199,8 +199,8 @@ class CustomerStampsViewModel @Inject constructor(
 
     /**
      * hz:a3cf9914:D28: «Guardar» con candado. Manda con el token de la apertura; si venció, o el SERVIDOR pide el PIN otra vez
-     * (403 renovable), la MISMA apertura lo pide con su sello, una sola vez: nunca más de dos POST ni un bucle. Antes de cada
-     * segundo PIN mira que siga abierta la misma apertura.
+     * (403 renovable), la MISMA apertura lo pide con su sello: a lo más UN PIN de renovación por «Guardar», venga del token
+     * vencido o del 403. Nunca más de dos POST ni un bucle. Antes de pedirlo mira que siga abierta la misma apertura.
      *
      * @return el desenlace, o `null` si la apertura ya se cerró (termina sin aviso).
      */
@@ -211,9 +211,11 @@ class CustomerStampsViewModel @Inject constructor(
         motivo: String,
     ): ResultadoDeAjuste? {
         var autorizacion = inicial
+        var yaRenovo = false
         repeat(2) {
             if (autorizacion.tokenVigente(reloj()) == null) {
                 if (_ajusteAbierto.value?.id != a.id) return null
+                yaRenovo = true
                 autorizacion = pedirEnEspera(autorizacion.sello)
                     ?: return if (_ajusteAbierto.value?.id == a.id) ResultadoDeAjuste.SinAutorizar else null
             }
@@ -222,6 +224,7 @@ class CustomerStampsViewModel @Inject constructor(
             // El POST corre fuera de la espera: cerrar el diálogo no lo corta.
             val r = repo.ajustar(a.customerId, total, motivo, a.foto, autorizacion)
             if (r != ResultadoDeAjuste.PinOtraVez) return r
+            if (yaRenovo) return ResultadoDeAjuste.SinAutorizar // el PIN renovado tampoco sirvió
             autorizacion = autorizacion.gastada()
         }
         return ResultadoDeAjuste.SinAutorizar
