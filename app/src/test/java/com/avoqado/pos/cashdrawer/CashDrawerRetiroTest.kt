@@ -1,6 +1,7 @@
 package com.avoqado.pos.cashdrawer
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.avoqado.pos.cashdrawer.data.CajaDelAparato
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
@@ -18,6 +19,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Task 9 del retiro con autorización de gerente: el retiro (con o sin autorización) va por el camino de siempre — fila, cola
@@ -130,6 +135,81 @@ class CashDrawerRetiroTest {
     private fun pagoAlRetiro(r: Request) = r.url.encodedPath.endsWith("/pay-out")
 
     // MARK: - El retiro al momento
+
+    /** hz:66afeac5:D6 (Codex r4 #1): si la sesión se cierra mientras se confirma, el retiro se rechaza o lleva a su autor, nunca sin autor. */
+    @Test fun `un retiro nunca queda sin autor si la sesion se cierra al confirmarlo`() = runBlocking {
+        var salio = false
+        every { storage.venueId } answers { if (salio) null else VENUE_ID.also { salio = true } }   // se cierra justo después de leer dónde
+        every { storage.userId } answers { if (salio) null else "staff-1" }
+
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("retiro sin autor: ${retiros()}", retiros().all { it.staffId == "staff-1" })
+        assertTrue("en la cola sin autor: ${cola()}", cola().all { it.autor == "staff-1" })
+    }
+
+    /** Codex r6 #1: quién y dónde se leen de un golpe, nunca a media salida (autor ya vacío y sucursal todavía puesta). */
+    @Test fun `un retiro no se lee a media salida`() = runBlocking {
+        val (saliendo, salio) = AtomicBoolean() to AtomicBoolean()
+        every { storage.userId } answers { if (saliendo.get()) null else "staff-1" }
+        every { storage.venueId } answers { if (salio.get()) null else VENUE_ID }
+        val empezo = CountDownLatch(1)
+        // `SecureStorage.clearSession` y las entradas son `@Synchronized`: el candado es el propio almacén.
+        val salida = thread { synchronized(storage) { saliendo.set(true); empezo.countDown(); Thread.sleep(300); salio.set(true) } }
+        empezo.await()
+
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+        salida.join()
+
+        assertTrue("retiro sin autor: ${retiros()}", retiros().all { it.staffId == "staff-1" })
+        assertTrue("en la cola sin autor: ${cola()}", cola().all { it.autor == "staff-1" })
+    }
+
+    /** Codex r6 #2: la entrada de efectivo se queda en la sucursal donde se hizo, aunque la sesión se cierre a media consulta. */
+    @Test fun `una entrada de efectivo no queda en una cola sin sucursal si la sesion se cierra`() = runBlocking {
+        val salio = AtomicBoolean()
+        every { storage.venueId } answers { if (salio.get()) null else VENUE_ID }
+        every { storage.userId } answers { if (salio.get()) null else "staff-1" }
+        val dao = object : FakeCashDrawerDao() {
+            override suspend fun getOpenSession(venueId: String, cajaId: String?) =
+                super.getOpenSession(venueId, cajaId).also { salio.set(true) }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+
+        CashDrawerRepository(dao, storage, servidor { null }, sinCobrosEnCola(), conectividadDePrueba(), database = null, comprobantes = store)
+            .addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals(VENUE_ID, dao.events.values.single().venueId)
+        assertEquals("staff-1", cola().single().autor)
+        verify(exactly = 0) { storage.setPendingDrawerOpsJson("", any()) }
+        assertTrue("el POST va a su sucursal: ${enElCable.map { it.url }}", enElCable.all { "/venues/$VENUE_ID/" in it.url.encodedPath })
+    }
+
+    /** Codex r7: la caja del aparato se lee UNA vez: si el DUEÑO la cambia en ese instante, el movimiento no cae en la principal. */
+    @Test fun `un movimiento no cae en la principal si cambian la caja del aparato al confirmarlo`() = runBlocking {
+        fun conCambio(): () -> CajaDelAparato? {
+            var lecturas = 0
+            return { if (lecturas++ == 0) CajaDelAparato(nombre = "Ninguna", ninguna = true) else CajaDelAparato(id = "caja-2", nombre = "Barra") }
+        }
+        val repo = repo(servidor { null })
+        repo.cajaDelAparato = conCambio()
+        repo.addPayIn(PAY_IN_CENTS, "Cambio")
+        repo.cajaDelAparato = conCambio()
+        repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("movimientos en la caja principal: ${dao.events.values}", dao.events.isEmpty())
+    }
+
+    /** Codex r5 #2: con varias cajas, tampoco cae en la principal porque la sesión se cerró antes de leer cuál es la de este aparato. */
+    @Test fun `un retiro no cae en la caja principal si la sesion se cierra al confirmarlo`() = runBlocking {
+        var lecturas = 0
+        every { storage.venueId } answers { if (lecturas++ == 0) VENUE_ID else null }
+        val repo = repo(servidor { null })
+        repo.cajaDelAparato = { if (storage.venueId == null) null else CajaDelAparato(id = "caja-2", nombre = "Barra") }
+
+        repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("retiro en la caja principal: ${retiros()}", retiros().isEmpty())
+    }
 
     @Test fun `201 confirma, quita la cola y trae el autorizador del servidor`() = runBlocking {
         val r = repo(servidor { 201 to retiroDelServidor("""{"id":"sv-9","name":"Daniel"}""") })

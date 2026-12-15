@@ -139,29 +139,38 @@ class AuthRepository @Inject constructor(
         }
 
         // Save session data (y la lista de venues del MISMO login, en el mismo paso: D4)
+        var guardada = true
         val instalada = secureStorage.instalarSiSigue(sello) {
-            secureStorage.saveLogin(
-                userId = user.id,
-                email = user.email,
-                firstName = user.firstName,
-                lastName = user.lastName,
-                venueId = primaryVenue.id,
-                venueName = primaryVenue.name,
-                venueSlug = primaryVenue.slug,
-                role = primaryVenue.role,
-                accessToken = response.accessToken!!,
-                refreshToken = response.refreshToken ?: "",
-                venueTimezone = primaryVenue.timezone,
-                venuePermissions = primaryVenue.permissions,
-                permisosVigentes = primaryVenue.permisosVigentes,
-            )
-            secureStorage.venuesList = venues.map { it.toStoredVenue() }
+            // hz:66afeac5:D6: son dos archivos. Primero «Vendiendo» y las sucursales, y AL FINAL las llaves: si se va la luz en medio, la
+            // caja abre en «Iniciar sesión» y nunca con quien entra «Vendiendo» como quien salió. Si algo no se guarda, ya no se sigue.
+            guardada = venderComoQuienEntra(primaryVenue.id, user.id, user.firstName, user.lastName, user.email) &&
+                secureStorage.guardarSucursales(venues.map { it.toStoredVenue() }) &&
+                secureStorage.saveLogin(
+                    userId = user.id,
+                    email = user.email,
+                    firstName = user.firstName,
+                    lastName = user.lastName,
+                    venueId = primaryVenue.id,
+                    venueName = primaryVenue.name,
+                    venueSlug = primaryVenue.slug,
+                    role = primaryVenue.role,
+                    accessToken = response.accessToken!!,
+                    refreshToken = response.refreshToken ?: "",
+                    venueTimezone = primaryVenue.timezone,
+                    venuePermissions = primaryVenue.permissions,
+                    permisosVigentes = primaryVenue.permisosVigentes,
+                )
             secureStorage.anotarMarcas(venues.map { it.marca() })
-            venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
         }
         if (instalada == null) {
             Log.w("🔐", "Login tardío: ya entró otra persona en este aparato, no se instala")
             return LoginResult.Error(OTRA_PERSONA_ENTRO)
+        }
+        if (!guardada) {
+            // hz:66afeac5:D6: el disco no aceptó la entrada (en WINDOWS la memoria vuelve a la sesión anterior): se cierra, como el relevo.
+            Log.e("🔐", "La entrada no se pudo guardar en el aparato: se cierra la sesión")
+            secureStorage.clearSessionSiSigueLaGeneracion(instalada)
+            return LoginResult.Error(NO_SE_GUARDO_LA_ENTRADA)
         }
 
         Log.d("🔐", "✅ Login successful - user: ${user.id}, venue: ${primaryVenue.name}")
@@ -312,37 +321,36 @@ class AuthRepository @Inject constructor(
         // anota como deuda aparte (el verificador ya no lo alarga: se calcula en paralelo).
         var guardada = true
         val instalada = secureStorage.instalarSiSigue(sello) {
-            guardada = secureStorage.saveLogin(
-                userId = user.id,
-                email = user.email,
-                firstName = user.firstName,
-                lastName = user.lastName,
-                venueId = venue.id,
-                venueName = venue.name,
-                venueSlug = venue.slug,
-                role = venue.role,
-                accessToken = response.accessToken,
-                refreshToken = response.refreshToken ?: "",
-                venueTimezone = venue.timezone,
-                venuePermissions = venue.permissions,
-                permisosVigentes = venue.permisosVigentes,
-                // El verificador del PIN de quien entra va en la MISMA escritura que su sesión (Codex bloqueo r1 #4).
-                verificadorDePin = verificador,
-            )
-
-            // 🔴 `venuesList` TAMBIÉN se reemplaza. Se descubrió en el simulador de iPad, donde la
-            // tarjeta de identidad saca el rol de esta lista y no de `saveLogin`: con sólo
-            // `saveLogin`, el nombre cambiaba a la persona nueva y la píldora seguía diciendo
-            // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
-            // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
-            // la leen varias pantallas y el dato quedaba viejo igual.
-            secureStorage.venuesList = listOf(venue.toStoredVenue())
-            secureStorage.anotarMarcas(user.venues.map { it.marca() })
-
+            // hz:66afeac5:D6: el mismo orden que al entrar con contraseña (ver `instalarLogin`): las llaves, al final.
             // 🔴 La venta se atribuye a quien acaba de entrar. Sin esto, entra Ana y las ventas
             // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
             // Cobrar, sin PIN — eso no se toca.
-            venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
+            guardada = venderComoQuienEntra(venue.id, user.id, user.firstName, user.lastName, user.email) &&
+                // 🔴 `venuesList` TAMBIÉN se reemplaza. Se descubrió en el simulador de iPad, donde la
+                // tarjeta de identidad saca el rol de esta lista y no de `saveLogin`: con sólo
+                // `saveLogin`, el nombre cambiaba a la persona nueva y la píldora seguía diciendo
+                // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
+                // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
+                // la leen varias pantallas y el dato quedaba viejo igual.
+                secureStorage.guardarSucursales(listOf(venue.toStoredVenue())) &&
+                secureStorage.saveLogin(
+                    userId = user.id,
+                    email = user.email,
+                    firstName = user.firstName,
+                    lastName = user.lastName,
+                    venueId = venue.id,
+                    venueName = venue.name,
+                    venueSlug = venue.slug,
+                    role = venue.role,
+                    accessToken = response.accessToken,
+                    refreshToken = response.refreshToken ?: "",
+                    venueTimezone = venue.timezone,
+                    venuePermissions = venue.permissions,
+                    permisosVigentes = venue.permisosVigentes,
+                    // El verificador del PIN de quien entra va en la MISMA escritura que su sesión (Codex bloqueo r1 #4).
+                    verificadorDePin = verificador,
+                )
+            secureStorage.anotarMarcas(user.venues.map { it.marca() })
 
             // hz:4e87da3e:D8 (Codex r1): los avisos personales de quien salió no se le enseñan a quien entra, ni un instante al abrir
             // «Notificaciones»: se vacían en la misma instalación.
@@ -352,8 +360,8 @@ class AuthRepository @Inject constructor(
             Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
             return SwitchUserResult.Error(OTRA_PERSONA_ENTRO)
         }
-        if (verificador != null && !guardada) {
-            // El disco no aceptó la sesión de quien entró (con su verificador se espera al disco): no se dice «listo» con una sesión
+        if (!guardada) {
+            // El disco no aceptó la sesión de quien entró (se espera al disco; hz:66afeac5:D6 también sin verificador): no se dice «listo» con una sesión
             // que se perdería al reiniciar. Se cierra (como una sesión vencida) y se vuelve a entrar con contraseña.
             Log.e("🔐", "El relevo no se pudo guardar en el aparato: se cierra la sesión")
             secureStorage.clearSessionSiSigueLaGeneracion(instalada)
@@ -499,7 +507,7 @@ class AuthRepository @Inject constructor(
                 secureStorage.updateTokens(accessToken = response.accessToken, refreshToken = response.refreshToken)
                 secureStorage.anotarMarcas(response.marcasDeSucursal)
                 if (secureStorage.restoreBiometricSession(venue)) {
-                    secureStorage.userId?.let { venderComoQuienEntra(it, null, null, secureStorage.userEmail) }
+                    secureStorage.userId?.let { venderComoQuienEntra(venue.id, it, null, null, secureStorage.userEmail) }
                 }
             }
             Log.d("🔐", if (instalada != null) "✅ Biometric login" else "Huella tardía: ya entró otra persona, no se instala")
@@ -623,8 +631,9 @@ class AuthRepository @Inject constructor(
     }
 
     /** D66: toda sesión nueva vende a nombre de quien entró (ver [SecureStorage.venderComoQuienEntra]). */
-    private fun venderComoQuienEntra(userId: String, firstName: String?, lastName: String?, email: String?) =
+    private fun venderComoQuienEntra(venueId: String, userId: String, firstName: String?, lastName: String?, email: String?) =
         secureStorage.venderComoQuienEntra(
+            venueId = venueId,
             staffId = userId,
             staffName = listOfNotNull(firstName, lastName).joinToString(" ").ifBlank { email.orEmpty() }.ifBlank { "Staff" },
         )
@@ -653,6 +662,7 @@ class AuthRepository @Inject constructor(
     companion object {
         /** Un intento de entrar cuya respuesta llegó después de que entró o salió alguien (D4). */
         const val OTRA_PERSONA_ENTRO = "Ya entró otra persona en este aparato."
+        const val NO_SE_GUARDO_LA_ENTRADA = "No se pudo guardar tu sesión. Vuelve a intentarlo. Si sigue igual, avisa a tu encargado: puede faltar espacio en este aparato."
 
         /**
          * C2 (ensayo 16-nov, `hz:033d44ca:D9`): entrar con correo y contraseña sin internet decía «Error de conexión. Verifica tu
