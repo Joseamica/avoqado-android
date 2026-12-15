@@ -14,6 +14,7 @@ import java.net.NoRouteToHostException
 import java.net.UnknownHostException
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 
@@ -46,6 +47,9 @@ class EnvioConLlave(private val client: OkHttpClient) {
     /** Reloj monotónico (las pruebas lo adelantan). */
     internal var reloj: () -> Long = System::nanoTime
 
+    /** Tope de la repetición sola: quien espera ya esperó una vez, no le cuesta otro plazo entero. */
+    internal var plazoDeLaRepeticionMs = 10_000L
+
     /**
      * @param confirma ¿este cuerpo de un 2xx es el de NUESTRA ruta? Uno cortado o ajeno (la página de un WiFi con portal) no es un «sí».
      * @param cabeceras las de la petición (sello, PIN del gerente…). Un [SesionCambiada] se relanza: entró otra persona.
@@ -54,7 +58,8 @@ class EnvioConLlave(private val client: OkHttpClient) {
         val firma = "$url\n$json"
         val nuevo = Intento(UUID.randomUUID().toString(), reloj())
         // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
-        val intento = abiertos.compute(firma) { _, v -> v?.takeIf { nuevo.desdeNanos - it.desdeNanos < VIGENCIA_NANOS } ?: nuevo }!!
+        abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= VIGENCIA_NANOS }
+        val intento = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
         val peticion = Request.Builder().url(url).apply(cabeceras)
             .header("Idempotency-Key", intento.llave)
             .post(json.toRequestBody("application/json".toMediaType()))
@@ -68,7 +73,9 @@ class EnvioConLlave(private val client: OkHttpClient) {
             val envio = if (sola) peticion.newBuilder().header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build() else peticion
             try {
                 val (codigo, cuerpo) = withContext(Dispatchers.IO) {
-                    client.newCall(envio).execute().use { it.code to (it.body?.string() ?: "") }
+                    val llamada = client.newCall(envio)
+                    if (sola) llamada.timeout().timeout(plazoDeLaRepeticionMs, TimeUnit.MILLISECONDS)
+                    llamada.execute().use { it.code to (it.body?.string() ?: "") }
                 }
                 val duda = when {
                     codigo == 408 || codigo >= 500 -> true

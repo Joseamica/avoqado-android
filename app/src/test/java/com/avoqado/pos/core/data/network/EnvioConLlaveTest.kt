@@ -39,6 +39,16 @@ class EnvioConLlaveTest {
         assertEquals(1, server.requestCount)
     }
 
+    @Test fun `la repeticion sola tiene su propio tope`() = runTest {
+        val lento = EnvioConLlave(cliente.newBuilder().readTimeout(20, TimeUnit.SECONDS).build()).also { it.plazoDeLaRepeticionMs = 200 }
+        server.enqueue(corte)
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val inicio = System.nanoTime()
+        assertEquals(EnvioConLlave.Desenlace.SinConfirmar, lento.post(server.url("/x").toString(), "{}", confirma = { true }))
+        assertEquals(2, server.requestCount)
+        assertTrue("no espero los 20 s", System.nanoTime() - inicio < 5_000_000_000L)
+    }
+
     @Test fun `un 200 que no es de nuestra ruta no es un si, y conserva la llave`() = runTest {
         for (ajeno in listOf("", "{}", "<html>WiFi</html>")) {
             repeat(2) { server.enqueue(MockResponse().setBody(ajeno)) }
