@@ -166,9 +166,13 @@ class CobroDeCuentaViewModel @Inject constructor(
         try { consultar(orderId, turno) } finally { enVuelo.update { it - 1 } }
         return turno
     }
+    /** Codex r6 #1: la última consulta de la cuenta FALLÓ (red o servidor). Una cuenta ya pagada o cancelada no es una lectura fallida. */
+    var lecturaFallida: Boolean = false
+        private set
     private suspend fun consultar(orderId: String, turno: Int) {
         foto.value = null
         aviso.value = null
+        lecturaFallida = false
         val venue = storage.venueId
         venueDeLaCuenta = venue
         if (venue == null) { aviso.value = TextosDeTarjetas.CUENTA_NO_ENCONTRADA; return }
@@ -191,6 +195,7 @@ class CobroDeCuentaViewModel @Inject constructor(
             else foto.value = it
         }, onFailure = {
             if (it is kotlinx.coroutines.CancellationException) throw it // `getOrderDetail` la atrapa con runCatching.
+            lecturaFallida = true
             aviso.value = com.avoqado.pos.core.data.network.ServerErrorText.humanize(it)
         })
     }
@@ -845,12 +850,16 @@ fun CobroDeCuentaScreen(
         }
     }
     // La relectura de después de un cobro: si no hay red, queda pendiente para cuando vuelva.
-    // Codex r5 #3: «pendiente» lo decide el RESULTADO de la lectura (si no trajo la cuenta), no cómo estaba la red al lanzarla.
+    // Codex r5 #3 y r6 #1 #2: si la lectura de después de un cobro FALLA, se repite UNA vez a los 2 s (la conexión pudo volver antes
+    // de que alguien la esperara); si vuelve a fallar queda pendiente para la siguiente reconexión. Una cuenta ya pagada no se relee.
     fun releerTrasCobrar() {
         if (!enLinea) { lecturaPendiente[0] = true; return }
         scope.launch {
             viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
-            if (viewModel.detalle.value?.id != orderId) lecturaPendiente[0] = true
+            if (!viewModel.lecturaFallida) return@launch
+            kotlinx.coroutines.delay(2_000)
+            viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
+            if (viewModel.lecturaFallida) lecturaPendiente[0] = true
         }
     }
     // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro.

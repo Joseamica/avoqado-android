@@ -33,6 +33,12 @@ const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegir
 /** Ola 8: un Anular / Unir que quedó en la cola (no hecho todavía): aviso neutral, ni éxito ni error. */
 const val SE_APLICARA_AL_SINCRONIZAR = "Se aplicará al sincronizar"
 
+/**
+ * hz:a3cf9914:D28: lo que se mandó con el PIN del gerente y perdió la respuesta (no se sabe si el SERVIDOR lo hizo). Nunca va a la cola
+ * (la cola lo subiría sin el PIN): aviso gris y la pantalla se recarga para enseñar cómo quedó.
+ */
+const val NO_SE_PUDO_CONFIRMAR = "No se pudo confirmar. Revisa la cuenta"
+
 /** D20: cómo se nombra en el aviso una apertura rechazada: «Mesa 5» o la cuenta «Juan» (ficha de barra). */
 fun nombreEnAvisoDeApertura(numero: String, esFicha: Boolean, nombreDeCuenta: String?): String =
     nombreDeCuenta?.trim()?.takeIf { esFicha && it.isNotEmpty() }?.let { "la cuenta «$it»" } ?: "«${etiquetaDeMesa(numero)}»"
