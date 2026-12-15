@@ -81,7 +81,7 @@ class TecladosDelClienteEnLaEscenaTest {
         onNodeWithText("WhatsApp").performClick()
         seVeEntero("5", "0", 533, tecla = 48f)
         fallaElEnvio(state)
-        seVeEntero("5", "0", 533, tecla = 48f)
+        seVeEntero("5", "0", 533, tecla = 40f)
     }
 
     @Test fun `en la D3 el teclado de correo deja ver su ultima fila, Atras y Enviar, y manda`() = enPantalla(853, 533) { state ->
