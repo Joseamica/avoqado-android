@@ -398,6 +398,7 @@ fun CheckoutScreen(
     var cuentaConSaldoPendiente by rememberSaveable { mutableStateOf<String?>(null) }
     var cuentaConSaldoVisible by rememberSaveable { mutableStateOf<String?>(null) }
     var cuentaQueQuedoAbierta by rememberSaveable { mutableStateOf<String?>(null) }
+    var saldoRegresado by rememberSaveable { mutableStateOf(false) }
     // hz:a5bfa5e4:D6 (plan B): del último abono con saldo, el `externalId` de su cuenta (para su comanda al quedar pagada) y lo que pagó.
     var externalIdDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
     /** Codex r3 #8: la cuenta de ese `externalId`. Otra cuenta que se abra aquí (un rechazo de otra venta) no hereda su folio. */
@@ -1445,9 +1446,16 @@ fun CheckoutScreen(
             onSalirConSaldoPendiente = { cuentaQueQuedoAbierta = id },
             onSalir = { cierre ->
                 cuentaConSaldoVisible = null; avisoDelAbono = null
+                saldoRegresado = cierre == com.avoqado.pos.payment.presentation.CierreDeCuenta.CANCELADA
                 if (cierre != com.avoqado.pos.payment.presentation.CierreDeCuenta.ABIERTA) externalIdDelAbono = null
             })
     }
+    if (saldoRegresado) AvoqadoSuccessToast(
+        message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO,
+        subtitle = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO_DETALLE,
+        onDismiss = { saldoRegresado = false },
+        durationMs = 4000L,
+    )
     cuentaQueQuedoAbierta?.takeIf { cuentaConSaldoVisible == null }?.let { id ->
         AvoqadoWarningToast(
             message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_QUEDO_ABIERTA,
