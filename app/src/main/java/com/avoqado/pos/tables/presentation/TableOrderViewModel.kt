@@ -3055,7 +3055,11 @@ class TableOrderViewModel @Inject constructor(
                     sinComanda += ruteo.omitidasSinComanda
                     // Lo de la cuenta sale como siempre (todas sus hojas juntas). Lo de una ronda en cola, hoja por hoja (Codex r3 R2 y
                     // r4 #2): el rechazo de su ronda se pregunta justo antes de CADA hoja; la anterior pudo tardar.
-                    val tandas = if (deLaColaEnGrupo) ruteo.plans.map { listOf(it) } else listOf(ruteo.plans)
+                    val tandas = if (deLaColaEnGrupo) {
+                        com.avoqado.pos.printing.data.enCadaImpresoraDeCocina(ruteo.plans, config, printerService).map { listOf(it) }
+                    } else {
+                        listOf(ruteo.plans)
+                    }
                     // El grupo de la cola es de UNA ronda: antes de cada hoja se pregunta si el SERVIDOR ya la rechazó.
                     val rondaDelGrupo = if (deLaColaEnGrupo) delGrupo.firstNotNullOfOrNull { rondaDe(it.externalId) } else null
                     for (tanda in tandas) {
@@ -3070,8 +3074,6 @@ class TableOrderViewModel @Inject constructor(
                             val r = comandaPrinter.printComandas(plans = planes, config = config, orderNumber = session.orderNumber, orderType = tipo)
                             intentadas += r.attempted
                             impresas += r.printed
-                            // hz:d97109a2:D3: salió en una impresora de cocina (o una copia) y faltó otra: no es «No se pudo reimprimir».
-                            if (r.printed == 0 && r.hojas > 0) hojasConCopiaFaltante++
                             sinImpresora += r.skippedNoPrinter
                             r.lastError?.let { ultimoError = it }
                             continue
@@ -3090,8 +3092,7 @@ class TableOrderViewModel @Inject constructor(
                             sinImpresora += r.skippedNoPrinter
                             r.lastError?.let { ultimoError = it }
                             if (r.printed == 0) {
-                                if (r.hojas > 0) { salioUna = true; faltoUna = true } // hz:d97109a2:D3: salió en una impresora y en otra no
-                                else if (!salioUna) intentadas += r.attempted else faltoUna = true
+                                if (!salioUna) intentadas += r.attempted else faltoUna = true
                                 break
                             }
                             salioUna = true

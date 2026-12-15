@@ -35,6 +35,7 @@ import com.avoqado.pos.kds.domain.foliosPorPreguntar
 import com.avoqado.pos.kds.domain.juntarPorFolio
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.EstadoDeComanda
+import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
@@ -1147,5 +1148,9 @@ class KDSViewModel @Inject constructor(
  * `null` significa que se atrapó una excepción o que no había nada que imprimir; en el KDS las
  * líneas nunca vienen vacías, así que un `null` aquí es un fallo. Se suelta, que es el lado
  * seguro: otro aparato lo intenta.
+ *
+ * hz:d97109a2:D3: sin estaciones, cada impresora de cocina de la caja saca la comanda COMPLETA. Si una la sacó y otra no
+ * contestó, la cocina ya la tiene: soltar el pedido la repetiría entera cada pocos minutos mientras la otra siga apagada.
  */
-internal fun laComandaSalio(estado: EstadoDeComanda?): Boolean = estado is EstadoDeComanda.Salio
+internal fun laComandaSalio(estado: EstadoDeComanda?): Boolean = estado is EstadoDeComanda.Salio ||
+    (estado is EstadoDeComanda.NoSalio && estado.algoSalio && estado.trabajo?.planes?.all { esImpresoraDeLaCaja(it.stationId) } == true)

@@ -27,11 +27,31 @@ private const val POS_INTERNAL_TYPE = "POS_INTERNAL"
  *  and whenever a routed plan's station can't be resolved from the config. */
 const val UNROUTED_STATION_LABEL = "SIN ESTACIÓN"
 
-/** Cómo se nombra en un aviso la comanda de un negocio sin estaciones de cocina (igual que el ticket del mostrador). */
+/** Cómo se nombra en un aviso la comanda de un negocio sin estaciones de cocina (su papel se titula «COCINA»). */
 private const val COCINA_SIN_ESTACIONES = "Cocina"
 
-/** Llave de `copiasPendientes` de UNA impresora cuando la comanda va a varias: el reintento sólo repite la que falló. */
-private const val LLAVE_DE_IMPRESORA = "impresora:"
+/** hz:d97109a2:D3: «estación» de una impresora de cocina de ESTA caja; nunca es un id del servidor. Ver [enCadaImpresoraDeCocina]. */
+private const val IMPRESORA_DE_LA_CAJA = "impresora:"
+
+fun esImpresoraDeLaCaja(stationId: String?): Boolean = stationId?.startsWith(IMPRESORA_DE_LA_CAJA) == true
+
+/** La misma regla que `sinImpresoraDeCocina`: una estación «Sin comanda» no es cocina. */
+private fun PrintConfig.sinEstacionesDeCocina() = stations.none { it.active && it.sendsComanda }
+
+/**
+ * hz:d97109a2:D3: en un negocio sin estaciones de cocina, lo que no lleva ruta va a TODAS las impresoras de cocina de la caja: la
+ * primera, que es la que ya salía siempre, y las demás que tienen prendido «Imprimir comandas automáticamente». Cada una recibe su
+ * propio plan, como si fuera una estación: así el reintento, «Volver a imprimir» y la libreta saben cuál falta sin nada nuevo.
+ * ponytail: una hoja por impresora; sus «Copias» no cuentan aquí porque son las mismas del ticket del cliente.
+ */
+fun enCadaImpresoraDeCocina(plans: List<TicketPlan>, config: PrintConfig, printerService: PrinterService): List<TicketPlan> {
+    if (!config.sinEstacionesDeCocina() || plans.none { it.stationId == null }) return plans
+    val cocina = printerService.getPrinters(PrinterRole.KITCHEN).filterIndexed { i, p -> i == 0 || p.autoPrintKitchenTickets }
+    if (cocina.size < 2) return plans
+    return plans.flatMap { plan ->
+        if (plan.stationId != null) listOf(plan) else cocina.map { plan.copy(stationId = IMPRESORA_DE_LA_CAJA + it.id) }
+    }
+}
 
 /**
  * PRINT_STATIONS — prints one kitchen comanda per station from the routing
@@ -60,15 +80,7 @@ class ComandaPrinter @Inject constructor(
          * Si ni la default ni la cocina local tienen impresora, [printComandas] la manda a la de la CAJA.
          */
         val deRespaldo: Boolean = false,
-        /**
-         * hz:d97109a2:D3: el negocio no tiene NINGUNA estación de cocina y esto no lleva ruta: la comanda va a todas las
-         * impresoras de cocina de la caja (ver [printComandas]), no sólo a la primera.
-         */
-        val aTodaLaCocina: Boolean = false,
     )
-
-    /** Una impresora a la que va un plan: con qué [llave] cuenta sus copias pendientes y cómo se llama si falla. */
-    private data class Destino(val printer: SavedPrinter, val llave: String?, val etiqueta: String)
 
     /**
      * Cascade: unrouted (stationId == null) OR a deleted/unknown station → "SIN ESTACIÓN".
@@ -97,10 +109,13 @@ class ComandaPrinter @Inject constructor(
         val deRespaldo = station?.respaldoLocal == true
         val printerId = if (deRespaldo) impresoraDeLaDefault(config) else station?.printerId
         val printerInfo = printerId?.let { pid -> config.printers.firstOrNull { it.id == pid } }
-        val savedPrinter = printerInfo?.toKitchenSavedPrinter(internalPrinter)
-        // La misma regla que `sinImpresoraDeCocina`: una estación «Sin comanda» no es cocina.
-        val aTodaLaCocina = plan.stationId == null && config.stations.none { it.active && it.sendsComanda }
-        val stationLabel = station?.name ?: if (aTodaLaCocina) COCINA_SIN_ESTACIONES else UNROUTED_STATION_LABEL
+        // Si esa impresora ya se quitó de la caja, cae al respaldo de siempre (la primera de cocina).
+        val deLaCaja = plan.stationId?.takeIf(::esImpresoraDeLaCaja)?.let { id ->
+            printerService.getPrinters(PrinterRole.KITCHEN).firstOrNull { IMPRESORA_DE_LA_CAJA + it.id == id }
+        }
+        val savedPrinter = deLaCaja ?: printerInfo?.toKitchenSavedPrinter(internalPrinter)
+        val tituloCocina = esImpresoraDeLaCaja(plan.stationId) || (plan.stationId == null && config.sinEstacionesDeCocina())
+        val stationLabel = station?.name ?: deLaCaja?.name ?: if (tituloCocina) COCINA_SIN_ESTACIONES else UNROUTED_STATION_LABEL
 
         val ticket = KitchenTicketData(
             orderNumber = orderNumber,
@@ -119,7 +134,7 @@ class ComandaPrinter @Inject constructor(
             serverName = serverName,
             stationName = when {
                 deRespaldo -> KitchenDeliveryPolicy.encabezadoDeRespaldo(stationLabel)
-                aTodaLaCocina -> null // se titula «COCINA», como la venta de mostrador sin tiempos
+                tituloCocina -> null // se titula «COCINA», como la venta de mostrador sin tiempos
                 else -> stationLabel
             },
             encabezado = encabezado,
@@ -131,29 +146,12 @@ class ComandaPrinter @Inject constructor(
             stationLabel = stationLabel,
             ticket = ticket,
             deRespaldo = deRespaldo,
-            aTodaLaCocina = aTodaLaCocina,
         )
     }
 
     /** La impresora de la estación default (activa), o `null`. La usa sólo el papel de respaldo. */
     private fun impresoraDeLaDefault(config: PrintConfig): String? =
         config.defaultStationId?.let { d -> config.stations.firstOrNull { it.id == d && it.active } }?.printerId
-
-    /**
-     * Las impresoras de cocina de ESTA caja cuando el panel no tiene estaciones: la primera, que es la que ya salía siempre
-     * aunque no tenga prendido «Imprimir comandas automáticamente», y las demás que sí lo tienen.
-     * Si [copiasPendientes] trae impresoras (es un reintento), sólo ésas; si ya ninguna existe, todas: una hoja repetida es
-     * mejor que ninguna.
-     * ponytail: sale UNA hoja en cada una, como hasta hoy en este camino; las «Copias» de la impresora sólo las usa el ticket
-     * del mostrador sin tiempos, porque son las mismas del ticket del cliente y en una impresora compartida se duplicaría la comanda.
-     */
-    private fun todaLaCocina(copiasPendientes: Map<String?, Int>): List<Destino> {
-        val todas = (
-            listOfNotNull(printerService.getDefaultPrinter(PrinterRole.KITCHEN)) +
-                printerService.getPrinters(PrinterRole.KITCHEN).filter { it.autoPrintKitchenTickets }
-            ).distinctBy { it.id }.map { Destino(it, LLAVE_DE_IMPRESORA + it.id, it.name) }
-        return todas.filter { it.llave in copiasPendientes }.ifEmpty { todas }
-    }
 
     /**
      * Print one comanda per station. Each plan is wrapped independently — a failing
@@ -257,39 +255,21 @@ class ComandaPrinter @Inject constructor(
         val skippedPlans = mutableListOf<TicketPlan>()
         val failedPlans = mutableListOf<TicketPlan>()
         val copiasQueFaltan = mutableMapOf<String?, Int>()
-        fun anotarFalla(etiqueta: String, plan: TicketPlan, e: Exception) {
-            lastError = e.message
-            failedStations += etiqueta
-            // 🔴 Sin esto, el error de una impresora vive y muere en la LAN del local:
-            // ni el dashboard ni nosotros podemos verlo. Fue lo que hizo que diagnosticar
-            // «la impresora se desconecta» costara una sesión entera.
-            runCatching {
-                FirebaseCrashlytics.getInstance().apply {
-                    setCustomKey("estacion", etiqueta)
-                    setCustomKey("impresora", plan.stationId ?: "sin-estacion")
-                    recordException(e)
-                }
-            }
-            Log.e(TAG, "❌ Comanda print failed for station='${plan.stationId}': ${e.message}", e)
-        }
-        for (plan in plans) {
+        // Un reintento (trae copias pendientes) ya sabe a cuál va; uno guardado por una versión anterior sigue pidiendo UNA hoja.
+        val planes = if (copiasPendientes.isEmpty()) enCadaImpresoraDeCocina(plans, config, printerService) else plans
+        for (plan in planes) {
             // La etiqueta se conoce ANTES de intentar imprimir, para que un fallo también
             // sepa decir de QUÉ estación era la comanda que no salió.
             var stationLabel = UNROUTED_STATION_LABEL
             try {
                 val resolved = resolve(plan, config, orderNumber, orderType, serverName, comboNames, internalPrinter, encabezado)
                 stationLabel = resolved.stationLabel
-                val destinos = if (resolved.aTodaLaCocina) {
-                    todaLaCocina(copiasPendientes)
-                } else {
-                    val printer = resolved.savedPrinter
-                        ?: printerService.getDefaultPrinter(PrinterRole.KITCHEN)
-                        // Etapa 3 del KDS (3.4): el respaldo es el ÚLTIMO papel que hay — sin default ni cocina local, sale en
-                        // la impresora de la caja. Sólo el respaldo: una estación de impresora sin impresora se salta como hoy.
-                        ?: if (resolved.deRespaldo) printerService.getDefaultPrinter(PrinterRole.RECEIPT) else null
-                    listOfNotNull(printer?.let { Destino(it, plan.stationId, stationLabel) })
-                }
-                if (destinos.isEmpty()) {
+                val printer = resolved.savedPrinter
+                    ?: printerService.getDefaultPrinter(PrinterRole.KITCHEN)
+                    // Etapa 3 del KDS (3.4): el respaldo es el ÚLTIMO papel que hay — sin default ni cocina local, sale en
+                    // la impresora de la caja. Sólo el respaldo: una estación de impresora sin impresora se salta como hoy.
+                    ?: if (resolved.deRespaldo) printerService.getDefaultPrinter(PrinterRole.RECEIPT) else null
+                if (printer == null) {
                     Log.w(
                         TAG,
                         "⚠️ No printer resolved for station='${resolved.stationLabel}' and no default " +
@@ -299,40 +279,45 @@ class ComandaPrinter @Inject constructor(
                     skippedPlans += plan
                     continue
                 }
-                var tronoAlguna = false
-                for (destino in destinos) {
-                    // Las copias se cuentan UNA A UNA: si la tercera truena, el reintento tiene que
-                    // mandar sólo la tercera, no las tres.
-                    val aEntregar = copiasPendientes[destino.llave] ?: copiasPendientes[plan.stationId] ?: resolved.copies
-                    var entregadas = 0
-                    try {
-                        repeat(aEntregar) {
-                            printerService.printKitchenTicket(resolved.ticket, destino.printer)
-                            entregadas++
-                            hojas++
-                        }
-                        Log.d(TAG, "✅ Printed comanda for station='${resolved.stationLabel}' on ${destino.printer.displayAddress}")
-                    } catch (e: PermisoParaImprimirVencido) {
-                        throw e
-                    } catch (e: Exception) {
-                        // Una impresora que no contesta no detiene a las demás: el plan queda pendiente sólo para ella.
-                        copiasQueFaltan[destino.llave] = (aEntregar - entregadas).coerceAtLeast(1)
-                        tronoAlguna = true
-                        anotarFalla(destino.etiqueta, plan, e)
+                // Las copias se cuentan UNA A UNA: si la tercera truena, el reintento tiene que
+                // mandar sólo la tercera, no las tres.
+                val aEntregar = copiasPendientes[plan.stationId] ?: resolved.copies
+                var entregadas = 0
+                try {
+                    repeat(aEntregar) {
+                        printerService.printKitchenTicket(resolved.ticket, printer)
+                        entregadas++
+                        hojas++
                     }
+                } catch (e: Exception) {
+                    copiasQueFaltan[plan.stationId] = (aEntregar - entregadas).coerceAtLeast(1)
+                    throw e
                 }
-                if (tronoAlguna) failedPlans += plan else printed++
+                printed++
+                Log.d(TAG, "✅ Printed comanda for station='${resolved.stationLabel}' on ${printer.displayAddress}")
             } catch (e: PermisoParaImprimirVencido) {
                 // D661 · Ruling 50: no es una impresora caída. Sólo pasa antes del primer byte del trabajo (el primer «sí» se queda), así
                 // que se suelta ENTERO: ni las demás estaciones, ni «la libreta» (que avisaría «no salió» al gerente), ni Crashlytics.
                 throw e
             } catch (e: Exception) {
+                lastError = e.message
+                failedStations += stationLabel
                 failedPlans += plan
-                anotarFalla(stationLabel, plan, e)
+                // 🔴 Sin esto, el error de una impresora vive y muere en la LAN del local:
+                // ni el dashboard ni nosotros podemos verlo. Fue lo que hizo que diagnosticar
+                // «la impresora se desconecta» de Testarudo costara una sesión entera.
+                runCatching {
+                    FirebaseCrashlytics.getInstance().apply {
+                        setCustomKey("estacion", stationLabel)
+                        setCustomKey("impresora", plan.stationId ?: "sin-estacion")
+                        recordException(e)
+                    }
+                }
+                Log.e(TAG, "❌ Comanda print failed for station='${plan.stationId}': ${e.message}", e)
             }
         }
         return Result(
-            attempted = plans.size,
+            attempted = planes.size,
             printed = printed,
             skippedNoPrinter = skippedStations.size,
             lastError = lastError,

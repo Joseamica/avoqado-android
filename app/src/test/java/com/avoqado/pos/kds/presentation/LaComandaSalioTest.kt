@@ -1,6 +1,9 @@
 package com.avoqado.pos.kds.presentation
 
 import com.avoqado.pos.printing.data.EstadoDeComanda
+import com.avoqado.pos.printing.data.TrabajoPendiente
+import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.TicketPlan
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -31,5 +34,21 @@ class LaComandaSalioTest {
     @Test
     fun `un Insistiendo todavia no es una comanda impresa`() {
         assertFalse(laComandaSalio(EstadoDeComanda.Insistiendo(2, 6, listOf("Cocina"), "ORD-1")))
+    }
+
+    /** hz:d97109a2:D3: sin estaciones cada impresora saca la comanda completa; con estaciones, a la que falta nadie le avisó. */
+    @Test
+    fun `D3 salio completa en una impresora de cocina y fallo otra, se confirma y no se repite`() {
+        fun aMedias(estacion: String, algoSalio: Boolean = true) = EstadoDeComanda.NoSalio(
+            listOf("Barra"), "no contesta", "ORD-1", algoSalio = algoSalio,
+            trabajo = TrabajoPendiente(
+                planes = listOf(TicketPlan(stationId = estacion, unrouted = true, lines = emptyList())),
+                config = PrintConfig(), orderNumber = "ORD-1", orderType = "En tienda",
+                serverName = null, comboNames = emptyMap(), venueId = null, orderId = null,
+            ),
+        )
+        assertTrue(laComandaSalio(aMedias("impresora:2")))
+        assertFalse(laComandaSalio(aMedias("impresora:2", algoSalio = false)))
+        assertFalse(laComandaSalio(aMedias("st_barra")))
     }
 }

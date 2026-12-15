@@ -401,19 +401,6 @@ class TableOrderReprintComandasTest {
         assertEquals("Comanda reimpresa", vm.actionMessage.value)
     }
 
-    /** hz:d97109a2:D3: sin estaciones sale en todas las de cocina; si una no contesta, la otra ya tiene su hoja. */
-    @Test
-    fun `salio en una impresora de cocina y en la otra no, se dice que falto una copia`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
-            ok(attempted = 1, printed = 0).copy(hojas = 1, lastError = "timeout")
-
-        val vm = buildVm(config = PrintConfig(), defaultKitchenPrinter = impresoraCocina)
-        vm.reprintComandas()
-
-        assertTrue(vm.actionIsError.value)
-        assertEquals("Salió la comanda, pero faltó una de sus copias", vm.actionMessage.value)
-    }
-
     // MARK: - D18: reimprimir y marchar rutean por la CATEGORÍA, igual que la primera impresión
 
     /**

@@ -622,8 +622,19 @@ class ComandaPrinterTest {
         assertEquals(listOf("1", "2"), salieron.map { it.first })
         // Sin nombre de estación el papel se titula «COCINA», como el del mostrador sin tiempos.
         assertTrue(salieron.all { it.second.stationName == null })
-        assertEquals(1, r.printed)
-        assertEquals(2, r.hojas)
+        assertEquals(2, r.attempted)
+        assertEquals(2, r.printed)
+    }
+
+    @Test
+    fun `D3 con una sola impresora de cocina el plan no cambia`() = runTest {
+        guardadas(deCocina("1"))
+        papeles("1")
+
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf(sinRuta), r.failedPlans)
+        assertEquals(listOf("Cocina"), r.failedStations)
     }
 
     @Test
@@ -661,49 +672,54 @@ class ComandaPrinterTest {
     @Test
     fun `D3 si una truena la otra si sale, se dice cual fallo y el reintento solo va a esa`() = runTest {
         guardadas(deCocina("1"), deCocina("2"))
-        papeles("1")
+        papeles("2")
 
         val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
 
-        assertEquals(1, r.hojas)
-        assertEquals(0, r.printed)
-        assertEquals(listOf(sinRuta), r.failedPlans)
-        assertEquals(listOf("Impresora 1"), r.failedStations)
+        assertEquals(1, r.printed)
+        assertEquals(listOf("Impresora 2"), r.failedStations)
 
         val segunda = papeles()
         val r2 = comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
 
-        assertEquals("la que ya salió no se repite", listOf("1"), segunda.map { it.first })
-        assertEquals(1, r2.printed)
+        assertEquals("la que ya salió no se repite", listOf("2"), segunda.map { it.first })
         assertEquals(emptyList<TicketPlan>(), r2.failedPlans)
     }
 
     @Test
-    fun `D3 si truenan las dos el plan se reintenta una vez y en las dos`() = runTest {
+    fun `D3 si el panel agrega una estacion antes del reintento, la hoja sale en la que faltaba`() = runTest {
         guardadas(deCocina("1"), deCocina("2"))
-        papeles("1", "2")
-
+        papeles("2")
         val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
 
-        assertEquals(listOf(sinRuta), r.failedPlans)
-        assertEquals(listOf("Impresora 1", "Impresora 2"), r.failedStations)
         val segunda = papeles()
-        comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
-        assertEquals(listOf("1", "2"), segunda.map { it.first })
+        comandaPrinter.printComandas(r.failedPlans, config, "1234", copiasPendientes = r.copiasPendientes)
+
+        assertEquals(listOf("2"), segunda.map { it.first })
     }
 
-    /** Cambiaron la impresora averiada por otra (id nuevo) y tocan «Volver a imprimir»: mejor una hoja repetida que ninguna. */
     @Test
-    fun `D3 si la que falto ya no existe, el reintento sale en las que hay`() = runTest {
+    fun `D3 si la que falto ya se quito de la caja, sale una hoja en la primera de cocina`() = runTest {
         guardadas(deCocina("1"), deCocina("2"))
-        papeles("1")
+        papeles("2")
         val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
 
-        guardadas(deCocina("2"), deCocina("3"))
+        guardadas(deCocina("1"), deCocina("3"))
         val segunda = papeles()
         comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
 
-        assertEquals(listOf("2", "3"), segunda.map { it.first })
+        assertEquals(listOf("1"), segunda.map { it.first })
+    }
+
+    /** Guardado en la libreta por la versión anterior: sin estación y con su copia pendiente. Actualizar no lo multiplica. */
+    @Test
+    fun `D3 un pendiente de la version anterior sigue pidiendo una sola hoja`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234", copiasPendientes = mapOf(null to 1))
+
+        assertEquals(listOf("1"), salieron.map { it.first })
     }
 
     // MARK: - Etapa 3 del KDS (3.4): papel de RESPALDO de una estación «sólo pantalla»
