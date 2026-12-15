@@ -19,6 +19,7 @@ import com.avoqado.pos.transactions.presentation.imprimirTicketDelCobro
 import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.orders.data.Lectura
 import com.avoqado.pos.orders.data.OrdersRepository
 import com.avoqado.pos.orders.data.lecturaDe
@@ -57,7 +58,8 @@ internal const val TICKET_SIN_RED = "Sin conexión: el ticket se trae del servid
  */
 internal val PUESTOS_CON_PAYMENTS_READ =
     setOf("WAITER", "VIEWER", "HOST", "KITCHEN", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
-internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra venta. Cierra y vuelve a abrir el pedido."
+internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra cuenta. Cierra y vuelve a abrir la cuenta."
+internal const val TICKET_DE_LA_VENTA_SIN_RESPUESTA = "No se pudo traer el ticket de la venta. Revisa la conexión e inténtalo de nuevo."
 internal const val TICKET_NO_DISPONIBLE = "No se pudo traer el ticket de este cobro. Inténtalo de nuevo."
 
 /**
@@ -114,6 +116,8 @@ class OrdersViewModel @Inject constructor(
     private val printerService: PrinterService? = null,
     private val printConfigRepository: PrintConfigRepository? = null,
     private val roleManager: RoleManager? = null,
+    /** hz:d97109a2:D2: la lectura con que se arma el ticket de toda la venta, la misma del ticket final del cobro. */
+    private val cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
 ) : ViewModel() {
 
     // MARK: - Refresco (spec estrategia-de-refresco)
@@ -340,7 +344,7 @@ class OrdersViewModel @Inject constructor(
         if (_isReimprimiendoComanda.value) return
         val order = selectedOrder.value?.takeIf { it.id == orderId }
         if (order == null) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No se encontró el pedido para reimprimir")
+            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No se encontró la cuenta para reimprimir")
             return
         }
 
@@ -372,7 +376,7 @@ class OrdersViewModel @Inject constructor(
             ?: emptyList()
 
         if (lineas.isEmpty()) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay artículos para reimprimir en este pedido")
+            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay artículos para reimprimir en esta cuenta")
             return
         }
 
@@ -479,12 +483,36 @@ class OrdersViewModel @Inject constructor(
     }
 
     /**
+     * hz:d97109a2:D2 (regla del mercado: Toast, Lightspeed, Fudo y Soft Restaurant reimprimen la venta entera): ¿se ofrece el ticket de
+     * toda la venta? Sólo pagada en dos o más partes (el anticipo en línea es una), sin devoluciones, y no de plataforma ni de venta de
+     * tarjetas de regalo, que no arman el completo ([com.avoqado.pos.payment.presentation.reciboFinalDeLaCuenta]).
+     */
+    fun ofreceTicketDeLaVenta(order: OrderDetail): Boolean {
+        if (cuentas == null || order.paymentStatus != "PAID" || order.refundState != "NONE" || order.esCuentaDeTarjetas ||
+            order.source in com.avoqado.pos.payment.data.fuentesDePlataforma
+        ) return false
+        val cobros = cobrosConTicket(order).filter { it.amount > 0 || it.tipAmount > 0 }
+        val enLinea = (order.pagadoEnLineaCents ?: 0).coerceAtLeast(0)
+        if (cobros.isEmpty() || cobros.size + (if (enLinea > 0) 1 else 0) < 2) return false
+        // Codex r6 #3: si los pagos no suman la venta (un cobro de más) el papel no se arma: no se ofrece un botón que dirá que no.
+        val total = order.preBillBalance?.orderTotalCents ?: return false
+        return kotlin.math.abs(cobros.sumOf { it.amount.aCentavos() + it.tipAmount.aCentavos() } + enLinea - total) <= 1
+    }
+
+    /** Un solo papel con los productos y todas las formas de pago; su liga y su QR son los del último cobro, como al terminar de cobrar. */
+    fun imprimirTicketDeLaVenta(orderId: String) {
+        val order = selectedOrder.value?.takeIf { it.id == orderId && ofreceTicketDeLaVenta(it) } ?: return
+        val ultimo = cobrosConTicket(order).filter { it.amount > 0 }.maxByOrNull { it.createdAt } ?: return
+        imprimirTicket(orderId, ultimo.id, deLaVenta = true)
+    }
+
+    /**
      * Imprime el ticket de UN cobro en la(s) impresora(s) de recibos de esta caja, con la MISMA reimpresión de Ventas
      * ([imprimirTicketDelCobro]). Una venta pagada en partes da un botón por parte, como Ventas (Codex código r2 #4 y #5:
      * imprimirlos de un jalón obligaba a recordar cuáles ya salieron). Sin red no imprime: el ticket exacto lo da el servidor,
      * y se dice en ámbar.
      */
-    fun imprimirTicket(orderId: String, paymentId: String) {
+    fun imprimirTicket(orderId: String, paymentId: String, deLaVenta: Boolean = false) {
         if (_imprimiendoTicket.value) return
         val transacciones = transactionRepository ?: return
         val impresoras = printerService ?: return
@@ -495,15 +523,24 @@ class OrdersViewModel @Inject constructor(
             try {
                 val lectura = transacciones.leerDetalle(cobro.id, secureStorage.userId, secureStorage.venueId)
                 val transaccion = lectura.transaccion?.takeIf { it.id == cobro.id }
+                val venta = if (deLaVenta) secureStorage.venueId?.let { cuentas?.cuentaEnSegundoPlano(it, orderId) } else null
                 // Codex código r3 #4: si el cobro ya es de otra venta (lo movieron), su papel diría otro folio: no se imprime.
                 val deOtraVenta = transaccion?.orderNumber != null && order.orderNumber.isNotBlank() && transaccion.orderNumber != order.orderNumber
                 _avisoDelTicket.value = AvisoDelTicket(
                     orderId,
                     when {
                         deOtraVenta -> ResultadoDeReimpresion(TICKET_DE_OTRA_VENTA, TonoDelAviso.ERROR)
+                        deLaVenta && transaccion != null && venta == null ->
+                            ResultadoDeReimpresion(TICKET_DE_LA_VENTA_SIN_RESPUESTA, TonoDelAviso.AVISO)
                         transaccion != null -> imprimirTicketDelCobro(
                             transaccion, transacciones, impresoras, secureStorage.venueName ?: "Avoqado",
-                        )
+                        ) { base ->
+                            // Sin el nombre del cobro: el de cada forma de pago lo da la cuenta («Vales», no «Otro»).
+                            if (venta == null) base
+                            else com.avoqado.pos.payment.presentation.reciboFinalDeLaCuenta(
+                                base.copy(paymentMethod = null), venta, cobro.id,
+                            )
+                        }
                         lectura.sinRespuesta -> ResultadoDeReimpresion(TICKET_SIN_RED, TonoDelAviso.AVISO)
                         else -> ResultadoDeReimpresion(TICKET_NO_DISPONIBLE, TonoDelAviso.ERROR)
                     },

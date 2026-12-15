@@ -756,5 +756,5 @@ data class CobroDeOtraSucursal(val cobro: PendingPaymentEntity, val sucursal: St
 
 /** D52: qué hacer con un cobro de otra sucursal. Sin botones: los permisos son por sucursal. PURA. */
 fun textoDeCobroDeOtraSucursal(sucursal: String?): String =
-    if (sucursal != null) "Es de $sucursal. Cambia a $sucursal para resolverla (Más › Cambiar de establecimiento)."
+    if (sucursal != null) "Es de $sucursal. Cambia a $sucursal para resolverla (Más › Sucursal)."
     else "Es de otra sucursal a la que esta sesión no tiene acceso: avisa a un gerente de esa sucursal."

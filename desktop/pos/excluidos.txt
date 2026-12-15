@@ -7,7 +7,7 @@
 # reemplazo (o anota lo que escritorio todavía no tiene) y SÓLO DESPUÉS corre `./gradlew -p desktop :pos:actualizarHuellas`.
 # Un renglón sin huella también truena. Prueba de las alarmas: desktop/herramientas/probar-huellas.sh.
 com/avoqado/pos/AvoqadoApp.kt                                   # sin reemplazo: Application de Android; su onCreate se replica en escritorio/Arranque.kt | huella: 3d78ab473cfce579fff844cad959082037fdd134dee46df33993eaebdbba1b4a
-com/avoqado/pos/MainActivity.kt                                 # sin reemplazo: su setContent se replica en escritorio/AppEscritorio.kt | huella: 08877dcb4e7d44bb5494ef286bc46e1c9285ba7b0137b1b8fdb53272bbe1224e
+com/avoqado/pos/MainActivity.kt                                 # sin reemplazo: su setContent se replica en escritorio/AppEscritorio.kt | huella: c58437dea18dec956636dd85a141883e2021121f6e524ca0c9bc08ccb4f63cb6
 com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt      # sin reemplazo: Activity de la segunda pantalla | huella: 7cf62beb1eaef41494852d6aedef11276dfbcb54da81910ffd44ea32be011df5
 com/avoqado/pos/kiosk/system/KioskBootReceiver.kt               # sin reemplazo: arranque al encender la tablet | huella: f92c93d636048e972628ef4629f97bf3c1d8cc2c769ee095d8dd2f2232f715d8
 com/avoqado/pos/core/data/local/database/AvoqadoDatabaseMigrations.kt   # reemplazo: copia generada con los imports cambiados (build/generated/migraciones) | huella: 78b9f238df4dcfa62dbcf470743d83b63e33ef9a2022ec8ea59d925e38496941
@@ -24,7 +24,7 @@ com/avoqado/pos/printing/data/SunmiInnerPrinter.kt              # reemplazo: imp
 com/avoqado/pos/printing/data/UsbPrinterManager.kt              # reemplazo: USB host de Android | huella: 940752b42e8fc20a9363fe4c04c6b8ee2e6f8605e66edc1f2cf8ae95a3e99730
 com/avoqado/pos/printing/data/AreaTicketPdfGenerator.kt         # reemplazo: android.graphics.pdf | huella: 568ac1dc894b10ba5ff166b9fee1561f2f53c1474bc41c6218d168c23793900d
 com/avoqado/pos/scale/UsbSerialScaleManager.kt                  # reemplazo: báscula por un puerto COM de Windows (escritorio/bascula/), misma lógica de tramas | huella: 71997fa94f2cfa6a6d94f3b90298c8cd20aa8924f416407d79d5c6c7f27ed315
-com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: bfe4e802aaf0166fb198306b39507e4a5a87f5abbfd9dda3962000ca6f465a54
+com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: f2bc8f89e4ec87ef3a71b1ce53839258b02262e0f29a1f2d80eb37e592e87295
 com/avoqado/pos/settings/domain/ScreenPinningManager.kt         # reemplazo: fijar pantalla (modo kiosco) de Android | huella: d23efb3da30e0a9846ac6f9183d9b6504d24ed380120d25a604d577a8e240228
 com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: CameraX (selfie de entrada); en la PC la entrada queda «Sin foto» | huella: 100b7b87012b167df527ac2fd0b293a347cf3590e7ee9c6eb0bb28eb5494969d
 #
@@ -43,3 +43,4 @@ com/avoqado/pos/maquina/di/MaquinaModule.kt # reemplazo: la credencial de la má
 com/avoqado/pos/bloqueo/VentanaDelCandado.kt # reemplazo: ComponentDialog y AbstractComposeView no existen en escritorio; allá el candado es una ventana propia sin bordes, siempre encima, que sigue a la de la caja (hz:5e806e4b) | huella: 1c605767fffc80e831df3806d787050a31a94393843f517ac87c5d9dad990688
 
 com/avoqado/pos/dactilar/di/DactilarModule.kt # reemplazo: el lector de huellas U.are.U 4500 por USB (módulo :lector4500) y SourceAFIS; Android dice «sin lector» y no compara; el almacén de huellas (AlmacenDactilar) es el mismo código en las dos (hz:45c542ef:D1) | huella: 5b6f0137db3dd3059dd3a4b47cf278131e6a821b13ff55183f8673528dac0eb4
+com/avoqado/pos/payment/presentation/SonidoDeNoCobro.kt          # reemplazo: sin ToneGenerator; toca «Windows Critical Stop.wav» (sin él, el bip) | huella: 1895e1ea54ab2b3c6eaef170ac36a3d3fa886265b58bee2fa58bb9ee7afbb72d

@@ -713,7 +713,7 @@ class SyncOutbox @Inject constructor(
                                     tableDrafts.promote(row.venueId, local, order)
                                 }
                             } catch (e: Exception) {
-                                val message = "No se pudo recuperar el pedido guardado. No se borró; se intentará de nuevo."
+                                val message = "No se pudo recuperar la cuenta guardada. No se borró; se intentará de nuevo."
                                 dao.resolve(ack.id, SyncIntentEntity.STATUS_PENDING, LOCAL_DRAFT_RECOVERY_FAILED, message, null)
                                 val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)["localOrderId"] }.getOrNull()
                                 val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { "localOrderId" to it }).toMap())

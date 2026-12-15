@@ -206,7 +206,7 @@ class TablesCobroDelPlanoTest {
             assertNull(subject.prepararPreCuenta(table))
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
             assertNull(subject.prepararPreCuenta(table))
-            assertEquals(TableActionState.Error("La cuenta no se pudo leer del servidor: la pre-cuenta sale cuando vuelva la conexión."), subject.actionState.value)
+            assertEquals(TableActionState.Error("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión."), subject.actionState.value)
         } finally { subject.viewModelScope.cancel() }
     }
 

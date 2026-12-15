@@ -1,9 +1,9 @@
 package com.avoqado.pos.reservations.presentation.components
 
+import com.avoqado.pos.designsystem.theme.LocalEsOscuro
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -37,7 +37,7 @@ fun ClassSessionBlock(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val bg = if (isSystemInDarkTheme()) ClassSessionContainerDark else ClassSessionContainerLight
+    val bg = if (LocalEsOscuro.current) ClassSessionContainerDark else ClassSessionContainerLight
     val fg = ClassSessionContent
     val remaining = (session.capacity - session.enrolled).coerceAtLeast(0)
     // Una clase cancelada se ve atenuada y tachada, como en el DASHBOARD, y sin el cupo: el título tachado se queda con todo

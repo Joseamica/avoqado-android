@@ -15,6 +15,15 @@ internal object PestanaDeLaBarra {
     fun marcada(deLaRuta: MainTab?, ultima: MainTab, visibles: List<MainTab>, inicio: MainTab): MainTab =
         deLaRuta ?: ultima.takeIf { it in visibles } ?: inicio
 
+    /**
+     * ¿Está a la vista el cobro de «Cobrar»? Entonces la barra se esconde, como en Mesas, Pedidos en línea y Square (hz:7fab3d27:D3):
+     * la cajera sale con la ✕ o «Cancelar», y no abre otro cobro encima. Sólo en la ruta de Cobrar: si un aviso la llevó a otra
+     * pantalla con el cobro abierto, la barra es su camino de regreso. Y no si apagaron las ventas de la sucursal: ahí Cobrar enseña
+     * sólo el aviso, sin cobro ni otra salida (Codex r1 #1).
+     */
+    fun cobrandoEnCobrar(cobroAbierto: Boolean, ruta: String?, sucursalSinVentas: Boolean): Boolean =
+        cobroAbierto && !sucursalSinVentas && ruta == MainTab.CHECKOUT.route
+
     enum class AlTocar { NAVEGAR, VOLVER_A_SU_RAIZ }
 
     /** Tocar la pestaña ya marcada con una pantalla encima regresa a su raíz en vez de restaurar la pila. */

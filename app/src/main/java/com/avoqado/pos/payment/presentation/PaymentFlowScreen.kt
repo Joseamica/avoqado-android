@@ -58,6 +58,7 @@ import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -121,6 +122,14 @@ fun PaymentFlowScreen(
      * `PEDIDO_EN_LINEA`: el cobro es de [resumeOrderId] aunque una mesa haya quedado en PAYING.
      */
     origen: com.avoqado.pos.payment.domain.OrigenDelCobro = com.avoqado.pos.payment.domain.OrigenDelCobro.NORMAL,
+    /**
+     * hz:a5bfa5e4:D6 (plan B): tras un ABONO con saldo (falta algo) no se enseña el recibo: después de la palomita se llama con el cobro y
+     * se cierra como con «Venta nueva», para que quien abrió el cobro siga con la cuenta. Lo pasa sólo quien sabe seguir con ella (Cobrar
+     * y la ventana de la cuenta). null = el recibo de siempre. Una mesa sigue su camino.
+     */
+    alSaltarReciboDeSaldo: ((com.avoqado.pos.giftcards.data.CobroConSaldo) -> Unit)? = null,
+    /** hz:a5bfa5e4:D6 (plan B): [resumeOrderId] nació de un abono con saldo; ver `PaymentFlowViewModel.startPaymentFlow`. */
+    cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null,
     /**
      * La «apertura» de este cobro cuando quien lo abre la guarda en su ViewModel (vive más que esta composición: p. ej. la
      * superposición de «Más» se cierra al recrearse la Activity y vuelve a abrirse). null = la de siempre, en un
@@ -190,8 +199,10 @@ fun PaymentFlowScreen(
     }
     // Salir del cobro sin cobrar (calificación, propina, elegir método): si ESTE cobro ya armó la cuenta de los vales (una
     // tarjeta rechazada, por ejemplo), se suelta, igual que con «Cancelar» (Codex r4 #6).
-    val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel() }
+    val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel(); viewModel.quitarBotonesDelCliente() }
     val state by viewModel.state.collectAsState()
+    // Ajustes › Sonidos: lo que ya sonó vive aquí arriba, antes de las hojas que reemplazan la pantalla (Codex código r2 #3).
+    val tonoSonado = rememberTonoSonado(claveDelTonoDelCobro(state))
     val pagoMixtoDisponible by viewModel.pagoMixtoDisponible.collectAsState()
     val cuentaMixta by viewModel.estadoDeLaCuenta.collectAsState()
     val preparacionActual by viewModel.preparacionDeMesa.collectAsState()
@@ -213,7 +224,11 @@ fun PaymentFlowScreen(
     // D7 v18: girar el aparato no es salir (como `CheckoutScreen`): no anula toques ni detiene la tarjeta.
     val actividad = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     androidx.compose.runtime.DisposableEffect(viewModel) {
-        onDispose { viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true) }
+        viewModel.alAparecer() // hz:7fab3d27:D1: la pantalla del cliente es del cobro a la vista
+        onDispose {
+            viewModel.alDesaparecer()
+            viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true)
+        }
     }
     // I1: el «no» de la puerta con red, neutro (nunca la pantalla roja): se lee, se cierra y se sale del cobro sin cobrar.
     val avisoDeLaPuerta by viewModel.avisoDeLaPuerta.collectAsState()
@@ -458,7 +473,7 @@ fun PaymentFlowScreen(
     val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
     val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
-        if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; return@LaunchedEffect }
+        if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; viewModel.volverALaVista(); return@LaunchedEffect }
         if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
@@ -483,6 +498,7 @@ fun PaymentFlowScreen(
             alNoPasarLaPuerta = alNoPasarLaPuerta,
             dineroConocido = dineroConocido,
             saldoLeidoDeLaCuenta = saldoLeidoDeLaCuenta,
+            cuentaNacidaDeSaldo = cuentaNacidaDeSaldo,
             soloConConexion = soloConConexion,
             habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
             continuacionDePagoMixto = continuacionDePagoMixto,
@@ -577,6 +593,9 @@ fun PaymentFlowScreen(
             // «botón» para TalkBack (y las pruebas no veían sus partes). Este bloqueo no toca la accesibilidad.
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
+        // Ajustes › Sonidos: el tono del aviso rojo de la terminal. Aquí (pasadas las hojas que tapan el cobro) y no dentro del
+        // aviso, para que acomodar la pantalla no lo repita (Codex código r1 #2).
+        TonoDeNoCobro(claveDelTonoDelCobro(state), tonoSonado)
         val abonoAbierto = idDelPagoAbierto?.let { id -> cuentaMixta?.pagos?.firstOrNull { it.paymentId == id } }
         val montoDeTarjeta = montoParaTerminal
         if (abonoAbierto != null && puedeEditarPreparacion(state)) {
@@ -911,8 +930,26 @@ fun PaymentFlowScreen(
                     ?: "${currentState.totalAmount}-${currentState.method}-${currentState.isQueued}"
                 var splashDone by rememberSaveable(splashKey) { mutableStateOf(false) }
 
+                val abonoConSaldo = viewModel.cobroParcialConSaldo?.takeIf { alSaltarReciboDeSaldo != null && !viewModel.cobroDeMesa }
                 if (!splashDone) {
                     PaymentSuccessSplashScreen(onFinished = { splashDone = true })
+                } else if (abonoConSaldo != null) {
+                    // hz:a5bfa5e4:D6 (plan B): el abono no cierra la venta; sin recibo intermedio, se sigue con la cuenta.
+                    // Codex r5 #2: si el cobro repetido deja la venta ya pagada, su aviso se ve AQUÍ: después no queda ventana que lo enseñe.
+                    var avisoVisto by rememberSaveable(splashKey) { mutableStateOf(!pideAvisoAntesDeSalir(abonoConSaldo.orderPaymentStatus)) }
+                    if (!avisoVisto) {
+                        AvoqadoDialog(onDismiss = { avisoVisto = true }, title = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COBRO_RECUPERADO) {
+                            Text(abonoConSaldo.avisoTrasElAbono())
+                            TextButton(onClick = { avisoVisto = true }) { Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.ENTENDIDO) }
+                        }
+                    } else {
+                        LaunchedEffect(splashKey) {
+                            viewModel.consumeCompletion()?.let(onPaymentCommitted)
+                            alSaltarReciboDeSaldo?.invoke(abonoConSaldo)
+                            onDone()
+                            viewModel.quitarBotonesDelCliente() // «Falta por pagar» no se queda en la pantalla del cliente si nadie sigue cobrando.
+                        }
+                    }
                 } else {
                     val whatsAppSending by viewModel.whatsAppSending.collectAsState()
                     val whatsAppResult by viewModel.whatsAppResult.collectAsState()
@@ -1255,14 +1292,14 @@ fun PaymentFlowScreen(
     when (val aviso = comandaWarning) {
         is EstadoDeComanda.Insistiendo -> AvoqadoWarningToast(
             message = "Reintentando la comanda",
-            subtitle = "${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber} · " +
+            subtitle = "${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber} · " +
                 "intento ${aviso.intento} de ${aviso.de}",
             // 🔴 Sin botones: se cierra SOLO a los 2.6 s (y con Atrás / tocar fuera). Ese cierre no es «Ya la canté»:
             // sólo oculta. Si resolviera, soltaría la libreta de OTRA comanda y cerraría sus entregas (KDS 3.5, N-I1).
             onDismiss = { viewModel.ocultarAvisoDeComanda() },
         )
         is EstadoDeComanda.NoSalio -> AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber}",
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
             subtitle = aviso.causa ?: "La impresora no respondió.",
             // 🔴 Sin trabajo pendiente no hay nada que reenviar (camino legado, o todas las
             // estaciones SALTADAS por no tener impresora): ofrecer el botón lo dejaría MUERTO
@@ -1522,3 +1559,6 @@ private fun textoSoloEfectivoDe(origen: com.avoqado.pos.payment.domain.OrigenDel
     else if (mesaSinRed) PaymentFlowViewModel.TEXTO_MESA_SIN_RED
     else if (origen.esDePlataforma) com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.REPARTO_SOLO_EFECTIVO
     else com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.SOLO_EFECTIVO_SIN_SALDO
+
+/** Codex r5 #2: un abono que el SERVIDOR ya da por PAGADO (cobro repetido) avisa antes de cerrar la pantalla. */
+internal fun pideAvisoAntesDeSalir(estadoDeLaVenta: String?): Boolean = estadoDeLaVenta == "PAID"

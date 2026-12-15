@@ -18,7 +18,7 @@ sealed class AuthError : Exception() {
 
     data object NoVenueAccess : AuthError() {
         private fun readResolve(): Any = NoVenueAccess
-        override val message: String get() = "No tienes acceso a ningún establecimiento."
+        override val message: String get() = "No tienes acceso a ninguna sucursal."
     }
 
     data object SessionExpired : AuthError() {

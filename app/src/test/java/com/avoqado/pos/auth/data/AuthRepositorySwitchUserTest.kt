@@ -49,6 +49,10 @@ class AuthRepositorySwitchUserTest {
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
         // D4: por defecto nadie entra ni sale mientras viaja el PIN.
         every { instalarSiSigue(any(), any()) } answers { secondArg<() -> Unit>().invoke(); 1L }
+        // hz:66afeac5:D6: el disco guarda la entrada (sesión, sucursales y vendedor esperan al disco; un mock relajado diría que no).
+        every { saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns true
+        every { guardarSucursales(any()) } returns true
+        every { venderComoQuienEntra(any(), any(), any()) } returns true
     }
     private val repository = AuthRepository(
         apiService = apiService,
@@ -122,7 +126,7 @@ class AuthRepositorySwitchUserTest {
 
         assertEquals(SwitchUserResult.Error(AuthRepository.OTRA_PERSONA_ENTRO), r)
         verify(exactly = 0) { secureStorage.saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        verify(exactly = 0) { secureStorage.venderComoQuienEntra(any(), any()) }
+        verify(exactly = 0) { secureStorage.venderComoQuienEntra(any(), any(), any()) }
     }
 
     @Test
@@ -143,7 +147,7 @@ class AuthRepositorySwitchUserTest {
 
         assertTrue(repository.loginWithEmail("ana@x.com", "contraseña") is LoginResult.Success)
         verify(exactly = 1) { secureStorage.saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
-        verify(exactly = 1) { secureStorage.venuesList = any() }
+        verify(exactly = 1) { secureStorage.guardarSucursales(any()) }
     }
 
     @Test
@@ -298,7 +302,7 @@ class AuthRepositorySwitchUserTest {
                 permisosVigentes = true,
             )
         }
-        verify { secureStorage.venuesList = match { l -> l.single().permisosVigentes } }
+        verify { secureStorage.guardarSucursales(match { l -> l.single().permisosVigentes }) }
     }
 
     @Test

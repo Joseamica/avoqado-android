@@ -8,6 +8,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
@@ -84,8 +85,8 @@ internal fun payableCents(fromCheckCents: Int, queuedCents: Int, sessionTotalCen
     (fromCheckCents + queuedCents).takeIf { it > 0 } ?: sessionTotalCents
 
 
-/** Renglones de la pre-cuenta, igual desde la cuenta y desde el plano. Lleva la nota del artículo como el ticket del cobro:
- *  en la D3 (19-oct) la pre-cuenta salía sin «Nota: sin aceite» porque los dos caminos la olvidaban. */
+/** Renglones de la precuenta, igual desde la cuenta y desde el plano. Lleva la nota del artículo como el ticket del cobro:
+ *  en la D3 (19-oct) la precuenta salía sin «Nota: sin aceite» porque los dos caminos la olvidaban. */
 internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptItem> = items.map {
     fun cents(v: Double) = round(v * 100).toInt()
     ReceiptItem(
@@ -95,7 +96,7 @@ internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptIte
         totalPrice = cents(it.total),
         modifiers = it.modifiers.map { modifier -> modifier.name }.ifEmpty { null },
         note = it.notes?.takeIf { nota -> nota.isNotBlank() },
-        // I4 (revisión de conjunto): sin esto, un artículo de cortesía imprimía su precio en la pre-cuenta de Android
+        // I4 (revisión de conjunto): sin esto, un artículo de cortesía imprimía su precio en la precuenta de Android
         // mientras iOS ya imprimía «CORTESÍA» para la MISMA cuenta.
         isCortesia = it.isCortesia,
     )
@@ -109,10 +110,10 @@ internal fun motivoParaNoImprimirPreCuenta(hayImpresora: Boolean, cheque: OrderD
     trabajo == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
     trabajo.intents > 0 -> avisoDePreCuentaConCambios(trabajo)
     enVuelo -> "La cuenta se está actualizando. Intenta en un momento."
-    !chequeAlDia -> "La cuenta no se pudo actualizar: la pre-cuenta sale cuando vuelva la conexión."
-    cheque.status in setOf("CANCELLED", "COMPLETED", "DELETED") -> "Esta cuenta ya está finalizada. No se imprime la pre-cuenta."
+    !chequeAlDia -> "La cuenta no se pudo actualizar: la precuenta sale cuando vuelva la conexión."
+    cheque.status in setOf("CANCELLED", "COMPLETED", "DELETED") -> "Esta cuenta ya está finalizada. No se imprime la precuenta."
     cheque.preBillBalance == null && cheque.payments.any { it.status == "COMPLETED" } ->
-        "Esta cuenta tiene abonos y no se pudo revisar el saldo del servidor. Conéctate y reabre la cuenta antes de imprimir la pre-cuenta."
+        "Esta cuenta tiene abonos y no se pudo revisar el saldo del servidor. Conéctate y reabre la cuenta antes de imprimir la precuenta."
     else -> null
 }
 
@@ -189,7 +190,7 @@ internal const val CUENTA_SIN_LEER =
     "La cuenta todavía no se puede leer del servidor, así que este aparato no ve lo que ya tiene. No vuelvas a capturar lo que ya se pidió"
 internal const val CUENTA_SIN_LEER_ESPERA = CUENTA_SIN_LEER + ": espera a que vuelva la conexión."
 internal const val CUENTA_SIN_LEER_COBRAR = CUENTA_SIN_LEER + ": cóbrala cuando vuelva la conexión."
-internal const val PRE_CUENTA_SIN_LEER = "La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta."
+internal const val PRE_CUENTA_SIN_LEER = "La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la precuenta."
 
 
 private const val IMPORTE_RONDA_FUERA_DE_LIMITE = "El importe de esta ronda excede el límite de la cuenta. Ajusta la ronda antes de enviarla."
@@ -644,7 +645,7 @@ class TableOrderViewModel @Inject constructor(
         get() = _pending.value
         set(value) {
             try { persistDraft(value); _pending.value = value }
-            catch (_: Exception) { showError("No se pudo guardar el pedido en este aparato", "Libera espacio e intenta de nuevo.") }
+            catch (_: Exception) { showError("No se pudo guardar la cuenta en este aparato", "Libera espacio e intenta de nuevo.") }
         }
 
     /**
@@ -678,7 +679,7 @@ class TableOrderViewModel @Inject constructor(
                     marcarCambio()
                     if (ack.errorCode == com.avoqado.pos.core.data.sync.SyncOutbox.LOCAL_DRAFT_RECOVERY_FAILED) {
                         draftRecoveryFailed = true
-                        showError("No se pudo recuperar el pedido guardado", "No se borró. Reabre la cuenta para intentarlo de nuevo.")
+                        showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.")
                         return@collect
                     }
                     if (!ack.isAcked) return@collect
@@ -860,7 +861,7 @@ class TableOrderViewModel @Inject constructor(
     private var draftRouting: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap()
     private fun persistDraft(lines: List<PendingLine> = _pending.value, rounds: Map<String, List<PendingLine>> = draftRounds, detail: OrderDetail? = null,
         routing: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap(), tomadaAqui: Boolean = false) {
-        check(!draftRecoveryFailed) { "No se pudo recuperar el pedido guardado" }
+        check(!draftRecoveryFailed) { "No se pudo recuperar la cuenta guardada" }
         val scope = draftScope ?: return
         val snapshot = draftStore?.save(scope.first, scope.second, lines, rounds,
             detail ?: _check.value?.takeIf { it.id == scope.second }, preparationRouting = routing, tomadaAqui = tomadaAqui)
@@ -898,7 +899,7 @@ class TableOrderViewModel @Inject constructor(
         } catch (_: Exception) {
             // D16: la ronda sigue guardada, así que sus renglones no pueden quedar también «por enviar» (otro «Enviar» la duplicaría).
             sacarDePendientes(lines)
-            showError("No se pudo actualizar el pedido guardado", "Se recuperará con la misma llave al reabrir.")
+            showError("No se pudo actualizar la cuenta guardada", "Se recuperará con la misma llave al reabrir.")
             false
         }
     }
@@ -971,10 +972,10 @@ class TableOrderViewModel @Inject constructor(
                             }
                             else -> Unit
                         }
-                    } catch (_: Exception) { showError("No se pudo recuperar el pedido guardado", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
+                    } catch (_: Exception) { showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
                 } } finally { recuperandoBorrador-- }
             }
-        } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar el pedido guardado", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
+        } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
     }
 
     fun loadCheck() {
@@ -1267,7 +1268,7 @@ class TableOrderViewModel @Inject constructor(
         get() = printerService.getDefaultPrinter(PrinterRole.RECEIPT) != null
 
     /**
-     * Por qué NO se puede imprimir la pre-cuenta ahora, o null si sí se puede.
+     * Por qué NO se puede imprimir la precuenta ahora, o null si sí se puede.
      *
      * El botón se habilitaba sólo por el subtotal, así que sin impresora
      * configurada se veía activo y el toque no hacía nada visible (el aviso
@@ -1283,9 +1284,9 @@ class TableOrderViewModel @Inject constructor(
             hayMutacionEnVuelo -> "La cuenta se está actualizando. Intenta en un momento."
             !cuentaAlDiaAqui -> PRE_CUENTA_SIN_CONEXION
             _check.value?.status in setOf("CANCELLED", "COMPLETED", "DELETED") ->
-                "Esta cuenta ya está finalizada. No se imprime la pre-cuenta."
+                "Esta cuenta ya está finalizada. No se imprime la precuenta."
             _check.value?.preBillBalance == null && _check.value?.payments?.any { it.status == "COMPLETED" } == true ->
-                "Esta cuenta tiene abonos y no se pudo revisar el saldo del servidor. Conéctate y reabre la cuenta antes de imprimir la pre-cuenta."
+                "Esta cuenta tiene abonos y no se pudo revisar el saldo del servidor. Conéctate y reabre la cuenta antes de imprimir la precuenta."
             else -> null
         }
 
@@ -1632,7 +1633,17 @@ class TableOrderViewModel @Inject constructor(
         else -> showMessage(msg)
     }
 
-    fun showError(text: String, hint: String? = null) {
+    fun showError(text: String, hint: String? = null,
+        /**
+         * hz:a3cf9914:D28: el fallo de la operación. Si se mandó con el PIN del gerente y perdió la respuesta, no se sabe si el SERVIDOR
+         * lo hizo: aviso gris y la cuenta se relee. Lo decide cada resultado, sin bandera.
+         */
+        causa: Throwable? = null) {
+        if (causa?.sinConfirmarTrasAutorizar() == true) {
+            showSinRed(com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
+            loadCheck()
+            return
+        }
         _actionMessage.value = text
         _actionIsError.value = true
         _mensajeSinRed.value = null
@@ -2020,7 +2031,7 @@ class TableOrderViewModel @Inject constructor(
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
-                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"))
+                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), causa = e)
                 },
             )
         }
@@ -2079,7 +2090,10 @@ class TableOrderViewModel @Inject constructor(
                     val target = repository.tables.value.firstOrNull { it.id == targetTableId }
                     onDone(true, "Cuenta movida a ${etiquetaDeMesa(target?.number ?: "")}".trim())
                 },
-                onFailure = { e -> onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover la cuenta")) },
+                onFailure = { e ->
+                    if (e.sinConfirmarTrasAutorizar()) showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover la cuenta"), causa = e)
+                    else onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover la cuenta"))
+                },
             )
         }
     }
@@ -2096,7 +2110,7 @@ class TableOrderViewModel @Inject constructor(
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) showMessage("Cuenta asignada a $staffName")
                     else mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo asignar la cuenta")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo asignar la cuenta"), causa = e) },
             )
         }
     }
@@ -2116,7 +2130,7 @@ class TableOrderViewModel @Inject constructor(
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
-                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar la cortesía"))
+                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar la cortesía"), causa = e)
                 },
             )
         }
@@ -2144,7 +2158,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                     repository.refresh(vId)
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo actualizar la cuenta"), causa = e) },
             )
         }
     }
@@ -2189,7 +2203,7 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
                     else if (conGerente && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_MANUAL_SIN_RESPUESTA)
-                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"))
+                    else showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el descuento"), causa = e)
                 },
             )
         }
@@ -2451,7 +2465,7 @@ class TableOrderViewModel @Inject constructor(
                     showMessage("Cobro por servicio aplicado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cobro")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cobro"), causa = e) },
             )
         }
     }
@@ -2739,11 +2753,9 @@ class TableOrderViewModel @Inject constructor(
                 onFailure = { e ->
                     // Ola 5 (r9 #2): el plano también se refresca en el fallo (con 409 `ORDER_MOVED` la cuenta ya está en otro lado).
                     repository.refresh(vId)
-                    onDone(
-                        false,
-                        com.avoqado.pos.core.data.network.ServerErrorText
-                            .humanizeCancelacionDeCuenta(e, "No se pudo fusionar"),
-                    )
+                    val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo fusionar")
+                    // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
+                    if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
                 },
             )
         }
@@ -2773,7 +2785,8 @@ class TableOrderViewModel @Inject constructor(
                     tableSession.finalizar(vId, session.idsDeLaOrden, contextoDeSesion)
                     onDone(true, if (offline) "Cuenta dividida por puesto — se sincroniza al volver la señal" else "Cuenta dividida por puesto")
                 },
-                onFailure = { e -> onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto")) },
+                onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto"), causa = e)
+                    else onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dividir por puesto")) },
             )
         }
     }
@@ -2832,7 +2845,7 @@ class TableOrderViewModel @Inject constructor(
                     })
                     repository.refresh(vId)
                 },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo separar la cuenta")) },
+                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo separar la cuenta"), causa = e) },
             )
         }
     }
@@ -2868,11 +2881,9 @@ class TableOrderViewModel @Inject constructor(
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
-                    onDone(
-                        false,
-                        com.avoqado.pos.core.data.network.ServerErrorText
-                            .humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"),
-                    )
+                    val texto = com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta")
+                    // D28: lo que se mandó con el PIN y perdió la respuesta lo dice la hoja en gris (no «no se pudo»).
+                    if (e.sinConfirmarTrasAutorizar()) showError(texto, causa = e) else onDone(false, texto)
                 },
             )
         }
@@ -3227,8 +3238,8 @@ class TableOrderViewModel @Inject constructor(
             tableSession.current() == session && generacion == epoch && checkLoadGeneration == read && !hayMutacionEnVuelo &&
             tableSession.revisionParaPreCuenta(vId, ids) == revisionAlSalir
         if (!vigente()) return reject("La cuenta se está actualizando. Intenta en un momento.")
-        if (session.isProvisional || revisionAlSalir == null) return reject("Abre esta cuenta para revisar el saldo antes de imprimir la pre-cuenta.")
-        if (draftRecoveryFailed) return reject("No se pudo recuperar el saldo completo de esta cuenta. Conéctate y reabre la cuenta antes de imprimir la pre-cuenta; tus productos siguen guardados.")
+        if (session.isProvisional || revisionAlSalir == null) return reject("Abre esta cuenta para revisar el saldo antes de imprimir la precuenta.")
+        if (draftRecoveryFailed) return reject("No se pudo recuperar el saldo completo de esta cuenta. Conéctate y reabre la cuenta antes de imprimir la precuenta; tus productos siguen guardados.")
         val workBefore = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
@@ -3236,7 +3247,7 @@ class TableOrderViewModel @Inject constructor(
         if (workBefore == null) return reject("No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo.")
         if (workBefore.intents > 0) return reject(avisoDePreCuentaConCambios(workBefore))
         val detail = repository.getOrderDetail(vId, session.orderId).getOrNull()
-        if (detail == null || detail.id != session.orderId) return reject("La cuenta no se pudo leer del servidor: la pre-cuenta sale cuando vuelva la conexión.")
+        if (detail == null || detail.id != session.orderId) return reject("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
         val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
@@ -3276,7 +3287,7 @@ class TableOrderViewModel @Inject constructor(
                     remainingAmount = balance?.remainingBalanceCents,
                 )
                 printerService.printReceipt(receipt, printer)
-                showMessage("Pre-cuenta impresa")
+                showMessage("Precuenta impresa")
             } catch (e: Exception) {
                 showError("No se pudo imprimir: ${com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "desconocido")}")
             }
@@ -3314,7 +3325,7 @@ class TableOrderViewModel @Inject constructor(
         _queued.value.any { linea -> rondasConfirmadas.none { llave -> linea.externalId?.startsWith("sync:$llave:") == true } }
 
     /** Lo que la pantalla dibuja: la cuenta, lo ya pagado y lo que falta (founder, 19-oct: como «Ya pagado»/«Por pagar» de la
-     *  pre-cuenta en papel). `porPagarCents` ES el saldo que se cobra: `payableTotalCents` lo lee de aquí, por las mismas ramas. */
+     *  precuenta en papel). `porPagarCents` ES el saldo que se cobra: `payableTotalCents` lo lee de aquí, por las mismas ramas. */
     data class SaldoDeMesa(val totalCents: Int, val pagadoCents: Int, val porPagarCents: Int, val confirmado: Boolean = true) {
         /** Lo que se dibuja con lo sin mandar encima. Un sobrepago cubre primero lo sin mandar: el servidor deja el restante en 0
          *  y sumarle lo sin mandar haría que Total − Ya pagado ≠ Por pagar (Codex r1, 19-oct). */

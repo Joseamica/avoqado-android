@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -94,6 +95,12 @@ class ForbiddenInterceptor(
          * permiso, comparten UN PIN de gerente en vez de abrir un teclado cada una. Sin ella, un PIN por petición.
          */
         const val RAFAGA_HEADER = "X-Avoqado-Rafaga"
+
+        /**
+         * hz:a3cf9914:D28: la respuesta del reenvío con el PIN del gerente. Sólo la lee [sinConfirmarTrasAutorizar]; ningún otro
+         * lector de encabezados la mira.
+         */
+        const val CON_AUTORIZACION_HEADER = "X-Avoqado-Con-Autorizacion"
     }
 
     private val json = Json { ignoreUnknownKeys = true }
@@ -228,7 +235,20 @@ class ForbiddenInterceptor(
                     .header(PERMISSION_OVERRIDE_HEADER, token)
                     .build()
                 Log.d("🔒 RBAC", "Reintentando ${request.url.encodedPath} con autorización de gerente")
-                val retriedResponse = chain.proceed(retriedRequest)
+                // hz:a3cf9914:D28: el reenvío con el PIN se lee ENTERO aquí, para que un corte a media respuesta también salga marcado.
+                // Sólo se MARCA: la misma excepción (su tipo, mensaje y causa) o la misma respuesta con su cuerpo ya leído.
+                val retriedResponse = try {
+                    val crudo = chain.proceed(retriedRequest)
+                    val cuerpo = crudo.body
+                    val bytes = cuerpo?.bytes()
+                    crudo.newBuilder()
+                        .header(CON_AUTORIZACION_HEADER, "1")
+                        .apply { if (cuerpo != null) body(bytes!!.toResponseBody(cuerpo.contentType())) }
+                        .build()
+                } catch (e: java.io.IOException) {
+                    e.addSuppressed(EnviadoConAutorizacion)
+                    throw e
+                }
                 // Si el token no alcanzó (caducó, ya se usó), el "no" NO puede
                 // quedarse mudo — un botón que no hace nada es el bug que este
                 // interceptor existe para evitar. Se clasifica igual, y la rama
@@ -262,3 +282,23 @@ class ForbiddenInterceptor(
         return response
     }
 }
+
+/**
+ * hz:a3cf9914:D28: la marca de «esto se reenvió con el PIN del gerente y no sabemos si el SERVIDOR lo aplicó». Viaja en `suppressed` de
+ * la MISMA excepción (su tipo, mensaje y causa no cambian, Dudas #6). Sin traza: nada que copiar.
+ */
+internal object EnviadoConAutorizacion : Throwable("Se reenvió con la autorización del gerente y no llegó la respuesta") {
+    override fun fillInStackTrace(): Throwable = this
+}
+
+/** hz:a3cf9914:D28: ¿lo que falló se reenvió con el PIN del gerente y se perdió la respuesta? Lo leen sólo los que deciden encolar en Mesas. */
+fun Throwable.sinConfirmarTrasAutorizar(): Boolean =
+    // La causa también cuenta: la recuperación de pilas de las corrutinas copia la excepción con la original como causa.
+    generateSequence(this) { it.cause }.take(20).any { e ->
+        when (e) {
+            is java.io.IOException -> e.suppressed.any { it === EnviadoConAutorizacion }
+            is retrofit2.HttpException -> e.code() in 502..504 &&
+                e.response()?.headers()?.get(ForbiddenInterceptor.CON_AUTORIZACION_HEADER) == "1"
+            else -> false
+        }
+    }
