@@ -4653,8 +4653,7 @@ class PaymentFlowViewModel @Inject constructor(
             mesaDelCobro != null,desdeCuentasDeSaldo,id != null,pendiente,
             rolesDeSaldo?.canReadGiftCards == true,rolesDeSaldo?.hasVenuePermission("orders:create") == true),
             origenDelCobro, cobroDeLaBandeja?.esFolio == true)
-        // Dirección A (hz:ca384958:D3, Codex rumbo A r2 #4): con un combo, la tarjeta de regalo está apagada; todas las puertas pasan aquí.
-        return sinComboConSaldo(conductaDeSaldoDeLaMesa(fila, estadoDeLaCuenta.value), cart.comboQueAplica || ventaConCombo)
+        return conductaDeSaldoDeLaMesa(fila, estadoDeLaCuenta.value)
     }
 
     internal fun conductaDeSaldoDeLaMesa(fila: ConductaDeTarjeta, cuenta: EstadoDeLaCuenta?): ConductaDeTarjeta =
@@ -4729,8 +4728,7 @@ class PaymentFlowViewModel @Inject constructor(
         try {
             val fila = conductaDeSaldo()
             if (!puedeEnviar()) return sinEnviar
-            if (!fila.habilitada || bloquearCobroMixto())
-                return DesenlaceDeCobro.NoSalio(avisoDeSaldoConCombo(fila) ?: fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+            if (!fila.habilitada || bloquearCobroMixto()) return DesenlaceDeCobro.NoSalio(fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 .also { resultadoDeSaldo.value = it }
             // Fase 2 (hz:ca384958:D3): con un combo, sólo la deuda completa (un solo pago).
             if (unSoloPagoPorCombo() && montoCents != currentBaseAmount())
@@ -4773,6 +4771,8 @@ class PaymentFlowViewModel @Inject constructor(
                 val vaciar = vaciarDeSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val payload = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(buildOrderRequest(snapshot),selectedStaffId(),attachedCustomerId,
                     orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id?.takeIf { snapshot.premioAplica },
+                    // hz:a029cb6b:D26 (Codex r1 #3): los extras que vio la clienta, con la misma condición que la cotización del combo.
+                    preciosDeExtras=snapshot.desgloseDelCombo != null && com.avoqado.pos.pos.data.model.renglonesCompletos(snapshot),
                     // Rumbo A (A5): con un combo, el importe de su cotización vigente (`comboSinCotizarSale` lo garantiza arriba).
                     stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true,
                     stampRewardVersion=snapshot.pendingStampReward?.takeIf { snapshot.premioAplica }?.versionSiEsCombo(),
@@ -4812,14 +4812,14 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * Fase 2 (hz:ca384958:D3): el saldo de una venta con combo no se cobró y el premio sigue (`STAMP_COMBO_ONE_PAYMENT`, o Codex r2 #1:
-     * el SERVIDOR no tiene el cobro de la llave). Se dice su texto y el flujo sale al carrito con el premio: la pantalla cierra la hoja
-     * al ver `debeSalir` (Codex r2 #3). Rumbo A (A3): si no, una venta restaurada en este cobro, que nace sin cotización, también sale
-     * con el texto del desenlace. null = no es ese caso.
+     * Fase 2 (hz:ca384958:D3): el saldo de una venta con combo no se cobró y el premio sigue (`STAMP_COMBO_ONE_PAYMENT`: la caja ya
+     * garantizó un solo pago, así que lo que cambió es el total, D26; o Codex r2 #1: el SERVIDOR no tiene el cobro de la llave). Se dice
+     * su texto y el flujo sale al carrito con el premio: la pantalla cierra la hoja al ver `debeSalir` (Codex r2 #3). Rumbo A (A3): si
+     * no, una venta restaurada en este cobro, que nace sin cotización, también sale con el texto del desenlace. null = no es ese caso.
      */
     private fun salidaDelComboConSaldo(r: DesenlaceDeCobro): DesenlaceDeCobro? {
         val texto = when ((r as? DesenlaceDeCobro.Rechazado)?.codigo) {
-            "STAMP_COMBO_ONE_PAYMENT" -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
+            "STAMP_COMBO_ONE_PAYMENT" -> com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO
             com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.COMBO_NO_SALIO -> (r as DesenlaceDeCobro.Rechazado).texto
             else -> {
                 // El SERVIDOR probó que no se cobró y devolvió la venta: su texto («saldo insuficiente»…) va al carrito.

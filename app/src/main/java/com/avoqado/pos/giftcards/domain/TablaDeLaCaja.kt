@@ -54,19 +54,3 @@ fun conOrigen(c: ConductaDeTarjeta, origen: com.avoqado.pos.payment.domain.Orige
         ConductaDeTarjeta(FilaDeLaCaja.T0, true, false, TextosDeTarjetas.SIN_RED)
     else -> c
 }
-
-/**
- * Dirección A (hz:ca384958:D3): el premio combo con tarjeta de regalo está APAGADO, como en el SERVIDOR (`COMBO_CON_TARJETA_DE_REGALO`,
- * que contesta 409 `STAMP_COMBO_NO_GIFT_CARD`). Vuelve después como bloque propio; el mecanismo del cobro con combo se queda detrás.
- */
-object ComboConTarjetaDeRegalo {
-    @Volatile var encendido = false
-}
-
-/** Con un combo, la fila sale en gris con el texto corto; cualquier otro motivo de antes gana. PURA. */
-fun sinComboConSaldo(c: ConductaDeTarjeta, conCombo: Boolean): ConductaDeTarjeta =
-    if (conCombo && c.habilitada && !ComboConTarjetaDeRegalo.encendido) c.copy(habilitada = false, motivo = TextosDeTarjetas.NO_CON_PREMIO_COMBO) else c
-
-/** El texto completo para las puertas que no son la fila («Consultar saldo», el cobro): null si no es por el combo. PURA. */
-fun avisoDeSaldoConCombo(c: ConductaDeTarjeta): String? =
-    TextosDeTarjetas.COMBO_SIN_TARJETA_DE_REGALO.takeIf { !c.habilitada && c.motivo == TextosDeTarjetas.NO_CON_PREMIO_COMBO }

@@ -629,18 +629,25 @@ class CombosEnElCarritoTest {
     }
 
     /**
-     * Codex rumbo A r1 #4: «Cobrar con esta tarjeta» en la venta A con el combo sin cotizar: el cobro no se abre y la tarjeta no se queda,
-     * así el «Cobrar» de la venta B no abre «Pagar con saldo» con la tarjeta de A. La regla es la de `CheckoutScreen` (sin el combo de excepción).
+     * Codex rumbo A r1 #4: «Cobrar con esta tarjeta» en la venta A con el combo sin cotizar: el cobro no se abre. D26 (hz:a029cb6b, Codex
+     * r1 #2): la tarjeta espera el segundo «Cobrar» de ESTA venta y esta clienta; en otra venta o con otra clienta no se usa.
      */
     @Test
-    fun `P1 Cobrar con esta tarjeta con el combo sin cotizar no deja la tarjeta elegida para otra venta`() {
+    fun `D26 la tarjeta elegida espera la cotizacion del combo pero sólo sirve en su venta y con su clienta`() {
         coEvery { ordenes.cotizarCombo(any(), any()) } returns ResultadoDeCotizacion.SinRespuesta(sinRed = false)
         val vm = completoEnElCarrito()
         assertTrue(vm.cartState.value.comboSinCotizar)
 
         val abrio = !vm.comboDetieneElCobro()
         assertFalse("el cobro de A no se abre", abrio)
-        assertFalse(com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(cobroAbierto = abrio, esperaElMotivo = false))
+        assertTrue(com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(abrio, false, comboPorCotizar = vm.cartState.value.comboSinCotizar))
+        assertFalse("otra puerta la suelta", com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(abrio, false, comboPorCotizar = false))
+        val venta = vm.cartState.value.identidadDeVenta
+        val deAna = com.avoqado.pos.pos.presentation.checkout.TarjetaElegida(io.mockk.mockk(), venta, "ana")
+        assertTrue(deAna.esDe(venta, "ana"))
+        assertFalse("cambió a Beatriz", deAna.esDe(venta, "beatriz"))
+        assertFalse("quitó a la clienta", deAna.esDe(venta, null))
+        assertFalse("es otra venta", deAna.esDe("otra", "ana"))
         assertTrue("con el cobro abierto sí", com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(true, false))
         assertTrue("y esperando el motivo de ESTE cobro", com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(false, true))
     }

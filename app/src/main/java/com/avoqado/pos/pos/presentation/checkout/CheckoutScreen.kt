@@ -406,7 +406,7 @@ fun CheckoutScreen(
     // cobro vive en disco (ver SecureStorage.pendingCardChargesJson), pero además la
     // pantalla debe seguir ahí al volver.
     var showPaymentFlow by rememberSaveable { mutableStateOf(false) }
-    var tarjetaPreseleccionada by remember { mutableStateOf<com.avoqado.pos.giftcards.data.TarjetaIdentificada?>(null) }
+    var tarjetaPreseleccionada by remember { mutableStateOf<TarjetaElegida?>(null) }
     var cuentaConSaldoPendiente by remember { mutableStateOf<String?>(null) }
     var cuentaConSaldoVisible by remember { mutableStateOf<String?>(null) }
     // Desenlace de un cobro que quedó pendiente de OTRA venta. Vive aquí —y no en el flujo
@@ -698,8 +698,14 @@ fun CheckoutScreen(
         // venta (restauraron B encima de A) se suelta, y un cobro dividido no la convierte (como «Dividir importe»).
         upsellViewModel.soltarSiEsOtraVenta(cart.identidadDeVenta)
         if (pendingSplitConfig.type != com.avoqado.pos.payment.presentation.SplitType.FULL_PAYMENT) upsellViewModel.cancelPendingConversion()
+        // D26 (Codex r1 #2): una tarjeta de regalo elegida para otra venta o para otra clienta no entra a este cobro.
+        tarjetaPreseleccionada = tarjetaPreseleccionada?.takeIf { it.esDe(cart.identidadDeVenta, clienteDelPaquete?.id) }
         cartViewModel.abrirCobro()
         showPaymentFlow = true
+    }
+    /** Tras pedir el cobro con una tarjeta elegida: si nada la espera, se suelta ([seQuedaLaTarjetaElegida]). */
+    fun soltarTarjetaSiNadaLaEspera() {
+        if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null, cartViewModel.cartState.value.comboSinCotizar)) tarjetaPreseleccionada = null
     }
 
     /**
@@ -1462,7 +1468,6 @@ fun CheckoutScreen(
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
-                avisoSinCobrar = com.avoqado.pos.giftcards.domain.avisoDeSaldoConCombo(paymentFlowViewModel.conductaDelSaldo.collectAsState().value),
                 onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
@@ -1471,8 +1476,8 @@ fun CheckoutScreen(
                         // D9 (Codex r3 #7): si la cajera cerró la consulta y abrió otro cobro mientras respondía, la tarjeta no
                         // se le pone encima a ése.
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
-                        tarjetaPreseleccionada = it; consultaDeTarjeta = null; proceedToPayment()
-                        if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null)) tarjetaPreseleccionada = null
+                        tarjetaPreseleccionada = TarjetaElegida(it, cartViewModel.cartState.value.identidadDeVenta, cartViewModel.selectedCustomer.value?.id)
+                        consultaDeTarjeta = null; proceedToPayment(); soltarTarjetaSiNadaLaEspera()
                     } }
                 })
         }
@@ -1543,7 +1548,7 @@ fun CheckoutScreen(
                 motivosPorPedir = null
                 siguiente()
                 // Codex rumbo A r2 #4: si «Continuar» tampoco abre el cobro (otra puerta lo frenó), la tarjeta elegida no se queda.
-                if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null)) tarjetaPreseleccionada = null
+                soltarTarjetaSiNadaLaEspera()
             },
             // D9 (Codex r5 #2): sin motivo no hay cobro: la tarjeta de regalo elegida no se queda para la siguiente venta.
             onCancelar = { motivosPorPedir = null; tarjetaPreseleccionada = null },
@@ -1970,8 +1975,6 @@ fun CheckoutScreen(
                                 text = "Aplicar ${p.rewardLabel}",
                                 onClick = {
                                     cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
-                                    // Dirección A (hz:ca384958:D3): un combo no se cobra con tarjeta de regalo; la elegida se suelta.
-                                    if (com.avoqado.pos.loyalty.data.esCombo(p.parts)) tarjetaPreseleccionada = null
                                     scannedCustomerCard = null
                                 },
                                 fullWidth = true,
@@ -2390,7 +2393,7 @@ fun CheckoutScreen(
                 registrarRecuperacionDeFoto = cartViewModel::observarRestauracionDeFoto,
                 alRestaurarSnapshot = { paymentCartSnapshot = it.paymentSnapshot() },
                 alFrenarPorDescuentoDelCliente = cartViewModel::releerAvisoDelDescuento,
-                pruebaPreseleccionada = tarjetaPreseleccionada,
+                pruebaPreseleccionada = tarjetaPreseleccionada?.tarjeta,
                 onCuentaConSaldo = { id ->
                     showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir()); paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
@@ -3748,7 +3751,14 @@ internal fun botonDeCodigoDesconocido(puedeCrear: Boolean): String = if (puedeCr
 
 /**
  * «Cobrar con esta tarjeta» (D9 Codex r3 #3; rumbo A, Codex rumbo A r1 #4): la tarjeta elegida sólo se queda si el cobro de ESTA venta se
- * abrió o espera su motivo (la ventana sigue con este cobro, r4 #2). Si una puerta lo frenó (el PIN del gerente, un aviso, la cotización
- * del combo), se suelta: el siguiente «Cobrar» puede ser de otra venta y abriría «Pagar con saldo» con la tarjeta de otra clienta. PURA.
+ * abrió, espera su motivo (la ventana sigue con este cobro, r4 #2) o su combo espera el total (D26: ese toque sólo cotizó y el siguiente
+ * «Cobrar» ya abre con ella, atada por [TarjetaElegida]). Si otra puerta lo frenó (el PIN del gerente, un aviso), se suelta: el siguiente
+ * «Cobrar» puede ser de otra venta y abriría «Pagar con saldo» con la tarjeta de otra clienta. PURA.
  */
-internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Boolean): Boolean = cobroAbierto || esperaElMotivo
+internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Boolean, comboPorCotizar: Boolean = false): Boolean =
+    cobroAbierto || esperaElMotivo || comboPorCotizar
+
+/** D26 (hz:a029cb6b, Codex r1 #2): la tarjeta de «Cobrar con esta tarjeta» vale sólo para la venta y la clienta con que se eligió. */
+internal data class TarjetaElegida(val tarjeta: com.avoqado.pos.giftcards.data.TarjetaIdentificada, val venta: String, val clienteId: String?) {
+    fun esDe(venta: String, clienteId: String?): Boolean = this.venta == venta && this.clienteId == clienteId
+}

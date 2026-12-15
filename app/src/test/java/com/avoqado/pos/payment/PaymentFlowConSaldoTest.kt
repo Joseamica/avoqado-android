@@ -127,7 +127,6 @@ class PaymentFlowConSaldoTest {
         trabajos.joinAll()
     }
     @After fun tearDown() {
-        ComboConTarjetaDeRegalo.encendido=false
         runBlocking { withTimeout(5000) { cerrarScopes() } }
         server.shutdown();System.clearProperty("avoqado.test.baseUrl")
     }
@@ -357,11 +356,9 @@ class PaymentFlowConSaldoTest {
         assertFalse(body.containsKey("stampRewardPartsAware"));assertFalse(body.containsKey("stampRewardExpectedDiscount"))
     }
     /**
-     * Fase 2 (hz:ca384958:D3): con un combo, el saldo de regalo declara que la caja lo entiende y la versión que leyó. Dirección A: el combo
-     * con saldo está apagado; estas pruebas del mecanismo guardado prenden su interruptor (`ComboConTarjetaDeRegalo`), como el SERVIDOR.
+     * Fase 2 (hz:ca384958:D3): con un combo, el saldo de regalo declara que la caja lo entiende y la versión que leyó.
      */
     @Test fun elSaldoMandaStampRewardComboAwareYStampRewardVersionDelCombo()=runTest {
-        ComboConTarjetaDeRegalo.encendido=true
         val combo=premioDeCafe.copy(version="2026-12-01T10:00:00.000Z",
             partes=listOf(parteCafe,com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO",productId="p-pan",nombre="Pan")))
         cart=cart.copy(items=cart.items+cafeEnLaCuenta()+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000),
@@ -376,35 +373,46 @@ class PaymentFlowConSaldoTest {
         assertEquals("2026-12-01T10:00:00.000Z",body.getValue("stampRewardVersion").jsonPrimitive.content)
         assertFalse("el saldo no es efectivo",body.containsKey("stampRewardCash"))
     }
-    private fun conCombo(encendido:Boolean=true){
-        ComboConTarjetaDeRegalo.encendido=encendido
+    private fun conCombo(){
         val combo=premioDeCafe.copy(version="2026-12-01T10:00:00.000Z",
             partes=listOf(parteCafe,com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO",productId="p-pan",nombre="Pan")))
         cart=cart.copy(items=cart.items+cafeEnLaCuenta()+CartItem(id="pan",type=CartItemType.ProductItem("p-pan"),name="Pan",unitPrice=2000),
             pendingStampReward=combo).cotizado(6500)
     }
-    /**
-     * Dirección A (hz:ca384958:D3, Codex rumbo A r2 #4): con un premio combo, «Tarjeta de regalo» sale en gris con su texto corto y ninguna
-     * puerta la abre ni cobra: la fila, la hoja, la tarjeta elegida en «Consultar saldo» y el cobro. Nada sale a la red ni se vacía la venta.
-     */
-    @Test fun conComboLaTarjetaDeRegaloSaleEnGrisYNingunaPuertaCobra()=runTest {
-        conCombo(encendido=false)
+    /** D26 (hz:a029cb6b): con un combo, «Tarjeta de regalo» sale prendida y todas sus puertas abren. */
+    @Test fun conComboLaTarjetaDeRegaloSePuedeUsar()=runTest {
+        conCombo()
         val subject=vm()
         val fila=subject.conductaDeSaldo()
-        assertTrue(fila.visible);assertFalse(fila.habilitada)
-        assertEquals(TextosDeTarjetas.NO_CON_PREMIO_COMBO,fila.motivo)
-        assertEquals("«Consultar saldo» enseña el aviso en lugar de «Cobrar con esta tarjeta»",
-            TextosDeTarjetas.COMBO_SIN_TARJETA_DE_REGALO,avisoDeSaldoConCombo(fila))
-        assertFalse(subject.abrirSaldoDesdeConsultar(identified,subject.toqueActual){fail("no se elige la tarjeta")})
-        assertFalse(subject.abrirHojaDeSaldo())
-        assertEquals(DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COMBO_SIN_TARJETA_DE_REGALO),subject.cobrarConSaldo(identified,cart.totalCents))
-        assertEquals(0,server.requestCount);assertEquals(0,cleared);assertFalse(cart.isEmpty)
-        assertEquals("rw1",cart.pendingStampRewardId)
-        assertNull("sin combo no hay aviso",avisoDeSaldoConCombo(ConductaDeTarjeta(FilaDeLaCaja.T1,true,true,null)))
+        assertTrue(fila.visible);assertTrue(fila.habilitada);assertNull(fila.motivo)
+        var elegida=false
+        assertTrue(subject.abrirSaldoDesdeConsultar(identified,subject.toqueActual){elegida=true});assertTrue(elegida)
+        assertTrue(subject.abrirHojaDeSaldo())
+    }
+    /** D26 (Codex r1 #3): los extras viajan con el precio que vio la clienta sin esperar a la bandera de D7 (app recién abierta). */
+    @Test fun saldoConComboMandaElPrecioDeLosExtrasQueVioLaClienta()=runTest {
+        conExtraQueVioLaClienta(catalogAt="2026-12-15T10:00:00.000Z")
+        assertEquals(listOf(1500),extrasVistosEnElCobro())
+    }
+    @Test fun saldoConComboSinHoraDelCatalogoNoMandaLosExtras()=runTest {
+        conExtraQueVioLaClienta(catalogAt=null)
+        assertEquals(emptyList<Int>(),extrasVistosEnElCobro())
+    }
+    private fun conExtraQueVioLaClienta(catalogAt:String?){
+        conCombo()
+        val queso=com.avoqado.pos.pos.data.model.SelectedModifier("g","Extras","m-queso","Queso",1500)
+        cart=cart.copy(items=cart.items.map{it.copy(catalogAt=catalogAt,selectedModifiers=if(it.id=="pan")listOf(queso)else emptyList())}).cotizado(6500)
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor=false
+    }
+    private suspend fun extrasVistosEnElCobro():List<Int>{
+        server.enqueue(response())
+        assertTrue(vm().cobrarConSaldo(identified,cart.totalCents) is DesenlaceDeCobro.Cobrado)
+        return Json.parseToJsonElement(server.takeRequest(1,TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject.getValue("items").jsonArray
+            .mapNotNull{it.jsonObject["displayedModifierPrices"]?.jsonObject?.get("m-queso")?.jsonPrimitive?.int}
     }
     /**
-     * Dirección A: si aun así llega el 409 `STAMP_COMBO_NO_GIFT_CARD` (una caja con el interruptor prendido y el SERVIDOR apagado), la
-     * venta vuelve al carrito con el texto del SERVIDOR y el premio: nada se debitó ni se canjeó.
+     * Si el SERVIDOR todavía lo tiene apagado (409 `STAMP_COMBO_NO_GIFT_CARD`), la venta vuelve al carrito con su texto y el premio: nada
+     * se debitó ni se canjeó.
      */
     @Test fun saldoConComboYElServidorApagadoVuelveAlCarritoConSuTextoYElPremio()=runTest {
         conCombo()
@@ -421,7 +429,8 @@ class PaymentFlowConSaldoTest {
         assertEquals("rw1",cart.pendingStampRewardId)
         assertTrue(store.delNegocio("a").isEmpty())
     }
-    /** Fix round 1 #6 (hz:ca384958:D3): `pay-new-order` rechaza con STAMP_COMBO_ONE_PAYMENT: vuelve al carrito con el texto fijo y el premio. */
+    /** Fix round 1 #6 (hz:ca384958:D3): `pay-new-order` rechaza con STAMP_COMBO_ONE_PAYMENT: vuelve al carrito con el premio. D26: la caja ya
+     *  cobraba todo en un pago, así que dice que cambió el total; la venta vuelve sin cotización y el siguiente «Cobrar» la pide otra vez. */
     @Test fun saldoConComboYUnSoloPagoVuelveAlCarritoConElTextoFijo()=runTest {
         conCombo()
         server.enqueue(response(409,"""{"code":"STAMP_COMBO_ONE_PAYMENT","message":"One payment"}"""))
@@ -429,8 +438,8 @@ class PaymentFlowConSaldoTest {
         subject.cobrarConSaldo(identified,cart.totalCents)
         assertTrue(subject.debeSalir.value)
         val tras=subject.tomarPremioTrasSalir()
-        assertEquals(COMBO_UN_SOLO_PAGO,tras?.aviso)
-        assertFalse(tras!!.quitar)
+        assertEquals(com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO,tras?.aviso)
+        assertFalse(tras!!.quitar);assertTrue(cart.comboSinCotizar)
     }
     /**
      * Codex r2 #1 y #3: «Reintentar» tras una respuesta perdida con un combo sólo CONFIRMA (consulta la llave). Sin cobro en el
