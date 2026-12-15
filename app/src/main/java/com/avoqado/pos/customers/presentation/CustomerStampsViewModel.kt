@@ -190,6 +190,10 @@ class CustomerStampsViewModel @Inject constructor(
                     _resultado.value = r
                     // Decidido: Hecho, y también un 409 propio, cierran el diálogo; reabrir es un acto nuevo.
                     if (terminal) _ajusteAbierto.value = null
+                } else if (r is ResultadoDeAjuste.Hecho && _ajusteAbierto.value == null && a.customerId == clienteActual) {
+                    // hz:95925cb6:D3: cerró con la X mientras guardaba. Sin el «¡Sellos ajustados!», una tarjeta completada se ve en 0
+                    // y la repetiría: otro premio.
+                    _resultado.value = r
                 }
                 // Leer sí puede, aunque la apertura ya no sea la vigente: es la lectura del cliente actual, no el borrador.
                 if (terminal && a.customerId == clienteActual) recargar(a.customerId)

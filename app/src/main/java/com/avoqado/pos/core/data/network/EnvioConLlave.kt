@@ -22,10 +22,9 @@ import javax.net.ssl.SSLPeerUnverifiedException
  * que ya se hizo, sin hacerlo otra vez ni pedir otro PIN. Sólo para rutas que leen esa llave.
  *
  * Si la respuesta se pierde, la pregunta la contesta el SERVIDOR, nunca la tablet comparando datos (podría tomar a otra persona, o
- * la venta de otra caja). Se repite sola una vez, salvo que ya se haya esperado el plazo completo o que el envío llevara el PIN que
- * pidió el propio [ForbiddenInterceptor] (ese token no está aquí: repetir sacaría otro teclado). Si sigue en duda,
- * [Desenlace.SinConfirmar] y la llave se queda para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el
- * formulario también.
+ * la venta de otra caja). Se repite sola una vez, salvo que ya se haya esperado el plazo completo, y esa repetición nunca abre el
+ * teclado del gerente: nadie la tocó, y su formulario pudo cerrarse. Si sigue en duda, [Desenlace.SinConfirmar] y la llave se queda
+ * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también.
  */
 class EnvioConLlave(private val client: OkHttpClient) {
     sealed interface Desenlace {
@@ -63,41 +62,41 @@ class EnvioConLlave(private val client: OkHttpClient) {
         var pudoLlegar = intento !== nuevo
         var repetir = true
         for (vuelta in 1..2) {
-            if (vuelta == 2 && (!pudoLlegar || !repetir)) break
-            if (vuelta == 2) delay(ESPERA_MS)
+            val sola = vuelta == 2
+            if (sola && (!pudoLlegar || !repetir)) break
+            if (sola) delay(ESPERA_MS)
+            val envio = if (sola) peticion.newBuilder().header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").build() else peticion
             try {
-                val (codigo, cuerpo, conPinDelInterceptor) = withContext(Dispatchers.IO) {
-                    client.newCall(peticion).execute().use {
-                        Triple(it.code, it.body?.string() ?: "", it.header(ForbiddenInterceptor.CON_AUTORIZACION_HEADER) != null)
-                    }
+                val (codigo, cuerpo) = withContext(Dispatchers.IO) {
+                    client.newCall(envio).execute().use { it.code to (it.body?.string() ?: "") }
                 }
-                if (!dejaEnDuda(codigo, cuerpo, confirma, pudoLlegar)) {
+                val duda = when {
+                    codigo == 408 || codigo >= 500 -> true
+                    codigo in 200..299 -> !confirma(cuerpo)
+                    // La primera con esta llave sigue en el SERVIDOR.
+                    codigo == 409 -> "IDEMPOTENCY_IN_FLIGHT" in cuerpo
+                    // Se contestan antes de mirar la llave: no dicen nada del envío anterior.
+                    codigo == 401 || codigo == 429 -> pudoLlegar
+                    // El de un intermediario tampoco. Y el nuestro a la repetición sola: el siguiente «Guardar» sí pide el PIN.
+                    codigo == 403 -> pudoLlegar && (sola || !RespuestaProhibida.esDenegacionPropia(cuerpo))
+                    else -> false
+                }
+                if (!duda) {
                     abiertos.remove(firma, intento)
                     return Desenlace.Respondio(codigo, cuerpo)
                 }
                 pudoLlegar = true
-                repetir = !conPinDelInterceptor
             } catch (e: SesionCambiada) {
                 throw e
             } catch (e: IOException) {
                 if (e !is SesionSinRenovar && !nuncaSalio(e)) pudoLlegar = true
                 // Con el SERVIDOR colgado ya se esperó el plazo completo: no se espera otro igual.
-                repetir = e !is InterruptedIOException && !e.sinConfirmarTrasAutorizar()
+                repetir = e !is InterruptedIOException
             }
         }
         if (pudoLlegar) return Desenlace.SinConfirmar
         abiertos.remove(firma, intento)
         return Desenlace.NuncaSalio
-    }
-
-    private fun dejaEnDuda(codigo: Int, cuerpo: String, confirma: (String) -> Boolean, yaPudoLlegar: Boolean): Boolean = when {
-        codigo == 408 || codigo >= 500 -> true
-        codigo in 200..299 -> !confirma(cuerpo)
-        // La primera con esta llave sigue en el SERVIDOR.
-        codigo == 409 -> "IDEMPOTENCY_IN_FLIGHT" in cuerpo
-        // Se contestan antes de mirar la llave: no dicen nada del envío anterior.
-        codigo == 401 || codigo == 429 -> yaPudoLlegar
-        else -> false
     }
 
     private companion object {

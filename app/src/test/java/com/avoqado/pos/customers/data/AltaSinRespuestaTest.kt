@@ -48,7 +48,7 @@ class AltaSinRespuestaTest {
 
     /** Lo que le pasa a cada petición, en orden; después de la última, el SERVIDOR contesta bien. */
     private val suerte = ArrayDeque<Suerte>()
-    private enum class Suerte { NO_LLEGA, SE_PIERDE, E500, E502, E503, E504, ILEGIBLE, EN_CURSO, E429 }
+    private enum class Suerte { NO_LLEGA, SE_PIERDE, F403, E500, E502, E503, E504, ILEGIBLE, EN_CURSO, E429 }
 
     private val pedido = CreateCustomerRequest(firstName = "Ana", lastName = "López", phone = "5511112222")
 
@@ -63,6 +63,7 @@ class AltaSinRespuestaTest {
         val s = if (sinPin) null else suerte.removeFirstOrNull() // la suerte es del envío que el SERVIDOR acepta
         when (s) {
             Suerte.NO_LLEGA -> return corte
+            Suerte.F403 -> return MockResponse().setResponseCode(403).setBody("<html>Access denied</html>")
             Suerte.E429 -> return MockResponse().setResponseCode(429).setBody("""{"message":"Demasiados intentos"}""")
             Suerte.EN_CURSO -> return MockResponse().setResponseCode(409)
                 .setBody("""{"error":"IDEMPOTENCY_IN_FLIGHT","message":"La operación está en curso."}""")
@@ -142,7 +143,7 @@ class AltaSinRespuestaTest {
     }
 
     @Test fun `lo que no contesta la llave no resuelve la duda`() = runTest {
-        for (s in listOf(Suerte.EN_CURSO, Suerte.E429)) {
+        for (s in listOf(Suerte.EN_CURSO, Suerte.E429, Suerte.F403)) {
             guardados.clear(); porLlave.clear(); altas.clear(); suerte += listOf(Suerte.SE_PIERDE, s)
             assertSame("$s", AltaSinConfirmar, repo.createCustomer(pedido).exceptionOrNull())
             assertEquals("c1", repo.createCustomer(pedido).getOrNull()?.id)
@@ -187,14 +188,12 @@ class AltaSinRespuestaTest {
 
     @Test fun `sin candado y con PIN al guardar, un Guardar abre un solo teclado aunque se corte`() = runTest {
         pidePin = true
-        // Se corta antes de llegar: repetir sola sacaría otro teclado. Queda en duda y el siguiente «Guardar» sí lo pide.
+        // Se corta antes de llegar: la repetición sola no saca otro teclado. Queda en duda y el siguiente «Guardar» sí lo pide.
         suerte += Suerte.NO_LLEGA
         assertSame(AltaSinConfirmar, repo.createCustomer(pedido).exceptionOrNull())
         assertEquals(1, teclados)
-        // Se guardó y se perdió la respuesta: el siguiente «Guardar» lo encuentra por su llave, sin PIN.
+        // Se guardó y se perdió la respuesta: la repetición sola lo encuentra por su llave, sin PIN.
         suerte += Suerte.SE_PIERDE
-        assertSame(AltaSinConfirmar, repo.createCustomer(pedido).exceptionOrNull())
-        assertEquals(2, teclados)
         assertEquals("c1", repo.createCustomer(pedido).getOrNull()?.id)
         assertEquals(2, teclados)
         assertEquals(1, guardados.size)
