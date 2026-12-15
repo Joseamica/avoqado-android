@@ -85,6 +85,26 @@ class VentanaSinDisparosDeLaPistolaTest {
         assertEquals(2, efectivo)
     }
 
+    private fun tecla(codigo: Int, ms: Long, accion: Int = KeyEvent.ACTION_DOWN) = KeyEvent(ms, ms, accion, codigo, 0, 0, 7, 0)
+
+    @Test fun `el Enter de la pistola se ignora aunque tarde, y tambien si manda dos`() {
+        val filtro = com.avoqado.pos.giftcards.presentation.EnterDeLaPistola()
+        assertEquals(false, filtro.ignorar(tecla(KeyEvent.KEYCODE_A, 1_000), hayDondeEscribir = false))
+        assertEquals(true, filtro.ignorar(tecla(KeyEvent.KEYCODE_ENTER, 4_000), hayDondeEscribir = false))
+        assertEquals(true, filtro.ignorar(tecla(KeyEvent.KEYCODE_ENTER, 4_005, KeyEvent.ACTION_UP), hayDondeEscribir = false))
+        assertEquals(true, filtro.ignorar(tecla(KeyEvent.KEYCODE_ENTER, 4_010), hayDondeEscribir = false))
+        // El de una persona, un momento después, ya pasa.
+        assertEquals(false, filtro.ignorar(tecla(KeyEvent.KEYCODE_ENTER, 6_000), hayDondeEscribir = false))
+    }
+
+    /** Codex r4 #2: escribe el teléfono en el campo, Tab a «Guardar teléfono» y Enter, todo en menos de un segundo. */
+    @Test fun `lo escrito en un campo no le quita el Enter al boton`() {
+        val filtro = com.avoqado.pos.giftcards.presentation.EnterDeLaPistola()
+        assertEquals(false, filtro.ignorar(tecla(KeyEvent.KEYCODE_5, 1_000), hayDondeEscribir = true))
+        assertEquals(false, filtro.ignorar(tecla(KeyEvent.KEYCODE_TAB, 1_100), hayDondeEscribir = true))
+        assertEquals(false, filtro.ignorar(tecla(KeyEvent.KEYCODE_ENTER, 1_300), hayDondeEscribir = false))
+    }
+
     /** Codex r3 #2: en un teclado físico, un PIN tecleado muy rápido parece una pistola; su Enter tiene que confirmar. */
     @Test fun `un PIN tecleado rapido se confirma con Enter`() {
         var pin by androidx.compose.runtime.mutableStateOf("")

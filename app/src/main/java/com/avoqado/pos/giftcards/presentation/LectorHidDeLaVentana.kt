@@ -21,9 +21,9 @@ fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) {
  * Con una ventana encima, las teclas de la pistola no pasan por `MainActivity`: su Enter apretaba el primer botón. En «Cambio» un
  * disparo con «Elige cómo se paga la diferencia» abierta cobró en efectivo sin que nadie lo tocara (Sunmi D3, 15-dic).
  *
- * En una ventana sin el cursor en un campo, las letras de un teclado físico no hacen nada: un Enter que llega pegado a ellas es el que
- * cierra un código leído, y se ignora. No usa el ritmo de `LectorHid` a propósito: un código de 3 letras o una pistola con el Enter
- * tardío se le escapaban (Codex r3 #1). El Enter solo de una persona pasa; con un campo o un teclado de PIN en pantalla, todo sigue igual.
+ * En una ventana sin el cursor en un campo, las letras de un teclado físico no hacen nada: sólo las manda la pistola, y el Enter que
+ * sigue es el suyo. No se mide el ritmo a propósito: un código de 3 letras o un Enter tardío se escapaban (Codex r3 #1 y r4 #1). El
+ * Enter de una persona pasa; con un campo o un teclado de PIN en pantalla, todo sigue igual.
  */
 @Composable
 fun SinDisparosDeLaPistola() {
@@ -33,21 +33,28 @@ fun SinDisparosDeLaPistola() {
 }
 
 internal class EnterDeLaPistola {
-    private var ultimaLetraMs = Long.MIN_VALUE / 2
-    private var comido = false
+    private var huboLetras = false
+    private var ignoradoMs = -1L
+    private var ignorando = false
 
-    /** @return `true` si [e] es el Enter que cierra un código leído: no debe llegar a la ventana (ni al bajar ni al soltar). */
+    /** @return `true` si [e] es el Enter de la pistola: no debe llegar a la ventana (ni al bajar ni al soltar). */
     fun ignorar(e: KeyEvent, hayDondeEscribir: Boolean): Boolean {
         val esEnter = e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
         if (!esEnter) {
-            if (e.unicodeChar > ' '.code) ultimaLetraMs = e.eventTime   // ni Tab ni espacio: con ellos se mueve una persona
+            // Ni Tab ni espacio: con ellos se mueve una persona. Lo que se escribe en un campo tampoco cuenta (Codex r4 #2).
+            if (e.unicodeChar > ' '.code && !hayDondeEscribir) { huboLetras = true; ignoradoMs = -1L }
             return false
         }
-        if (e.action == KeyEvent.ACTION_DOWN) comido = !hayDondeEscribir && e.eventTime - ultimaLetraMs <= PEGADO_A_LAS_LETRAS_MS
-        return comido
+        if (e.action == KeyEvent.ACTION_DOWN) {
+            // Hay pistolas que mandan dos Enter: el segundo, pegado, también es suyo. Uno posterior ya es de una persona.
+            if (ignoradoMs >= 0 && e.eventTime - ignoradoMs > UN_MOMENTO_MS) huboLetras = false
+            ignorando = huboLetras && !hayDondeEscribir
+            if (ignorando && ignoradoMs < 0) ignoradoMs = e.eventTime
+        }
+        return ignorando
     }
 
-    private companion object { const val PEGADO_A_LAS_LETRAS_MS = 1_000L }
+    private companion object { const val UN_MOMENTO_MS = 1_000L }
 }
 
 internal fun escucharLectorEnDialogo(dialogo: Dialog, procesar: (KeyEvent) -> Boolean): () -> Unit {

@@ -51,7 +51,7 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(ciclo) {
         ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            viewModel.codigosEscaneados.collect { if (!recienLeidoEnElCampo()) alDisparar(it) }
+            viewModel.codigosEscaneados.collect { if (!(recienLeidoEnElCampo() && query.endsWith(it.texto))) alDisparar(it) }
         }
     }
     val selected = state.returned.filter { it.quantity > 0 }
