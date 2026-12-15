@@ -191,6 +191,12 @@ class ExchangeViewModel @Inject constructor(
      */
     fun buscarLecturas(lecturas: List<String>): List<Product> = lecturas.flatMap(::searchProducts).distinctBy { it.id }
 
+    /** Lo que queda en la búsqueda tras un disparo: si sólo la lectura en inglés encuentra algo, se enseña ésa; si no, siguen las dos. */
+    fun lecturaParaBuscar(leido: com.avoqado.pos.pos.data.CodigoLeido): com.avoqado.pos.pos.data.CodigoLeido {
+        val us = leido.lecturaUs ?: return leido
+        return if (searchProducts(leido.texto).isEmpty() && searchProducts(us).isNotEmpty()) com.avoqado.pos.pos.data.CodigoLeido(us) else leido
+    }
+
     fun searchProducts(query: String): List<Product> =
         (productsRepository.searchProducts(query) + products.value.filter { query.isNotBlank() && it.barcode.equals(query, ignoreCase = true) })
             .distinctBy { it.id }.filter(::sellable)

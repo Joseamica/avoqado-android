@@ -30,6 +30,21 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     var sourceId by rememberSaveable { mutableStateOf<String?>(null) }
     var scanner by rememberSaveable { mutableStateOf(false) }
     var otraLectura by rememberSaveable { mutableStateOf<String?>(null) }   // la del teclado de EE. UU., si la pistola dio dos
+    // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa, con el recuadro del escáner abierto o
+    // cerrado (hz:f28a005c:D8). Sólo con la pantalla RESUMED y sin un cambio confirmándose.
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(ciclo) {
+        ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            viewModel.codigosEscaneados.collect { leido ->
+                if (viewModel.submissionLocked) return@collect
+                val buscar = viewModel.lecturaParaBuscar(leido)
+                query = buscar.texto
+                otraLectura = buscar.lecturaUs
+                scanner = false
+                familyId = null
+            }
+        }
+    }
     val families = remember(catalog) { familiasDe(catalog) }
     val selected = state.returned.filter { it.quantity > 0 }
     val struckProductIds = selected.mapNotNull { it.item.productId }.toSet()
@@ -89,17 +104,6 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
         } }
         if (scanner) {
             BackHandler { scanner = false }
-            // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa. Sólo con la pantalla RESUMED.
-            val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
-            LaunchedEffect(ciclo) {
-                ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                    viewModel.codigosEscaneados.collect { leido ->
-                        query = leido.texto
-                        otraLectura = leido.lecturaUs
-                        scanner = false
-                    }
-                }
-            }
             // Con lector integrado (Sunmi) abre con la cámara apagada: la cámara lo duerme (Codex código r1 #4).
             BarcodeScannerView(onBarcodeScanned = { code -> query = code; otraLectura = null; scanner = false }, onDismiss = { scanner = false },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() })

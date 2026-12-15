@@ -2,6 +2,7 @@ package com.avoqado.pos.transactions
 
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.pos.data.CodigoLeido
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.VariantOption
@@ -68,6 +69,19 @@ class ExchangeViewModelTest {
         catalog.value = listOf(Product("a", "A AB'1 AB-1"))
         assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
         assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1")).map { it.id })
+    }
+
+    /** hz:f28a005c:D8: la casilla enseñaba «AB'1» aunque el producto salió por «AB-1». */
+    @Test fun `la busqueda ensena la lectura que encontro y guarda las dos si hay duda`() {
+        val vm = vm(item())
+        val dos = CodigoLeido("AB'1", "AB-1")
+        catalog.value = listOf(Product("b", "B AB-1"))
+        assertEquals(CodigoLeido("AB-1"), vm.lecturaParaBuscar(dos))
+        catalog.value = listOf(Product("a", "A AB'1"), Product("b", "B AB-1"))
+        assertEquals(dos, vm.lecturaParaBuscar(dos))
+        catalog.value = emptyList()   // el catálogo todavía no llega: se conservan las dos
+        assertEquals(dos, vm.lecturaParaBuscar(dos))
+        assertEquals(CodigoLeido("750"), vm.lecturaParaBuscar(CodigoLeido("750")))
     }
 
     @Test fun `barcode search does not distinguish upper and lower case`() {
