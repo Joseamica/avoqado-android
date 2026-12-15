@@ -374,27 +374,26 @@ class AtajosDelCobroEnLaEscenaTest {
         }
     }
 
-    /** Codex r1 #2: el SERVIDOR rechaza la versión vieja de una forma de pago, y «Reintentar» la volvería a mandar. */
-    @Test fun `P1 D27 si la forma de pago cambia con el aviso abierto, se registra la nueva o regresa a la hoja`() = runComposeUiTest {
+    /**
+     * Codex r1 #2 y r2 #2: ni la versión vieja (el SERVIDOR la rechaza y «Reintentar» la repetiría) ni la nueva sin verla (pudo pasar a
+     * «entra al cajón»): regresa a la hoja y la cajera vuelve a elegir.
+     */
+    @Test fun `P1 D27 si la forma de pago cambia con el aviso abierto, regresa a la hoja y no registra nada`() = runComposeUiTest {
         val cobro = Cobro()
         var vale by mutableStateOf(tipoDelNegocio("Vale", "OTHER").copy(captureTip = false))
         setContent { EnWindowsConPantalla { SelectorConPropina(cobro, vale = vale) } }
         onNodeWithText("Ya pagó de otra forma").performClick()
         onNodeWithText("Vale").performClick()
-        runOnIdle { vale = vale.copy(revision = 2, name = "Vale de tienda") }
-        onNodeWithText("El cliente dejó \$10.00 de propina. Con «Vale de tienda» se registran \$100.00 y la propina no queda en la venta.").assertExists()
-        onNodeWithText(sinPropinaBoton).performClick()
-        runOnIdle {
-            assertEquals(2, (cobro.manual as com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender).option.revision)
-            cobro.manual = null
-        }
+        onNodeWithText(sinPropinaTitulo).assertExists()
 
-        onNodeWithText("Ya pagó de otra forma").performClick()
-        onNodeWithText("Vale de tienda").performClick()
-        runOnIdle { vale = vale.copy(revision = 3, captureTip = true) } // ya lleva propina: no hay nada que avisar
+        runOnIdle { vale = vale.copy(revision = 2, opensCashDrawer = true) }
         onNodeWithText(sinPropinaTitulo).assertDoesNotExist()
         onNodeWithText("¿Cómo pagó el cliente?").assertExists()
         runOnIdle { assertNull(cobro.manual) }
+
+        onNodeWithText("Vale").performClick()
+        onNodeWithText(sinPropinaBoton).performClick()
+        runOnIdle { assertEquals(2, (cobro.manual as com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender).option.revision) }
     }
 
     @Test fun `D27 sin propina, o con una forma que sí la lleva, se registra al primer toque`() = runComposeUiTest {

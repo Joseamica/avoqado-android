@@ -233,9 +233,9 @@ fun PaymentMethodSelectionScreen(
     }
     // D57: la tarjeta elegida en «¿Cómo pagó el cliente?» que espera el «Fue otra terminal» del aviso.
     var tarjetaPorConfirmar by remember { mutableStateOf<com.avoqado.pos.payment.domain.ManualPaymentChoice?>(null) }
-    // D27: el id del tipo «sin propina» que tocó en un cobro con propina y espera su «Registrar $X sin propina». La mesa que se
-    // reparte tiene su propio aviso (`AvisoDePropina`).
-    var tipoSinPropina by remember { mutableStateOf<String?>(null) }
+    // D27: el tipo «sin propina» que tocó en un cobro con propina y espera su «Registrar $X sin propina». La mesa que se reparte
+    // tiene su propio aviso (`AvisoDePropina`).
+    var tipoSinPropina by remember { mutableStateOf<com.avoqado.pos.payment.domain.TenderTypeOption?>(null) }
     val propinaCents = if (pagoMixto == null) paymentContext.tipCents else 0
     fun elegirOtraForma(method: com.avoqado.pos.payment.domain.ManualPaymentChoice) {
         showManualMethodSheet = false
@@ -910,8 +910,8 @@ fun PaymentMethodSelectionScreen(
 
     val permiteHojaManual = if (pagoMixto == null) onManualMethodSelected != null
     else montoDeOtraForma?.let(::puedeCobrarMonto) == true
-    // De la lista viva: si el dueño lo cambia con el aviso abierto, se registra la versión nueva (el SERVIDOR rechaza la vieja).
-    val tipo = tenderTypes.firstOrNull { it.id == tipoSinPropina && !it.captureTip }
+    // Si el dueño lo cambia con el aviso abierto, regresa a la hoja: el SERVIDOR rechaza la versión vieja y la nueva no la ha visto.
+    val tipo = tipoSinPropina?.takeIf { it in tenderTypes }
     if (metodosHabilitados && showManualMethodSheet && permiteHojaManual && tipo != null) {
         val sinLaPropina = formatAmount(amountCents - propinaCents)
         val elegirOtra = { tipoSinPropina = null }
@@ -945,7 +945,7 @@ fun PaymentMethodSelectionScreen(
             tenderTypes = if (preparacion != null) tenderTypes.filter { it.baseMethod != "CASH" } else tenderTypes,
             onSelect = { method ->
                 if (propinaCents > 0 && method is com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender && !method.option.captureTip) {
-                    tipoSinPropina = method.option.id
+                    tipoSinPropina = method.option
                 } else elegirOtraForma(method)
             },
             onDismiss = { showManualMethodSheet = false },
