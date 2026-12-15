@@ -341,10 +341,32 @@ class CashDrawerRetiroTest {
         assertEquals("La entrada quedó guardada para subir, pero todavía no se puede mostrar. No la registres otra vez.", aviso())
         assertTrue("se mandó", enElCable.isEmpty())
 
+        // Codex r4 #2: vuelve la red y la base sigue sin aceptar: no se manda, o saldría de la cola sin haberse visto nunca.
         fallarAlEscribirLaCola = false
+        val conRed = repoCon(llena, servidor { 201 to entradaDelServidor(null) })
+        conRed.reproducirPendientes()
+        assertTrue("se mandó sin fila", enElCable.isEmpty())
+        assertEquals(1, cola().size)
+
         llena.sirve = true
-        r.reproducirPendientes() // sin reiniciar la app
-        assertEquals(cola().single().localId, llena.events.values.single().id)
+        conRed.reproducirPendientes() // sin reiniciar la app
+        assertEquals(listOf("srv-in"), llena.events.values.map { it.id })
+        assertTrue(cola().isEmpty())
+    }
+
+    /** Codex r4 #1: si el disco no guardó que su fila ya está, no se manda todavía: confirmada y con la marca, se repondría doble. */
+    @Test fun `una entrada que conserva la marca no se manda hasta quitarsela`() = runBlocking {
+        var escrituras = 0
+        alEscribirLaCola = { fallarAlEscribirLaCola = ++escrituras >= 2 } // se encola; quitarle la marca falla
+        repo(servidor { 201 to entradaDelServidor(null) }).addPayIn(PAY_IN_CENTS, "Cambio")
+        assertTrue("se mandó con la marca", enElCable.none { it.url.encodedPath.endsWith("/pay-in") })
+        assertEquals("sale en Caja", 1, dao.events.size)
+
+        alEscribirLaCola = {}
+        fallarAlEscribirLaCola = false
+        repo(servidor { 201 to entradaDelServidor(null) }).reproducirPendientes()
+        assertEquals(listOf("srv-in"), dao.events.values.map { it.id })
+        assertTrue(cola().isEmpty())
     }
 
     /** Codex r3 #3: la app muere con la fila todavía en la caja provisional: al abrir se va a la caja que tiene su operación. */
@@ -354,16 +376,25 @@ class CashDrawerRetiroTest {
         every { storage.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
         lateinit var antes: CashDrawerRepository
         val muere = object : FakeCashDrawerDao() {
-            override suspend fun repointEventsFrom(fromSessionId: String, toSessionId: String, sinceMillis: Long) = throw ProcesoMuerto()
+            var viva = false
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { super.insertEvent(event); if (!viva) throw ProcesoMuerto() }
             override suspend fun getOpenSession(venueId: String, cajaId: String?) =
                 super.getOpenSession(venueId, cajaId).also { antes.guardarAliasDeCaja("prov-1", "srv-9") }
         }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
         antes = repoCon(muere, servidor { null })
         runCatching { antes.addPayIn(PAY_IN_CENTS, "Cambio") }
+        val op = cola().single()
+        assertTrue(op.sinFila)
+        muere.viva = true
+
+        // Codex r4 #3: el alias quedó, pero la caja del servidor todavía no está en el aparato: se queda en la que se ve abierta.
+        repoCon(muere, servidor { null }).reproducirPendientes()
         assertEquals("prov-1", muere.events.values.single().sessionId)
 
+        // Con la caja del servidor ya aquí, se va a ella.
+        muere.insertSession(sesionLocal("srv-9", openedAt = haceMinutos(60)))
+        storage.setPendingDrawerOpsJson(VENUE_ID, Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), listOf(op)))
         repoCon(muere, servidor { null }).reproducirPendientes()
-
         assertEquals("srv-9", muere.events.values.single().sessionId)
     }
 
@@ -378,7 +409,7 @@ class CashDrawerRetiroTest {
         lateinit var repo: CashDrawerRepository
         val dao = object : FakeCashDrawerDao() {
             override suspend fun getOpenSession(venueId: String, cajaId: String?) =
-                super.getOpenSession(venueId, cajaId).also { repo.guardarAliasDeCaja("prov-1", "srv-9") }
+                super.getOpenSession(venueId, cajaId).also { repo.guardarAliasDeCaja("prov-1", "srv-9"); insertSession(sesionLocal("srv-9", openedAt = haceMinutos(60))) }
         }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
         repo = CashDrawerRepository(dao, storage, servidor { null }, sinCobrosEnCola(), conectividadDePrueba(), database = null, comprobantes = store)
 
