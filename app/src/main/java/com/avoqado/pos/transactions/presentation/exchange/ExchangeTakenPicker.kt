@@ -31,17 +31,16 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     var scanner by rememberSaveable { mutableStateOf(false) }
     var otraLectura by rememberSaveable { mutableStateOf<String?>(null) }   // la del teclado de EE. UU., si la pistola dio dos
     // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa, con el recuadro del escáner abierto o
-    // cerrado (hz:f28a005c:D8). Sólo con la pantalla RESUMED y sin un cambio confirmándose.
+    // cerrado (hz:f28a005c:D8). Sólo con la pantalla RESUMED, sin un cambio confirmándose y sin la hoja de tallas encima: ahí la cajera
+    // está eligiendo y el aviso del lector de Sunmi se la cerraba (Codex r1 #1).
     val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(ciclo) {
         ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             viewModel.codigosEscaneados.collect { leido ->
-                if (viewModel.submissionLocked) return@collect
-                val buscar = viewModel.lecturaParaBuscar(leido)
-                query = buscar.texto
-                otraLectura = buscar.lecturaUs
+                if (viewModel.submissionLocked || familyId != null) return@collect
+                query = leido.texto
+                otraLectura = leido.lecturaUs
                 scanner = false
-                familyId = null
             }
         }
     }
@@ -49,12 +48,13 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     val selected = state.returned.filter { it.quantity > 0 }
     val struckProductIds = selected.mapNotNull { it.item.productId }.toSet()
     val results = remember(catalog, query, otraLectura) { viewModel.buscarLecturas(listOfNotNull(query, otraLectura)) }
+    val enLaCasilla = remember(catalog, query, otraLectura) { viewModel.lecturaQueSeEnsena(query, otraLectura) }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AvoqadoTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SearchPillField(query, { query = it; otraLectura = null }, TextosCambio.BUSCAR, Modifier.weight(1f))
+                    SearchPillField(enLaCasilla, { query = it; otraLectura = null }, TextosCambio.BUSCAR, Modifier.weight(1f))
                     IconButton(onClick = { scanner = true }) { Icon(Icons.Filled.QrCodeScanner, TextosCambio.ESCANEAR) }
                 }
             }
