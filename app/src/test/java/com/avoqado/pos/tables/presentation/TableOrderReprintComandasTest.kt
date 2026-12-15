@@ -760,16 +760,18 @@ class TableOrderReprintComandasTest {
     }
 
     @Test
-    fun `una hoja pendiente con algo que la nueva no trae, o de otro tiempo, se queda`() {
+    fun `una hoja pendiente con algo que la nueva no trae, o de otro tiempo o estacion, se queda`() {
         val pendientes = libreta()
         val movida = hojaDeMarcha("i2", "i9")
         val postre = hojaDeMarcha("i2").copy(marcha = "Postres")
         val ronda = hojaDeMarcha("i2").copy(marcha = null)
-        listOf(movida, postre, ronda).forEach { pendientes.guardar(noSalio(it)) }
+        // El producto pasó de Cocina a Barra: la nueva no le lleva nada a Cocina, y Barra podría no tener impresora.
+        val deCocina = hojaDeMarcha("i2").let { it.copy(planes = it.planes.map { p -> p.copy(stationId = "st-cocina") }) }
+        listOf(movida, postre, ronda, deCocina).forEach { pendientes.guardar(noSalio(it)) }
 
         pendientes.apartar(hojaDeMarcha("i1", "i2"))
 
-        assertEquals(listOf(movida, postre, ronda), pendientes.vigentes().map { it.trabajo })
+        assertEquals(listOf(movida, postre, ronda, deCocina), pendientes.vigentes().map { it.trabajo })
     }
 
     /** Cambiaron de sucursal mientras cargaba la configuración: la hoja no se guarda con las estaciones de la otra. */
@@ -1131,6 +1133,19 @@ class TableOrderReprintComandasTest {
     @Test
     fun `lo confirmado que la cuenta al dia ya no trae no se marcha`() = runTest {
         noSeMarcha(buildVm(items = listOf(linea("i1", "Taco")), rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED"))
+    }
+
+    /** La cuenta ya se leyó sin ese platillo; releerla (o perder el internet a media lectura) no lo revive. */
+    @Test
+    fun `lo anulado que la cuenta ya no trajo no revive mientras se vuelve a leer`() = runTest {
+        var lecturas = 0
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED", readOrder = {
+            if (lecturas++ > 0) kotlinx.coroutines.awaitCancellation()
+            Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = listOf(linea("i1", "Taco"))))
+        })
+        vm.loadCheck()
+        assertEquals("se está releyendo", 2, lecturas)
+        noSeMarcha(vm)
     }
 
     @Test

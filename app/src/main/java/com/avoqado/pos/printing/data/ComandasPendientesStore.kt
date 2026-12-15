@@ -295,16 +295,17 @@ class ComandasPendientesStore @Inject constructor(
      * enseña ni lo toma el reloj.
      *
      * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva ocupa el lugar de la que seguía pendiente, en la MISMA escritura, y sólo si trae
-     * todos sus renglones. Si alguno ya no viene (lo movieron a otra cuenta), la vieja se queda con su aviso: repetido, nunca perdido.
+     * todos sus renglones a las MISMAS estaciones. Si alguno ya no viene (lo movieron a otra cuenta) o el producto cambió de estación, la
+     * vieja se queda con su aviso: repetido, nunca perdido.
      */
     fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
         synchronized(cerrojo) {
             asegurarLeido(ahora)
             if (reemplaza == null) {
-                val llaves = trabajo.llavesDeMarcha
+                val nuevas = renglonesPorEstacion(trabajo)
                 entradas = entradas.filterNot { e ->
-                    val suyas = e.estado.trabajo?.llavesDeMarcha.orEmpty()
-                    e.venueId == trabajo.venueId && suyas.isNotEmpty() && llaves.containsAll(suyas)
+                    val suya = e.estado.trabajo
+                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya))
                 }
             }
             if (entradas.any { it.estado.trabajo == trabajo }) return
@@ -323,6 +324,9 @@ class ComandasPendientesStore @Inject constructor(
             publicar()
         }
     }
+
+    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> =
+        trabajo.planes.flatMap { plan -> plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it } }.toSet()
 
     /**
      * Lo que dejó un reintento de [anterior] — el reloj o «Volver a imprimir» (D11, 16-nov-2026).
