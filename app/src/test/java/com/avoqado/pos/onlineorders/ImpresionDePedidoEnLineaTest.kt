@@ -76,7 +76,7 @@ class ImpresionDePedidoEnLineaTest {
         coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
         coEvery { repo.confirmPrint("p1", "dev-1") } returns true
         coEvery { dispatcher.dispatch(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns EstadoDeComanda.Salio
-        val sut = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage, mockk(relaxed = true))
+        val sut = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage)
         assertEquals(ResultadoImpresion.NoSalio, sut.imprimirSiToca(pedido(), "dev-1"))
     }
 
@@ -92,40 +92,9 @@ class ImpresionDePedidoEnLineaTest {
             stations = listOf(StationInfo("s", "Cocina", printerId = "p")))
         coEvery { configRepo.savedConfig("v1") } throws IllegalStateException("caché ilegible")
         coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
-        val sut = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage, mockk(relaxed = true))
+        val sut = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage)
         assertEquals(ResultadoImpresion.NoSalio, sut.imprimirSiToca(pedido(), "dev-1"))
         coVerify(exactly = 0) { repo.confirmPrint(any(), any()) }
-    }
-
-    /** hz:d97109a2:D3 (Codex r2 #2): salió completa en una cocina y faltó otra: se confirma, y la que falta queda en la libreta. */
-    @Test fun `D3 la hoja que falto en una impresora de la caja queda en la libreta y el pedido se confirma`() = runTest {
-        val storage = mockk<com.avoqado.pos.core.data.local.SecureStorage>()
-        val configRepo = mockk<com.avoqado.pos.printing.routing.PrintConfigRepository>()
-        val printers = mockk<com.avoqado.pos.printing.data.PrinterService>()
-        val dispatcher = mockk<com.avoqado.pos.core.domain.printing.ComandaDispatcher>()
-        val libreta = mockk<com.avoqado.pos.printing.data.ComandasPendientesStore>(relaxed = true)
-        val config = PrintConfig(printers = listOf(PrinterInfo("p", "Cocina", "NETWORK", "192.168.1.50:9100")),
-            stations = listOf(StationInfo("s", "Cocina", printerId = "p")))
-        every { storage.venueId } returns "v1"
-        every { printers.savedPrinters } returns kotlinx.coroutines.flow.MutableStateFlow(emptyList())
-        every { configRepo.getCurrentConfig() } returns config
-        coEvery { configRepo.savedConfig("v1") } returns config
-        coEvery { repo.reclamarComanda("p1", "dev-1") } returns ReclamoDeImpresion(true)
-        coEvery { repo.confirmPrint("p1", "dev-1") } returns true
-        val aMedias = EstadoDeComanda.NoSalio(listOf("Barra"), "no contesta", "W-17", algoSalio = true,
-            trabajo = com.avoqado.pos.printing.data.TrabajoPendiente(
-                planes = listOf(com.avoqado.pos.printing.routing.TicketPlan("impresora:2", true, emptyList())),
-                config = config, orderNumber = "W-17", orderType = "Para recoger", serverName = null, comboNames = emptyMap(),
-                venueId = "v1", orderId = "p1"))
-        coEvery { dispatcher.dispatch(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
-            arg<(EstadoDeComanda) -> Unit>(10)(aMedias)
-            aMedias
-        }
-
-        val sut = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage, libreta)
-
-        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
-        io.mockk.verify(exactly = 1) { libreta.guardar(aMedias, any()) }
     }
 
     private var ahora = 1_000_000L
@@ -504,7 +473,7 @@ class ImpresionDePedidoEnLineaTest {
         // Arranque: la descarga falla y queda la copia del aparato, sin cocina.
         configRepo.refresh("v1")
         assertTrue(configRepo.getCurrentConfig().stations.isEmpty())
-        val impresion = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage, mockk(relaxed = true))
+        val impresion = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage)
         // Volvió la red: antes de saltarse el papel se vuelve a pedir, y ya hay impresora de cocina.
         assertTrue(impresion.puedeIntentar("p1"))
         assertEquals(ResultadoImpresion.Impresa, impresion.imprimirSiToca(pedido(), "dev-1"))
@@ -540,7 +509,7 @@ class ImpresionDePedidoEnLineaTest {
         configRepo.refresh("v1")
         assertFalse("la memoria vacía no es la descarga de A", configRepo.descargadaDelServidor("v1"))
         val dispatcher = mockk<com.avoqado.pos.core.domain.printing.ComandaDispatcher>(relaxed = true)
-        val impresion = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage, mockk(relaxed = true))
+        val impresion = ImpresionDePedidoEnLinea(repo, dispatcher, printers, configRepo, storage)
         assertFalse("sigue sin red: no hay cocina", impresion.puedeIntentar("p1"))
         assertEquals("antes de saltarse el papel se volvió a pedir la configuración de A", 3, descargasDeA)
     }

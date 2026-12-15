@@ -9,7 +9,6 @@ import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.estaPagado
 import com.avoqado.pos.onlineorders.presentation.formatoPesos
 import java.time.format.DateTimeFormatter
-import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.GuardaDelPrimerByte
 import com.avoqado.pos.printing.data.PrinterService
@@ -108,7 +107,6 @@ class ImpresionDePedidoEnLinea internal constructor(
         printerService: PrinterService,
         printConfigRepository: PrintConfigRepository,
         secureStorage: SecureStorage,
-        comandasPendientesStore: ComandasPendientesStore,
     ) : this(
         repositorio = repositorio,
         // Una impresora de cocina de ESTE aparato (USB/BT/WiFi guardada) o una activa en la configuración del negocio.
@@ -133,9 +131,6 @@ class ImpresionDePedidoEnLinea internal constructor(
                 orderId = orderId,
                 encabezado = encabezado.ifEmpty { null },
                 configDeLaRonda = config,
-                // hz:d97109a2:D3: la cocina ya la tiene completa y faltó otra de sus impresoras: el pedido se confirma y la hoja que falta
-                // queda en la libreta, que avisa cuál es y la reintenta sola.
-                alCambiarEstado = { if (it is EstadoDeComanda.NoSalio && laComandaSalio(it)) comandasPendientesStore.guardar(it) },
             )
         },
     )

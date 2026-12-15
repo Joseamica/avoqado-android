@@ -648,7 +648,7 @@ class ComandaPrinterTest {
         assertEquals(listOf("1", "2"), salieron.map { it.first })
     }
 
-    /** Codex r2 #1 y #5: si una hoja pudiera llevar sólo parte del pedido, darlo por impreso con ella perdería el resto. */
+    /** Cada hoja lleva el pedido completo, o no se reparte (Codex r2 #1). */
     @Test
     fun `D3 si algo va a una estacion sin comanda no se reparte, como hasta hoy`() = runTest {
         guardadas(deCocina("1"), deCocina("2"))
