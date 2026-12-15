@@ -128,7 +128,7 @@ fun CustomerStampsSection(
                 resultado = resultado,
                 guardando = guardando,
                 onEditar = viewModel::limpiarResultado,
-                onDismiss = { viewModel.cerrarAjuste(); viewModel.limpiarResultado() },
+                onDismiss = viewModel::descartarAjuste,
                 onGuardar = viewModel::guardarAjuste,
             )
         }
@@ -172,7 +172,8 @@ private fun AjustarSellosDialog(
                 PrimaryButton(
                     text = "Guardar",
                     // W4: sin red Guardar sigue vivo; al volver la red se reintenta sin tener que editar.
-                    enabled = validoTotal && validoMotivo && !guardando,
+                    enabled = validoTotal && validoMotivo,
+                    isLoading = guardando,
                     fullWidth = true,
                     onClick = { onGuardar(total!!, motivo.trim()) },
                 )
@@ -216,6 +217,14 @@ private fun AjustarSellosDialog(
             Text("Motivo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
             AvoqadoPillTextField(value = motivo, onValueChange = { motivo = it.take(500); onEditar() }, placeholder = "Ej. Migración de sellos")
+            if (resultado == ResultadoDeAjuste.SinConfirmar) {
+                Text(
+                    "No se pudo confirmar si se guardó. Toca «Guardar» otra vez: no se suma dos veces.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                )
+            }
             if (sinRed) {
                 Text(TEXTO_SIN_RED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             }
