@@ -6,8 +6,11 @@ import com.avoqado.pos.cashdrawer.conectividadDePrueba
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
 import com.avoqado.pos.cashdrawer.esperarSuTrabajo
+import com.avoqado.pos.cashdrawer.eventoJson
+import com.avoqado.pos.cashdrawer.haceMinutos
 import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.cashdrawer.sesionJson
+import com.avoqado.pos.cashdrawer.sesionLocal
 import com.avoqado.pos.cashdrawer.sinCobrosEnCola
 import com.avoqado.pos.core.data.local.SecureStorage
 import io.mockk.every
@@ -58,13 +61,13 @@ class CajaAbreSinEsperarAlServidorTest {
         every { st.setPendingDrawerOpsJson(any(), any()) } answers { cola = secondArg() }
     }
 
-    /** Sólo `/open` se programa; lo demás es «sin red». */
-    private fun cliente(open: () -> Pair<Int, String>): OkHttpClient = mockk {
+    /** Sólo [ruta] se programa; lo demás es «sin red». */
+    private fun cliente(ruta: String = "/open", open: () -> Pair<Int, String>): OkHttpClient = mockk {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             val call = llamadaFalsa()
             every { call.execute() } answers {
-                if (!request.url.encodedPath.endsWith("/open")) throw UnknownHostException("sin red")
+                if (!request.url.encodedPath.endsWith(ruta)) throw UnknownHostException("sin red")
                 val (code, body) = open()
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("x")
                     .body(body.toResponseBody("application/json".toMediaType())).build()
@@ -73,10 +76,12 @@ class CajaAbreSinEsperarAlServidorTest {
         }
     }
 
-    private fun repositorio(open: () -> Pair<Int, String>) = CashDrawerRepository(
-        dao = FakeCashDrawerDao(),
-        secureStorage = almacen(),
-        client = cliente(open),
+    private fun repositorio(
+        ruta: String = "/open", dao: FakeCashDrawerDao = FakeCashDrawerDao(), almacen: SecureStorage = almacen(), open: () -> Pair<Int, String>,
+    ) = CashDrawerRepository(
+        dao = dao,
+        secureStorage = almacen,
+        client = cliente(ruta, open),
         pendingCashSales = sinCobrosEnCola(),
         conectividad = conectividadDePrueba(),
     )
@@ -169,5 +174,55 @@ class CajaAbreSinEsperarAlServidorTest {
         vm.alCambiarLasMarcas()
 
         assertEquals(avisos, vm.cajasAdoptadas.value)
+    }
+
+    // MARK: - hz:b258abec:D3: la entrada de efectivo (visto en WINDOWS el 15-dic: 37 s sin aparecer con la respuesta perdida)
+
+    private fun conCajaAbierta() = FakeCashDrawerDao().apply {
+        runBlocking { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60), startingAmountCents = 50_000)) }
+    }
+
+    @Test
+    fun `P1 con el servidor sin contestar la entrada de efectivo ya sale en Caja`() {
+        val dao = conCajaAbierta()
+        val vm = pantalla(repositorio("/pay-in", dao) {
+            if (!contesta.await(8, TimeUnit.SECONDS)) throw IOException("colgado")
+            201 to """{"success":true,"data":${eventoJson("srv-in", "PAY_IN", "42.00", localId = dao.events.values.single().id)}}"""
+        })
+        vm.esperarSuTrabajo() // la carga con que abre Caja también relee: sin esto la pintaba de rebote
+
+        vm.addPayIn(4_200, "Cambio")
+
+        esperar("la entrada no salió mientras el servidor no contestaba") { vm.expectedAmountCents.value == 54_200 }
+        assertEquals(listOf(4_200), vm.events.value.map { it.amountCents })
+        assertEquals("el servidor todavía no contesta", 1L, contesta.count)
+
+        contesta.countDown()
+        esperar("al contestar no quedó la del servidor") { vm.events.value.singleOrNull()?.id == "srv-in" }
+        assertEquals("se contó dos veces", 54_200, vm.expectedAmountCents.value)
+        assertEquals(null, vm.errorMessage.value)
+    }
+
+    @Test
+    fun `P1 una entrada que el aparato no guardo lo dice y no queda contada`() {
+        val sinDisco = almacen().also { every { it.setPendingDrawerOpsJson(any(), any()) } throws IllegalStateException("disco lleno") }
+        val dao = conCajaAbierta()
+        var llegaron = 0
+        val vm = pantalla(repositorio("/pay-in", dao, sinDisco) { llegaron++; throw UnknownHostException("sin red") })
+
+        vm.addPayIn(4_200, "Cambio")
+
+        esperar("no avisó") { vm.errorMessage.value != null }
+        assertEquals("No se pudo guardar la entrada en el aparato. Intenta de nuevo.", vm.errorMessage.value)
+        assertEquals("quedó una entrada que nunca va a subir", emptyList<Any>(), dao.events.values.toList())
+        assertEquals("se mandó una entrada que se le dijo que no quedó", 0, llegaron)
+    }
+
+    @Test
+    fun `P1 una entrada sin caja abierta no se pierde en silencio`() {
+        val vm = pantalla(repositorio("/pay-in") { throw UnknownHostException("sin red") })
+        vm.addPayIn(4_200, "Cambio")
+        esperar("no avisó") { vm.errorMessage.value != null }
+        assertEquals("No se registró la entrada: no hay una caja abierta.", vm.errorMessage.value)
     }
 }

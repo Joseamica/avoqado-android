@@ -33,6 +33,7 @@ class AuthRepositoryVenueBindingTest {
     private val apiService = mockk<ApiService>()
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
         every { siSigueLaGeneracion(any(), any()) } answers { secondArg<() -> Unit>().invoke(); true }
+        every { switchVenue(any()) } returns true
     }
     private val almacenDactilar = AlmacenEnMemoria()
     private val sincronizador = mockk<com.avoqado.pos.dactilar.SincronizadorDeHuellas>(relaxed = true)
@@ -164,5 +165,18 @@ class AuthRepositoryVenueBindingTest {
         assertEquals("se detuvo ANTES de vaciar", 0L, epocaAlDetener)
         assertEquals(1L, almacenDactilar.epoca())
         org.junit.Assert.assertNotSame("se vació en el hilo que llamó", Thread.currentThread(), almacenDactilar.hiloDelVaciado)
+    }
+
+    /** hz:b258abec:D1: si el disco no guardó el cambio, la caja sigue en la anterior y no pierde nada de ella. */
+    @Test
+    fun `un cambio de sucursal que no se guardo no vacia nada de la anterior ni pide nada`() = runTest {
+        every { secureStorage.switchVenue(any()) } returns false
+        almacenDactilar.escribir(LlavesDactilares.lista("venue-atole"), "lista")
+
+        assertFalse(repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro")))
+
+        assertEquals("lista", almacenDactilar.leer(LlavesDactilares.lista("venue-atole")))
+        verify(exactly = 0) { sincronizador.detener() }
+        coVerify(exactly = 0) { apiService.refreshToken(any()) }
     }
 }

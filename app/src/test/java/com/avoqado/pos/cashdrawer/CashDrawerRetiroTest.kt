@@ -192,7 +192,8 @@ class CashDrawerRetiroTest {
         }
         val repo = repo(servidor { null })
         repo.cajaDelAparato = conCambio()
-        repo.addPayIn(PAY_IN_CENTS, "Cambio")
+        val error = runCatching { repo.addPayIn(PAY_IN_CENTS, "Cambio") }.exceptionOrNull()
+        assertEquals("No se registró la entrada: no hay una caja abierta.", error?.message)
         repo.cajaDelAparato = conCambio()
         repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
 
@@ -254,6 +255,106 @@ class CashDrawerRetiroTest {
         assertNotNull(reenvio.header(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
         assertTrue(cola().isEmpty())
         assertEquals(1, retiros().size)
+    }
+
+    private fun repoCon(dao: FakeCashDrawerDao, client: OkHttpClient) =
+        CashDrawerRepository(dao, storage, client, sinCobrosEnCola(), conectividadDePrueba(), database = null, comprobantes = store)
+
+    private fun entradaDelServidor(localId: String?) =
+        """{"success":true,"data":${eventoJson("srv-in", "PAY_IN", "100.00", note = "Cambio", localId = localId)}}"""
+
+    /** hz:b258abec:D3: la app muere a media entrada. Al abrir sale UNA vez en Caja, también sin red, y sube una sola vez. */
+    @Test fun `una entrada cortada a la mitad se repone al abrir y sube una vez`() = runBlocking {
+        val muere = object : FakeCashDrawerDao() {
+            var viva = false
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { if (viva) super.insertEvent(event) else throw ProcesoMuerto() }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        runCatching { repoCon(muere, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio") }
+        assertEquals("PAY_IN", cola().single().kind)
+        assertTrue(muere.events.isEmpty())
+        muere.viva = true
+
+        val sinRed = repoCon(muere, servidor { null }) // la app vuelve a abrir
+        repeat(2) { sinRed.reproducirPendientes() }
+        assertEquals(PAY_IN_CENTS, muere.events.values.single().amountCents)
+        assertEquals("staff-1", muere.events.values.single().staffId)
+
+        val llave = cola().single().localId
+        repoCon(muere, servidor { 201 to entradaDelServidor(llave) }).reproducirPendientes()
+        assertEquals("srv-in", muere.events.values.single().id)
+        assertTrue(cola().isEmpty())
+    }
+
+    /** Ya confirmada, pero la app murió antes de sacarla de la cola: su fila tiene el id del servidor y no se repone otra. */
+    @Test fun `una entrada ya confirmada que sigue en la cola no se repite al abrir`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        dao.events.values.single().let { dao.promoverEvento(it.id, it.copy(id = "srv-in", createdAt = it.createdAt + 40_000)) } // la hora en que le llegó al servidor
+
+        repo(servidor { null }).reproducirPendientes()
+
+        assertEquals(listOf("srv-in"), dao.events.values.map { it.id })
+    }
+
+    /** Codex r2 #1: el replay no confirma una entrada que todavía no tiene fila: salía dos veces en «Movimientos». */
+    @Test fun `el replay espera a que la entrada que se guarda tenga su fila`() = runBlocking {
+        val enLaFila = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val lenta = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                if (event.type == "PAY_IN" && event.id != "srv-in") { enLaFila.countDown(); seguir.await() }
+                super.insertEvent(event)
+            }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        val r = repoCon(lenta, servidor { 201 to entradaDelServidor(null) })
+
+        val entrada = async(Dispatchers.IO) { r.addPayIn(PAY_IN_CENTS, "Cambio") }
+        enLaFila.await()
+        val replay = async(Dispatchers.IO) { r.reproducirPendientes() }
+        Thread.sleep(300)
+        assertTrue("se mandó sin fila", enElCable.isEmpty())
+        seguir.countDown()
+        entrada.await(); replay.await()
+
+        assertEquals(listOf("srv-in"), lenta.events.values.map { it.id })
+        assertTrue(cola().isEmpty())
+    }
+
+    /** Codex r2 #2: «Intenta de nuevo» sólo si no quedó nada. Si sigue en la cola, va a subir y repetirla la duplicaría. */
+    @Test fun `una entrada cuya fila falla dice que no se guardo solo si salio de la cola`() = runBlocking {
+        val llena = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) = throw IllegalStateException("base llena")
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        val r = repoCon(llena, servidor { null })
+
+        val error = runCatching { r.addPayIn(PAY_IN_CENTS, "Cambio") }.exceptionOrNull()
+        assertEquals("No se pudo guardar la entrada en el aparato. Intenta de nuevo.", error?.message)
+        assertTrue(cola().isEmpty())
+        assertTrue("se mandó", enElCable.isEmpty())
+
+        alEscribirLaCola = { if (it == null) fallarAlEscribirLaCola = true } // ya no se puede sacar de la cola
+        r.addPayIn(PAY_IN_CENTS, "Cambio")
+        assertEquals("sigue para subir", 1, cola().size)
+    }
+
+    /** No es una `Exception`: es «el proceso se fue». */
+    private class ProcesoMuerto : Error("el proceso murió a media entrada")
+
+    /** Codex r1 #2: la caja recibe su id del servidor justo entre leerla y guardar la fila: la entrada se va con ella, no se queda en la vieja. */
+    @Test fun `una entrada no se queda en la caja provisional que se acaba de mudar`() = runBlocking {
+        var alias: String? = null
+        every { storage.drawerSessionAliasesJson(any()) } answers { alias }
+        every { storage.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
+        lateinit var repo: CashDrawerRepository
+        val dao = object : FakeCashDrawerDao() {
+            override suspend fun getOpenSession(venueId: String, cajaId: String?) =
+                super.getOpenSession(venueId, cajaId).also { repo.guardarAliasDeCaja("prov-1", "srv-9") }
+        }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
+        repo = CashDrawerRepository(dao, storage, servidor { null }, sinCobrosEnCola(), conectividadDePrueba(), database = null, comprobantes = store)
+
+        repo.addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals("srv-9", dao.events.values.single().sessionId)
+        assertEquals("srv-9", cola().single().sessionId)
     }
 
     @Test fun `el reintento de un PAY_IN no cambia`() = runBlocking {

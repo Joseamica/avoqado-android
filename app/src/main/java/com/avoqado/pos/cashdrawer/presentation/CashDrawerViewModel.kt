@@ -536,9 +536,16 @@ class CashDrawerViewModel @Inject constructor(
     fun addPayIn(amountCents: Int, note: String?) {
         viewModelScope.launch {
             try {
-                repository.addPayIn(amountCents, note)
+                repository.addPayIn(amountCents, note) {
+                    // hz:b258abec:D3: ya está en el aparato: se pinta sin esperar al servidor. Ya guardada, un tropiezo al pintar no la detiene.
+                    runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+                }
                 loadCurrentSession()
                 Log.d(TAG, "✅ Pay-in added: $amountCents")
+            } catch (e: com.avoqado.pos.cashdrawer.data.EntradaNoRegistrada) {
+                Log.e(TAG, "❌ ${e.message}")
+                errorMessage.value = e.message
+                loadCurrentSession()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error adding pay-in: ${e.message}")
                 errorMessage.value = "No se pudo registrar la entrada de efectivo."
