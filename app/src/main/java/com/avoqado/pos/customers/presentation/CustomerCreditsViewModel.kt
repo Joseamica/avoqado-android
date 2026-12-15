@@ -182,5 +182,9 @@ class CustomerCreditsViewModel @Inject constructor(
     }
 }
 
-/** D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes. */
-internal fun paquetesVendibles(packs: List<CreditPack>): List<CreditPack> = packs.filter { it.active != false }
+/**
+ * D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes.
+ * hz:3a184f5b:D5: tampoco un paquete con una clase que no acepta paquetes: la clienta pagaría algo que no puede reservar.
+ */
+internal fun paquetesVendibles(packs: List<CreditPack>): List<CreditPack> =
+    packs.filter { it.active != false && it.clasesSinPaquetes.isNullOrEmpty() }
