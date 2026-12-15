@@ -470,7 +470,7 @@ class OnlineOrdersRepository @Inject constructor(
      * D661 (Ruling 14): UN pedido en línea por su propio camino (`GET …/mobile/venues/:venueId/online-orders/:orderId`, `orders:read`), con
      * sus renglones y `needsPrint`. Para la comanda de un pedido de `comandasPorImprimir` que no está en la página de «Por entregar» (otra
      * página, o ya cerrado por el corte del día). Un 404 es «no es un pedido en línea de esta sucursal»: falla, nunca un pedido inventado.
-     * [rapida]: se rinde a los 8 s (el reloj de las comandas pendientes, que tiene más hojas en la fila).
+     * [rapida]: se rinde a los 8 s («Volver a imprimir»: hay una persona esperando).
      */
     suspend fun pedidoEnLinea(orderId: String, rapida: Boolean = false): Result<OnlineOrder> {
         val (venueId, token) = sesion() ?: return sinSesion()

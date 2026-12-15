@@ -101,7 +101,7 @@ class OnlineOrdersViewModelTest {
         hayPedidosAbiertos = { hayAbiertos },
         ventanaALaVista = ventana,
         sondearVigilante = { sondeosYa++ },
-        imprimirSiToca = { impresiones += it.orderId; impresas += it; ResultadoImpresion.Impresa },
+        imprimirSiToca = { impresiones += it.orderId; impresas += it; resultadoImpresion },
         reimprimirPedido = { reimpresiones += it.orderId; resultadoReimpresion },
     )
 
@@ -109,6 +109,7 @@ class OnlineOrdersViewModelTest {
     private val impresas = mutableListOf<OnlineOrder>()
     private val reimpresiones = mutableListOf<String>()
     private var resultadoReimpresion: ResultadoImpresion = ResultadoImpresion.Impresa
+    private var resultadoImpresion: ResultadoImpresion = ResultadoImpresion.Impresa
 
     private var sondeosYa = 0
 
@@ -567,7 +568,22 @@ class OnlineOrdersViewModelTest {
         resultadoReimpresion = ResultadoImpresion.Parcial(listOf("Barra"))
         vm.reimprimir("a1")
         runCurrent()
-        assertEquals("La comanda no salió en Barra. Se manda sola cuando responda.", vm.aviso.value)
+        assertEquals("La comanda no salió en Barra. Revisa la impresora y toca «Reimprimir».", vm.aviso.value)
+    }
+
+    /** hz:d97109a2:D7 (Codex r1 #9): antes se descartaba, y quien atendía la bandeja no se enteraba. */
+    @Test
+    fun `P1 D7 si la comanda automatica no salio en una impresora la bandeja dice en cual, y si salio no dice nada`() = runTest(dispatcher) {
+        coEvery { repo.inbox("all", any(), any()) } returns Result.success(bandeja(pedido("a1", OnlineOrderStatus.ACCEPTED).copy(needsPrint = true)))
+        val vm = armar()
+        vm.refrescar()
+        runCurrent()
+        assertEquals(listOf("a1"), impresiones)
+        assertNull(vm.aviso.value)
+        resultadoImpresion = ResultadoImpresion.Parcial(listOf("Barra"))
+        vm.refrescar()
+        runCurrent()
+        assertEquals("La comanda no salió en Barra. Revisa la impresora y toca «Reimprimir».", vm.aviso.value)
     }
 
     @Test

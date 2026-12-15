@@ -33,7 +33,7 @@ sealed interface ResultadoImpresion {
     /** Salió el papel (y se avisó al servidor). */
     data object Impresa : ResultadoImpresion
 
-    /** hz:d97109a2:D7: salió en una impresora de cocina de esta caja y falta en [faltan]; esas hojas quedan en la libreta, que las manda sola. */
+    /** hz:d97109a2:D7: salió en una impresora de cocina de esta caja y falta en [faltan]; esas hojas quedan de AVISO en la libreta. */
     data class Parcial(val faltan: List<String>) : ResultadoImpresion
 
     /** Otro aparato ganó el reclamo, o no se pudo reclamar (sin red / error): este aparato NO imprime. */
@@ -90,7 +90,8 @@ private const val VIGENCIA_UTIL_DEL_RECLAMO_MS = 75 * 1000L
  * - `confirmPrint` SÓLO si la comanda salió de verdad ([laComandaSalio]); si no, no se confirma y a los 90 s otro aparato la
  *   saca. Límite aceptado (R20): si una estación imprimió y otra falló, a los 90 s se reimprime el pedido completo.
  * - hz:d97109a2:D7: sin estaciones sale una hoja en CADA impresora de cocina de la caja. Si salió en una y falló otra SÍ se confirma, y
- *   la que faltó queda en la libreta ([ComandasPendientesStore]), una sola por pedido; su reloj pasa por [reenviarHoja] antes de mandarla.
+ *   la que faltó queda de AVISO en la libreta ([ComandasPendientesStore]), una sola por pedido. No sale sola: la manda una persona
+ *   ([reenviarHoja] o [reimprimir]), como en Uber y Rappi. El pedido vive en el SERVIDOR y cualquier caja lo cancela o lo reimprime.
  * - Ruling 9 (D661): el reclamo es «al menos una vez». Si se concede sobre otro que venció sin confirmarse (`posibleRepetida`), la
  *   comanda dice arriba «POSIBLE REPETIDA: revisa si ya salió» (también en «Mi equipo»: la regla del SERVIDOR es de todo reclamo).
  * - Nunca dos veces a la vez el mismo pedido en este aparato ([ResultadoImpresion.YaEnCurso]); y el trabajo corre en
@@ -158,9 +159,6 @@ class ImpresionDePedidoEnLinea internal constructor(
     /** orderId -> cuándo (reloj) falló aquí por última vez. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val fallosRecientes = ConcurrentHashMap<String, Long>()
 
-    /** hz:d97109a2:D7: orderId -> deviceId de lo que salió en parte y cuya confirmación no llegó; la repite [reenviarHoja]. */
-    private val sinConfirmar = ConcurrentHashMap<String, String>()
-
     suspend fun imprimirSiToca(order: OnlineOrder, deviceId: String): ResultadoImpresion {
         // Sin renglones no hay comanda que sacar: reclamar sólo retendría el pedido a otro aparato. R2-6: descansa como una que no salió
         // (si no, el vigilante lo volvía a leer en cada sondeo).
@@ -192,8 +190,7 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (permiso.vencioSinEmpezar()) return@run ResultadoImpresion.ReclamoVencido
                     if (papel == ResultadoImpresion.NoSalio) return@run papel
                     // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).
-                    val confirmada = venueId() == sucursal && repositorio.confirmPrint(order.orderId, deviceId)
-                    if (!confirmada && papel is ResultadoImpresion.Parcial) sinConfirmar[order.orderId] = deviceId else sinConfirmar.remove(order.orderId)
+                    if (venueId() == sucursal) repositorio.confirmPrint(order.orderId, deviceId)
                     papel
                 }
                 if (resultado == ResultadoImpresion.NoSalio) fallosRecientes[order.orderId] = reloj() else fallosRecientes.remove(order.orderId)
@@ -294,27 +291,21 @@ class ImpresionDePedidoEnLinea internal constructor(
     }
 
     /**
-     * hz:d97109a2:D7: el reloj de la libreta quiere mandar la hoja que le faltó a este pedido; [enviar] la manda.
-     *
-     * 🔴 Antes se le pregunta al SERVIDOR, porque el pedido se cancela en cualquier lado (otra caja, el panel, el cliente):
-     * - cancelado o devuelto: la hoja se tira, nunca se imprime. «Entregado» NO la tira: un pedido pagado se entrega solo a su hora.
-     * - sin respuesta (sin red o sin sesión): no se sabe, así que espera al siguiente minuto con su aviso puesto.
-     * - su confirmación se había perdido: se repite. Si ya no es nuestra y el SERVIDOR lo vuelve a pedir, el pedido va a salir ENTERO otra
-     *   vez: mandar además esta hoja la duplicaría.
+     * hz:d97109a2:D7: una persona tocó «Volver a imprimir» con la hoja que le faltó a este pedido; [enviar] la manda. Si el SERVIDOR dice
+     * que se canceló o se devolvió, se tira sin imprimir. Sin respuesta (sin red) SÍ sale: la pidió una persona.
      *
      * Comparte [enCurso] con [imprimirSiToca] y [reimprimir]: la misma hoja nunca sale por dos caminos a la vez.
      */
     suspend fun reenviarHoja(orderId: String, enviar: suspend () -> EstadoDeComanda?): EstadoDeComanda? {
         if (!enCurso.add(orderId)) return null
         return try {
-            val pedido = repositorio.pedidoEnLinea(orderId, rapida = true).getOrNull() ?: return null
-            if (pedido.status in CANCELADOS || pedido.refundRequestedAt != null || pedido.refundedAt != null) {
+            val pedido = repositorio.pedidoEnLinea(orderId, rapida = true).getOrNull()
+            if (pedido != null && (pedido.status in CANCELADOS || pedido.refundRequestedAt != null || pedido.refundedAt != null)) {
                 dejarPendiente(orderId, null)
-                return null
+                null
+            } else {
+                enviar()
             }
-            val confirmada = sinConfirmar[orderId]?.let { repositorio.confirmPrint(orderId, it) } ?: false
-            if (confirmada) sinConfirmar.remove(orderId)
-            if (pedido.needsPrint && !confirmada) null else enviar()
         } finally {
             enCurso.remove(orderId)
         }

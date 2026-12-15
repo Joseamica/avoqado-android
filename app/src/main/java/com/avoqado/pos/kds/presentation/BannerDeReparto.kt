@@ -24,7 +24,7 @@ import com.avoqado.pos.kds.data.nombreDeProveedor
 
 /**
  * Texto de la franja: el pedido más reciente (con SU proveedor; sin él, [proveedor], el de los canales conectados),
- * cuántos van y si alguno no salió completo en papel. PURA.
+ * cuántos van y si alguno no salió completo en papel. Si salió una parte, en qué impresora faltó (hz:d97109a2:D7). PURA.
  */
 internal fun textoDeLaFranjaDeReparto(avisos: List<ComandaImpresa>, proveedor: String): String {
     val ultimo = avisos.maxByOrNull { it.createdAt } ?: return ""
@@ -34,7 +34,12 @@ internal fun textoDeLaFranjaDeReparto(avisos: List<ComandaImpresa>, proveedor: S
     } else {
         "Nuevo pedido de $nombre #${ultimo.orderNumber} (${avisos.size} nuevos)"
     }
-    return if (avisos.any { !it.salioEnPapel }) "$base · no salió en papel, revisa la impresora" else base
+    val (enParte, enNada) = avisos.filter { !it.salioEnPapel }.partition { it.porReimprimir.isNotEmpty() || it.sinReimprimir.isNotEmpty() }
+    return when {
+        enNada.isNotEmpty() -> "$base · no salió en papel, revisa la impresora"
+        enParte.isNotEmpty() -> "$base · no salió en ${enParte.flatMap { it.faltaron }.distinct().joinToString(" ni en ")}, revisa la impresora"
+        else -> base
+    }
 }
 
 /**

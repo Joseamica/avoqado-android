@@ -3443,6 +3443,44 @@ class PaymentFlowViewModelTest {
         assertEquals("reimprimió leyendo el carrito en vez del aviso", antes, llamadas)
     }
 
+    /** hz:d97109a2:D7: el reloj deja en paz la hoja de un pedido en línea; este botón es quien la manda. */
+    @Test
+    fun `P1 D7 Volver a imprimir si manda la hoja de un pedido en linea, que el reloj no toca`() = runTest {
+        val folios = mutableListOf<String>()
+        var sale = false
+        every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            val plans = firstArg<List<TicketPlan>>()
+            if (sale) folios += thirdArg<String>()
+            ComandaPrinter.Result(
+                attempted = plans.size, printed = if (sale) plans.size else 0, skippedNoPrinter = 0,
+                lastError = if (sale) null else "caída", failedStations = if (sale) emptyList() else listOf("Barra"),
+                failedPlans = if (sale) emptyList() else plans,
+            )
+        }
+        completarCobroEnEfectivo()
+        advanceUntilIdle()
+        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        viewModel.clearComandaWarning()
+        val trabajo = aviso.trabajo!!
+        storeDePendientes.guardar(
+            aviso.copy(
+                orderNumber = "W-17",
+                trabajo = trabajo.copy(
+                    orderNumber = "W-17", orderId = "p1", encabezado = listOf("Ana"),
+                    planes = trabajo.planes.map { it.copy(stationId = "impresora:barra") },
+                ),
+            ),
+        )
+        sale = true
+
+        ReplayDeComandasPendientes(storeDePendientes, comandaDispatcherReal).intentarAhora()
+        assertEquals("el reloj no la toca", emptyList<String>(), folios)
+        viewModel.reintentarComanda()
+        advanceUntilIdle()
+        assertEquals(listOf("W-17"), folios)
+    }
+
     /**
      * P1 #3. Lo que se reenvía sale del AVISO —su folio y sus planes— y de ningún otro lado.
      * Si esto se rompiera, el botón del aviso de la venta A imprimiría la venta que el cajero

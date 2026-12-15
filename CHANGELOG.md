@@ -49,9 +49,9 @@
 ### Fixed
 - **Pedidos en línea, de Uber y de Rappi en todas las impresoras de cocina (hz:d97109a2:D7).** Con dos impresoras de cocina en la
   caja y sin estaciones en el panel, la comanda sale una vez en cada una (antes, sólo en la primera). Si una no contesta, el aviso
-  dice cuál. En un pedido en línea la hoja que faltó sale sola al volver la impresora, sin repetir la otra; si el pedido se canceló
-  se tira, y sin internet espera, porque no se sabe si lo cancelaron. «Reimprimir» saca las dos y ya no deja otra pendiente. En Uber
-  y Rappi la hoja que faltó se pide con «Reimprimir lo que faltó», como siempre. Con estaciones o con una impresora no cambia nada.
+  dice cuál («La comanda no salió en Barra…») y la hoja la manda una persona: «Reimprimir» en el pedido (sale en las dos) o «Volver a
+  imprimir» en Cobrar (sólo la que faltó, también sin internet; si el pedido se canceló, se tira). En Uber y Rappi la franja también dice
+  en cuál faltó. Con estaciones o con una impresora no cambia nada.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La entrada de efectivo sale en Caja en cuanto se confirma (ANDROID y WINDOWS, hz:b258abec:D3).** Con internet malo tardaba hasta 37
   segundos en aparecer en «Movimientos» y en el efectivo esperado, y parecía que no se había registrado. Si el aparato no pudo guardarla, o

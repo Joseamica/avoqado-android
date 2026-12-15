@@ -32,11 +32,13 @@ import javax.inject.Singleton
  *
  * ## Lo que NO hace, a propósito
  *
- * - **No comprueba que haya internet** (salvo la hoja de un pedido en línea, que se puede cancelar fuera de esta caja). La impresora vive en la LAN del local: exigir servidor
+ * - **No comprueba que haya internet**. La impresora vive en la LAN del local: exigir servidor
  *   —como hace `SyncOutbox` con `isServerReachable`— impediría imprimir con la red del negocio
  *   perfectamente sana y el servidor caído.
  * - **No revive nada por su cuenta pasada la vigencia.** Si el aviso caducó (8 h), el almacén ya
  *   devolvió `null` y aquí no hay nada que reintentar: una comanda de ayer no se imprime sola.
+ * - **No manda solo la hoja de un pedido en línea** (hz:d97109a2:D7): ése se cancela o se reimprime desde cualquier caja, y esta libreta
+ *   no se entera. Sale cuando una persona toca «Volver a imprimir», que sí le pregunta al servidor.
  * - **No corre con la app cerrada.** Eso pediría trabajo en segundo plano del sistema, y el
  *   mínimo de Android para tareas periódicas es de 15 minutos — no sirve para esto. Mientras la
  *   app esté abierta (que es como vive un POS de mostrador) el reintento es cada minuto.
@@ -77,21 +79,22 @@ class ReplayDeComandasPendientes @Inject constructor(
      * esperan, y el siguiente tic la vuelve a intentar. Las comandas que entran a la libreta mientras corre la pasada
      * esperan al siguiente tic.
      *
+     * @param loPidioUnaPersona «Volver a imprimir». Sólo así salen las hojas de pedidos en línea, y al final: preguntan al servidor y las
+     *   ventas del POS no esperan por eso.
      * @return el estado del intento de la MÁS RECIENTE (la que el aviso enseña), o `null` si no había nada que mandar
      *   (o si otro intento estaba en curso — el candado no espera: si el reloj ya está adentro, el toque del cajero no
      *   encola un segundo envío).
      */
-    suspend fun intentarAhora(): EstadoDeComanda? {
+    suspend fun intentarAhora(loPidioUnaPersona: Boolean = false): EstadoDeComanda? {
         if (!candado.tryLock()) {
             Log.d(TAG, "Ya hay un intento en curso — este se omite en vez de duplicar")
             return null
         }
         try {
             // `vigentes`, no `pendientes.value`: con la app abierta más de 8 h la comanda vence aquí también (Codex D11 r1 #3).
-            val trabajos = store.vigentes().mapNotNull { it.trabajo }
+            val (deEnLinea, delPos) = store.vigentes().mapNotNull { it.trabajo }.partition { it.esPedidoEnLinea }
             var ultimo: EstadoDeComanda? = null
-            // hz:d97109a2:D7: los pedidos en línea le preguntan al SERVIDOR; van al final para que, si no contesta, las ventas del POS no esperen.
-            for (trabajo in trabajos.sortedBy { it.esPedidoEnLinea }) {
+            for (trabajo in if (loPidioUnaPersona) delPos + deEnLinea else delPos) {
                 if (!store.sigueVigente(trabajo)) continue
                 // 🔴 Antes de CADA comanda, no una vez por pasada (Codex D1 r7 #1): si a media pasada cambian de sucursal y
                 // regresan, la config en memoria puede ser la de la otra; sin refresco, la siguiente comanda salía con

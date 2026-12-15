@@ -328,7 +328,7 @@ class ImpresionDeComandasDeReparto @Inject constructor(
                     estado is EstadoDeComanda.Salio || estado is EstadoDeComanda.SinComanda -> Unit
                     // Excepción u otro estado: no se sabe qué salió, se conserva el trabajo tal cual para otro intento.
                     else -> {
-                        faltaron += trabajo.planes.mapNotNull { it.stationId }
+                        faltaron += c.faltaron // con su nombre: la franja lo enseña
                         porReimprimir += trabajo
                     }
                 }

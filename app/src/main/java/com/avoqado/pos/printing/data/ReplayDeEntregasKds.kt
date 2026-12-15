@@ -239,8 +239,9 @@ class ReplayDeEntregasKds @Inject constructor(
                 }
                 // 🔴 Sin papel no se marca (escondería una comanda que nadie vio). Sólo se guarda en la libreta si está
                 // libre (M4); si no, la fila se queda y este replay insiste por su cuenta. (D1: la libreta ya es una
-                // lista y no pisaría a nadie; se conserva la regla para no cambiar este camino aquí.)
-                comandasPendientesStore.pendiente.value == null -> comandasPendientesStore.guardar(estado)
+                // lista y no pisaría a nadie; se conserva la regla para no cambiar este camino aquí.) El aviso de un pedido en línea no
+                // la ocupa (hz:d97109a2:D7): espera a una persona y escondería éste.
+                comandasPendientesStore.pendientes.value.all { it.trabajo?.esPedidoEnLinea == true } -> comandasPendientesStore.guardar(estado)
                 else -> Log.d(TAG, "🧾 ${fila.entregaId} no salió y la libreta está ocupada: el siguiente tic insiste")
             }
             else -> Unit

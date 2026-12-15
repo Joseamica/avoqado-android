@@ -33,6 +33,21 @@ class BannerDeRepartoTest {
         )
     }
 
+    /** hz:d97109a2:D7 (Codex r1 #9). */
+    @Test
+    fun `si salio en una impresora y en otra no, dice en cual`() {
+        val parcial = aviso("k1", "101", 1, salio = false).copy(faltaron = listOf("Barra"), sinReimprimir = listOf("Barra"))
+        assertEquals(
+            "Nuevo pedido de Rappi #101 · no salió en Barra, revisa la impresora",
+            textoDeLaFranjaDeReparto(listOf(parcial), "Rappi"),
+        )
+        // Con otro que no salió en ninguna, el aviso de siempre: es el más grave.
+        assertEquals(
+            "Nuevo pedido de Rappi #102 (2 nuevos) · no salió en papel, revisa la impresora",
+            textoDeLaFranjaDeReparto(listOf(parcial, aviso("k2", "102", 2, salio = false).copy(faltaron = listOf("Cocina", "Barra"))), "Rappi"),
+        )
+    }
+
     @Test
     fun `dice el proveedor del pedido mas reciente aunque haya dos canales`() {
         val avisos = listOf(aviso("k1", "101", 1, proveedor = "RAPPI"), aviso("k2", "12", 2, proveedor = "UBER_EATS"))

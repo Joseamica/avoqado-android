@@ -1253,7 +1253,7 @@ class OnlineOrdersViewModel internal constructor(
                 }
                 _aviso.value = when (resultado) {
                     ResultadoImpresion.Impresa -> TextosPedidosEnLinea.REIMPRESA
-                    is ResultadoImpresion.Parcial -> TextosPedidosEnLinea.reimpresaEnParte(resultado.faltan)
+                    is ResultadoImpresion.Parcial -> TextosPedidosEnLinea.noSalioEn(resultado.faltan)
                     else -> TextosPedidosEnLinea.REIMPRESION_FALLO
                 }
             } finally {
@@ -1273,7 +1273,8 @@ class OnlineOrdersViewModel internal constructor(
     private fun imprimir(pedido: OnlineOrder) {
         viewModelScope.launch {
             try {
-                imprimirSiToca(pedido)
+                val resultado = imprimirSiToca(pedido)
+                if (resultado is ResultadoImpresion.Parcial) _aviso.value = TextosPedidosEnLinea.noSalioEn(resultado.faltan)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
