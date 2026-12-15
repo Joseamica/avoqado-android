@@ -30,6 +30,9 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     var sourceId by rememberSaveable { mutableStateOf<String?>(null) }
     var scanner by rememberSaveable { mutableStateOf(false) }
     var otraLectura by rememberSaveable { mutableStateOf<String?>(null) }   // la del teclado de EE. UU., si la pistola dio dos
+    val families = remember(catalog) { familiasDe(catalog) }
+    val hojaDeTallas = familyId?.let { families[it] }   // la familia puede salir del catálogo con la hoja abierta (Codex r2 #1)
+    val hojaAbierta by rememberUpdatedState(hojaDeTallas != null)
     // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa, con el recuadro del escáner abierto o
     // cerrado (hz:f28a005c:D8). Sólo con la pantalla RESUMED, sin un cambio confirmándose y sin la hoja de tallas encima: ahí la cajera
     // está eligiendo y el aviso del lector de Sunmi se la cerraba (Codex r1 #1).
@@ -37,14 +40,13 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     LaunchedEffect(ciclo) {
         ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
             viewModel.codigosEscaneados.collect { leido ->
-                if (viewModel.submissionLocked || familyId != null) return@collect
+                if (viewModel.submissionLocked || hojaAbierta) return@collect
                 query = leido.texto
                 otraLectura = leido.lecturaUs
                 scanner = false
             }
         }
     }
-    val families = remember(catalog) { familiasDe(catalog) }
     val selected = state.returned.filter { it.quantity > 0 }
     val struckProductIds = selected.mapNotNull { it.item.productId }.toSet()
     val results = remember(catalog, query, otraLectura) { viewModel.buscarLecturas(listOfNotNull(query, otraLectura)) }
@@ -98,10 +100,10 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             }
         }
-        familyId?.let { id -> families[id]?.let { family ->
+        hojaDeTallas?.let { family ->
             HojaDeVariantes(familia = family, onElegir = { viewModel.addTaken(it, sourceId); familyId = null },
                 onCerrar = { familyId = null }, struckProductIds = struckProductIds, disableOutOfStock = true)
-        } }
+        }
         if (scanner) {
             BackHandler { scanner = false }
             // Con lector integrado (Sunmi) abre con la cámara apagada: la cámara lo duerme (Codex código r1 #4).

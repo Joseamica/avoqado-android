@@ -112,5 +112,11 @@ class PistolaEnCambioTest {
         disparar("BEBIDAS-002")
         rule.onNodeWithText("Agregar", substring = true).assertExists()
         rule.onNodeWithText("Falda M").assertExists()
+        // Codex r2 #1: el catálogo nuevo ya no trae la familia y la hoja desaparece sola; la pistola vuelve a buscar.
+        catalogo.value = listOf(catalogo.value.last())
+        rule.waitForIdle()
+        rule.onNodeWithText("Agregar", substring = true).assertDoesNotExist()
+        disparar("NO-EXISTE")
+        rule.onNodeWithText("Agua Mineral 1L").assertDoesNotExist()
     }
 }
