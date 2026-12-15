@@ -8,6 +8,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.LectorHidBus
@@ -56,9 +57,13 @@ class PistolaEnCambioTest {
     }
     private val bus = LectorHidBus()
     private val vm = ExchangeViewModel(productos, red, bus)
+    private lateinit var vista: android.view.View
 
     private fun abrir() {
-        rule.setContent { AvoqadoTheme { val s by vm.state.collectAsState(); ExchangeTakenPicker(s, vm) } }
+        rule.setContent {
+            vista = androidx.compose.ui.platform.LocalView.current
+            AvoqadoTheme { val s by vm.state.collectAsState(); ExchangeTakenPicker(s, vm) }
+        }
         rule.waitForIdle()
     }
 
@@ -119,4 +124,40 @@ class PistolaEnCambioTest {
         disparar("NO-EXISTE")
         rule.onNodeWithText("Agua Mineral 1L").assertDoesNotExist()
     }
+
+    /** La pistola real en la D3: con el cursor en el buscador, sus teclas pasan antes por el teclado de Android, que las escribe. */
+    private fun teclear(codigo: String) = rule.runOnIdle {
+        var ms = android.os.SystemClock.uptimeMillis()
+        val mapa = android.view.KeyCharacterMap.load(android.view.KeyCharacterMap.VIRTUAL_KEYBOARD)
+        (mapa.getEvents(codigo.toCharArray()).toList() + listOf(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.ACTION_UP)
+            .map { android.view.KeyEvent(it, android.view.KeyEvent.KEYCODE_ENTER) }).forEach { e ->
+            ms += 3
+            vista.dispatchKeyEventPreIme(android.view.KeyEvent(ms, ms, e.action, e.keyCode, 0, e.metaState, PISTOLA, e.scanCode))
+        }
+    }
+
+    @Test fun `con el cursor en el buscador y algo escrito, la pistola reemplaza la busqueda`() {
+        abrir()
+        val campo = rule.onNode(androidx.compose.ui.test.hasSetTextAction())
+        campo.performClick()
+        campo.performTextInput("Agua")
+        teclear("BEBIDAS-001")
+        campo.performTextInput("1")   // lo último que escribió el teclado llega tarde: no puede ensuciar la lectura
+        rule.waitForIdle()
+        rule.onNodeWithText("Coca-Cola 600ml").assertIsDisplayed()
+        rule.onNodeWithText("BEBIDAS-001").assertIsDisplayed()
+    }
+
+    @Test fun `quien escribe despacio en el buscador no pierde letras ni dispara una lectura`() {
+        abrir()
+        val campo = rule.onNode(androidx.compose.ui.test.hasSetTextAction())
+        campo.performClick()
+        campo.performTextInput("Agua")
+        rule.onNodeWithText("Agua Mineral 1L").assertIsDisplayed()
+        campo.performTextInput(" Min")
+        rule.onNodeWithText("Agua Min").assertIsDisplayed()
+        rule.onNodeWithText("Agua Mineral 1L").assertIsDisplayed()
+    }
+
+    private companion object { const val PISTOLA = 7 }
 }

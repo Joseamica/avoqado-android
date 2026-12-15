@@ -18,6 +18,7 @@ import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.presentation.product.variantes.*
 import com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView
+import com.avoqado.pos.pos.presentation.scanner.pistolaEnElCampo
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -33,18 +34,22 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     val families = remember(catalog) { familiasDe(catalog) }
     val hojaDeTallas = familyId?.let { families[it] }   // la familia puede salir del catálogo con la hoja abierta (Codex r2 #1)
     val hojaAbierta by rememberUpdatedState(hojaDeTallas != null)
+    var ultimoDisparo by remember { mutableLongStateOf(-1_000L) }   // uptimeMillis
+    val alDisparar: (com.avoqado.pos.pos.data.CodigoLeido) -> Unit = { leido ->
+        if (!viewModel.submissionLocked && !hojaAbierta) {
+            query = leido.texto
+            otraLectura = leido.lecturaUs
+            scanner = false
+            ultimoDisparo = android.os.SystemClock.uptimeMillis()
+        }
+    }
     // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa, con el recuadro del escáner abierto o
     // cerrado (hz:f28a005c:D8). Sólo con la pantalla RESUMED, sin un cambio confirmándose y sin la hoja de tallas encima: ahí la cajera
     // está eligiendo y el aviso del lector de Sunmi se la cerraba (Codex r1 #1).
     val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(ciclo) {
         ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            viewModel.codigosEscaneados.collect { leido ->
-                if (viewModel.submissionLocked || hojaAbierta) return@collect
-                query = leido.texto
-                otraLectura = leido.lecturaUs
-                scanner = false
-            }
+            viewModel.codigosEscaneados.collect(alDisparar)
         }
     }
     val selected = state.returned.filter { it.quantity > 0 }
@@ -56,7 +61,12 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SearchPillField(enLaCasilla, { query = it; otraLectura = null }, TextosCambio.BUSCAR, Modifier.weight(1f))
+                    SearchPillField(
+                        enLaCasilla,
+                        // Con el cursor aquí, el teclado todavía escribe las últimas teclas de la pistola después de leerla.
+                        { if (android.os.SystemClock.uptimeMillis() - ultimoDisparo > 500) { query = it; otraLectura = null } },
+                        TextosCambio.BUSCAR, Modifier.weight(1f), textFieldModifier = Modifier.pistolaEnElCampo(alDisparar),
+                    )
                     IconButton(onClick = { scanner = true }) { Icon(Icons.Filled.QrCodeScanner, TextosCambio.ESCANEAR) }
                 }
             }

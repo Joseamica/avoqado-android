@@ -1,0 +1,72 @@
+package com.avoqado.pos.designsystem.components
+
+import android.app.Application
+import android.os.SystemClock
+import android.view.KeyCharacterMap
+import android.view.KeyEvent
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+
+/**
+ * hz:f28a005c:D8 (Sunmi D3, 15-dic): con «Elige cómo se paga la diferencia» abierta, un disparo de la pistola apretó «Efectivo» con su
+ * Enter y registró el cobro sin que nadie lo tocara.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w900dp-h540dp-land")
+class VentanaSinDisparosDeLaPistolaTest {
+    @get:Rule val rule = createComposeRule()
+
+    private var efectivo = 0
+
+    private fun abrir() {
+        rule.setContent {
+            AvoqadoTheme {
+                AvoqadoDialog(title = "Elige cómo se paga la diferencia", onDismiss = {}) {
+                    PrimaryButton(text = "Efectivo", onClick = { efectivo++ }, fullWidth = true)
+                }
+            }
+        }
+        rule.onNodeWithText("Efectivo").assertIsDisplayed()
+    }
+
+    private fun teclas(codigo: String, pausaMs: Long): List<KeyEvent> {
+        var ms = SystemClock.uptimeMillis()
+        val letras = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD).getEvents(codigo.toCharArray()).orEmpty().toList()
+        val enter = listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { KeyEvent(it, KeyEvent.KEYCODE_ENTER) }
+        return (letras + enter).map { ms += pausaMs; KeyEvent(ms, ms, it.action, it.keyCode, 0, it.metaState, 7, it.scanCode) }
+    }
+
+    private fun mandar(eventos: List<KeyEvent>) {
+        // El foco inicial de una ventana lo pone la primera tecla: se baja al botón como lo deja Android al salir del modo táctil.
+        eventos.forEach { e -> rule.runOnIdle { ShadowDialog.getLatestDialog().dispatchKeyEvent(e) } }
+        rule.waitForIdle()
+    }
+
+    private fun enfocarElBoton() = mandar(
+        listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { KeyEvent(0L, 0L, it, KeyEvent.KEYCODE_TAB, 0, 0, 3, 0) } +
+            listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).map { KeyEvent(0L, 0L, it, KeyEvent.KEYCODE_TAB, 0, 0, 3, 0) },
+    )
+
+    @Test fun `un disparo no aprieta el boton de la ventana`() {
+        abrir()
+        enfocarElBoton()
+        repeat(3) { mandar(teclas("BEBIDAS-001", pausaMs = 3)) }
+        assertEquals(0, efectivo)
+    }
+
+    @Test fun `el Enter de una persona si lo aprieta`() {
+        abrir()
+        enfocarElBoton()
+        mandar(teclas("", pausaMs = 200))
+        assertEquals(1, efectivo)
+    }
+}
