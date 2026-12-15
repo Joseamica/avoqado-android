@@ -1,7 +1,6 @@
 package com.avoqado.pos.orders.data.model
 
-import com.avoqado.pos.orders.presentation.renglonesDelAnticipo
-import com.avoqado.pos.tables.data.PreBillBalance
+import com.avoqado.pos.orders.presentation.importePagadoEnLinea
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.data.model.ExchangeLinks
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeEntry
@@ -13,20 +12,15 @@ import org.junit.Test
 /** hz:bdaccc8f:D2: la cuenta de una cita con anticipo explica por qué cobra menos que su total, y «Ventas» no ofrece devolverlo. */
 class AnticipoPagadoEnLineaTest {
     private val json = Json { ignoreUnknownKeys = true }
-    private val cuenta = OrderDetail(id = "o", total = 800.0, paymentStatus = "PARTIAL", pagadoEnLineaCents = 20000,
-        preBillBalance = PreBillBalance(orderTotalCents = 80000, totalPaidCents = 20000, remainingBalanceCents = 60000, tipAmountCents = 0))
+    private val cuenta = OrderDetail(id = "o", total = 800.0, pagadoEnLineaCents = 20000)
 
-    @Test fun `la cuenta dice lo pagado en linea y lo que falta`() {
-        assertEquals(listOf("Pagado en línea" to "-$200.00", "Por pagar" to "$600.00"), renglonesDelAnticipo(cuenta))
-    }
-
-    @Test fun `ya cobrada solo dice lo pagado en linea`() {
-        assertEquals(listOf("Pagado en línea" to "-$200.00"), renglonesDelAnticipo(cuenta.copy(paymentStatus = "PAID",
-            preBillBalance = cuenta.preBillBalance!!.copy(totalPaidCents = 80000, remainingBalanceCents = 0))))
+    @Test fun `la cuenta dice lo pagado en linea, abierta o ya cobrada`() {
+        assertEquals("-$200.00", importePagadoEnLinea(cuenta))
+        assertEquals("-$200.00", importePagadoEnLinea(cuenta.copy(paymentStatus = "PAID")))
     }
 
     @Test fun `sin anticipo, deshecha la llegada o con un servidor viejo queda como siempre`() {
-        for (c in listOf(null, 0)) assertEquals(emptyList<Pair<String, String>>(), renglonesDelAnticipo(cuenta.copy(pagadoEnLineaCents = c)))
+        for (c in listOf(null, 0)) assertNull(importePagadoEnLinea(cuenta.copy(pagadoEnLineaCents = c)))
     }
 
     @Test fun `el SERVIDOR lo manda como pagadoEnLineaCents`() {
