@@ -22,11 +22,12 @@ class MontoConSaldoTest {
             assertEquals(10000, r.montoCents); assertEquals(1500, r.propinaCents); assertNull(r.aviso); assertTrue(r.exacto)
         }
     }
-    @Test fun conComboYSaldoQueNoCubreLaPropinaPagaLaVentaYLoDice() {
+    /** Codex r5 #2: cobraba la venta y la cerraba sin la propina elegida, que ya no se podía registrar. Es un solo pago: todo o nada. */
+    @Test fun conComboYSaldoQueNoCubreLaPropinaNoCobraYLoDice() {
         for (saldo in listOf(11499, 10000)) {
             val r = montoOfrecido(10000, saldo, 1500, unSoloPago = true)
-            assertEquals(10000, r.montoCents); assertEquals(0, r.propinaCents)
-            assertEquals(TextosDeTarjetas.SALDO_NO_ALCANZA_PROPINA, r.aviso); assertTrue(r.exacto)
+            assertEquals(0, r.montoCents); assertEquals(0, r.propinaCents)
+            assertEquals(TextosDeTarjetas.SALDO_NO_ALCANZA_PROPINA_COMBO, r.aviso); assertTrue(r.exacto)
         }
     }
     @Test fun conComboYSaldoQueNoAlcanzaNoOfreceElAbono() {
