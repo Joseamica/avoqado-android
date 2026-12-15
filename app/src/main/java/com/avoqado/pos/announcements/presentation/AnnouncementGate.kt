@@ -34,9 +34,10 @@ fun AnnouncementGate(viewModel: AnnouncementGateViewModel = hiltViewModel()) {
     var verCompleto by remember(generacion) { mutableStateOf(false) }
 
     val ventana = pendiente ?: return
-    // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada el anuncio espera a que se destape (no se pierde: sigue pendiente).
-    val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
-    if (tapada) return
+    // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada, o mientras el arranque decide (hz:d1835da2:D1), el anuncio espera a que
+    // se destape (no se pierde: sigue pendiente).
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
+    if (avisosEsperan) return
 
     if (verCompleto) {
         AnnouncementDialog(

@@ -252,14 +252,14 @@ fun DailyReportView(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             // Payment method breakdown
-            ReportSectionTitle(text = "Desglose por método de pago")
+            ReportSectionTitle(text = "Desglose por forma de pago")
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
 
             if (cargandoDesglose) {
                 ReportRow(label = "Efectivo", value = if (ciego) "Se revela al cerrar" else formatCurrency(displayCashCents))
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text(
-                    text = "Consultando el desglose por método de pago…",
+                    text = "Consultando el desglose por forma de pago…",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -299,10 +299,10 @@ fun DailyReportView(
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text(
                     text = if (ciego) {
-                        "No se pudo consultar el desglose por método de pago; los cobros con tarjeta " +
+                        "No se pudo consultar el desglose por forma de pago; los cobros con tarjeta " +
                             "y otros medios aparecerán cuando se pueda consultar."
                     } else {
-                        "No se pudo consultar el desglose por método de pago. Se muestra sólo " +
+                        "No se pudo consultar el desglose por forma de pago. Se muestra sólo " +
                             "el efectivo, que es lo que hay en el cajón; los cobros con tarjeta y otros " +
                             "medios aparecerán cuando se pueda consultar."
                     },
@@ -384,7 +384,7 @@ fun DailyReportView(
                         modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
                     )
                     ReportRow(
-                        label = "Ingresos (pay-in)",
+                        label = "Entradas de efectivo",
                         value = "+${formatCurrency(payInsCents)}",
                         valueColor = Success,
                     )
@@ -393,7 +393,7 @@ fun DailyReportView(
                         modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
                     )
                     ReportRow(
-                        label = "Egresos (pay-out)",
+                        label = "Retiros de efectivo",
                         value = "-${formatCurrency(payOutsCents)}",
                         valueColor = Error,
                     )

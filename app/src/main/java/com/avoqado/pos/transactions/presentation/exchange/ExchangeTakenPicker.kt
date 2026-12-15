@@ -1,6 +1,7 @@
 package com.avoqado.pos.transactions.presentation.exchange
 
 import androidx.activity.compose.BackHandler
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -28,16 +29,17 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     var familyId by rememberSaveable { mutableStateOf<String?>(null) }
     var sourceId by rememberSaveable { mutableStateOf<String?>(null) }
     var scanner by rememberSaveable { mutableStateOf(false) }
+    var otraLectura by rememberSaveable { mutableStateOf<String?>(null) }   // la del teclado de EE. UU., si la pistola dio dos
     val families = remember(catalog) { familiasDe(catalog) }
     val selected = state.returned.filter { it.quantity > 0 }
     val struckProductIds = selected.mapNotNull { it.item.productId }.toSet()
-    val results = remember(catalog, query) { viewModel.searchProducts(query) }
+    val results = remember(catalog, query, otraLectura) { viewModel.buscarLecturas(listOfNotNull(query, otraLectura)) }
     Box(modifier) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(AvoqadoTheme.spacing.md),
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
             item {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SearchPillField(query, { query = it }, TextosCambio.BUSCAR, Modifier.weight(1f))
+                    SearchPillField(query, { query = it; otraLectura = null }, TextosCambio.BUSCAR, Modifier.weight(1f))
                     IconButton(onClick = { scanner = true }) { Icon(Icons.Filled.QrCodeScanner, TextosCambio.ESCANEAR) }
                 }
             }
@@ -87,7 +89,20 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
         } }
         if (scanner) {
             BackHandler { scanner = false }
-            BarcodeScannerView(onBarcodeScanned = { code -> query = code; scanner = false }, onDismiss = { scanner = false })
+            // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa. Sólo con la pantalla RESUMED.
+            val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            LaunchedEffect(ciclo) {
+                ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    viewModel.codigosEscaneados.collect { leido ->
+                        query = leido.texto
+                        otraLectura = leido.lecturaUs
+                        scanner = false
+                    }
+                }
+            }
+            // Con lector integrado (Sunmi) abre con la cámara apagada: la cámara lo duerme (Codex código r1 #4).
+            BarcodeScannerView(onBarcodeScanned = { code -> query = code; otraLectura = null; scanner = false }, onDismiss = { scanner = false },
+                lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() })
         }
     }
 }

@@ -647,7 +647,7 @@ class QuarantineViewModel @Inject constructor(
         "APPLY_SERVICE_CHARGE" -> "Cargo por servicio"
         "COMP_ORDER" -> "Cortesía de cuenta"
         "UPDATE_DETAILS" -> "Editar detalles"
-        "CANCEL_ORDER" -> "Anular cuenta"
+        "CANCEL_ORDER" -> "Cancelar cuenta"
         "MOVE_ORDER" -> "Mover mesa"
         "ASSIGN_ORDER" -> "Asignar mesero"
         "CLEAR_TABLE" -> "Liberar mesa"
@@ -756,5 +756,5 @@ data class CobroDeOtraSucursal(val cobro: PendingPaymentEntity, val sucursal: St
 
 /** D52: qué hacer con un cobro de otra sucursal. Sin botones: los permisos son por sucursal. PURA. */
 fun textoDeCobroDeOtraSucursal(sucursal: String?): String =
-    if (sucursal != null) "Es de $sucursal. Cambia a $sucursal para resolverla (Más › Cambiar de establecimiento)."
+    if (sucursal != null) "Es de $sucursal. Cambia a $sucursal para resolverla (Más › Sucursal)."
     else "Es de otra sucursal a la que esta sesión no tiene acceso: avisa a un gerente de esa sucursal."

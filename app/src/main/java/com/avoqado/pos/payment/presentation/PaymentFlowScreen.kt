@@ -192,6 +192,8 @@ fun PaymentFlowScreen(
     // tarjeta rechazada, por ejemplo), se suelta, igual que con «Cancelar» (Codex r4 #6).
     val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel() }
     val state by viewModel.state.collectAsState()
+    // Ajustes › Sonidos: lo que ya sonó vive aquí arriba, antes de las hojas que reemplazan la pantalla (Codex código r2 #3).
+    val tonoSonado = rememberTonoSonado(claveDelTonoDelCobro(state))
     val pagoMixtoDisponible by viewModel.pagoMixtoDisponible.collectAsState()
     val cuentaMixta by viewModel.estadoDeLaCuenta.collectAsState()
     val preparacionActual by viewModel.preparacionDeMesa.collectAsState()
@@ -455,6 +457,8 @@ fun PaymentFlowScreen(
     // Task 16 (hz:de3ca3e4:D1): la puerta de la caja del aparato, ANTES de empezar el cobro (antes de crear orden o pago). Si la caja
     // está cerrada, se pinta «Abrir caja «X»» o el aviso y el cobro no empieza; al abrir, `cajaAbiertaDesdeElCobro` sube y este
     // arranque vuelve a correr con el mismo carrito (la venta sigue sola con el mismo importe).
+    // hz:a5bfa5e4:D7: el cobro a la vista de la cajera es el que recibe los toques del cliente (también al volver a él).
+    LaunchedEffect(viewModel) { viewModel.tomarLosToquesDelCliente() }
     val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
     val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
@@ -577,6 +581,9 @@ fun PaymentFlowScreen(
             // «botón» para TalkBack (y las pruebas no veían sus partes). Este bloqueo no toca la accesibilidad.
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
+        // Ajustes › Sonidos: el tono del aviso rojo de la terminal. Aquí (pasadas las hojas que tapan el cobro) y no dentro del
+        // aviso, para que acomodar la pantalla no lo repita (Codex código r1 #2).
+        TonoDeNoCobro(claveDelTonoDelCobro(state), tonoSonado)
         val abonoAbierto = idDelPagoAbierto?.let { id -> cuentaMixta?.pagos?.firstOrNull { it.paymentId == id } }
         val montoDeTarjeta = montoParaTerminal
         if (abonoAbierto != null && puedeEditarPreparacion(state)) {
@@ -1255,14 +1262,14 @@ fun PaymentFlowScreen(
     when (val aviso = comandaWarning) {
         is EstadoDeComanda.Insistiendo -> AvoqadoWarningToast(
             message = "Reintentando la comanda",
-            subtitle = "${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber} · " +
+            subtitle = "${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber} · " +
                 "intento ${aviso.intento} de ${aviso.de}",
             // 🔴 Sin botones: se cierra SOLO a los 2.6 s (y con Atrás / tocar fuera). Ese cierre no es «Ya la canté»:
             // sólo oculta. Si resolviera, soltaría la libreta de OTRA comanda y cerraría sus entregas (KDS 3.5, N-I1).
             onDismiss = { viewModel.ocultarAvisoDeComanda() },
         )
         is EstadoDeComanda.NoSalio -> AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber}",
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
             subtitle = aviso.causa ?: "La impresora no respondió.",
             // 🔴 Sin trabajo pendiente no hay nada que reenviar (camino legado, o todas las
             // estaciones SALTADAS por no tener impresora): ofrecer el botón lo dejaría MUERTO

@@ -59,7 +59,7 @@ internal fun tenderLabel(method: String): String = when (method) {
     "CASH" -> "Efectivo"
     "CREDIT_CARD" -> "Tarjeta de crédito"
     "DEBIT_CARD" -> "Tarjeta de débito"
-    "DIGITAL_WALLET" -> "Billetera digital"
+    "DIGITAL_WALLET" -> "Cartera digital"
     "BANK_TRANSFER" -> "Transferencia"
     else -> "Otros"
 }
@@ -246,7 +246,7 @@ fun EndOfDayScreen(
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-            ReportSectionTitle(text = "Desglose por método de pago")
+            ReportSectionTitle(text = "Desglose por forma de pago")
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             if (s.sales.tenders.isEmpty()) {
                 ReportRow(label = etiquetaSinDesglose(s.sales.transactionCount), value = money(0))
@@ -492,4 +492,4 @@ internal fun textoDelDiaDelCierre(from: String, zona: String? = null): String? {
  * nombran las dos.
  */
 internal fun etiquetaSinDesglose(transacciones: Int): String =
-    if (transacciones == 0) "Sin ventas hoy" else "Sin importe (cortesías o devoluciones)"
+    if (transacciones == 0) "Sin ventas hoy" else "Sin importe (cortesías o reembolsos)"

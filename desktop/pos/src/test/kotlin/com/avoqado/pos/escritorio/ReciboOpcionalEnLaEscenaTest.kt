@@ -53,7 +53,7 @@ class ReciboOpcionalEnLaEscenaTest {
 
     @Test fun `recibo apagado oculta correo y WhatsApp`() = runComposeUiTest {
         caja(offerReceipt = false)
-        onNodeWithText("Imprimir recibo").assertExists()
+        onNodeWithText("Imprimir ticket").assertExists()
         onNodeWithText("Venta nueva").assertExists()
         onAllNodesWithText("Enviar por correo").assertCountEquals(0)
         onAllNodesWithText("Enviar por WhatsApp").assertCountEquals(0)
@@ -61,7 +61,7 @@ class ReciboOpcionalEnLaEscenaTest {
 
     @Test fun `recibo prendido los muestra`() = runComposeUiTest {
         caja(offerReceipt = true)
-        onNodeWithText("Imprimir recibo").assertExists()
+        onNodeWithText("Imprimir ticket").assertExists()
         onNodeWithText("Enviar por correo").assertExists()
         onNodeWithText("Enviar por WhatsApp").assertExists()
     }
@@ -78,7 +78,7 @@ class ReciboOpcionalEnLaEscenaTest {
             mainClock.advanceTimeBy(1_000)
             onNodeWithText("¡Gracias por tu compra!").assertIsDisplayed()
             onNodeWithText(money(12_345)).assertIsDisplayed()
-            listOf("¿Cómo quieres tu recibo?", "Escanea tu recibo", "o escanéalo con tu teléfono", "WhatsApp", "Correo")
+            listOf("¿Cómo quieres tu ticket?", "Escanea tu ticket", "o escanéalo con tu teléfono", "WhatsApp", "Correo")
                 .forEach { onAllNodesWithText(it, substring = true).assertCountEquals(0) }
         }
         soloGraciasYTotal()

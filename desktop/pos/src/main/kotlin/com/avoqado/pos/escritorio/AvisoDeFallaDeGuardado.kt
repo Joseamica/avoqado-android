@@ -46,4 +46,4 @@ fun AvisoDeFallaDeGuardado() {
 }
 
 internal const val TEXTO_DEL_AVISO = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (un cobro, " +
-    "un retiro, un ingreso o un cierre de caja) puede no haber quedado guardado. No cierres Avoqado POS y avisa a soporte."
+    "un retiro, una entrada de efectivo o un cierre de caja) puede no haber quedado guardado. No cierres Avoqado POS y avisa a soporte."

@@ -57,7 +57,7 @@ internal const val TICKET_SIN_RED = "Sin conexión: el ticket se trae del servid
  */
 internal val PUESTOS_CON_PAYMENTS_READ =
     setOf("WAITER", "VIEWER", "HOST", "KITCHEN", "CASHIER", "MANAGER", "ADMIN", "OWNER", "SUPERADMIN")
-internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra venta. Cierra y vuelve a abrir el pedido."
+internal const val TICKET_DE_OTRA_VENTA = "Este cobro ya es de otra cuenta. Cierra y vuelve a abrir la cuenta."
 internal const val TICKET_NO_DISPONIBLE = "No se pudo traer el ticket de este cobro. Inténtalo de nuevo."
 
 /**
@@ -340,7 +340,7 @@ class OrdersViewModel @Inject constructor(
         if (_isReimprimiendoComanda.value) return
         val order = selectedOrder.value?.takeIf { it.id == orderId }
         if (order == null) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No se encontró el pedido para reimprimir")
+            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No se encontró la cuenta para reimprimir")
             return
         }
 
@@ -372,7 +372,7 @@ class OrdersViewModel @Inject constructor(
             ?: emptyList()
 
         if (lineas.isEmpty()) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay artículos para reimprimir en este pedido")
+            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay artículos para reimprimir en esta cuenta")
             return
         }
 

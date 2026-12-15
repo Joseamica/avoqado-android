@@ -53,7 +53,7 @@ class SinReciboEnLaEscenaTest {
 
     @Test fun `sin recibo sale de la pantalla sin imprimir ni enviar`() = runComposeUiTest {
         recibo()
-        onNodeWithText("Sin recibo").performClick()
+        onNodeWithText("Sin ticket").performClick()
         waitForIdle()
         assertEquals(1, salidas)
         assertEquals(0, impresiones)
@@ -62,15 +62,15 @@ class SinReciboEnLaEscenaTest {
 
     @Test fun `sin recibo va primero, arriba de imprimir`() = runComposeUiTest {
         recibo()
-        val sinRecibo = onNodeWithText("Sin recibo").getUnclippedBoundsInRoot().top
-        val imprimir = onNodeWithText("Imprimir recibo").getUnclippedBoundsInRoot().top
-        assertTrue(sinRecibo < imprimir, "«Sin recibo» ($sinRecibo) debe ir arriba de «Imprimir recibo» ($imprimir)")
+        val sinRecibo = onNodeWithText("Sin ticket").getUnclippedBoundsInRoot().top
+        val imprimir = onNodeWithText("Imprimir ticket").getUnclippedBoundsInRoot().top
+        assertTrue(sinRecibo < imprimir, "«Sin ticket» ($sinRecibo) debe ir arriba de «Imprimir ticket» ($imprimir)")
         onNodeWithText("Venta nueva").assertExists() // el enlace de siempre se queda: guías y costumbre
     }
 
     @Test fun `con ofrecer recibo apagado sigue la salida sin recibo`() = runComposeUiTest {
         recibo(offerReceipt = false)
-        onNodeWithText("Sin recibo").performClick()
+        onNodeWithText("Sin ticket").performClick()
         waitForIdle()
         assertEquals(1, salidas)
     }
@@ -78,6 +78,6 @@ class SinReciboEnLaEscenaTest {
     @Test fun `venta de tarjetas de regalo no ofrece sin recibo`() = runComposeUiTest {
         // Ahí la salida lleva a entregar la tarjeta, no a otra venta: el botón que lo dice ya está.
         recibo(entregarTarjeta = true)
-        onAllNodesWithText("Sin recibo").assertCountEquals(0)
+        onAllNodesWithText("Sin ticket").assertCountEquals(0)
     }
 }

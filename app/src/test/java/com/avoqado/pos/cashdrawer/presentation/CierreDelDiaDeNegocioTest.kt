@@ -34,7 +34,7 @@ class CierreDelDiaDeNegocioTest {
     fun `P1 cobros que suman cero no se ven como un dia sin ventas ni se inventan devoluciones`() {
         assertEquals("Sin ventas hoy", etiquetaSinDesglose(0))
         // Una venta con su devolución (2) o una sola cortesía cerrada con un cobro de $0 (1).
-        assertEquals("Sin importe (cortesías o devoluciones)", etiquetaSinDesglose(2))
-        assertEquals("Sin importe (cortesías o devoluciones)", etiquetaSinDesglose(1))
+        assertEquals("Sin importe (cortesías o reembolsos)", etiquetaSinDesglose(2))
+        assertEquals("Sin importe (cortesías o reembolsos)", etiquetaSinDesglose(1))
     }
 }

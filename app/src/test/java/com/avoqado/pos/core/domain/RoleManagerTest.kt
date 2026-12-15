@@ -778,4 +778,48 @@ class RoleManagerTest {
         assertFalse(roleManager.canOperateOnlineOrders)
         assertFalse(roleManager.canCancelOnlineOrders)
     }
+
+    // MARK: - Cambiar el modo de la caja (hz:66afeac5, Tanda B)
+
+    @Test
+    fun `canChangeDeviceMode sin lista (respaldo por rol) deja a administrador y dueño, no al gerente`() {
+        every { secureStorage.userRole } returns "ADMIN"
+        assertTrue(roleManager.canChangeDeviceMode)
+        every { secureStorage.userRole } returns "MANAGER"
+        assertFalse(roleManager.canChangeDeviceMode)
+    }
+
+    @Test
+    fun `P1 canChangeDeviceMode con la lista vigente y vacía es un no aunque sea administrador (Codex b5 #3)`() {
+        every { secureStorage.userRole } returns "ADMIN"
+        every { secureStorage.listaDePermisosVigente } returns true // el SERVIDOR dijo «aquí no puedes nada»
+        assertFalse(roleManager.canChangeDeviceMode)
+    }
+
+    @Test
+    fun `canChangeDeviceMode gemelo con las listas reales del SERVIDOR - administrador y dueño sí, los demás no`() {
+        every { secureStorage.listaDePermisosVigente } returns true
+        for ((role, permisos, puede) in listOf(
+            Triple("CASHIER", PermisosRealesDelServer.CASHIER, false),
+            Triple("WAITER", PermisosRealesDelServer.WAITER, false),
+            Triple("MANAGER", PermisosRealesDelServer.MANAGER, false),
+            Triple("ADMIN", PermisosRealesDelServer.ADMIN, true),
+            Triple("OWNER", PermisosRealesDelServer.OWNER, true),
+        )) {
+            every { secureStorage.userRole } returns role
+            every { secureStorage.venuePermissions } returns permisos
+            assertEquals(role, puede, roleManager.canChangeDeviceMode)
+        }
+    }
+
+    @Test
+    fun `canChangeDeviceMode con la lista vigente sigue el permiso y no el puesto`() {
+        every { secureStorage.listaDePermisosVigente } returns true
+        every { secureStorage.userRole } returns "MANAGER"
+        every { secureStorage.venuePermissions } returns listOf("tpv-terminal:settings")
+        assertTrue(roleManager.canChangeDeviceMode)
+        every { secureStorage.userRole } returns "ADMIN"
+        every { secureStorage.venuePermissions } returns listOf("orders:read")
+        assertFalse(roleManager.canChangeDeviceMode)
+    }
 }

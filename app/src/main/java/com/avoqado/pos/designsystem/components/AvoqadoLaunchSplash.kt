@@ -9,16 +9,17 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 
 /** Branded cold-start surface that continues the native seed-only launch screen. */
 @Composable
-fun AvoqadoLaunchSplash(modifier: Modifier = Modifier) {
+fun AvoqadoLaunchSplash(modifier: Modifier = Modifier, fondo: Color = MaterialTheme.colorScheme.background) {
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
+            .background(fondo)
             .pointerInput(Unit) {
                 // The splash is modal: do not let taps reach navigation behind it.
                 awaitEachGesture {

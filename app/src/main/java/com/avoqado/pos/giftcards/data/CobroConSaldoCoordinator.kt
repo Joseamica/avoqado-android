@@ -122,20 +122,45 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         } finally { store.enVueloDeEsteProceso.remove(s.llave) }
     }
 
+    /**
+     * [alConfirmar] (hz:655766e6:D1, auditor r1 #1): lo llama [confirmar] con el cobro ANTES de soltar la duda del disco; el resolutor
+     * guarda ahí el aviso «Cobro con saldo recuperado». Así no hay instante en que no quede ni la duda ni el aviso. Vive sólo durante
+     * esta llamada, dentro de [exclusivo] (un cobro o una consulta a la vez).
+     */
+    private var alConfirmarEstaConsulta: ((CobroConSaldo) -> Unit)? = null
     suspend fun resolver(llave: String, destinoVigente: () -> Boolean = { true },
-        entregar: ((FotoDeLaVenta) -> Boolean)? = null): DesenlaceDeCobro = exclusivo {
+        alConfirmar: ((CobroConSaldo) -> Unit)? = null, entregar: ((FotoDeLaVenta) -> Boolean)? = null): DesenlaceDeCobro = exclusivo {
         val venue = secureStorage.venueId ?: return@exclusivo DesenlaceDeCobro.Incierto
         if (!store.enVueloDeEsteProceso.add(llave)) return@exclusivo DesenlaceDeCobro.Incierto
+        alConfirmarEstaConsulta = alConfirmar
         try {
             val s = store.delNegocio(venue).firstOrNull { it.llave == llave && it.tipo == "GIFT_CARD_REDEEM" }
                 ?: return@exclusivo DesenlaceDeCobro.Incierto
             if (!s.mandado || s.porTerminar || s.porRecuperar) return@exclusivo DesenlaceDeCobro.Incierto
             consultar(s, entregar, destinoVigente)
-        } finally { store.enVueloDeEsteProceso.remove(llave) }
+        } finally { alConfirmarEstaConsulta = null; store.enVueloDeEsteProceso.remove(llave) }
     }
 
+    /**
+     * hz:655766e6:D1: llave → (sucursal, usuario) de los cobros en duda que el SERVIDOR no dejó revisar (403: la sesión no tiene
+     * `giftCards:redeem`). Sólo en memoria: el sondeo de 5 s lo vuelve a marcar tras reabrir. Lo usa la franja de Cobrar.
+     */
+    private val sinPermiso = kotlinx.coroutines.flow.MutableStateFlow<Map<String, Pair<String, String?>>>(emptyMap())
+    val llavesSinPermiso = sinPermiso.asStateFlow()
+    fun sinPermisoParaRevisar(venueId: String?, usuario: String?, llaves: Set<String>? = null): Boolean = venueId != null &&
+        sinPermiso.value.any { (llave, quien) -> quien == (venueId to usuario) && (llaves == null || llave in llaves) }
+
     private suspend fun consultar(s: SolicitudDeTarjeta, entregar: ((FotoDeLaVenta) -> Boolean)?,
-        destinoVigente: () -> Boolean): DesenlaceDeCobro = when (val r = repo.recuperarCobro(s.venueId, s.llave)) {
+        destinoVigente: () -> Boolean): DesenlaceDeCobro {
+        val quienPregunta = secureStorage.userId // auditor r1 #3: la marca es de quien preguntó, aunque a media petición entre otra
+        val r = repo.recuperarCobro(s.venueId, s.llave)
+        // Auditor r1 #2: sólo el 403 de permisos (sin código o PERMISSION_DENIED, como `texto`); otro 403 trae su propio motivo.
+        val faltaPermiso = r is Respuesta.Rechazo && r.fallo.http == 403 && (r.fallo.code == null || r.fallo.code == "PERMISSION_DENIED")
+        sinPermiso.value = if (faltaPermiso) sinPermiso.value + (s.llave to (s.venueId to quienPregunta)) else sinPermiso.value - s.llave
+        return consultado(s, r, entregar, destinoVigente)
+    }
+    private suspend fun consultado(s: SolicitudDeTarjeta, r: Respuesta<CobroConSaldo?>, entregar: ((FotoDeLaVenta) -> Boolean)?,
+        destinoVigente: () -> Boolean): DesenlaceDeCobro = when (r) {
         is Respuesta.Ok -> r.valor?.let { confirmar(s,it) } ?: enviar(s, entregar, destinoVigente = destinoVigente)
         is Respuesta.Rechazo -> if (r.fallo.http == 404) enviar(s, entregar, destinoVigente = destinoVigente) else DesenlaceDeCobro.Incierto
         Respuesta.SinRespuesta -> DesenlaceDeCobro.Incierto
@@ -208,6 +233,7 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
                 return DesenlaceDeCobro.Cobrado(r)
             }
         }
+        alConfirmarEstaConsulta?.invoke(r.copy(deFolio = s.deFolio)) // hz:655766e6:D1: el aviso, antes de soltar la duda
         if (s.deMostrador && r.orderRemaining > 0) {
             store.dejarPorTerminar(s.llave, r.orderId, r.orderNumber, (r.orderRemaining * 100).roundToInt())
         } else store.quitar(s.llave)

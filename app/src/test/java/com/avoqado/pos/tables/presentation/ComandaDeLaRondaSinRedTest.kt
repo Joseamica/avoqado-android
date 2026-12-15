@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
@@ -114,6 +115,19 @@ class ComandaDeLaRondaSinRedTest {
         val planes = mutableListOf<List<TicketPlan>>()
         io.mockk.coVerify { impresora.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any()) }
         assertTrue("la reimpresión lleva el Café de la ronda en cola: $planes", planes.flatten().toString().contains("Café"))
+    }
+
+    /** D24 (Codex r1 #1): el renglón nació sin categoría (catálogo aún sin el producto); al enviar la toma del catálogo, también anidada. */
+    @Test fun `D24 al enviar el renglon sin categoria la toma del catalogo para su estacion`() = runTest {
+        val mesa = vm()
+        mesa.agregarCafe() // el Café de la ronda no trae categoría
+        every { productos.getProduct("p-cafe") } returns Product(id = "p-cafe", name = "Café",
+            category = com.avoqado.pos.pos.data.model.ProductCategory(id = "barra", name = "Barra"))
+        mesa.sendRound(); advanceUntilIdle()
+
+        val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()
+        verify { despachador.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any()) }
+        assertEquals(listOf("barra"), pedidos.flatten().flatMap { it.lines }.map { it.categoryId })
     }
 
     /** Codex r1 (R3): una ronda que el SERVIDOR ya rechazó no se vuelve a mandar a cocina desde «Volver a imprimir». */

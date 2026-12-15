@@ -353,7 +353,7 @@ private fun MainScaffold(
 ) {
     // Status bar icons: follow theme (light icons on dark, dark icons on light)
     val view = LocalView.current
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val isDark = com.avoqado.pos.designsystem.theme.LocalEsOscuro.current
     SideEffect {
         val window = (view.context as Activity).window
         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
@@ -392,6 +392,8 @@ private fun MainScaffold(
     }
     DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
     val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
+    // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
     fun navigateToTab(tab: MainTab) {
         navController.navigate(tab.route) {
@@ -452,6 +454,8 @@ private fun MainScaffold(
     val pendientesDeTarjetas by solicitudesDeTarjetas.solicitudes.collectAsState()
     val resultadosRecuperados by resolutorDeTarjetas.ventasListas.collectAsState()
     val cobrosRecuperadosDeSaldo by resolutorDeTarjetas.recuperados.collectAsState()
+    // hz:655766e6:D1: la sesión de AHORA; «Cambiar usuario» entre dos puestos iguales no rearma esta pantalla (D17).
+    val sesionDeTarjetas by resolutorDeTarjetas.sesion.collectAsState()
     val cuentasPorOfrecerDeSaldo by resolutorDeTarjetas.porOfrecerAlArrancar.collectAsState()
     val almacenDeTarjetas = remember { entryPoint.secureStorage() }
     val contextoDeTarjetas = remember { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }
@@ -464,7 +468,10 @@ private fun MainScaffold(
         if (resultadosDeTarjetas.none { it.second == orderId }) resultadosDeTarjetas.add(s?.llave to orderId)
         s?.llave?.let { if (it !in resultadosVistos) resultadosVistos.add(it) }
     }
-    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas) {
+    // hz:a23ac506:D1: con la caja tapada el resultado que se abre solo espera a que se destape (si ya estaba abierto, queda debajo
+    // del candado con lo tecleado).
+    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas, avisosEsperan) {
+        if (avisosEsperan) return@LaunchedEffect
         pendientesDeTarjetas.filter { it.venueId == entryPoint.secureStorage().venueId && it.tipo == "GIFT_CARD_SALE" &&
             it.llave in resultadosRecuperados && it.llave !in resultadosVistos }.forEach { s -> s.orderId?.let(::abrirResultadoDeTarjetas) }
     }
@@ -577,13 +584,13 @@ private fun MainScaffold(
         },
     ) {
     com.avoqado.pos.giftcards.presentation.AvisoDeCobroRecuperado(cobrosRecuperadosDeSaldo, cuentasPorOfrecerDeSaldo,
-        contextoDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
+        sesionDeTarjetas, contextoActual = { almacenDeTarjetas.userId to almacenDeTarjetas.venueId }, alVer = { aviso ->
             when (aviso) {
                 is AvisoDeSaldo.Cobro -> { resolutorDeTarjetas.visto(aviso.cobro.paymentId); resolutorDeTarjetas.ofrecido(aviso.cobro.orderId) }
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        otraPantallaAbierta = resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
+        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 

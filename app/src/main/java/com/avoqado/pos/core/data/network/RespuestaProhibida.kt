@@ -46,6 +46,7 @@ object RespuestaProhibida {
     private val RECHAZOS_DEL_NEGOCIO = setOf(
         "No access to this venue",
         "No tienes acceso a este establecimiento",
+        "No tienes acceso a esta sucursal",
         "No tienes acceso a este venue",
     )
 

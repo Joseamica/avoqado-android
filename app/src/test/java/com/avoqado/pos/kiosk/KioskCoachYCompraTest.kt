@@ -577,7 +577,7 @@ class KioskCoachYCompraTest {
 
         val p = kiosk.content.value as KioskContent.Purchased
         assertEquals(KioskPrint.Failed, p.printing)
-        assertEquals("No se pudo imprimir. Tu recibo está en tu celular", textoDeImpresion(p.printing!!))
+        assertEquals("No se pudo imprimir. Tu ticket está en tu celular", textoDeImpresion(p.printing!!))
     }
 
     @Test

@@ -283,7 +283,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             subject.loadCheck(); advanceUntilIdle()
             assertNull(subject.check.value); assertFalse(subject.chequeAlDia.value)
-            assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la pre-cuenta.", subject.motivoDePreCuentaAhora())
+            assertEquals("La cuenta todavía no se puede leer del servidor. Sin conexión no se imprime la precuenta.", subject.motivoDePreCuentaAhora())
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -1525,10 +1525,10 @@ class TableOrderCuentaGarantizadaTest {
             acks.emit(SyncAck("ronda", "ACKED", result = buildJsonObject { put("orderId", "o1") })); advanceUntilIdle()
             assertNull(subject.blockedNotice.value)
             assertTrue(subject.preparePagar())
-            subject.showBlockedReason("No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.")
+            subject.showBlockedReason("No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.")
             acks.emit(SyncAck("otra-ronda", "ACKED", result = buildJsonObject { put("orderId", "o1") })); advanceUntilIdle()
             assertEquals("Codex r2: el acuse sólo quita su propio aviso",
-                "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.", subject.blockedNotice.value)
+                "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.", subject.blockedNotice.value)
         } finally { subject.viewModelScope.cancel() }
     }
 

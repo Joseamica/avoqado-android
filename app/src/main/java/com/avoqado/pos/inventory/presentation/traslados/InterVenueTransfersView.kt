@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -60,6 +61,7 @@ import com.avoqado.pos.inventory.data.transfers.InterVenueTransferListItem
 import com.avoqado.pos.inventory.data.transfers.TransferAction
 import com.avoqado.pos.inventory.data.transfers.TransferStatus
 import com.avoqado.pos.inventory.data.transfers.allowedTransferActions
+import com.avoqado.pos.inventory.data.transfers.pendienteDeRecibir
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.ui.text.input.KeyboardType
@@ -86,8 +88,8 @@ fun InterVenueTransfersView(viewModel: InterVenueTransfersViewModel = hiltViewMo
             AvoqadoDialog(
                 title = "No se pudo completar",
                 description = message,
-                onDismiss = { viewModel.consumeError() },
-                actionButton = { PrimaryButton(text = "Entendido", onClick = { viewModel.consumeError() }, fullWidth = true) },
+                onDismiss = { viewModel.consumeError(message) },
+                actionButton = { PrimaryButton(text = "Entendido", onClick = { viewModel.consumeError(message) }, fullWidth = true) },
             ) {}
         }
 
@@ -106,6 +108,14 @@ private fun TrasladosListContent(viewModel: InterVenueTransfersViewModel) {
     val onlyAction by viewModel.onlyActionRequired.collectAsState()
 
     val visible = if (onlyAction) transfers.filter { viewModel.requiresMyAction(it) } else transfers
+
+    // Un traslado nuevo llega arriba: sin esto la lista se queda anclada en el renglón que se veía (key = id)
+    // y el nuevo queda fuera de la vista. Sólo se mueve si cambia el primero y el dedo no está en la lista.
+    val listState = rememberLazyListState()
+    val primeroId = visible.firstOrNull()?.id
+    LaunchedEffect(primeroId) {
+        if (!listState.isScrollInProgress) listState.scrollToItem(0)
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -155,6 +165,7 @@ private fun TrasladosListContent(viewModel: InterVenueTransfersViewModel) {
                 }
             }
             else -> LazyColumn(
+                state = listState,
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                     horizontal = AvoqadoTheme.spacing.lg,
@@ -290,6 +301,9 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
         // Cada botón pide el permiso de su ruta (hz:def4cf7a:D2), no uno solo para todos.
         val actions = allowedTransferActions(d.status, isSource = isSource, isDestination = isDestination) {
             viewModel.roleManager.canDoInventoryTransfer(it)
+        }.let { acciones ->
+            // Lo que faltaba ya se cerró como diferencia en el panel: «Recibir…» abriría un formulario vacío (hz:385fe583:D3).
+            if (d.items.all { pendienteDeRecibir(d, it) <= 0.0 }) acciones - TransferAction.RECEIVE else acciones
         }
 
         LazyColumn(
@@ -338,12 +352,15 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                 ) {
                     Text(item.destinationRawMaterial.name, fontWeight = FontWeight.Medium)
                     Spacer(Modifier.height(2.dp))
-                    val unit = item.unit ?: item.destinationRawMaterial.unit.orEmpty()
+                    val unit = item.unit ?: item.destinationRawMaterial.unit
                     Text(
                         buildString {
-                            append("Solicitado ${item.quantityRequested} $unit")
-                            if ((item.quantityDispatched.toDoubleOrNull() ?: 0.0) > 0.0) append(" · Enviado ${item.quantityDispatched}")
-                            if ((item.quantityReceived.toDoubleOrNull() ?: 0.0) > 0.0) append(" · Recibido ${item.quantityReceived}")
+                            val requested = item.quantityRequested.toDoubleOrNull() ?: 0.0
+                            val dispatched = item.quantityDispatched.toDoubleOrNull() ?: 0.0
+                            val received = item.quantityReceived.toDoubleOrNull() ?: 0.0
+                            append("Solicitado ${InterVenueTransfersViewModel.cantidadConUnidad(requested, unit)}")
+                            if (dispatched > 0.0) append(" · Enviado ${InterVenueTransfersViewModel.cantidadConUnidad(dispatched, unit)}")
+                            if (received > 0.0) append(" · Recibido ${InterVenueTransfersViewModel.cantidadConUnidad(received, unit)}")
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -375,7 +392,14 @@ private fun TrasladoDetailContent(viewModel: InterVenueTransfersViewModel, trans
                     PrimaryButton(text = "Aprobar", onClick = { viewModel.approve(d.id) }, isLoading = isMutating)
                 }
                 if (TransferAction.DISPATCH in actions) {
-                    PrimaryButton(text = "Despachar", onClick = { confirmDispatch = true }, isLoading = isMutating)
+                    PrimaryButton(
+                        text = "Despachar",
+                        onClick = {
+                            viewModel.abrirDespacho()
+                            confirmDispatch = true
+                        },
+                        isLoading = isMutating,
+                    )
                 }
                 if (TransferAction.RECEIVE in actions) {
                     PrimaryButton(text = "Recibir…", onClick = { viewModel.openReceive(d.id) }, isLoading = isMutating)
@@ -691,6 +715,34 @@ private fun OptionPickerDialog(
 private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, transferId: String) {
     val lines by viewModel.receiveLines.collectAsState()
     val isMutating by viewModel.isMutating.collectAsState()
+    val repetida by viewModel.repetida.collectAsState()
+
+    // «¿Son otras?» (hz:35560d5d:D1, la misma regla que compras, founder 8-dic «A»): esa misma cantidad entró hace minutos. Nada se
+    // registró todavía: «Sí, llegaron otras» manda lo mismo con la confirmación; «Volver» deja la captura para poner en 0 lo repetido
+    // (lo demás sí se registra al confirmar; Codex r3 #4).
+    repetida?.takeIf { it.transferId == transferId }?.let { r ->
+        AvoqadoDialog(
+            title = "¿Son otras?",
+            onDismiss = { viewModel.cerrarRepetida() },
+            actionButton = {
+                Column {
+                    PrimaryButton(text = "Sí, llegaron otras", onClick = { viewModel.sonOtras(transferId) }, fullWidth = true)
+                    androidx.compose.material3.TextButton(
+                        onClick = { viewModel.cerrarRepetida() },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text("Volver") }
+                }
+            },
+        ) {
+            Text(
+                text = r.texto + "\n\nSi son las mismas, toca «Volver» y pon esas cantidades en 0: ya se registraron. " +
+                    "Lo demás sí se registra al confirmar.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+            )
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SubHeader(title = "Recibir traslado", onBack = { viewModel.openDetail(transferId) })
@@ -719,7 +771,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                 ) {
                     Text(line.materialName, fontWeight = FontWeight.Medium)
                     Text(
-                        "Enviado: ${InterVenueTransfersViewModel.trimNumber(line.dispatched)} ${line.unit}",
+                        "Por recibir: ${InterVenueTransfersViewModel.cantidadConUnidad(line.dispatched, line.unit)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -727,6 +779,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                     OutlinedTextField(
                         value = line.quantityText,
                         onValueChange = { raw -> viewModel.updateReceiveLine(line.itemId, raw) },
+                        enabled = !isMutating,
                         label = { Text("Cantidad recibida") },
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         singleLine = true,
@@ -736,7 +789,7 @@ private fun ReceiveTrasladoContent(viewModel: InterVenueTransfersViewModel, tran
                     if (entered != null && entered < line.dispatched) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "Falta: ${InterVenueTransfersViewModel.trimNumber(line.dispatched - entered)} ${line.unit}",
+                            "Falta: ${InterVenueTransfersViewModel.cantidadConUnidad(line.dispatched - entered, line.unit)}",
                             style = MaterialTheme.typography.labelSmall,
                             color = Warning,
                             fontWeight = FontWeight.Medium,

@@ -89,11 +89,11 @@ object TextosDeTarjetas {
     const val REGRESAR_A_LA_TARJETA = "Regresar a la tarjeta"
     const val CANCELAR_VENTA = "Cancelar venta"
     const val LIBERAR = "Liberar"
-    const val COMPROBE_NO_DEVUELTO = "Comprobé que la devolución NO se hizo"
+    const val COMPROBE_NO_DEVUELTO = "Comprobé que el reembolso NO se hizo"
     const val METODO_EN_INFORMES = "Tarjeta de regalo"
     const val VENDIDAS_EN_INFORMES = "Tarjetas de regalo vendidas"
     const val OBLIGATORIO_CON_ENTREGA = "Obligatorio con WhatsApp o correo"
-    const val DEVUELVE_COMPLETO = "Ahora devuelve completo cada cobro de esta venta."
+    const val DEVUELVE_COMPLETO = "Ahora reembolsa completo cada cobro de esta venta."
     const val LO_REVISO_DESPUES = "Lo reviso después"
     const val TARJETA_SIN_SALDO = "Esta tarjeta de regalo no tiene saldo."
     const val SALDO_NO_ALCANZA_PROPINA = "El saldo no alcanza para la propina; cobra la propina con otro medio."
@@ -147,6 +147,8 @@ object TextosDeTarjetas {
      * no se pudo leer. No promete cuándo se resuelve (Codex r1 #3: una sesión sin permiso lo deja esperando aun con red). iOS lo
      * copia igual.
      */
+    /** hz:655766e6:D1: la sesión no tiene `giftCards:redeem` y el SERVIDOR no le deja revisar el cobro (403). */
+    const val SALDO_SIN_PERMISO_PARA_REVISAR = "Pide a alguien con permiso de tarjetas de regalo que entre para revisarlo."
     fun saldoSinConfirmar(n: Int, cents: Int?): String {
         val monto = cents?.let { ": se pidieron ${formatMoneyFromCents(it)}" }.orEmpty()
         return if (n == 1) "Cobro con saldo sin confirmar$monto. Todavía puede cobrarse: no cobres otra vez esa venta."

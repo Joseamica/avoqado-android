@@ -201,7 +201,7 @@ fun textoDeCuentaCambiada(aviso: PaymentFlowViewModel.CuentaDeValesCambio, carri
         "No se cobró la tarjeta: otro cobro ya pagó esta cuenta completa mientras se cobraba. No hay nada más que cobrarle; " +
             "vacía el carrito para seguir."
     } else if (carritoAlDia && saldo != null) {
-        "No se cobró la tarjeta: la cuenta cambió mientras se cobraba (se registró otro pago o una devolución). " +
+        "No se cobró la tarjeta: la cuenta cambió mientras se cobraba (se registró otro pago o un reembolso). " +
             "Ahora falta ${com.avoqado.pos.core.util.formatMoneyFromCents(saldo)} y el carrito ya trae ese saldo. " +
             "Revísalo con el cliente y vuelve a cobrar."
     } else {
@@ -1882,16 +1882,7 @@ class PaymentFlowViewModel @Inject constructor(
         // cache-first: si falla, conserva la última lista buena — nunca deja al
         // cajero sin poder registrar la venta que acaba de entregar.
         viewModelScope.launch { tenderTypeRepository.refresh() }
-        // La pantalla del cliente llama a los MISMOS métodos que el cajero
-        // (submitRating/submitTip): la calificación y la propina no tienen dos
-        // caminos, solo dos superficies de entrada.
-        customerDisplay.onRatingPicked = { submitRating(it) }
-        customerDisplay.onTipPicked = { submitTip(it) }
-        // El cliente teclea su WhatsApp/correo en SU pantalla (teclado propio) y
-        // dispara los MISMOS envíos que el cajero. Solo aplica en pantallas táctiles
-        // (la detección de hardware ya apaga la interacción donde el dedo no llega).
-        customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }
-        customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
+        // Los toques de la pantalla del cliente NO se toman aquí: ver tomarLosToquesDelCliente (hz:a5bfa5e4:D7).
         // OJO: el espejo del estado de envío (enviando/enviado/error) vive en un
         // init MÁS ABAJO, después de declarar los StateFlow que colecta. Aquí
         // arriba crashea: viewModelScope usa Main.immediate y correría el collect
@@ -1964,11 +1955,7 @@ class PaymentFlowViewModel @Inject constructor(
                     com.avoqado.pos.customerdisplay.CustomerContent.Tip(
                         amountCents = st.amount,
                         // Montos ya calculados sobre la MISMA base que ve el cajero (sin IVA): ver tipCentsForPercent.
-                        options = currentTipPercentageBaseCents().let { base ->
-                            settings.tipSuggestions.map {
-                                com.avoqado.pos.customerdisplay.TipOption(it, tipCentsForPercent(base, it))
-                            }
-                        },
+                        options = opcionesDePropinaDelCliente(),
                         selectedTipCents = null,
                     )
 
@@ -2664,7 +2651,7 @@ class PaymentFlowViewModel @Inject constructor(
             if (usarTerminal) {
                 _printResult.value = LOCAL_PRINTER_UNAVAILABLE
             } else {
-                _printResult.value = "No hay recibo disponible para reimprimir"
+                _printResult.value = "No hay ticket disponible para reimprimir"
             }
             return
         }
@@ -2678,14 +2665,14 @@ class PaymentFlowViewModel @Inject constructor(
                 // acciones distintas, y decir "Recibo impreso" cuando no salió
                 // nada deja al cajero sin ticket creyendo que sí se imprimió.
                 val resultado = when (val outcome = printerService.manualPrintReceipt(receipt)) {
-                    is PrinterService.PrintOutcome.Printed -> "Recibo impreso"
+                    is PrinterService.PrintOutcome.Printed -> "Ticket impreso"
                     is PrinterService.PrintOutcome.OutOfPaper -> "La impresora no tiene papel"
                     is PrinterService.PrintOutcome.Failed ->
                         if (usarTerminal) LOCAL_PRINTER_UNAVAILABLE
                         else "No se pudo imprimir: ${outcome.reason}"
                     is PrinterService.PrintOutcome.NoPrinter ->
                         if (usarTerminal) LOCAL_PRINTER_UNAVAILABLE
-                        else "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
+                        else "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón."
                 }
                 if (!otraVenta(venta)) _printResult.value = resultado
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -2706,11 +2693,11 @@ class PaymentFlowViewModel @Inject constructor(
             _printResult.value = null
             val resultado = try {
                 when (val outcome = maquina.imprimirPapelDelFolio(referenceCC, receipt, aPedido = true)) {
-                    is PrinterService.PrintOutcome.Printed -> "Recibo impreso"
+                    is PrinterService.PrintOutcome.Printed -> "Ticket impreso"
                     is PrinterService.PrintOutcome.OutOfPaper -> "La impresora no tiene papel"
                     is PrinterService.PrintOutcome.Failed -> "No se pudo imprimir: ${outcome.reason}"
-                    is PrinterService.PrintOutcome.NoPrinter -> "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón."
-                    null -> "El recibo de este cobro se está imprimiendo"
+                    is PrinterService.PrintOutcome.NoPrinter -> "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón."
+                    null -> "El ticket de este cobro se está imprimiendo"
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
@@ -2731,7 +2718,7 @@ class PaymentFlowViewModel @Inject constructor(
         val terminalId = selectedTerminalId
         if (receipt == null) {
             estadoDeImpresionEsMixto = false
-            _printResult.value = "No hay recibo disponible para imprimir"
+            _printResult.value = "No hay ticket disponible para imprimir"
             return
         }
         if (terminalId.isNullOrBlank()) {
@@ -2794,7 +2781,7 @@ class PaymentFlowViewModel @Inject constructor(
                     paymentId = pago,
                     receiptAccessKey = llaveDelRecibo,
                 ).fold(
-                    onSuccess = { "Recibo impreso en TPV" },
+                    onSuccess = { "Ticket impreso en la terminal" },
                     onFailure = { error -> error.message ?: "No se pudo imprimir en TPV" },
                 )
                 if (dueñaDeLaImpresion()) _printResult.value = resultado
@@ -4679,6 +4666,9 @@ class PaymentFlowViewModel @Inject constructor(
         prepararMediosDeMesa: Boolean = false,
     ) {
         if (bloquearSinVentas()) return
+        // hz:a5bfa5e4:D7 (Codex r6): «Consultar saldo» arranca el cobro sin pasar por la pantalla de cobro; quien EMPIEZA un cobro
+        // también se queda con los toques del cliente (la pantalla de cobro los vuelve a tomar al aparecer).
+        tomarLosToquesDelCliente()
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
@@ -5169,6 +5159,27 @@ class PaymentFlowViewModel @Inject constructor(
 
         _state.value = PaymentFlowState.SelectingPaymentMethod(amount + tipCents)
     }
+
+    /**
+     * hz:a5bfa5e4:D7: lo que el cliente toca en SU pantalla va al cobro que la cajera tiene A LA VISTA: lo llama la pantalla de cobro
+     * cada vez que aparece (también al volver a un cobro que ya iba). Antes se tomaba en el init y ganaba el último cobro CREADO:
+     * «Regresar saldo» (`hiltViewModel(key = "regreso-<orden>")`, nace al abrir una cuenta abierta y nunca cobra) se quedaba con la
+     * propina y las estrellas del cliente hasta reiniciar la app. Son los MISMOS métodos del cajero: dos superficies, un camino.
+     */
+    fun tomarLosToquesDelCliente() {
+        customerDisplay.onRatingPicked = { submitRating(it) }
+        // Codex r4/r5: si otro cobro (con otra base) repintó tarde la pantalla del cliente, sus centavos no son de éste: sólo cuenta
+        // «Sin propina» o una opción de ESTE cobro. Así una propina nunca se cobra con la base de otra venta.
+        customerDisplay.onTipPicked = { cents -> if (cents == 0 || opcionesDePropinaDelCliente().any { it.tipCents == cents }) submitTip(cents) }
+        customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }
+        customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
+    }
+
+    /** Las opciones de propina que ve el cliente, ya en centavos, con la MISMA base del cajero. */
+    private fun opcionesDePropinaDelCliente(): List<com.avoqado.pos.customerdisplay.TipOption> =
+        currentTipPercentageBaseCents().let { base ->
+            settings.tipSuggestions.map { com.avoqado.pos.customerdisplay.TipOption(it, tipCentsForPercent(base, it)) }
+        }
 
     fun currentTipPercentageBaseCents(): Int {
         return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaCuentaCents
@@ -5869,7 +5880,7 @@ class PaymentFlowViewModel @Inject constructor(
                 val cajaCapturada = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
                 val preparado = preparacionDeMesa.value.intento?.takeIf { registroEnEstaMesa && it.llave == llaveCapturada }
                 if (preparado != null && (preparado.turnoId != cajaCapturada || preparado.operadorId != secureStorage.userId)) {
-                    if (generacion == paymentGeneration) detenerPreparacion("Cambió el turno de caja. Revisa la preparación.")
+                    if (generacion == paymentGeneration) detenerPreparacion("Cambió la caja. Revisa la preparación.")
                     return@launch
                 }
                 // Agregado 4 de la ronda corta, corregido: con TARJETA todavía no hubo dinero; si otra venta empezó mientras se leía la
@@ -6458,7 +6469,7 @@ class PaymentFlowViewModel @Inject constructor(
             }
             null -> {
                 _state.value = PaymentFlowState.Error(
-                    message = "Método de pago no seleccionado",
+                    message = "Forma de pago no seleccionada",
                     source = PaymentErrorSource.UNKNOWN,
                 )
             }
@@ -6702,7 +6713,7 @@ class PaymentFlowViewModel @Inject constructor(
                     val preparado = intentoMixto?.preparado
                     if (preparado != null && (preparado.turnoId != cajaCapturada || preparado.operadorId != secureStorage.userId ||
                             generacion != paymentGeneration)) {
-                        if (generacion == paymentGeneration) detenerPreparacion("Cambió el turno de caja. Revisa la preparación.")
+                        if (generacion == paymentGeneration) detenerPreparacion("Cambió la caja. Revisa la preparación.")
                         return@launch
                     }
                     // D12 (Codex r1 #4): la caja va con el id del servidor desde el PRIMER envío, traducida UNA vez. Leerla nunca detiene
@@ -7730,7 +7741,7 @@ class PaymentFlowViewModel @Inject constructor(
         val paymentId = lastPaymentId
         val receiptAccessKey = lastReceiptAccessKey
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
-            _whatsAppResult.value = "No se encontró identificador del recibo"
+            _whatsAppResult.value = "No se encontró el identificador del ticket"
             return
         }
         // 🔴 Codex r14 B5: el envío de A termina; su resultado y su bandera sólo se publican si A sigue en pantalla.
@@ -7743,13 +7754,13 @@ class PaymentFlowViewModel @Inject constructor(
                 phone = phone,
                 receiptAccessKey = receiptAccessKey,
             ).fold(
-                onSuccess = { "Recibo enviado por WhatsApp" },
+                onSuccess = { "Ticket enviado por WhatsApp" },
                 onFailure = { e ->
                     when (e) {
                         is OrderRepository.ServerException -> "Error del servidor (${e.code}). Intenta de nuevo."
                         is java.net.UnknownHostException -> "Sin conexión a internet"
                         is java.net.SocketTimeoutException -> "Tiempo de espera agotado"
-                        else -> e.message ?: "Error al enviar recibo"
+                        else -> e.message ?: "Error al enviar el ticket"
                     }
                 },
             )
@@ -7763,7 +7774,7 @@ class PaymentFlowViewModel @Inject constructor(
         val paymentId = lastPaymentId
         val receiptAccessKey = lastReceiptAccessKey
         if (paymentId.isNullOrBlank() && receiptAccessKey.isNullOrBlank()) {
-            _emailResult.value = "No se encontró identificador del recibo"
+            _emailResult.value = "No se encontró el identificador del ticket"
             return
         }
         // 🔴 Codex r14 B5: el envío de A termina; su resultado y su bandera sólo se publican si A sigue en pantalla.
@@ -7776,13 +7787,13 @@ class PaymentFlowViewModel @Inject constructor(
                 email = email,
                 receiptAccessKey = receiptAccessKey,
             ).fold(
-                onSuccess = { "Recibo enviado por correo" },
+                onSuccess = { "Ticket enviado por correo" },
                 onFailure = { e ->
                     when (e) {
                         is OrderRepository.ServerException -> "Error del servidor (${e.code}). Intenta de nuevo."
                         is java.net.UnknownHostException -> "Sin conexión a internet"
                         is java.net.SocketTimeoutException -> "Tiempo de espera agotado"
-                        else -> e.message ?: "Error al enviar recibo"
+                        else -> e.message ?: "Error al enviar el ticket"
                     }
                 },
             )

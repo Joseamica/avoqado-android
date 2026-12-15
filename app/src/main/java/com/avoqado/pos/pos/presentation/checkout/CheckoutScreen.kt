@@ -196,8 +196,12 @@ fun CheckoutScreen(
     // hz:6855eadb:D1: un cobro con saldo de este aparato sigue sin respuesta (tras «Lo reviso después» el carrito quedó vacío).
     val recuperacionDeSaldo: com.avoqado.pos.giftcards.presentation.RecuperacionDeSaldoViewModel = hiltViewModel()
     val solicitudesDeTarjeta by recuperacionDeSaldo.solicitudes.collectAsState()
-    val saldoSinConfirmar = remember(solicitudesDeTarjeta, recuperacionDeSaldo.venue) {
-        com.avoqado.pos.giftcards.presentation.avisoDeSaldoSinConfirmar(solicitudesDeTarjeta, recuperacionDeSaldo.venue)
+    // hz:655766e6:D1: y si a esta sesión el SERVIDOR no la deja revisarlo (403), la franja dice a quién pedírselo.
+    val saldoSinPermiso by recuperacionDeSaldo.sinPermiso.collectAsState()
+    val sesionDeSaldo = recuperacionDeSaldo.sesion?.collectAsState()?.value
+    val saldoSinConfirmar = remember(solicitudesDeTarjeta, recuperacionDeSaldo.venue, saldoSinPermiso, sesionDeSaldo) {
+        com.avoqado.pos.giftcards.presentation.avisoDeSaldoSinConfirmar(solicitudesDeTarjeta, recuperacionDeSaldo.venue,
+            sinPermiso = recuperacionDeSaldo.sinPermisoParaRevisar(solicitudesDeTarjeta))
     }
     val scaleCaptureViewModel: ScaleCaptureViewModel = hiltViewModel()
     val scaleState by scaleCaptureViewModel.state.collectAsState()
@@ -808,8 +812,8 @@ fun CheckoutScreen(
             LaunchedEffect(pestanasTablet) {
                 if (selectedTab !in pestanasTablet) selectedTab = pestanasTablet.first()
             }
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Left panel - Input area
+            com.avoqado.pos.pos.presentation.FilaConElCarrito(modifier = Modifier.fillMaxSize()) {
+                // Left panel - Input area (Ajustes › Lado del carrito puede ponerlo a la derecha)
                 Box(
                     modifier = Modifier
                         .weight(0.5f)
@@ -2064,7 +2068,7 @@ fun CheckoutScreen(
     previousChargeNotice?.let { message ->
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el recibo.",
+            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
             // Ronda 2 (founder): cerrarlo con la X también lo reconoce — nunca un lazo que exija «Entendido» para cobrar.
             onDismiss = {
                 previousChargeNotice = null
@@ -2144,7 +2148,7 @@ fun CheckoutScreen(
     val reintentandoFueraDelCobro by paymentFlowViewModel.reintentandoComandaManualmente.collectAsState()
     (avisoDeComandaFueraDelCobro as? EstadoDeComanda.NoSalio)?.takeIf { !showPaymentFlow }?.let { aviso ->
         AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber}",
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
             subtitle = aviso.causa ?: "La impresora no respondió.",
             // Sin trabajo pendiente no hay nada que reenviar: el botón quedaría muerto.
             primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
@@ -3113,7 +3117,7 @@ internal fun CartItemDetailPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(com.avoqado.pos.pos.presentation.ladoDelPanel())
                     .width(400.dp)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.surface)
@@ -3402,7 +3406,7 @@ private fun CartItemDetailContent(
                 .padding(AvoqadoTheme.spacing.xl),
         ) {
             Text(
-                text = "Eliminar artículo",
+                text = "Quitar producto",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )

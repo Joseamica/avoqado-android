@@ -213,8 +213,8 @@ class VigilanteDeRepartoTest {
     fun `nombre del proveedor`() {
         assertEquals("Rappi", nombreDelProveedor(listOf(canal("RAPPI"))))
         assertEquals("Uber Eats", nombreDelProveedor(listOf(canal("UBER_EATS"))))
-        assertEquals("delivery", nombreDelProveedor(listOf(canal("RAPPI"), canal("UBER_EATS"))))
-        assertEquals("delivery", nombreDelProveedor(listOf(canal("DELIVERECT"))))
+        assertEquals("reparto", nombreDelProveedor(listOf(canal("RAPPI"), canal("UBER_EATS"))))
+        assertEquals("reparto", nombreDelProveedor(listOf(canal("DELIVERECT"))))
         assertEquals("Rappi", nombreDelProveedor(listOf(canal("RAPPI"), canal("RAPPI"))))
     }
 
@@ -223,8 +223,8 @@ class VigilanteDeRepartoTest {
         assertEquals("Rappi", nombreDeProveedor("RAPPI"))
         assertEquals("Uber Eats", nombreDeProveedor("UBER_EATS"))
         assertEquals("DiDi Food", nombreDeProveedor("DIDI_FOOD"))
-        assertEquals("delivery", nombreDeProveedor("DELIVERECT"))
-        assertEquals("delivery", nombreDeProveedor(null))
+        assertEquals("reparto", nombreDeProveedor("DELIVERECT"))
+        assertEquals("reparto", nombreDeProveedor(null))
     }
 
     @Test

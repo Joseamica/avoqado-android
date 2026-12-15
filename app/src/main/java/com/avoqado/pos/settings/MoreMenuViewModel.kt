@@ -73,7 +73,15 @@ class MoreMenuViewModel @Inject constructor(
     private val dedoAPin: DedoAPin? = null,
     /** Varias cajas (Task 17): la caja del aparato, para volver a pintar «Más» cuando cambia. Default para las pruebas a mano. */
     private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
+    /** Ajustes › Este aparato: lo escriben sus páginas; lo leen todas por `LocalAjustesDelAparato`. */
+    val preferenciasDelAparato: com.avoqado.pos.settings.domain.PreferenciasDelAparato? = null,
+    /** El candado del modo (hz:66afeac5, Tanda B). Default para las pruebas que construyen este ViewModel a mano. */
+    private val cambioDeModo: com.avoqado.pos.settings.domain.CambioDeModo? = null,
 ) : ViewModel() {
+
+    /** Cambiar el modo de esta caja SIEMPRE por el candado; sin él (sólo en pruebas a mano) no cambia nada. */
+    suspend fun cambiarModo(modo: com.avoqado.pos.settings.domain.PosMode): com.avoqado.pos.settings.domain.ResultadoDelCambio =
+        cambioDeModo?.cambiar(modo) ?: com.avoqado.pos.settings.domain.ResultadoDelCambio.Cancelado
 
     // MARK: - Pedidos en línea (A3)
 
@@ -154,7 +162,7 @@ class MoreMenuViewModel @Inject constructor(
     val ligaDeImpresorasDelPanel: String?
         get() = com.avoqado.pos.printing.presentation.ligaDeImpresorasDelPanel(secureStorage.venueSlug, roleManager.canManagePrinters)
 
-    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin establecimiento")
+    private val _venueName = MutableStateFlow(secureStorage.venueName ?: "Sin sucursal")
     val venueName: StateFlow<String> = _venueName.asStateFlow()
 
     private val _venueRole = MutableStateFlow(secureStorage.userRole)
@@ -331,15 +339,15 @@ class MoreMenuViewModel @Inject constructor(
             val conRechazo = rechazadas?.coerceAtMost(blocking) ?: 0
             if (conRechazo > 0) {
                 _sessionGuardMessage.value = com.avoqado.pos.auth.presentation.textoDelFrenoConRechazos(
-                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de establecimiento",
+                    blocking, conRechazo, roleManager.canResolveQuarantine, "cambiar de sucursal",
                 )
                 return@launch
             }
             if (blocking > 0) {
                 _sessionGuardMessage.value = if (blocking == 1) {
-                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento."
+                    "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal."
                 } else {
-                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de establecimiento."
+                    "Hay $blocking operaciones offline pendientes o en conciliación. Resuélvelas antes de cambiar de sucursal."
                 }
                 return@launch
             }

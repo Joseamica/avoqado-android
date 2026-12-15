@@ -204,7 +204,7 @@ class ImpresionDePedidoEnLineaTest {
         val despacho = Despacho()
         armar(despacho).imprimirSiToca(pedido(), "dev-1")
         assertEquals("Para recoger", despacho.tipo)
-        assertFalse(despacho.tipo!!.contains("Delivery", ignoreCase = true))
+        assertFalse(despacho.tipo!!.contains("Delivery", ignoreCase = true) || despacho.tipo!!.contains("domicilio", ignoreCase = true))
         // Lo que el cliente pidió llega a la comanda con su cantidad, notas y modificadores.
         val r = armar(despacho)
         r.imprimirSiToca(

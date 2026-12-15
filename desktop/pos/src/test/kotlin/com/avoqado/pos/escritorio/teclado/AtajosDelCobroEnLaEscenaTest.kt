@@ -693,12 +693,12 @@ class AtajosDelCobroEnLaEscenaTest {
             onNodeWithText("Sin conexión: cobra el saldo completo con una sola forma.").assertExists()
             onNodeWithText("Efectivo exacto").assertIsNotEnabled()
             onNodeWithText("Otro billete").assertIsNotEnabled()
-            onNodeWithText("Otro método").assertIsNotEnabled()
+            onNodeWithText("Otra forma de pago").assertIsNotEnabled()
             runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F5)) }
             onNodeWithText("Todo lo que falta").assertIsEnabled().performClick()
             onNodeWithText("Efectivo exacto").assertIsEnabled()
             onNodeWithText("Otro billete").assertIsEnabled()
-            onNodeWithText("Otro método").assertIsEnabled()
+            onNodeWithText("Otra forma de pago").assertIsEnabled()
             onNodeWithText("Tarjeta").assertIsNotEnabled()
             runOnIdle { assertFalse(AtajosDeTeclado.atender(Key.F4)) }
             assertFalse(e.peticiones.any { it.startsWith("POST ") })
@@ -846,7 +846,7 @@ class AtajosDelCobroEnLaEscenaTest {
             }
             onNode(hasText("Último saldo consultado") and hasAnySibling(hasText("\$400.00"))).assertExists()
             onNode(hasText("Propina registrada") and hasAnySibling(hasText("\$98.00"))).assertExists()
-            onNodeWithText("Ver recibo del pago").assertExists()
+            onNodeWithText("Ver ticket del pago").assertExists()
         }
     }
 

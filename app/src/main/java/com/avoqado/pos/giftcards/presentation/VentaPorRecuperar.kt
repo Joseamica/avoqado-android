@@ -22,9 +22,16 @@ import javax.inject.Inject
 @HiltViewModel class RecuperacionDeSaldoViewModel @Inject constructor(
     private val store: SolicitudesDeTarjetaStore, private val storage: SecureStorage,
     private val coordinator: CobroConSaldoCoordinator, private val locales: CobrosLocalesDeLaCuenta,
+    private val resolutor: com.avoqado.pos.giftcards.data.ResolutorDeSolicitudesDeTarjeta? = null,
 ) : ViewModel() {
     val solicitudes = store.solicitudes
     val pendiente = coordinator.pendienteDeConfirmar
+    val sinPermiso = coordinator.llavesSinPermiso
+    /** Auditor r1 #3: la sesión actual, para recalcular la franja al «Cambiar usuario» (D17 no rearma Cobrar). */
+    val sesion = resolutor?.sesion
+    /** hz:655766e6:D1: ¿a ESTA sesión le contestaron 403 al revisar alguno de los cobros en duda de [rows]? */
+    fun sinPermisoParaRevisar(rows: List<SolicitudDeTarjeta>): Boolean =
+        coordinator.sinPermisoParaRevisar(venue, storage.userId, dudasDeSaldo(rows, venue).map { it.llave }.toSet())
     val venue: String? get() = storage.venueId
     fun recuperables() = venue?.let(store::delNegocio).orEmpty().filter { it.nuevaCuenta && it.orderId == null && it.porRecuperar }
     fun avisos() = avisosDeCuentasConSaldo(venue?.let(store::delNegocio).orEmpty())
@@ -53,15 +60,20 @@ internal fun avisosDeCuentasConSaldo(rows: List<SolicitudDeTarjeta>): List<Solic
  * regla que `cuentaTrabada` y `hayDudas()` del resolutor). Tras «Lo reviso después» el carrito queda vacío: sin esto, sin red se
  * podía volver a armar la venta y cobrarla en efectivo, y al volver la red el saldo también se cobraba. null = no hay ninguno.
  */
-internal fun avisoDeSaldoSinConfirmar(rows: List<SolicitudDeTarjeta>, venue: String?): String? {
-    val dudas = rows.filter { venue != null && it.venueId == venue && it.tipo == "GIFT_CARD_REDEEM" && it.mandado && !it.porTerminar && !it.porRecuperar }
+internal fun dudasDeSaldo(rows: List<SolicitudDeTarjeta>, venue: String?): List<SolicitudDeTarjeta> =
+    rows.filter { venue != null && it.venueId == venue && it.tipo == "GIFT_CARD_REDEEM" && it.mandado && !it.porTerminar && !it.porRecuperar }
+
+/** [sinPermiso] (hz:655766e6:D1): la sesión recibió 403 al revisar uno de esos cobros; la franja dice a quién pedírselo. */
+internal fun avisoDeSaldoSinConfirmar(rows: List<SolicitudDeTarjeta>, venue: String?, sinPermiso: Boolean = false): String? {
+    val dudas = dudasDeSaldo(rows, venue)
     if (dudas.isEmpty()) return null
     val montos = dudas.map { s -> runCatching {
         val cuerpo = kotlinx.serialization.json.Json.parseToJsonElement(s.cuerpo).jsonObject
         val saldo = cuerpo.getValue("amount").jsonPrimitive.double
         kotlin.math.round((saldo + (cuerpo["tip"]?.jsonPrimitive?.doubleOrNull ?: 0.0)) * 100).toInt()
     }.getOrNull() }
-    return TextosDeTarjetas.saldoSinConfirmar(dudas.size, if (montos.any { it == null }) null else montos.sumOf { it!! })
+    val texto = TextosDeTarjetas.saldoSinConfirmar(dudas.size, if (montos.any { it == null }) null else montos.sumOf { it!! })
+    return if (sinPermiso) "$texto ${TextosDeTarjetas.SALDO_SIN_PERMISO_PARA_REVISAR}" else texto
 }
 
 @Composable fun VentaPorRecuperar(cart: CartViewModel, vm: RecuperacionDeSaldoViewModel = hiltViewModel()) {
@@ -72,6 +84,9 @@ internal fun avisoDeSaldoSinConfirmar(rows: List<SolicitudDeTarjeta>, venue: Str
     val scope = rememberCoroutineScope()
     var vistas by remember(vm.venue) { mutableStateOf(setOf<String>()) }
     var mensaje by remember { mutableStateOf<String?>(null) }
+    // hz:a23ac506:D1: con la caja tapada (bloqueo de pantalla) el aviso espera a que se destape; hz:d1835da2:D1: y en el arranque.
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
+    if (avisosEsperan) return
     if (pendiente != null) AvoqadoDialog(onDismiss = {}, title = TextosDeTarjetas.NO_SE_PUDO_RECUPERAR, dismissOnClickOutside = false) {
         PrimaryButton(text = TextosDeTarjetas.REINTENTAR, onClick = { pendiente?.let(vm::confirmar) })
     } else {

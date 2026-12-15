@@ -124,13 +124,13 @@ class TablesViewModel @Inject constructor(
             tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || cuentaVigente(table) != order.id -> "La cuenta se está actualizando. Intenta en un momento."
             workBefore == null -> "No se pudo revisar si esta mesa tiene cambios sin sincronizar. Intenta de nuevo."
             workBefore.intents > 0 -> avisoDePreCuentaConCambios(workBefore)
-            order.isProvisional || revisionAlSalir == null -> "Abre esta cuenta para revisar el saldo antes de imprimir la pre-cuenta."
+            order.isProvisional || revisionAlSalir == null -> "Abre esta cuenta para revisar el saldo antes de imprimir la precuenta."
             else -> null
         }
         if (initialReason != null) { _actionState.value = TableActionState.Error(initialReason); return null }
         val detail = repository.getOrderDetail(vId, order.id).getOrNull()
         if (detail == null || detail.id != order.id) {
-            _actionState.value = TableActionState.Error("La cuenta no se pudo leer del servidor: la pre-cuenta sale cuando vuelva la conexión.")
+            _actionState.value = TableActionState.Error("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
             return null
         }
         val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
@@ -573,7 +573,7 @@ class TablesViewModel @Inject constructor(
                 mode = TableSession.Mode.ORDERING,
                 isProvisional = true,
                 localOrderId = localOrderId,
-                // Arreglo #9: el nombre desde el toque (tarjeta, comanda, MARCHAR, pre-cuenta y ticket dicen «Juan» sin red).
+                // Arreglo #9: el nombre desde el toque (tarjeta, comanda, MARCHAR, precuenta y ticket dicen «Juan» sin red).
                 esFicha = table.isTabSlot,
                 nombreDeCuenta = nombreDeCuenta,
                 meseroNombre = mesero,
@@ -889,7 +889,7 @@ class TablesViewModel @Inject constructor(
                     _selectedTableId.value = null
                     // Ola 8 (r12 #3): sólo un 2xx es «anulada»; lo encolado se aplicará al sincronizar (si se rechaza, a la cuarentena).
                     if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) {
-                        _actionState.value = TableActionState.Success("Cuenta anulada — ${table.etiqueta} liberada")
+                        _actionState.value = TableActionState.Success("Cuenta cancelada — ${table.etiqueta} liberada")
                     } else {
                         _actionState.value = TableActionState.Idle
                         showAviso(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
@@ -900,7 +900,7 @@ class TablesViewModel @Inject constructor(
                     // Un cobro con tarjeta vivo tiene texto propio: dice QUÉ hacer (cancelarlo o
                     // esperar), no sólo qué pasó.
                     _actionState.value = TableActionState.Error(
-                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo anular la cuenta"),
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"),
                     )
                 },
             )
@@ -1033,7 +1033,7 @@ class TablesViewModel @Inject constructor(
                         fail++
                         if (primerMotivo == null) {
                             primerMotivo = com.avoqado.pos.core.data.network.ServerErrorText
-                                .humanizeCancelacionDeCuenta(e, "No se pudo anular la cuenta")
+                                .humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta")
                         }
                     },
                 )
@@ -1241,10 +1241,10 @@ class TablesViewModel @Inject constructor(
 
     // MARK: - Pre-bill
 
-    /** Prints the pre-cuenta (items + total, no payment info) on the RECEIPT printer. */
+    /** Prints the precuenta (items + total, no payment info) on the RECEIPT printer. */
     fun printPreBill(table: DiningTable) {
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT) ?: run {
-            _actionState.value = TableActionState.Error("No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.")
+            _actionState.value = TableActionState.Error("No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.")
             return
         }
         viewModelScope.launch {
@@ -1256,7 +1256,7 @@ class TablesViewModel @Inject constructor(
                 val balance = order.preBillBalance
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
-                    orderType = "${table.etiqueta} - PRE-CUENTA",
+                    orderType = "${table.etiqueta} - PRECUENTA",
                     items = renglonesDePreCuenta(order.items),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
@@ -1271,7 +1271,7 @@ class TablesViewModel @Inject constructor(
                     remainingAmount = balance?.remainingBalanceCents,
                 )
                 printerService.printReceipt(receipt, printer)
-                _actionState.value = TableActionState.Success("Pre-cuenta impresa")
+                _actionState.value = TableActionState.Success("Precuenta impresa")
             } catch (e: Exception) {
                 _actionState.value = TableActionState.Error("No se pudo imprimir: ${com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "desconocido")}")
             }

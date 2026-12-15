@@ -183,7 +183,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             coVerify(exactly = 0) { auth.switchVenue(any()) }
             assertEquals(
                 "Hay 2 operaciones pendientes: 1 operación por revisar y 1 más. Sincroniza o resuelve lo demás y " +
-                    "resuelve lo rechazado en Ventas › Pendientes › «Otras operaciones y revisiones anteriores» antes de cambiar de establecimiento.",
+                    "resuelve lo rechazado en Ventas › Pendientes › «Otras operaciones y revisiones anteriores» antes de cambiar de sucursal.",
                 vm.sessionGuardMessage.value,
             )
         }
@@ -276,7 +276,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
 
             assertEquals(
-                "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento.",
+                "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal.",
                 vm.sessionGuardMessage.value,
             )
         }

@@ -604,7 +604,7 @@ private fun TarjetaDeRecibos(
             )
             .padding(AvoqadoTheme.spacing.lg),
     ) {
-        Text(text = "Recibos y cajón de esta caja", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(text = "Tickets y cajón de esta caja", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         nombreDelAparato?.let {
             Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

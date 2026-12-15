@@ -46,17 +46,17 @@ class TableRoundDraftStore(private val directory: File) {
         var current = orderId
         val visited = mutableSetOf<String>()
         repeat(8) {
-            check(visited.add(current)) { "No se pudo recuperar el pedido guardado" }
+            check(visited.add(current)) { "No se pudo recuperar la cuenta guardada" }
             val snapshot = read(venueId, current)
             val redirect = snapshot.redirectOrderId ?: return current to snapshot
-            check(redirect.isNotBlank()) { "No se pudo recuperar el pedido guardado" }
+            check(redirect.isNotBlank()) { "No se pudo recuperar la cuenta guardada" }
             current = redirect
         }
-        error("No se pudo recuperar el pedido guardado")
+        error("No se pudo recuperar la cuenta guardada")
     }
     fun load(venueId: String, orderId: String): Snapshot = synchronized(diskLock) { resolved(venueId, orderId).second }
     fun loadResolved(venueId: String, orderId: String): Pair<String, Snapshot> = synchronized(diskLock) { resolved(venueId, orderId) }
-    internal class UnknownHistoryQ16: IllegalStateException("Falta comprobar el enlace original del pedido")
+    internal class UnknownHistoryQ16: IllegalStateException("Falta comprobar el enlace original de la cuenta")
 
     fun priceReferencesQ16(venueId: String, orderId: String): Set<String> = synchronized(diskLock) {
         val (target, snapshot) = resolved(venueId, orderId)
@@ -65,14 +65,14 @@ class TableRoundDraftStore(private val directory: File) {
         val refs = (inverse + orderId + target).toSet()
         require(refs.size <= 100 && refs.all { it.isNotBlank() })
         for (original in inverse) {
-            check(resolved(venueId, original).first == target) { "El enlace original del pedido sigue incompleto" }
+            check(resolved(venueId, original).first == target) { "El enlace original de la cuenta sigue incompleto" }
         }
         refs
     }
     fun freezePreparationRouting(venueId: String, orderId: String, roundKey: String,
         config: com.avoqado.pos.printing.routing.PrintConfig): com.avoqado.pos.printing.routing.PrintConfig = synchronized(diskLock) {
         val (targetOrder, snapshot) = resolved(venueId, orderId)
-        require(snapshot.rounds.containsKey(roundKey)) { "Primero guarda la ronda en este pedido" }
+        require(snapshot.rounds.containsKey(roundKey)) { "Primero guarda la ronda en esta cuenta" }
         snapshot.preparationRouting[roundKey]?.let { return@synchronized it }
         write(venueId, targetOrder, snapshot.copy(preparationRouting = snapshot.preparationRouting + (roundKey to config)))
         config
@@ -80,8 +80,8 @@ class TableRoundDraftStore(private val directory: File) {
     fun save(venueId: String, orderId: String, pending: List<PendingLine>, rounds: Map<String, List<PendingLine>>, cachedCheck: OrderDetail? = null,
         preparationRouting: Map<String, com.avoqado.pos.printing.routing.PrintConfig> = emptyMap(), tomadaAqui: Boolean = false): Snapshot = synchronized(diskLock) {
         val (targetOrder, previous) = resolved(venueId, orderId)
-        require(cachedCheck == null || cachedCheck.id == orderId || cachedCheck.id == targetOrder) { "La cuenta no pertenece a este pedido" }
-        require(preparationRouting.keys.all { it in rounds }) { "Primero guarda la ronda en este pedido" }
+        require(cachedCheck == null || cachedCheck.id == orderId || cachedCheck.id == targetOrder) { "La cuenta no coincide con la guardada en este aparato" }
+        require(preparationRouting.keys.all { it in rounds }) { "Primero guarda la ronda en esta cuenta" }
         val stagedIds = rounds.values.flatten().map { it.item.id }.toSet()
         // D29: la pantalla reescribe el borrador entero con las rondas de su MEMORIA; una ya descartada no regresa al disco.
         val vivas = rounds - previous.descartadas
@@ -114,12 +114,12 @@ class TableRoundDraftStore(private val directory: File) {
         val (sourceOrder, source) = resolved(venueId, localOrderId)
         val (targetOrder, target) = resolved(venueId, orderId)
         if (sourceOrder == targetOrder) return@synchronized
-        check(sourceOrder == localOrderId) { "El pedido ya pertenece a otra cuenta" }
+        check(sourceOrder == localOrderId) { "La cuenta guardada ya pertenece a otra cuenta" }
         require(source.cachedCheck == null || source.cachedCheck.id == localOrderId)
         require(target.cachedCheck == null || target.cachedCheck.id == targetOrder)
         val inverse = if (source.originalOrderIdsQ16 != null && target.originalOrderIdsQ16 != null)
             (source.originalOrderIdsQ16 + target.originalOrderIdsQ16 + localOrderId).distinct() else null
-        require(inverse == null || inverse.size <= 98) { "No se pudo comprobar la identidad completa del pedido" }
+        require(inverse == null || inverse.size <= 98) { "No se pudo comprobar la identidad completa de la cuenta" }
         val descartadas = source.descartadas + target.descartadas
         val rounds = source.rounds + target.rounds - descartadas
         val stagedIds = rounds.values.flatten().map { it.item.id }.toSet()
@@ -135,7 +135,7 @@ class TableRoundDraftStore(private val directory: File) {
         } } finally { com.avoqado.pos.core.data.sync.AdmisionDePrecioQ16.end(venueId) }
     }
     private fun write(venueId: String, orderId: String, snapshot: Snapshot) {
-        check(directory.isDirectory || directory.mkdirs()) { "No se pudo guardar el pedido en este aparato" }
+        check(directory.isDirectory || directory.mkdirs()) { "No se pudo guardar la cuenta en este aparato" }
         val target = file(venueId, orderId)
         val temporary = File.createTempFile("draft-", ".tmp", directory)
         try {
