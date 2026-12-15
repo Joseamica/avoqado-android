@@ -1990,6 +1990,11 @@ class TableOrderViewModel @Inject constructor(
         // (un trabajo de la sucursal VIEJA queda suspendido: no se enseña ni se imprime en la nueva, y vuelve al
         // regresar). Antes no se guardaba para no saltarse ese filtro, y la comanda se perdía.
         if (estado.trabajo != null) comandasPendientesStore.guardar(estado)
+        decirQueNoSalio(estado)
+    }
+
+    /** Sólo el aviso en la mesa: para quien ya guardó la hoja (guardarla otra vez reviviría una que alguien acaba de resolver). */
+    private fun decirQueNoSalio(estado: com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio) {
         // m-1 (Task 9 review, ronda 1): `showError` escribe tres StateFlow por separado y no es atómico;
         // `despacharEnFondo` llama esto desde `Dispatchers.Default`, así que sin saltar a Main un
         // showMessage/showError concurrente del hilo principal podía mezclarse a medias (el texto de esta
@@ -3170,12 +3175,6 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val tiempo = course ?: "Inmediato"
-        val enVuelo = comandaDispatcher.marchasEnVuelo
-        val clave = "${session.orderId}|$tiempo"
-        if (enVuelo[clave]?.isActive == true) {
-            showMessage("$tiempo ya se está mandando a cocina")
-            return
-        }
         val sello = "¡MARCHAR $tiempo!"
         val marchados = comandaDispatcher.marchados
         val ids = courseItems.map { it.id }.toSet()
@@ -3183,9 +3182,9 @@ class TableOrderViewModel @Inject constructor(
         // Algo de este tiempo sigue sin salir: se vuelve a mandar ESO, por el mismo ejecutor que el reloj. Mandar el tiempo completo
         // le repetía la hoja a la estación que sí la recibió. Con productos nuevos además, salen los nuevos y el reloj sigue con lo otro.
         val faltan = comandasPendientesStore.pendientes.value.mapNotNull { it.trabajo }
-            .filter { t -> sello in t.orderType && t.planes.any { p -> p.lines.any { it.orderItemId in ids } } }
-        if (faltan.isNotEmpty() && (nuevos.isEmpty() || nuevos.size == courseItems.size)) {
-            val job = viewModelScope.launch {
+            .filter { t -> sello in t.orderType && t.planes.any { p -> p.lines.any { l -> l.orderItemIds.any { it in ids } } } }
+        if (faltan.isNotEmpty() && nuevos.isEmpty()) {
+            viewModelScope.launch {
                 // Salir de la mesa a media hoja no puede dejarla impresa y todavía pendiente: el reloj la repetiría.
                 kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                     val estados = faltan.map { replayDeComandas.intentarAhora(solo = it) }
@@ -3194,12 +3193,24 @@ class TableOrderViewModel @Inject constructor(
                     if (visto == null) showMessage("$tiempo ya se está mandando a cocina") else avisarMarcha(session, tiempo, visto)
                 }
             }
-            enVuelo[clave] = job
-            job.invokeOnCompletion { enVuelo.remove(clave, job) }
+            return
+        }
+        val enVuelo = comandaDispatcher.marchasEnVuelo
+        val clave = "${session.orderId}|$tiempo"
+        if (enVuelo[clave]?.isActive == true) {
+            showMessage("$tiempo ya se está mandando a cocina")
             return
         }
         // Ya había salido todo: es otra hoja de lo mismo y lo dice, para que la cocina no lo prepare dos veces.
         val repetida = nuevos.isEmpty()
+        // La app se reabrió con algo pendiente: ya no se sabe qué estación recibió la suya ni qué es nuevo. Sale el tiempo completo y
+        // lo advierte, en lugar de lo que estaba pendiente.
+        val enDuda = if (nuevos.size == courseItems.size) faltan else emptyList()
+        val marca = when {
+            repetida -> " · REIMPRESIÓN"
+            enDuda.isNotEmpty() -> " · POSIBLE REPETIDA"
+            else -> ""
+        }
         val envio = nuevos.ifEmpty { courseItems }
         val marcas = envio.map { "${it.id}|$tiempo" }.toSet()
         marchados += marcas
@@ -3226,10 +3237,14 @@ class TableOrderViewModel @Inject constructor(
             pedidos = listOf(
                 com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
                     lines = lineas,
-                    orderType = "${session.etiqueta} · $sello" + if (repetida) " · REIMPRESIÓN" else "",
+                    orderType = "${session.etiqueta} · $sello$marca",
                     omitirSinComanda = true,
-                    // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir la hoja sigue pendiente.
-                    alEmpezar = { t -> t.copy(encabezado = atrasada).let { apartado.set(it); comandasPendientesStore.apartar(it) } },
+                    // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir sigue pendiente lo que falta.
+                    alFaltar = { t ->
+                        val hoja = t.copy(encabezado = atrasada)
+                        comandasPendientesStore.apartar(hoja, reemplaza = apartado.getAndSet(hoja))
+                        enDuda.forEach { comandasPendientesStore.soltarSi(it) }
+                    },
                 ),
             ),
             orderId = session.orderId.takeUnless { session.isProvisional },
@@ -3273,7 +3288,7 @@ class TableOrderViewModel @Inject constructor(
         repetida: Boolean = false,
     ) {
         if (estado is com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio && !estado.sinImpresoraDeCocina) {
-            avisarComandaDeRonda(estado)
+            decirQueNoSalio(estado)
             return
         }
         // Llega en el hilo del despachador y la mesa pudo cerrarse: mismo cuidado que [avisarComandaDeRonda].

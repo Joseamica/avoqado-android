@@ -626,7 +626,7 @@ class TableOrderReprintComandasTest {
     fun `si ya salio, otra hoja dice REIMPRESION, y si hay platos nuevos salen solo los nuevos`() = runTest {
         val hojas = java.util.concurrent.CopyOnWriteArrayList<Pair<String, List<String>>>()
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
-            hojas += arg<String>(3) to firstArg<List<TicketPlan>>().flatMap { p -> p.lines.map { it.orderItemId } }
+            hojas += arg<String>(3) to firstArg<List<TicketPlan>>().flatMap { p -> p.lines.flatMap { it.orderItemIds } }
             ok(attempted = 1, printed = 1)
         }
         var cuenta = platoFuerte
@@ -651,6 +651,46 @@ class TableOrderReprintComandasTest {
             ),
             hojas.toList(),
         )
+    }
+
+    /** Cocina ya recibió la suya y la app se cierra mientras insiste con Barra: al reabrir sólo falta Barra. */
+    @Test
+    fun `si la app muere con Barra pendiente, en disco solo queda Barra - y tocar tras reabrir avisa POSIBLE REPETIDA`() = runTest {
+        esperaDelReintento = { kotlinx.coroutines.awaitCancellation() }
+        val tipos = java.util.concurrent.CopyOnWriteArrayList<String>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            tipos += arg<String>(3)
+            if (tipos.size > 1) ok(attempted = planes.size, printed = planes.size)
+            else fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
+        }
+        val disco = discoEnMemoria()
+        val dos = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte"))
+        val bebidas = listOf(Product(id = "prod-i2", name = "Limonada", categoryId = "cat-bebidas"))
+        val vm = buildVm(items = dos, config = cocinaYBarra, catalogo = bebidas, comandasPendientes = libreta(disco))
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "Todavía no sale la comanda de: Barra")
+
+        val alReabrir = libreta(disco)
+        assertEquals(listOf<String?>("st-barra"), alReabrir.vigentes().single().trabajo!!.planes.map { it.stationId })
+
+        val otra = buildVm(items = dos, config = cocinaYBarra, catalogo = bebidas, comandasPendientes = alReabrir)
+        otra.marcharCourse("Plato fuerte")
+        esperarAviso(otra, "¡Marchando Plato fuerte!")
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte! · POSIBLE REPETIDA", tipos.last())
+        assertTrue("el reloj ya no manda la vieja", alReabrir.vigentes().isEmpty())
+    }
+
+    @Test
+    fun `una impresion que nunca contesta no deja la hoja escondida para siempre`() = runTest {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val pendientes = libreta()
+        buildVm(items = platoFuerte, comandasPendientes = pendientes).marcharCourse("Plato fuerte")
+        coVerify(timeout = 5_000, exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        val ahora = System.currentTimeMillis()
+        assertTrue(pendientes.vigentes(ahora + 60_000).isEmpty())
+        assertEquals(1, pendientes.vigentes(ahora + 11 * 60_000).size)
     }
 
     /** La app se cierra mientras insiste: la hoja ya estaba en disco y al reabrir el reloj la saca. */

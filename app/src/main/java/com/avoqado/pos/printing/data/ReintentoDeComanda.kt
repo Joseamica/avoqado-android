@@ -206,8 +206,11 @@ class ReintentoDeComanda @Inject constructor(
          * servidor? Se pregunta sólo si nada TRONÓ y no hay saltadas de un ciclo anterior. Marca [EstadoDeComanda.NoSalio.pantallaLaRecibe].
          */
         pantallaLaRecibe: (saltados: List<TicketPlan>) -> Boolean = { false },
-        /** hz:d97109a2:D4: el trabajo completo, ANTES del primer intento, para quien lo apunta en disco antes de imprimir. */
-        alEmpezar: ((TrabajoPendiente) -> Unit)? = null,
+        /**
+         * hz:d97109a2:D4: lo que falta, para quien lo lleva en disco: completo ANTES del primer intento, y lo que queda antes de cada
+         * espera. Así, si la app muere mientras insiste, la estación que ya imprimió no recibe otra.
+         */
+        alFaltar: ((TrabajoPendiente) -> Unit)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -223,7 +226,7 @@ class ReintentoDeComanda @Inject constructor(
             orderId = orderId,
             encabezado = encabezado,
         )
-        alEmpezar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
+        alFaltar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
         var pendientes = plans
         var ultimo = comandaPrinter.printComandas(
             pendientes, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
@@ -243,6 +246,7 @@ class ReintentoDeComanda @Inject constructor(
         while (ultimo.failedPlans.isNotEmpty() && intentos < maxIntentos) {
             val paso = PoliticaDeReintento.siguientePaso(intentos)
             if (paso is PasoDeReintento.Rendirse) break
+            alFaltar?.invoke(trabajo(ultimo.failedPlans, ultimo.copiasPendientes, saltadas.toList()))
             alCambiarEstado(
                 EstadoDeComanda.Insistiendo(intentos + 1, maxIntentos, ultimo.failedStations, orderNumber),
             )

@@ -212,6 +212,8 @@ class ComandasPendientesStore @Inject constructor(
     fun vigentes(ahora: Long = System.currentTimeMillis()): List<EstadoDeComanda.NoSalio> = synchronized(cerrojo) {
         asegurarLeido(ahora)
         if (expirar(ahora) || discoAtrasado) persistir(ahora)
+        // Una impresión que nunca contestó (la integrada perdió su servicio a media hoja) no deja la comanda escondida para siempre.
+        entradas = entradas.map { if (it.enCurso && it.desde != null && ahora - it.desde > EN_CURSO_MAX_MS) it.copy(enCurso = false) else it }
         publicar()
         _pendientes.value
     }
@@ -290,18 +292,27 @@ class ComandasPendientesStore @Inject constructor(
     }
 
     /**
-     * Apunta [trabajo] en disco ANTES de su primer intento (hz:d97109a2:D4). Al terminar, quien lo apartó llama a [soltarSi] (ya
-     * no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se enseña ni lo toma el reloj.
+     * Apunta [trabajo] en disco ANTES de imprimirlo (hz:d97109a2:D4); con [reemplaza], es lo que queda de esa misma hoja. Al
+     * terminar, quien lo apartó llama a [soltarSi] (ya no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se
+     * enseña ni lo toma el reloj.
      */
-    fun apartar(trabajo: TrabajoPendiente, ahora: Long = System.currentTimeMillis()) = synchronized(cerrojo) {
-        asegurarLeido(ahora)
-        if (entradas.any { it.estado.trabajo == trabajo }) return
-        val estaciones = trabajo.planes.map { plan ->
-            trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
-        }.distinct()
-        val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
-        entradas = entradas + nuevaEntrada(aviso, ahora, trabajo.venueId, aqui = true).copy(enCurso = true)
-        persistir(ahora)
+    fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
+        synchronized(cerrojo) {
+            asegurarLeido(ahora)
+            if (entradas.any { it.estado.trabajo == trabajo }) return
+            val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
+            if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
+            val estaciones = trabajo.planes.map { plan ->
+                trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+            }.distinct()
+            val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
+            entradas = if (previa != null) {
+                entradas.map { if (it === previa) it.copy(estado = it.publicado(aviso)) else it }
+            } else {
+                entradas + nuevaEntrada(aviso, ahora, trabajo.venueId, aqui = true).copy(enCurso = true)
+            }
+            persistir(ahora)
+        }
     }
 
     /**
@@ -514,6 +525,9 @@ class ComandasPendientesStore @Inject constructor(
     }
 
     private companion object {
+        /** Más que la insistencia más larga (6 intentos, varias impresoras mudas). Ver [vigentes]. */
+        private const val EN_CURSO_MAX_MS = 10 * 60 * 1000L
+
         /** Codex r2 #4: reintentos del borrado de las entregas de «Ya la canté» si la base tropieza. */
         val REINTENTOS_DEL_CIERRE_MS = listOf(1_000L, 5_000L, 30_000L)
         const val TAG = "ComandasPendientes"

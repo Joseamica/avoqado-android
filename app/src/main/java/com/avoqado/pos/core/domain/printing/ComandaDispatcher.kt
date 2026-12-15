@@ -149,8 +149,8 @@ class ComandaDispatcher @Inject constructor(
         val configCongelada: PrintConfig? = null,
         /** «No lleva comanda»: lo prenden SÓLO las ventas del POS (mostrador por tiempos, rondas de mesa). Ver [dispatch]. */
         val omitirSinComanda: Boolean = false,
-        /** El trabajo completo antes de su primer intento. Ver [ReintentoDeComanda.insistir]. */
-        val alEmpezar: ((TrabajoPendiente) -> Unit)? = null,
+        /** Lo que falta de esta hoja, antes de cada intento. Ver [ReintentoDeComanda.insistir]. */
+        val alFaltar: ((TrabajoPendiente) -> Unit)? = null,
     )
 
     /**
@@ -215,7 +215,7 @@ class ComandaDispatcher @Inject constructor(
                     curso = pedido.curso,
                     noMarcar = noMarcar,
                     omitirSinComanda = pedido.omitirSinComanda,
-                    alEmpezar = pedido.alEmpezar,
+                    alFaltar = pedido.alFaltar,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -373,7 +373,7 @@ class ComandaDispatcher @Inject constructor(
          * callarSinCocina = false`: quita lo de «Sin comanda» pero no esconde un fallo). Default `null` = [omitirSinComanda], lo de siempre (no un default derivado: MockK lo registra como `eq(<azar>)` y vuelve flaky los stubs con `any()`).
          */
         callarSinCocina: Boolean? = null,
-        alEmpezar: ((TrabajoPendiente) -> Unit)? = null,
+        alFaltar: ((TrabajoPendiente) -> Unit)? = null,
     ): EstadoDeComanda? {
         // Sin renglones no hay nada que imprimir — y nos ahorramos hasta el refresh, igual que el
         // mostrador, que salía antes de tocar la red. No es un guard de configuración: es que
@@ -481,7 +481,7 @@ class ComandaDispatcher @Inject constructor(
                 pantallaLaRecibe = { saltados -> pantallaLaTomaDelServidor(servidorLaTiene, decidido.respaldo, saltados) },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
-                alEmpezar = alEmpezar,
+                alFaltar = alFaltar,
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { soltarSinPapel(entregas, acusadas) }
