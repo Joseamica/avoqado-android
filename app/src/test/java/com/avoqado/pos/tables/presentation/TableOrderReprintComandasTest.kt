@@ -745,6 +745,22 @@ class TableOrderReprintComandasTest {
         assertEquals("sigue en disco", 1, libreta(disco).vigentes().size)
     }
 
+    @Test
+    fun `una hoja que se rinde con el reloj atrasado sigue pendiente`() {
+        val config = cocinaYBarra
+        val trabajo = com.avoqado.pos.printing.data.TrabajoPendiente(
+            planes = listOf(TicketPlan(stationId = "st-cocina", unrouted = false, lines = emptyList())),
+            config = config, orderNumber = "ORD-1", orderType = "Mesa 5", serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = "o1",
+        )
+        val pendientes = libreta()
+        val hora = System.currentTimeMillis()
+        pendientes.apartar(trabajo, ahora = hora)
+        val atrasado = hora - 60 * 60_000
+        pendientes.reemplazar(trabajo, com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio(listOf("Cocina"), "La impresora no respondió.", "ORD-1", trabajo = trabajo), ahora = atrasado)
+
+        assertEquals(1, pendientes.vigentes(atrasado + 60_000).size)
+    }
+
     /** La app se cierra mientras insiste: la hoja ya estaba en disco y al reabrir el reloj la saca. */
     @Test
     fun `la hoja se apunta antes de imprimir y sobrevive a que la app muera, sin que el reloj la tome mientras`() = runTest {

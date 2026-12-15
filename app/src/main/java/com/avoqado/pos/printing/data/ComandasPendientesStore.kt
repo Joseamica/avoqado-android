@@ -340,7 +340,8 @@ class ComandasPendientesStore @Inject constructor(
         // Un reintento que falló igual devuelve un aviso NUEVO con el mismo contenido: la comanda se queda con el suyo (su
         // identidad es ese objeto, el que la pantalla pinta) y su historia no crece cada minuto.
         if (resultado == previa.estado && !previa.enCurso) return !discoAtrasado
-        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora, enCurso = false)
+        // minOf: si el reloj del aparato se atrasó mientras se imprimía, su hora quedaba en el futuro y contaba como vencida.
+        val nueva = previa.copy(estado = previa.publicado(resultado), desde = minOf(previa.desde ?: ahora, ahora), enCurso = false)
         // Sin nada reenviable y con un aviso IDÉNTICO a otro de la MISMA sucursal (mismo folio, estaciones y causa): al
         // cajero le dicen exactamente lo mismo y ninguno tiene qué reintentar, así que se queda uno, que hereda la llave
         // del otro (Codex D1 r7 #2; r8 #2: nunca entre sucursales).
