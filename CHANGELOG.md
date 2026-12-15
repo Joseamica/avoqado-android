@@ -62,6 +62,11 @@
   cocina» va por tiempo, cada uno con su «…»: «¡MARCHAR!» imprime la hoja con el folio, los platillos, las notas y la estación de su ronda, y
   «Repetir» los copia a lo que falta por enviar. Un platillo que ya llegó a la cuenta no sale dos veces. No se marcha lo que el servidor
   rechazó ni lo que se libera por producto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **La entrada de efectivo sale en Caja en cuanto se confirma (ANDROID y WINDOWS, hz:b258abec:D3).** Con internet malo tardaba hasta 37
+  segundos en aparecer en «Movimientos» y en el efectivo esperado, y parecía que no se había registrado. Si el aparato no pudo guardarla, o
+  ya no hay caja abierta, ahora lo dice. Si la app se cierra justo al confirmar, la entrada ya no queda sólo en esa caja: sube igual.
+- **Cambiar de sucursal ya no puede dejar la caja a medias (WINDOWS, hz:b258abec:D1).** Si el disco de la computadora falla, la caja queda
+  completa en la sucursal anterior (con su rol, sus permisos y su hora) y sale el aviso «No se pudo guardar».
 - **La comanda ya no sale dos veces cuando la impresora de cocina falla y la pantalla no contesta (D28).** En una estación
   con impresora Y pantalla de cocina, con la preparación por producto, la comanda que no salió la imprimía la libreta y, hasta
   un minuto después, otra vez como «RESPALDO». Ahora, cuando la libreta imprime la hoja (o la cajera toca «Ya la canté»), la

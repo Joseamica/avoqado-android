@@ -759,6 +759,19 @@ class TableOrderReprintComandasTest {
         assertTrue("su aviso ya no se ve: va en camino", pendientes.pendientes.value.isEmpty())
     }
 
+    /** Sin estaciones y con dos impresoras de cocina, falló una: la hoja completa va a las dos. */
+    @Test
+    fun `sin estaciones, la hoja nueva ocupa el lugar de la que le faltaba a una impresora`() {
+        fun sinRuta(estacion: String?) = hojaDeMarcha("i1").let { h -> h.copy(config = PrintConfig(), planes = h.planes.map { it.copy(stationId = estacion) }) }
+        val disco = discoEnMemoria()
+        val pendientes = libreta(disco)
+        pendientes.guardar(noSalio(sinRuta("impresora:p2")))
+
+        pendientes.apartar(sinRuta(null))
+
+        assertEquals(sinRuta(null), libreta(disco).vigentes().single().trabajo)
+    }
+
     @Test
     fun `una hoja pendiente con algo que la nueva no trae, o de otro tiempo o estacion, se queda`() {
         val pendientes = libreta()

@@ -91,7 +91,11 @@ fun compactRoundPreparationConfig(lines: List<com.avoqado.pos.tables.presentatio
     val overrides = config.productOverrides.filter { it.productId in products }
     val routes = config.categoryRouting.filter { it.categoryId in categories }
     val ids = (overrides.map { it.printStationId } + routes.map { it.printStationId } + listOfNotNull(config.defaultStationId, config.packingStationId)).toSet()
-    val stations = config.stations.filter { it.id in ids }
+    val usadas = config.stations.filter { it.id in ids }
+    // hz:d97109a2:D3: la copia no puede decir «este negocio no tiene estaciones de cocina» si sí tiene: lo sin ruta saldría en todas las
+    // impresoras de la caja. Va una de testigo aunque esta ronda no la use, sin su impresora: nadie le imprime ni hay que buscarla.
+    val testigo = config.stations.firstOrNull { it.active && it.sendsComanda }?.takeIf { usadas.none { u -> u.active && u.sendsComanda } }
+    val stations = usadas + listOfNotNull(testigo?.copy(printerId = null))
     val printers = stations.mapNotNull { it.printerId }.toSet()
     return config.copy(stations = stations, printers = config.printers.filter { it.id in printers }, categoryRouting = routes, productOverrides = overrides)
 }

@@ -324,7 +324,7 @@ class ReintentoDeComanda @Inject constructor(
             }
             ultimo.failedPlans.isNotEmpty() -> {
                 for (plan in ultimo.failedPlans) {
-                    reporteDeComandas.reportar(venueId, orderId, orderNumber, estado, intentos, stationId = plan.stationId)
+                    reporteDeComandas.reportar(venueId, orderId, orderNumber, estado, intentos, stationId = plan.stationId.takeUnless(::esImpresoraDeLaCaja))
                 }
             }
             else -> {

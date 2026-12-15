@@ -3067,7 +3067,11 @@ class TableOrderViewModel @Inject constructor(
                     sinComanda += ruteo.omitidasSinComanda
                     // Lo de la cuenta sale como siempre (todas sus hojas juntas). Lo de una ronda en cola, hoja por hoja (Codex r3 R2 y
                     // r4 #2): el rechazo de su ronda se pregunta justo antes de CADA hoja; la anterior pudo tardar.
-                    val tandas = if (deLaColaEnGrupo) ruteo.plans.map { listOf(it) } else listOf(ruteo.plans)
+                    val tandas = if (deLaColaEnGrupo) {
+                        com.avoqado.pos.printing.data.enCadaImpresoraDeCocina(ruteo.plans, config, printerService).map { listOf(it) }
+                    } else {
+                        listOf(ruteo.plans)
+                    }
                     // El grupo de la cola es de UNA ronda: antes de cada hoja se pregunta si el SERVIDOR ya la rechazó.
                     val rondaDelGrupo = if (deLaColaEnGrupo) delGrupo.firstNotNullOfOrNull { rondaDe(it.externalId) } else null
                     for (tanda in tandas) {

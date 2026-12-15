@@ -313,7 +313,8 @@ class ComandasPendientesStore @Inject constructor(
             val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
             if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
             val estaciones = trabajo.planes.map { plan ->
-                trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+                if (esImpresoraDeLaCaja(plan.stationId)) "Cocina"
+                else trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
             }.distinct()
             val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
             entradas = if (previa != null) {
@@ -326,8 +327,10 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
-    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> =
-        trabajo.planes.flatMap { plan -> plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it } }.toSet()
+    /** Sin estaciones, la hoja completa sale en cada impresora de cocina: cubre lo que le faltaba a una de ellas (hz:d97109a2:D3). */
+    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
+        plan.lines.flatMap { it.orderItemIds }.map { plan.stationId.takeUnless(::esImpresoraDeLaCaja) to it }
+    }.toSet()
 
     /**
      * Lo que dejó un reintento de [anterior] — el reloj o «Volver a imprimir» (D11, 16-nov-2026).
