@@ -128,7 +128,7 @@ fun CustomerStampsSection(
                 resultado = resultado,
                 guardando = guardando,
                 onEditar = viewModel::limpiarResultado,
-                onDismiss = { viewModel.cerrarAjuste(); viewModel.limpiarResultado() },
+                onDismiss = viewModel::descartarAjuste,
                 onGuardar = viewModel::guardarAjuste,
             )
         }
@@ -172,7 +172,8 @@ private fun AjustarSellosDialog(
                 PrimaryButton(
                     text = "Guardar",
                     // W4: sin red Guardar sigue vivo; al volver la red se reintenta sin tener que editar.
-                    enabled = validoTotal && validoMotivo && !guardando,
+                    enabled = validoTotal && validoMotivo,
+                    isLoading = guardando,
                     fullWidth = true,
                     onClick = { onGuardar(total!!, motivo.trim()) },
                 )

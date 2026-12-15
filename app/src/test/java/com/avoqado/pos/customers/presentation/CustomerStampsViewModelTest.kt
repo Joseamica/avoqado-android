@@ -221,7 +221,7 @@ class CustomerStampsViewModelTest {
     }
 
     @Test
-    fun `cerrar con la X mientras guarda - si quedo, se dice`() {
+    fun `mientras guarda, la X no cierra - el desenlace siempre se ve`() {
         val viaje = CompletableDeferred<ResultadoDeAjuste>()
         coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
         coEvery { repo.ajustar(any(), any(), any(), any()) } coAnswers { viaje.await() }
@@ -229,10 +229,13 @@ class CustomerStampsViewModelTest {
         v.cargar("c1")
         v.abrirAjuste()
         v.guardarAjuste(5, "Migracion de sellos")
-        v.cerrarAjuste()
-        viaje.complete(ResultadoDeAjuste.Hecho(5, false))
-        assertEquals(ResultadoDeAjuste.Hecho(5, false), v.resultado.value)
+        v.descartarAjuste()
+        assertNotNull(v.ajusteAbierto.value)
+        viaje.complete(ResultadoDeAjuste.SinConfirmar)
+        assertEquals(ResultadoDeAjuste.SinConfirmar, v.resultado.value)
+        v.descartarAjuste()
         assertNull(v.ajusteAbierto.value)
+        assertNull(v.resultado.value)
     }
 
     @Test fun `P1 cerrar y reabrir ignora el Hecho de la apertura anterior`() = cerrarYReabrirIgnora(ResultadoDeAjuste.Hecho(5, false))

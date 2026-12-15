@@ -168,6 +168,16 @@ class CustomerStampsViewModel @Inject constructor(
         espera = null
     }
 
+    /**
+     * La X, «atrás» o tocar fuera. hz:95925cb6:D3: mientras guarda no cierra (a lo más, el plazo de la petición): sin ver el desenlace,
+     * una tarjeta completada se ve en 0 y la repetirían, con otro premio.
+     */
+    fun descartarAjuste() {
+        if (_guardando.value) return
+        cerrarAjuste()
+        limpiarResultado()
+    }
+
     /** Manda [total] para la foto de la apertura vigente. Su desenlace sólo toca esa apertura. */
     fun guardarAjuste(total: Int, motivo: String) {
         val a = _ajusteAbierto.value ?: return
@@ -190,10 +200,6 @@ class CustomerStampsViewModel @Inject constructor(
                     _resultado.value = r
                     // Decidido: Hecho, y también un 409 propio, cierran el diálogo; reabrir es un acto nuevo.
                     if (terminal) _ajusteAbierto.value = null
-                } else if (r is ResultadoDeAjuste.Hecho && _ajusteAbierto.value == null && a.customerId == clienteActual) {
-                    // hz:95925cb6:D3: cerró con la X mientras guardaba. Sin el «¡Sellos ajustados!», una tarjeta completada se ve en 0
-                    // y la repetiría: otro premio.
-                    _resultado.value = r
                 }
                 // Leer sí puede, aunque la apertura ya no sea la vigente: es la lectura del cliente actual, no el borrador.
                 if (terminal && a.customerId == clienteActual) recargar(a.customerId)
