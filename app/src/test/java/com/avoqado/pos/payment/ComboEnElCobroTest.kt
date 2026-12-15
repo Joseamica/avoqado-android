@@ -52,6 +52,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -1462,6 +1463,133 @@ class ComboEnElCobroTest {
         assertEquals(listOf<Int?>(null, 10000, 10000, null), pedidos.map { it.stampRewardExpectedTotal })
     }
 
+    private fun yaPagoDeOtraForma(carrito: CartState? = null) {
+        if (carrito != null) {
+            paymentViewModel.startPaymentFlow(carrito)
+            paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        }
+        paymentViewModel.confirmManualChoice(
+            com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER),
+        )
+    }
+
+    private val queso = com.avoqado.pos.pos.data.model.SelectedModifier("g", "Extras", "m-queso", "Queso", 1500)
+    /** La cuenta del combo con la hora del catálogo en cada renglón y un extra de $15 en el pan (subtotal $230). */
+    private val conCatalogo = cuentaDelCombo.map {
+        it.copy(catalogAt = "2026-12-01T10:00:00.000Z", selectedModifiers = if (it.id == "l-pan") listOf(queso) else emptyList())
+    }
+    private fun comboCotizado(items: List<CartItem>, id: String) =
+        CartState(items = items, pendingStampReward = gelYLimonada, identidadDeVenta = id).cotizado(11500,
+            com.avoqado.pos.loyalty.data.RespuestaDeCotizacion(rewardId = "rw1", aplica = true,
+                desglose = com.avoqado.pos.loyalty.data.DesgloseDelCombo(23000, 0, 11500, 11500)))
+    private fun extrasDe(cuerpo: String) = (Json.parseToJsonElement(cuerpo).jsonObject.getValue("items") as kotlinx.serialization.json.JsonArray)
+        .mapNotNull { it.jsonObject["displayedModifierPrices"]?.toString() }
+    private fun extrasDelAlta(pedido: CreateOrderRequest) =
+        extrasDe(OrderRepository.buildCreateOrderPayload(pedido, staffId = "s", stampRewardId = "rw1", preciosDeExtras = pedido.preciosDeExtras))
+
+    /** Las tres formas de cobrar una venta; devuelve lo que mandó cada alta, en orden. La bandera de D7 apagada (app recién abierta). */
+    private fun kotlinx.coroutines.test.TestScope.altasSinLaBandera(cobros: List<() -> Unit>): List<CreateOrderRequest> {
+        val pedidos = mutableListOf<CreateOrderRequest>()
+        coEvery {
+            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        } returns alta(comboCanjeado(debe = 11500))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns TerminalPaymentResult.Error("Tarjeta rechazada")
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        cobros.forEach { it(); advanceUntilIdle() }
+        return pedidos
+    }
+
+    /**
+     * Dirección A (A2, Codex rumbo A r2 #3) y A4: con el combo cotizado los precios vistos de los extras viajan SIN esperar a la bandera
+     * de D7 (el SERVIDOR que cotiza ya los lee): la cotización, y el alta por fuera, en efectivo y con terminal, con el mismo cuerpo que la
+     * cotización. Por fuera el total de D7 sigue sin viajar (v35).
+     */
+    @Test
+    fun `P1 A4 - con el combo cotizado los extras viajan sin la bandera - cotizacion, por fuera, efectivo y terminal`() = runTest {
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = false
+        val pedidos = altasSinLaBandera(listOf(
+            { yaPagoDeOtraForma(comboCotizado(conCatalogo, "a")) },
+            { cobrarEnEfectivo(comboCotizado(conCatalogo, "b")) },
+            { cobrarConTarjeta(comboCotizado(conCatalogo, "c")) },
+        ))
+
+        val deLaCotizacion = extrasDe(com.avoqado.pos.loyalty.data.cuerpoDeLaCotizacion(comboCotizado(conCatalogo, "a"), "s", null))
+        assertEquals("la cotización los manda sin la bandera", listOf("""{"m-queso":1500}"""), deLaCotizacion)
+        assertEquals(3, pedidos.size)
+        assertEquals("por fuera, efectivo y terminal", listOf(true, true, true), pedidos.map { it.preciosDeExtras })
+        pedidos.forEach { assertEquals("el alta manda lo mismo que la cotización", deLaCotizacion, extrasDelAlta(it)) }
+        assertEquals("el total de D7 no viaja por fuera (v35)", listOf<Int?>(null, 11500, 11500), pedidos.map { it.stampRewardExpectedTotal })
+        assertEquals(listOf(true, false, false), pedidos.map { it.stampRewardPaidOutside })
+        assertFalse("la bandera no se toca", com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor)
+    }
+
+    /**
+     * A4, lo que no cambia: sin la bandera, un premio de UNA parte no manda los extras (ni en la caja con su total, ni por fuera), y con
+     * renglones incompletos (sin la hora del catálogo) nadie los manda, tampoco el combo ni su cotización.
+     */
+    @Test
+    fun `P1 A4 - sin la bandera, el premio de una parte y los renglones incompletos no mandan los extras`() = runTest {
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = false
+        val deUnaParte = { id: String -> CartState(items = listOf(conCatalogo.last()), pendingStampReward = premio30, identidadDeVenta = id) }
+        val incompleta = conCatalogo.map { if (it.id == "l-gel") it.copy(catalogAt = null) else it }
+        val pedidos = altasSinLaBandera(listOf(
+            { cobrarEnEfectivo(deUnaParte("a")) },
+            { yaPagoDeOtraForma(deUnaParte("b")) },
+            { cobrarEnEfectivo(comboCotizado(incompleta, "c")) },
+            { yaPagoDeOtraForma(comboCotizado(incompleta, "d")) },
+        ))
+
+        assertEquals(4, pedidos.size)
+        assertNotNull("la parte en la caja sí lleva su total: sólo la bandera la frena", pedidos[0].stampRewardExpectedTotal)
+        assertEquals(listOf(false, false, false, false), pedidos.map { it.preciosDeExtras })
+        pedidos.forEach { assertEquals(emptyList<String>(), extrasDelAlta(it)) }
+        assertEquals("renglones incompletos: la cotización tampoco", emptyList<String>(),
+            extrasDe(com.avoqado.pos.loyalty.data.cuerpoDeLaCotizacion(comboCotizado(incompleta, "c"), "s", null)))
+    }
+
+    /**
+     * Dirección A (hz:ca384958:D3, Codex rumbo A r2 #3): «Ya pagó de otra forma» con un combo y el SERVIDOR calculó más. La venta nace (ya
+     * no hay `STAMP_COMBO_CASH_SHORT` por fuera): el aviso dice el total real, se vuelve a elegir cómo paga y el siguiente intento cobra
+     * ese total sobre la MISMA venta. Ni carrito, ni «Faltó efectivo…», ni otra venta, ni se quita o se canjea otra vez el premio.
+     */
+    @Test
+    fun `P1 Direccion A - por fuera con combo y el SERVIDOR calculo mas - se cobra el total real sobre la misma venta`() = runTest {
+        val pedidos = mutableListOf<CreateOrderRequest>()
+        coEvery {
+            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        } returns alta(comboCanjeado(debe = 12000))
+        val ordenes = mutableListOf<String>()
+        val importes = mutableListOf<Int>()
+        coEvery {
+            orderRepository.recordCashPayment(capture(ordenes), capture(importes), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        assertEquals("el carrito cotizado dice \$100", 10000, carritoConCombo.totalCents)
+
+        yaPagoDeOtraForma(carritoConCombo)
+        advanceUntilIdle()
+
+        assertEquals("se vuelve a elegir con el total real", PaymentFlowState.SelectingPaymentMethod(12000), paymentViewModel.state.value)
+        val aviso = paymentViewModel.avisoDelPremio.value.orEmpty()
+        assertEquals("El premio se aplicó por \$115.00. El total es \$120.00: faltan \$20.00.", aviso)
+        assertFalse("no vuelve al carrito", paymentViewModel.debeSalir.value)
+        assertTrue("todavía no se registra nada", importes.isEmpty())
+
+        paymentViewModel.descartarAvisoDelPremio()
+        yaPagoDeOtraForma()
+        advanceUntilIdle()
+
+        assertEquals("una sola venta", 1, pedidos.size)
+        assertEquals("sobre la venta que ya nació", listOf("order-1"), ordenes)
+        assertEquals("el total real sobre esa venta", listOf(12000), importes)
+        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value !is PaymentFlowState.SelectingPaymentMethod)
+        assertNull("cobrado: el premio es de esa venta, el carrito no se toca", paymentViewModel.tomarPremioTrasSalir())
+    }
+
     @Test
     fun `Rumbo A - el 409 de precio con combo cierra el cobro y la correccion va al carrito, que cotiza otra vez`() = runTest {
         altaFalla(OrderRepository.ServerException(409, "El precio de algunos productos cambió.", codigo = "ORDER_PRICE_CHANGED",
@@ -1495,6 +1623,13 @@ class ComboEnElCobroTest {
     private val cancelacion = mockk<com.avoqado.pos.payment.data.CancelacionDeCobroCoordinator>(relaxed = true)
 
     private lateinit var paymentViewModel: PaymentFlowViewModel
+    private val banderaAntes = com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor
+
+    /** A4: las pruebas que apagan la bandera de D7 la regresan como estaba. */
+    @After
+    fun restaurarLaBandera() {
+        com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor = banderaAntes
+    }
 
     @Before
     fun setup() {

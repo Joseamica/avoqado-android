@@ -128,10 +128,12 @@ fun avisoDelCombo(s: CartState, calculando: Boolean): String? = when {
 
 /**
  * El cuerpo de la cotización: el del alta (mismo armador, [pedidoDelAlta]) sin lo del pago, sin llave, sin «Usar sin …» y sin el total
- * que vio el cliente (S6: D7 no entra a la cotización). Los precios vistos de los extras viajan con la misma condición que en el alta.
+ * que vio el cliente (S6: D7 no entra a la cotización). Los precios vistos de los extras viajan con la misma condición que en el alta
+ * del combo: todos los renglones completos. A4: sin esperar a [com.avoqado.pos.pos.data.model.RevisionDelTotal]; el SERVIDOR que contesta
+ * la cotización ya los lee y revisa el total.
  */
 internal fun cuerpoDeLaCotizacion(s: CartState, staffId: String, customerId: String?): String {
-    val extras = com.avoqado.pos.pos.data.model.renglonesCompletos(s) && com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor
+    val extras = com.avoqado.pos.pos.data.model.renglonesCompletos(s)
     return OrderRepository.buildCreateOrderPayload(
         request = s.pedidoDelAlta(totalCents = 0),
         staffId = staffId,
