@@ -29,7 +29,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.withContext
 
 /** Qué pasó al intentar sacar la comanda de un pedido en línea. */
@@ -164,22 +163,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     /** «Entendido»: quita SÓLO el aviso de ese pedido. */
     fun entendido(orderId: String) = _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId } }
 
-    /**
-     * Si ya faltaba en alguna, sólo sigue faltando donde falló las DOS veces: la que imprimió en cualquiera de los intentos ya lo tiene.
-     * Devuelve dónde falta de verdad (vacío = ya está en todas). Si la caja ya cambió de sucursal, no se avisa allá.
-     */
-    private fun anotarIncompleta(nueva: ComandaIncompleta): List<String> {
-        val lista = _incompletas.updateAndGet { lista ->
-            val antes = lista.firstOrNull { it.pedido.orderId == nueva.pedido.orderId }
-            val faltan = antes?.faltan?.filter { it in nueva.faltan } ?: nueva.faltan
-            when {
-                faltan.isEmpty() || nueva.sucursal != venueId() -> lista.filterNot { it === antes }
-                antes == null -> lista + nueva
-                else -> lista.map { if (it === antes) nueva.copy(faltan = faltan) else it }
-            }
-        }
-        return lista.firstOrNull { it.pedido.orderId == nueva.pedido.orderId }?.faltan.orEmpty()
-    }
+    /** ¿Ese aviso es de la sucursal de ahora? La franja pregunta al pintar: uno de la anterior que llega tarde no se ve. */
+    fun esDeAqui(aviso: ComandaIncompleta): Boolean = aviso.sucursal == venueId()
 
     /** Cambió la sucursal (o ya no hay): los avisos de las demás se van. */
     fun retirarAvisosDeOtrasSucursales(sucursal: String?) = _incompletas.update { lista -> lista.filter { it.sucursal == sucursal } }
@@ -285,7 +270,7 @@ class ImpresionDePedidoEnLinea internal constructor(
      * SERVIDOR (red lenta), espera a que termine en vez de ignorar el toque; si en eso el pedido ya salió completo, no manda otra.
      */
     suspend fun reimprimir(aviso: ComandaIncompleta): ResultadoImpresion {
-        while (aviso.sucursal == venueId()) {
+        while (esDeAqui(aviso)) {
             if (_incompletas.value.none { it.pedido.orderId == aviso.pedido.orderId }) return ResultadoImpresion.Impresa
             val resultado = reimprimir(aviso.pedido)
             if (resultado != ResultadoImpresion.YaEnCurso) return resultado
@@ -330,8 +315,9 @@ class ImpresionDePedidoEnLinea internal constructor(
         val falto = (estado as? EstadoDeComanda.NoSalio)
             ?.takeIf { it.algoSalio && it.trabajo?.planes?.all { plan -> esImpresoraDeLaCaja(plan.stationId) } == true }
             ?: return ResultadoImpresion.NoSalio
-        val faltan = anotarIncompleta(ComandaIncompleta(order, sucursal, falto.estaciones))
-        return if (faltan.isEmpty()) ResultadoImpresion.Impresa else ResultadoImpresion.Parcial(faltan)
+        // Un aviso por pedido, con lo que dijo la ÚLTIMA impresión (la bandeja dice lo mismo).
+        _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == order.orderId } + ComandaIncompleta(order, sucursal, falto.estaciones) }
+        return ResultadoImpresion.Parcial(falto.estaciones)
     }
 }
 

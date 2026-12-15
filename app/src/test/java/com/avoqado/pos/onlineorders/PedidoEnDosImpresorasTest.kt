@@ -140,13 +140,13 @@ class PedidoEnDosImpresorasTest {
     }
 
     @Test
-    fun `P1 D7 si al reimprimir sale Barra y ahora falla Cocina, las dos ya lo tienen y el aviso se va`() = runTest {
+    fun `D7 si al reimprimir sale Barra y ahora falla Cocina, el aviso y la bandeja dicen Cocina`() = runTest {
         faltaBarra()
         apagadas.clear()
         apagadas += "Cocina"
-        assertEquals("la bandeja dice lo mismo que el aviso", ResultadoImpresion.Impresa, enLinea.reimprimir(pedido()))
+        assertEquals(ResultadoImpresion.Parcial(listOf("Cocina")), enLinea.reimprimir(pedido()))
         assertEquals(listOf("Cocina", "Barra (reimpresión)"), papel)
-        assertTrue(avisos().isEmpty())
+        assertEquals(listOf("W-17" to listOf("Cocina")), avisos())
     }
 
     @Test
@@ -195,7 +195,7 @@ class PedidoEnDosImpresorasTest {
         apagadas += "Barra"
         alImprimir = { if (it == "Barra") every { sesion.venueId } returns "v2" }
         enLinea.imprimirSiToca(pedido(), "dev-1")
-        assertTrue(avisos().isEmpty())
+        assertTrue("la franja sólo pinta los de aquí", enLinea.incompletas.value.none(enLinea::esDeAqui))
     }
 
     @Test

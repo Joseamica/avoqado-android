@@ -30,7 +30,7 @@ import kotlinx.coroutines.launch
 @Composable
 fun BannerDeComandaIncompleta(impresion: ImpresionDePedidoEnLinea, puedeReimprimir: Boolean, modifier: Modifier = Modifier) {
     val avisos by impresion.incompletas.collectAsState()
-    FranjaDeComandaIncompleta(avisos, puedeReimprimir, { impresion.reimprimir(it) }, impresion::entendido, modifier)
+    FranjaDeComandaIncompleta(avisos.filter(impresion::esDeAqui), puedeReimprimir, { impresion.reimprimir(it) }, impresion::entendido, modifier)
 }
 
 @Composable
@@ -56,7 +56,7 @@ internal fun FranjaDeComandaIncompleta(
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
+            maxLines = 4, // en un teléfono caben folio e impresora; un nombre larguísimo no empuja a «Cobrar»
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )

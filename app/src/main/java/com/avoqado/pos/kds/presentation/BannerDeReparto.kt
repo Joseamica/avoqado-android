@@ -17,7 +17,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.kds.data.ComandaImpresa
 import com.avoqado.pos.kds.data.VigilanteDeReparto
@@ -76,15 +75,14 @@ fun BannerDeReparto(vigilante: VigilanteDeReparto, modifier: Modifier = Modifier
                 color = MaterialTheme.colorScheme.onPrimaryContainer,
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f),
             )
             val falla = avisoConFalla(avisos)
+            val vistos = falla?.let { listOf(it.kdsId) } ?: avisos.map { it.kdsId } // los de ESTE texto, no los que lleguen antes del toque
             falla?.takeIf { it.porReimprimir.isNotEmpty() }?.let { aviso ->
                 TextButton(onClick = { vigilante.reimprimir(aviso.kdsId) }) { Text("Reimprimir") }
             }
-            TextButton(onClick = { vigilante.entendido(falla?.let { listOf(it.kdsId) } ?: avisos.map { it.kdsId }) }) { Text("Entendido") }
+            TextButton(onClick = { vigilante.entendido(vistos) }) { Text("Entendido") }
         }
     }
 }
