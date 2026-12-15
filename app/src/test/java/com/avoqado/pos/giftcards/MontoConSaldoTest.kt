@@ -31,8 +31,8 @@ class MontoConSaldoTest {
     }
     @Test fun conComboYSaldoQueNoAlcanzaNoOfreceElAbono() {
         val r = montoOfrecido(10000, 9000, 0, unSoloPago = true)
-        assertEquals(0, r.montoCents)
-        assertEquals(com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO, r.aviso)
+        assertEquals(0, r.montoCents); assertTrue(r.exacto)
+        assertEquals(TextosDeTarjetas.SALDO_NO_ALCANZA_COMBO, r.aviso)
     }
     /** hz:a029cb6b:D26 (Codex r2 #4): el combo deja la cuenta en $0 y sólo queda la propina: el saldo no la cobra y se dice qué hacer. */
     @Test fun conComboQueCubreTodoLaPropinaVaConOtroMedio() {
