@@ -13,6 +13,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.net.ConnectException
+import java.net.InetAddress
 import java.util.concurrent.TimeUnit
 
 /** hz:95925cb6:D3: los relojes de [EnvioConLlave]; lo demás lo prueban sus dos escritores (alta de cliente y sellos). */
@@ -24,14 +25,17 @@ class EnvioConLlaveTest {
     private val corte = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
 
     @Before fun setUp() {
-        server = MockWebServer().also { it.start() }
+        // 127.0.0.1 literal: «localhost» tiene dos direcciones en GitHub y, tras un corte, el segundo envío se iba a la otra.
+        server = MockWebServer().also { it.start(InetAddress.getByName("127.0.0.1"), 0) }
         envio.reloj = { ahora }
     }
 
     @After fun tearDown() = server.shutdown()
 
-    private suspend fun post() = envio.post(server.url("/x").toString(), "{}", confirma = { it == "ok" })
-    private fun llave() = server.takeRequest().getHeader("Idempotency-Key")
+    private val url get() = server.url("/x").newBuilder().host("127.0.0.1").build().toString()
+    private suspend fun post() = envio.post(url, "{}", confirma = { it == "ok" })
+    /** Con tope: si el envío no llegó, la prueba falla; no se queda colgada. */
+    private fun llave() = server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("Idempotency-Key")
 
     @Test fun `con el SERVIDOR colgado no se espera otro plazo igual`() = runTest {
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
@@ -44,7 +48,7 @@ class EnvioConLlaveTest {
         server.enqueue(corte)
         server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
         val inicio = System.nanoTime()
-        assertEquals(EnvioConLlave.Desenlace.SinConfirmar, lento.post(server.url("/x").toString(), "{}", confirma = { true }))
+        assertEquals(EnvioConLlave.Desenlace.SinConfirmar, lento.post(url, "{}", confirma = { true }))
         assertEquals(2, server.requestCount)
         assertTrue("no espero los 20 s", System.nanoTime() - inicio < 5_000_000_000L)
     }

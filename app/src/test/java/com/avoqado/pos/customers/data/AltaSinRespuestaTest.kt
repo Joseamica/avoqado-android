@@ -24,6 +24,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.InetAddress
 import java.util.Collections
 
 /**
@@ -97,7 +98,8 @@ class AltaSinRespuestaTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest) = atender(request)
         }
-        server.start()
+        // 127.0.0.1 literal: «localhost» tiene dos direcciones en GitHub y, tras un corte, el segundo envío se iba a la otra.
+        server.start(InetAddress.getByName("127.0.0.1"), 0)
         every { storage.venueId } returns "venue-1"
         every { storage.generacion } answers { generacion }
         every { storage.selloYAccess() } answers { generacion to "access-$generacion" }
@@ -110,7 +112,7 @@ class AltaSinRespuestaTest {
             .retryOnConnectionFailure(false) // cada envío de la prueba es uno
             .build()
         repo = CustomersRepository(storage, cliente)
-        repo.baseUrl = server.url("/api/v1").toString().trimEnd('/')
+        repo.baseUrl = server.url("/api/v1").newBuilder().host("127.0.0.1").build().toString().trimEnd('/')
     }
 
     @After fun tearDown() = server.shutdown()

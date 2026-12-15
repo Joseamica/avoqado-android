@@ -15,6 +15,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.net.InetAddress
 
 class SellosRepositoryTest {
     private lateinit var server: MockWebServer
@@ -23,10 +24,11 @@ class SellosRepositoryTest {
     private val vista = TarjetaDeSellos(3, 8, "Cafe", 0, "card-1", 4, true)
 
     @Before fun setUp() {
-        server = MockWebServer().also { it.start() }
+        // 127.0.0.1 literal: «localhost» tiene dos direcciones en GitHub y, tras un corte, el segundo envío se iba a la otra.
+        server = MockWebServer().also { it.start(InetAddress.getByName("127.0.0.1"), 0) }
         every { storage.venueId } returns "venue-1"
         repo = SellosRepository(storage, OkHttpClient.Builder().retryOnConnectionFailure(false).build())
-        repo.baseUrl = server.url("/api/v1").toString().trimEnd('/')
+        repo.baseUrl = server.url("/api/v1").newBuilder().host("127.0.0.1").build().toString().trimEnd('/')
     }
 
     @After fun tearDown() = server.shutdown()
