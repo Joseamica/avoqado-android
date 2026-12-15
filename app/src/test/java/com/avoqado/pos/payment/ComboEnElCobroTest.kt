@@ -1550,44 +1550,155 @@ class ComboEnElCobroTest {
             extrasDe(com.avoqado.pos.loyalty.data.cuerpoDeLaCotizacion(comboCotizado(incompleta, "c"), "s", null)))
     }
 
-    /**
-     * Dirección A (hz:ca384958:D3, Codex rumbo A r2 #3): «Ya pagó de otra forma» con un combo y el SERVIDOR calculó más. La venta nace (ya
-     * no hay `STAMP_COMBO_CASH_SHORT` por fuera): el aviso dice el total real, se vuelve a elegir cómo paga y el siguiente intento cobra
-     * ese total sobre la MISMA venta. Ni carrito, ni «Faltó efectivo…», ni otra venta, ni se quita o se canjea otra vez el premio.
-     */
-    @Test
-    fun `P1 Direccion A - por fuera con combo y el SERVIDOR calculo mas - se cobra el total real sobre la misma venta`() = runTest {
+    /** Tanda 5 (Codex r3 #1): las altas, los `/pay` (orden, importe y llave) y lo que se apartó en disco, en el orden en que pasaron. */
+    private class Abonos {
         val pedidos = mutableListOf<CreateOrderRequest>()
-        coEvery {
-            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
-                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
-        } returns alta(comboCanjeado(debe = 12000))
         val ordenes = mutableListOf<String>()
         val importes = mutableListOf<Int>()
+        val llaves = mutableListOf<String>()
+        val pasos = mutableListOf<String>()
+    }
+
+    private fun abonosPorFuera(debe: Int = 12000, pay: (suspend () -> Result<OrderRepository.CashPayResult>)? = null): Abonos {
+        val a = Abonos()
         coEvery {
-            orderRepository.recordCashPayment(capture(ordenes), capture(importes), any(), any(), any(), any(), any(), capturedVenueId = any(),
-                lineasDelTicket = any())
-        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+            orderRepository.createOrder(capture(a.pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        } returns alta(comboCanjeado(debe = debe))
+        coEvery {
+            cashPaymentRepository.reservarCobro(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                amountCents = any(), tipCents = any(), splitType = any(), venueId = any(), capturadaEn = any(), cajaDelCobro = any(),
+                cajaDelAparato = any(), lineasDelTicket = any(), enLugarDe = any(), restanteEsperadoCents = any(), antesDeGuardar = any(),
+                seDaPorCobradaAlAbandonar = any(), cashRoundingCents = any(), cashRoundingMode = any(), cambioEnsenadoCents = any())
+        } answers {
+            a.pasos += "aparta ${arg<String?>(5)} ${arg<Int>(11)} ${arg<String>(8)}"
+        }
+        coEvery {
+            orderRepository.recordCashPayment(capture(a.ordenes), capture(a.importes), any(), any(), any(), capture(a.llaves), any(),
+                capturedVenueId = any(), lineasDelTicket = any())
+        } coAnswers {
+            a.pasos += "paga ${a.ordenes.last()} ${a.importes.last()} ${a.llaves.last()}"
+            val resta = (debe - a.importes.sum()).coerceAtLeast(0)
+            pay?.invoke() ?: Result.success(OrderRepository.CashPayResult(paymentId = "pay-${a.importes.size}", receiptAccessKey = null,
+                remainingBalanceCents = resta, orderPaymentStatus = if (resta == 0) "PAID" else "PARTIAL"))
+        }
+        return a
+    }
+
+    /**
+     * Dirección A, tanda 5 (hz:ca384958:D3, Codex r3 #1 y #2): «Ya pagó de otra forma» con un combo y el SERVIDOR calculó más. Lo que ya
+     * pagó la clienta se registra UNA vez sobre el folio que acaba de nacer (apartado en disco antes del `/pay`), sin otro toque, y el
+     * resto queda como «Saldo pendiente» de ESE folio: la cajera sólo cobra lo que falta. El folio ya tiene dinero, así que ningún
+     * barrido lo cancela con el premio gastado (#2).
+     */
+    @Test
+    fun `P1 Direccion A - por fuera con combo y el SERVIDOR calculo mas - registra lo recibido y deja el resto como saldo del mismo folio`() = runTest {
+        val a = abonosPorFuera(debe = 12000)
         assertEquals("el carrito cotizado dice \$100", 10000, carritoConCombo.totalCents)
 
         yaPagoDeOtraForma(carritoConCombo)
         advanceUntilIdle()
 
-        assertEquals("se vuelve a elegir con el total real", PaymentFlowState.SelectingPaymentMethod(12000), paymentViewModel.state.value)
-        val aviso = paymentViewModel.avisoDelPremio.value.orEmpty()
-        assertEquals("El premio se aplicó por \$115.00. El total es \$120.00: faltan \$20.00.", aviso)
-        assertFalse("no vuelve al carrito", paymentViewModel.debeSalir.value)
-        assertTrue("todavía no se registra nada", importes.isEmpty())
+        assertEquals("una sola venta", 1, a.pedidos.size)
+        assertEquals("lo recibido, sobre el folio que nació, sin otro toque", listOf("order-1"), a.ordenes)
+        assertEquals("por lo RECIBIDO, no por el total", listOf(10000), a.importes)
+        assertEquals("apartado en disco ANTES del /pay, con la misma llave", listOf("aparta order-1 10000 ${a.llaves.single()}",
+            "paga order-1 10000 ${a.llaves.single()}"), a.pasos)
+        val exito = paymentViewModel.state.value
+        assertTrue("$exito", exito is PaymentFlowState.Success && exito.totalAmount == 10000 && exito.changeAmount == 0)
+        assertEquals("El premio se aplicó por \$115.00. Se registraron los \$100.00 que ya pagó. Faltan \$20.00: cóbralos en «Saldo pendiente».",
+            paymentViewModel.avisoDelPremio.value)
+        val completion = paymentViewModel.consumeCompletion()!!
+        assertEquals("el resto queda como saldo", 2000, completion.remainingBalanceCents)
+        assertEquals("de ESE folio", "order-1", completion.orderId)
+        assertNull("cobrado: el premio es de esa venta", paymentViewModel.tomarPremioTrasSalir())
 
+        // La cajera cobra sólo lo que falta, sobre el mismo folio (el carrito ya es «Saldo pendiente $20»).
         paymentViewModel.descartarAvisoDelPremio()
+        val saldo = CartState(items = listOf(base.copy(id = "saldo", unitPrice = 2000)), identidadDeVenta = "saldo")
+        paymentViewModel.startPaymentFlow(saldo, resumeOrderId = "order-1")
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
         yaPagoDeOtraForma()
         advanceUntilIdle()
 
-        assertEquals("una sola venta", 1, pedidos.size)
-        assertEquals("sobre la venta que ya nació", listOf("order-1"), ordenes)
-        assertEquals("el total real sobre esa venta", listOf(12000), importes)
-        assertTrue("${paymentViewModel.state.value}", paymentViewModel.state.value !is PaymentFlowState.SelectingPaymentMethod)
-        assertNull("cobrado: el premio es de esa venta, el carrito no se toca", paymentViewModel.tomarPremioTrasSalir())
+        assertEquals("sigue una sola venta", 1, a.pedidos.size)
+        assertEquals(listOf("order-1", "order-1"), a.ordenes)
+        assertEquals("el segundo cobra sólo el resto", listOf(10000, 2000), a.importes)
+        assertEquals("cada cobro con su llave", 2, a.llaves.toSet().size)
+    }
+
+    /** Tanda 5: si la app muere entre el alta y el registro, lo recibido ya está apartado en disco con su folio, su importe y su llave. */
+    @Test
+    fun `P1 Direccion A - por fuera con combo - la app muere antes del registro y el apartado ya tiene lo recibido`() = runTest {
+        val a = abonosPorFuera(debe = 12000, pay = { kotlinx.coroutines.awaitCancellation() })
+
+        yaPagoDeOtraForma(carritoConCombo)
+        advanceUntilIdle()
+
+        assertEquals("apartado con folio, importe recibido y la llave del /pay", listOf("aparta order-1 10000 ${a.llaves.single()}",
+            "paga order-1 10000 ${a.llaves.single()}"), a.pasos)
+        io.mockk.coVerify(exactly = 1) {
+            cashPaymentRepository.reservarCobro(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                amountCents = 10000, tipCents = any(), splitType = any(), venueId = any(), capturadaEn = any(), cajaDelCobro = any(),
+                cajaDelAparato = any(), lineasDelTicket = any(), enLugarDe = any(), restanteEsperadoCents = any(), antesDeGuardar = any(),
+                seDaPorCobradaAlAbandonar = any(), cashRoundingCents = any(), cashRoundingMode = any(), cambioEnsenadoCents = any())
+        }
+    }
+
+    /** Tanda 5: un segundo toque con el `/pay` en vuelo no registra otra vez; sin respuesta, va a la cola con la MISMA llave y el resto espera. */
+    @Test
+    fun `P1 Direccion A - por fuera con combo - doble toque y respuesta perdida no registran dos veces`() = runTest {
+        val respuesta = kotlinx.coroutines.CompletableDeferred<Result<OrderRepository.CashPayResult>>()
+        val a = abonosPorFuera(debe = 12000, pay = { respuesta.await() })
+        val llavesEnCola = mutableListOf<String?>()
+        val importesEnCola = mutableListOf<Int>()
+        coEvery {
+            cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), orderId = "order-1", orderExternalId = any(),
+                customerId = any(), idempotencyKey = captureNullable(llavesEnCola), manualMethod = any(), tenderType = any(),
+                amountCents = capture(importesEnCola), tipCents = any(), splitType = any(), venueId = any(), capturadaEn = any(),
+                cajaDelCobro = any(), cajaDelAparato = any(), lineasDelTicket = any(), restanteEsperadoCents = any(),
+                cashRoundingCents = any(), cashRoundingMode = any())
+        } returns "cola-1"
+
+        yaPagoDeOtraForma(carritoConCombo)
+        advanceUntilIdle()
+        yaPagoDeOtraForma() // la cajera vuelve a tocar con el /pay en vuelo
+        advanceUntilIdle()
+        respuesta.complete(Result.failure(java.net.SocketTimeoutException("sin respuesta")))
+        advanceUntilIdle()
+
+        assertEquals("una sola venta", 1, a.pedidos.size)
+        assertEquals("un solo /pay", listOf(10000), a.importes)
+        assertEquals("la cola guarda lo recibido con la MISMA llave", a.llaves, llavesEnCola)
+        assertEquals(listOf(10000), importesEnCola)
+        val completion = paymentViewModel.consumeCompletion()!!
+        assertEquals("el resto espera a que suba esa parte", 2000, completion.remainingBalanceCents)
+        assertEquals("cola-1", completion.parteEnCola)
+    }
+
+    /** Tanda 5: el efectivo de verdad NO cambia: si no alcanza para lo que dijo el SERVIDOR, no se registra un cobro corto. */
+    @Test
+    fun `Direccion A - efectivo de verdad con combo y el SERVIDOR calculo mas - sigue sin registrar un cobro corto`() = runTest {
+        val a = abonosPorFuera(debe = 12000)
+
+        cobrarEnEfectivo(carritoConCombo)
+        advanceUntilIdle()
+
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(12000), paymentViewModel.state.value)
+        assertEquals("El premio se aplicó por \$115.00. El total es \$120.00: faltan \$20.00.", paymentViewModel.avisoDelPremio.value)
+        assertTrue("nada registrado", a.importes.isEmpty())
+    }
+
+    /** Tanda 5: por fuera con combo y el SERVIDOR calculó MENOS: se registra lo de siempre (su total), sin saldo pendiente. */
+    @Test
+    fun `Direccion A - por fuera con combo y el SERVIDOR calculo menos - se registra su total como hoy`() = runTest {
+        val a = abonosPorFuera(debe = 9000)
+
+        yaPagoDeOtraForma(carritoConCombo)
+        advanceUntilIdle()
+
+        assertEquals(listOf(9000), a.importes)
+        assertEquals(0, paymentViewModel.consumeCompletion()!!.remainingBalanceCents)
     }
 
     @Test

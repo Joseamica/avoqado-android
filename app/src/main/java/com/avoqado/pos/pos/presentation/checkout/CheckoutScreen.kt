@@ -1967,7 +1967,7 @@ fun CheckoutScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                         premios.forEach { p ->
                             PrimaryButton(
-                                text = "Aplicar ${p.rewardLabel}",
+                                text = com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(p, premios),
                                 onClick = {
                                     cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
                                     // Dirección A (hz:ca384958:D3): un combo no se cobra con tarjeta de regalo; la elegida se suelta.

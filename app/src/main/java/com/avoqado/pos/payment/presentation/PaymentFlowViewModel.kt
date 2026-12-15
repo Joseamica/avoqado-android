@@ -74,6 +74,7 @@ import com.avoqado.pos.payment.data.model.DESCUENTO_CON_APROBACION_PIDE_PIN
 import com.avoqado.pos.payment.data.model.DESCUENTO_CON_APROBACION_SIN_RED
 import com.avoqado.pos.payment.data.model.MENSAJE_CUPON_SIN_RED
 import com.avoqado.pos.payment.data.model.MENSAJE_PREMIO_SIN_RED
+import com.avoqado.pos.payment.data.model.avisoDeAbonoPorFueraConPremio
 import com.avoqado.pos.payment.data.model.avisoDeEfectivoCortoPorCupon
 import com.avoqado.pos.payment.data.model.avisoDeEfectivoCortoPorPremio
 import com.avoqado.pos.payment.data.model.cobroConPremio
@@ -2391,6 +2392,13 @@ class PaymentFlowViewModel @Inject constructor(
      * cada venta: arrastrarlo dejaría un saldo fantasma en la siguiente.
      */
     private var serverRemainingBalanceCents: Int? = null
+
+    /**
+     * Tanda 5 (hz:ca384958:D3, Codex r3 #1): lo que falta del folio después de registrar lo que la clienta pagó por fuera de la caja
+     * con un combo que el SERVIDOR valuó en más. Lo escribe el cobro registrado (o encolado) de ESE abono, y null cualquier otro; en
+     * [buildCompletion] el saldo del servidor manda si lo dijo, y esto es el respaldo sin red. Se limpia al arrancar cada venta.
+     */
+    private var saldoTrasAbonoPorFuera: Int? = null
 
     // WhatsApp receipt sending state
     private val _whatsAppSending = MutableStateFlow(false)
@@ -5106,6 +5114,7 @@ class PaymentFlowViewModel @Inject constructor(
         mercanciaEnCeroPorCombo = false // antes de `currentBaseAmount()`: la venta nueva no hereda el $0 del combo anterior
         serverOrderTotalCents = null
         serverRemainingBalanceCents = null
+        saldoTrasAbonoPorFuera = null
         ultimoCobroConSaldo = null
         _avisoDelPremio.value = null
         premioConfirmadoCents = null
@@ -7386,7 +7395,13 @@ class PaymentFlowViewModel @Inject constructor(
                                     // existe, así que el siguiente intento cobra contra ELLA, sin crear otra. «Faltan» = lo que pedirá el
                                     // siguiente intento (T + r(T) − recibido).
                                     val totalQuePediraCents = cashReceivedCents + decision.faltanCents
-                                    if (cart.pendingStampRewardId != null && decision.faltanCents > 0) {
+                                    // 🔴 Tanda 5 (hz:ca384958:D3, Codex r3 #1 y #2): por fuera la clienta YA pagó y, con un combo, la venta nace
+                                    // siempre con el premio (dirección A). Lo recibido se registra UNA vez sobre este folio, por el camino de
+                                    // siempre (apartado antes del `/pay`, misma llave, cola sin red), y lo que falta queda como «Saldo
+                                    // pendiente» del MISMO folio. Volver a pedir el total entero cobraba de más o registraba un pago falso, y la
+                                    // venta abandonada sin dinero dejaba el premio gastado. El efectivo de verdad sigue con su regla de abajo.
+                                    val abonoPorFuera = cart.premioEsCombo && cobradoPorFuera(manualCapturado, tenderCapturado) && decision.faltanCents > 0
+                                    if (cart.pendingStampRewardId != null && decision.faltanCents > 0 && !abonoPorFuera) {
                                         if (hayAvisoDePrecio) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                         _avisoDelPremio.value = avisoDeEfectivoCortoPorPremio(
                                             orderResponse.data?.stampReward,
@@ -7398,7 +7413,7 @@ class PaymentFlowViewModel @Inject constructor(
                                         return@fold
                                     }
                                     // D5: lo mismo con un cupón que cambió de valor entre validarlo y cobrar; la orden ya lo trae.
-                                    if (orderRequest.couponCode != null && decision.faltanCents > 0) {
+                                    if (orderRequest.couponCode != null && decision.faltanCents > 0 && !abonoPorFuera) {
                                         if (hayAvisoDePrecio) publicarAvisoDePrecio(totalNuevoCents = adoptado)
                                         _avisoDelPremio.value = avisoDeEfectivoCortoPorCupon(totalRealCents = totalQuePediraCents, recibidoCents = cashReceivedCents)
                                         isProcessingPayment = false
@@ -7412,7 +7427,9 @@ class PaymentFlowViewModel @Inject constructor(
                                     // r10 #3: con el efectivo ya en la mano, el aviso del cambio va en los dos sentidos («Devuelve $X más de
                                     // cambio» o «El cambio correcto es $Y: diste $X de más»). Codex POS r1 #3: lo decide el cambio, no
                                     // `priceChanges` (un cupón o una promoción mueven el total sin mandarlo).
-                                    if (hayAvisoDePrecio || decision.diferenciaDeCambioCents != 0) {
+                                    // Tanda 5: con el abono por fuera el aviso de precio dice el total del folio, no lo que se registra ahora.
+                                    if (abonoPorFuera && hayAvisoDePrecio) publicarAvisoDePrecio(totalNuevoCents = adoptado)
+                                    if (!abonoPorFuera && (hayAvisoDePrecio || decision.diferenciaDeCambioCents != 0)) {
                                         publicarAvisoDePrecio(
                                             totalNuevoCents = totalFinal,
                                             cambioDeMasCents = decision.diferenciaDeCambioCents,
@@ -7507,7 +7524,16 @@ class PaymentFlowViewModel @Inject constructor(
                                         redondeoCents = redondeoFinal,
                                         modoDeRedondeo = modoFinal,
                                         cajaDelAparato = cajaDelAparatoCapturada,
+                                        saldoQueQueda = decision.faltanCents.takeIf { abonoPorFuera },
                                     )
+                                    // Tanda 5: el aviso sale sólo si lo recibido quedó registrado o encolado (si no, «Se registraron…» mentiría).
+                                    if (abonoPorFuera && saldoTrasAbonoPorFuera != null && generacion == paymentGeneration) {
+                                        _avisoDelPremio.value = avisoDeAbonoPorFueraConPremio(
+                                            orderResponse.data?.stampReward,
+                                            registradoCents = totalFinal,
+                                            faltanCents = decision.faltanCents,
+                                        )
+                                    }
                                 },
                                 onFailure = { error ->
                                     // D14: un 4xx del camino no la resuelve. D7 (r9 #2): lo primero (sólo borra la marca de ESE id).
@@ -7813,6 +7839,8 @@ class PaymentFlowViewModel @Inject constructor(
         modoDeRedondeo: String? = null,
         /** M1: la caja del aparato con que EMPEZÓ esta venta (`cajaDelCobro`), capturada por quien llama. */
         cajaDelAparato: String?,
+        /** Tanda 5 (hz:ca384958:D3): lo que falta del folio tras este abono por fuera ([saldoTrasAbonoPorFuera]). null = cobro normal. */
+        saldoQueQueda: Int? = null,
     ) {
         // Send amount WITHOUT tip, tip separately
         val subtotal = total - tipCapturado
@@ -7990,6 +8018,7 @@ class PaymentFlowViewModel @Inject constructor(
                 )
                 val saldoDelPost = if (result.orderPaymentStatus.equals("PAID", ignoreCase = true)) 0
                 else result.remainingBalanceCents?.takeIf { it >= 0 }
+                saldoTrasAbonoPorFuera = saldoQueQueda
                 if (!publicarParteMixta(exito, result.recordedTipCents ?: tipCapturado, intentoMixto, etiqueta, recibido,
                         saldoDelPost = saldoDelPost,
                         propinaRegistradaCents = result.recordedTipCents,
@@ -8033,6 +8062,7 @@ class PaymentFlowViewModel @Inject constructor(
                     recordCashSale(cobrado, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoCents, cajaDelCobro = cajaDelAparato)
                     if (generacion != paymentGeneration) return@fold // ronda 1 (I2): otra venta en pantalla
                     if (registrado) finishAreaTicketPayment()
+                    saldoTrasAbonoPorFuera = saldoQueQueda
                     val exito = PaymentFlowState.Success(
                         totalAmount = cobrado,
                         roundingCents = redondeoCents,
@@ -10336,7 +10366,14 @@ class PaymentFlowViewModel @Inject constructor(
                     // D7 (27-oct): la ÚNICA excepción es el resto de una venta YA partida en tienda: ahí no hay paquetes ni
                     // efectivo corto que proteger, y si el SERVIDOR dice que aún se debe (otra caja abonó, la terminal quitó
                     // un descuento), cerrar la venta escondía esa deuda. `adoptarSaldoDelServer` ya pone 0 si quedó PAGADA.
-                    remainingBalanceCents = if (continuaVentaPartida) serverRemainingBalanceCents?.coerceAtLeast(0) ?: 0 else 0,
+                    remainingBalanceCents = when {
+                        continuaVentaPartida -> serverRemainingBalanceCents?.coerceAtLeast(0) ?: 0
+                        // Tanda 5 (hz:ca384958:D3): el abono por fuera de un combo deja el resto como saldo de ESE folio, que la
+                        // caja cobra como «Saldo pendiente» (`aplicarCobroConfirmado`). Límite: un paquete de la misma venta no se otorga
+                        // en esa rama (igual que el pago completo con saldo de arriba); combo + paquete + este caso es extremadamente raro.
+                        saldoTrasAbonoPorFuera != null -> (serverRemainingBalanceCents ?: saldoTrasAbonoPorFuera ?: 0).coerceAtLeast(0)
+                        else -> 0
+                    },
                     orderId = createdOrderId,
                     premioConfirmadoCents = premioConfirmadoCents,
                 )

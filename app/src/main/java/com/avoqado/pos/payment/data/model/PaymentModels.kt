@@ -629,6 +629,14 @@ fun avisoDeEfectivoCortoPorPremio(resultado: StampRewardOnOrder?, totalRealCents
         "faltan ${com.avoqado.pos.core.util.formatMoney(falta / 100.0)}."
 }
 
+/**
+ * Tanda 5 (hz:ca384958:D3, Codex r3 #1): «Ya pagó de otra forma» con un combo y el SERVIDOR calculó más. Lo que la clienta ya pagó quedó
+ * registrado en el folio; lo que falta queda como «Saldo pendiente» de ese mismo folio.
+ */
+fun avisoDeAbonoPorFueraConPremio(resultado: StampRewardOnOrder?, registradoCents: Int, faltanCents: Int): String =
+    "${queSePasoConElPremio(resultado)} Se registraron los ${com.avoqado.pos.core.util.formatMoney(registradoCents / 100.0)} que ya pagó. " +
+        "Faltan ${com.avoqado.pos.core.util.formatMoney(faltanCents / 100.0)}: cóbralos en «Saldo pendiente»."
+
 /** Lo que le pasó al premio, en una frase para la cajera: aplicado por X, recalculado por el servidor, o por qué no se aplicó. */
 private fun queSePasoConElPremio(resultado: StampRewardOnOrder?): String = when {
     resultado?.applied == true ->

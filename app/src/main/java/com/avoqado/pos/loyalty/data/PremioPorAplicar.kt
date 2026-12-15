@@ -152,6 +152,16 @@ fun premiosParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): Lis
 }
 
 /**
+ * Tanda 5 (hz:ca384958:D3, Codex r3 #8): el texto del botón «Aplicar …» del escaneo. Si otro botón de [botones] tiene el MISMO nombre
+ * (el dueño cambió las partes del combo y conservó el nombre), éste dice sus partes: «Aplicar Premio de la casa · Café y Pan».
+ */
+fun textoDelBotonDelPremio(premio: ScannedReward, botones: List<ScannedReward>): String {
+    val repetido = botones.any { it.id != premio.id && it.rewardLabel == premio.rewardLabel }
+    val partes = premio.parts?.map { it.nombre }?.takeIf { repetido && it.isNotEmpty() } ?: return "Aplicar ${premio.rewardLabel}"
+    return "Aplicar ${premio.rewardLabel} · ${unirNombres(partes)}"
+}
+
+/**
  * Cuánto baja la cuenta [premio] — ESTIMADO con la regla del servidor (`calcularDescuento` de
  * `avoqado-server/src/services/wallet/redeemStampReward.service.ts`). Si cambias una, cambia
  * la otra (y la de iOS, `PremioPorAplicar.swift`).
