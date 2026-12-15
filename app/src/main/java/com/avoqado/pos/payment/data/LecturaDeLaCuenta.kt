@@ -5,6 +5,7 @@ import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.domain.CierreDeLaCuenta
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
+import com.avoqado.pos.payment.domain.nombrePropioDelPago
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.presentation.renglonesDePreCuenta
@@ -19,7 +20,7 @@ internal suspend fun TableServiceRepository.leerDetalleDeCuenta(venueId: String,
     return detalle.getOrNull()?.takeIf { it.id == orderId }
 }
 
-private val fuentesDePlataforma = setOf("RAPPI", "UBER_EATS", "DIDI_FOOD", "DELIVERY_PLATFORM")
+internal val fuentesDePlataforma = setOf("RAPPI", "UBER_EATS", "DIDI_FOOD", "DELIVERY_PLATFORM")
 
 internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
     val saldo = preBillBalance ?: return null
@@ -46,7 +47,8 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
             PagoDeLaCuenta(
                 paymentId = pago.id,
                 // hz:a5bfa5e4:D6: un pago con saldo de tarjeta de regalo se llama así en el ticket, no «Otra forma de pago».
-                etiqueta = if (pago.esSaldoDeTarjeta) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO else when (pago.method) {
+                etiqueta = if (pago.esSaldoDeTarjeta) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO
+                else nombrePropioDelPago(pago.method, pago.tenderLabel) ?: when (pago.method) {
                     "CASH" -> "Efectivo"
                     "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
                     "BANK_TRANSFER" -> "Transferencia"
@@ -54,6 +56,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
                 },
                 montoCents = pago.amount.aCentavos() + pago.tipAmount.aCentavos(),
                 propinaCents = pago.tipAmount.aCentavos(),
+                esEfectivo = pago.method == "CASH" && !pago.esSaldoDeTarjeta,
             )
         },
         admitePagoMixto = !esCuentaDeTarjetas && source !in fuentesDePlataforma,

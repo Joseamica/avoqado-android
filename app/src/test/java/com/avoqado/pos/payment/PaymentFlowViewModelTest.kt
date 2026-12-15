@@ -278,6 +278,8 @@ class PaymentFlowViewModelTest {
         cuentas: com.avoqado.pos.core.data.lan.CuentasEntreCajas = cuentasEntreCajas,
         /** hz:a5bfa5e4:D7: la MISMA pantalla del cliente para un segundo cobro, como en la app (es un singleton). */
         pantalla: com.avoqado.pos.customerdisplay.CustomerDisplayState? = null,
+        /** hz:d97109a2:D2: de dónde relee la cuenta el ticket final; null = sin relectura. */
+        mesas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
     ) =
         PaymentFlowViewModel(
             orderRepository = orderRepository,
@@ -318,6 +320,7 @@ class PaymentFlowViewModelTest {
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
             copiaDeCuentas = copiaDeCuentas,
             cuentasEntreCajas = cuentas,
+            tableServiceRepository = mesas,
         )
 
     @Test
@@ -4152,6 +4155,66 @@ class PaymentFlowViewModelTest {
             recibo.total,
             recibo.cashTendered!! - recibo.changeAmount!!,
         )
+    }
+
+    // MARK: - hz:d97109a2:D2: el efectivo que termina una venta ya empezada
+
+    /** «Saldo pendiente» de $80 que la CAJERA cobra en efectivo con $100; el SERVIDOR registra [registrado]. Devuelve el papel. */
+    private suspend fun kotlinx.coroutines.test.TestScope.ticketDelResto(registrado: Int): ReceiptData {
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "p2", receiptAccessKey = null, recordedAmountCents = registrado,
+            recordedTipCents = 0, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+        val impresos = mutableListOf<ReceiptData>()
+        coEvery { printerService.autoPrintReceipt(capture(impresos)) } returns Unit
+        viewModel.startPaymentFlow(CartState(items = listOf(
+            CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 8000))), resumeOrderId = "o")
+        viewModel.confirmCashPreset(tenderedCents = 10000)
+        advanceUntilIdle()
+        return impresos.single()
+    }
+
+    @Test
+    fun `D2 si otra caja abono mientras tanto y no hay relectura, el papel dice lo cobrado sin inventar un descuento`() = runTest {
+        // Codex r5 #1: otra caja abonó $30; de los $80 sólo se cobraron $50. Antes: «Saldo pendiente $80 · Descuento −$30 · TOTAL $50».
+        val recibo = ticketDelResto(registrado = 5000)
+        assertNull("no hubo descuento", recibo.discountAmount)
+        assertEquals(listOf(5000), recibo.items.map { it.totalPrice })
+        assertEquals(5000, recibo.subtotal)
+        assertEquals(5000, recibo.total)
+        assertEquals("el cambio de verdad", 5000, recibo.changeAmount)
+    }
+
+    @Test
+    fun `D2 el resto en efectivo imprime el ticket de toda la venta con la relectura lenta`() = runTest {
+        // Codex r1 #7 a r4: el camino común (efectivo desde «Cobrar»), no sólo el saldo de tarjeta de regalo. D1: el abono con su nombre.
+        val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true)
+        coEvery { mesas.cuentaEnSegundoPlano(any(), "o") } coAnswers {
+            kotlinx.coroutines.delay(3_000) // red lenta
+            com.avoqado.pos.tables.data.OrderDetail("o", orderNumber = "ORD-7", paymentStatus = "PAID", esDeMesa = false, subtotal = 100.0, total = 100.0,
+                preBillBalance = com.avoqado.pos.tables.data.PreBillBalance(10000, 10000, 0, 0),
+                payments = listOf(
+                    com.avoqado.pos.tables.data.OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "OTHER", tenderLabel = "Vales"),
+                    com.avoqado.pos.tables.data.OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH")),
+                items = listOf(com.avoqado.pos.tables.data.OrderDetailItem(id = "i1", productId = "c", productName = "Café", quantity = 1,
+                    unitPrice = 100.0, total = 100.0)))
+        }
+        viewModel = nuevoViewModel(mesas = mesas)
+        val recibo = ticketDelResto(registrado = 8000)
+        assertEquals(listOf("Café"), recibo.items.map { it.name })
+        assertEquals(listOf("Vales" to 2000, "Efectivo" to 8000), recibo.pagos?.map { it.etiqueta to it.montoCents })
+        assertEquals(listOf(null, 10000), recibo.pagos?.map { it.recibidoCents })
+        assertEquals(listOf(null, 2000), recibo.pagos?.map { it.cambioCents })
+        assertEquals(10000, recibo.total)
+    }
+
+    @Test
+    fun `D2 el resto completo en efectivo sale igual que siempre si no hay relectura`() = runTest {
+        val recibo = ticketDelResto(registrado = 8000)
+        assertNull(recibo.discountAmount)
+        assertEquals(listOf("Saldo pendiente" to 8000), recibo.items.map { it.name to it.totalPrice })
+        assertEquals(8000, recibo.total)
+        assertEquals(2000, recibo.changeAmount)
     }
 
     // MARK: - A5 (pedidos en línea 1c): cobrar un pedido sin mesa

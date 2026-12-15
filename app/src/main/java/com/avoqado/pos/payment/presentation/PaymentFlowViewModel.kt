@@ -3215,7 +3215,7 @@ class PaymentFlowViewModel @Inject constructor(
                     if (pago == null && forma is FormaPreparadaDeMesa.Efectivo &&
                         !cashPaymentRepository.tieneLaFila(intento.llave) && !syncOutbox.tieneElIntento(intento.llave) &&
                         (cuenta.pagada || cuenta.pagos.none {
-                            it.paymentId !in intento.pagosAntesIds && it.montoCents == intento.montoCents && it.etiqueta == "Efectivo"
+                            it.paymentId !in intento.pagosAntesIds && it.montoCents == intento.montoCents && it.esEfectivo
                         })
                     ) {
                         rechazado = PAGO_ANTERIOR_NO_REGISTRADO
@@ -3451,7 +3451,7 @@ class PaymentFlowViewModel @Inject constructor(
     private suspend fun EstadoDeLaCuenta.conDatosLocales(apertura: AperturaMixta): EstadoDeLaCuenta {
         if (!admitePagoMixto || cierre != null) return this
         val sinDatosLocales = pagos.asSequence()
-            .filter { it.etiqueta == "Efectivo" && it.paymentId !in efectivoDePartes }.map { it.paymentId }.toSet()
+            .filter { it.esEfectivo && it.paymentId !in efectivoDePartes }.map { it.paymentId }.toSet()
         val recibidos = try {
             kotlinx.coroutines.withTimeoutOrNull(500) {
                 cashPaymentRepository.efectivoDeAbonosConfirmados(apertura.venueId, apertura.orderId, sinDatosLocales)
@@ -9712,6 +9712,13 @@ class PaymentFlowViewModel @Inject constructor(
                 cart.items.singleOrNull()?.let { item -> item.type == com.avoqado.pos.pos.data.model.CartItemType.CustomAmount && item.quantity == 1 } == true &&
                 cart.taxCents == 0 && cart.subtotalCents == it.totalCents }
             ?.serviceChargeCents?.takeIf { it > 0 && it <= (cart?.subtotalCents ?: 0) && it <= cobrado } ?: 0
+        // hz:d97109a2:D2 (Codex r5 #1): el resto de una venta («Saldo pendiente», sin descuento) del que se cobró MENOS porque otra caja abonó
+        // mientras tanto: lo que falta es ese abono, no un «Descuento». El renglón dice lo cobrado.
+        if (continuaVentaPartida && isFullPayment && cart != null && cobrado in 1 until cart.subtotalCents && cart.totalCents == cart.subtotalCents &&
+            cart.items.singleOrNull()?.type == com.avoqado.pos.pos.data.model.CartItemType.CustomAmount
+        ) {
+            return PapelDelCobro(receiptItems.map { it.copy(unitPrice = cobrado, totalPrice = cobrado) }, subtotalBruto = cobrado, cargo = 0, impuestoAgregado = 0)
+        }
         return PapelDelCobro(
             renglones = if (cargoDeLaMesa > 0) receiptItems.map {
                 it.copy(unitPrice = it.unitPrice - cargoDeLaMesa, totalPrice = it.totalPrice - cargoDeLaMesa)

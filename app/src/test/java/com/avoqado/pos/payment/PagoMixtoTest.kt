@@ -69,7 +69,7 @@ class PagoMixtoTest {
         assertEquals(100_000, cuenta.baseDeLaCuentaCents)
         assertFalse(cuenta.pagada)
         assertEquals(listOf(
-            PagoDeLaCuenta("efectivo", "Efectivo", 40_000, 10_000),
+            PagoDeLaCuenta("efectivo", "Efectivo", 40_000, 10_000, esEfectivo = true),
             PagoDeLaCuenta("tarjeta", "Tarjeta", 35_000, 0),
         ), cuenta.pagos)
     }

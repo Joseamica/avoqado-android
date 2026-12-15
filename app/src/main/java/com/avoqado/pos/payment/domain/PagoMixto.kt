@@ -10,6 +10,8 @@ data class PagoDeLaCuenta(
     val recibidoCents: Int? = null,
     val cambioCents: Int? = null,
     val redondeoCents: Int = 0,
+    /** Codex r6 #1: si entró efectivo lo dice el método, nunca la etiqueta: un negocio puede llamar «Efectivo» a otra forma de pago. */
+    val esEfectivo: Boolean = false,
 )
 
 enum class CierreDeLaCuenta { CANCELADA, CERRADA }

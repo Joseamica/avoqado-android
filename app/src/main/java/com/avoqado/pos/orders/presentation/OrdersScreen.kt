@@ -1021,6 +1021,8 @@ class TicketDelPedido(
     val imprimiendo: Boolean,
     val aviso: com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion?,
     val onImprimir: (paymentId: String) -> Unit,
+    /** hz:d97109a2:D2: el ticket de toda la venta; null = no se ofrece (un solo cobro, una devolución…). */
+    val onImprimirVenta: (() -> Unit)? = null,
 )
 
 @Composable
@@ -1028,7 +1030,11 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
     val imprimiendo by viewModel.imprimiendoTicket.collectAsState()
     val aviso by viewModel.avisoDelTicket.collectAsState()
     val cobros = viewModel.cobrosConTicket(pedido).ifEmpty { return null }
-    return TicketDelPedido(cobros, imprimiendo, aviso) { viewModel.imprimirTicket(pedido.id, it) }
+    return TicketDelPedido(
+        cobros, imprimiendo, aviso,
+        onImprimir = { viewModel.imprimirTicket(pedido.id, it) },
+        onImprimirVenta = { viewModel.imprimirTicketDeLaVenta(pedido.id) }.takeIf { viewModel.ofreceTicketDeLaVenta(pedido) },
+    )
 }
 
 /**
@@ -1041,18 +1047,32 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
 private fun ImprimirTicketSection(ticket: TicketDelPedido) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         // Codex código r3 #2: numerados en el orden en que se cobraron (el de «PAGOS»), para distinguir dos tarjetas del mismo importe.
+        // hz:d97109a2:D2: el de toda la venta primero y solo él resaltado: es el que pide el cliente. Los de cada cobro quedan debajo.
+        ticket.onImprimirVenta?.let { imprimirVenta ->
+            PrimaryButton(text = "Imprimir ticket de la venta", onClick = imprimirVenta, enabled = !ticket.imprimiendo, fullWidth = true)
+        }
         ticket.cobros.forEachIndexed { i, cobro ->
-            PrimaryButton(
-                text = if (ticket.cobros.size == 1) {
-                    "Imprimir ticket"
-                } else {
-                    "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
-                },
-                onClick = { ticket.onImprimir(cobro.id) },
-                enabled = !ticket.imprimiendo,
-                isLoading = ticket.imprimiendo && ticket.cobros.size == 1,
-                fullWidth = true,
-            )
+            val texto = if (ticket.cobros.size == 1 && ticket.onImprimirVenta == null) {
+                "Imprimir ticket"
+            } else {
+                "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
+            }
+            if (ticket.onImprimirVenta != null) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { ticket.onImprimir(cobro.id) },
+                    enabled = !ticket.imprimiendo,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
+                    shape = RoundedCornerShape(50),
+                ) { Text(texto) }
+            } else {
+                PrimaryButton(
+                    text = texto,
+                    onClick = { ticket.onImprimir(cobro.id) },
+                    enabled = !ticket.imprimiendo,
+                    isLoading = ticket.imprimiendo && ticket.cobros.size == 1,
+                    fullWidth = true,
+                )
+            }
         }
         // Mientras imprime se dice, en vez del aviso anterior: con varios cobros los botones sólo se apagan, y con red lenta
         // la espera llega a ~8 s (medido en la SAMSUNG con 3 s ± 1 s por respuesta).

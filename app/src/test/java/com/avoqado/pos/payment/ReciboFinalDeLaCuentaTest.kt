@@ -1,5 +1,6 @@
 package com.avoqado.pos.payment
 
+import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
 import com.avoqado.pos.payment.presentation.reciboFinalDeLaCuenta
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.tables.data.OrderDetail
@@ -92,6 +93,24 @@ class ReciboFinalDeLaCuentaTest {
 
     @Test fun unaCuentaSinAbonosQueSePagaDeUnaVezConservaSuTicket() {
         assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "CASH"))), "p2"))
+    }
+
+    @Test fun cadaAbonoDeAntesSaleConSuNombreYElEfectivoSigueSiendoEfectivo() {
+        // hz:89bb2e77:D1: antes «Vales» y «Tarjeta (otra terminal)» salían «Otra forma de pago». Una máquina de efectivo sigue
+        // «Efectivo».
+        val t = reciboFinalDeLaCuenta(base.copy(total = 2000), cuenta(listOf(
+            OrderDetailPayment("p0", 30.0, 0.0, "COMPLETED", "OTHER", tenderLabel = "Vales"),
+            OrderDetailPayment("p1", 20.0, 0.0, "COMPLETED", "OTHER", tenderLabel = "Tarjeta (otra terminal)"),
+            OrderDetailPayment("p3", 30.0, 0.0, "COMPLETED", "CASH", tenderLabel = "Efectivo · máquina"),
+            OrderDetailPayment("p2", 20.0, 0.0, "COMPLETED", "CASH"))), "p2")!!
+        assertEquals(listOf("Vales", "Tarjeta (otra terminal)", "Efectivo", "Efectivo"), t.pagos?.map { it.etiqueta })
+    }
+
+    @Test fun unaFormaDePagoLlamadaEfectivoNoEsEfectivo() {
+        // Codex r6 #1: la mesa decide con esto si SU efectivo entró; con la etiqueta, un pago externo llamado «Efectivo» la dejaba trabada.
+        val pagos = cuenta(listOf(OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "OTHER", tenderLabel = "Efectivo"),
+            OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH"))).comoEstadoDeLaCuenta()!!.pagos
+        assertEquals(listOf("Efectivo" to false, "Efectivo" to true), pagos.map { it.etiqueta to it.esEfectivo })
     }
 
     @Test fun conUnaPropinaDevueltaSaleElDeSiempre() {

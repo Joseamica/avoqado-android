@@ -790,6 +790,8 @@ data class OrderDetailPayment(
     val method: String? = null,
     /** El SERVIDOR lo manda desde la 1b de tarjetas de regalo: este pago se hizo con saldo de una tarjeta de regalo. */
     val esSaldoDeTarjeta: Boolean = false,
+    /** hz:89bb2e77:D1: el nombre de la forma de pago del negocio («Vales»). Un SERVIDOR viejo no lo manda. */
+    val tenderLabel: String? = null,
 )
 
 @Serializable
