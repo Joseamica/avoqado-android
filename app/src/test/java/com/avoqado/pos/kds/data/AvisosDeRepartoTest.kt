@@ -84,7 +84,7 @@ class AvisosDeRepartoTest {
         val epocaDelIntento = p.epoca()
         p.publicar(aviso("uno"), epocaDelIntento)
         p.publicar(aviso("otro"), epocaDelIntento)
-        p.descartar("uno")
+        p.descartar(listOf("uno"))
         p.publicar(aviso("uno"), epocaDelIntento)
         assertEquals(listOf("otro"), p.avisos.value.map { it.kdsId })
     }

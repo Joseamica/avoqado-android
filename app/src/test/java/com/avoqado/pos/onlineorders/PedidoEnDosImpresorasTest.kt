@@ -33,6 +33,8 @@ import io.mockk.mockk
 import java.io.IOException
 import java.time.Instant
 import javax.inject.Provider
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -142,7 +144,7 @@ class PedidoEnDosImpresorasTest {
         faltaBarra()
         apagadas.clear()
         apagadas += "Cocina"
-        enLinea.reimprimir(pedido())
+        assertEquals("la bandeja dice lo mismo que el aviso", ResultadoImpresion.Impresa, enLinea.reimprimir(pedido()))
         assertEquals(listOf("Cocina", "Barra (reimpresión)"), papel)
         assertTrue(avisos().isEmpty())
     }
@@ -186,6 +188,31 @@ class PedidoEnDosImpresorasTest {
         assertEquals(1, avisos().size)
         enLinea.retirarAvisosDeOtrasSucursales("v2")
         assertTrue(avisos().isEmpty())
+    }
+
+    @Test
+    fun `P1 D7 si cambian de sucursal mientras Barra no contesta, el aviso no aparece alla`() = runTest {
+        apagadas += "Barra"
+        alImprimir = { if (it == "Barra") every { sesion.venueId } returns "v2" }
+        enLinea.imprimirSiToca(pedido(), "dev-1")
+        assertTrue(avisos().isEmpty())
+    }
+
+    @Test
+    fun `P1 D7 Reimprimir del aviso espera a que termine la confirmacion lenta en vez de ignorar el toque`() = runTest {
+        val confirmacion = CompletableDeferred<Boolean>()
+        coEvery { repo.confirmPrint(any(), any()) } coAnswers { confirmacion.await() }
+        apagadas += "Barra"
+        val primera = async { enLinea.imprimirSiToca(pedido(), "dev-1") }
+        testScheduler.runCurrent()
+        apagadas.clear()
+        val toque = async { enLinea.reimprimir(enLinea.incompletas.value.single()) }
+        testScheduler.advanceTimeBy(5_000)
+        assertEquals(listOf("Cocina"), papel)
+        confirmacion.complete(true)
+        assertEquals(ResultadoImpresion.Parcial(listOf("Barra")), primera.await())
+        assertEquals(ResultadoImpresion.Impresa, toque.await())
+        assertEquals(listOf("Cocina", "Cocina (reimpresión)", "Barra (reimpresión)"), papel)
     }
 
     @Test

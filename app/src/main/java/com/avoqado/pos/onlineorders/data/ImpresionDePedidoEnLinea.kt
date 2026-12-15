@@ -24,10 +24,12 @@ import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.withContext
 
 /** Qué pasó al intentar sacar la comanda de un pedido en línea. */
@@ -68,6 +70,9 @@ fun hayImpresoraDeCocina(localDeCocina: Boolean, config: com.avoqado.pos.printin
 
 /** hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`. */
 data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val faltan: List<String>)
+
+/** Cada cuánto vuelve a intentar el «Reimprimir» del aviso mientras ese pedido sigue en curso aquí. */
+private const val ESPERA_DEL_AVISO_MS = 300L
 
 /** Tras un `NoSalio` este aparato deja pasar este tiempo antes de volver a reclamar el mismo pedido (otro aparato lo toma). */
 private const val DESCANSO_TRAS_NO_SALIO_MS = 3 * 60 * 1000L
@@ -159,11 +164,21 @@ class ImpresionDePedidoEnLinea internal constructor(
     /** «Entendido»: quita SÓLO el aviso de ese pedido. */
     fun entendido(orderId: String) = _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId } }
 
-    /** Si ya faltaba en alguna, sólo sigue faltando donde falló las DOS veces: la que imprimió en cualquiera de los intentos ya lo tiene. */
-    private fun anotarIncompleta(nueva: ComandaIncompleta) = _incompletas.update { lista ->
-        val antes = lista.firstOrNull { it.pedido.orderId == nueva.pedido.orderId } ?: return@update lista + nueva
-        val faltan = antes.faltan.filter { it in nueva.faltan }
-        if (faltan.isEmpty()) lista - antes else lista.map { if (it === antes) nueva.copy(faltan = faltan) else it }
+    /**
+     * Si ya faltaba en alguna, sólo sigue faltando donde falló las DOS veces: la que imprimió en cualquiera de los intentos ya lo tiene.
+     * Devuelve dónde falta de verdad (vacío = ya está en todas). Si la caja ya cambió de sucursal, no se avisa allá.
+     */
+    private fun anotarIncompleta(nueva: ComandaIncompleta): List<String> {
+        val lista = _incompletas.updateAndGet { lista ->
+            val antes = lista.firstOrNull { it.pedido.orderId == nueva.pedido.orderId }
+            val faltan = antes?.faltan?.filter { it in nueva.faltan } ?: nueva.faltan
+            when {
+                faltan.isEmpty() || nueva.sucursal != venueId() -> lista.filterNot { it === antes }
+                antes == null -> lista + nueva
+                else -> lista.map { if (it === antes) nueva.copy(faltan = faltan) else it }
+            }
+        }
+        return lista.firstOrNull { it.pedido.orderId == nueva.pedido.orderId }?.faltan.orEmpty()
     }
 
     /** Cambió la sucursal (o ya no hay): los avisos de las demás se van. */
@@ -265,9 +280,19 @@ class ImpresionDePedidoEnLinea internal constructor(
         return fallosRecientes.containsKey(orderId)
     }
 
-    /** El «Reimprimir» del aviso: el mismo de la bandeja, sólo en la sucursal donde faltó. */
-    suspend fun reimprimir(aviso: ComandaIncompleta): ResultadoImpresion =
-        if (aviso.sucursal == venueId()) reimprimir(aviso.pedido) else ResultadoImpresion.NoSalio
+    /**
+     * El «Reimprimir» del aviso: el mismo de la bandeja, sólo en la sucursal donde faltó. Si la primera impresión sigue confirmándose con el
+     * SERVIDOR (red lenta), espera a que termine en vez de ignorar el toque; si en eso el pedido ya salió completo, no manda otra.
+     */
+    suspend fun reimprimir(aviso: ComandaIncompleta): ResultadoImpresion {
+        while (aviso.sucursal == venueId()) {
+            if (_incompletas.value.none { it.pedido.orderId == aviso.pedido.orderId }) return ResultadoImpresion.Impresa
+            val resultado = reimprimir(aviso.pedido)
+            if (resultado != ResultadoImpresion.YaEnCurso) return resultado
+            delay(ESPERA_DEL_AVISO_MS)
+        }
+        return ResultadoImpresion.NoSalio
+    }
 
     /**
      * «Reimprimir»: la saca en ESTE aparato sin reclamar ni confirmar (no toca el estado de impresión del servidor). Sale en todas sus
@@ -305,8 +330,8 @@ class ImpresionDePedidoEnLinea internal constructor(
         val falto = (estado as? EstadoDeComanda.NoSalio)
             ?.takeIf { it.algoSalio && it.trabajo?.planes?.all { plan -> esImpresoraDeLaCaja(plan.stationId) } == true }
             ?: return ResultadoImpresion.NoSalio
-        anotarIncompleta(ComandaIncompleta(order, sucursal, falto.estaciones))
-        return ResultadoImpresion.Parcial(falto.estaciones)
+        val faltan = anotarIncompleta(ComandaIncompleta(order, sucursal, falto.estaciones))
+        return if (faltan.isEmpty()) ResultadoImpresion.Impresa else ResultadoImpresion.Parcial(faltan)
     }
 }
 
