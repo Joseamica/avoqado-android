@@ -122,6 +122,14 @@ fun PaymentFlowScreen(
      */
     origen: com.avoqado.pos.payment.domain.OrigenDelCobro = com.avoqado.pos.payment.domain.OrigenDelCobro.NORMAL,
     /**
+     * hz:a5bfa5e4:D6 (plan B): tras un ABONO con saldo (falta algo) no se enseña el recibo: después de la palomita se llama con el cobro y
+     * se cierra como con «Venta nueva», para que quien abrió el cobro siga con la cuenta. Lo pasa sólo quien sabe seguir con ella (Cobrar
+     * y la ventana de la cuenta). null = el recibo de siempre. Una mesa sigue su camino.
+     */
+    alSaltarReciboDeSaldo: ((com.avoqado.pos.giftcards.data.CobroConSaldo) -> Unit)? = null,
+    /** hz:a5bfa5e4:D6 (plan B): [resumeOrderId] nació de un abono con saldo; ver `PaymentFlowViewModel.startPaymentFlow`. */
+    cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null,
+    /**
      * La «apertura» de este cobro cuando quien lo abre la guarda en su ViewModel (vive más que esta composición: p. ej. la
      * superposición de «Más» se cierra al recrearse la Activity y vuelve a abrirse). null = la de siempre, en un
      * `rememberSaveable`. Ver la nota de `aperturaDelCobro` abajo.
@@ -485,6 +493,7 @@ fun PaymentFlowScreen(
             alNoPasarLaPuerta = alNoPasarLaPuerta,
             dineroConocido = dineroConocido,
             saldoLeidoDeLaCuenta = saldoLeidoDeLaCuenta,
+            cuentaNacidaDeSaldo = cuentaNacidaDeSaldo,
             soloConConexion = soloConConexion,
             habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
             continuacionDePagoMixto = continuacionDePagoMixto,
@@ -916,8 +925,16 @@ fun PaymentFlowScreen(
                     ?: "${currentState.totalAmount}-${currentState.method}-${currentState.isQueued}"
                 var splashDone by rememberSaveable(splashKey) { mutableStateOf(false) }
 
+                val abonoConSaldo = viewModel.cobroParcialConSaldo?.takeIf { alSaltarReciboDeSaldo != null && !viewModel.cobroDeMesa }
                 if (!splashDone) {
                     PaymentSuccessSplashScreen(onFinished = { splashDone = true })
+                } else if (abonoConSaldo != null) {
+                    // hz:a5bfa5e4:D6 (plan B): el abono no cierra la venta; sin recibo intermedio, se sigue con la cuenta.
+                    LaunchedEffect(splashKey) {
+                        viewModel.consumeCompletion()?.let(onPaymentCommitted)
+                        alSaltarReciboDeSaldo?.invoke(abonoConSaldo)
+                        onDone()
+                    }
                 } else {
                     val whatsAppSending by viewModel.whatsAppSending.collectAsState()
                     val whatsAppResult by viewModel.whatsAppResult.collectAsState()

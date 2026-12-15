@@ -4,6 +4,8 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
+import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
+import com.avoqado.pos.payment.presentation.avisarQueSigueAbierta
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
 import com.avoqado.pos.tables.data.*
 import io.mockk.*
@@ -12,6 +14,55 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class CuentasAbiertasConSaldoTest {
+    /** hz:a5bfa5e4:D6: la ventana de la cuenta dice cuánto falta y de cuánto; sin el total, sólo lo que falta. */
+    @Test fun laCuentaDiceCuantoFaltaYDeCuanto() {
+        assertEquals("Falta $20.00 de $100.00", com.avoqado.pos.payment.presentation.textoFaltaDe(2000, 10000))
+        assertEquals("Falta $20.00", com.avoqado.pos.payment.presentation.textoFaltaDe(2000, 0))
+        assertEquals("Falta $20.00", com.avoqado.pos.payment.presentation.textoFaltaDe(2000, 2000))
+    }
+
+    /** hz:a5bfa5e4:D6 (Codex r1 #6): el aviso «La cuenta sigue abierta» sólo si la última lectura dice que sigue debiendo. */
+    @Test fun elAvisoDeCuentaAbiertaSoloSiSigueDebiendo() {
+        val debe = OrderDetail("o", esDeMesa = false, total = 100.0, preBillBalance = PreBillBalance(10000, 8000, 2000, 0))
+        assertTrue(com.avoqado.pos.payment.presentation.sigueConSaldo(debe))
+        assertFalse("sin leer", com.avoqado.pos.payment.presentation.sigueConSaldo(null))
+        assertFalse("otra caja la pagó", com.avoqado.pos.payment.presentation.sigueConSaldo(debe.copy(paymentStatus = "PAID")))
+        assertFalse("ya no debe", com.avoqado.pos.payment.presentation.sigueConSaldo(debe.copy(preBillBalance = PreBillBalance(10000, 10000, 0, 0))))
+        listOf("CANCELLED", "DELETED").forEach {
+            assertFalse("cuenta $it", com.avoqado.pos.payment.presentation.sigueConSaldo(debe.copy(status = it)))
+        }
+    }
+
+    /** hz:a5bfa5e4:D6 (Codex r2 #5): si la relectura falla al salir (sin red), el aviso sigue lo último que se supo, salvo que el SERVIDOR diga que ya no debe. */
+    @Test fun elAvisoAlSalirSinRedSigueLoUltimoQueSeSupo() {
+        val aviso = ::avisarQueSigueAbierta
+        val debe = OrderDetail("o", esDeMesa = false, total = 100.0, preBillBalance = PreBillBalance(10000, 8000, 2000, 0))
+        assertTrue("leída y debe", aviso(debe, false, null))
+        assertFalse("leída y pagada", aviso(debe.copy(paymentStatus = "PAID"), true, null))
+        assertTrue("sin red: debía", aviso(null, true, "Sin conexión"))
+        assertFalse("sin red: ya no debía", aviso(null, false, "Sin conexión"))
+        assertFalse("el SERVIDOR dijo que ya no debe", aviso(null, true, com.avoqado.pos.payment.presentation.SIN_SALDO_PENDIENTE))
+        assertFalse("la cuenta no existe", aviso(null, true, TextosDeTarjetas.CUENTA_NO_ENCONTRADA))
+    }
+
+    /** hz:a5bfa5e4:D6 (plan B): una cuenta nació de un abono con saldo si su `externalId` (del SERVIDOR o el que guardó la caja) es `giftpay:`. */
+    @Test fun laCuentaNacidaDeSaldoSeReconocePorSuExternalId() {
+        val d = OrderDetail("o", esDeMesa = false)
+        assertEquals("giftpay:k", com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(d.copy(externalId = "giftpay:k"), null)?.externalId)
+        assertEquals("el de la caja si el SERVIDOR no lo manda", "giftpay:k", com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(d, "giftpay:k")?.externalId)
+        assertNull("una venta de otra forma", com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(d.copy(externalId = "sale-1"), "giftpay:k"))
+        assertNull("sin nada", com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(d, null))
+    }
+
+    /** hz:a5bfa5e4:D6: el pago con saldo se llama «Tarjeta de regalo» en el ticket de la cuenta, no «Otra forma de pago». */
+    @Test fun elPagoConSaldoSeLlamaTarjetaDeRegaloEnLaCuenta() {
+        val d = OrderDetail("o", paymentStatus = "PARTIAL", esDeMesa = false, preBillBalance = PreBillBalance(10000, 8000, 2000, 0),
+            payments = listOf(OrderDetailPayment("p1", 500.0, 0.0, "COMPLETED", "OTHER", esSaldoDeTarjeta = true),
+                OrderDetailPayment("p2", 1.0, 0.0, "COMPLETED", "OTHER")))
+        assertEquals(listOf("Tarjeta de regalo", "Otra forma de pago"),
+            d.comoEstadoDeLaCuenta()!!.pagos.map { it.etiqueta })
+    }
+
     /** hz:bdd815fd:D5: «Pedidos → Cobrar» manda lo que faltaba sólo si lo dijo el SERVIDOR y es lo que cobra la pantalla. */
     @Test fun saldoLeidoDelServidorSoloSiLoDijoElServidorYEsLoQueSeCobra() {
         val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }

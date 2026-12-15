@@ -15,9 +15,11 @@ import androidx.lifecycle.compose.currentStateAsState
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.designsystem.components.*
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
+import com.avoqado.pos.giftcards.data.textoDelAbono
 import com.avoqado.pos.giftcards.domain.SolicitudDeTarjeta
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.pos.data.model.CartItem
@@ -185,7 +187,7 @@ class CobroDeCuentaViewModel @Inject constructor(
         resultado.fold(onSuccess = {
             if (it.id != orderId) aviso.value = TextosDeTarjetas.CUENTA_NO_ENCONTRADA
             else if (it.paymentStatus == "PAID" || it.status in listOf("CANCELLED", "DELETED"))
-                aviso.value = "Esta cuenta no tiene saldo pendiente."
+                aviso.value = SIN_SALDO_PENDIENTE
             else foto.value = it
         }, onFailure = {
             if (it is kotlinx.coroutines.CancellationException) throw it // `getOrderDetail` la atrapa con runCatching.
@@ -742,6 +744,26 @@ fun motivoSinRecompensasDeCuenta(
 
 enum class CierreDeCuenta { ABIERTA, PAGADA, CANCELADA }
 
+/** hz:a5bfa5e4:D6: «Falta $20.00 de $100.00» (de la cuenta entera; si el total no se sabe, sólo lo que falta). */
+internal fun textoFaltaDe(faltaCents: Int, totalCents: Int): String =
+    if (totalCents > faltaCents) "Falta ${com.avoqado.pos.core.util.formatMoneyFromCents(faltaCents)} de ${com.avoqado.pos.core.util.formatMoneyFromCents(totalCents)}"
+    else "Falta ${com.avoqado.pos.core.util.formatMoneyFromCents(faltaCents)}"
+
+/** hz:a5bfa5e4:D6 (Codex r1 #6): según lo último que se leyó, la cuenta sigue debiendo (nadie la pagó ni la canceló mientras). */
+internal fun sigueConSaldo(cuenta: com.avoqado.pos.tables.data.OrderDetail?): Boolean =
+    cuenta != null && (restanteCents(cuenta) ?: 0) > 0 && cuenta.paymentStatus != "PAID" && cuenta.status !in listOf("CANCELLED", "DELETED")
+
+/** Lo que dice la ventana cuando el SERVIDOR contestó que la cuenta ya no debe (pagada o cancelada). */
+const val SIN_SALDO_PENDIENTE = "Esta cuenta no tiene saldo pendiente."
+
+/**
+ * hz:a5bfa5e4:D6 (Codex r2 #5): ¿avisar «La cuenta sigue abierta» al salir? Con la cuenta leída, lo que diga; sin ella (la relectura
+ * falló, p. ej. sin red), lo último que se supo, salvo que el SERVIDOR haya dicho que ya no debe o que no existe.
+ */
+internal fun avisarQueSigueAbierta(detalle: com.avoqado.pos.tables.data.OrderDetail?, ultimaLecturaDebia: Boolean, mensaje: String?): Boolean =
+    if (detalle != null) sigueConSaldo(detalle)
+    else ultimaLecturaDebia && mensaje != SIN_SALDO_PENDIENTE && mensaje != TextosDeTarjetas.CUENTA_NO_ENCONTRADA
+
 /** D39 r10 (founder, «Sí, de raíz»): el botón de una cuenta de Pedidos que quedó en $0.00 (puntos, cortesía o descuento que la cubren). */
 const val TEXTO_CERRAR_EN_CERO = "Cerrar cuenta (\$0.00)"
 
@@ -772,6 +794,15 @@ fun CobroDeCuentaScreen(
      * el mismo número del botón). No consulta la red. null = como siempre.
      */
     saldoSinRed: Int? = null,
+    /**
+     * hz:a5bfa5e4:D6 (plan B): el `externalId` que esta caja guardó al abonar con saldo (`giftpay:<llave>`), por si el SERVIDOR todavía no
+     * lo manda en el detalle. Con él, el cobro que deje pagada la cuenta manda su comanda y su ticket completo. null = el del detalle.
+     */
+    externalIdDeLaCuenta: String? = null,
+    /** hz:a5bfa5e4:D6 (plan B): «Ya pagó $X con saldo…», arriba de lo que falta, al abrir la ventana justo después del abono. */
+    avisoAlAbrir: String? = null,
+    /** hz:a5bfa5e4:D6: se llama al salir sin cobrar si la cuenta sigue debiendo (Codex r1 #6: no si otra caja ya la pagó o canceló). */
+    onSalirConSaldoPendiente: (() -> Unit)? = null,
 ) {
     if (saldoSinRed != null) { CobroDesdeLaCopia(orderId, saldoSinRed, onSalir, viewModel); return }
     val conectado by viewModel.conectado.collectAsState()
@@ -786,6 +817,12 @@ fun CobroDeCuentaScreen(
         onSalir(cierre)
     }
     val mensaje by viewModel.mensaje.collectAsState()
+    var ultimaLecturaDebia by rememberSaveable(orderId) { mutableStateOf(true) }
+    LaunchedEffect(detalle) { detalle?.let { ultimaLecturaDebia = sigueConSaldo(it) } }
+    fun salirAbierta() {
+        if (avisarQueSigueAbierta(detalle, ultimaLecturaDebia, mensaje)) onSalirConSaldoPendiente?.invoke()
+        onSalir(CierreDeCuenta.ABIERTA)
+    }
     val canjeEnVuelo by viewModel.canjeEnVuelo.collectAsState()
     val canjeEnDuda by viewModel.canjeEnDuda.collectAsState()
     val scope = rememberCoroutineScope()
@@ -795,7 +832,13 @@ fun CobroDeCuentaScreen(
     // D39 r10: se decide al tocar «Cobrar»; mientras, lo estricto.
     var soloConConexion by rememberSaveable(orderId) { mutableStateOf(true) }
     LaunchedEffect(orderId) { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) }
-    Dialog(onDismissRequest = { onSalir(CierreDeCuenta.ABIERTA) }, properties = DialogProperties(
+    // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro.
+    fun intentarCobrar() { scope.launch { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) && viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(orderId)) {
+        soloConConexion = viewModel.tieneCanjeAqui(orderId)
+        cobrar = true
+    } } }
+    var avisoDelSaldo by rememberSaveable(orderId) { mutableStateOf(avisoAlAbrir) }
+    Dialog(onDismissRequest = { salirAbierta() }, properties = DialogProperties(
         usePlatformDefaultWidth = false, dismissOnBackPress = false, dismissOnClickOutside = false)) {
         ImmersiveWindow()
         DisposableEffect(Unit) {
@@ -818,6 +861,9 @@ fun CobroDeCuentaScreen(
                 soloConConexion = soloConConexion,
                 antesDeRecibirEfectivo = if (soloConConexion) suspend { viewModel.sinConexionParaElEfectivo() } else null,
                 onCuentaConSaldo = { cobrar = false; scope.launch { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) } },
+                // hz:a5bfa5e4:D6 (plan B): otro abono con saldo regresa aquí, con lo que pagó arriba de lo que falta.
+                alSaltarReciboDeSaldo = { cobro -> avisoDelSaldo = cobro.textoDelAbono() },
+                cuentaNacidaDeSaldo = com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(cuenta, externalIdDeLaCuenta),
                 onPaymentCommitted = { restanteTrasCobrar = it.remainingBalanceCents },
                 onDone = {
                     if (restanteTrasCobrar == 0) salir(CierreDeCuenta.PAGADA)
@@ -827,24 +873,26 @@ fun CobroDeCuentaScreen(
                         scope.launch { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) }
                     }
                 },
-                onCancel = { onSalir(CierreDeCuenta.ABIERTA) },
+                onCancel = { salirAbierta() },
                 onPreviousChargeResolved = { texto -> cobrar = false; avisoLocal = texto; scope.launch { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) } },
             )
         } else {
             Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
                 AvoqadoFullscreenHeader(title = if (cuenta?.esCuentaDeTarjetas == true) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Cuenta abierta",
-                    onNav = { onSalir(CierreDeCuenta.ABIERTA) }, showDivider = true)
+                    onNav = { salirAbierta() }, showDivider = true)
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg)) {
                     (if (enLinea) avisoLocal ?: mensaje else com.avoqado.pos.giftcards.domain.avisoDeCuentaSinRed(
                         cuenta?.esCuentaDeTarjetas != false, cuenta?.cobrosConSaldo, sePuedeCobrar = (cents ?: 0) > 0))?.let { Text(it) }
                     when {
                         cents == null && cuenta != null -> Text("No se pudo consultar lo que falta. Vuelve a abrir la cuenta.")
-                        cents == 0 && cuenta?.let(::cierraEnCero) != true -> Text("Esta cuenta no tiene saldo pendiente.")
-                        cents != null && cents >= 0 -> PrimaryButton(text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != orderId),
-                            onClick = { scope.launch { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) && viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(orderId)) {
-                                soloConConexion = viewModel.tieneCanjeAqui(orderId)
-                                cobrar = true
-                            } } })
+                        cents == 0 && cuenta?.let(::cierraEnCero) != true -> Text(SIN_SALDO_PENDIENTE)
+                        cents != null && cents >= 0 -> {
+                            // hz:a5bfa5e4:D6: qué se debe y de cuánto, para que la ventana se entienda sola.
+                            if (cuenta != null && cents > 0) avisoDelSaldo?.let { Text(it) }
+                            if (cuenta != null && cents > 0) Text(textoFaltaDe(cents, cuenta.preBillBalance?.orderTotalCents ?: cuenta.total.aCentavos()), style = MaterialTheme.typography.titleMedium)
+                            PrimaryButton(text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != orderId),
+                                onClick = { intentarCobrar() })
+                        }
                     }
                     if (oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.COBRO_SIN_SINCRONIZAR) Text(TextosDeTarjetas.COBRO_SIN_SINCRONIZAR)
                     if (!viewModel.puedeCobrar) Text("No tienes permiso para cobrar. Pídeselo a tu gerente.")

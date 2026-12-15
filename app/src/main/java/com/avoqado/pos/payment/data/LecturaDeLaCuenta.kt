@@ -45,7 +45,8 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
             ) return@mapNotNull null
             PagoDeLaCuenta(
                 paymentId = pago.id,
-                etiqueta = when (pago.method) {
+                // hz:a5bfa5e4:D6: un pago con saldo de tarjeta de regalo se llama así en el ticket, no «Otra forma de pago».
+                etiqueta = if (pago.esSaldoDeTarjeta) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO else when (pago.method) {
                     "CASH" -> "Efectivo"
                     "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
                     "BANK_TRANSFER" -> "Transferencia"

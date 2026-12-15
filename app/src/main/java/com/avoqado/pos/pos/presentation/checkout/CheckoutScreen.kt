@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.checkout
 
+import com.avoqado.pos.giftcards.data.textoDelAbono
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -393,8 +394,13 @@ fun CheckoutScreen(
     // pantalla debe seguir ahí al volver.
     var showPaymentFlow by rememberSaveable { mutableStateOf(false) }
     var tarjetaPreseleccionada by remember { mutableStateOf<com.avoqado.pos.giftcards.data.TarjetaIdentificada?>(null) }
-    var cuentaConSaldoPendiente by remember { mutableStateOf<String?>(null) }
-    var cuentaConSaldoVisible by remember { mutableStateOf<String?>(null) }
+    // hz:a5bfa5e4:D6 (Codex r1 #7): saveable, para que girar la tablet no pierda la cuenta con saldo ni lo que pidió la cajera.
+    var cuentaConSaldoPendiente by rememberSaveable { mutableStateOf<String?>(null) }
+    var cuentaConSaldoVisible by rememberSaveable { mutableStateOf<String?>(null) }
+    var cuentaQueQuedoAbierta by rememberSaveable { mutableStateOf<String?>(null) }
+    // hz:a5bfa5e4:D6 (plan B): del último abono con saldo, el `externalId` de su cuenta (para su comanda al quedar pagada) y lo que pagó.
+    var externalIdDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
+    var avisoDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
     // Desenlace de un cobro que quedó pendiente de OTRA venta. Vive aquí —y no en el flujo
     // de pago— porque el mensaje tiene que sobrevivir al cierre de ese flujo.
     var previousChargeNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -1430,8 +1436,25 @@ fun CheckoutScreen(
         enCobro = showPaymentFlow || mostrarHojaDeTarjetas || ventaDeTarjetas != null || consultaDeTarjeta != null ||
             cuentaConSaldoVisible != null,
     )
+    // hz:a5bfa5e4:D6 (plan B): tras un abono con saldo, la caja pasa directo a la cuenta («Ya pagó $80… · Falta $20 de $100 · Cobrar»);
+    // la comanda y el ticket salen cuando quede pagada. Si la cajera sale sin cobrarlo, un aviso le dice dónde quedó y la deja volver.
     cuentaConSaldoVisible?.let { id ->
-        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, onSalir = { cuentaConSaldoVisible = null })
+        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, externalIdDeLaCuenta = externalIdDelAbono, avisoAlAbrir = avisoDelAbono,
+            onSalirConSaldoPendiente = { cuentaQueQuedoAbierta = id },
+            onSalir = { cierre ->
+                cuentaConSaldoVisible = null; avisoDelAbono = null
+                if (cierre != com.avoqado.pos.payment.presentation.CierreDeCuenta.ABIERTA) externalIdDelAbono = null
+            })
+    }
+    cuentaQueQuedoAbierta?.takeIf { cuentaConSaldoVisible == null }?.let { id ->
+        AvoqadoWarningToast(
+            message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_QUEDO_ABIERTA,
+            onDismiss = { cuentaQueQuedoAbierta = null },
+            durationMs = 8000L,
+            primaryLabel = "Ver cuenta",
+            onPrimary = { cuentaQueQuedoAbierta = null; cuentaConSaldoVisible = id },
+            secondaryLabel = "Cerrar",
+        )
     }
 
     consultaDeTarjeta?.takeIf { hojaDeTarjetas.mosaicoVisible }?.let { (venue, prueba) ->
@@ -2353,6 +2376,7 @@ fun CheckoutScreen(
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
+                alSaltarReciboDeSaldo = { cobro -> externalIdDelAbono = cobro.externalIdDeLaCuenta; avisoDelAbono = cobro.textoDelAbono() },
                 onCreacionIncierta = cartViewModel::marcarCreacionIncierta,
                 onIntentoConTarjeta = cartViewModel::marcarIntentoConTarjeta,
                 onCreacionResuelta = cartViewModel::limpiarCreacionIncierta,

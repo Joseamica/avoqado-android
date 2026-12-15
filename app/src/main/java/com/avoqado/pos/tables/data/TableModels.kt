@@ -481,6 +481,9 @@ data class OrderDetail(
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
     val source: String? = null,
+    /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
+     *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
+    val externalId: String? = null,
 )
 
 @Serializable
@@ -779,6 +782,8 @@ data class OrderDetailPayment(
     val tipAmount: Double = 0.0,
     val status: String = "",
     val method: String? = null,
+    /** El SERVIDOR lo manda desde la 1b de tarjetas de regalo: este pago se hizo con saldo de una tarjeta de regalo. */
+    val esSaldoDeTarjeta: Boolean = false,
 )
 
 @Serializable
