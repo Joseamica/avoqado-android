@@ -2593,15 +2593,28 @@ class CashDrawerRepository @Inject constructor(
 
     // MARK: - Events
 
+    private class QuienYDonde(val staffId: String, val nombre: String, val caja: String?, val sinCaja: Boolean, val sucursal: String)
+
+    /**
+     * Quién y dónde se hace un movimiento de efectivo, leído UNA vez, antes de cualquier espera (H6, Codex r1 #7), y de un golpe: bajo el
+     * candado de [SecureStorage] (entrar, salir y cambiar de sucursal son `@Synchronized` ahí), así que nadie entra ni sale a media
+     * lectura. Por pedazos, una salida en ese instante dejaba el movimiento sin autor, en otra caja o en una cola sin sucursal
+     * (hz:66afeac5:D6, Codex r4 a r6). Si ya no hay nadie adentro, la sucursal viene vacía y no hay caja abierta que encontrar.
+     */
+    private fun quienYDonde(): QuienYDonde = synchronized(secureStorage) {
+        QuienYDonde(staffId, staffName, cajaActual(), enNinguna(), venueId)
+    }
+
     suspend fun addPayIn(amountCents: Int, note: String?): CashDrawerEventEntity? {
-        // Quién lo hizo, leído ANTES de cualquier espera (Codex r1 #7, como el retiro): viaja con la operación (na7ab987).
-        val quien = staffId
-        val nombre = staffName
-        val session = getOpenSession() ?: return null
+        val aqui = quienYDonde()
+        val sucursal = aqui.sucursal
+        val quien = aqui.staffId
+        val nombre = aqui.nombre
+        val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja)) ?: return null
         val event = CashDrawerEventEntity(
             id = UUID.randomUUID().toString(),
             sessionId = session.id,
-            venueId = venueId,
+            venueId = sucursal,
             type = CashDrawerEventType.PAY_IN.name,
             amountCents = amountCents,
             note = note,
@@ -2618,13 +2631,15 @@ class CashDrawerRepository @Inject constructor(
             "PAY_IN", session.id, amountCents, note, event.id, System.currentTimeMillis(),
             arranque = instante.arranque, atMonotonico = instante.ms, autor = quien,
         )
-        encolar(op)
-        val confirmado = fireApiPayIn(amountCents, note, event.id, session.id, quien)
-        if (confirmado != null) quitar(op)
+        encolar(op, sucursal)
+        val confirmado = fireApiPayIn(amountCents, note, event.id, session.id, quien, sucursal)
+        if (confirmado != null) quitar(op, sucursal)
         return confirmado ?: event
     }
 
-    private suspend fun fireApiPayIn(amountCents: Int, note: String?, localEventId: String, sessionId: String, autor: String?): CashDrawerEventEntity? {
+    private suspend fun fireApiPayIn(
+        amountCents: Int, note: String?, localEventId: String, sessionId: String, autor: String?, sucursal: String,
+    ): CashDrawerEventEntity? {
         try {
             val dollars = amountCents / 100.0
             val requestBody = json.encodeToString(
@@ -2634,7 +2649,7 @@ class CashDrawerRepository @Inject constructor(
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
-                .url("$baseUrl/pay-in")
+                .url("${baseUrlDe(sucursal)}/pay-in")
                 .post(requestBody)
                 .build()
 
@@ -2688,15 +2703,12 @@ class CashDrawerRepository @Inject constructor(
         autorizacion: String? = null,
         comprobante: ComprobanteDeRetiro? = null,
     ): ResultadoDelRetiro = withContext(NonCancellable) {
-        // Quién y dónde, leídos UNA vez, antes de cualquier espera (H6). La sucursal va AL FINAL: si la sesión se cierra entre lectura y
-        // lectura ya no hay sucursal y se rechaza, en vez de quedar sin autor o en la caja principal (hz:66afeac5:D6, Codex r4 #1 y r5 #2).
-        val quien = staffId
-        val nombre = staffName
-        val caja = cajaActual()
-        val sinCaja = enNinguna()
-        val sucursal = venueId
+        val aqui = quienYDonde()
+        val sucursal = aqui.sucursal
+        val quien = aqui.staffId
+        val nombre = aqui.nombre
         candadoDelReplay.withLock {
-            val session = (if (sinCaja) null else dao.getOpenSession(sucursal, caja)) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
+            val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja)) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
             val event = CashDrawerEventEntity(
                 id = localId,
                 sessionId = session.id,
