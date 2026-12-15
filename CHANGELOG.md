@@ -51,7 +51,9 @@
   tiempo de la mesa, la app imprimía una vez, no miraba si la hoja había salido y siempre decía «¡Marchando…!». Ahora lo dice sólo
   cuando salió. Si la impresora no contesta, avisa «Todavía no sale la comanda de: Cocina» y sigue insistiendo un par de minutos; si no salió,
   dice «No salió la comanda de: Cocina» y la guarda para imprimirla cuando la impresora vuelva, igual que una ronda. Regresar al plano
-  no la cancela, y tocar otra vez mientras va en camino no saca otra hoja. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  no la cancela, y tocar otra vez mientras va en camino no saca otra hoja. La hoja queda guardada antes de imprimir: si la app se cierra,
+  sale al volver a abrirla. Otro toque manda sólo a la estación que falta; si hay platos nuevos en el tiempo, salen sólo ésos; si ya había
+  salido todo, la hoja dice «REIMPRESIÓN»; y la que sale tarde dice «ATRASADA · se pidió a las 14:07». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La comanda ya no sale dos veces cuando la impresora de cocina falla y la pantalla no contesta (D28).** En una estación
   con impresora Y pantalla de cocina, con la preparación por producto, la comanda que no salió la imprimía la libreta y, hasta
   un minuto después, otra vez como «RESPALDO». Ahora, cuando la libreta imprime la hoja (o la cajera toca «Ya la canté»), la
