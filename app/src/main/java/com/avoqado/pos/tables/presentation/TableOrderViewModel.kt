@@ -339,7 +339,10 @@ class TableOrderViewModel @Inject constructor(
          * permite separar un cheque que todavía no tiene ids de server.
          */
         val externalId: String? = null,
-    )
+    ) {
+        /** El tiempo con que esta línea queda en la cuenta del SERVIDOR (`buildTableRoundRequests`): el mismo de `OrderDetailItem.course`. */
+        val tiempoEnLaCuenta: String? get() = item.serviceCourse.let { if (it == null) course else it.legacyCourse }
+    }
 
     /** Floor snapshot — the header reads covers/openedAt for the active table. */
     val floorTables: StateFlow<List<com.avoqado.pos.tables.data.DiningTable>> = repository.tables
@@ -3169,16 +3172,30 @@ class TableOrderViewModel @Inject constructor(
     fun marcharCourse(course: String?) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
-        val courseItems = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
-        if (courseItems.isEmpty()) {
+        val deLaCuenta = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
+        val enCola = porSincronizarDelTiempo(course)
+        if (deLaCuenta.isEmpty() && enCola.isEmpty()) {
             showMessage("No hay artículos en ese tiempo")
             return
+        }
+        val courseItems = deLaCuenta.map { item ->
+            RoutableItem(
+                orderItemId = llaveEnCocina(item.id, item.externalId),
+                productId = item.productId,
+                categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
+                productName = item.productName ?: "Artículo",
+                quantity = item.quantity,
+                modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
+                notes = item.notes,
+            )
+        } + enCola.map { line ->
+            com.avoqado.pos.tables.data.renglonDeCocinaDeRonda(conCategoriaDelCatalogo(line)).copy(orderItemId = llaveEnCocina(line.item.id, line.externalId))
         }
         val tiempo = course ?: "Inmediato"
         val sello = "¡MARCHAR $tiempo!"
         val marchados = comandasPendientesStore.yaMarchados()
-        val ids = courseItems.map { it.id }.toSet()
-        val nuevos = courseItems.filterNot { "${it.id}|$tiempo" in marchados }
+        val ids = courseItems.map { it.orderItemId }.toSet()
+        val nuevos = courseItems.filterNot { "${it.orderItemId}|$tiempo" in marchados }
         // Algo de este tiempo sigue sin salir: se vuelve a mandar ESO, por el mismo ejecutor que el reloj. Mandar el tiempo completo
         // le repetía la hoja a la estación que sí la recibió. Con productos nuevos además, salen los nuevos y el reloj sigue con lo otro.
         val faltan = comandasPendientesStore.pendientes.value.mapNotNull { it.trabajo }
@@ -3197,37 +3214,27 @@ class TableOrderViewModel @Inject constructor(
         }
         val enVuelo = comandaDispatcher.marchasEnVuelo
         val clave = "${session.orderId}|$tiempo"
-        if (enVuelo[clave]?.isActive == true) {
+        // Por todos sus ids: la mesa abierta sin red pudo sincronizar con la hoja en camino.
+        if (session.idsDeLaOrden.any { enVuelo["$it|$tiempo"]?.isActive == true }) {
             showMessage("$tiempo ya se está mandando a cocina")
             return
         }
         // Ya había salido todo: es otra hoja de lo mismo y lo dice, para que la cocina no lo prepare dos veces.
         val repetida = nuevos.isEmpty()
         val envio = nuevos.ifEmpty { courseItems }
-        val marcas = envio.map { "${it.id}|$tiempo" }.toSet()
+        val marcas = envio.map { "${it.orderItemId}|$tiempo" }.toSet()
         // Con esto sale sólo si no salió en el momento (la vuelve a mandar el reloj, otro toque o la app al reabrirse).
         val atrasada = listOf(
             com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + "ATRASADA · se pidió a las " +
                 com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
         )
         val apartado = java.util.concurrent.atomic.AtomicReference<com.avoqado.pos.printing.data.TrabajoPendiente?>()
-        val lineas = envio.map { item ->
-            RoutableItem(
-                orderItemId = item.id,
-                productId = item.productId,
-                categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
-                productName = item.productName ?: "Artículo",
-                quantity = item.quantity,
-                modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
-                notes = item.notes,
-            )
-        }
         val job = comandaDispatcher.despacharEnFondo(
             venueId = vId,
             orderNumber = session.orderNumber,
             pedidos = listOf(
                 com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
-                    lines = lineas,
+                    lines = envio,
                     orderType = "${session.etiqueta} · $sello" + if (repetida) " · REIMPRESIÓN" else "",
                     omitirSinComanda = true,
                     // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir sigue pendiente lo que falta.
@@ -3321,11 +3328,33 @@ class TableOrderViewModel @Inject constructor(
         return line.copy(item = line.item.copy(categoryId = categoria))
     }
 
+    /** Cómo se reconoce un renglón marchado: por la llave de su ronda, que no cambia al sincronizar (el id sí: el del carrito ≠ el del SERVIDOR). */
+    private fun llaveEnCocina(id: String, externalId: String?): String = externalId?.takeIf { rondaDe(it) != null } ?: id
+
+    /**
+     * hz:ffa5d034:D4: los platillos de ese tiempo que ya se mandaron a cocina y siguen «Por sincronizar» en ESTA cuenta. Fuera:
+     * - lo de una ronda que el SERVIDOR rechazó;
+     * - lo que la cuenta ya trae, o que ya no trae recién leída aunque su ronda se confirmó (otra caja lo anuló);
+     * - lo que se libera por producto en «Ver preparación y liberar» ([PreparationServiceScreen]);
+     * - lo de otra cuenta, si el borrador de ésta no se pudo leer y en memoria sigue el de la anterior.
+     */
+    internal fun porSincronizarDelTiempo(course: String?): List<PendingLine> {
+        if (draftScope?.second !in tableSession.current()?.idsDeLaOrden.orEmpty()) return emptyList()
+        val enLaCuenta = _check.value?.items?.mapNotNull { it.externalId }?.toSet().orEmpty()
+        return _queued.value.filter { line ->
+            val ronda = rondaDe(line.externalId)
+            line.tiempoEnLaCuenta == course && line.item.type is CartItemType.ProductItem && line.item.quantity > 0 &&
+                line.item.serviceCourse?.preparationVersion != 1 && line.externalId !in enLaCuenta &&
+                ronda !in _rondasRechazadas.value && !(cuentaAlDiaAqui && ronda in rondasConfirmadas)
+        }
+    }
+
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
      *  enviados de ese curso como líneas PENDIENTES (nueva ronda). */
     fun repeatCourse(course: String?) {
         if (cuentaCerrada()) return
-        val courseItems = _check.value?.items?.filter { it.course == course && it.productId != null } ?: emptyList()
+        val courseItems = _check.value?.items?.filter { it.course == course && it.productId != null }.orEmpty() +
+            porSincronizarDelTiempo(course).map { com.avoqado.pos.tables.data.comoRenglonDeLaCuenta(it) }
         if (courseItems.isEmpty()) {
             showMessage("No hay artículos en ese tiempo")
             return
