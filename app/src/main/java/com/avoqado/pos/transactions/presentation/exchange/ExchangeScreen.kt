@@ -188,7 +188,7 @@ fun ExchangeScreen(viewModel: ExchangeViewModel, onClose: () -> Unit,
                 else CustomersView(viewModel = customers,
                     onCustomerSelected = { payments.chooseCustomer(it); pickingCustomer = false },
                     onDismiss = { pickingCustomer = false }, onCreateCustomer = { altaDelFormulario = null; createSearch = it },
-                    canCreateCustomer = payments.canCreateCustomer)
+                    crearCliente = payments.crearCliente)
             }
         }
     }

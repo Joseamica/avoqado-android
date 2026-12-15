@@ -1185,7 +1185,8 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Box(Modifier.fillMaxSize()) {
-                if (createSearch != null && viewModel.canCreateCustomerForAssignment) {
+                // hz:a3cf9914:D28: con candado el formulario también se abre (después del PIN).
+                if (createSearch != null && viewModel.crearClienteParaAsignar != ActionVisibility.HIDDEN) {
                     val search = createSearch.orEmpty()
                     CreateCustomerView(
                         viewModel = customers,
@@ -1202,7 +1203,7 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
                         onCustomerSelected = viewModel::chooseCustomer,
                         onDismiss = viewModel::cancelCustomerAssignment,
                         onCreateCustomer = { altaDelFormulario = null; createSearch = it },
-                        canCreateCustomer = viewModel.canCreateCustomerForAssignment && online,
+                        crearCliente = if (online) viewModel.crearClienteParaAsignar else ActionVisibility.HIDDEN,
                     )
                 }
             }

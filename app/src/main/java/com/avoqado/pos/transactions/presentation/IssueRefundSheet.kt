@@ -1208,7 +1208,7 @@ fun IssueRefundSheet(
                 else com.avoqado.pos.customers.presentation.CustomersView(viewModel = clientes,
                     onCustomerSelected = { saldo.escoger(it); escogiendoCliente = false },
                     onDismiss = { escogiendoCliente = false }, onCreateCustomer = { altaDelFormulario = null; altaDesde = it },
-                    canCreateCustomer = saldo.puedeCrearCliente)
+                    crearCliente = saldo.crearCliente)
             }
         }
     }

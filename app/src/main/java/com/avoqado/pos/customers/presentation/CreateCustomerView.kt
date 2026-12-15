@@ -29,6 +29,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -90,6 +91,8 @@ fun CreateCustomerView(
     LaunchedEffect(desenlace) {
         desenlace?.cliente?.let { onAlta(null); alCrear(it) }
     }
+    // hz:a3cf9914:D28: el formulario se va (X, atrás, guardado, la hoja): suelta la autorización de su PIN y retira su teclado.
+    DisposableEffect(Unit) { onDispose { viewModel.cerrarAlta() } }
 
     // W-2 (A5): lo tecleado sobrevive a girar (el formulario restaurado no se ve vacío ni pierde lo escrito si el alta se rechaza).
     // Lo que se trajo de la búsqueda sólo siembra el formulario la primera vez.
@@ -253,6 +256,16 @@ fun CreateCustomerView(
                 .padding(horizontal = horizontalPadding),
         ) {
             Spacer(modifier = Modifier.height(if (denseMode) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.md))
+
+            // hz:a3cf9914:D28: cancelaron el teclado (o el PIN renovado no sirvió): gris, sin rojo, y «Guardar» lo vuelve a pedir.
+            if (desenlace?.sinAutorizar == true) {
+                Text(
+                    "Se necesita autorización",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
+                )
+            }
 
             Button(
                 onClick = {

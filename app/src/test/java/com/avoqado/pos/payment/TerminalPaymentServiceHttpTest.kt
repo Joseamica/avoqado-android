@@ -935,6 +935,46 @@ class TerminalPaymentServiceHttpTest {
         server.takeRequest()
         assertEquals("el reintento lleva el token del gerente", "tok-gerente", server.takeRequest().getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER))
     }
+
+    @Test
+    fun `D28 con el PIN el 503 de admision del reenvio se sigue reintentando con el MISMO requestId y cobra`() = runBlocking {
+        // hz:a3cf9914:D28: el reenvío con el PIN sale marcado (encabezado propio). El reintento de admisión del cobro lee su
+        // 503 igual que siempre: la marca no le cambia nada.
+        val gerente = object : com.avoqado.pos.core.data.network.ManagerOverrideCoordinator(mockk(relaxed = true)) {
+            override fun awaitToken(permission: String, rafaga: String?, vivo: () -> Boolean): String? = "tok-gerente"
+        }
+        val conOverride = TerminalPaymentService(
+            secureStorage,
+            OkHttpClient.Builder()
+                .addInterceptor(ForbiddenInterceptor(com.avoqado.pos.core.data.network.ErrorNotifier(), gerente))
+                .build(),
+        )
+        conOverride.baseUrl = service.baseUrl
+        val ids = mutableListOf<String>()
+        val tokens = mutableListOf<String?>()
+        server.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse {
+                if (request.method == "GET") return MockResponse().setResponseCode(404)
+                ids += org.json.JSONObject(request.body.readUtf8()).getString("requestId")
+                tokens += request.getHeader(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER)
+                return when (ids.size) {
+                    1 -> MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(
+                        """{"error":"Forbidden","message":"Permission 'payments:create' required","required":"payments:create","userRole":"WAITER","overridable":true}""",
+                    )
+                    2 -> MockResponse().setResponseCode(503)
+                        .setBody("""{"success":false,"code":"TERMINAL_PAYMENT_ADMISSION_RETRY","message":"Vuelve a intentarlo"}""")
+                    else -> MockResponse().setBody("""{"success":true,"status":"success","paymentId":"pay-1"}""")
+                }
+            }
+        }
+
+        val r = conOverride.sendPaymentToTerminal(terminalId = "t1", amountCents = 25)
+
+        assertTrue("$r", r is TerminalPaymentResult.Success)
+        assertEquals(3, ids.size)
+        assertEquals("los tres POST son el mismo cobro", 1, ids.toSet().size)
+        assertEquals(listOf(null, "tok-gerente"), tokens.take(2))
+    }
     // ══════════════════════════════════════════════════════════════════════════════════════
     // La declaración del cajero, contra un SERVIDOR REAL. Las del ViewModel sustituyen el
     // servicio entero, así que no ven nada de esto — crítica de Codex que resultó exacta: un
