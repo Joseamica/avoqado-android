@@ -365,6 +365,7 @@ private fun MainScaffold(
     // El cobro se abre en un Dialog que NO cubre la pantalla completa: sin esto
     // el tab bar asomaba por debajo y era tocable a media transacción.
     val isPaying by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
+    val cobroDeCobrarAbierto by com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.collectAsState()
     // Session invalidation clears RoleManager's storage before AppState can
     // remove this scaffold. Capture permissions once so tabs, start route and
     // registered destinations cannot describe different instants mid-frame.
@@ -571,6 +572,8 @@ private fun MainScaffold(
     }
 
     val isExchanging = currentDestination?.route == EXCHANGE_ROUTE
+    val cobrandoEnCobrar = PestanaDeLaBarra.cobrandoEnCobrar(
+        cobroDeCobrarAbierto, currentDestination?.route, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     var cuentaConSaldoDeArranque by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
@@ -637,7 +640,7 @@ private fun MainScaffold(
             bottomBar = {
                 // Durante el cobro el tab bar se esconde: el diálogo del pago no
                 // cubre la pantalla completa y este quedaba asomando y tocable.
-                if (!isPaying && !isExchanging) TabletTabBar(
+                if (!isPaying && !isExchanging && !cobrandoEnCobrar) TabletTabBar(
                     visibleTabs = graphVisibleTabs,
                     selectedTab = selectedTab,
                     onTabSelected = { tab -> tocarPestana(tab) },
@@ -973,7 +976,7 @@ private fun MainScaffold(
                 // muestra, porque asoma por debajo del diálogo del pago.
                 // Pegada a la orilla, sin el relleno de la barra del sistema (ver TabletTabBar):
                 // si el cajero la asoma con un deslizón, se encima unos segundos y se va sola.
-                if (!isPaying && !isExchanging) NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
+                if (!isPaying && !isExchanging && !cobrandoEnCobrar) NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
                     graphVisibleTabs.forEach { tab ->
                         val selected = tab == pestanaMarcada
                         NavigationBarItem(

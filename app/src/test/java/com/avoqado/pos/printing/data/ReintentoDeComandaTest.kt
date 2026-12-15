@@ -343,6 +343,22 @@ class ReintentoDeComandaTest {
         }
     }
 
+    /** hz:d97109a2:D3: la «estación» de una impresora de la caja es del aparato: el SERVIDOR no la conoce. */
+    @Test
+    fun `D3 una impresora de la caja se reporta sin estacion`() = runTest {
+        val reporte = mockk<ReporteDeComandas>(relaxed = true)
+        val deLaCaja = planes.take(1).map { it.copy(stationId = "impresora:2") }
+        val printer = ComandaPrinterFalso(resultados = List(6) {
+            ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "timeout",
+                failedStations = listOf("Barra"), failedPlans = deLaCaja)
+        })
+        val sut = ReintentoDeComanda(printer.comandaPrinter, esperar = { }, reporteDeComandas = reporte)
+
+        sut.insistir(deLaCaja, config, "ORD-1", "En tienda", null, emptyMap(), venueId = "venue-1", orderId = "order-1")
+
+        coVerify(exactly = 1) { reporte.reportar("venue-1", "order-1", "ORD-1", any(), any(), stationId = null, printerId = null) }
+    }
+
     @Test
     fun `una estacion SALTADA sin failedPlans reporta AGREGADO en vez de no reportar nada`() = runTest {
         val reporte = mockk<ReporteDeComandas>(relaxed = true)
