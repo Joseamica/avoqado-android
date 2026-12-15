@@ -23,6 +23,7 @@ import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
+import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.OrderDetailModifier
@@ -670,6 +671,23 @@ class TableOrderReprintComandasTest {
         puerta.complete(Unit)
 
         coVerify(timeout = 5_000, exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+    }
+
+    /** Con internet lento la otra cuenta tarda en cargar: sus productos no pueden ser todavía los de la anterior. */
+    @Test
+    fun `al cambiar de cuenta no se marchan los platos de la anterior con el folio nuevo`() = runTest {
+        var cargas = 0
+        val vm = buildVm(readOrder = {
+            if (cargas++ > 0) kotlinx.coroutines.awaitCancellation()
+            Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = platoFuerte))
+        })
+        assertNotNull("la primera cuenta ya cargó", vm.check.value)
+
+        assertNotNull(vm.switchToCheck(OpenCheckSummary(id = "o2", orderNumber = "ORD-2")))
+        vm.marcharCourse("Plato fuerte")
+
+        assertEquals("No hay artículos en ese tiempo", vm.actionMessage.value)
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
     @Test

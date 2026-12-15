@@ -2696,6 +2696,8 @@ class TableOrderViewModel @Inject constructor(
         val next = if (mismaCuenta) candidate.also { tableSession.start(it) }
             else tableSession.abrirDesdePiso(scopedVenue, candidate) ?: return null
         clearPending()
+        // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
+        if (!mismaCuenta) _check.value = null
         _actionMessage.value = null
         invalidateBlockedNotice()
         loadCheck()
@@ -3199,7 +3201,11 @@ class TableOrderViewModel @Inject constructor(
                 ),
             ),
             orderId = session.orderId.takeUnless { session.isProvisional },
-            alCambiarEstado = { avisarMarcha(session, tiempo, it) },
+            alCambiarEstado = {
+                // Ya hay respuesta: otro toque vuelve a servir aunque el reporte al SERVIDOR siga en camino (hasta 5 s sin internet).
+                if (it !is com.avoqado.pos.printing.data.EstadoDeComanda.Insistiendo) enVuelo.remove(clave)
+                avisarMarcha(session, tiempo, it)
+            },
         )
         enVuelo[clave] = job
         job.invokeOnCompletion { enVuelo.remove(clave, job) }
