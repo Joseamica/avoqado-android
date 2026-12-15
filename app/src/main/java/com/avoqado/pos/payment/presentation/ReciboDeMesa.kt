@@ -7,6 +7,7 @@ import com.avoqado.pos.printing.data.model.PagoDelTicket
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.presentation.renglonesDePreCuenta
+import com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA
 
 internal fun ReceiptData.conDatosDeLaMesa(
     detalle: OrderDetail,
@@ -72,7 +73,7 @@ internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoD
     val cuenta = fresca.comoEstadoDeLaCuenta()?.takeIf { it.pagada && it.cierre == null && it.admitePagoMixto } ?: return null
     if (cuenta.pagos.none { it.paymentId == pagoDeEsteCobro }) return null
     // Codex r4 #4: el anticipo de una reserva pagado en línea viaja aparte de `payments`; también es una parte de lo pagado.
-    val anticipo = fresca.pagadoEnLineaCents?.takeIf { it > 0 }?.let { PagoDelTicket("Pagado en línea", it) }
+    val anticipo = fresca.pagadoEnLineaCents?.takeIf { it > 0 }?.let { PagoDelTicket(PAGADO_EN_LINEA, it) }
     val pagos = listOfNotNull(anticipo) + cuenta.pagos.map { p ->
         if (p.paymentId != pagoDeEsteCobro) PagoDelTicket(p.etiqueta, p.montoCents)
         else PagoDelTicket(
