@@ -2067,7 +2067,7 @@ class ComandaDispatcherTest {
         val sinCocina = PrintConfig(stations = listOf(tiendaSinComanda, StationInfo(id = "st_off", name = "Off", printerId = null, active = false)))
         every { printConfigRepository.getCurrentConfig() } returns sinCocina
         every { printerService.savedPrinters } returns MutableStateFlow(emptyList())
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), copiasPendientes = any()) } returns
             ComandaPrinter.Result(attempted = 0, printed = 0, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("SIN ESTACIÓN"))
         suspend fun estado(callar: Boolean?) = (
             if (callar == null) {
