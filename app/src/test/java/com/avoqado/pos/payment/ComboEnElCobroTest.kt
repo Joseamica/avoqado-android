@@ -1610,7 +1610,7 @@ class ComboEnElCobroTest {
         assertTrue("el cobro se cierra solo", paymentViewModel.debeSalir.value)
         val corregido = paymentViewModel.tomarTotalCambiado()
         assertEquals(carritoConCombo.identidadDeVenta, corregido?.identidadDeVenta)
-        assertEquals("el aviso dirá que ese pago no se registró", true, corregido?.pagadoPorFuera)
+        assertEquals("el aviso dirá que ESE pago (\$100, lo que vio la clienta) no se registró", 10000, corregido?.pagadoPorFueraCents)
         assertNull("el SERVIDOR no creó nada: el premio se queda en el carrito", paymentViewModel.tomarPremioTrasSalir())
 
         // La cajera toca «Cobrar» otra vez: el carrito ya cotizó el total nuevo ($120) y se registra una sola vez, completo.
@@ -1640,7 +1640,7 @@ class ComboEnElCobroTest {
         assertTrue(a.pasos.isEmpty())
         val corregido = paymentViewModel.tomarTotalCambiado()
         assertEquals(7000, corregido?.total?.cambiosDePrecio?.single()?.unitPriceCents)
-        assertEquals(true, corregido?.pagadoPorFuera)
+        assertEquals(10000, corregido?.pagadoPorFueraCents)
     }
 
     /** En la caja (efectivo y terminal) la corrección no habla de un pago hecho por fuera: no lo hubo. */
@@ -1651,7 +1651,8 @@ class ComboEnElCobroTest {
         cobrarEnEfectivo(carritoConCombo)
         advanceUntilIdle()
 
-        assertEquals(false, paymentViewModel.tomarTotalCambiado()?.pagadoPorFuera)
+        val corregido = requireNotNull(paymentViewModel.tomarTotalCambiado())
+        assertNull(corregido.pagadoPorFueraCents)
     }
 
     /** Lo normal: el total coincide. El cobro se aparta en disco ANTES del `/pay`, con su folio, su importe y su llave. */

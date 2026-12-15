@@ -1206,7 +1206,7 @@ class PaymentFlowViewModel @Inject constructor(
     private fun guardarTotalCambiado(t: com.avoqado.pos.pos.data.model.TotalCambiado, cart: CartState, pagadoPorFuera: Boolean) {
         cambiosDeEstaVenta = acumularCambiosDePrecio(cambiosDeEstaVenta, t.cambiosDePrecio)
         totalCambiadoPorEntregar = com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro(
-            cart.identidadDeVenta, t.copy(cambiosDePrecio = cambiosDeEstaVenta), pagadoPorFuera = pagadoPorFuera,
+            cart.identidadDeVenta, t.copy(cambiosDePrecio = cambiosDeEstaVenta), pagadoPorFueraCents = cart.totalCents.takeIf { pagadoPorFuera },
         )
         cerradoPorElTotal = true
     }

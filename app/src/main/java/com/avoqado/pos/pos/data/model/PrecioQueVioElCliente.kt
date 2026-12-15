@@ -165,8 +165,11 @@ fun conDescuentosVigentes(items: List<CartItem>, vigentes: List<DescuentoVigente
 data class TotalCambiadoDelCobro(
     val identidadDeVenta: String,
     val total: TotalCambiado,
-    /** Dirección B (hz:ca384958:D3): el cliente ya había pagado por fuera de la caja; el aviso dice que ESE pago no se registró. */
-    val pagadoPorFuera: Boolean = false,
+    /**
+     * Dirección B (hz:ca384958:D3): el total que vio el cliente, si ya lo pagó por fuera de la caja (null = se cobraba aquí): el aviso dice
+     * que ESE pago no se registró. Lo trae el cobro: al salir el alta, el carrito vivo ya no tiene la cotización (Codex r5 #1).
+     */
+    val pagadoPorFueraCents: Int? = null,
 )
 
 /** El aviso del 409 de una venta con combo que el cliente ya pagó por fuera: nada se registró y la diferencia se arregla con él. */

@@ -587,29 +587,23 @@ class CombosEnElCarritoTest {
         descuentos = emptyList(), cambiosDePrecio = emptyList(), codigoDelPremio = "STAMP_REWARD_AMOUNT_CHANGED"))
 
     /**
-     * Codex rumbo A r2 #1 (la otra mitad): S4 rechaza dentro del 409 (`applied:false`): «Usar sin Limonada» aceptado y, entre la cotización
-     * y el alta, la Limonada ya cabe (p. ej. cambió su categoría en el panel). La v5: el camino de hoy, el premio sale del carrito y no se
-     * gasta. Sin «Usar sin …», el mismo «no» del combo (su importe cambió con el catálogo) deja el premio y «Cobrar» cotiza otra vez.
+     * S4 rechaza dentro del 409 (`applied:false`): «Usar sin Limonada» aceptado y, entre la cotización y el alta, la Limonada ya cabe
+     * (p. ej. cambió su categoría en el panel). Como cualquier otro «no» del combo: no se gastó, el premio se queda en el carrito y
+     * «Cobrar» cotiza otra vez, completo y sin el «Usar sin …» que ya no vale (Codex r5 #1: al salir el alta la cotización ya se borró).
      */
     @Test
-    fun `P1 el 409 de S4 dentro del alta quita el premio con su aviso como hoy, y sin Usar sin el combo se queda y cotiza otra vez`() {
+    fun `P1 el 409 de S4 dentro del alta deja el premio en el carrito y cotiza otra vez sin el Usar sin`() {
         val vm = conSoloElGel()
         assertTrue(vm.usarSinLoQueFalta(requireNotNull(vm.prepararUsarSin())))
         vm.abrirCobro()
+        vm.marcarCreacionIncierta(vm.cartState.value.identidadDeVenta, "alta-1")
         vm.cerrarCobro(noCanjeo(vm.cartState.value.identidadDeVenta), premioTrasSalir = null)
 
         val s = vm.cartState.value
-        assertNull("el premio sale del carrito; no se gastó", s.pendingStampReward)
-        assertNull(s.cotizacionDelCombo)
-        assertTrue(vm.avisoDelTotal.value.orEmpty().startsWith("El premio no se aplicó: El premio ahora descuenta \$115.00"))
-        assertFalse("sin premio, «Cobrar» ya no cotiza", vm.comboDetieneElCobro())
-
-        val completoVm = completoEnElCarrito()
-        completoVm.abrirCobro()
-        completoVm.cerrarCobro(noCanjeo(completoVm.cartState.value.identidadDeVenta), premioTrasSalir = null)
-        assertEquals("rw1", completoVm.cartState.value.pendingStampReward?.id)
-        assertEquals(com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO, completoVm.avisoDelTotal.value)
-        assertTrue(completoVm.comboDetieneElCobro())
+        assertEquals("rw1", s.pendingStampReward?.id)
+        assertNull("el «Usar sin …» aceptado ya no vale", s.cotizacionDelCombo)
+        assertEquals(com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO, vm.avisoDelTotal.value)
+        assertTrue(vm.comboDetieneElCobro())
     }
 
     @Test
@@ -636,8 +630,12 @@ class CombosEnElCarritoTest {
     fun `P1 Direccion B - el 409 de un pago hecho por fuera dice que no se registro y que arregle la diferencia`() {
         val vm = completoEnElCarrito()
         val antes = com.avoqado.pos.core.util.formatMoney(vm.cartState.value.totalCents / 100.0)
+        val sinPremio = com.avoqado.pos.core.util.formatMoney(vm.cartState.value.copy(cotizacionDelCombo = null).totalCents / 100.0)
+        assertTrue("el caso distingue el total que vio la clienta del total sin el premio", antes != sinPremio)
+        val visto = vm.cartState.value.totalCents
         vm.abrirCobro()
-        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta).copy(pagadoPorFuera = true), premioTrasSalir = null)
+        vm.marcarCreacionIncierta(vm.cartState.value.identidadDeVenta, "alta-1") // Codex r5 #1: al salir el alta se borra la cotización
+        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta).copy(pagadoPorFueraCents = visto), premioTrasSalir = null)
 
         assertEquals("rw1", vm.cartState.value.pendingStampReward?.id)
         assertTrue("«Cobrar» cotiza otra vez", vm.cartState.value.comboSinCotizar)
@@ -652,8 +650,10 @@ class CombosEnElCarritoTest {
         val lineaDelGel = vm.cartState.value.items.first { (it.type as? CartItemType.ProductItem)?.productId == "p-gel" }.id
         val cambio = com.avoqado.pos.pos.data.model.CambioDePrecio(
             externalId = lineaDelGel, productId = "p-gel", productName = "Gel", displayedUnitPriceCents = 8000, unitPriceCents = 7000)
+        val visto = vm.cartState.value.totalCents
         vm.abrirCobro()
-        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta, listOf(cambio)).copy(pagadoPorFuera = true), premioTrasSalir = null)
+        vm.marcarCreacionIncierta(vm.cartState.value.identidadDeVenta, "alta-1")
+        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta, listOf(cambio)).copy(pagadoPorFueraCents = visto), premioTrasSalir = null)
 
         assertEquals(com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(listOf(cambio)) + "\n" +
             "El total ya no es $antes y el pago que ya hizo el cliente todavía no se registra. " +
