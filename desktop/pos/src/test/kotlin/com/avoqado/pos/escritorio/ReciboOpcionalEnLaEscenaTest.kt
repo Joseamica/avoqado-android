@@ -6,12 +6,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.customerdisplay.CustomerContent
@@ -85,5 +88,82 @@ class ReciboOpcionalEnLaEscenaTest {
         // Sin pantalla táctil (el camino del QR) tampoco.
         state.setTouchCapable(false)
         soloGraciasYTotal()
+    }
+
+    private fun tactil() = CustomerDisplayState().apply { setPresenting(true); setCustomerCaptureEnabled(true); setTouchCapable(true) }
+
+    /** hz:7fab3d27:D1 (Codex r4 #1): otra venta cambia el «Gracias» mientras el cliente teclea su número: no se queda para ese ticket. */
+    @Test fun `el numero que teclea el cliente no se queda para el ticket de otra venta`() = runComposeUiTest {
+        val state = tactil()
+        state.show(CustomerContent.Done(totalCents = 15_000, receiptUrl = "https://b"))
+        mainClock.autoAdvance = false
+        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithText("WhatsApp").performClick()
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithText("Tu WhatsApp").assertExists()
+
+        state.show(CustomerContent.Done(totalCents = 10_000, receiptUrl = "https://a"))
+        mainClock.advanceTimeBy(1_000)
+        onAllNodesWithText("Tu WhatsApp").assertCountEquals(0)
+        onNodeWithText("¿Cómo quieres tu ticket?").assertExists()
+    }
+
+    /** hz:7fab3d27:D1: cerrada la mesa, el cobro que mandaba el ticket ya no existe: queda el QR, sin opciones que no responden. */
+    @Test fun `sin cobro que lo mande queda el QR sin las opciones de envio`() = runComposeUiTest {
+        val state = tactil()
+        val mesa = object : com.avoqado.pos.customerdisplay.CobroALaVista { override fun volverALaVista() = Unit }
+        state.show(CustomerContent.Done(totalCents = 12_345, receiptUrl = "https://x"), de = mesa)
+        mainClock.autoAdvance = false
+        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithText("WhatsApp").assertExists()
+        state.olvidar(mesa)
+        mainClock.advanceTimeBy(1_000)
+        onAllNodesWithText("WhatsApp").assertCountEquals(0)
+        onNodeWithText("Escanea tu ticket", substring = true).assertExists()
+    }
+
+    /** hz:7fab3d27:D1 (Codex r3 #3, r4 #2): el toque que llega cuando la caja ya cambió de paso o de venta no cuenta. */
+    @Test fun `un toque sobre lo que ya no esta en pantalla no cuenta`() = runComposeUiTest {
+        val state = tactil()
+        val opciones = listOf(com.avoqado.pos.customerdisplay.TipOption(10, 1_000), com.avoqado.pos.customerdisplay.TipOption(15, 1_500))
+        state.show(CustomerContent.Tip(10_000, opciones, selectedTipCents = null))
+        var propinas = 0
+        mainClock.autoAdvance = false
+        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = { propinas++ }) } }
+        mainClock.advanceTimeBy(1_000)
+        val sinPropina = onNodeWithText("Sin propina").fetchSemanticsNode().let { nodo ->
+            generateSequence(nodo) { it.parent }.firstNotNullOf { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsActions.OnClick) }.action!!
+        }
+        state.show(CustomerContent.Tip(20_000, opciones, selectedTipCents = null)) // otra venta, y todavía no se vuelve a dibujar
+        sinPropina()
+        kotlin.test.assertEquals(0, propinas)
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithText("Sin propina").performClick() // ya dibujada: sí cuenta
+        mainClock.advanceTimeBy(1_000)
+        kotlin.test.assertEquals(1, propinas)
+    }
+
+    /** hz:7fab3d27:D1 (Codex r6 #1): el dedo baja en la propina de B, la caja vuelve a A, y el cliente suelta: no es la propina de A. */
+    @Test fun `un dedo que ya estaba abajo no toca la propina de otra venta al soltar`() = runComposeUiTest {
+        fun cobro() = object : com.avoqado.pos.customerdisplay.CobroALaVista { override fun volverALaVista() = Unit }
+        val state = tactil()
+        val opciones = listOf(com.avoqado.pos.customerdisplay.TipOption(10, 1_000))
+        state.show(CustomerContent.Tip(10_000, opciones, selectedTipCents = null, de = cobro()))
+        var propinas = 0
+        mainClock.autoAdvance = false
+        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = { propinas++ }) } }
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithText("Sin propina").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(100)
+        state.show(CustomerContent.Tip(10_000, opciones, selectedTipCents = null, de = cobro()))
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Sin propina").performTouchInput { up() }
+        mainClock.advanceTimeBy(500)
+        kotlin.test.assertEquals(0, propinas)
+        onNodeWithText("Sin propina").performClick()
+        mainClock.advanceTimeBy(500)
+        kotlin.test.assertEquals(1, propinas)
     }
 }
