@@ -2,11 +2,13 @@ package com.avoqado.pos.payment.presentation
 
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
+import com.avoqado.pos.payment.data.etiquetaEnElPapel
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.printing.data.model.PagoDelTicket
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.presentation.renglonesDePreCuenta
+import com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA
 
 internal fun ReceiptData.conDatosDeLaMesa(
     detalle: OrderDetail,
@@ -16,6 +18,8 @@ internal fun ReceiptData.conDatosDeLaMesa(
     val bruto = detalle.subtotal.aCentavos().coerceAtLeast(0)
     return copy(
         orderNumber = detalle.orderNumber.takeIf { it.isNotBlank() } ?: orderNumber,
+        // Codex r7 #4: en una mesa «Atendió» es su mesero según esta misma lectura; así el ticket y su copia dicen el mismo nombre.
+        cashierName = detalle.waiter?.name?.takeIf { detalle.esDeMesa == true && it.isNotBlank() } ?: cashierName,
         items = renglonesDePreCuenta(detalle.items),
         subtotal = bruto,
         taxAmount = detalle.addedTaxAmount.aCentavos(),
@@ -32,34 +36,6 @@ internal fun ReceiptData.conDatosDeLaMesa(
         pagos = pagos,
         cashRoundingCents = 0,
     )
-}
-
-/**
- * hz:a5bfa5e4:D6 (plan B): el ticket de una venta de Cobrar que nació de un abono con saldo, al quedar pagada con [base] (el ticket de ESTE
- * cobro): los productos de la cuenta y cada forma de pago, lo de antes de la cuenta guardada y lo de este cobro de [base]. Sin red de por
- * medio: [detalle] es la lectura con que se abrió este cobro. null = la cuenta no trae su saldo; sale [base] como siempre.
- */
-internal fun reciboDeCuentaLiquidada(
-    base: ReceiptData,
-    detalle: OrderDetail,
-    pagoDeEsteCobro: String?,
-    method: com.avoqado.pos.payment.data.model.PaymentMethod,
-    etiquetaManual: String?,
-): ReceiptData? {
-    val antes = detalle.comoEstadoDeLaCuenta() ?: return null
-    val este = PagoDelTicket(
-        etiqueta = etiquetaManual ?: method.displayName,
-        montoCents = base.total,
-        recibidoCents = base.cashTendered,
-        cambioCents = base.changeAmount,
-        ultimos4 = base.cardLastFour,
-        redondeoCents = base.cashRoundingCents,
-    )
-    val deAntes = antes.pagos.filter { it.paymentId != pagoDeEsteCobro }.map { PagoDelTicket(it.etiqueta, it.montoCents) }
-    // Codex r3 #3: [detalle] es la lectura de ANTES de este cobro: su total y su propina todavía no traen la propina de este cobro.
-    val propinaDeEste = base.tipAmount ?: 0
-    return base.conDatosDeLaMesa(detalle,
-        antes.copy(totalCents = antes.totalCents + propinaDeEste, propinaPagadaCents = antes.propinaPagadaCents + propinaDeEste), deAntes + este)
 }
 
 /** hz:a5bfa5e4:D6: los renglones de cocina de una cuenta guardada (sólo productos), con la categoría del catálogo para su estación. */
@@ -85,4 +61,40 @@ internal fun lineasDeCocinaDeLaCuenta(
         externalId = item.externalId,
         orderPromotionId = item.orderPromotionId,
     )
+}
+
+/**
+ * hz:d97109a2:D2 (Codex r1): el ticket final de una cuenta de Más › Cuentas que [pagoDeEsteCobro] dejó pagada, armado con [fresca], la
+ * lectura del SERVIDOR DESPUÉS de este cobro: los productos, el total (con todas las propinas) y cada pago, también los que hizo otra caja
+ * mientras tanto. Sólo lo de ESTE pago (etiqueta, recibido, cambio, últimos 4, redondeo) sale de [base], el ticket de este cobro. null =
+ * no se puede afirmar el ticket de toda la cuenta y sale [base] como siempre: la lectura no dice pagada, no trae este pago, sus pagos
+ * no suman el total, o hay un reembolso (un abono devuelto sigue `COMPLETED` y su devolución viene en negativo, también la de la propina).
+ */
+internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoDeEsteCobro: String?): ReceiptData? {
+    if (pagoDeEsteCobro == null || fresca.payments.any { it.amount < 0 || it.tipAmount < 0 || it.status.contains("REFUND") }) return null
+    // Codex r4 #2: una cuenta de plataforma (Rappi, Uber…) guarda aparte lo que cobra la plataforma y el papel contaría mal el efectivo.
+    val cuenta = fresca.comoEstadoDeLaCuenta()?.takeIf { it.pagada && it.cierre == null && it.admitePagoMixto } ?: return null
+    if (cuenta.pagos.none { it.paymentId == pagoDeEsteCobro }) return null
+    // Codex r4 #4: el anticipo de una reserva pagado en línea viaja aparte de `payments`; también es una parte de lo pagado.
+    val anticipo = fresca.pagadoEnLineaCents?.takeIf { it > 0 }?.let { PagoDelTicket(PAGADO_EN_LINEA, it) }
+    val pagos = listOfNotNull(anticipo) + cuenta.pagos.map { p ->
+        if (p.paymentId != pagoDeEsteCobro) PagoDelTicket(p.etiqueta, p.montoCents)
+        else PagoDelTicket(
+            // La que eligió la cajera («Tarjeta de débito», «Transferencia»…, Codex r4 #3), salvo el saldo de una tarjeta de regalo, que el
+            // SERVIDOR sabe nombrar y en la caja sale como «Tarjeta».
+            etiqueta = p.etiqueta.takeIf { it == com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO } ?: base.paymentMethod ?: p.etiqueta,
+            montoCents = p.montoCents,
+            recibidoCents = base.cashTendered,
+            cambioCents = base.changeAmount,
+            ultimos4 = base.cardLastFour,
+            redondeoCents = base.cashRoundingCents,
+        )
+    // Codex r7 #3: una propina cobrada sola ($0 + $10) también es parte de lo pagado; `comoEstadoDeLaCuenta` no la trae porque no baja la deuda.
+    } + fresca.payments.filter { it.status == "COMPLETED" && it.amount == 0.0 && it.tipAmount > 0 }
+        .map { PagoDelTicket(it.etiquetaEnElPapel(), it.tipAmount.aCentavos()) }
+    if (pagos.size < 2) return null
+    // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar. Un centavo
+    // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`).
+    if (kotlin.math.abs(pagos.sumOf { it.montoCents } - cuenta.totalCents) > 1) return null
+    return base.conDatosDeLaMesa(fresca, cuenta, pagos)
 }

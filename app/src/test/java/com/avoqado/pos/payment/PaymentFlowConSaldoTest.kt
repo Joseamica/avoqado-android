@@ -68,6 +68,7 @@ class PaymentFlowConSaldoTest {
         every { it.products } returns MutableStateFlow(listOf(com.avoqado.pos.pos.data.model.Product(id="catalog",name="Servicio",categoryId="barra")))
     }
     private var cuentaNacida: CuentaNacidaDeSaldo? = null
+    private val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true)
     private val settings = AjustesDeTarjetas(true,emptyList(),1.0,10000.0,sale=VentaPermitida(true))
     @Before fun setUp() {
         val prefsField=storage.javaClass.getDeclaredField("prefs").apply {isAccessible=true}
@@ -171,7 +172,7 @@ class PaymentFlowConSaldoTest {
             customerDisplay=pantallaDelCliente,areaTicketRepository=areas,
             cancelacionDeCobro=mockk(relaxed=true),savedStateHandle=androidx.lifecycle.SavedStateHandle(),tableSession=session,
             syncOutbox=colaDeMesas,connectivityMonitor=network,cobroConSaldo=coordinator,tarjetasRepository=repo,
-            rolesDeSaldo=roles,cobrosLocalesDeSaldo=local,productsRepository=productos)
+            rolesDeSaldo=roles,cobrosLocalesDeSaldo=local,productsRepository=productos,tableServiceRepository=mesas)
         result.startPaymentFlow(cart,customerId=cliente,resumeOrderId=orderId,cuentaDeTarjetas="regalo" in flags,cuentaNacidaDeSaldo=cuentaNacida)
         result.configurarSaldo(ventaViva={cart},foto={cart.aFoto(null)},vaciar={
             val rows=store.delNegocio("a");clearSawDurable=rows.size==1 && rows.single().mandado && rows.single().foto!=null
@@ -1806,6 +1807,10 @@ class PaymentFlowConSaldoTest {
      */
     @Test fun alQuedarPagadaUnaCuentaNacidaDeSaldoSalenSuComandaYSuTicketCompleto()=runTest {
         cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono)
+        // hz:d97109a2:D2: el ticket completo sale de la relectura del SERVIDOR de después del cobro.
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns (cuentaDeUnAbono.copy(paymentStatus="PAID",
+            preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
+            payments=cuentaDeUnAbono.payments+com.avoqado.pos.tables.data.OrderDetailPayment("p",80.0,0.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true)))
         cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
         val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0)))
         assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
@@ -1826,6 +1831,10 @@ class PaymentFlowConSaldoTest {
     /** Codex r3 #3: la propina del cobro que liquida también va en el total del ticket final: total = suma de los pagos. */
     @Test fun elTicketFinalCuadraConLaPropinaDelCobroQueLiquida()=runTest {
         cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono)
+        // hz:d97109a2:D2: el total y la propina salen de la relectura del SERVIDOR de después del cobro.
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns (cuentaDeUnAbono.copy(paymentStatus="PAID",
+            preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(11000,11000,0,1000),
+            payments=cuentaDeUnAbono.payments+com.avoqado.pos.tables.data.OrderDetailPayment("p",80.0,10.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true)))
         cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
         val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0).replace("\"tipAmount\":0","\"tipAmount\":10")))
         assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
@@ -1858,6 +1867,44 @@ class PaymentFlowConSaldoTest {
         assertTrue(lineasDeLaComanda().isEmpty())
         coVerify(exactly=1) { impresora.autoPrintReceipt(any()) }
         assertNull(subject.cobroParcialConSaldo)
+    }
+
+    /** hz:d97109a2:D2: una cuenta de «Pagar después» con un abono de $20 en efectivo (no nació de un saldo). */
+    private val cuentaConAbonoEnEfectivo=cuentaDeUnAbono.copy(
+        payments=listOf(com.avoqado.pos.tables.data.OrderDetailPayment("p0",20.0,0.0,"COMPLETED","CASH")))
+
+    /**
+     * hz:d97109a2:D2: cualquier cuenta con abonos (aquí, una de «Pagar después» con $20 en efectivo, que NO nació de un saldo) que se
+     * termina de cobrar desde Más › Cuentas imprime el ticket de toda la cuenta, con la lectura del SERVIDOR de DESPUÉS del cobro (Codex r1).
+     * La comanda no se repite: ya salió al guardarla.
+     */
+    @Test fun alTerminarDeCobrarCualquierCuentaConAbonosSaleElTicketCompletoSinComanda()=runTest {
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns (cuentaConAbonoEnEfectivo.copy(paymentStatus="PAID",
+            preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
+            payments=cuentaConAbonoEnEfectivo.payments+com.avoqado.pos.tables.data.OrderDetailPayment("p",80.0,0.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true)))
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0)))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        assertTrue(lineasDeLaComanda().isEmpty())
+        val ticket=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coVerify(exactly=1) { impresora.autoPrintReceipt(capture(ticket)) }
+        assertEquals(listOf("Servicio"),ticket.captured.items.map { it.name })
+        assertEquals(listOf(2000,8000),ticket.captured.pagos?.map { it.montoCents })
+        assertEquals(10000,ticket.captured.total)
+    }
+
+    /** hz:d97109a2:D2: si la relectura falla (sin red, SERVIDOR colgado), sale el ticket de este cobro como siempre, no uno inventado. */
+    @Test fun sinLaRelecturaSaleElTicketDeEsteCobro()=runTest {
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns null
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0)))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        val ticket=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coVerify(exactly=1) { impresora.autoPrintReceipt(capture(ticket)) }
+        assertEquals(listOf("Saldo pendiente"),ticket.captured.items.map { it.name })
+        assertTrue(ticket.captured.pagos.isNullOrEmpty())
     }
 
     /** Codex r5 #5: sin estaciones, la comanda de la cuenta sale como la del carrito: un ticket a TODAS las impresoras de cocina. */

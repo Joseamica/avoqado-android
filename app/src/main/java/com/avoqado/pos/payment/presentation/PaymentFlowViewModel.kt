@@ -2183,6 +2183,11 @@ class PaymentFlowViewModel @Inject constructor(
 
     // Manual receipt reprint state
     private var lastReceipt: ReceiptData? = null
+    /**
+     * hz:d97109a2:D2 (Codex r2 #1): el ticket de toda la cuenta que reemplazó a [lastReceipt], con el de este cobro. La terminal no imprime
+     * tickets con varias formas de pago: «Imprimir en la terminal» manda el de este cobro, como antes.
+     */
+    private var reciboFinalYElDeEsteCobro: Pair<ReceiptData, ReceiptData>? = null
 
     private val _printSending = MutableStateFlow(false)
     val printSending: StateFlow<Boolean> = _printSending.asStateFlow()
@@ -2732,7 +2737,8 @@ class PaymentFlowViewModel @Inject constructor(
 
     fun printReceiptOnTerminal() {
         if (_printSending.value && estadoDeImpresionEsMixto) return
-        val receipt = lastReceipt ?: buildReceiptSnapshot()?.also { lastReceipt = it }
+        val receipt = reciboFinalYElDeEsteCobro?.takeIf { it.first === lastReceipt }?.second
+            ?: lastReceipt ?: buildReceiptSnapshot()?.also { lastReceipt = it }
         if (receipt?.pagos != null) return
         val terminalId = selectedTerminalId
         if (receipt == null) {
@@ -3224,7 +3230,7 @@ class PaymentFlowViewModel @Inject constructor(
                     if (pago == null && forma is FormaPreparadaDeMesa.Efectivo &&
                         !cashPaymentRepository.tieneLaFila(intento.llave) && !syncOutbox.tieneElIntento(intento.llave) &&
                         (cuenta.pagada || cuenta.pagos.none {
-                            it.paymentId !in intento.pagosAntesIds && it.montoCents == intento.montoCents && it.etiqueta == "Efectivo"
+                            it.paymentId !in intento.pagosAntesIds && it.montoCents == intento.montoCents && it.esEfectivo
                         })
                     ) {
                         rechazado = PAGO_ANTERIOR_NO_REGISTRADO
@@ -3460,7 +3466,7 @@ class PaymentFlowViewModel @Inject constructor(
     private suspend fun EstadoDeLaCuenta.conDatosLocales(apertura: AperturaMixta): EstadoDeLaCuenta {
         if (!admitePagoMixto || cierre != null) return this
         val sinDatosLocales = pagos.asSequence()
-            .filter { it.etiqueta == "Efectivo" && it.paymentId !in efectivoDePartes }.map { it.paymentId }.toSet()
+            .filter { it.esEfectivo && it.paymentId !in efectivoDePartes }.map { it.paymentId }.toSet()
         val recibidos = try {
             kotlinx.coroutines.withTimeoutOrNull(500) {
                 cashPaymentRepository.efectivoDeAbonosConfirmados(apertura.venueId, apertura.orderId, sinDatosLocales)
@@ -9311,10 +9317,16 @@ class PaymentFlowViewModel @Inject constructor(
         // 🔴 Codex r10 #3 (familia B): la FOTO de esta venta antes de lanzar el trabajo. La impresión y la comanda esperan
         // (hasta ~1 min con reintentos); si mientras tanto empieza otra venta, siguen con SU recibo, SU orden y SU negocio, nunca
         // con los de la venta nueva, y sus avisos no la pisan.
-        val recibo = (reciboDeMesa ?: buildReceiptSnapshot(method, changeCents)?.let { base ->
-            cuentaQueSeLiquida?.let { reciboDeCuentaLiquidada(base, it.detalle, pagoDeEsteCobro, method, manualMethodLabel) } ?: base
-        })?.also { lastReceipt = it }
+        val recibo = (reciboDeMesa ?: buildReceiptSnapshot(method, changeCents))?.also { lastReceipt = it }
         val maquinaDelTicket = cierreDeLaMaquina
+        // hz:d97109a2:D2 (Codex r1): una venta ya empezada (con un abono: el resto desde «Cobrar» o desde Más › Cuentas) que este cobro
+        // deja pagada imprime el ticket de TODA la cuenta, armado
+        // con la lectura del SERVIDOR de después de este cobro (no con la de al abrirlo: otra caja pudo abonar, y la propina y los
+        // reembolsos los sabe él). Sin esa lectura, o si no cuadra, sale el ticket de este cobro como siempre. Un cobro encolado no se
+        // relee. Vale también para la cuenta nacida de un saldo (D6), cuya comanda sigue aparte; una de «Pagar después» ya mandó la suya.
+        // La venta de tarjetas de regalo tiene su propio ticket.
+        val cuentaPorReleer = (cuentaQueSeLiquida?.detalle?.id ?: createdOrderId?.takeIf { continuaVentaPartida && !cuentaDeTarjetas.value })
+            ?.takeIf { reciboDeMesa == null && !esAbono && servidorLaTiene }
         val ordenDeLaComanda = createdOrderId
         val negocioDeLaComanda = secureStorage.venueId
         val venta = ventaEnCurso
@@ -9326,12 +9338,27 @@ class PaymentFlowViewModel @Inject constructor(
                 // la fila dice al imprimir). Sin comanda a cocina ni cajón: la venta de la máquina no lleva comanda en la 1a (recorte R3).
                 maquinaDeEfectivo?.imprimirPapelDelFolio(maquinaDelTicket.referenceCC, recibo)
                 return@launch
+            } else if (cuentaPorReleer != null && recibo != null) {
+                // El ticket va en su propio trabajo: la comanda no espera a la relectura (Codex r2 #2), y la relectura arranca antes del
+                // cajón para que una impresora del cajón apagada no la retrase (Codex r3 #2). El pulso sale mientras se relee, como en la
+                // mesa, que abre el cajón antes de releer.
+                launch {
+                    val final = releerReciboFinal(recibo, cuentaPorReleer, negocioDeLaComanda, pagoDeEsteCobro) ?: recibo
+                    if (final !== recibo && lastReceipt === recibo) {
+                        lastReceipt = final
+                        reciboFinalYElDeEsteCobro = final to recibo
+                    }
+                    // Codex r3 #3: si mientras se releía cambiaron de sucursal, el papel saldría con el logo y los datos fiscales de la otra.
+                    if (secureStorage.venueId != negocioDeLaComanda) return@launch
+                    printerService.autoPrintReceipt(final)
+                }
+                if (abrirCajon) abrirCajonDeDinero()
             } else {
                 recibo?.let { printerService.autoPrintReceipt(it) }
             }
 
             // El cajón va DESPUÉS del ticket: los dos salen por la misma impresora.
-            if (abrirCajon) abrirCajonDeDinero()
+            if (abrirCajon && (cuentaPorReleer == null || recibo == null)) abrirCajonDeDinero()
 
             // 🔴 Sigue dentro de ESTE `viewModelScope.launch` — desligado del camino del cobro,
             // que a esta altura ya resolvió `_state` (ver `autoPrintAfterPayment`, llamado
@@ -9342,6 +9369,14 @@ class PaymentFlowViewModel @Inject constructor(
             if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta)
             else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, negocioDeLaComanda, venta, esAbono)
         }
+    }
+
+    /** hz:d97109a2:D2: el ticket de toda la cuenta con la lectura del SERVIDOR de después del cobro (5 s como máximo); null = el de siempre. */
+    private suspend fun releerReciboFinal(base: ReceiptData, orderId: String, venueId: String?, pagoDeEsteCobro: String?): ReceiptData? {
+        val venue = venueId ?: return null
+        // En segundo plano (Codex r2 #3): nadie la pidió, así que un 403 no abre el PIN de gerente; sin respuesta, null.
+        val fresca = kotlinx.coroutines.withTimeoutOrNull(5_000) { tableServiceRepository?.cuentaEnSegundoPlano(venue, orderId) }
+        return fresca?.let { reciboFinalDeLaCuenta(base, it, pagoDeEsteCobro) }
     }
 
     /**
@@ -9710,6 +9745,13 @@ class PaymentFlowViewModel @Inject constructor(
                 cart.items.singleOrNull()?.let { item -> item.type == com.avoqado.pos.pos.data.model.CartItemType.CustomAmount && item.quantity == 1 } == true &&
                 cart.taxCents == 0 && cart.subtotalCents == it.totalCents }
             ?.serviceChargeCents?.takeIf { it > 0 && it <= (cart?.subtotalCents ?: 0) && it <= cobrado } ?: 0
+        // hz:d97109a2:D2 (Codex r5 #1): el resto de una venta («Saldo pendiente», sin descuento) del que se cobró MENOS porque otra caja abonó
+        // mientras tanto: lo que falta es ese abono, no un «Descuento». El renglón dice lo cobrado.
+        if (continuaVentaPartida && isFullPayment && cart != null && cobrado in 1 until cart.subtotalCents && cart.totalCents == cart.subtotalCents &&
+            cart.items.singleOrNull()?.type == com.avoqado.pos.pos.data.model.CartItemType.CustomAmount
+        ) {
+            return PapelDelCobro(receiptItems.map { it.copy(unitPrice = cobrado, totalPrice = cobrado) }, subtotalBruto = cobrado, cargo = 0, impuestoAgregado = 0)
+        }
         return PapelDelCobro(
             renglones = if (cargoDeLaMesa > 0) receiptItems.map {
                 it.copy(unitPrice = it.unitPrice - cargoDeLaMesa, totalPrice = it.totalPrice - cargoDeLaMesa)

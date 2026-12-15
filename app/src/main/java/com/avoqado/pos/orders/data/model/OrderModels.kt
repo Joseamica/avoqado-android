@@ -364,9 +364,12 @@ data class OrderPaymentInfo(
     val status: String = "",
     val createdAt: String = "",
     val processedBy: String? = null,
+    /** hz:89bb2e77:D1: el nombre de la forma de pago del negocio («Vales»). Un SERVIDOR viejo no lo manda. */
+    val tenderLabel: String? = null,
 ) {
     @Transient
-    val methodLabel: String = if (esSaldoDeTarjeta == true) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO else when (method.uppercase()) {
+    val methodLabel: String = if (esSaldoDeTarjeta == true) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO
+    else com.avoqado.pos.payment.domain.nombrePropioDelPago(method, tenderLabel) ?: when (method.uppercase()) {
         "CASH" -> "Efectivo"
         "CARD", "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
         // El server manda BANK_TRANSFER (enum PaymentMethod); sin esto el detalle lo mostraba crudo.
