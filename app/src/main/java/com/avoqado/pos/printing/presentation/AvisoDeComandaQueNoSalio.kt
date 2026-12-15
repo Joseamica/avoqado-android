@@ -4,7 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
@@ -34,10 +37,13 @@ class AvisoDeComandaViewModel @Inject constructor(
     private val _reintentando = MutableStateFlow(false)
     val reintentando: StateFlow<Boolean> = _reintentando.asStateFlow()
 
-    /** La más reciente que nadie ha escondido aquí: esconder una enseña la siguiente, no la calla. */
-    val aviso: StateFlow<EstadoDeComanda.NoSalio?> = combine(store.pendientes, ocultos) { pendientes, escondidos ->
-        pendientes.lastOrNull { p -> escondidos.none { store.mismaComanda(p, it) } }
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+    /**
+     * Las que nadie ha escondido aquí, la más VIEJA primero: se enseña la primera y una que falle después no le quita el lugar. Dos
+     * rondas de la misma mesa se leen igual: si la nueva la sustituyera, «Ya la canté» tacharía la que nadie ha cantado (Codex r2 #1).
+     */
+    val avisos: StateFlow<List<EstadoDeComanda.NoSalio>> = combine(store.pendientes, ocultos) { pendientes, escondidos ->
+        pendientes.filter { p -> escondidos.none { store.mismaComanda(p, it) } }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     /** Tocar fuera o Atrás: la quita de la vista sin resolverla; la caja la sigue intentando. */
     fun ocultar(visto: EstadoDeComanda.NoSalio) { ocultos.value += visto }
@@ -54,14 +60,22 @@ class AvisoDeComandaViewModel @Inject constructor(
     }
 }
 
-/** El aviso del plano de mesas, con su propio ViewModel (vive lo que viva el plano en la navegación). */
+/**
+ * El aviso del plano de mesas, con su propio ViewModel (vive lo que viva el plano en la navegación). No se le encima a nadie: espera a
+ * que no haya ninguna hoja ni diálogo en la app (todos se cuentan en `ventanasAbiertas`; éste no) y a que el plano sea la pantalla
+ * activa: al cambiar de pestaña, la que sale y la que entra conviven un momento y saldrían dos.
+ */
 @Composable
 fun AvisoDeComandaEnElPlano(viewModel: AvisoDeComandaViewModel = hiltViewModel()) {
-    val aviso by viewModel.aviso.collectAsState()
+    val avisos by viewModel.avisos.collectAsState()
     val reintentando by viewModel.reintentando.collectAsState()
-    aviso?.let {
+    val ventanas by PantallaDelPos.ventanasAbiertas.collectAsState()
+    val ciclo by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    if (ventanas > 0 || !ciclo.isAtLeast(Lifecycle.State.RESUMED)) return
+    avisos.firstOrNull()?.let {
         AvisoDeComandaQueNoSalio(
             aviso = it,
+            otras = avisos.size - 1,
             reintentando = reintentando,
             onVolverAImprimir = viewModel::volverAImprimir,
             onYaLaCante = { viewModel.yaLaCante(it) },
@@ -78,13 +92,19 @@ fun AvisoDeComandaQueNoSalio(
     onVolverAImprimir: () -> Unit,
     onYaLaCante: () -> Unit,
     onOcultar: () -> Unit,
+    /** Cuántas más siguen sin salir: dos rondas de una mesa se leen igual y, sin esto, resolver una parecería no hacer nada. */
+    otras: Int = 0,
 ) {
     // Se abre solo: con la pantalla bloqueada, o mientras el arranque decide, espera (si no, la caja arrancaría sin PIN).
     val avisosEsperan by PantallaDelPos.avisosEsperan.collectAsState()
     if (avisosEsperan) return
     AvoqadoWarningToast(
         message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
-        subtitle = aviso.causa ?: "La impresora no respondió.",
+        subtitle = (aviso.causa ?: "La impresora no respondió.") + when (otras) {
+            0 -> ""
+            1 -> " Hay otra comanda sin salir."
+            else -> " Hay otras $otras comandas sin salir."
+        },
         // Sin trabajo pendiente (camino legado, o estaciones sin impresora) no hay nada que reenviar: el botón quedaría muerto.
         primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
         onPrimary = onVolverAImprimir.takeIf { aviso.trabajo != null },

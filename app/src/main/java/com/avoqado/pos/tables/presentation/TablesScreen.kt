@@ -609,11 +609,9 @@ fun TablesScreen(
         )
     }
 
-    // hz:ffa5d034:D1: la ronda cuya comanda no salió cuando el mesero ya había regresado al plano. Espera a los otros dos avisos y a que
-    // se cierre lo que esté abierto: no se le encima a quien está escribiendo en «Abrir cuenta» o en la hoja de una mesa.
-    val algoAbierto = selectedTableId != null || showAbrirCuenta || (showUnplaced && hayQueAcomodar) ||
-        showBulkUnir || showBulkAnular || showBulkCortesia || showBulkAsignar || showBulkMover
-    if (actionMessage == null && avisoDeMesaBorrada == null && !algoAbierto) {
+    // hz:ffa5d034:D1: la ronda cuya comanda no salió cuando el mesero ya había regresado al plano. Espera a los otros dos avisos y a
+    // que termine de seleccionar cheques; con una hoja o un diálogo abierto, el propio aviso espera.
+    if (actionMessage == null && avisoDeMesaBorrada == null && !selectionMode) {
         com.avoqado.pos.printing.presentation.AvisoDeComandaEnElPlano()
     }
 

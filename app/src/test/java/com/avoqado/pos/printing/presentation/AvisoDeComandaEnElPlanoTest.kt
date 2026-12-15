@@ -41,6 +41,9 @@ class AvisoDeComandaEnElPlanoTest {
     private val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
     private val vm = AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher))
 
+    /** La que se pinta. */
+    private fun vista() = vm.avisos.value.firstOrNull()
+
     private fun noSalio(folio: String, tipo: String = "Mesa 5") = EstadoDeComanda.NoSalio(
         listOf("Cocina"), "No respondió", folio,
         TrabajoPendiente(
@@ -52,15 +55,15 @@ class AvisoDeComandaEnElPlanoTest {
 
     @Test
     fun `la comanda que no salio se ve en el plano y se quita sola cuando sale`() = runTest {
-        assertNull(vm.aviso.value)
+        assertNull(vista())
         val a = noSalio("A")
         store.guardar(a)
         advanceUntilIdle()
-        assertEquals(a, vm.aviso.value)
+        assertEquals(a, vista())
 
         store.soltarSi(a.trabajo!!) // el reloj por fin la imprimió
         advanceUntilIdle()
-        assertNull(vm.aviso.value)
+        assertNull(vista())
     }
 
     @Test
@@ -68,23 +71,23 @@ class AvisoDeComandaEnElPlanoTest {
         val a = noSalio("A")
         store.guardar(a)
         advanceUntilIdle()
-        vm.ocultar(vm.aviso.value!!)
+        vm.ocultar(vista()!!)
         advanceUntilIdle()
-        assertNull(vm.aviso.value)
+        assertNull(vista())
         assertEquals("sigue en la libreta: la caja la sigue intentando", listOf("A"), store.pendientes.value.map { it.orderNumber })
 
         // Mismo folio, otro tiempo de la misma mesa: no es la que se escondió.
         val otra = noSalio("A", tipo = "Mesa 5 · Postres")
         store.guardar(otra)
         advanceUntilIdle()
-        assertEquals(otra, vm.aviso.value)
+        assertEquals(otra, vista())
     }
 
     @Test
     fun `Ya la cante tacha la que se pinto aunque haya llegado otra`() = runTest {
         store.guardar(noSalio("A"))
         advanceUntilIdle()
-        val pintada = vm.aviso.value!!
+        val pintada = vista()!!
         store.guardar(noSalio("B"))
 
         vm.yaLaCante(pintada)
@@ -108,33 +111,25 @@ class AvisoDeComandaEnElPlanoTest {
 
         coVerify(exactly = 1) { dispatcher.reintentar(any(), any(), any()) }
         assertFalse(vm.reintentando.value)
-        assertNull("ya salió", vm.aviso.value)
+        assertNull("ya salió", vista())
     }
 
     @Test
-    fun `dos rondas que no salieron - esconder una ensena la otra`() = runTest {
+    fun `dos rondas que no salieron - la segunda no le quita el lugar a la primera, y resolver una ensena la otra`() = runTest {
         val a = noSalio("A")
         val b = noSalio("B")
         store.guardar(a)
+        advanceUntilIdle()
         store.guardar(b)
         advanceUntilIdle()
-        assertEquals(b, vm.aviso.value)
-        vm.ocultar(b)
-        advanceUntilIdle()
-        assertEquals("nadie la había visto", a, vm.aviso.value)
+        assertEquals("el mesero está leyendo la A", listOf(a, b), vm.avisos.value)
+
         vm.ocultar(a)
         advanceUntilIdle()
-        assertNull(vm.aviso.value)
-    }
-
-    // Aquí no hay `createComposeRule`: el cableado se revisa en la fuente; lo que se ve, en `AvisoDeComandaEnLaEscenaTest` (desktop).
-    @Test
-    fun `el plano lo pinta, sin encimarse a lo que este abierto`() {
-        val plano = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TablesScreen.kt").readText()
-        val llamada = plano.substringBefore("AvisoDeComandaEnElPlano()", "").takeLast(700)
-        assertTrue("el plano no pinta el aviso", llamada.isNotEmpty())
-        assertTrue(llamada.contains("if (actionMessage == null && avisoDeMesaBorrada == null && !algoAbierto)"))
-        for (abierto in listOf("selectedTableId != null", "showAbrirCuenta", "showBulkUnir", "showBulkAnular", "showBulkCortesia", "showBulkAsignar", "showBulkMover"))
-            assertTrue(abierto, llamada.substringAfter("val algoAbierto").contains(abierto))
+        assertEquals("nadie ha visto la B", listOf(b), vm.avisos.value)
+        vm.yaLaCante(b)
+        advanceUntilIdle()
+        assertTrue(vm.avisos.value.isEmpty())
+        assertEquals("esconder no resolvió la A", listOf("A"), store.pendientes.value.map { it.orderNumber })
     }
 }
