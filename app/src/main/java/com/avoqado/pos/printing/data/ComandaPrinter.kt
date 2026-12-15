@@ -200,7 +200,7 @@ class ComandaPrinter @Inject constructor(
         val hojas: Int = 0,
         /** hz:d97109a2:D6: los planes que NO se intentaron porque su impresora está en `ocupadas` ([printComandas]). */
         val detenidos: List<TicketPlan> = emptyList(),
-        /** hz:d97109a2:D6: las impresoras que tronaron en esta llamada, por su dirección ([destino]). */
+        /** hz:d97109a2:D6: las impresoras que tronaron en esta llamada, por sus señas ([senas]). */
         val impresorasCaidas: Set<String> = emptySet(),
     ) {
         /** Lo que salió aparte ([detenidos]), sumado a esto: los dos son el mismo intento de la misma comanda. */
@@ -306,7 +306,7 @@ class ComandaPrinter @Inject constructor(
                     skippedPlans += plan
                     continue
                 }
-                if (printer.destino() in ocupadas) {
+                if (printer.senas().any { it in ocupadas }) {
                     detenidos += plan
                     continue
                 }
@@ -322,7 +322,7 @@ class ComandaPrinter @Inject constructor(
                     }
                 } catch (e: Exception) {
                     copiasQueFaltan[plan.stationId] = (aEntregar - entregadas).coerceAtLeast(1)
-                    impresorasCaidas += printer.destino()
+                    impresorasCaidas += printer.senas()
                     throw e
                 }
                 printed++
@@ -364,8 +364,11 @@ class ComandaPrinter @Inject constructor(
         )
     }
 
-    /** El aparato, no la estación: dos estaciones pueden compartir impresora. La dirección configurada, que no cambia a media ronda. */
-    private fun SavedPrinter.destino() = "$connectionType|${address.lowercase()}|${port ?: DEFAULT_PRINT_PORT}"
+    /**
+     * El aparato, no la estación: su dirección (dos estaciones pueden compartir impresora) y su registro (la app puede aprender su
+     * dirección nueva a media ronda). Con que coincida una, es la misma.
+     */
+    private fun SavedPrinter.senas() = setOf("$connectionType|${address.lowercase()}|${port ?: DEFAULT_PRINT_PORT}", "id|$id")
 
     /** "host:puerto" → host, con la misma regla que [toKitchenSavedPrinter]. */
     private fun hostDe(raw: String): String {
