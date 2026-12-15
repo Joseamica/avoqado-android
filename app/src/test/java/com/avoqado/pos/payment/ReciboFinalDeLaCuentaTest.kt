@@ -89,4 +89,10 @@ class ReciboFinalDeLaCuentaTest {
             OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH"),
             OrderDetailPayment("p3", 80.0, 0.0, "COMPLETED", "CREDIT_CARD"))), "p2"))
     }
+
+    @Test fun unCentavoDeDiferenciaQueElServidorDaPorPagadoSiArmaElTicket() {
+        // Codex r3 #1: con saldo se cobraron $79.99 de $80; el SERVIDOR da la cuenta por pagada con un centavo de tolerancia.
+        val t = reciboFinalDeLaCuenta(base, cuenta(listOf(pagoDe20, OrderDetailPayment("p2", 79.99, 0.0, "COMPLETED", "OTHER"))), "p2")
+        assertEquals(listOf(2000, 7999), t?.pagos?.map { it.montoCents })
+    }
 }

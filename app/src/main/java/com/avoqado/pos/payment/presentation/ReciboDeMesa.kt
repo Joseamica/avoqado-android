@@ -70,8 +70,9 @@ internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoD
     if (pagoDeEsteCobro == null || fresca.payments.any { it.amount < 0 || it.tipAmount < 0 || it.status.contains("REFUND") }) return null
     val cuenta = fresca.comoEstadoDeLaCuenta()?.takeIf { it.pagada && it.cierre == null } ?: return null
     if (cuenta.pagos.size < 2 || cuenta.pagos.none { it.paymentId == pagoDeEsteCobro }) return null
-    // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar.
-    if (cuenta.pagos.sumOf { it.montoCents } != cuenta.totalCents) return null
+    // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar. Un centavo
+    // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`).
+    if (kotlin.math.abs(cuenta.pagos.sumOf { it.montoCents } - cuenta.totalCents) > 1) return null
     val pagos = cuenta.pagos.map { p ->
         if (p.paymentId != pagoDeEsteCobro) PagoDelTicket(p.etiqueta, p.montoCents)
         else PagoDelTicket(

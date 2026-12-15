@@ -9312,17 +9312,20 @@ class PaymentFlowViewModel @Inject constructor(
                 maquinaDeEfectivo?.imprimirPapelDelFolio(maquinaDelTicket.referenceCC, recibo)
                 return@launch
             } else if (cuentaPorReleer != null && recibo != null) {
-                // El cajón no espera a la relectura (como la mesa, que lo abre antes de releer), ni la comanda (Codex r2 #2): el ticket
-                // va en su propio trabajo.
-                if (abrirCajon) abrirCajonDeDinero()
+                // El ticket va en su propio trabajo: la comanda no espera a la relectura (Codex r2 #2), y la relectura arranca antes del
+                // cajón para que una impresora del cajón apagada no la retrase (Codex r3 #2). El pulso sale mientras se relee, como en la
+                // mesa, que abre el cajón antes de releer.
                 launch {
                     val final = releerReciboFinal(recibo, cuentaPorReleer, negocioDeLaComanda, pagoDeEsteCobro) ?: recibo
                     if (final !== recibo && lastReceipt === recibo) {
                         lastReceipt = final
                         reciboFinalYElDeEsteCobro = final to recibo
                     }
+                    // Codex r3 #3: si mientras se releía cambiaron de sucursal, el papel saldría con el logo y los datos fiscales de la otra.
+                    if (secureStorage.venueId != negocioDeLaComanda) return@launch
                     printerService.autoPrintReceipt(final)
                 }
+                if (abrirCajon) abrirCajonDeDinero()
             } else {
                 recibo?.let { printerService.autoPrintReceipt(it) }
             }
