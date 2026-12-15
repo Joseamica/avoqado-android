@@ -481,7 +481,7 @@ class TableOrderReprintComandasTest {
             categoryRouting = listOf(CategoryRoute(categoryId = "cat-bebidas", printStationId = "st-barra")),
         )
         val planes = mutableListOf<List<TicketPlan>>()
-        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
 
         val vm = buildVm(
             items = listOf(linea("i1", "Limonada")), // productId = "prod-i1", sin estación propia
