@@ -145,8 +145,9 @@ class SecureStorage @Inject constructor(
 
     // MARK: - Session Data
 
+    /** Como [accessToken]: tras una salida que el disco no guardó no hay nadie adentro (un 401 tardío no vuelve a cerrar, Codex r2 #3). */
     var userId: String?
-        get() = prefs.getString(KEY_USER_ID, null)
+        get() = if (cierreSinGuardar == generacion) null else prefs.getString(KEY_USER_ID, null)
         set(value) = prefs.edit().putString(KEY_USER_ID, value).apply()
 
     var userEmail: String?
@@ -875,14 +876,14 @@ class SecureStorage @Inject constructor(
      * D66 (13-nov, D3): «Vendiendo: X» es de la SESIÓN. Al entrar alguien (contraseña, huella o PIN) vende él en esta
      * sucursal, y se olvida lo que eligió la sesión anterior en TODAS: si no, entraba la cajera y el cobro salía a nombre
      * del gerente que ya se había ido. Elegir otro vendedor dentro de la sesión sigue siendo libre (`selectStaff`).
+     * [venueId] es la sucursal a la que entra: se llama ANTES de [saveLogin], que guarda las llaves al final (hz:66afeac5:D6).
      */
-    fun venderComoQuienEntra(staffId: String, staffName: String): Boolean {
-        val currentVenueId = venueId ?: return false
+    fun venderComoQuienEntra(venueId: String, staffId: String, staffName: String): Boolean {
         val editor = plainPrefs.edit()
         llavesDelVendedorElegido(plainPrefs.all.keys).forEach { editor.remove(it) }
         // hz:66afeac5:D6: espera al disco; quien entra sabe si «Vendiendo» quedó con él (en WINDOWS, si no, seguiría quien salió).
-        return editor.putString(selectedStaffIdKey(currentVenueId), staffId)
-            .putString(selectedStaffNameKey(currentVenueId), staffName)
+        return editor.putString(selectedStaffIdKey(venueId), staffId)
+            .putString(selectedStaffNameKey(venueId), staffName)
             .commit()
     }
 

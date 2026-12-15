@@ -19,7 +19,7 @@ import kotlin.test.assertEquals
 /** El aviso al cajero cuando el disco no guardó (Ronda 2 de C1), en la escena real de Compose. */
 @OptIn(ExperimentalTestApi::class)
 class AvisoDeFallaDeGuardadoEnLaEscenaTest {
-    private val aviso = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (un cobro, un retiro, " +
+    private val aviso = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (entrar, salir, un cobro, un retiro, " +
         "una entrada de efectivo o un cierre de caja) puede no haber quedado guardado. No cierres Avoqado POS y avisa a soporte."
 
     @BeforeTest @AfterTest fun limpiar() = FallasDeGuardado.entendido()

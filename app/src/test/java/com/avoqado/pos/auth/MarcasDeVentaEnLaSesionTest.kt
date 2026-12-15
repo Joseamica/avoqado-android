@@ -46,7 +46,7 @@ class MarcasDeVentaEnLaSesionTest {
         // hz:66afeac5:D6: el disco guarda la entrada (sesión, sucursales y vendedor esperan al disco; un mock relajado diría que no).
         every { saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns true
         every { guardarSucursales(any()) } returns true
-        every { venderComoQuienEntra(any(), any()) } returns true
+        every { venderComoQuienEntra(any(), any(), any()) } returns true
         every { siSigueLaGeneracion(any(), any()) } answers { secondArg<() -> Unit>().invoke(); true }
     }
     private val repository = AuthRepository(

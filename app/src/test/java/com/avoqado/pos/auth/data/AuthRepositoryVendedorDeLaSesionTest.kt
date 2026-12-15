@@ -41,7 +41,7 @@ class AuthRepositoryVendedorDeLaSesionTest {
         // hz:66afeac5:D6: el disco guarda la entrada (sesión, sucursales y vendedor esperan al disco; un mock relajado diría que no).
         every { saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns true
         every { guardarSucursales(any()) } returns true
-        every { venderComoQuienEntra(any(), any()) } returns true
+        every { venderComoQuienEntra(any(), any(), any()) } returns true
     }
     private val repository = AuthRepository(
         apiService = apiService,
@@ -76,7 +76,7 @@ class AuthRepositoryVendedorDeLaSesionTest {
 
         assertTrue(repository.loginWithEmail("cashier@cashier.com", "contraseña") is LoginResult.Success)
 
-        verify(exactly = 1) { secureStorage.venderComoQuienEntra("staff-cajera", "Cajera Venue 1") }
+        verify(exactly = 1) { secureStorage.venderComoQuienEntra("venue-1", "staff-cajera", "Cajera Venue 1") }
     }
 
     @Test
@@ -86,7 +86,7 @@ class AuthRepositoryVendedorDeLaSesionTest {
 
         repository.loginWithEmail("cashier@cashier.com", "contraseña")
 
-        verify(exactly = 1) { secureStorage.venderComoQuienEntra("staff-cajera", "cashier@cashier.com") }
+        verify(exactly = 1) { secureStorage.venderComoQuienEntra("venue-1", "staff-cajera", "cashier@cashier.com") }
     }
 
     @Test
@@ -97,7 +97,7 @@ class AuthRepositoryVendedorDeLaSesionTest {
 
         assertEquals(LoginResult.Error(AuthRepository.OTRA_PERSONA_ENTRO), repository.loginWithEmail("cashier@cashier.com", "x"))
 
-        verify(exactly = 0) { secureStorage.venderComoQuienEntra(any(), any()) }
+        verify(exactly = 0) { secureStorage.venderComoQuienEntra(any(), any(), any()) }
     }
 
     @Test
@@ -107,7 +107,7 @@ class AuthRepositoryVendedorDeLaSesionTest {
 
         assertTrue(repository.switchUser("1234") is SwitchUserResult.Success)
 
-        verify(exactly = 1) { secureStorage.venderComoQuienEntra("staff-cajera", "Cajera Venue 1") }
+        verify(exactly = 1) { secureStorage.venderComoQuienEntra("venue-1", "staff-cajera", "Cajera Venue 1") }
     }
 
     @Test
@@ -123,7 +123,7 @@ class AuthRepositoryVendedorDeLaSesionTest {
 
         assertTrue(repository.entrarConHuella("huella-1", venue, 9L))
 
-        verify(exactly = 1) { secureStorage.venderComoQuienEntra("staff-cajera", "cashier@cashier.com") }
+        verify(exactly = 1) { secureStorage.venderComoQuienEntra("venue-1", "staff-cajera", "cashier@cashier.com") }
     }
 
     @Test

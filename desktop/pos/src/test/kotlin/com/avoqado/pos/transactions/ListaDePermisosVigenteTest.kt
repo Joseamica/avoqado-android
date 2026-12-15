@@ -152,6 +152,8 @@ class ListaDePermisosVigenteTest {
         s.clearSession()
         assertEquals(null, s.selloYAccess().second, "las peticiones salen con la llave de quien salió")
         assertEquals(null, s.refreshToken)
+        // Codex r2 #3: con alguien «adentro» y sin llave, un 401 tardío de la cola cerraba otra vez y tiraba la entrada en camino.
+        assertEquals(null, s.userId, "sigue el usuario de quien salió")
         assertFalse(s.isLoggedIn)
         assertFalse(s.entrar(venue = "venue-b"), "entrar sin disco")
         assertFalse(s.isLoggedIn, "tras la entrada que no se guardó")

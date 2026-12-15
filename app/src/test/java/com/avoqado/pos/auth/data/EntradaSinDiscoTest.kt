@@ -5,6 +5,7 @@ import com.avoqado.pos.auth.data.model.LoginResult
 import com.avoqado.pos.auth.data.model.UserData
 import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.bloqueo.VerificadorDePinTest
+import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
 import io.mockk.coEvery
@@ -30,25 +31,7 @@ class EntradaSinDiscoTest {
         values["venueId"] = "venue-1"
         values["accessToken"] = "token-ana"
         discoLleno = true
-        val apiService = mockk<ApiService> {
-            coEvery { login(any()) } returns LoginResponse(
-                success = true, accessToken = "token-lupita", refreshToken = "r",
-                user = UserData(id = "staff-lupita", email = "l@x.com", venues = listOf(VenueData(id = "venue-2", name = "Otra"))),
-            )
-        }
-        val repositorio = AuthRepository(
-            apiService = apiService,
-            secureStorage = almacen,
-            productsRepository = mockk(relaxed = true),
-            discountsRepository = mockk(relaxed = true),
-            promotionsRepository = mockk(relaxed = true),
-            tpvSettingsRepository = mockk(relaxed = true),
-            savedCartsRepository = mockk(relaxed = true),
-            inventoryRepository = mockk(relaxed = true),
-            transactionRepository = mockk(relaxed = true),
-            notificationsRepository = mockk(relaxed = true),
-            refrescoExclusivo = RefrescoExclusivo(),
-        )
+        val repositorio = repositorio(almacen)
 
         val resultado = repositorio.loginWithEmail("l@x.com", "x")
 
@@ -57,4 +40,31 @@ class EntradaSinDiscoTest {
         assertEquals("las peticiones saldrían con la llave de quien salió", null, almacen.selloYAccess().second)
         assertFalse("la caja da por abierta la sesión de quien salió", almacen.isLoggedIn)
     }
+
+    /** Codex r2 #1: las llaves van al final. Un apagón a media entrada deja la caja en «Iniciar sesión», no a Lupita «Vendiendo» como Ana. */
+    @Test fun `P1 las llaves de quien entra se guardan despues de Vendiendo y sus sucursales`() = runTest {
+        val escrituras = mutableListOf<Map<String, String?>>()
+        val (almacen, _) = VerificadorDePinTest.AlmacenDePrueba.nuevo(escrituras)
+        assertTrue(repositorio(almacen).loginWithEmail("l@x.com", "x") is LoginResult.Success)
+        assertLasLlavesAlFinal(escrituras, "staff-lupita", "venue-2", "token-lupita")
+    }
+
+    private fun repositorio(almacen: SecureStorage) = AuthRepository(
+        apiService = mockk<ApiService> {
+            coEvery { login(any()) } returns LoginResponse(
+                success = true, accessToken = "token-lupita", refreshToken = "r",
+                user = UserData(id = "staff-lupita", email = "l@x.com", venues = listOf(VenueData(id = "venue-2", name = "Otra"))),
+            )
+        },
+        secureStorage = almacen,
+        productsRepository = mockk(relaxed = true),
+        discountsRepository = mockk(relaxed = true),
+        promotionsRepository = mockk(relaxed = true),
+        tpvSettingsRepository = mockk(relaxed = true),
+        savedCartsRepository = mockk(relaxed = true),
+        inventoryRepository = mockk(relaxed = true),
+        transactionRepository = mockk(relaxed = true),
+        notificationsRepository = mockk(relaxed = true),
+        refrescoExclusivo = RefrescoExclusivo(),
+    )
 }
