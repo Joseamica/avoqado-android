@@ -7,6 +7,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,7 +18,9 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.presentation.AvisoDeComandaQueNoSalio
+import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.TicketPlan
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -68,6 +71,25 @@ class AvisoDeComandaEnLaEscenaTest {
 
         onNodeWithText("Volver a imprimir").performClick()
         onNodeWithText("Ya la canté").performClick()
+        assertEquals(listOf("imprimir", "cantada"), toques)
+    }
+
+    @Test fun `con notas largas en una pantalla baja los botones siguen a la vista`() = runDesktopComposeUiTest(800, 480) {
+        val nota = "sin cebolla, sin cilantro, con la salsa aparte y bien dorado por los dos lados ".repeat(3)
+        val lineas = (1..8).map { ConsolidatedLine("Platillo $it", 1, emptyList(), nota, listOf("i$it")) }
+        val larga = aviso.copy(trabajo = aviso.trabajo!!.copy(planes = listOf(TicketPlan("cocina", false, lineas))))
+        val toques = mutableListOf<String>()
+        setContent {
+            CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
+                LocalView provides View(contexto)) {
+                AvoqadoTheme {
+                    AvisoDeComandaQueNoSalio(larga, reintentando = false, onVolverAImprimir = { toques += "imprimir" },
+                        onYaLaCante = { toques += "cantada" }, onOcultar = { toques += "oculta" })
+                }
+            }
+        }
+        onNodeWithText("Volver a imprimir").assertIsDisplayed().performClick()
+        onNodeWithText("Ya la canté").assertIsDisplayed().performClick()
         assertEquals(listOf("imprimir", "cantada"), toques)
     }
 }

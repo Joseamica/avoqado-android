@@ -63,14 +63,12 @@ class AvisoDeComandaViewModel @Inject constructor(
 
 /**
  * Lo que trae la comanda, para saber cuál cantar: dos rondas de una mesa comparten folio y estación, y sin esto el aviso de una pasaba a
- * ser el de la otra sin que se notara (Codex r3 #1). Con los mismos productos da igual cuál se canta.
+ * ser el de la otra sin que se notara (Codex r3 #1). Va COMPLETO (r4): es lo que se canta, y con los mismos productos da igual cuál ronda.
  */
 internal fun loQueTrae(aviso: EstadoDeComanda.NoSalio): String? {
-    val productos = aviso.trabajo?.planes.orEmpty().flatMap { it.lines }
+    return aviso.trabajo?.planes.orEmpty().flatMap { it.lines }
         .map { (listOf("${it.quantity}× ${it.productName}") + it.modifiers + listOfNotNull(it.notes)).joinToString(" ") }
-        .distinct()
-    if (productos.isEmpty()) return null
-    return productos.take(4).joinToString(", ") + if (productos.size > 4) " y ${productos.size - 4} más" else ""
+        .distinct().joinToString(", ").ifEmpty { null }
 }
 
 /**
