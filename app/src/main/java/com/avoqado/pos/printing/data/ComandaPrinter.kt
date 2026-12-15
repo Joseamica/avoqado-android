@@ -42,15 +42,15 @@ private fun PrintConfig.sinEstacionesDeCocina() = stations.none { it.active && i
  * hz:d97109a2:D3: en un negocio sin estaciones de cocina, lo que no lleva ruta va a TODAS las impresoras de cocina de la caja: la
  * primera, que es la que ya salía siempre, y las demás que tienen prendido «Imprimir comandas automáticamente». Cada una recibe su
  * propio plan, como si fuera una estación: así el reintento, «Volver a imprimir» y la libreta saben cuál falta sin nada nuevo.
+ * Si algo del pedido va a una estación «Sin comanda» (reparto y en línea no lo omiten) no se reparte: cada hoja debe llevar TODO, porque
+ * con una que salga esos pedidos se dan por impresos.
  * ponytail: una hoja por impresora; sus «Copias» no cuentan aquí porque son las mismas del ticket del cliente.
  */
 fun enCadaImpresoraDeCocina(plans: List<TicketPlan>, config: PrintConfig, printerService: PrinterService): List<TicketPlan> {
-    if (!config.sinEstacionesDeCocina() || plans.none { it.stationId == null }) return plans
+    if (!config.sinEstacionesDeCocina() || plans.any { it.stationId != null }) return plans
     val cocina = printerService.getPrinters(PrinterRole.KITCHEN).filterIndexed { i, p -> i == 0 || p.autoPrintKitchenTickets }
     if (cocina.size < 2) return plans
-    return plans.flatMap { plan ->
-        if (plan.stationId != null) listOf(plan) else cocina.map { plan.copy(stationId = IMPRESORA_DE_LA_CAJA + it.id) }
-    }
+    return plans.flatMap { plan -> cocina.map { plan.copy(stationId = IMPRESORA_DE_LA_CAJA + it.id) } }
 }
 
 /**

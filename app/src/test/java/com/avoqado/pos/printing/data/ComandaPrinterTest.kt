@@ -648,6 +648,18 @@ class ComandaPrinterTest {
         assertEquals(listOf("1", "2"), salieron.map { it.first })
     }
 
+    /** Codex r2 #1 y #5: si una hoja pudiera llevar sólo parte del pedido, darlo por impreso con ella perdería el resto. */
+    @Test
+    fun `D3 si algo va a una estacion sin comanda no se reparte, como hasta hoy`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+        val soloTienda = PrintConfig(stations = listOf(StationInfo(id = "t", name = "Tienda", sendsComanda = false)))
+
+        comandaPrinter.printComandas(listOf(plan("t", listOf(tacoLine)), sinRuta), soloTienda, "1234")
+
+        assertEquals(listOf("1", "1"), salieron.map { it.first })
+    }
+
     @Test
     fun `D3 con estaciones lo sin ruta sigue saliendo en una sola y marcado`() = runTest {
         guardadas(deCocina("1"), deCocina("2"))
