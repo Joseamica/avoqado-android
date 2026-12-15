@@ -206,8 +206,24 @@ class ReintentoDeComanda @Inject constructor(
          * servidor? Se pregunta sólo si nada TRONÓ y no hay saltadas de un ciclo anterior. Marca [EstadoDeComanda.NoSalio.pantallaLaRecibe].
          */
         pantallaLaRecibe: (saltados: List<TicketPlan>) -> Boolean = { false },
+        /** hz:d97109a2:D4: el trabajo completo, ANTES del primer intento, para quien lo apunta en disco antes de imprimir. */
+        alEmpezar: ((TrabajoPendiente) -> Unit)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
+        fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
+            planes = planes,
+            copiasPendientes = copias,
+            saltadas = saltadas,
+            config = config,
+            orderNumber = orderNumber,
+            orderType = orderType,
+            serverName = serverName,
+            comboNames = comboNames,
+            venueId = venueId,
+            orderId = orderId,
+            encabezado = encabezado,
+        )
+        alEmpezar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
         var pendientes = plans
         var ultimo = comandaPrinter.printComandas(
             pendientes, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
@@ -259,21 +275,7 @@ class ReintentoDeComanda @Inject constructor(
                 algoSalio = hojas > 0,
                 // 🔴 SÓLO lo que TRONÓ. Un plan saltado no tiene impresora: reenviarlo no le
                 // inventa una, y meterlo aquí haría que el botón prometa algo imposible.
-                trabajo = ultimo.failedPlans.takeIf { it.isNotEmpty() }?.let {
-                    TrabajoPendiente(
-                        planes = it,
-                        copiasPendientes = ultimo.copiasPendientes,
-                        saltadas = saltadas.toList(),
-                        config = config,
-                        orderNumber = orderNumber,
-                        orderType = orderType,
-                        serverName = serverName,
-                        comboNames = comboNames,
-                        venueId = venueId,
-                        orderId = orderId,
-                        encabezado = encabezado,
-                    )
-                },
+                trabajo = ultimo.failedPlans.takeIf { it.isNotEmpty() }?.let { trabajo(it, ultimo.copiasPendientes, saltadas.toList()) },
             ).let { if (it.trabajo == null && negocioSinCocina()) it.copy(sinImpresoraDeCocina = true) else it }
                 .let { if (it.trabajo == null && saltadasPrevias.isEmpty() && pantallaLaRecibe(saltados)) it.copy(pantallaLaRecibe = true) else it }
                 .also { it.saltados = saltados.toList() } // después del `copy`: el cuerpo no viaja en él

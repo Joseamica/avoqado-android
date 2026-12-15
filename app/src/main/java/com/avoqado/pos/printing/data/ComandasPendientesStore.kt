@@ -75,6 +75,11 @@ class ComandasPendientesStore @Inject constructor(
         val llave: String = java.util.UUID.randomUUID().toString(),
         /** Llaves de avisos idénticos que se juntaron en éste ([reemplazar]): la pantalla pudo pintar cualquiera. */
         val alias: Set<String> = emptySet(),
+        /**
+         * hz:d97109a2:D4: apuntada antes de su primer intento ([apartar]) y todavía imprimiéndose: ni se enseña ni la toma el
+         * reloj. Sólo en memoria: si la app muere a media impresión, al reabrir es un pendiente normal (repetido, nunca perdido).
+         */
+        val enCurso: Boolean = false,
     ) {
         fun es(aviso: EstadoDeComanda.NoSalio): Boolean {
             val l = aviso.llaveEnLaLibreta ?: return false
@@ -144,6 +149,7 @@ class ComandasPendientesStore @Inject constructor(
      * otra sucursal se SUSPENDE, no se borra: al volver a su sucursal, ahí sigue (Codex, 2026-09-08).
      */
     private fun visible(e: Entrada): Boolean {
+        if (e.enCurso) return false
         val cargado = venueCargado
         return if (cargado != null) e.venueId == cargado else e.aqui
     }
@@ -284,6 +290,21 @@ class ComandasPendientesStore @Inject constructor(
     }
 
     /**
+     * Apunta [trabajo] en disco ANTES de su primer intento (hz:d97109a2:D4). Al terminar, quien lo apartó llama a [soltarSi] (ya
+     * no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se enseña ni lo toma el reloj.
+     */
+    fun apartar(trabajo: TrabajoPendiente, ahora: Long = System.currentTimeMillis()) = synchronized(cerrojo) {
+        asegurarLeido(ahora)
+        if (entradas.any { it.estado.trabajo == trabajo }) return
+        val estaciones = trabajo.planes.map { plan ->
+            trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+        }.distinct()
+        val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
+        entradas = entradas + nuevaEntrada(aviso, ahora, trabajo.venueId, aqui = true).copy(enCurso = true)
+        persistir(ahora)
+    }
+
+    /**
      * Lo que dejó un reintento de [anterior] — el reloj o «Volver a imprimir» (D11, 16-nov-2026).
      *
      * 🔴 Existe porque el reintento sólo BORRABA cuando todo salía. Si Cocina salía y Barra volvía a fallar, el
@@ -309,8 +330,8 @@ class ComandasPendientesStore @Inject constructor(
         val previa = entradas.firstOrNull { it.estado.trabajo == anterior } ?: return false
         // Un reintento que falló igual devuelve un aviso NUEVO con el mismo contenido: la comanda se queda con el suyo (su
         // identidad es ese objeto, el que la pantalla pinta) y su historia no crece cada minuto.
-        if (resultado == previa.estado) return !discoAtrasado
-        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora)
+        if (resultado == previa.estado && !previa.enCurso) return !discoAtrasado
+        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora, enCurso = false)
         // Sin nada reenviable y con un aviso IDÉNTICO a otro de la MISMA sucursal (mismo folio, estaciones y causa): al
         // cajero le dicen exactamente lo mismo y ninguno tiene qué reintentar, así que se queda uno, que hereda la llave
         // del otro (Codex D1 r7 #2; r8 #2: nunca entre sucursales).

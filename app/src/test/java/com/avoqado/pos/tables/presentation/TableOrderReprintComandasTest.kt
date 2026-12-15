@@ -135,12 +135,14 @@ class TableOrderReprintComandasTest {
     )
 
     /** La libreta REAL, sobre un texto en memoria. */
-    private fun libreta() = ComandasPendientesStore(object : AlmacenDeTexto {
-        var texto: String? = null
+    private fun libreta(disco: AlmacenDeTexto = discoEnMemoria()) = ComandasPendientesStore(disco).also { it.cargar("venue-1") }
+
+    private fun discoEnMemoria() = object : AlmacenDeTexto {
+        @Volatile var texto: String? = null
         override fun leer() = texto
         override fun escribir(texto: String): Boolean { this.texto = texto; return true }
         override fun borrar() { texto = null }
-    }).also { it.cargar("venue-1") }
+    }
 
     /** Marchar corre en el ámbito del despachador (otro hilo): se espera su aviso en vez de leerlo al instante. */
     private fun esperarAviso(vm: TableOrderViewModel, texto: String) {
@@ -540,6 +542,16 @@ class TableOrderReprintComandasTest {
         do { vm.marcharCourse(tiempo) } while (vm.actionMessage.value == "$tiempo ya se está mandando a cocina" && System.currentTimeMillis() < limite)
     }
 
+    private val cocinaYBarra = PrintConfig(
+        printers = listOf(PrinterInfo(id = "pr1", name = "Cocina", connectionType = "NETWORK", address = "192.168.1.50:9100")),
+        stations = listOf(
+            StationInfo(id = "st-cocina", name = "Cocina", printerId = "pr1", isDefault = true, active = true),
+            StationInfo(id = "st-barra", name = "Barra", printerId = "pr1", active = true),
+        ),
+        defaultStationId = "st-cocina",
+        categoryRouting = listOf(CategoryRoute(categoryId = "cat-bebidas", printStationId = "st-barra")),
+    )
+
     private val platoFuerte = listOf(linea("i1", "Arrachera", course = "Plato fuerte"))
 
     @Test
@@ -562,10 +574,11 @@ class TableOrderReprintComandasTest {
     }
 
     @Test
-    fun `marchar otra vez lo que no salio reemplaza al pendiente - una sola hoja al volver la impresora`() = runTest {
+    fun `marchar otra vez lo que no salio manda esa misma hoja, marcada ATRASADA con su hora - una sola`() = runTest {
         var prendida = false
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
-            if (prendida) ok(attempted = 1, printed = 1) else fallo(firstArg())
+        val hojas = java.util.concurrent.CopyOnWriteArrayList<List<String>?>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            if (prendida) ok(attempted = 1, printed = 1).also { hojas += arg<List<String>?>(7) } else fallo(firstArg())
         }
         val pendientes = libreta()
         val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
@@ -579,19 +592,89 @@ class TableOrderReprintComandasTest {
         esperarQueTermine(vm, "Plato fuerte")
         esperarAviso(vm, "¡Marchando Plato fuerte!")
         assertTrue("el reloj ya no tiene qué repetir", pendientes.pendientes.value.isEmpty())
+        assertTrue(hojas.single()!!.single().contains(Regex("ATRASADA · se pidió a las \\d\\d:\\d\\d")))
+    }
+
+    /** La cocina ya recibió la suya: otro toque sólo insiste con Barra. */
+    @Test
+    fun `otro toque sólo manda a la estacion que falta`() = runTest {
+        var barraPrendida = false
+        val enviados = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            enviados += planes.map { it.stationId }
+            if (barraPrendida) ok(attempted = planes.size, printed = planes.size)
+            else fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
+        }
+        val vm = buildVm(
+            items = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte")),
+            config = cocinaYBarra,
+            catalogo = listOf(Product(id = "prod-i2", name = "Limonada", categoryId = "cat-bebidas")),
+        )
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "No salió la comanda de: Barra")
+        enviados.clear()
+
+        barraPrendida = true
+        esperarQueTermine(vm, "Plato fuerte")
+
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        assertEquals(listOf(listOf<String?>("st-barra")), enviados.toList())
+    }
+
+    @Test
+    fun `si ya salio, otra hoja dice REIMPRESION, y si hay platos nuevos salen solo los nuevos`() = runTest {
+        val hojas = java.util.concurrent.CopyOnWriteArrayList<Pair<String, List<String>>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            hojas += arg<String>(3) to firstArg<List<TicketPlan>>().flatMap { p -> p.lines.map { it.orderItemId } }
+            ok(attempted = 1, printed = 1)
+        }
+        var cuenta = platoFuerte
+        val vm = buildVm(readOrder = { Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = cuenta)) })
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+
+        esperarQueTermine(vm, "Plato fuerte")
+        esperarAviso(vm, "Se reimprimió Plato fuerte en cocina")
+
+        cuenta = platoFuerte + linea("i2", "Salmón", course = "Plato fuerte")
+        vm.loadCheck()
+        vm.consumeActionMessage()
+        esperarQueTermine(vm, "Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+
+        assertEquals(
+            listOf(
+                "Mesa 5 · ¡MARCHAR Plato fuerte!" to listOf("i1"),
+                "Mesa 5 · ¡MARCHAR Plato fuerte! · REIMPRESIÓN" to listOf("i1"),
+                "Mesa 5 · ¡MARCHAR Plato fuerte!" to listOf("i2"),
+            ),
+            hojas.toList(),
+        )
+    }
+
+    /** La app se cierra mientras insiste: la hoja ya estaba en disco y al reabrir el reloj la saca. */
+    @Test
+    fun `la hoja se apunta antes de imprimir y sobrevive a que la app muera, sin que el reloj la tome mientras`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        val disco = discoEnMemoria()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        val pendientes = libreta(disco)
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
+
+        vm.marcharCourse("Plato fuerte")
+        coVerify(timeout = 5_000, exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        assertTrue("en esta app todavía va en camino: ni aviso ni reloj", pendientes.vigentes().isEmpty())
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte!", libreta(disco).vigentes().single().trabajo?.orderType)
+
+        puerta.complete(Unit)
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        assertTrue("ya salió: al reabrir no se repite", libreta(disco).vigentes().isEmpty())
     }
 
     @Test
     fun `marchar a dos estaciones y falla una - se dice cual falto y no se reimprime la que salio`() = runTest {
-        val config = PrintConfig(
-            printers = listOf(PrinterInfo(id = "pr1", name = "Cocina", connectionType = "NETWORK", address = "192.168.1.50:9100")),
-            stations = listOf(
-                StationInfo(id = "st-cocina", name = "Cocina", printerId = "pr1", isDefault = true, active = true),
-                StationInfo(id = "st-barra", name = "Barra", printerId = "pr1", active = true),
-            ),
-            defaultStationId = "st-cocina",
-            categoryRouting = listOf(CategoryRoute(categoryId = "cat-bebidas", printStationId = "st-barra")),
-        )
         val enviados = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
             val planes = firstArg<List<TicketPlan>>()
@@ -600,7 +683,7 @@ class TableOrderReprintComandasTest {
         }
         val vm = buildVm(
             items = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte")),
-            config = config,
+            config = cocinaYBarra,
             catalogo = listOf(Product(id = "prod-i2", name = "Limonada", categoryId = "cat-bebidas")),
         )
 

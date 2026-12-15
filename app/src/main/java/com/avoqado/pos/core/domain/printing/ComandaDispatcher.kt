@@ -113,17 +113,23 @@ class ComandaDispatcher @Inject constructor(
 ) {
 
     /**
-     * Etapa 3 del KDS (3.4): el ámbito de los despachos que NO pueden depender de una pantalla. Esta clase es
-     * `@Singleton`, así que vive con la app. `Dispatchers.Default` y no `Main`: la impresión ya salta a su hilo, y así
-     * las pruebas de JVM no necesitan un `Main` falso. El manejador sólo registra: `dispatch` no lanza por contrato,
-     * pero una excepción suelta en este ámbito tumbaría la app.
-     */
-    /**
      * hz:d97109a2:D4: los «¡MARCHAR!» de Mesas que van en camino, por cuenta y tiempo. Viven aquí, como su despacho: si el mesero
      * sale de la mesa y vuelve a entrar, otro toque tampoco saca otra hoja.
      */
     val marchasEnVuelo = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
+    /**
+     * Los renglones que ya se marcharon («renglón|tiempo»): otro toque manda sólo lo nuevo, o todo marcado «REIMPRESIÓN».
+     * ponytail: sólo en memoria; al reabrir la app, el primer toque vuelve a salir sin la marca.
+     */
+    val marchados: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    /**
+     * Etapa 3 del KDS (3.4): el ámbito de los despachos que NO pueden depender de una pantalla. Esta clase es
+     * `@Singleton`, así que vive con la app. `Dispatchers.Default` y no `Main`: la impresión ya salta a su hilo, y así
+     * las pruebas de JVM no necesitan un `Main` falso. El manejador sólo registra: `dispatch` no lanza por contrato,
+     * pero una excepción suelta en este ámbito tumbaría la app.
+     */
     private val fondo = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "❌ Despacho en fondo falló: ${e.message}", e) },
@@ -143,6 +149,8 @@ class ComandaDispatcher @Inject constructor(
         val configCongelada: PrintConfig? = null,
         /** «No lleva comanda»: lo prenden SÓLO las ventas del POS (mostrador por tiempos, rondas de mesa). Ver [dispatch]. */
         val omitirSinComanda: Boolean = false,
+        /** El trabajo completo antes de su primer intento. Ver [ReintentoDeComanda.insistir]. */
+        val alEmpezar: ((TrabajoPendiente) -> Unit)? = null,
     )
 
     /**
@@ -207,6 +215,7 @@ class ComandaDispatcher @Inject constructor(
                     curso = pedido.curso,
                     noMarcar = noMarcar,
                     omitirSinComanda = pedido.omitirSinComanda,
+                    alEmpezar = pedido.alEmpezar,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -364,6 +373,7 @@ class ComandaDispatcher @Inject constructor(
          * callarSinCocina = false`: quita lo de «Sin comanda» pero no esconde un fallo). Default `null` = [omitirSinComanda], lo de siempre (no un default derivado: MockK lo registra como `eq(<azar>)` y vuelve flaky los stubs con `any()`).
          */
         callarSinCocina: Boolean? = null,
+        alEmpezar: ((TrabajoPendiente) -> Unit)? = null,
     ): EstadoDeComanda? {
         // Sin renglones no hay nada que imprimir — y nos ahorramos hasta el refresh, igual que el
         // mostrador, que salía antes de tocar la red. No es un guard de configuración: es que
@@ -471,6 +481,7 @@ class ComandaDispatcher @Inject constructor(
                 pantallaLaRecibe = { saltados -> pantallaLaTomaDelServidor(servidorLaTiene, decidido.respaldo, saltados) },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
+                alEmpezar = alEmpezar,
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { soltarSinPapel(entregas, acusadas) }

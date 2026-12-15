@@ -77,15 +77,16 @@ class ReplayDeComandasPendientes @Inject constructor(
      * @return el estado del intento de la MÁS RECIENTE (la que el aviso enseña), o `null` si no había nada que mandar
      *   (o si otro intento estaba en curso — el candado no espera: si el reloj ya está adentro, el toque del cajero no
      *   encola un segundo envío).
+     * @param solo si se da, sólo esa comanda (hz:d97109a2:D4: otro «¡MARCHAR!» de un tiempo que sigue pendiente).
      */
-    suspend fun intentarAhora(): EstadoDeComanda? {
+    suspend fun intentarAhora(solo: TrabajoPendiente? = null): EstadoDeComanda? {
         if (!candado.tryLock()) {
             Log.d(TAG, "Ya hay un intento en curso — este se omite en vez de duplicar")
             return null
         }
         try {
             // `vigentes`, no `pendientes.value`: con la app abierta más de 8 h la comanda vence aquí también (Codex D11 r1 #3).
-            val trabajos = store.vigentes().mapNotNull { it.trabajo }
+            val trabajos = store.vigentes().mapNotNull { it.trabajo }.filter { solo == null || it == solo }
             var ultimo: EstadoDeComanda? = null
             for (trabajo in trabajos) {
                 if (!store.sigueVigente(trabajo)) continue
