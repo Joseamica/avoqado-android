@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.printing.data.AlmacenDeTexto
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.ReintentoDeComanda
@@ -32,9 +33,11 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.slot
-import io.mockk.verify
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
@@ -124,6 +127,20 @@ class TableOrderReprintComandasTest {
     /** Lo que espera el reintento de una comanda entre intentos; una prueba puede detenerlo aquí. */
     private var esperaDelReintento: suspend () -> Unit = {}
 
+    private fun despachadorReal() = ComandaDispatcher(
+        printConfigRepository,
+        ReintentoDeComanda(comandaPrinter, esperar = { esperaDelReintento() }, reporteDeComandas = mockk(relaxed = true)),
+        printerService,
+    )
+
+    /** La libreta REAL, sobre un texto en memoria. */
+    private fun libreta() = ComandasPendientesStore(object : AlmacenDeTexto {
+        var texto: String? = null
+        override fun leer() = texto
+        override fun escribir(texto: String): Boolean { this.texto = texto; return true }
+        override fun borrar() { texto = null }
+    }).also { it.cargar("venue-1") }
+
     /** Marchar corre en el ámbito del despachador (otro hilo): se espera su aviso en vez de leerlo al instante. */
     private fun esperarAviso(vm: TableOrderViewModel, texto: String) {
         val limite = System.currentTimeMillis() + 5_000
@@ -143,7 +160,8 @@ class TableOrderReprintComandasTest {
         order: OrderDetail? = null,
         readOrder: (suspend () -> Result<OrderDetail>)? = null,
         catalogo: List<Product> = emptyList(),
-        comandasPendientes: ComandasPendientesStore = mockk(relaxed = true),
+        comandasPendientes: ComandasPendientesStore = libreta(),
+        despachador: ComandaDispatcher = despachadorReal(),
     ): TableOrderViewModel {
         val productsRepository = mockk<ProductsRepository>(relaxed = true)
         every { productsRepository.products } returns MutableStateFlow(catalogo)
@@ -194,11 +212,7 @@ class TableOrderReprintComandasTest {
             connectivityMonitor = connectivityMonitor,
             timeEntryRepository = mockk(relaxed = true),
             // El despachador REAL (la impresora es la de mentira): «¡MARCHAR!» pasa por él, como la ronda.
-            comandaDispatcher = ComandaDispatcher(
-                printConfigRepository,
-                ReintentoDeComanda(comandaPrinter, esperar = { esperaDelReintento() }, reporteDeComandas = mockk(relaxed = true)),
-                printerService,
-            ),
+            comandaDispatcher = despachador,
             comandasPendientesStore = comandasPendientes,
         ).also { subjects += it; it.loadCheck() }
     }
@@ -519,23 +533,49 @@ class TableOrderReprintComandasTest {
         failedStations = listOf(estacion), failedPlans = planes,
     )
 
+    /** El aviso sale un instante antes de que el despacho termine: se toca hasta que deje de decir «ya se está mandando». */
+    private fun esperarQueTermine(vm: TableOrderViewModel, tiempo: String) {
+        val limite = System.currentTimeMillis() + 5_000
+        do { vm.marcharCourse(tiempo) } while (vm.actionMessage.value == "$tiempo ya se está mandando a cocina" && System.currentTimeMillis() < limite)
+    }
+
     private val platoFuerte = listOf(linea("i1", "Arrachera", course = "Plato fuerte"))
 
     @Test
     fun `marchar con la impresora apagada no dice Marchando - avisa y lo guarda para cuando vuelva`() = runTest {
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers { fallo(firstArg()) }
-        val pendientes = mockk<ComandasPendientesStore>(relaxed = true)
+        val pendientes = libreta()
         val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
+        val vistos = mutableListOf<String?>()
+        val mirando = CoroutineScope(Dispatchers.Unconfined).launch { vm.actionMessage.collect { synchronized(vistos) { vistos += it } } }
 
         vm.marcharCourse("Plato fuerte")
 
-        verify(timeout = 5_000) {
-            pendientes.guardar(match { it.trabajo?.orderType == "Mesa 5 · ¡MARCHAR Plato fuerte!" && it.trabajo?.venueId == "venue-1" }, any())
-        }
         esperarAviso(vm, "No salió la comanda de: Cocina")
         assertTrue("tiene que verse como fallo", vm.actionIsError.value)
         assertEquals(TableOrderViewModel.PISTA_COMANDA_REINTENTO, vm.actionHint.value)
+        mirando.cancel()
+        assertFalse("nunca lo dijo, ni un instante", synchronized(vistos) { vistos.any { it?.contains("Marchando") == true } })
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte!", pendientes.pendientes.value.single().trabajo?.orderType)
         coVerify(exactly = 6) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `marchar otra vez lo que no salio reemplaza al pendiente - una sola hoja al volver la impresora`() = runTest {
+        var prendida = false
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+            if (prendida) ok(attempted = 1, printed = 1) else fallo(firstArg())
+        }
+        val pendientes = libreta()
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "No salió la comanda de: Cocina")
+        assertEquals(1, pendientes.pendientes.value.size)
+
+        prendida = true
+        esperarQueTermine(vm, "Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        assertTrue("el reloj ya no tiene qué repetir", pendientes.pendientes.value.isEmpty())
     }
 
     @Test
@@ -566,6 +606,7 @@ class TableOrderReprintComandasTest {
         esperarAviso(vm, "No salió la comanda de: Barra")
         assertTrue(vm.actionIsError.value)
         assertEquals(setOf("st-cocina", "st-barra"), enviados.first().toSet())
+        assertEquals("insistió los 6 intentos", 6, enviados.size)
         assertTrue("la cocina ya tiene su papel: sólo se insiste con Barra", enviados.drop(1).all { it == listOf("st-barra") })
     }
 
@@ -598,14 +639,35 @@ class TableOrderReprintComandasTest {
     fun `cerrar la mesa no cancela el marchar`() = runTest {
         val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { puerta.await(); fallo(firstArg()) }
-        val pendientes = mockk<ComandasPendientesStore>(relaxed = true)
-        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
+        val pendientes = libreta()
+        val despachador = despachadorReal()
+        val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
 
         vm.marcharCourse("Plato fuerte")
         vm.viewModelScope.cancel()
+        // Vuelve a entrar a la mesa (otra pantalla) y toca otra vez: el primero sigue en camino.
+        val otraVez = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
+        otraVez.marcharCourse("Plato fuerte")
+        assertEquals("Plato fuerte ya se está mandando a cocina", otraVez.actionMessage.value)
         puerta.complete(Unit)
 
-        verify(timeout = 5_000) { pendientes.guardar(any(), any()) }
+        val limite = System.currentTimeMillis() + 5_000
+        while (pendientes.pendientes.value.isEmpty() && System.currentTimeMillis() < limite) Thread.sleep(5)
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte!", pendientes.pendientes.value.single().trabajo?.orderType)
+    }
+
+    @Test
+    fun `una cuenta en camino no detiene el marchar de otra cuenta de la mesa`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        val vm = buildVm(items = platoFuerte)
+        vm.marcharCourse("Plato fuerte")
+
+        tableSession.start(tableSession.current()!!.copy(orderId = "o2", orderNumber = "ORD-2"))
+        vm.marcharCourse("Plato fuerte")
+        puerta.complete(Unit)
+
+        coVerify(timeout = 5_000, exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
     @Test

@@ -47,6 +47,11 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **«¡Marchando…!» ya no sale si la cocina no imprimió (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Al tocar «¡MARCHAR!» en un
+  tiempo de la mesa, la app imprimía una vez, no miraba si la hoja había salido y siempre decía «¡Marchando…!». Ahora lo dice sólo
+  cuando salió. Si la impresora no contesta, avisa «Todavía no sale la comanda de: Cocina» e insiste de uno a dos minutos; si no salió,
+  dice «No salió la comanda de: Cocina» y la guarda para imprimirla cuando la impresora vuelva, igual que una ronda. Regresar al plano
+  no la cancela, y tocar otra vez el mismo tiempo no saca dos hojas. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La comanda ya no sale dos veces cuando la impresora de cocina falla y la pantalla no contesta (D28).** En una estación
   con impresora Y pantalla de cocina, con la preparación por producto, la comanda que no salió la imprimía la libreta y, hasta
   un minuto después, otra vez como «RESPALDO». Ahora, cuando la libreta imprime la hoja (o la cajera toca «Ya la canté»), la

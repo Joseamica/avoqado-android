@@ -3149,9 +3149,6 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
-    /** Los tiempos que se están mandando a marchar: otro toque mientras la impresora no contesta no saca otro papel. */
-    private val marchando = mutableMapOf<String?, kotlinx.coroutines.Job>()
-
     /**
      * "¡MARCHAR!" del menú por tiempo (Square): imprime la comanda de ese tiempo con el sello ¡MARCHAR!. No toca el SERVIDOR.
      *
@@ -3168,10 +3165,18 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val tiempo = course ?: "Inmediato"
-        if (marchando[course]?.isActive == true) {
+        val enVuelo = comandaDispatcher.marchasEnVuelo
+        val clave = "${session.orderId}|$tiempo"
+        if (enVuelo[clave]?.isActive == true) {
             showMessage("$tiempo ya se está mandando a cocina")
             return
         }
+        val tipo = "${session.etiqueta} · ¡MARCHAR $tiempo!"
+        // Ya no había salido y el mesero lo vuelve a tocar: este envío reemplaza al que esperaba en la libreta, o la cocina
+        // recibiría la misma hoja dos veces al volver la impresora.
+        comandasPendientesStore.pendientes.value.mapNotNull { it.trabajo }
+            .filter { it.orderNumber == session.orderNumber && it.orderType == tipo }
+            .forEach { comandasPendientesStore.soltarSi(it) }
         val lineas = courseItems.map { item ->
             RoutableItem(
                 orderItemId = item.id,
@@ -3183,19 +3188,21 @@ class TableOrderViewModel @Inject constructor(
                 notes = item.notes,
             )
         }
-        marchando[course] = comandaDispatcher.despacharEnFondo(
+        val job = comandaDispatcher.despacharEnFondo(
             venueId = vId,
             orderNumber = session.orderNumber,
             pedidos = listOf(
                 com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
                     lines = lineas,
-                    orderType = "${session.etiqueta} · ¡MARCHAR $tiempo!",
+                    orderType = tipo,
                     omitirSinComanda = true,
                 ),
             ),
             orderId = session.orderId.takeUnless { session.isProvisional },
             alCambiarEstado = { avisarMarcha(tiempo, it) },
         )
+        enVuelo[clave] = job
+        job.invokeOnCompletion { enVuelo.remove(clave, job) }
     }
 
     /** «¡Marchando!» sólo cuando el papel salió. Lo que no salió se guarda y se avisa igual que la comanda de una ronda. */

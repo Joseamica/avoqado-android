@@ -118,6 +118,12 @@ class ComandaDispatcher @Inject constructor(
      * las pruebas de JVM no necesitan un `Main` falso. El manejador sólo registra: `dispatch` no lanza por contrato,
      * pero una excepción suelta en este ámbito tumbaría la app.
      */
+    /**
+     * hz:d97109a2:D4: los «¡MARCHAR!» de Mesas que van en camino, por cuenta y tiempo. Viven aquí, como su despacho: si el mesero
+     * sale de la mesa y vuelve a entrar, otro toque tampoco saca otra hoja.
+     */
+    val marchasEnVuelo = java.util.concurrent.ConcurrentHashMap<String, Job>()
+
     private val fondo = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "❌ Despacho en fondo falló: ${e.message}", e) },
