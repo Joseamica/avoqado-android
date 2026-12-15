@@ -1877,11 +1877,7 @@ class PaymentFlowViewModel @Inject constructor(
         return completionAlSalirMixto.also { completionAlSalirMixto = null }
     }
 
-    // hz:7fab3d27:D1 · van ANTES del init, que ya pinta (Main.immediate).
-    /** La MISMA instancia siempre: con ella [onCleared] sabe si los toques del cliente siguen siendo de este cobro. */
-    private val enviaElTicketDelCliente: (String) -> Unit = { sendReceiptWhatsApp(it) }
-
-    /** Lo último de ESTE cobro que se pintó en la pantalla del cliente. */
+    /** hz:7fab3d27:D1: lo último de ESTE cobro que se pintó en la pantalla del cliente. Va ANTES del init, que ya pinta (Main.immediate). */
     private var ultimoPintado: PaymentFlowState? = null
 
     init {
@@ -1938,8 +1934,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (habiaPorDescartar && apartadosDeEstaVenta.isEmpty()) barrerYa() // ronda final: también en el acto
         soltarLosApartadosDeEstaVenta()
         // hz:7fab3d27:D1: la mesa se cerró y este cobro ya no puede mandar el ticket: el cliente conserva el QR sin un «Enviar» muerto.
-        customerDisplay.desaparece(this)
-        if (customerDisplay.onWhatsAppSubmit === enviaElTicketDelCliente) customerDisplay.soltarLosToques()
+        customerDisplay.olvidar(this)
         super.onCleared()
     }
 
@@ -1955,8 +1950,8 @@ class PaymentFlowViewModel @Inject constructor(
      * contenido; NO decide nada y los montos llegan ya resueltos (la propina, con la misma cuenta que el cajero).
      */
     private fun mirrorToCustomerDisplay(st: PaymentFlowState) {
-        // hz:7fab3d27:D1: con otro cobro a la vista, lo suyo se enseña al volver a él ([volverALaVista]).
-        if (customerDisplay.tapado(this)) return
+        // hz:7fab3d27:D1: escondido no tapa lo de otra venta; lo suyo se enseña al volver a él ([volverALaVista]).
+        if (!customerDisplay.puedePintar(this)) return
         ultimoPintado = st
         tomarLosToquesDelCliente()
         customerDisplay.show(
@@ -2032,6 +2027,7 @@ class PaymentFlowViewModel @Inject constructor(
                 ->
                     com.avoqado.pos.customerdisplay.CustomerContent.Idle
             },
+            de = this,
         )
     }
 
@@ -5180,7 +5176,7 @@ class PaymentFlowViewModel @Inject constructor(
         customerDisplay.onRatingPicked = { submitRating(it) }
         // D7 (Codex r4/r5): sólo «Sin propina» o una opción de ESTE cobro. Así una propina nunca se cobra con la base de otra venta.
         customerDisplay.onTipPicked = { cents -> if (cents == 0 || opcionesDePropinaDelCliente().any { it.tipCents == cents }) submitTip(cents) }
-        customerDisplay.onWhatsAppSubmit = enviaElTicketDelCliente
+        customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }
         customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
     }
 

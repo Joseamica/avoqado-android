@@ -3909,7 +3909,7 @@ class PaymentFlowViewModelTest {
         assertEquals("A sigue a la vista", 10_000, propinaDe())
     }
 
-    /** Codex r2 #2: sin otro cobro a la vista todo sigue como siempre, también lo que responde tarde. */
+    /** Codex r2 #2: sin nada de otra venta en la pantalla todo sigue como siempre, también lo que responde tarde. */
     @Test
     fun `P1 sin otro cobro a la vista el cobro escondido sigue pintando como siempre`() = runTest {
         conPropina()
@@ -3945,6 +3945,24 @@ class PaymentFlowViewModelTest {
         viewModel.quitarBotonesDelCliente()
         assertTrue(customerDisplay.content.value is CustomerContent.Cart)
         assertNull("el diseño nuevo espera al reposo", customerDisplay.design.value)
+    }
+
+    /** B ya se cobró y su cliente sigue viendo su «Gracias»; la terminal de A (su pantalla ya se fue) contesta tarde. */
+    @Test
+    fun `P1 un cobro escondido no tapa el Gracias de otra venta ni el carrito de la siguiente`() = runTest {
+        val b = nuevoViewModel(pantalla = customerDisplay)
+        b.alAparecer()
+        laTerminalAprueba(b, pago = "pay-2")
+        advanceTimeBy(5_000)
+        b.alDesaparecer()
+        val graciasDeB = customerDisplay.content.value
+        laTerminalAprueba(viewModel, pago = "pay-1")
+        advanceTimeBy(5_000)
+        assertEquals(graciasDeB, customerDisplay.content.value)
+
+        customerDisplay.showCart(ventaDe(7_000)) // la cajera ya captura otra venta
+        b.startPaymentFlow(ventaDe(15_000)) // «Consultar saldo»: arranca sin su pantalla
+        assertTrue(customerDisplay.content.value is CustomerContent.Cart)
     }
 
     /** Codex r4 #1: A se aprueba debajo de B: no le cambia el «Gracias» ni el «Enviar» a B; al cerrar B, sale el suyo. */
@@ -4027,7 +4045,7 @@ class PaymentFlowViewModelTest {
         val almacen = androidx.lifecycle.ViewModelStore()
         val mesa = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
         mesa.alAparecer()
-        customerDisplay.show(CustomerContent.Done(totalCents = 11_500, receiptUrl = "https://recibo"))
+        customerDisplay.show(CustomerContent.Done(totalCents = 11_500, receiptUrl = "https://recibo"), de = mesa)
         mesa.alDesaparecer()
         almacen.clear()
         assertEquals(CustomerContent.Done(totalCents = 11_500, receiptUrl = "https://recibo", conFormulario = false), customerDisplay.content.value)
@@ -4035,7 +4053,8 @@ class PaymentFlowViewModelTest {
 
         // Con otro cobro ya dueño de los toques, destruir el viejo no le quita nada.
         val vieja = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
-        vieja.alAparecer(); vieja.alDesaparecer()
+        vieja.alAparecer(); vieja.startPaymentFlow(ventaDe(8_000)); vieja.alDesaparecer()
+        viewModel.alAparecer()
         viewModel.startPaymentFlow(ventaDe(10_000))
         almacen.clear()
         assertNotNull(customerDisplay.onWhatsAppSubmit)

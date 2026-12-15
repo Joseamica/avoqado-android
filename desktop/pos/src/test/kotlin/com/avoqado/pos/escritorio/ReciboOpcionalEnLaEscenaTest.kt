@@ -111,12 +111,13 @@ class ReciboOpcionalEnLaEscenaTest {
     /** hz:7fab3d27:D1: cerrada la mesa, el cobro que mandaba el ticket ya no existe: queda el QR, sin opciones que no responden. */
     @Test fun `sin cobro que lo mande queda el QR sin las opciones de envio`() = runComposeUiTest {
         val state = tactil()
-        state.show(CustomerContent.Done(totalCents = 12_345, receiptUrl = "https://x"))
+        val mesa = object : com.avoqado.pos.customerdisplay.CobroALaVista { override fun volverALaVista() = Unit }
+        state.show(CustomerContent.Done(totalCents = 12_345, receiptUrl = "https://x"), de = mesa)
         mainClock.autoAdvance = false
         setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = {}) } }
         mainClock.advanceTimeBy(1_000)
         onNodeWithText("WhatsApp").assertExists()
-        state.soltarLosToques()
+        state.olvidar(mesa)
         mainClock.advanceTimeBy(1_000)
         onAllNodesWithText("WhatsApp").assertCountEquals(0)
         onNodeWithText("Escanea tu ticket", substring = true).assertExists()
