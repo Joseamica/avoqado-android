@@ -125,10 +125,10 @@ class AvisoDeComandaEnElPlanoTest {
         advanceUntilIdle()
         assertEquals("el mesero está leyendo la A", listOf(a, b), vm.avisos.value)
 
-        vm.ocultar(a)
+        vm.ocultar(vista()!!) // siempre la pintada: la libreta la reconoce por su llave
         advanceUntilIdle()
         assertEquals("nadie ha visto la B", listOf(b), vm.avisos.value)
-        vm.yaLaCante(b)
+        vm.yaLaCante(vista()!!)
         advanceUntilIdle()
         assertTrue(vm.avisos.value.isEmpty())
         assertEquals("esconder no resolvió la A", listOf("A"), store.pendientes.value.map { it.orderNumber })
