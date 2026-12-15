@@ -110,29 +110,50 @@ class CandadoConTecladoTest {
         assertFalse(leTocaAlLector(tapada = false, deLaCaja = false, delCandado = true))
     }
 
-    // Codex r1 #4: la cajera destapa con Enter y lo deja apretado: la repetición de Windows no llega a la caja (activaría lo que tenga el
-    // foco) y su «soltar» tampoco. Una tecla nueva después sí pasa.
+    private val E = java.awt.event.KeyEvent.VK_ENTER
+    private val P = java.awt.event.KeyEvent.KEY_PRESSED
+    private val R = java.awt.event.KeyEvent.KEY_RELEASED
+    private val T = java.awt.event.KeyEvent.KEY_TYPED
+    private val U = java.awt.event.KeyEvent.CHAR_UNDEFINED
+
+    // Codex r1 #4: la cajera destapa con Enter y lo deja apretado: la repetición de Windows (a los 250 ms-1 s, luego cada ~33 ms) no llega
+    // a la caja, que activaría lo que tenga el foco; su «soltar» tampoco. Un Enter nuevo después sí pasa.
     @Test fun `P1 el Enter que destapa y sigue apretado no llega a la caja`() {
-        val E = java.awt.event.KeyEvent.VK_ENTER
-        val P = java.awt.event.KeyEvent.KEY_PRESSED
-        val R = java.awt.event.KeyEvent.KEY_RELEASED
-        val destape = TeclasDelDestape(tapadaAntes = true)
-        assertFalse(destape.tragar(P, E, tapada = true), "en el candado el Enter sí llega al PIN")
-        assertTrue(destape.cambio(tapada = false))
-        assertTrue(destape.tragar(P, E, tapada = false), "la repetición de Windows")
-        assertTrue(destape.tragar(java.awt.event.KeyEvent.KEY_TYPED, 0, tapada = false))
-        assertTrue(destape.tragar(R, E, tapada = false), "su soltar")
-        assertFalse(destape.tragar(P, E, tapada = false), "un Enter nuevo ya es de la caja")
-        assertFalse(destape.tragar(P, java.awt.event.KeyEvent.VK_1, tapada = false))
+        val d = TeclasDelDestape(tapadaAntes = true)
+        assertFalse(d.tragar(P, E, '\n', 1_000, tapada = true), "en el candado el Enter sí llega al PIN")
+        assertTrue(d.cambio(tapada = false))
+        assertTrue(d.tragar(P, E, '\n', 1_500, tapada = false), "la primera repetición")
+        assertTrue(d.tragar(T, 0, '\n', 1_500, tapada = false))
+        assertTrue(d.tragar(P, E, '\n', 1_533, tapada = false), "las siguientes")
+        assertTrue(d.tragar(R, E, '\n', 1_600, tapada = false), "su soltar")
+        assertFalse(d.tragar(P, E, '\n', 1_700, tapada = false), "un Enter nuevo ya es de la caja")
+    }
+
+    // Codex r2 #1: suelta el Enter en otra app y vuelve a escanear: el Enter de la pistola no se traga.
+    @Test fun `un Enter que llega mucho después ya no se traga`() {
+        val d = TeclasDelDestape(tapadaAntes = true)
+        d.tragar(P, E, '\n', 1_000, tapada = true)
+        d.cambio(tapada = false)
+        assertFalse(d.tragar(P, E, '\n', 9_000, tapada = false))
+        assertFalse(d.tragar(P, E, '\n', 9_010, tapada = false))
+    }
+
+    // Codex r2 #2: con Mayús apretada al destapar, la siguiente letra sí llega a «Buscar».
+    @Test fun `sólo se traga el Enter y nunca otras teclas`() {
+        val d = TeclasDelDestape(tapadaAntes = true)
+        d.tragar(P, java.awt.event.KeyEvent.VK_SHIFT, U, 1_000, tapada = true)
+        d.tragar(P, E, '\n', 1_000, tapada = true)
+        d.cambio(tapada = false)
+        assertFalse(d.tragar(P, java.awt.event.KeyEvent.VK_A, 'A', 1_100, tapada = false))
+        assertFalse(d.tragar(T, 0, 'A', 1_100, tapada = false))
     }
 
     @Test fun `un Enter que ya se soltó antes de destapar no se traga después`() {
-        val E = java.awt.event.KeyEvent.VK_ENTER
-        val destape = TeclasDelDestape(tapadaAntes = true)
-        destape.tragar(java.awt.event.KeyEvent.KEY_PRESSED, E, tapada = true)
-        destape.tragar(java.awt.event.KeyEvent.KEY_RELEASED, E, tapada = true)
-        destape.cambio(tapada = false)
-        assertFalse(destape.tragar(java.awt.event.KeyEvent.KEY_PRESSED, E, tapada = false))
+        val d = TeclasDelDestape(tapadaAntes = true)
+        d.tragar(P, E, '\n', 1_000, tapada = true)
+        d.tragar(R, E, '\n', 1_080, tapada = true)
+        d.cambio(tapada = false)
+        assertFalse(d.tragar(P, E, '\n', 1_200, tapada = false))
     }
 
     @Test fun `la ventana del candado deja que el PIN atienda las teclas y se traga las demás`() {
