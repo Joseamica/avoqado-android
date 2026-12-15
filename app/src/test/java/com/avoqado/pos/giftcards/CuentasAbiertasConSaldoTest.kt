@@ -163,4 +163,11 @@ class CuentasAbiertasConSaldoTest {
         assertTrue(avisos.all {it.cuerpo.isEmpty()})
     }
 
+
+    /** Codex r5 #2: el aviso de «la venta quedó pagada» se enseña antes de salir sólo cuando el abono repetido ya figura pagado. */
+    @Test fun elAbonoRepetidoQueYaFiguraPagadoAvisaAntesDeSalir() {
+        assertTrue(com.avoqado.pos.payment.presentation.pideAvisoAntesDeSalir("PAID"))
+        assertFalse(com.avoqado.pos.payment.presentation.pideAvisoAntesDeSalir("PARTIAL"))
+        assertFalse(com.avoqado.pos.payment.presentation.pideAvisoAntesDeSalir(null))
+    }
 }

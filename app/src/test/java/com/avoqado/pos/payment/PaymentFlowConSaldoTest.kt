@@ -1843,6 +1843,21 @@ class PaymentFlowConSaldoTest {
         assertNull(subject.cobroParcialConSaldo)
     }
 
+    /** Codex r5 #5: sin estaciones, la comanda de la cuenta sale como la del carrito: un ticket a TODAS las impresoras de cocina. */
+    @Test fun laComandaDeLaCuentaLiquidadaLlevaElRespaldoSinEstacionesDelCarrito()=runTest {
+        cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono)
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0)))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        val respaldos=mutableListOf<com.avoqado.pos.core.domain.printing.NoStationsFallback>()
+        coVerify(exactly=1) {
+            comandas.dispatch(any(), any(), any(), any(), any(), capture(respaldos), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+        }
+        val legado=respaldos.single() as com.avoqado.pos.core.domain.printing.NoStationsFallback.LegacySingleTicket
+        assertEquals(lineasDeLaComanda().single().map { it.productName },legado.items.map { it.name })
+    }
+
     /** Plan B: otro abono sobre esa cuenta (sigue debiendo) no manda nada todavía. */
     @Test fun otroAbonoEnUnaCuentaNacidaDeSaldoNoMandaNada()=runTest {
         cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono)

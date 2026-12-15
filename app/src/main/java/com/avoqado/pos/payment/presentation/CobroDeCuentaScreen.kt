@@ -845,7 +845,14 @@ fun CobroDeCuentaScreen(
         }
     }
     // La relectura de después de un cobro: si no hay red, queda pendiente para cuando vuelva.
-    fun releerTrasCobrar() { if (enLinea) scope.launch { viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) } else lecturaPendiente[0] = true }
+    // Codex r5 #3: «pendiente» lo decide el RESULTADO de la lectura (si no trajo la cuenta), no cómo estaba la red al lanzarla.
+    fun releerTrasCobrar() {
+        if (!enLinea) { lecturaPendiente[0] = true; return }
+        scope.launch {
+            viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
+            if (viewModel.detalle.value?.id != orderId) lecturaPendiente[0] = true
+        }
+    }
     // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro.
     fun intentarCobrar() { scope.launch { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) && viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(orderId)) {
         soloConConexion = viewModel.tieneCanjeAqui(orderId)

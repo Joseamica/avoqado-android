@@ -58,6 +58,7 @@ import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -932,10 +933,19 @@ fun PaymentFlowScreen(
                     PaymentSuccessSplashScreen(onFinished = { splashDone = true })
                 } else if (abonoConSaldo != null) {
                     // hz:a5bfa5e4:D6 (plan B): el abono no cierra la venta; sin recibo intermedio, se sigue con la cuenta.
-                    LaunchedEffect(splashKey) {
-                        viewModel.consumeCompletion()?.let(onPaymentCommitted)
-                        alSaltarReciboDeSaldo?.invoke(abonoConSaldo)
-                        onDone()
+                    // Codex r5 #2: si el cobro repetido deja la venta ya pagada, su aviso se ve AQUÍ: después no queda ventana que lo enseñe.
+                    var avisoVisto by rememberSaveable(splashKey) { mutableStateOf(!pideAvisoAntesDeSalir(abonoConSaldo.orderPaymentStatus)) }
+                    if (!avisoVisto) {
+                        AvoqadoDialog(onDismiss = { avisoVisto = true }, title = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COBRO_RECUPERADO) {
+                            Text(abonoConSaldo.avisoTrasElAbono())
+                            TextButton(onClick = { avisoVisto = true }) { Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.ENTENDIDO) }
+                        }
+                    } else {
+                        LaunchedEffect(splashKey) {
+                            viewModel.consumeCompletion()?.let(onPaymentCommitted)
+                            alSaltarReciboDeSaldo?.invoke(abonoConSaldo)
+                            onDone()
+                        }
                     }
                 } else {
                     val whatsAppSending by viewModel.whatsAppSending.collectAsState()
@@ -1546,3 +1556,6 @@ private fun textoSoloEfectivoDe(origen: com.avoqado.pos.payment.domain.OrigenDel
     else if (mesaSinRed) PaymentFlowViewModel.TEXTO_MESA_SIN_RED
     else if (origen.esDePlataforma) com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.REPARTO_SOLO_EFECTIVO
     else com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.SOLO_EFECTIVO_SIN_SALDO
+
+/** Codex r5 #2: un abono que el SERVIDOR ya da por PAGADO (cobro repetido) avisa antes de cerrar la pantalla. */
+internal fun pideAvisoAntesDeSalir(estadoDeLaVenta: String?): Boolean = estadoDeLaVenta == "PAID"

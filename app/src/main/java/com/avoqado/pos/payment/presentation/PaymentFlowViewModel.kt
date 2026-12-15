@@ -9343,6 +9343,15 @@ class PaymentFlowViewModel @Inject constructor(
                 orderNumber = orderNumber,
                 orderType = "En tienda",
                 orderId = cuenta.detalle.id,
+                // Codex r5 #5: sin estaciones, igual que el carrito: un ticket a TODAS las impresoras de cocina, con sus copias.
+                noStationsFallback = NoStationsFallback.LegacySingleTicket(
+                    ComboPrintLines.kitchen(
+                        lineas.map { l ->
+                            l.comboName?.let { ComboPrintLines.Tag(key = it, name = it) } to
+                                KitchenItem(name = l.productName, quantity = l.quantity, modifiers = l.modifiers.ifEmpty { null }, note = l.notes)
+                        },
+                    ),
+                ),
                 servidorLaTiene = servidorLaTiene,
                 origenDelFolio = "sale:${cuenta.externalId}",
                 alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta) },
