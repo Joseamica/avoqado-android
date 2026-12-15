@@ -3821,8 +3821,8 @@ class PaymentFlowViewModelTest {
     fun `P1 la propina del cliente con centavos de otra venta no se aplica a este cobro`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns
             TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+        // Sin pantalla de cobro, como «Consultar saldo» (Codex r6): empezar el cobro ya toma los toques del cliente.
         viewModel.startPaymentFlow(CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000))))
-        viewModel.tomarLosToquesDelCliente()
 
         customerDisplay.onTipPicked!!.invoke(1_850) // el 15 % de una venta de $123.33: no es opción de ésta ($10.00 / $15.00)
         assertTrue("una propina ajena no avanza el cobro", viewModel.state.value is PaymentFlowState.CollectingTip)

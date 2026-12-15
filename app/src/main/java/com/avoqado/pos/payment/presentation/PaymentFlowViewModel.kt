@@ -4666,6 +4666,9 @@ class PaymentFlowViewModel @Inject constructor(
         prepararMediosDeMesa: Boolean = false,
     ) {
         if (bloquearSinVentas()) return
+        // hz:a5bfa5e4:D7 (Codex r6): «Consultar saldo» arranca el cobro sin pasar por la pantalla de cobro; quien EMPIEZA un cobro
+        // también se queda con los toques del cliente (la pantalla de cobro los vuelve a tomar al aparecer).
+        tomarLosToquesDelCliente()
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
