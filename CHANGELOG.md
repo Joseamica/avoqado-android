@@ -47,6 +47,11 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **La entrada de efectivo sale en Caja en cuanto se confirma (ANDROID y WINDOWS, hz:b258abec:D3).** Con internet malo tardaba hasta 37
+  segundos en aparecer en «Movimientos» y en el efectivo esperado, y parecía que no se había registrado. Si el aparato no pudo guardarla, o
+  ya no hay caja abierta, ahora lo dice. Si la app se cierra justo al confirmar, la entrada ya no queda sólo en esa caja: sube igual.
+- **Cambiar de sucursal ya no puede dejar la caja a medias (WINDOWS, hz:b258abec:D1).** Si el disco de la computadora falla, la caja queda
+  completa en la sucursal anterior (con su rol, sus permisos y su hora) y sale el aviso «No se pudo guardar».
 - **La comanda ya no sale dos veces cuando la impresora de cocina falla y la pantalla no contesta (D28).** En una estación
   con impresora Y pantalla de cocina, con la preparación por producto, la comanda que no salió la imprimía la libreta y, hasta
   un minuto después, otra vez como «RESPALDO». Ahora, cuando la libreta imprime la hoja (o la cajera toca «Ya la canté»), la
