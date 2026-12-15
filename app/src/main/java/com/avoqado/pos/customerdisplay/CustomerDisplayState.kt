@@ -403,9 +403,9 @@ class CustomerDisplayState @Inject constructor() {
         onTipPicked = null
         onWhatsAppSubmit = null
         onEmailSubmit = null
-        quitarBotones()
-        // Sin pasar por `show`: no reinicia sus 30 s.
-        (_content.value as? CustomerContent.Done)?.let { _content.value = it.copy(conFormulario = false) }
+        val c = _content.value
+        // El «Gracias», sin pasar por `show`: no reinicia sus 30 s.
+        if (c is CustomerContent.Done) _content.value = c.copy(conFormulario = false) else show(CustomerContent.Idle)
     }
 
     /**

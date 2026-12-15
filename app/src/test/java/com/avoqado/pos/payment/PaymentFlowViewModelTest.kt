@@ -4051,6 +4051,12 @@ class PaymentFlowViewModelTest {
         assertEquals(CustomerContent.Done(totalCents = 11_500, receiptUrl = "https://recibo", conFormulario = false), customerDisplay.content.value)
         assertNull(customerDisplay.onWhatsAppSubmit)
 
+        // A medio cobro no queda pegado «Sigue las instrucciones…»: ya nadie lo quitaría.
+        val otra = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
+        customerDisplay.show(CustomerContent.Charging(totalCents = 5_000, message = "Sigue las instrucciones en la terminal"), de = otra)
+        almacen.clear()
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+
         // Con otro cobro ya dueño de los toques, destruir el viejo no le quita nada.
         val vieja = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
         vieja.alAparecer(); vieja.startPaymentFlow(ventaDe(8_000)); vieja.alDesaparecer()
