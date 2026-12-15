@@ -1030,9 +1030,10 @@ class SecureStorage @Inject constructor(
         // memoria la sesión anterior (la de quien salió, si su salida tampoco se guardó); con `apply()` se daba por hecha.
         val guardada = editor.commit()
         com.avoqado.pos.core.util.VenueTimeZone.set(venueTimezone)
+        // hz:66afeac5:D6: una entrada que no llegó al disco no queda abierta en memoria (en WINDOWS ahí sigue la sesión anterior). Se
+        // marca ANTES de subir la generación: subirla despierta a quien pinta «para esta persona» (anuncios, QA en el aparato 14-dic).
+        if (!guardada) cierreSinGuardar = generacion + 1
         generacion++
-        // hz:66afeac5:D6: una entrada que no llegó al disco no queda abierta en memoria (en WINDOWS ahí sigue la sesión anterior).
-        if (!guardada) cierreSinGuardar = generacion
         return guardada
     }
 
@@ -1269,9 +1270,8 @@ class SecureStorage @Inject constructor(
 
     @Synchronized
     fun clearSession() {
-        generacion++
-        selloDelCierre = generacion
-        _sessionInvalidated.tryEmit(generacion)
+        // hz:66afeac5:D6: primero se borra y se mira si el disco lo guardó; después se sube la generación y se avisa. Así quien
+        // despierta con el aviso (anuncios, pantallas «para esta persona») ya no ve las llaves de quien salió (QA en el aparato, 14-dic).
         prefs.edit()
             .remove(KEY_USER_ID)
             .remove(KEY_USER_EMAIL)
@@ -1311,7 +1311,10 @@ class SecureStorage @Inject constructor(
             .apply()
         // hz:66afeac5:D6: en WINDOWS `apply()` guarda en el momento y, si el disco no lo acepta, la memoria vuelve a quien salió; en
         // ANDROID la memoria ya quedó vacía. Releer dice cuál pasó sin esperar al disco en el hilo de pantalla (Codex r2 #6).
-        if (prefs.getString(KEY_ACCESS_TOKEN, null) != null || prefs.getString(KEY_USER_ID, null) != null) cierreSinGuardar = generacion
+        if (prefs.getString(KEY_ACCESS_TOKEN, null) != null || prefs.getString(KEY_USER_ID, null) != null) cierreSinGuardar = generacion + 1
+        generacion++
+        selloDelCierre = generacion
+        _sessionInvalidated.tryEmit(generacion)
     }
 
     // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b, bloqueo-final.md)
