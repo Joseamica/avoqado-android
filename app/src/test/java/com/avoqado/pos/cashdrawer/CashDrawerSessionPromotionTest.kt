@@ -311,8 +311,9 @@ class CashDrawerSessionPromotionTest {
         val dao = FakeCashDrawerDao()
         val cajaDelServerAbrioHace = haceMinutos(60)
 
-        // Estado heredado: la fila local del mismo turno …
-        val local = sesionLocal("local-uuid", openedAt = haceMinutos(55))
+        // Estado heredado: la fila local del mismo turno … (con un UUID, como nace en el aparato: un id que no es UUID es uno que el
+        // SERVIDOR ya conoce, y una caja que el SERVIDOR conoce no se funde con otra; hz:fa9f0001:D1)
+        val local = sesionLocal("6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4b", openedAt = haceMinutos(55))
         dao.insertSession(local)
         dao.insertEvent(
             eventoLocal("local-ev-open", local.id, "OPEN", FONDO_CENTS, createdAt = haceMinutos(55)),
