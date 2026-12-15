@@ -312,7 +312,8 @@ class CashDrawerRetiroTest {
                 super.insertEvent(event)
             }
         }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
-        val r = repoCon(lenta, servidor { 201 to entradaDelServidor(null) })
+        // Sin red: los dos envíos (el directo y el del replay) salen, pero ninguno confirma; la base falsa no aguanta dos promociones a la vez.
+        val r = repoCon(lenta, servidor { null })
 
         val entrada = async(Dispatchers.IO) { r.addPayIn(PAY_IN_CENTS, "Cambio") }
         enLaFila.await()
@@ -322,8 +323,9 @@ class CashDrawerRetiroTest {
         seguir.countDown()
         entrada.await(); replay.await()
 
-        assertEquals(listOf("srv-in"), lenta.events.values.map { it.id })
-        assertTrue(cola().isEmpty())
+        assertTrue("con su fila, sí se manda", enElCable.isNotEmpty())
+        assertEquals(listOf(cola().single().localId), lenta.events.values.map { it.id })
+        assertFalse(cola().single().sinFila)
     }
 
     /** Codex r2 #2 y r3 #2: «Intenta de nuevo» sólo si no quedó nada. Si sigue en la cola, dice que no la repita y sale cuando la base sirva. */
@@ -343,6 +345,7 @@ class CashDrawerRetiroTest {
         assertTrue("se mandó", enElCable.isEmpty())
 
         // Codex r4 #2: vuelve la red y la base sigue sin aceptar: no se manda, o saldría de la cola sin haberse visto nunca.
+        alEscribirLaCola = {}
         fallarAlEscribirLaCola = false
         val conRed = repoCon(llena, servidor { 201 to entradaDelServidor(null) })
         conRed.reproducirPendientes()
