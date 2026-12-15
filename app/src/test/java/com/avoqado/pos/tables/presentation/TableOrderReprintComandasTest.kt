@@ -248,7 +248,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `sin papel no canta exito`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 2, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -264,7 +264,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `el motivo se dice en palabras de mesero, no con el error del socket`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -284,7 +284,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `cero comandas intentadas tampoco es exito`() = runTest {
         // Ruteo que no produjo ni un plan: no hay papel, luego no hay éxito.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 0, printed = 0)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 0, printed = 0)
 
         val vm = buildVm()
         vm.reprintComandas()
@@ -297,7 +297,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `parcial no se puede confundir con exito completo`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 3, printed = 1, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -315,7 +315,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `parcial sin error de impresora manda a revisar las estaciones que faltaron`() = runTest {
         // printed < attempted por estaciones sin impresora, no por un fallo de red.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 2, printed = 1, skippedNoPrinter = 1, lastError = null)
 
         val vm = buildVm()
@@ -329,7 +329,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `los cursos se suman entre si — uno bueno y uno malo es parcial`() = runTest {
         // Dos tiempos ⇒ dos llamadas a printComandas. El acumulado manda: 1 de 2.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returnsMany listOf(
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returnsMany listOf(
             ok(attempted = 1, printed = 1),
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3),
         )
@@ -342,7 +342,7 @@ class TableOrderReprintComandasTest {
         )
         vm.reprintComandas()
 
-        coVerify(exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertTrue("un curso sin imprimir no puede quedar tapado por el otro", vm.actionIsError.value)
         assertEquals("Sólo se reimprimieron 1 de 2 comandas", vm.actionMessage.value)
     }
@@ -351,7 +351,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `todo impreso canta exito`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 2, printed = 2)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 2, printed = 2)
 
         val vm = buildVm()
         vm.reprintComandas()
@@ -362,7 +362,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `una sola comanda se anuncia en singular`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
 
         val vm = buildVm()
         vm.reprintComandas()
@@ -377,7 +377,7 @@ class TableOrderReprintComandasTest {
     fun `estaciones sin impresora dicen exactamente que hacer`() = runTest {
         // Hay estación activa (el guard de arriba no aplica), pero ninguna
         // comanda llegó a intentarse: sin impresora resuelta NI default.
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null)
 
         val vm = buildVm()
@@ -398,7 +398,7 @@ class TableOrderReprintComandasTest {
      */
     @Test
     fun `saltadas con error gana el motivo de la impresora`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 2, printed = 0, skippedNoPrinter = 1, lastError = errorRealDeLaT3)
 
         val vm = buildVm()
@@ -440,7 +440,7 @@ class TableOrderReprintComandasTest {
         assertTrue(vm.actionIsError.value)
         assertEquals("No hay ninguna impresora de cocina configurada", vm.actionMessage.value)
         assertEquals("Agrega una en Más → Impresoras y asígnale el rol de Cocina.", vm.actionHint.value)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertFalse("el spinner no puede quedarse prendido", vm.isReprinting.value)
     }
 
@@ -452,12 +452,12 @@ class TableOrderReprintComandasTest {
      */
     @Test
     fun `sin estaciones pero con impresora de cocina se reimprime igual`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
 
         val vm = buildVm(config = PrintConfig(), defaultKitchenPrinter = impresoraCocina)
         vm.reprintComandas()
 
-        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertFalse(vm.actionIsError.value)
         assertEquals("Comanda reimpresa", vm.actionMessage.value)
     }
@@ -527,7 +527,7 @@ class TableOrderReprintComandasTest {
         vm.consumeActionMessage()
         vm.marcharCourse(null)
         esperarAviso(vm, com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     /**
@@ -550,7 +550,7 @@ class TableOrderReprintComandasTest {
 
         esperarAviso(vm, com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
         assertFalse("no es un error", vm.actionIsError.value)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // MARK: - hz:d97109a2:D4 · «¡MARCHAR!» sólo dice «¡Marchando…!» si el papel salió
@@ -580,7 +580,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `marchar con la impresora apagada no dice Marchando - avisa y lo guarda para cuando vuelva`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers { fallo(firstArg()) }
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers { fallo(firstArg()) }
         val pendientes = libreta()
         val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
         val vistos = mutableListOf<String?>()
@@ -594,7 +594,7 @@ class TableOrderReprintComandasTest {
         mirando.cancel()
         assertFalse("nunca lo dijo, ni un instante", synchronized(vistos) { vistos.any { it?.contains("Marchando") == true } })
         assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte!", pendientes.pendientes.value.single().trabajo?.orderType)
-        coVerify(exactly = 6) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 6) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     private fun negrita(texto: String) = com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + texto
@@ -881,7 +881,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `marchar a dos estaciones y falla una - se dice cual falto y no se reimprime la que salio`() = runTest {
         val enviados = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             val planes = firstArg<List<TicketPlan>>()
             enviados += planes.map { it.stationId }
             fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
@@ -906,7 +906,7 @@ class TableOrderReprintComandasTest {
         val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
         esperaDelReintento = { puerta.await() }
         val llamadas = java.util.concurrent.atomic.AtomicInteger()
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             if (llamadas.incrementAndGet() == 1) fallo(firstArg()) else ok(attempted = 1, printed = 1)
         }
         val vm = buildVm(items = platoFuerte)
@@ -929,7 +929,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `cerrar la mesa no cancela el marchar`() = runTest {
         val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { puerta.await(); fallo(firstArg()) }
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); fallo(firstArg()) }
         val pendientes = libreta()
         val despachador = despachadorReal()
         val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
@@ -950,7 +950,7 @@ class TableOrderReprintComandasTest {
     @Test
     fun `una cuenta en camino no detiene el marchar de otra cuenta de la mesa`() = runTest {
         val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
         var cuenta = OrderDetail(id = "o1", orderNumber = "ORD-1", items = platoFuerte)
         val vm = buildVm(readOrder = { Result.success(cuenta) })
         vm.marcharCourse("Plato fuerte")
@@ -961,7 +961,7 @@ class TableOrderReprintComandasTest {
         vm.marcharCourse("Plato fuerte")
         puerta.complete(Unit)
 
-        coVerify(timeout = 5_000, exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(timeout = 5_000, exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     /** Con internet lento la otra cuenta tarda en cargar: sus productos no pueden ser todavía los de la anterior. */
@@ -978,13 +978,13 @@ class TableOrderReprintComandasTest {
         vm.marcharCourse("Plato fuerte")
 
         assertEquals("No hay artículos en ese tiempo", vm.actionMessage.value)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
     fun `el Marchando de una cuenta no sale encima de otra cuenta`() = runTest {
         val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
         val pendientes = libreta()
         val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes)
         vm.marcharCourse("Plato fuerte")
@@ -1000,7 +1000,7 @@ class TableOrderReprintComandasTest {
 
     @Test
     fun `marchar sin ninguna impresora de cocina dice que no hay`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("SIN ESTACIÓN"), skippedPlans = firstArg())
         }
         every { printerService.savedPrinters } returns MutableStateFlow(emptyList())
@@ -1226,14 +1226,14 @@ class TableOrderReprintComandasTest {
         vm.reprintComandas()
 
         assertEquals("No hay artículos enviados para reimprimir", vm.actionMessage.value)
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // MARK: - El spinner no se queda prendido
 
     @Test
     fun `isReprinting vuelve a false aunque no se imprima nada`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = errorRealDeLaT3)
 
         val vm = buildVm()

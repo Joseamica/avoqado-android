@@ -1834,11 +1834,11 @@ class ComandaDispatcherTest {
         assertEquals("la fila la rescata: UNA hoja de RESPALDO", listOf("st_barra" to true), cocina.hojas)
     }
 
-    /** #5: la libreta descarta la comanda por la hora: la caja la guardó con el reloj adelantado (hora futura) o hace más de 8 h. */
+    /** #5: la libreta descarta la comanda por la hora: la caja la guardó con el reloj adelantado más de una hora o hace más de 8 h. */
     @Test
     fun `P1 D28 si la libreta descarta la comanda por la hora, la fila conserva su papel y sale UNA hoja de RESPALDO`() = runTest {
         val ahora = System.currentTimeMillis()
-        for (guardadaEn in listOf(ahora + 5 * 60_000L, ahora - 9L * 60 * 60 * 1_000)) {
+        for (guardadaEn in listOf(ahora + 2L * 60 * 60 * 1_000, ahora - 9L * 60 * 60 * 1_000)) {
             val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
             cocina.despachar(guardadaEn = guardadaEn)
             cocina.impresoraPrendida = true
