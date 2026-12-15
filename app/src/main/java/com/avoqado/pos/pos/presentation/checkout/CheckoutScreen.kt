@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.checkout
 
+import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -63,7 +64,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
-import com.avoqado.pos.loyalty.data.premioParaOfrecer
 import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.loyalty.data.ventaCalifica
@@ -386,6 +386,21 @@ fun CheckoutScreen(
     }
     val categoriasDeLaCuadricula = com.avoqado.pos.pos.presentation.product.MenuDelAparato
         .filtroDeCobrar(visiblesDelAparato, verTodo, categoriasConProductos)
+    // Fase 2 (hz:ca384958:D3): «Agregar {producto}» por cada parte que falta según el SERVIDOR (con la disponibilidad de la cuadrícula),
+    // «Usar sin …», «Reintentar» y «Cobrar sin el premio».
+    val cotizandoHuella by cartViewModel.cotizandoHuella.collectAsState()
+    val accionesDelCombo: (com.avoqado.pos.pos.presentation.cart.CartState) -> com.avoqado.pos.pos.presentation.cart.AccionesDelCombo? = { carrito ->
+        if (!carrito.premioEsCombo) null else com.avoqado.pos.pos.presentation.cart.AccionesDelCombo(
+            productosParaAgregar = carrito.partesQueFaltan
+                .mapNotNull { cartViewModel.productoParaAgregar(it, categoriasDeLaCuadricula) }.distinctBy { it.id },
+            onAgregar = { producto -> handleProductTap(producto, cartViewModel, { selectedProduct = it }, abrirCapturaDePeso) },
+            prepararUsarSin = cartViewModel::prepararUsarSin,
+            usarSin = { cartViewModel.usarSinLoQueFalta(it) },
+            calculando = cotizandoHuella != null && cotizandoHuella == carrito.huellaDeLaCotizacion,
+            reintentar = cartViewModel::reintentarCotizacion,
+            cobrarSinElPremio = { cartViewModel.setPendingStampReward(null) },
+        )
+    }
     var amountCents by remember { mutableIntStateOf(0) }
     // `rememberSaveable`: con `remember` a secas, cambiar de pestaña desmontaba el flujo de
     // cobro y la pantalla "Cobro sin confirmar" desaparecía sin dejar rastro. La llave del
@@ -393,8 +408,16 @@ fun CheckoutScreen(
     // pantalla debe seguir ahí al volver.
     var showPaymentFlow by rememberSaveable { mutableStateOf(false) }
     var tarjetaPreseleccionada by remember { mutableStateOf<com.avoqado.pos.giftcards.data.TarjetaIdentificada?>(null) }
-    var cuentaConSaldoPendiente by remember { mutableStateOf<String?>(null) }
-    var cuentaConSaldoVisible by remember { mutableStateOf<String?>(null) }
+    // hz:a5bfa5e4:D6 (Codex r1 #7): saveable, para que girar la tablet no pierda la cuenta con saldo ni lo que pidió la cajera.
+    var cuentaConSaldoPendiente by rememberSaveable { mutableStateOf<String?>(null) }
+    var cuentaConSaldoVisible by rememberSaveable { mutableStateOf<String?>(null) }
+    var cuentaQueQuedoAbierta by rememberSaveable { mutableStateOf<String?>(null) }
+    var saldoRegresado by rememberSaveable { mutableStateOf(false) }
+    // hz:a5bfa5e4:D6 (plan B): del último abono con saldo, el `externalId` de su cuenta (para su comanda al quedar pagada) y lo que pagó.
+    var externalIdDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Codex r3 #8: la cuenta de ese `externalId`. Otra cuenta que se abra aquí (un rechazo de otra venta) no hereda su folio. */
+    var ordenDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
+    var avisoDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
     // Desenlace de un cobro que quedó pendiente de OTRA venta. Vive aquí —y no en el flujo
     // de pago— porque el mensaje tiene que sobrevivir al cierre de ese flujo.
     var previousChargeNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -434,6 +457,7 @@ fun CheckoutScreen(
     // Membresías: a credit-pack sale needs a customer; grant captured at charge time.
     var showPackCustomerRequired by remember { mutableStateOf(false) }
     var showPackNoSplitAlert by remember { mutableStateOf(false) }
+    var showComboNoSplitAlert by remember { mutableStateOf(false) }
     var showClearCartConfirm by remember { mutableStateOf(false) }
     // Descuento de la CUENTA COMPLETA, abierto desde el carrito (founder,
     // 2026-09-01). El estado vive aquí y no en el carrito porque las dos
@@ -637,6 +661,9 @@ fun CheckoutScreen(
         // Regla 11 (vales) y tablero D3 (venta normal): una venta a medio cobrar sólo se cobra por su saldo; el carrito dice
         // qué quitar. Antes lo agregado se cobraba como venta nueva llevándose el saldo de la vieja.
         if (cartViewModel.detenerCobroDeVentaCambiada()) return
+        // 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3b: un premio combo sin su importe del SERVIDOR no abre el cobro: el carrito lo cotiza
+        // (una sola vez aunque toquen dos) y la cajera vuelve a tocar con el total nuevo. Va al final para cotizar la venta ya completa.
+        if (!isTablePaying && cartViewModel.comboDetieneElCobro()) return
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
             savedCartError = "No se pudo preparar el cobro del carrito guardado. Intenta de nuevo."
             return
@@ -812,8 +839,8 @@ fun CheckoutScreen(
             LaunchedEffect(pestanasTablet) {
                 if (selectedTab !in pestanasTablet) selectedTab = pestanasTablet.first()
             }
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Left panel - Input area
+            com.avoqado.pos.pos.presentation.FilaConElCarrito(modifier = Modifier.fillMaxSize()) {
+                // Left panel - Input area (Ajustes › Lado del carrito puede ponerlo a la derecha)
                 Box(
                     modifier = Modifier
                         .weight(0.5f)
@@ -1030,12 +1057,15 @@ fun CheckoutScreen(
                         },
                         onRemoveStampReward = { cartViewModel.setPendingStampReward(null) },
                         premioEditable = cartViewModel.puedeCambiarPremio(),
+                        accionesDelCombo = accionesDelCombo(cartState),
                         avisoDescuentoDelCliente = avisoDescuentoDelCliente,
                         onQuitarDescuentoDelCliente = cartViewModel::quitarDescuentoDelCliente,
                         onAccionDescuentoDelCliente = accionDescuentoDelCliente,
                         onSplitPayment = {
                             // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se divide.
                             if (cartViewModel.detenerPorPagarDespues()) Unit
+                            // Fase 2 (hz:ca384958:D3, r8 #7): el premio combo se cobra en un solo pago.
+                            else if (cartViewModel.cartState.value.comboQueAplica) showComboNoSplitAlert = true
                             // Membresías grant only on FULL payment — a split sale
                             // charged the pack without ever granting credits.
                             else if (cartViewModel.hasCreditPack) showPackNoSplitAlert = true
@@ -1430,18 +1460,45 @@ fun CheckoutScreen(
         enCobro = showPaymentFlow || mostrarHojaDeTarjetas || ventaDeTarjetas != null || consultaDeTarjeta != null ||
             cuentaConSaldoVisible != null,
     )
+    // hz:a5bfa5e4:D6 (plan B): tras un abono con saldo, la caja pasa directo a la cuenta («Ya pagó $80… · Falta $20 de $100 · Cobrar»);
+    // la comanda y el ticket salen cuando quede pagada. Si la cajera sale sin cobrarlo, un aviso le dice dónde quedó y la deja volver.
     cuentaConSaldoVisible?.let { id ->
-        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, onSalir = { cuentaConSaldoVisible = null })
+        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, externalIdDeLaCuenta = externalIdDelAbono.takeIf { ordenDelAbono == id }, avisoAlAbrir = avisoDelAbono,
+            onSalirConSaldoPendiente = { cuentaQueQuedoAbierta = id },
+            onSalir = { cierre ->
+                cuentaConSaldoVisible = null; avisoDelAbono = null
+                saldoRegresado = cierre == com.avoqado.pos.payment.presentation.CierreDeCuenta.CANCELADA
+                if (cierre != com.avoqado.pos.payment.presentation.CierreDeCuenta.ABIERTA) externalIdDelAbono = null
+            })
+    }
+    if (saldoRegresado) AvoqadoSuccessToast(
+        message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO,
+        subtitle = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO_DETALLE,
+        onDismiss = { saldoRegresado = false },
+        durationMs = 4000L,
+    )
+    cuentaQueQuedoAbierta?.takeIf { cuentaConSaldoVisible == null }?.let { id ->
+        AvoqadoWarningToast(
+            message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_QUEDO_ABIERTA,
+            onDismiss = { cuentaQueQuedoAbierta = null },
+            durationMs = 8000L,
+            primaryLabel = "Ver cuenta",
+            onPrimary = { cuentaQueQuedoAbierta = null; cuentaConSaldoVisible = id },
+            secondaryLabel = "Cerrar",
+        )
     }
 
     consultaDeTarjeta?.takeIf { hojaDeTarjetas.mosaicoVisible }?.let { (venue, prueba) ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { consultaDeTarjeta = null },
+        // hz:7fab3d27:D1: la consulta arranca el cobro para leer el saldo y el cliente ve su propina; al cerrarla vuelve a ver su compra.
+        val cerrarLaConsulta = { consultaDeTarjeta = null; if (!showPaymentFlow) cartViewModel.refreshCustomerDisplay() }
+        androidx.compose.ui.window.Dialog(onDismissRequest = cerrarLaConsulta,
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
-                onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
+                avisoSinCobrar = com.avoqado.pos.giftcards.domain.avisoDeSaldoConCombo(paymentFlowViewModel.conductaDelSaldo.collectAsState().value),
+                onCerrar = cerrarLaConsulta, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
                     val desde = paymentFlowViewModel.toqueActual // D7 v21 (r22 #6): el toque de «Cobrar con esta», antes del refresco
@@ -1450,10 +1507,7 @@ fun CheckoutScreen(
                         // se le pone encima a ése.
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
                         tarjetaPreseleccionada = it; consultaDeTarjeta = null; proceedToPayment()
-                        // D9 (Codex r3 #3): si una puerta frenó el cobro (el teclado del gerente, un aviso), la tarjeta no se queda
-                        // elegida para el siguiente «Cobrar», que puede ser de otra venta. La ventana del motivo sigue con ESTE cobro
-                        // al tocar «Continuar» (r4 #2): ahí se conserva.
-                        if (!showPaymentFlow && motivosPorPedir == null) tarjetaPreseleccionada = null
+                        if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null)) tarjetaPreseleccionada = null
                     } }
                 })
         }
@@ -1523,6 +1577,8 @@ fun CheckoutScreen(
                 cartViewModel.ponerMotivoEnLoQueFalta(motivo)
                 motivosPorPedir = null
                 siguiente()
+                // Codex rumbo A r2 #4: si «Continuar» tampoco abre el cobro (otra puerta lo frenó), la tarjeta elegida no se queda.
+                if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null)) tarjetaPreseleccionada = null
             },
             // D9 (Codex r5 #2): sin motivo no hay cobro: la tarjeta de regalo elegida no se queda para la siguiente venta.
             onCancelar = { motivosPorPedir = null; tarjetaPreseleccionada = null },
@@ -1596,6 +1652,7 @@ fun CheckoutScreen(
             },
             onRemoveStampReward = { cartViewModel.setPendingStampReward(null) },
             premioEditable = cartViewModel.puedeCambiarPremio(),
+            accionesDelCombo = accionesDelCombo(cartState),
             avisoDescuentoDelCliente = avisoDescuentoDelCliente,
             onQuitarDescuentoDelCliente = cartViewModel::quitarDescuentoDelCliente,
             onAccionDescuentoDelCliente = accionDescuentoDelCliente,
@@ -1603,6 +1660,8 @@ fun CheckoutScreen(
                 // Membresías grant only on FULL payment — mismo guard que en tablet.
                 if (cartViewModel.detenerPorPagarDespues()) {
                     // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se divide (lo dice el aviso).
+                } else if (cartViewModel.cartState.value.comboQueAplica) {
+                    showComboNoSplitAlert = true // fase 2 (r9 #12): el combo se cobra en un solo pago
                 } else if (cartViewModel.hasCreditPack) {
                     showPackNoSplitAlert = true
                 } else if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) {
@@ -1786,7 +1845,7 @@ fun CheckoutScreen(
     LaunchedEffect(showPaymentFlow, aperturaDeTarjetas) {
         if (showPaymentFlow || aperturaDeTarjetas != null) cartViewModel.abrirCobro()
         else {
-            cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+            cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
             // D9: «Inscribir y cobrar» que llegó con el cobro abierto se quedó guardado; entra ahora sólo si el carrito quedó
             // vacío (el cobro terminó). Si no —cancelaron un cobro ajeno—, entra al volver a Mostrador, como siempre (Codex r7).
             if (cartViewModel.cartState.value.isEmpty) cartViewModel.consumePendingClassSeed()
@@ -1880,9 +1939,15 @@ fun CheckoutScreen(
         // Tarjeta de sellos fase 1: se ofrece el primero que aplica a la cuenta de ahora (no el primero de la lista) y nunca uno con
         // partes ilegibles; si aún no aplica ninguno, el más viejo, y se dice qué agregar.
         val puedeCambiarPremio = cartViewModel.puedeCambiarPremio()
-        val premio = premioParaOfrecer(tarjeta.rewardsToClaim, cartState.items)?.takeIf { puedeCambiarPremio }
+        // Fase 2 (v17, r16 #3): con vales en el carrito ningún premio resta ni viaja: el combo no se ofrece (sólo el avance).
+        val ofrecibles = if (cartState.items.any { it.locked }) {
+            tarjeta.rewardsToClaim.filterNot { com.avoqado.pos.loyalty.data.esCombo(it.parts) }
+        } else tarjeta.rewardsToClaim
+        // Codex rumbo A r2 #8: sin uno que aplique, un «Aplicar …» por cada combo distinto (la caja no sabe cuál cabe).
+        val premios = if (puedeCambiarPremio) com.avoqado.pos.loyalty.data.premiosParaOfrecer(ofrecibles, cartState.items) else emptyList()
+        val premio = premios.firstOrNull()
         val premioBloqueado = tarjeta.rewardsToClaim.isNotEmpty() && !puedeCambiarPremio
-        val premioIlegible = tarjeta.rewardsToClaim.isNotEmpty() && puedeCambiarPremio && premio == null
+        val premioIlegible = ofrecibles.isNotEmpty() && puedeCambiarPremio && premio == null
         val faltante = premio?.let { queFaltaAlPremio(it.comoPremioPorAplicar(), cartState.items, cartState.baseDelPremioCents) }
         val avance = "${tarjeta.stampsEarned} de ${tarjeta.stampsRequired} sellos"
         // D50: «esta compra le suma otro» sólo si el servidor dice que sí (ya selló hoy o los sellos están apagados: no se promete;
@@ -1891,7 +1956,10 @@ fun CheckoutScreen(
         // Fase 1: «no suma sello» cuando la cuenta no trae nada de lo que el negocio dijo que da sello.
         // Ronda 1, C7: con el premio que se ofrece (o el que ya está aplicado) o un descuento de la cuenta, ¿queda en $0 lo único que da
         // sello? Entonces no se promete «le suma otro»: sólo el avance.
-        val estaCompra = if (!puedeCambiarPremio) {
+        // Rumbo A (hz:ca384958:D3): con un combo (el que se ofrece o el aplicado) lo que regala lo sabe el SERVIDOR al cobrar: no se promete
+        // sello ni se dice qué falta (eso lo dice la cotización en el carrito).
+        val conCombo = premios.any { com.avoqado.pos.loyalty.data.esCombo(it.parts) } || cartState.premioEsCombo
+        val estaCompra = if (!puedeCambiarPremio || conCombo) {
             ""
         } else {
             val sinSello = puedeDejarSinSello(
@@ -1905,11 +1973,15 @@ fun CheckoutScreen(
         val detalle = if (premio != null) {
             // El premio se dice PRIMERO: es lo único que el cajero tiene que accionar,
             // y si va después del avance se lo salta.
-            "🎁 Tiene un premio por cobrar: ${premio.rewardLabel}" + (faltante?.let { "\n$it" } ?: "") + "\n\n$avance$estaCompra"
+            (if (premios.size > 1) "🎁 Tiene premios por cobrar: " + com.avoqado.pos.loyalty.data.unirNombres(premios.map { it.rewardLabel })
+            else "🎁 Tiene un premio por cobrar: ${premio.rewardLabel}") + (faltante?.let { "\n$it" } ?: "") + "\n\n$avance$estaCompra"
         } else if (premioIlegible) {
             "🎁 Tiene un premio por cobrar, pero esta caja no lo puede leer. Avisa a soporte.\n\n$avance$estaCompra"
         } else if (premioBloqueado) {
             "Esta venta ya se está cobrando por partes: su premio no se puede cambiar.\n\n$avance"
+        } else if (paymentFlowViewModel.hayAltaConComboCancelandose()) {
+            // Codex r10 #1: el premio puede estar todavía en la venta que se cancela; sin esto la cajera sólo ve «Listo» y cobra completo.
+            "${com.avoqado.pos.pos.data.model.AVISO_PREMIO_VOLVIENDO}\n\n$avance$estaCompra"
         } else {
             "$avance$estaCompra"
         }
@@ -1927,14 +1999,20 @@ fun CheckoutScreen(
                 // servidor lo aplica al crearla — por eso el total que se cobra ya
                 // viene descontado.
                 if (premio != null) {
-                    PrimaryButton(
-                        text = "Aplicar ${premio.rewardLabel}",
-                        onClick = {
-                            cartViewModel.setPendingStampReward(premio.comoPremioPorAplicar())
-                            scannedCustomerCard = null
-                        },
-                        fullWidth = true,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                        premios.forEach { p ->
+                            PrimaryButton(
+                                text = com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(p, premios),
+                                onClick = {
+                                    cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
+                                    // Dirección A (hz:ca384958:D3): un combo no se cobra con tarjeta de regalo; la elegida se suelta.
+                                    if (com.avoqado.pos.loyalty.data.esCombo(p.parts)) tarjetaPreseleccionada = null
+                                    scannedCustomerCard = null
+                                },
+                                fullWidth = true,
+                            )
+                        }
+                    }
                 } else {
                     PrimaryButton(
                         text = "Listo",
@@ -2068,7 +2146,7 @@ fun CheckoutScreen(
     previousChargeNotice?.let { message ->
         AvoqadoDialog(
             title = "Cobro anterior resuelto",
-            description = "$message. Búscala en Ventas si necesitas dar el recibo.",
+            description = "$message. Búscala en Ventas si necesitas dar el ticket.",
             // Ronda 2 (founder): cerrarlo con la X también lo reconoce — nunca un lazo que exija «Entendido» para cobrar.
             onDismiss = {
                 previousChargeNotice = null
@@ -2148,7 +2226,7 @@ fun CheckoutScreen(
     val reintentandoFueraDelCobro by paymentFlowViewModel.reintentandoComandaManualmente.collectAsState()
     (avisoDeComandaFueraDelCobro as? EstadoDeComanda.NoSalio)?.takeIf { !showPaymentFlow }?.let { aviso ->
         AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · pedido ${aviso.orderNumber}",
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
             subtitle = aviso.causa ?: "La impresora no respondió.",
             // Sin trabajo pendiente no hay nada que reenviar: el botón quedaría muerto.
             primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
@@ -2349,10 +2427,11 @@ fun CheckoutScreen(
                 alFrenarPorDescuentoDelCliente = cartViewModel::releerAvisoDelDescuento,
                 pruebaPreseleccionada = tarjetaPreseleccionada,
                 onCuentaConSaldo = { id ->
-                    showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado()); paymentCartSnapshot = null
+                    showPaymentFlow = false; cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir()); paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
+                alSaltarReciboDeSaldo = { cobro -> ordenDelAbono = cobro.orderId; externalIdDelAbono = cobro.externalIdDeLaCuenta; avisoDelAbono = cobro.avisoTrasElAbono() },
                 onCreacionIncierta = cartViewModel::marcarCreacionIncierta,
                 onIntentoConTarjeta = cartViewModel::marcarIntentoConTarjeta,
                 onCreacionResuelta = cartViewModel::limpiarCreacionIncierta,
@@ -2492,7 +2571,7 @@ fun CheckoutScreen(
                 onDone = {
                     cuentaConSaldoVisible = cuentaConSaldoPendiente; cuentaConSaldoPendiente = null; tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2506,7 +2585,7 @@ fun CheckoutScreen(
                 onCancel = {
                     tarjetaPreseleccionada = null
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     // D9: la orden de este cobro se anuló sin cobrarse y ya gastó el PIN del gerente: el siguiente «Cobrar» pide otro.
                     paymentFlowViewModel.pinDeCuentaGastado()?.let(cartViewModel::soltarPinDeCuentaGastado)
                     paymentCartSnapshot = null
@@ -2529,10 +2608,12 @@ fun CheckoutScreen(
                 // su conversión no sabe de qué venta es, y si el cajero cierra la hoja y cobra otra venta
                 // se la llevaría ésa. Costo: un upsell cobrado en partes no cuenta como convertido.
                 onSplitImporte = onSplitImporte@{
+                    // Fase 2 (r15 nota): con un combo no se divide; el cobro no se cierra.
+                    if (paymentFlowViewModel.unSoloPagoPorCombo()) return@onSplitImporte false
                     // D1 (founder «B»): sin conexión no se divide; el cobro sigue abierto para cobrar todo junto.
                     if (!isTablePaying && cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
                     cartViewModel.releaseChargingOrder()
                     pendingSplitConfig = SplitConfig()
@@ -2548,7 +2629,7 @@ fun CheckoutScreen(
                 // mientras ya le pedían la calificación de la venta siguiente.
                 onPreviousChargeResolved = { message ->
                     showPaymentFlow = false
-                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado())
+                    cartViewModel.cerrarCobro(paymentFlowViewModel.tomarTotalCambiado(), paymentFlowViewModel.tomarPremioTrasSalir())
                     paymentCartSnapshot = null
                     // Se congela al abrir el cobro y se suelta al cerrarlo: el
                     // próximo lo vuelve a resolver contra el carrito de entonces,
@@ -2823,6 +2904,16 @@ fun CheckoutScreen(
         )
     }
 
+    if (showComboNoSplitAlert) {
+        AvoqadoDialog(
+            title = "Premio combo en el carrito",
+            description = com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO + ".",
+            onDismiss = { showComboNoSplitAlert = false },
+            actionButton = { PrimaryButton(text = "Entendido", onClick = { showComboNoSplitAlert = false }) },
+            content = {},
+        )
+    }
+
     if (showPackNoSplitAlert) {
         AvoqadoDialog(
             title = "Membresía en el carrito",
@@ -2982,6 +3073,7 @@ private fun IPhoneCartSheet(
     onSplitPayment: () -> Unit,
     onRemoveStampReward: () -> Unit,
     premioEditable: Boolean,
+    accionesDelCombo: com.avoqado.pos.pos.presentation.cart.AccionesDelCombo? = null,
     avisoDescuentoDelCliente: com.avoqado.pos.pos.presentation.cart.AvisoDescuentoDelCliente?,
     onQuitarDescuentoDelCliente: () -> Unit,
     onAccionDescuentoDelCliente: (com.avoqado.pos.pos.presentation.cart.AvisoDescuentoDelCliente.Accion) -> Unit,
@@ -3074,6 +3166,7 @@ private fun IPhoneCartSheet(
                 onSplitPayment = onSplitPayment,
                 onRemoveStampReward = onRemoveStampReward,
                 premioEditable = premioEditable,
+                accionesDelCombo = accionesDelCombo,
                 avisoDescuentoDelCliente = avisoDescuentoDelCliente,
                 onQuitarDescuentoDelCliente = onQuitarDescuentoDelCliente,
                 onAccionDescuentoDelCliente = onAccionDescuentoDelCliente,
@@ -3117,7 +3210,7 @@ internal fun CartItemDetailPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(com.avoqado.pos.pos.presentation.ladoDelPanel())
                     .width(400.dp)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.surface)
@@ -3406,7 +3499,7 @@ private fun CartItemDetailContent(
                 .padding(AvoqadoTheme.spacing.xl),
         ) {
             Text(
-                text = "Eliminar artículo",
+                text = "Quitar producto",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
             )
@@ -3688,3 +3781,10 @@ internal fun textoDeCodigoDesconocido(codigo: String, puedeCrear: Boolean): Stri
 
 /** El botón del aviso de código desconocido: «Crear nuevo» sólo a quien puede dar de alta; a los demás, cerrar (D4). PURA. */
 internal fun botonDeCodigoDesconocido(puedeCrear: Boolean): String = if (puedeCrear) "Crear nuevo" else "Entendido"
+
+/**
+ * «Cobrar con esta tarjeta» (D9 Codex r3 #3; rumbo A, Codex rumbo A r1 #4): la tarjeta elegida sólo se queda si el cobro de ESTA venta se
+ * abrió o espera su motivo (la ventana sigue con este cobro, r4 #2). Si una puerta lo frenó (el PIN del gerente, un aviso, la cotización
+ * del combo), se suelta: el siguiente «Cobrar» puede ser de otra venta y abriría «Pagar con saldo» con la tarjeta de otra clienta. PURA.
+ */
+internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Boolean): Boolean = cobroAbierto || esperaElMotivo

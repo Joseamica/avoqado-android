@@ -76,6 +76,13 @@ class RelevoEnUnaEscrituraTest {
         }
     }
 
+    /** hz:66afeac5:D6, Codex r2 #1: las llaves van al final. Un apagón a media entrada no deja a Lupita adentro «Vendiendo» como Ana. */
+    @Test fun `P1 las llaves de quien entra se guardan despues de Vendiendo y sus sucursales`() = runTest {
+        val escrituras = mutableListOf<Map<String, String?>>()
+        assertTrue(repositorio(escrituras).switchUser("2468") is SwitchUserResult.Success)
+        assertLasLlavesAlFinal(escrituras, "staff-lupita", "venue-1", tokenDeLupita)
+    }
+
     @Test fun `P1 si la escritura del relevo falla no informa exito`() = runTest {
         var discoLleno = false
         val repositorio = repositorio(mutableListOf(), fallaElCommit = { discoLleno })
@@ -105,4 +112,13 @@ class RelevoEnUnaEscrituraTest {
         assertEquals("sv-lupita:1", v.pinVersion)
         assertTrue(v.coincide("2468"))
     }
+}
+
+/** En [escrituras] (lo que llegó al disco, en orden), «Vendiendo» y las sucursales de [staffId] están antes que sus llaves. */
+internal fun assertLasLlavesAlFinal(escrituras: List<Map<String, String?>>, staffId: String, venueId: String, token: String) {
+    val llaves = escrituras.indexOfFirst { it["accessToken"] == token }
+    val vendiendo = escrituras.indexOfFirst { it["selectedStaffId_$venueId"] == staffId }
+    val sucursales = escrituras.indexOfFirst { it["venuesList"]?.contains(venueId) == true }
+    assertTrue("«Vendiendo» ($vendiendo) después de las llaves ($llaves)", vendiendo in 0 until llaves)
+    assertTrue("las sucursales ($sucursales) después de las llaves ($llaves)", sucursales in 0 until llaves)
 }

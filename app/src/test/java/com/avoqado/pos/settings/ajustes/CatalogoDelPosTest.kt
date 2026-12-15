@@ -9,6 +9,8 @@ import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.presentation.PINES_DEL_CAJON
 import com.avoqado.pos.printing.presentation.rolesConfigurables
+import com.avoqado.pos.settings.domain.AjustesDelAparato
+import com.avoqado.pos.settings.domain.Aspecto
 import com.avoqado.pos.settings.domain.EnElPanelWeb
 import com.avoqado.pos.settings.domain.PosMode
 import org.junit.Assert.assertEquals
@@ -21,7 +23,7 @@ import org.junit.Test
 class CatalogoDelPosTest {
 
     private val pagina = DestinoDeAjuste.Pagina({})
-    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)
+    private val contenidos = ContenidosDelPos(pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina, pagina)
 
     private fun ctx(
         esEscritorio: Boolean = false,
@@ -38,10 +40,15 @@ class CatalogoDelPosTest {
         modoActual: String = "Mostrador",
         bloqueoDePantalla: AjusteDelBloqueo = AjusteDelBloqueo(soportado = true),
         puedeCambiarBloqueo: Boolean = true,
+        esTablet: Boolean = true,
+        versionDeLaApp: String = "2.30.0",
+        esSunmi: Boolean = false,
+        delAparato: AjustesDelAparato = AjustesDelAparato(),
     ) = ContextoDeAjustes(
         esEscritorio, esAdministrador, puedeConfigurarMaquina, venueSlug, impresorasGuardadas, rolesDeImpresoras,
         hayOtrasImpresoras, hayImpresorasDelLocal, puedeEditarImpresorasEnElPanel,
         pantallaDelClienteDetectada, barrasEscondidas, modoActual, bloqueoDePantalla, puedeCambiarBloqueo,
+        esTablet, versionDeLaApp, esSunmi, delAparato,
     )
 
     private fun catalogo(c: ContextoDeAjustes = ctx()) = catalogoDelPos(c, contenidos)
@@ -58,8 +65,15 @@ class CatalogoDelPosTest {
             ),
             ids.take(7),
         )
-        assertEquals(EnElPanelWeb.entries.map(IdsDeAjustes::panel).toSet(), ids.drop(7).toSet())
-        assertEquals(7 + EnElPanelWeb.entries.size, ids.size)
+        assertEquals(
+            listOf(
+                IdsDeAjustes.ASPECTO, IdsDeAjustes.LADO_DEL_CARRITO, IdsDeAjustes.SONIDO_SIN_COBRO, IdsDeAjustes.ESCANER_CON_CAMARA,
+                IdsDeAjustes.ACTUALIZAR_APP,
+            ),
+            ids.drop(7).take(5),
+        )
+        assertEquals(EnElPanelWeb.entries.map(IdsDeAjustes::panel).toSet(), ids.drop(12).toSet())
+        assertEquals(12 + EnElPanelWeb.entries.size, ids.size)
     }
 
     @Test
@@ -212,7 +226,7 @@ class CatalogoDelPosTest {
 
         // los títulos reales de adentro de cada página (revisión de Task 2)
         trae("automáticamente", IdsDeAjustes.IMPRESORAS)
-        trae("imprimir recibos automáticamente", IdsDeAjustes.IMPRESORAS)
+        trae("imprimir tickets automáticamente", IdsDeAjustes.IMPRESORAS)
         trae("copias", IdsDeAjustes.IMPRESORAS)
         trae("conector del cajón", IdsDeAjustes.IMPRESORAS)
         trae("recorrer a la derecha", IdsDeAjustes.IMPRESORAS)
@@ -256,12 +270,12 @@ class CatalogoDelPosTest {
             IdsDeAjustes.IMPRESORAS to listOf(
                 // la lista
                 "Otras impresoras", "Comandas del local", "Editar en el panel web", "Disponibles para agregar",
-                "Buscar de nuevo", "Recibos y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
+                "Buscar de nuevo", "Tickets y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
                 "No aparece tu impresora", "Dirección IP", "Puerto", "Agregar impresora",
                 // «Configurar impresora»
-                "Configurar impresora", "Conectar", "Desconectar", "Funciones", "Recibos", "Cocina", "Etiquetas",
+                "Configurar impresora", "Conectar", "Desconectar", "Funciones", "Tickets", "Cocina", "Etiquetas",
                 "Ancho de papel", "58mm", "80mm", "Recorrer a la derecha", "Tabla de acentos", "PC850", "PC437",
-                "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
+                "Impresión automática", "Imprimir tickets automáticamente", "Imprimir comandas automáticamente",
                 "Abrir cajón en ventas de efectivo", "Conector del cajón", "Copias", "Imprimir página de prueba",
                 "Abrir cajón de dinero", "Eliminar impresora",
             ),
@@ -271,7 +285,7 @@ class CatalogoDelPosTest {
             ),
             IdsDeAjustes.MODO to listOf("Mostrador", "Mesas", "Citas"),
             IdsDeAjustes.PERSONALIZAR_MENU to listOf(
-                "Pedidos", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
+                "Cuentas", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
                 "Pantalla de cocina", "Atención al cliente",
             ),
             IdsDeAjustes.ESCONDER_BARRAS to listOf("Fijar Avoqado en pantalla", "Salir de la app"),
@@ -283,11 +297,16 @@ class CatalogoDelPosTest {
             IdsDeAjustes.LECTOR_DE_HUELLAS to listOf(
                 "Con huella en esta sucursal", "Registrar huella", "Quitar", "Activar en esta caja", "Elige el lector",
             ),
+            IdsDeAjustes.ASPECTO to listOf("Como el sistema", "Claro", "Oscuro", "La pantalla del cliente no cambia"),
+            IdsDeAjustes.LADO_DEL_CARRITO to listOf("Derecha", "Izquierda", "de qué lado va la cuenta"),
+            IdsDeAjustes.SONIDO_SIN_COBRO to listOf("Sonar si no se cobra la tarjeta", "aviso rojo"),
+            IdsDeAjustes.ESCANER_CON_CAMARA to listOf("Abrir el escáner con la cámara", "pistola"),
+            IdsDeAjustes.ACTUALIZAR_APP to listOf("Versión instalada:", "Buscar actualización"),
         )
-        // ANDROID no trae la máquina de efectivo ni el lector de huellas, y la PC no trae «Esconder barras»
+        // ANDROID no trae la máquina de efectivo ni el lector de huellas, y la PC no trae «Esconder barras» ni el escáner con cámara
         listOf(
             false to setOf(IdsDeAjustes.MAQUINA_DE_EFECTIVO, IdsDeAjustes.LECTOR_DE_HUELLAS),
-            true to setOf(IdsDeAjustes.ESCONDER_BARRAS),
+            true to setOf(IdsDeAjustes.ESCONDER_BARRAS, IdsDeAjustes.ESCANER_CON_CAMARA),
         ).forEach { (escritorio, falta) ->
             val c = catalogo(ctx(esEscritorio = escritorio))
             val deLaTablet = c.filter { it.destino is DestinoDeAjuste.Pagina }.map { it.id }.toSet()
@@ -390,5 +409,76 @@ class CatalogoDelPosTest {
         assertTrue(trae(cajera, deLosDemas, id))
         assertFalse(trae(cajera, deAdmin, id))
         assertFalse(trae(cajera, "superadmin", id))
+    }
+
+    // MARK: - Ajustes › Este aparato (bloque Rápido)
+
+    @Test
+    fun `cada pagina de este aparato dice que es de este aparato y lo busca el buscador`() {
+        for (e in catalogo().filter { it.id in PAGINAS_DE_ESTE_APARATO }) {
+            assertEquals(e.id, "Sólo en este aparato", e.alcance)
+            assertTrue(e.id, e.palabras.contains("Sólo en este aparato"))
+        }
+        assertTrue("la prueba no prueba nada", catalogo().count { it.id in PAGINAS_DE_ESTE_APARATO } >= 7)
+    }
+
+    @Test
+    fun `en WINDOWS dice esta computadora`() =
+        assertTrue(catalogo(ctx(esEscritorio = true)).filter { it.id in PAGINAS_DE_ESTE_APARATO }.all { it.alcance == "Sólo en esta computadora" })
+
+    @Test
+    fun `huellas, maquina de efectivo y las que mezclan no llevan letrero`() =
+        assertTrue(catalogo(ctx(esEscritorio = true)).filter { it.id !in PAGINAS_DE_ESTE_APARATO }.all { it.alcance == null })
+
+    @Test
+    fun `las ligas al panel no llevan letrero`() =
+        assertTrue(catalogo().filter { it.destino is DestinoDeAjuste.Panel }.all { it.alcance == null })
+
+    @Test
+    fun `telefono no ofrece el lado del carrito`() = assertNull(porId(ctx(esTablet = false), IdsDeAjustes.LADO_DEL_CARRITO))
+
+    @Test
+    fun `WINDOWS no ofrece el escaner con camara`() = assertNull(porId(ctx(esEscritorio = true), IdsDeAjustes.ESCANER_CON_CAMARA))
+
+    @Test
+    fun `los valores dicen lo de hoy y siguen a lo guardado`() {
+        assertEquals("Como el sistema", porId(ctx(), IdsDeAjustes.ASPECTO)!!.valor)
+        assertEquals("Derecha", porId(ctx(), IdsDeAjustes.LADO_DEL_CARRITO)!!.valor)
+        assertEquals("Prendido", porId(ctx(), IdsDeAjustes.SONIDO_SIN_COBRO)!!.valor)
+        assertEquals("Prendido", porId(ctx(), IdsDeAjustes.ESCANER_CON_CAMARA)!!.valor)
+        val guardado = ctx(delAparato = AjustesDelAparato(Aspecto.OSCURO, carritoALaIzquierda = true, escanerConCamara = false, sonarSiNoSeCobra = false))
+        assertEquals("Oscuro", porId(guardado, IdsDeAjustes.ASPECTO)!!.valor)
+        assertEquals("Izquierda", porId(guardado, IdsDeAjustes.LADO_DEL_CARRITO)!!.valor)
+        assertEquals("Apagado", porId(guardado, IdsDeAjustes.SONIDO_SIN_COBRO)!!.valor)
+        assertEquals("Apagado", porId(guardado, IdsDeAjustes.ESCANER_CON_CAMARA)!!.valor)
+    }
+
+    @Test
+    fun `actualizar dice la version y su tienda, Sunmi sin boton`() {
+        val play = porId(ctx(), IdsDeAjustes.ACTUALIZAR_APP)!!
+        assertEquals("Versión 2.30.0", play.descripcion)
+        assertTrue(play.palabras.containsAll(listOf("Versión instalada:", "2.30.0", "Buscar actualización en Google Play")))
+        assertTrue(porId(ctx(esEscritorio = true), IdsDeAjustes.ACTUALIZAR_APP)!!.palabras
+            .containsAll(listOf("Buscar actualización en Microsoft Store", "Si no se abre, entra a apps.microsoft.com y busca Avoqado.")))
+        val sunmi = porId(ctx(esSunmi = true), IdsDeAjustes.ACTUALIZAR_APP)!!
+        assertTrue(sunmi.palabras.contains("Esta caja se actualiza desde la tienda de Sunmi."))
+        assertFalse(sunmi.palabras.contains("Buscar actualización en Google Play"))
+    }
+
+    @Test
+    fun `la pagina del escaner (solo ANDROID) se busca por lo que dice`() {
+        val e = porId(ctx(), IdsDeAjustes.ESCANER_CON_CAMARA)!!
+        assertTrue(e.palabras.containsAll(listOf(TextosDelAparato.ESCANER, TextosDelAparato.ESCANER_DESCRIPCION)))
+    }
+
+    @Test
+    fun `ANDROID prueba Play y luego la web, WINDOWS la Store`() {
+        assertEquals(listOf("market://details?id=com.avoqado.pos", "https://play.google.com/store/apps/details?id=com.avoqado.pos"), ligasDeLaTienda(false))
+        assertEquals(listOf("https://apps.microsoft.com/detail/9PCZG05M3PVC"), ligasDeLaTienda(true))
+    }
+
+    @Test
+    fun `esSunmi por el fabricante`() {
+        assertTrue(esSunmi("SUNMI")); assertTrue(esSunmi(" sunmi ")); assertFalse(esSunmi("samsung"))
     }
 }

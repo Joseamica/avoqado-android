@@ -1,14 +1,22 @@
 package com.avoqado.pos.customers.presentation
 
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.AutorizacionDeApertura
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.ResultadoDeAjuste
 import com.avoqado.pos.customers.data.SellosRepository
 import com.avoqado.pos.customers.data.TarjetaDeSellos
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -212,6 +220,24 @@ class CustomerStampsViewModelTest {
         assertFalse(v.guardando.value)
     }
 
+    @Test
+    fun `mientras guarda, la X no cierra - el desenlace siempre se ve`() {
+        val viaje = CompletableDeferred<ResultadoDeAjuste>()
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        coEvery { repo.ajustar(any(), any(), any(), any()) } coAnswers { viaje.await() }
+        val v = vm()
+        v.cargar("c1")
+        v.abrirAjuste()
+        v.guardarAjuste(5, "Migracion de sellos")
+        v.descartarAjuste()
+        assertNotNull(v.ajusteAbierto.value)
+        viaje.complete(ResultadoDeAjuste.SinConfirmar)
+        assertEquals(ResultadoDeAjuste.SinConfirmar, v.resultado.value)
+        v.descartarAjuste()
+        assertNull(v.ajusteAbierto.value)
+        assertNull(v.resultado.value)
+    }
+
     @Test fun `P1 cerrar y reabrir ignora el Hecho de la apertura anterior`() = cerrarYReabrirIgnora(ResultadoDeAjuste.Hecho(5, false))
 
     @Test fun `P1 cerrar y reabrir ignora el Cambio de la apertura anterior`() = cerrarYReabrirIgnora(ResultadoDeAjuste.Cambio(6))
@@ -259,5 +285,353 @@ class CustomerStampsViewModelTest {
         enVuelo.complete(ResultadoDeAjuste.Hecho(5, false))
         coVerify(exactly = 2) { repo.ajustar(any(), any(), any(), any()) }
         assertEquals(ResultadoDeAjuste.Hecho(5, false), v.resultado.value)
+    }
+
+    // ── hz:a3cf9914:D28: «Ajustar sellos» con candado (sin `loyalty:adjust` y con el PIN de gerente prendido) ─────────────
+
+    /** El teclado del PIN sin pantalla: cuenta quién lo pide y con qué sello, y contesta lo que diga la prueba. */
+    private class CoordinadorFalso : ManagerOverrideCoordinator(mockk(relaxed = true)) {
+        val permisos = mutableListOf<String>()
+        val sellos = mutableListOf<Long>()
+
+        /** Teclados a la vista: sube al pedirlo y baja al contestar o al retirarlo (la espera se cancela). */
+        var abiertos = 0
+        private val respuestas = ArrayDeque<CompletableDeferred<String?>>()
+
+        fun contesta(token: String?) = respuestas.addLast(CompletableDeferred(token))
+
+        fun retiene(): CompletableDeferred<String?> = CompletableDeferred<String?>().also { respuestas.addLast(it) }
+
+        override suspend fun autorizarApertura(permission: String, contexto: String?, sello: Long, sigue: () -> Boolean): String? {
+            permisos += permission
+            sellos += sello
+            abiertos++
+            try {
+                return respuestas.removeFirst().await()
+            } finally {
+                abiertos--
+            }
+        }
+    }
+
+    private val coordinador = CoordinadorFalso()
+    private val ajustes = mockk<TpvSettingsRepository>()
+    private val storage = mockk<SecureStorage>()
+    private var generacion = 7L
+
+    /** Reloj falso (nanosegundos) del token de la apertura. */
+    private var ahora = 0L
+    private val vence = 46_000_000_000L
+
+    /** Lo que llegó al repositorio en cada POST: la autorización con que salió. */
+    private val enviadas = mutableListOf<AutorizacionDeApertura?>()
+
+    private fun repoContesta(vararg r: ResultadoDeAjuste) {
+        val cola = ArrayDeque(r.toList())
+        coEvery { repo.ajustar(any(), any(), any(), any(), any()) } coAnswers {
+            enviadas += args[4] as AutorizacionDeApertura?
+            cola.removeFirst()
+        }
+    }
+
+    private fun vmConCandado(pinPrendido: Boolean = true, puede: Boolean = false): CustomerStampsViewModel {
+        every { roles.canAdjustLoyalty } returns puede
+        every { ajustes.managerPinOverrideEnabled } returns MutableStateFlow(pinPrendido)
+        every { storage.generacion } answers { generacion }
+        return CustomerStampsViewModel(repo, roles, coordinador, ajustes, storage).also { it.reloj = { ahora } }
+    }
+
+    /** Ficha de «c1» abierta con candado y su PIN ya tecleado ([token]). */
+    private fun abiertoConCandado(token: String = "tok-1"): CustomerStampsViewModel {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado()
+        v.cargar("c1")
+        coordinador.contesta(token)
+        v.abrirAjuste()
+        assertEquals(token, v.ajusteAbierto.value?.autorizacion?.token)
+        return v
+    }
+
+    @Test
+    fun `sin permiso y con PIN prendido el boton sale con candado`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado()
+        v.cargar("c1")
+        assertEquals(EstadoDeSellos.Listo(tarjeta, puedeAjustar = false, ajusteConPin = true), v.estado.value)
+    }
+
+    @Test
+    fun `con PIN apagado queda como hoy`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado(pinPrendido = false)
+        v.cargar("c1")
+        assertEquals(EstadoDeSellos.Listo(tarjeta, puedeAjustar = false), v.estado.value)
+        v.abrirAjuste()
+        assertTrue("ningun teclado", coordinador.sellos.isEmpty())
+    }
+
+    @Test
+    fun `con el permiso no hay candado - abre y guarda como hoy, sin teclado`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        val v = vmConCandado(puede = true)
+        v.cargar("c1")
+        assertEquals(EstadoDeSellos.Listo(tarjeta, puedeAjustar = true), v.estado.value)
+        v.abrirAjuste()
+        assertNotNull(v.ajusteAbierto.value)
+        assertNull(v.ajusteAbierto.value?.autorizacion)
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(listOf<AutorizacionDeApertura?>(null), enviadas)
+        assertTrue("ningun teclado", coordinador.sellos.isEmpty())
+        assertEquals(ResultadoDeAjuste.Hecho(5, false), v.resultado.value)
+    }
+
+    @Test
+    fun `abrir con candado pide el PIN antes del dialogo`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado()
+        v.cargar("c1")
+        val teclado = coordinador.retiene()
+        v.abrirAjuste()
+        assertEquals(listOf("loyalty:adjust"), coordinador.permisos)
+        assertEquals(listOf(7L), coordinador.sellos)
+        assertNull("el dialogo espera al PIN", v.ajusteAbierto.value)
+        teclado.complete("tok-1")
+        val a = v.ajusteAbierto.value
+        assertNotNull(a)
+        assertEquals("c1", a?.customerId)
+        assertEquals(tarjeta, a?.foto)
+        assertEquals(7L, a?.autorizacion?.sello)
+        assertEquals("tok-1", a?.autorizacion?.token)
+    }
+
+    @Test
+    fun `cancelar el PIN no abre el dialogo`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado()
+        v.cargar("c1")
+        coordinador.contesta(null)
+        v.abrirAjuste()
+        assertNull(v.ajusteAbierto.value)
+    }
+
+    @Test
+    fun `dos toques - un teclado y un trabajo`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado()
+        v.cargar("c1")
+        val teclado = coordinador.retiene()
+        v.abrirAjuste()
+        v.abrirAjuste()
+        assertEquals(1, coordinador.sellos.size)
+        assertEquals(1, coordinador.abiertos)
+        teclado.complete("tok-1")
+        assertEquals("una sola apertura", 1L, v.ajusteAbierto.value?.id)
+    }
+
+    @Test
+    fun `cerrar con el teclado abierto - teclado retirado y cero peticiones`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        val v = vmConCandado()
+        v.cargar("c1")
+        val teclado = coordinador.retiene()
+        v.abrirAjuste()
+        assertEquals(1, coordinador.abiertos)
+        v.cerrarAjuste()
+        assertEquals("el teclado se retira", 0, coordinador.abiertos)
+        teclado.complete("tok-tarde")
+        assertNull(v.ajusteAbierto.value)
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertTrue(enviadas.isEmpty())
+    }
+
+    @Test
+    fun `cerrar con el segundo teclado abierto - teclado retirado y cero peticiones`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        ahora += vence
+        coordinador.retiene()
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(1, coordinador.abiertos)
+        assertTrue(v.guardando.value)
+        v.cerrarAjuste()
+        assertEquals("el teclado se retira", 0, coordinador.abiertos)
+        assertFalse(v.guardando.value)
+        assertTrue(enviadas.isEmpty())
+        assertNull("sin aviso", v.resultado.value)
+    }
+
+    /**
+     * C1: el PIN de renovación ya se entregó y el diálogo se cierra ANTES de que «Guardar» se reanude. Dentro de una corrutina sin
+     * despachador lo que se reanuda espera su turno en orden: el teclado entrega el token (y deja «Guardar» en la fila), luego el
+     * cierre y luego «Guardar».
+     */
+    @Test
+    fun `el PIN de renovacion llega y el dialogo se cierra antes de seguir - cero POST y sin aviso`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        ahora += vence
+        val teclado = coordinador.retiene()
+        v.guardarAjuste(5, "Migracion de sellos")
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            teclado.complete("tok-2")
+            launch { v.cerrarAjuste() }
+        }
+        assertEquals("el de abrir y el de renovar", 2, coordinador.sellos.size)
+        assertTrue("ningun POST", enviadas.isEmpty())
+        assertNull("sin aviso", v.resultado.value)
+        assertFalse(v.guardando.value)
+    }
+
+    /** C3: el dueño apagó «PIN de gerente» con la ficha abierta: al tocar no sale teclado y el candado desaparece. */
+    @Test
+    fun `PIN de gerente apagado al tocar el candado - ningun teclado y el boton sin candado`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado()
+        v.cargar("c1")
+        assertEquals(EstadoDeSellos.Listo(tarjeta, puedeAjustar = false, ajusteConPin = true), v.estado.value)
+        every { ajustes.managerPinOverrideEnabled } returns MutableStateFlow(false)
+        coordinador.contesta("tok-1")
+        v.abrirAjuste()
+        assertTrue("ningun teclado", coordinador.sellos.isEmpty())
+        assertNull(v.ajusteAbierto.value)
+        assertEquals(EstadoDeSellos.Listo(tarjeta, puedeAjustar = false), v.estado.value)
+    }
+
+    @Test
+    fun `Guardar, cerrar y llega el 403 renovable - cero teclados y cero POST mas`() {
+        val v = abiertoConCandado()
+        val enVuelo = CompletableDeferred<ResultadoDeAjuste>()
+        coEvery { repo.ajustar(any(), any(), any(), any(), any()) } coAnswers {
+            enviadas += args[4] as AutorizacionDeApertura?
+            enVuelo.await()
+        }
+        v.guardarAjuste(5, "Migracion de sellos")
+        v.cerrarAjuste()
+        enVuelo.complete(ResultadoDeAjuste.PinOtraVez)
+        assertEquals("solo el teclado de abrir", 1, coordinador.sellos.size)
+        assertEquals(1, enviadas.size)
+        assertNull(v.resultado.value)
+        assertFalse(v.guardando.value)
+    }
+
+    @Test
+    fun `cerrar A y abrir B con el mismo ViewModel - B no lleva el token de A`() {
+        val tarjetaB = tarjeta.copy(stampsEarned = 7, stampCardId = "card-B")
+        coEvery { repo.obtener("A") } returns Result.success(tarjeta)
+        coEvery { repo.obtener("B") } returns Result.success(tarjetaB)
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        val v = vmConCandado()
+        v.cargar("A")
+        coordinador.contesta("tok-A")
+        v.abrirAjuste()
+        v.cerrarAjuste()
+        v.cargar("B")
+        coordinador.contesta("tok-B")
+        v.abrirAjuste()
+        v.guardarAjuste(5, "Migracion de sellos")
+        coVerify(exactly = 1) { repo.ajustar("B", 5, "Migracion de sellos", tarjetaB, any()) }
+        assertEquals(listOf("tok-B"), enviadas.map { it?.token })
+    }
+
+    @Test
+    fun `Guardar tras vencer pide el PIN con el sello de la apertura`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        ahora += vence
+        coordinador.contesta("tok-2")
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(listOf(7L, 7L), coordinador.sellos)
+        assertEquals(listOf("tok-2"), enviadas.map { it?.token })
+        assertEquals(7L, enviadas.single()?.sello)
+        assertEquals(ResultadoDeAjuste.Hecho(5, false), v.resultado.value)
+        assertNull(v.ajusteAbierto.value)
+    }
+
+    /** El segundo PIN va con el sello de la APERTURA: si ya entró otra persona, ni teclado ni POST. */
+    @Test
+    fun `Guardar tras vencer con otra persona adentro no pide el PIN ni manda`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        ahora += vence
+        generacion = 8L
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals("ningun segundo teclado", listOf(7L), coordinador.sellos)
+        assertTrue(enviadas.isEmpty())
+        assertEquals(ResultadoDeAjuste.SinAutorizar, v.resultado.value)
+    }
+
+    @Test
+    fun `SinAutorizar deja el dialogo abierto, gris y con Guardar disponible`() {
+        val v = abiertoConCandado()
+        val apertura = v.ajusteAbierto.value?.id
+        ahora += vence
+        coordinador.contesta(null)
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(ResultadoDeAjuste.SinAutorizar, v.resultado.value)
+        assertEquals(apertura, v.ajusteAbierto.value?.id)
+        assertFalse(v.guardando.value)
+        assertTrue(enviadas.isEmpty())
+        // Guardar sigue disponible: el siguiente toque vuelve a pedir el PIN y manda.
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        coordinador.contesta("tok-3")
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(3, coordinador.sellos.size)
+        assertEquals(listOf("tok-3"), enviadas.map { it?.token })
+        assertEquals(ResultadoDeAjuste.Hecho(5, false), v.resultado.value)
+    }
+
+    @Test
+    fun `PinOtraVez pide el PIN otra vez una sola vez`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.PinOtraVez, ResultadoDeAjuste.Hecho(5, false))
+        coordinador.contesta("tok-2")
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(listOf(7L, 7L), coordinador.sellos)
+        assertEquals(listOf("tok-1", "tok-2"), enviadas.map { it?.token })
+        assertEquals(ResultadoDeAjuste.Hecho(5, false), v.resultado.value)
+    }
+
+    @Test
+    fun `PinOtraVez dos veces da SinAutorizar sin bucle`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.PinOtraVez, ResultadoDeAjuste.PinOtraVez)
+        coordinador.contesta("tok-2")
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(2, enviadas.size)
+        assertEquals(2, coordinador.sellos.size)
+        assertEquals(ResultadoDeAjuste.SinAutorizar, v.resultado.value)
+        assertNotNull(v.ajusteAbierto.value)
+        assertFalse(v.guardando.value)
+    }
+
+    /** A lo más UN PIN de renovación por «Guardar»: el del token vencido ya lo gastó, el 403 renovable no pide otro. */
+    @Test
+    fun `Guardar tras vencer y PinOtraVez da SinAutorizar con un solo teclado mas`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.PinOtraVez)
+        ahora += vence
+        coordinador.contesta("tok-2")
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals("el de abrir y uno mas", listOf(7L, 7L), coordinador.sellos)
+        assertEquals(listOf("tok-2"), enviadas.map { it?.token })
+        assertEquals(ResultadoDeAjuste.SinAutorizar, v.resultado.value)
+        assertNotNull(v.ajusteAbierto.value)
+        assertFalse(v.guardando.value)
+    }
+
+    @Test
+    fun `Error del repositorio sale en rojo con su texto y sin teclado`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.Error("This venue does not have access to the LOYALTY_PROGRAM feature."))
+        v.guardarAjuste(5, "Migracion de sellos")
+        assertEquals(ResultadoDeAjuste.Error("This venue does not have access to the LOYALTY_PROGRAM feature."), v.resultado.value)
+        assertEquals("solo el teclado de abrir", 1, coordinador.sellos.size)
+        assertEquals(listOf("tok-1"), enviadas.map { it?.token })
+        // El token ya se gastó: la apertura sigue abierta con su sello y sin token.
+        assertNotNull(v.ajusteAbierto.value)
+        assertNull(v.ajusteAbierto.value?.autorizacion?.token)
+        assertEquals(7L, v.ajusteAbierto.value?.autorizacion?.sello)
     }
 }

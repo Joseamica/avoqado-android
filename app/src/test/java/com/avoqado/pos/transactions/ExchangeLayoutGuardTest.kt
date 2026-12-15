@@ -44,7 +44,7 @@ class ExchangeLayoutGuardTest {
     @Test fun `navigation registers exchange in both layouts and hides tab bars`() {
         val s = source("navigation/AvoqadoNavGraph.kt")
         assertEquals(2, Regex("composable\\(EXCHANGE_ROUTE\\)").findAll(s).count())
-        assertEquals(2, Regex("!isPaying && !isExchanging").findAll(s).count())
+        assertEquals(2, Regex("!isPaying && !isExchanging && !cobrandoEnCobrar").findAll(s).count())
     }
     @Test fun `phone cart back uses a plain accessibility label`() {
         val screen = source("transactions/presentation/exchange/ExchangeScreen.kt")

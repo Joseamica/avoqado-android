@@ -98,7 +98,7 @@ class StaffRepository @Inject constructor(
             } else {
                 Log.e("👥", "Fetch staff failed: $code - $body")
                 if (deFondo) throw java.io.IOException("staff $code") // al catch: misma copia guardada que sin red
-                Result.failure(Exception("Error al cargar staff ($code)"))
+                Result.failure(Exception("No se pudo cargar el personal ($code)"))
             }
         } catch (e: Exception) {
             // Sin red: la lista cacheada sigue sirviendo (snapshot honesto).

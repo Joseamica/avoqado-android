@@ -206,7 +206,7 @@ class ImpresionDeComandasDeReparto @Inject constructor(
                 venueId = venueId,
                 lines = lineas,
                 orderNumber = pedido.orderNumber,
-                orderType = "Delivery",
+                orderType = "A domicilio",
                 // 🔴 SIN reintento: a diferencia del mostrador, el KDS SÍ tiene tablets
                 // hermanas que pueden tomar este pedido si esta impresora no lo saca. Con
                 // el default (~1 min) la reclamación se quedaría retenida todo ese tiempo
@@ -265,7 +265,7 @@ class ImpresionDeComandasDeReparto @Inject constructor(
             orderNumber = pedido.orderNumber,
             // Lo que se lee ARRIBA del papel. Tiene que gritar que es para empacar, no
             // otra comanda de cocina.
-            orderType = "EMPAQUE · Delivery",
+            orderType = "EMPAQUE · A domicilio",
             serverName = null,
             comboNames = emptyMap(),
             venueId = venueId,

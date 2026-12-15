@@ -1,11 +1,13 @@
 package com.avoqado.pos.cashdrawer
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.avoqado.pos.cashdrawer.data.CajaDelAparato
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
@@ -18,6 +20,7 @@ import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +53,9 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.concurrent.thread
 
 /**
  * Task 9 del retiro con autorización de gerente: el retiro (con o sin autorización) va por el camino de siempre — fila, cola
@@ -131,6 +137,82 @@ class CashDrawerRetiroTest {
 
     // MARK: - El retiro al momento
 
+    /** hz:66afeac5:D6 (Codex r4 #1): si la sesión se cierra mientras se confirma, el retiro se rechaza o lleva a su autor, nunca sin autor. */
+    @Test fun `un retiro nunca queda sin autor si la sesion se cierra al confirmarlo`() = runBlocking {
+        var salio = false
+        every { storage.venueId } answers { if (salio) null else VENUE_ID.also { salio = true } }   // se cierra justo después de leer dónde
+        every { storage.userId } answers { if (salio) null else "staff-1" }
+
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("retiro sin autor: ${retiros()}", retiros().all { it.staffId == "staff-1" })
+        assertTrue("en la cola sin autor: ${cola()}", cola().all { it.autor == "staff-1" })
+    }
+
+    /** Codex r6 #1: quién y dónde se leen de un golpe, nunca a media salida (autor ya vacío y sucursal todavía puesta). */
+    @Test fun `un retiro no se lee a media salida`() = runBlocking {
+        val (saliendo, salio) = AtomicBoolean() to AtomicBoolean()
+        every { storage.userId } answers { if (saliendo.get()) null else "staff-1" }
+        every { storage.venueId } answers { if (salio.get()) null else VENUE_ID }
+        val empezo = CountDownLatch(1)
+        // `SecureStorage.clearSession` y las entradas son `@Synchronized`: el candado es el propio almacén.
+        val salida = thread { synchronized(storage) { saliendo.set(true); empezo.countDown(); Thread.sleep(300); salio.set(true) } }
+        empezo.await()
+
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+        salida.join()
+
+        assertTrue("retiro sin autor: ${retiros()}", retiros().all { it.staffId == "staff-1" })
+        assertTrue("en la cola sin autor: ${cola()}", cola().all { it.autor == "staff-1" })
+    }
+
+    /** Codex r6 #2: la entrada de efectivo se queda en la sucursal donde se hizo, aunque la sesión se cierre a media consulta. */
+    @Test fun `una entrada de efectivo no queda en una cola sin sucursal si la sesion se cierra`() = runBlocking {
+        val salio = AtomicBoolean()
+        every { storage.venueId } answers { if (salio.get()) null else VENUE_ID }
+        every { storage.userId } answers { if (salio.get()) null else "staff-1" }
+        val dao = object : FakeCashDrawerDao() {
+            override suspend fun getOpenSession(venueId: String, cajaId: String?) =
+                super.getOpenSession(venueId, cajaId).also { salio.set(true) }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+
+        CashDrawerRepository(dao, storage, servidor { null }, sinCobrosEnCola(), conectividadDePrueba(), database = null, comprobantes = store)
+            .addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals(VENUE_ID, dao.events.values.single().venueId)
+        assertEquals("staff-1", cola().single().autor)
+        verify(exactly = 0) { storage.setPendingDrawerOpsJson("", any()) }
+        assertTrue("el POST va a su sucursal: ${enElCable.map { it.url }}", enElCable.all { "/venues/$VENUE_ID/" in it.url.encodedPath })
+    }
+
+    /** Codex r7: la caja del aparato se lee UNA vez: si el DUEÑO la cambia en ese instante, el movimiento no cae en la principal. */
+    @Test fun `un movimiento no cae en la principal si cambian la caja del aparato al confirmarlo`() = runBlocking {
+        fun conCambio(): () -> CajaDelAparato? {
+            var lecturas = 0
+            return { if (lecturas++ == 0) CajaDelAparato(nombre = "Ninguna", ninguna = true) else CajaDelAparato(id = "caja-2", nombre = "Barra") }
+        }
+        val repo = repo(servidor { null })
+        repo.cajaDelAparato = conCambio()
+        val error = runCatching { repo.addPayIn(PAY_IN_CENTS, "Cambio") }.exceptionOrNull()
+        assertEquals("No se registró la entrada: no hay una caja abierta.", error?.message)
+        repo.cajaDelAparato = conCambio()
+        repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("movimientos en la caja principal: ${dao.events.values}", dao.events.isEmpty())
+    }
+
+    /** Codex r5 #2: con varias cajas, tampoco cae en la principal porque la sesión se cerró antes de leer cuál es la de este aparato. */
+    @Test fun `un retiro no cae en la caja principal si la sesion se cierra al confirmarlo`() = runBlocking {
+        var lecturas = 0
+        every { storage.venueId } answers { if (lecturas++ == 0) VENUE_ID else null }
+        val repo = repo(servidor { null })
+        repo.cajaDelAparato = { if (storage.venueId == null) null else CajaDelAparato(id = "caja-2", nombre = "Barra") }
+
+        repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("retiro en la caja principal: ${retiros()}", retiros().isEmpty())
+    }
+
     @Test fun `201 confirma, quita la cola y trae el autorizador del servidor`() = runBlocking {
         val r = repo(servidor { 201 to retiroDelServidor("""{"id":"sv-9","name":"Daniel"}""") })
             .addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1")
@@ -174,6 +256,217 @@ class CashDrawerRetiroTest {
         assertNotNull(reenvio.header(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
         assertTrue(cola().isEmpty())
         assertEquals(1, retiros().size)
+    }
+
+    private fun repoCon(dao: FakeCashDrawerDao, client: OkHttpClient) =
+        CashDrawerRepository(dao, storage, client, sinCobrosEnCola(), conectividadDePrueba(), database = null, comprobantes = store)
+
+    private fun entradaDelServidor(localId: String?) =
+        """{"success":true,"data":${eventoJson("srv-in", "PAY_IN", "100.00", note = "Cambio", localId = localId)}}"""
+
+    /** hz:b258abec:D3: la app muere a media entrada. Al abrir sale UNA vez en Caja, también sin red, y sube una sola vez. */
+    @Test fun `una entrada cortada a la mitad se repone al abrir y sube una vez`() = runBlocking {
+        val muere = object : FakeCashDrawerDao() {
+            var viva = true
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { if (viva) super.insertEvent(event) else throw ProcesoMuerto() }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        // Otra igual, del mismo importe y minuto, que sí confirmó el SERVIDOR: la cortada no se confunde con ella (Codex r3 #1).
+        repoCon(muere, servidor { 201 to entradaDelServidor(null) }).addPayIn(PAY_IN_CENTS, "Cambio")
+        muere.viva = false
+        runCatching { repoCon(muere, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio") }
+        val llave = cola().single().localId!!
+        assertEquals(listOf("srv-in"), muere.events.values.map { it.id })
+        muere.viva = true
+
+        val sinRed = repoCon(muere, servidor { null }) // la app vuelve a abrir
+        repeat(2) { sinRed.reproducirPendientes() }
+        assertEquals(listOf("srv-in", llave), muere.events.values.map { it.id })
+        assertEquals(PAY_IN_CENTS to "staff-1", muere.events.getValue(llave).let { it.amountCents to it.staffId })
+
+        val otra = entradaDelServidor(llave).replace("srv-in", "srv-in-2")
+        repoCon(muere, servidor { 201 to otra }).reproducirPendientes()
+        assertEquals(listOf("srv-in", "srv-in-2"), muere.events.values.map { it.id })
+        assertTrue(cola().isEmpty())
+    }
+
+    /**
+     * Ya confirmada, pero la app murió antes de sacarla de la cola: su fila tiene el id y la hora del SERVIDOR y no se repone otra, por
+     * más que difieran los relojes (Codex r3 #1).
+     */
+    @Test fun `una entrada ya confirmada que sigue en la cola no se repite al abrir`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        dao.events.values.single().let { dao.promoverEvento(it.id, it.copy(id = "srv-in", createdAt = it.createdAt + 3_600_000)) }
+
+        repo(servidor { null }).reproducirPendientes()
+
+        assertEquals(listOf("srv-in"), dao.events.values.map { it.id })
+    }
+
+    /** Codex r2 #1: el replay no confirma una entrada que todavía no tiene fila: salía dos veces en «Movimientos». */
+    @Test fun `el replay espera a que la entrada que se guarda tenga su fila`() = runBlocking {
+        val enLaFila = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val lenta = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                if (event.type == "PAY_IN" && event.id != "srv-in") { enLaFila.countDown(); seguir.await() }
+                super.insertEvent(event)
+            }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        // Sin red: los dos envíos (el directo y el del replay) salen, pero ninguno confirma; la base falsa no aguanta dos promociones a la vez.
+        val r = repoCon(lenta, servidor { null })
+
+        val entrada = async(Dispatchers.IO) { r.addPayIn(PAY_IN_CENTS, "Cambio") }
+        enLaFila.await()
+        val replay = async(Dispatchers.IO) { r.reproducirPendientes() }
+        Thread.sleep(300)
+        assertTrue("se mandó sin fila", enElCable.isEmpty())
+        seguir.countDown()
+        entrada.await(); replay.await()
+
+        assertTrue("con su fila, sí se manda", enElCable.isNotEmpty())
+        assertEquals(listOf(cola().single().localId), lenta.events.values.map { it.id })
+        assertFalse(cola().single().sinFila)
+    }
+
+    /** Codex r2 #2 y r3 #2: «Intenta de nuevo» sólo si no quedó nada. Si sigue en la cola, dice que no la repita y sale cuando la base sirva. */
+    @Test fun `una entrada cuya fila falla dice si hay que repetirla`() = runBlocking {
+        val llena = object : FakeCashDrawerDao() {
+            var sirve = false
+            override suspend fun insertEvent(event: CashDrawerEventEntity) = if (sirve) super.insertEvent(event) else throw IllegalStateException("base llena")
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        val r = repoCon(llena, servidor { null })
+        suspend fun aviso() = runCatching { r.addPayIn(PAY_IN_CENTS, "Cambio") }.exceptionOrNull()?.message
+
+        assertEquals("No se pudo guardar la entrada en el aparato. Intenta de nuevo.", aviso())
+        assertTrue(cola().isEmpty())
+
+        alEscribirLaCola = { if (it == null) fallarAlEscribirLaCola = true } // ya no se puede sacar de la cola
+        assertEquals("La entrada quedó guardada para subir, pero todavía no se puede mostrar. No la registres otra vez.", aviso())
+        assertTrue("se mandó", enElCable.isEmpty())
+
+        // Codex r4 #2: vuelve la red y la base sigue sin aceptar: no se manda, o saldría de la cola sin haberse visto nunca.
+        alEscribirLaCola = {}
+        fallarAlEscribirLaCola = false
+        val conRed = repoCon(llena, servidor { 201 to entradaDelServidor(null) })
+        conRed.reproducirPendientes()
+        assertTrue("se mandó sin fila", enElCable.isEmpty())
+        assertEquals(1, cola().size)
+
+        llena.sirve = true
+        conRed.reproducirPendientes() // sin reiniciar la app
+        assertEquals(listOf("srv-in"), llena.events.values.map { it.id })
+        assertTrue(cola().isEmpty())
+    }
+
+    /**
+     * Codex r7 #1 y r8 #2, con el disco sano: el aparato se liga a la caja que abrió OTRO cajero justo mientras se guarda una entrada. La
+     * mudanza espera: ve la entrada completa (cola y fila) y las mueve juntas. Antes podía mover sólo la cola y borrar la caja de la fila.
+     */
+    @Test fun `la mudanza de la caja espera a que la entrada quede completa`() = runBlocking {
+        val enLaFila = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val lenta = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                if (event.type == "PAY_IN") { enLaFila.countDown(); seguir.await() }
+                super.insertEvent(event)
+            }
+        }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
+        val r = repoCon(lenta, servidor { if (it.url.encodedPath.endsWith("/current")) 200 to sesionJson("srv-otro", aperturaDelServer) else null })
+
+        val entrada = async(Dispatchers.IO) { runCatching { r.addPayIn(PAY_IN_CENTS, "Cambio") } }
+        enLaFila.await()
+        val mudanza = async(Dispatchers.IO) { r.syncFromApi() }
+        Thread.sleep(300)
+        assertTrue("se mudó con la entrada a medias", "prov-1" in lenta.sessions)
+        seguir.countDown()
+        entrada.await(); mudanza.await()
+
+        val fila = lenta.events.values.single { it.type == "PAY_IN" }
+        assertTrue("la entrada quedó en una caja que ya no existe: ${fila.sessionId}", fila.sessionId in lenta.sessions)
+    }
+
+    /** Codex r5 #2 y r6 #2: el corte cuenta la entrada que faltaba reponer; si la base no la acepta, no se cierra con un sobrante falso. */
+    @Test fun `el cierre cuenta la entrada que faltaba reponer`() = runBlocking {
+        val muere = object : FakeCashDrawerDao() {
+            var viva = false
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                if (viva || event.type != "PAY_IN") super.insertEvent(event) else throw ProcesoMuerto()
+            }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60), startingAmountCents = 50_000)) }
+        runCatching { repoCon(muere, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio") }
+
+        assertTrue(runCatching { repoCon(muere, servidor { null }).closeSession("srv-1", 50_000 + PAY_IN_CENTS, null) }.isFailure)
+        assertEquals("OPEN", muere.sessions.getValue("srv-1").status)
+
+        muere.viva = true
+        repoCon(muere, servidor { null }).closeSession("srv-1", 50_000 + PAY_IN_CENTS, null)
+
+        assertEquals(0, muere.sessions.getValue("srv-1").overShortCents)
+    }
+
+    /** Codex r4 #1: si el disco no guardó que su fila ya está, no se manda todavía: confirmada y con la marca, se repondría doble. */
+    @Test fun `una entrada que conserva la marca no se manda hasta quitarsela`() = runBlocking {
+        var escrituras = 0
+        alEscribirLaCola = { fallarAlEscribirLaCola = ++escrituras >= 2 } // se encola; quitarle la marca falla
+        repo(servidor { 201 to entradaDelServidor(null) }).addPayIn(PAY_IN_CENTS, "Cambio")
+        assertTrue("se mandó con la marca", enElCable.none { it.url.encodedPath.endsWith("/pay-in") })
+        assertEquals("sale en Caja", 1, dao.events.size)
+
+        alEscribirLaCola = {}
+        fallarAlEscribirLaCola = false
+        repo(servidor { 201 to entradaDelServidor(null) }).reproducirPendientes()
+        assertEquals(listOf("srv-in"), dao.events.values.map { it.id })
+        assertTrue(cola().isEmpty())
+    }
+
+    /** Codex r3 #3: la app muere con la fila todavía en la caja provisional: al abrir se va a la caja que tiene su operación. */
+    @Test fun `una entrada cortada en la caja provisional se repone en la vigente`() = runBlocking {
+        var alias: String? = null
+        every { storage.drawerSessionAliasesJson(any()) } answers { alias }
+        every { storage.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
+        lateinit var antes: CashDrawerRepository
+        val muere = object : FakeCashDrawerDao() {
+            var viva = false
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { super.insertEvent(event); if (!viva) throw ProcesoMuerto() }
+            override suspend fun getOpenSession(venueId: String, cajaId: String?) =
+                super.getOpenSession(venueId, cajaId).also { antes.guardarAliasDeCaja("prov-1", "srv-9") }
+        }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
+        antes = repoCon(muere, servidor { null })
+        runCatching { antes.addPayIn(PAY_IN_CENTS, "Cambio") }
+        val op = cola().single()
+        assertTrue(op.sinFila)
+        muere.viva = true
+
+        // Codex r4 #3: el alias quedó, pero la caja del servidor todavía no está en el aparato: se queda en la que se ve abierta.
+        repoCon(muere, servidor { null }).reproducirPendientes()
+        assertEquals("prov-1", muere.events.values.single().sessionId)
+
+        // Con la caja del servidor ya aquí, se va a ella.
+        muere.insertSession(sesionLocal("srv-9", openedAt = haceMinutos(60)))
+        storage.setPendingDrawerOpsJson(VENUE_ID, Json.encodeToString(ListSerializer(PendingDrawerOp.serializer()), listOf(op)))
+        repoCon(muere, servidor { null }).reproducirPendientes()
+        assertEquals("srv-9", muere.events.values.single().sessionId)
+    }
+
+    /** No es una `Exception`: es «el proceso se fue». */
+    private class ProcesoMuerto : Error("el proceso murió a media entrada")
+
+    /** Codex r1 #2: la caja recibe su id del servidor justo entre leerla y guardar la fila: la entrada se va con ella, no se queda en la vieja. */
+    @Test fun `una entrada no se queda en la caja provisional que se acaba de mudar`() = runBlocking {
+        var alias: String? = null
+        every { storage.drawerSessionAliasesJson(any()) } answers { alias }
+        every { storage.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
+        lateinit var repo: CashDrawerRepository
+        val dao = object : FakeCashDrawerDao() {
+            override suspend fun getOpenSession(venueId: String, cajaId: String?) =
+                super.getOpenSession(venueId, cajaId).also { repo.guardarAliasDeCaja("prov-1", "srv-9"); insertSession(sesionLocal("srv-9", openedAt = haceMinutos(60))) }
+        }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
+        repo = CashDrawerRepository(dao, storage, servidor { null }, sinCobrosEnCola(), conectividadDePrueba(), database = null, comprobantes = store)
+
+        repo.addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals("srv-9", dao.events.values.single().sessionId)
+        assertEquals("srv-9", cola().single().sessionId)
     }
 
     @Test fun `el reintento de un PAY_IN no cambia`() = runBlocking {

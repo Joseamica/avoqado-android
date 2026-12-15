@@ -79,7 +79,7 @@ object ReceiptLayoutInterpreter {
         val sale = input.sale
         if (sale.kind != "PRE_BILL") return emptyList()
         val lines = mutableListOf<LogicalLine>()
-        lines += T.wrap("PRE-CUENTA", width).map { text(it, Align.CENTER, bold = true) }
+        lines += T.wrap("PRECUENTA", width).map { text(it, Align.CENTER, bold = true) }
         lines += T.wrap("NO ACREDITA PAGO", width).map { text(it, Align.CENTER, bold = true) }
         val paid = sale.paidCents
         val remaining = sale.remainingCents
@@ -287,11 +287,11 @@ object ReceiptLayoutInterpreter {
         val url = input.sale.receiptUrl?.let(T::jsTrim)?.takeIf { it.isNotEmpty() } ?: return emptyList()
         // La leyenda POR DEFECTO no promete factura donde el negocio no la tiene; una propia se respeta.
         val caption = when {
-            block.caption != L.QR_DEFAULT_CAPTION -> block.caption
+            block.caption != L.QR_DEFAULT_CAPTION && block.caption != L.QR_DEFAULT_CAPTION_ANTERIOR -> block.caption
             input.sale.pagos != null && input.sale.autofacturaAvailable == true -> L.QR_ULTIMO_PAGO_Y_FACTURA
             input.sale.pagos != null -> L.QR_ULTIMO_PAGO
             input.sale.autofacturaAvailable == false -> L.QR_SIN_FACTURA
-            else -> block.caption
+            else -> L.QR_DEFAULT_CAPTION
         }
         return listOf(feed(), text(T.divider(width))) +
             T.wrap(T.force(caption), width).map { text(it, Align.CENTER) } +

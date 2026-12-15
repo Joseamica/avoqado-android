@@ -71,10 +71,9 @@ internal const val MENSAJE_CIERRE_NO_GUARDADO = "No se pudo guardar el cierre. I
 private fun esAvisoDeCajaYaCerrada(mensaje: String?) = mensaje == MENSAJE_CAJA_YA_CERRADA || mensaje == MENSAJE_CAJA_SE_CERRO_SOLA
 
 enum class CashDrawerSection(val label: String) {
-    // "Turno en curso": el encabezado de la pantalla ya dice "Turno de caja" (decisión del
-    // founder, 27-ago/2-sep) — dejar esta pestaña como "Caja en curso" se leía inconsistente
-    // justo debajo, porque las dos conviven a la vista en el mismo sidebar.
-    CURRENT("Turno en curso"),
+    // D2 (un mismo nombre, 12-dic): el encabezado dice "Caja" y la pestaña "Caja actual"; «Turno» queda sólo
+    // para la jornada de una persona (checador).
+    CURRENT("Caja actual"),
     HISTORY("Historial"),
 }
 
@@ -442,6 +441,11 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             try {
+                // Primero lo guardado: con el servidor colgado, la cola de abajo tarda en contestar y Caja decía «No hay caja abierta»
+                // con la caja abierta (hz:b258abec:D3, Codex r8 #3). Con la entrada que un cierre de la app dejó a medias, ya repuesta (r9 #4).
+                // Sólo la caja y sus movimientos: si la apertura va en camino, todavía no se sabe si hay que decir «sin conexión» (D9).
+                runCatching { repository.reponerEntradasEncoladas() }
+                releerLaCaja(sinPonerAviso = true)
                 // Un cierre que se quedó sin red se reintenta cada vez que se entra a Caja, no sólo al
                 // crear el ViewModel (que sobrevive entre visitas): visto en la Samsung, 27-ago.
                 runCatching { repository.reproducirCierresPendientes() }
@@ -454,8 +458,11 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    /** La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. */
-    private suspend fun releerLaCaja() {
+    /**
+     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinPonerAviso]: antes de
+     * preguntar; puede quitar el «sin conexión» de una caja que ya no es ésta, pero no ponerlo: todavía no se sabe.
+     */
+    private suspend fun releerLaCaja(sinPonerAviso: Boolean = false) {
         // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
         // provisional.
         for (intento in 1..2) {
@@ -463,8 +470,8 @@ class CashDrawerViewModel @Inject constructor(
             _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
             _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
             pintarLaCaja(session)
-            _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
-                .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            val estado = runCatching { repository.estadoDeApertura(session?.id) }.getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            if (!sinPonerAviso || estado != EstadoDeLaApertura.PENDIENTE) _estadoDeLaApertura.value = estado
             if (cajaGuardada()?.id == session?.id) return
         }
     }
@@ -537,9 +544,16 @@ class CashDrawerViewModel @Inject constructor(
     fun addPayIn(amountCents: Int, note: String?) {
         viewModelScope.launch {
             try {
-                repository.addPayIn(amountCents, note)
+                repository.addPayIn(amountCents, note) {
+                    // hz:b258abec:D3: ya está en el aparato: se pinta sin esperar al servidor. Ya guardada, un tropiezo al pintar no la detiene.
+                    runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+                }
                 loadCurrentSession()
                 Log.d(TAG, "✅ Pay-in added: $amountCents")
+            } catch (e: com.avoqado.pos.cashdrawer.data.EntradaNoRegistrada) {
+                Log.e(TAG, "❌ ${e.message}")
+                errorMessage.value = e.message
+                loadCurrentSession()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error adding pay-in: ${e.message}")
                 errorMessage.value = "No se pudo registrar la entrada de efectivo."
@@ -647,7 +661,7 @@ class CashDrawerViewModel @Inject constructor(
                         repository.addPayOut(amountCents, concepto, hoja.localId, autorizacion, c)
                     } catch (e: Exception) {
                         Log.e(TAG, "❌ Error adding pay-out: ${e.message}")
-                        _retiro.value = hoja.copy(error = "No se pudo registrar la salida de efectivo.")
+                        _retiro.value = hoja.copy(error = "No se pudo registrar el retiro de efectivo.")
                         loadCurrentSession()
                         return@withContext
                     }
@@ -1108,7 +1122,7 @@ class CashDrawerViewModel @Inject constructor(
         val printer = printerService.getDefaultPrinter(PrinterRole.RECEIPT)
         if (printer == null) {
             _printCorteResult.value = PrintCorteResult.Failure(
-                "No hay impresora de recibos en esta caja. Agrégala en Más › Impresoras y cajón.",
+                "No hay impresora de tickets en esta caja. Agrégala en Más › Impresoras y cajón.",
             )
             return
         }
@@ -1254,6 +1268,6 @@ private const val RETIRO_SOLO_GERENTE =
     "Sólo un gerente puede retirar efectivo. Pídele que lo haga con su usuario, o que el dueño active el PIN de gerente en el panel."
 private const val RETIRO_SIN_CONFIRMAR = "Retiro registrado. Se subirá al servidor cuando vuelva la conexión."
 private const val RETIRO_NO_SE_IMPRIMIO = "El retiro quedó registrado, pero no se imprimió el comprobante."
-private const val RETIRO_SIN_IMPRESORA = "El retiro quedó registrado, pero no hay impresora de recibos en esta caja."
+private const val RETIRO_SIN_IMPRESORA = "El retiro quedó registrado, pero no hay impresora de tickets en esta caja."
 private const val REIMPRESION_NO_SALIO = "No se pudo reimprimir el retiro. Revisa la impresora y vuelve a intentarlo."
-private const val REIMPRESION_SIN_IMPRESORA = "No se pudo reimprimir el retiro: no hay impresora de recibos en esta caja."
+private const val REIMPRESION_SIN_IMPRESORA = "No se pudo reimprimir el retiro: no hay impresora de tickets en esta caja."

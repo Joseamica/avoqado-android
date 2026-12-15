@@ -89,10 +89,13 @@ open class PermissionOverrideRepository internal constructor(
         operationKey: String? = null,
         /** El PIN viene de la cajita de esa persona: el SERVIDOR sólo lo acepta como ella y con esa revisión de su huella. */
         huella: HuellaDelPin? = null,
+        /** hz:a3cf9914:D28: el sello de la apertura que pide el PIN. Si la sesión ya es otra, no sale ninguna petición. */
+        selloEsperado: Long? = null,
     ): OverrideResult =
         withContext(Dispatchers.IO) {
             // Con su sello, como las del principal: si mientras viaja entra otra persona, su 401 no se renueva con la sesión de ella.
             val (sello, accessToken) = secureStorage.selloYAccess()
+            if (selloEsperado != null && selloEsperado != sello) return@withContext OverrideResult.Failed("La sesión cambió")
             if (accessToken == null) return@withContext OverrideResult.Failed("Tu sesión expiró. Vuelve a entrar.")
 
             val body = json

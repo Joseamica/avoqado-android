@@ -97,16 +97,22 @@ class AltaDeOrdenEnLaFichaTest {
         )
     }
 
+    private fun InventoryViewModel.crear(onCreada: () -> Unit = {}) {
+        abrirNuevaOrden()
+        crearOrdenDeCompra(peticion, "Proveedor", captura = nuevaOrden.value!!.id, onCreada = onCreada)
+    }
+
     @Test
     fun `creada - palomita, se guarda y la hoja se cierra`() = runTest(scheduler) {
         responde(DesenlaceDeAlta.Creada(orden))
         val vm = viewModel()
-        var cerrada = false
+        var avisada = false
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") { cerrada = true }
+        vm.crear { avisada = true }
 
         assertEquals(AvisoDeExito("¡Orden creada!", "Proveedor"), vm.avisoDeExito.value)
-        assertTrue(cerrada)
+        assertTrue(avisada)
+        assertNull("la hoja se cierra", vm.nuevaOrden.value)
         assertFalse(vm.hayReintento.value)
         coVerify(exactly = 1) { repository.guardarOrdenCreada(orden) }
         assertTrue(cuerpos.single().contains("\"operationId\":\"7d0c1c8e-0f6b-4d38-9a43-2f1c4b9e0a11\""))
@@ -119,8 +125,8 @@ class AltaDeOrdenEnLaFichaTest {
         responde(DesenlaceDeAlta.NoSalio)
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
-        vm.reintentarOrden {}
+        vm.crear()
+        vm.reintentarOrden()
 
         assertEquals("Sin conexión: la orden no se creó", vm.avisoDeAlta.value)
         assertFalse(vm.hayReintento.value)
@@ -132,15 +138,15 @@ class AltaDeOrdenEnLaFichaTest {
         responde(DesenlaceDeAlta.EnDuda, DesenlaceDeAlta.NoSalio, DesenlaceDeAlta.Creada(orden))
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
+        vm.crear()
         assertEquals("No pudimos confirmar la orden. Toca «Reintentar»: no se va a repetir", vm.avisoDeAlta.value)
         assertTrue(vm.hayReintento.value)
 
-        vm.reintentarOrden {}
+        vm.reintentarOrden()
         assertEquals("Sin conexión. Toca «Reintentar» cuando vuelva la red: no se va a repetir", vm.avisoDeAlta.value)
         assertTrue(vm.hayReintento.value)
 
-        vm.reintentarOrden {}
+        vm.reintentarOrden()
         assertEquals(3, cuerpos.size)
         assertEquals(1, cuerpos.toSet().size)
         assertEquals(listOf(7L, 7L, 7L), sellos)
@@ -153,8 +159,8 @@ class AltaDeOrdenEnLaFichaTest {
         responde(DesenlaceDeAlta.Rechazada("El proveedor está inactivo."))
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
-        vm.reintentarOrden {}
+        vm.crear()
+        vm.reintentarOrden()
 
         assertEquals("El proveedor está inactivo.", vm.avisoDeAlta.value)
         assertFalse(vm.hayReintento.value)
@@ -167,12 +173,12 @@ class AltaDeOrdenEnLaFichaTest {
         responde(DesenlaceDeAlta.EnDuda, DesenlaceDeAlta.Rechazada("La orden que guardaste se eliminó después. Revisa la lista."))
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
-        vm.reintentarOrden {}
+        vm.crear()
+        vm.reintentarOrden()
         assertEquals("La orden que guardaste se eliminó después. Revisa la lista.", vm.avisoDeAlta.value)
         assertFalse(vm.hayReintento.value)
 
-        vm.reintentarOrden {}
+        vm.reintentarOrden()
         assertEquals(2, cuerpos.size)
     }
 
@@ -182,9 +188,9 @@ class AltaDeOrdenEnLaFichaTest {
         coEvery { repository.crearOrden(any(), any()) } coAnswers { cuerpos += firstArg<String>(); respuesta.await() }
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
-        vm.reintentarOrden {}
+        vm.crear()
+        vm.crear()
+        vm.reintentarOrden()
         respuesta.complete(DesenlaceDeAlta.Creada(orden))
 
         assertEquals(1, cuerpos.size)
@@ -196,8 +202,9 @@ class AltaDeOrdenEnLaFichaTest {
         coEvery { repository.crearOrden(any(), any()) } coAnswers { respuesta.await() }
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
-        vm.abrirHoja()
+        vm.crear()
+        vm.cerrarNuevaOrden()
+        vm.abrirNuevaOrden()
         respuesta.complete(DesenlaceDeAlta.EnDuda)
 
         assertNull(vm.avisoDeAlta.value)
@@ -210,7 +217,7 @@ class AltaDeOrdenEnLaFichaTest {
         coEvery { repository.crearOrden(any(), any()) } coAnswers { respuesta.await() }
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
+        vm.crear()
         venue = "venue-b"
         respuesta.complete(DesenlaceDeAlta.Rechazada("x"))
 
@@ -222,15 +229,15 @@ class AltaDeOrdenEnLaFichaTest {
         val respuesta = CompletableDeferred<DesenlaceDeAlta>()
         coEvery { repository.crearOrden(any(), any()) } coAnswers { respuesta.await() }
         val vm = viewModel()
-        var cerrada = false
+        var avisada = false
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") { cerrada = true }
+        vm.crear { avisada = true }
         persona = "staff-2"
         respuesta.complete(DesenlaceDeAlta.Creada(orden))
 
         coVerify(exactly = 0) { repository.guardarOrdenCreada(any()) }
         assertNull(vm.avisoDeExito.value)
-        assertFalse(cerrada)
+        assertFalse(avisada)
     }
 
     @Test
@@ -240,12 +247,13 @@ class AltaDeOrdenEnLaFichaTest {
         val guardado = CompletableDeferred<Unit>()
         coEvery { repository.guardarOrdenCreada(any()) } coAnswers { guardado.await() }
         val vm = viewModel()
-        var cerrada = false
+        var avisada = false
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") { cerrada = true }
+        vm.crear { avisada = true }
 
         assertEquals(AvisoDeExito("¡Orden creada!", "Proveedor"), vm.avisoDeExito.value)
-        assertTrue(cerrada)
+        assertTrue(avisada)
+        assertNull("la hoja se cierra", vm.nuevaOrden.value)
         guardado.complete(Unit)
     }
 
@@ -272,9 +280,9 @@ class AltaDeOrdenEnLaFichaTest {
         responde(DesenlaceDeAlta.EnDuda)
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
+        vm.crear()
         persona = "staff-2"
-        vm.reintentarOrden {}
+        vm.reintentarOrden()
 
         assertEquals(1, cuerpos.size)
         assertFalse(vm.hayReintento.value)
@@ -285,9 +293,9 @@ class AltaDeOrdenEnLaFichaTest {
         responde(DesenlaceDeAlta.EnDuda, DesenlaceDeAlta.Creada(orden))
         val vm = viewModel()
 
-        vm.crearOrdenDeCompra(peticion, "Proveedor") {}
+        vm.crear()
         sello = 9L
-        vm.reintentarOrden {}
+        vm.reintentarOrden()
 
         assertEquals(listOf(7L, 9L), sellos)
         assertEquals(1, cuerpos.toSet().size)

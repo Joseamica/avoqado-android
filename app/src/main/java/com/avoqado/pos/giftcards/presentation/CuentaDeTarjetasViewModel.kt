@@ -123,13 +123,13 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         val detalle=try { ordenes.fetchOrderDetail(c.orden) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
         if (!vigente(c)) return
         val lista=detalle?.takeIf { it.id == c.orden }?.payments
-        if (lista == null) { avisoValor.value="No se pudieron consultar todos los cobros. Reintenta antes de devolver.";return }
+        if (lista == null) { avisoValor.value="No se pudieron consultar todos los cobros. Reintenta antes de reembolsar.";return }
         val completos=mutableListOf<Transaction>()
         for (pago in lista.filter { it.status == "COMPLETED" }.distinctBy { it.id }) {
             if (!enLinea()) return
             val tx=transacciones.fetchTransactionDetail(pago.id)
             if (!vigente(c)) return
-            if (tx == null || tx.id != pago.id) { avisoValor.value="No se pudieron consultar todos los cobros. Reintenta antes de devolver.";return }
+            if (tx == null || tx.id != pago.id) { avisoValor.value="No se pudieron consultar todos los cobros. Reintenta antes de reembolsar.";return }
             if (tx.remainingRefundable.aCentavos() > 0) completos.add(tx)
         }
         if (vigente(c)) pagos.value=completos

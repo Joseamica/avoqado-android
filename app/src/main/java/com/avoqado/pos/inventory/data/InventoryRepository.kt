@@ -9,7 +9,7 @@ import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.conSello
-import com.avoqado.pos.core.data.network.peticionNuncaSalio
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
@@ -211,9 +211,13 @@ internal fun textoDeRepetida(delServidor: org.json.JSONObject, ahoraMs: Long = S
         val minutos = cuando?.let { ((ahoraMs - it) / 60_000).coerceAtLeast(1) }
         val cantidad = r.optDouble("cantidad").let { if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
         val por = r.optString("por").takeIf { it.isNotBlank() && it != "null" }
+        // Con su unidad si la trae («4 kg de Harina», «2 caja de Vasos»; traslados y compras la mandan), con las mismas etiquetas
+        // que la captura (Codex r3 #4 y r4 #5). Sin unidad, sólo la cantidad.
+        val unidad = r.optString("unidad").takeIf { it.isNotBlank() && it != "null" }
+            ?.let { " " + com.avoqado.pos.inventory.waste.domain.etiquetaDeUnidad(it) }.orEmpty()
         buildString {
             append(if (minutos != null) "Hace $minutos min" else "Hace poco")
-            append(if (cantidad == "1") " ya se registró 1 de " else " ya se registraron $cantidad de ")
+            append(if (cantidad == "1") " ya se registró 1$unidad de " else " ya se registraron $cantidad$unidad de ")
             append(r.optString("nombre", "este artículo"))
             if (por != null) append(", por $por")
             append(".")
@@ -1247,7 +1251,7 @@ class InventoryRepository @Inject constructor(
             throw e
         } catch (e: Exception) {
             Log.e("📦", "❌ Alta de orden: ${e.message}")
-            if (e is SesionCambiada || peticionNuncaSalio(e)) DesenlaceDeAlta.NoSalio else DesenlaceDeAlta.EnDuda
+            if (e is SesionCambiada || nuncaSalio(e)) DesenlaceDeAlta.NoSalio else DesenlaceDeAlta.EnDuda
         }
     }
 

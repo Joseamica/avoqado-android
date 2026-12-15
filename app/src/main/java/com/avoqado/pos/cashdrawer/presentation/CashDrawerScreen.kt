@@ -165,7 +165,7 @@ private fun TabletCashDrawerLayout(
                 CircleBackButton(onClick = onDismiss)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 Text(
-                    text = "Turno de caja",
+                    text = "Caja",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -232,7 +232,8 @@ private fun TabletCashDrawerLayout(
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
-                viewModel.addPayIn(amountCents, note)
+                // Dos toques antes de que la hoja se vaya son UNA entrada: el segundo ya la encuentra cerrada.
+                if (showPayInSheet) viewModel.addPayIn(amountCents, note)
                 showPayInSheet = false
             },
             onDismiss = { showPayInSheet = false },
@@ -355,7 +356,7 @@ private fun CorteDeCajaEnPantalla(
 private fun AvisoDeTurnoDeCaja(viewModel: CashDrawerViewModel, aviso: String?) {
     if (aviso == null) return
     AvoqadoDialog(
-        title = "Turno de caja",
+        title = "Caja",
         description = aviso,
         onDismiss = { viewModel.cerrarAviso() },
         actionButton = {
@@ -566,7 +567,7 @@ private fun PhoneCashDrawerLayout(
                 CircleBackButton(onClick = onDismiss)
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
                 Text(
-                    text = "Turno de caja",
+                    text = "Caja",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -610,7 +611,8 @@ private fun PhoneCashDrawerLayout(
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
-                viewModel.addPayIn(amountCents, note)
+                // Dos toques antes de que la hoja se vaya son UNA entrada: el segundo ya la encuentra cerrada.
+                if (showPayInSheet) viewModel.addPayIn(amountCents, note)
                 showPayInSheet = false
             },
             onDismiss = { showPayInSheet = false },
@@ -877,7 +879,7 @@ private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?, abriendo: Boolean) {
         )
         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
         Text(
-            text = if (abriendo) "Abriendo caja…" else "No hay turno de caja abierto",
+            text = if (abriendo) "Abriendo caja…" else "No hay caja abierta",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
@@ -886,7 +888,7 @@ private fun EmptyDrawerState(onOpenDrawer: (() -> Unit)?, abriendo: Boolean) {
             text = if (onOpenDrawer == null) {
                 "Este aparato está en «Ninguna»: no pide caja; su efectivo sólo sale en «Cierre del día»."
             } else {
-                "Abre un turno de caja para comenzar a registrar movimientos de efectivo."
+                "Abre la caja para comenzar a registrar movimientos de efectivo."
             },
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -980,7 +982,7 @@ private fun OpenDrawerContent(
             )
         } else {
             Text(
-                text = "Turno de caja abierto",
+                text = "Caja abierta",
                 style = MaterialTheme.typography.displayMedium,
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -1027,12 +1029,12 @@ private fun OpenDrawerContent(
                 )
             }
             SummaryCard(
-                label = "Ingresos",
+                label = "Entradas",
                 amountCents = payInsCents,
                 modifier = Modifier.weight(1f),
             )
             SummaryCard(
-                label = "Egresos",
+                label = "Retiros",
                 amountCents = payOutsCents,
                 modifier = Modifier.weight(1f),
             )
@@ -1071,7 +1073,7 @@ private fun OpenDrawerContent(
                 )
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
                 Text(
-                    text = "Ingreso",
+                    text = "Entrada",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1098,7 +1100,7 @@ private fun OpenDrawerContent(
                 )
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
                 Text(
-                    text = "Egreso",
+                    text = "Retiro",
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -1186,9 +1188,9 @@ private fun OpenDrawerContent(
                 Text(
                     text = if (showExpected) {
                         "Todavía no hay movimientos. Los cobros en efectivo, " +
-                            "ingresos y egresos aparecerán aquí."
+                            "entradas y retiros aparecerán aquí."
                     } else {
-                        "Todavía no hay ingresos ni egresos. Aparecerán aquí."
+                        "Todavía no hay entradas ni retiros. Aparecerán aquí."
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1255,8 +1257,8 @@ private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? =
 
     val (label, color, sign) = when (event.type) {
         CashDrawerEventType.CASH_SALE.name -> Triple("Venta en efectivo", Success, "+")
-        CashDrawerEventType.PAY_IN.name -> Triple("Ingreso", Success, "+")
-        CashDrawerEventType.PAY_OUT.name -> Triple("Egreso", Error, "-")
+        CashDrawerEventType.PAY_IN.name -> Triple("Entrada de efectivo", Success, "+")
+        CashDrawerEventType.PAY_OUT.name -> Triple("Retiro de efectivo", Error, "-")
         CashDrawerEventType.CLOSE.name -> Triple("Cierre de caja", MaterialTheme.colorScheme.onSurface, "")
         else -> Triple("Apertura", MaterialTheme.colorScheme.onSurface, "")
     }
@@ -1333,7 +1335,7 @@ private fun HistoryContent(
             )
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             Text(
-                text = "Aquí aparecerán los turnos de caja cerrados.",
+                text = "Aquí aparecerán los cortes de caja.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -1532,10 +1534,10 @@ private fun PrintCorteResultDialog(viewModel: CashDrawerViewModel) {
             is CashDrawerViewModel.PrintCorteResult.Success ->
                 if (r.wasPartial) {
                     "Corte parcial impreso" to
-                        "Salió en la impresora de recibos. La caja sigue abierta: " +
+                        "Salió en la impresora de tickets. La caja sigue abierta: " +
                         "el corte definitivo se genera al cerrarla."
                 } else {
-                    "Corte impreso" to "El corte salió en la impresora de recibos."
+                    "Corte impreso" to "El corte salió en la impresora de tickets."
                 }
             is CashDrawerViewModel.PrintCorteResult.Failure ->
                 "No se imprimió el corte" to r.reason
@@ -1656,7 +1658,7 @@ internal fun tituloDeRechazos(cuantos: Int, soloAperturas: Boolean): String = wh
 }
 
 internal fun explicacionDeRechazos(soloAperturas: Boolean): String = if (soloAperturas) {
-    "El servidor no aceptó la apertura de esta caja. Sus cobros van a quedar fuera del turno: " +
+    "El servidor no aceptó la apertura de esta caja. Sus cobros van a quedar fuera de la caja: " +
         "toca Reintentar, y si sigue fallando avísale a tu administrador antes de seguir cobrando."
 } else {
     "El dinero ya se movió en el cajón, pero el servidor no lo aceptó. Anótalo antes de cerrar la caja."
@@ -1752,8 +1754,8 @@ private fun horaDelVenue(millis: Long): String =
 
 private fun etiquetaDeOperacion(kind: String): String = when (kind) {
     "OPEN" -> "Apertura de caja"
-    "PAY_IN" -> "Ingreso"
-    "PAY_OUT" -> "Retiro"
+    "PAY_IN" -> "Entrada de efectivo"
+    "PAY_OUT" -> "Retiro de efectivo"
     "CLOSE" -> "Cierre de caja"
     else -> kind
 }

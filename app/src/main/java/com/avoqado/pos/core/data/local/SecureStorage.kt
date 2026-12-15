@@ -86,15 +86,21 @@ class SecureStorage @Inject constructor(
     @Volatile
     private var sidCerradoAlArrancar: String? = null
 
+    /** hz:66afeac5:D6: la generación en que se empezó a cerrar una sesión que el disco no soltó (ver [cerradaSinGuardar]). Antes del `init`,
+     *  por lo mismo que [sidCerradoAlArrancar] (Codex r2 #4). `Long?` y no -1: hay pruebas que arman esta clase sin constructor y un
+     *  `Long` valdría 0, la generación inicial. */
+    @Volatile
+    private var cierreSinGuardar: Long? = null
+
     init {
         // hz:5e806e4b:D7 (Codex código r1 #2): la app murió a media entrada de otra persona, DESPUÉS de que el SERVIDOR dijo «esta
         // sesión la cerró un relevo» y ANTES de instalar a quien entraba. Si la sesión guardada es la que el SERVIDOR cerró, se cierra
         // al arrancar, como habría hecho `terminarRelevo`: nadie abre el candado con el PIN local de alguien que ya está fuera.
         prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null)?.let { rechazado ->
-            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) clearSession()
+            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessGuardado())) clearSession()
             // hz:4e87da3e:D3: si el disco no dejó cerrar (WINDOWS restaura lo anterior al fallar), en ESTA corrida tampoco se entra
             // como quien el SERVIDOR ya cerró: [isLoggedIn] la da por cerrada. El siguiente arranque vuelve a intentar el cierre.
-            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessToken)) sidCerradoAlArrancar = rechazado
+            if (rechazado == com.avoqado.pos.bloqueo.sidDelToken(accessGuardado())) sidCerradoAlArrancar = rechazado
             soltarMarcaDeRelevoSiYaNoEsLaSesion()
         }
     }
@@ -106,8 +112,11 @@ class SecureStorage @Inject constructor(
      */
     private fun soltarMarcaDeRelevoSiYaNoEsLaSesion() {
         val marca = prefs.getString(KEY_SID_RECHAZADO_POR_RELEVO, null) ?: return
-        if (marca != com.avoqado.pos.bloqueo.sidDelToken(accessToken)) prefs.edit().remove(KEY_SID_RECHAZADO_POR_RELEVO).commit()
+        if (marca != com.avoqado.pos.bloqueo.sidDelToken(accessGuardado())) prefs.edit().remove(KEY_SID_RECHAZADO_POR_RELEVO).commit()
     }
+
+    /** La llave que hay en el archivo, aunque una salida sin disco ya la dé por cerrada ([accessToken]): la marca del relevo se compara con ésta. */
+    private fun accessGuardado(): String? = prefs.getString(KEY_ACCESS_TOKEN, null)
 
     fun readPendingCustomerAssignment(actorId: String, venueId: String, paymentId: String): PendingCustomerAssignment? =
         prefs.getString(customerAssignmentKey(actorId, venueId, paymentId), null)?.let {
@@ -136,47 +145,58 @@ class SecureStorage @Inject constructor(
 
     // MARK: - Session Data
 
+    /**
+     * hz:66afeac5:D6: un dato de la sesión. Tras una salida (o una entrada) que el disco no guardó, WINDOWS regresa la memoria a quien
+     * estaba: aquí TODO se lee vacío junto, como tras una salida normal. A medias era peor: sin llave y con usuario, un 401 tardío volvía
+     * a cerrar (Codex r2 #3); sin usuario y con sucursal, un movimiento de caja quedaba sin autor (Codex r3 #2). Se mira DESPUÉS de leer:
+     * la lectura pudo esperar al disco que está fallando (Codex r4 #1).
+     */
+    private fun deLaSesion(llave: String): String? = prefs.getString(llave, null).takeUnless { cerradaSinGuardar() }
+
+    /** Desde que una salida (o una entrada que falló) empieza a cerrarse y hasta la entrada siguiente, que sube la [generacion] otra vez. */
+    private fun cerradaSinGuardar(): Boolean = cierreSinGuardar.let { it != null && generacion - it <= 1 }
+
     var userId: String?
-        get() = prefs.getString(KEY_USER_ID, null)
+        get() = deLaSesion(KEY_USER_ID)
         set(value) = prefs.edit().putString(KEY_USER_ID, value).apply()
 
     var userEmail: String?
-        get() = prefs.getString(KEY_USER_EMAIL, null)
+        get() = deLaSesion(KEY_USER_EMAIL)
         set(value) = prefs.edit().putString(KEY_USER_EMAIL, value).apply()
 
     var userFirstName: String?
-        get() = prefs.getString(KEY_USER_FIRST_NAME, null)
+        get() = deLaSesion(KEY_USER_FIRST_NAME)
         set(value) = prefs.edit().putString(KEY_USER_FIRST_NAME, value).apply()
 
     var userLastName: String?
-        get() = prefs.getString(KEY_USER_LAST_NAME, null)
+        get() = deLaSesion(KEY_USER_LAST_NAME)
         set(value) = prefs.edit().putString(KEY_USER_LAST_NAME, value).apply()
 
     var userRole: String?
-        get() = prefs.getString(KEY_USER_ROLE, null)
+        get() = deLaSesion(KEY_USER_ROLE)
         set(value) = prefs.edit().putString(KEY_USER_ROLE, value).apply()
 
     var venueId: String?
-        get() = prefs.getString(KEY_VENUE_ID, null)
+        get() = deLaSesion(KEY_VENUE_ID)
         set(value) = prefs.edit().putString(KEY_VENUE_ID, value).apply()
 
     var venueName: String?
-        get() = prefs.getString(KEY_VENUE_NAME, null)
+        get() = deLaSesion(KEY_VENUE_NAME)
         set(value) = prefs.edit().putString(KEY_VENUE_NAME, value).apply()
 
     var venueSlug: String?
-        get() = prefs.getString(KEY_VENUE_SLUG, null)
+        get() = deLaSesion(KEY_VENUE_SLUG)
         set(value) = prefs.edit().putString(KEY_VENUE_SLUG, value).apply()
 
     var venueTimezone: String?
-        get() = prefs.getString(KEY_VENUE_TIMEZONE, null)
+        get() = deLaSesion(KEY_VENUE_TIMEZONE)
         set(value) {
             prefs.edit().putString(KEY_VENUE_TIMEZONE, value).apply()
             com.avoqado.pos.core.util.VenueTimeZone.set(value)
         }
 
     var venueMode: String?
-        get() = prefs.getString(KEY_VENUE_MODE, null)
+        get() = deLaSesion(KEY_VENUE_MODE)
         set(value) { prefs.edit().putString(KEY_VENUE_MODE, value).apply() }
 
     var reservationsEnabled: Boolean
@@ -485,7 +505,7 @@ class SecureStorage @Inject constructor(
 
     var venuePermissions: List<String>
         get() {
-            val raw = prefs.getString(KEY_VENUE_PERMISSIONS, null) ?: return emptyList()
+            val raw = deLaSesion(KEY_VENUE_PERMISSIONS) ?: return emptyList()
             return try {
                 json.decodeFromString(raw)
             } catch (_: Exception) {
@@ -503,7 +523,7 @@ class SecureStorage @Inject constructor(
      * apaga. Ver `puedeRetirar`.
      */
     var listaDePermisosVigente: Boolean
-        get() = prefs.getBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, false)
+        get() = prefs.getBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, false) && !cerradaSinGuardar()   // ver [deLaSesion]
         set(value) { prefs.edit().putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, value).apply() }
 
     /**
@@ -513,11 +533,16 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun guardarPermisosDeLaSesionSi(sello: Long, venueId: String, permisos: List<String>): Boolean {
         if (generacion != sello || this.venueId != venueId) return false
-        prefs.edit()
-            .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(permisos))
-            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, true)
-            .apply()
-        return true
+        fun yaValen() = listaDePermisosVigente && permisos.toSet() == venuePermissions.toSet()
+        // La misma lista ya vigente no se vuelve a escribir: el sondeo de ajustes no toca el disco en cada vuelta.
+        if (yaValen()) return true
+        // Con `apply()` y releyendo, como [clearSession]: en ANDROID la pantalla no espera al disco (Codex r3 #3).
+        prefs.edit().putString(KEY_VENUE_PERMISSIONS, json.encodeToString(permisos)).putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, true).apply()
+        if (yaValen()) return true
+        // hz:66afeac5:D6: el disco no guardó la lista (WINDOWS deja en memoria la anterior, o una sin la marca de vigente): un permiso
+        // quitado seguiría valiendo en esta caja. Se cierra la sesión, como el relevo que no se guarda.
+        clearSession()
+        return false
     }
 
     /** Ajustes sin secretos por negocio; "null" distingue un 404 de una caché que nunca existió. */
@@ -607,12 +632,14 @@ class SecureStorage @Inject constructor(
         return guardado
     }
 
+    /** hz:66afeac5:D6: tras una salida que el disco no guardó (WINDOWS deja en memoria a quien salió), no hay llaves: nadie manda
+     *  peticiones, abre el candado ni da la sesión por abierta con las de quien salió. La entrada siguiente sube la generación. */
     var accessToken: String?
-        get() = prefs.getString(KEY_ACCESS_TOKEN, null)
+        get() = deLaSesion(KEY_ACCESS_TOKEN)
         set(value) = prefs.edit().putString(KEY_ACCESS_TOKEN, value).apply()
 
     var refreshToken: String?
-        get() = prefs.getString(KEY_REFRESH_TOKEN, null)
+        get() = deLaSesion(KEY_REFRESH_TOKEN)
         set(value) = prefs.edit().putString(KEY_REFRESH_TOKEN, value).apply()
 
     /**
@@ -807,10 +834,18 @@ class SecureStorage @Inject constructor(
         set(value) = prefs.edit().putString(KEY_USER_PIN, value).apply()
 
     val selectedStaffIdForCurrentVenue: String?
-        get() = plainPrefs.getString(selectedStaffIdKey(), null)
+        get() = if (vendiendoEsDeOtraSesion()) null else plainPrefs.getString(selectedStaffIdKey(), null)
 
     val selectedStaffNameForCurrentVenue: String?
-        get() = plainPrefs.getString(selectedStaffNameKey(), null)
+        get() = if (vendiendoEsDeOtraSesion()) null else plainPrefs.getString(selectedStaffNameKey(), null)
+
+    /**
+     * hz:66afeac5:D6 (Codex r3 #1): «Vendiendo» y las llaves viven en dos archivos. Si se va la luz entre los dos (cambio por PIN), al
+     * reabrir uno es de quien entraba y el otro de quien estaba: lo elegido en otra sesión no vale y vende quien está adentro. Sin dueño
+     * guardado (una versión anterior de la app) vale, como siempre.
+     */
+    private fun vendiendoEsDeOtraSesion(): Boolean =
+        plainPrefs.getString(KEY_VENDIENDO_LO_ELIGIO, null).let { it != null && it != userId }
 
     var calendarViewForCurrentVenue: String?
         get() = plainPrefs.getString(calendarViewKey(), null)
@@ -851,6 +886,7 @@ class SecureStorage @Inject constructor(
         plainPrefs.edit()
             .putString(selectedStaffIdKey(currentVenueId), staffId)
             .putString(selectedStaffNameKey(currentVenueId), staffName)
+            .putString(KEY_VENDIENDO_LO_ELIGIO, userId)
             .apply()
     }
 
@@ -858,14 +894,16 @@ class SecureStorage @Inject constructor(
      * D66 (13-nov, D3): «Vendiendo: X» es de la SESIÓN. Al entrar alguien (contraseña, huella o PIN) vende él en esta
      * sucursal, y se olvida lo que eligió la sesión anterior en TODAS: si no, entraba la cajera y el cobro salía a nombre
      * del gerente que ya se había ido. Elegir otro vendedor dentro de la sesión sigue siendo libre (`selectStaff`).
+     * [venueId] es la sucursal a la que entra: se llama ANTES de [saveLogin], que guarda las llaves al final (hz:66afeac5:D6).
      */
-    fun venderComoQuienEntra(staffId: String, staffName: String) {
-        val currentVenueId = venueId ?: return
+    fun venderComoQuienEntra(venueId: String, staffId: String, staffName: String): Boolean {
         val editor = plainPrefs.edit()
         llavesDelVendedorElegido(plainPrefs.all.keys).forEach { editor.remove(it) }
-        editor.putString(selectedStaffIdKey(currentVenueId), staffId)
-            .putString(selectedStaffNameKey(currentVenueId), staffName)
-            .apply()
+        // hz:66afeac5:D6: espera al disco; quien entra sabe si «Vendiendo» quedó con él (en WINDOWS, si no, seguiría quien salió).
+        return editor.putString(selectedStaffIdKey(venueId), staffId)
+            .putString(selectedStaffNameKey(venueId), staffName)
+            .putString(KEY_VENDIENDO_LO_ELIGIO, staffId)
+            .commit()
     }
 
     fun clearSelectedStaffForCurrentVenue() {
@@ -890,6 +928,10 @@ class SecureStorage @Inject constructor(
         set(value) {
             plainPrefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).apply()
         }
+
+    /** Como [venuesList], esperando al disco: la entrada sabe si las sucursales de quien entra quedaron guardadas (hz:66afeac5:D6). */
+    fun guardarSucursales(value: List<StoredVenue>): Boolean =
+        plainPrefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).commit()
 
     /** Venue ACTUAL resuelto desde la lista (por venueId). Fuente robusta para
      *  la pantalla del cliente: el campo suelto `venueName` a veces viene vacío. */
@@ -1004,9 +1046,13 @@ class SecureStorage @Inject constructor(
                     ),
                 )
         }
-        // Con verificador se espera al disco: quien instala el relevo sabe si quedó guardado. Sin él, como siempre.
-        val guardada = if (verificador != null) editor.commit() else editor.apply().let { true }
+        // Se espera al disco: quien instala sabe si quedó guardada. hz:66afeac5:D6: en WINDOWS una entrada que no se guarda deja en
+        // memoria la sesión anterior (la de quien salió, si su salida tampoco se guardó); con `apply()` se daba por hecha.
+        val guardada = editor.commit()
         com.avoqado.pos.core.util.VenueTimeZone.set(venueTimezone)
+        // hz:66afeac5:D6: una entrada que no llegó al disco no queda abierta en memoria (en WINDOWS ahí sigue la sesión anterior). Se
+        // marca ANTES de subir la generación: subirla despierta a quien pinta «para esta persona» (anuncios, QA en el aparato 14-dic).
+        if (!guardada) cierreSinGuardar = generacion
         generacion++
         return guardada
     }
@@ -1023,6 +1069,17 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun refreshSiSigue(sello: Long, venueId: String): String? =
         if (generacion == sello && this.venueId == venueId) refreshToken?.takeIf { it.isNotBlank() } else null
+
+    /**
+     * El sello y la sucursal de la sesión, leídos juntos: [clearSession] no se cuela entre los dos (candado del modo, Codex b3 #1).
+     * Tras una salida no hay sucursal aunque el disco no haya podido borrarla (WINDOWS revierte la memoria si el disco falla, b4 #1).
+     */
+    @Synchronized
+    fun selloYSucursal(): Pair<Long, String?> = generacion to (if (generacion == selloDelCierre) null else venueId)
+
+    /** La generación que dejó la última [clearSession]; -1 si en este proceso nadie ha salido. */
+    private var selloDelCierre = -1L
+
 
     /** Corre [efecto] sólo si la sesión sigue siendo la de [sello], sin que nada se cuele entre mirar y hacer. */
     @Synchronized
@@ -1108,8 +1165,8 @@ class SecureStorage @Inject constructor(
 
     @Synchronized
     fun updateTokens(accessToken: String, refreshToken: String) {
-        this.accessToken = accessToken
-        this.refreshToken = refreshToken
+        // Una escritura: en WINDOWS cada una puede fallar sola y quedaba una llave nueva con la otra vieja (hz:b258abec:D1).
+        prefs.edit().putString(KEY_ACCESS_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken).apply()
     }
 
     /**
@@ -1159,34 +1216,46 @@ class SecureStorage @Inject constructor(
     /**
      * Bajo el mismo candado que [guardarPermisosDeLaSesionSi] y subiendo la [generacion] (H5): un refresco de permisos de la
      * sucursal anterior no se cuela entre su comprobación y su escritura, ni instala su lista en la sucursal nueva.
+     *
+     * 🔴 hz:b258abec:D1: UNA escritura. En WINDOWS cada escritura que el disco no acepta regresa la memoria a lo de antes: con una por
+     * dato podía quedar la sucursal nueva con el rol o los permisos de la anterior. `false` = no se cambió y la caja sigue completa
+     * donde estaba, con su sello (lo que venía en camino sigue valiendo).
      */
     @Synchronized
-    fun switchVenue(venue: StoredVenue) {
-        this.venueId = venue.id
-        this.venueName = venue.name
-        this.venueSlug = venue.slug
-        this.venueTimezone = venue.timezone
-        this.userRole = venue.role
-        // La marca se apaga ANTES de escribir la lista nueva: nunca conviven una lista nueva y un `true` viejo.
-        this.listaDePermisosVigente = false
-        this.venuePermissions = venue.permissions
-        this.listaDePermisosVigente = venue.permisosVigentes
-        // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
-        olvidarDelCandado()
+    fun switchVenue(venue: StoredVenue): Boolean {
+        // hz:66afeac5:D6 (Codex r2 #2 y r5 #1): un cambio que esperaba turno no se instala si la sesión ya se cerró (se haya guardado o
+        // no el cierre): dejaba la sucursal puesta sin nadie adentro y, al subir la generación, la pantalla tiraba el aviso del cierre.
+        if (userId == null) return false
+        prefs.edit()
+            .putString(KEY_VENUE_ID, venue.id)
+            .putString(KEY_VENUE_NAME, venue.name)
+            .putString(KEY_VENUE_SLUG, venue.slug)
+            .putString(KEY_VENUE_TIMEZONE, venue.timezone)
+            .putString(KEY_USER_ROLE, venue.role)
+            .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venue.permissions))
+            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, venue.permisosVigentes)
+            // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
+            .remove(KEY_VERIFICADOR_DE_PIN)
+            .remove(KEY_PIN_DE_LA_SESION)
+            // Plan is per-venue: clear stale plan from the previous venue so we
+            // fail OPEN until the new venue's settings (with plan) are fetched.
+            .remove(KEY_PLAN_TIER)
+            .remove(KEY_PLAN_EXEMPT)
+            // El PIN de autorización también es POR VENUE. Se apaga hasta que
+            // lleguen los ajustes de la nueva sucursal: heredar un ON ajeno pintaría
+            // candados que ese local no activó, y al tocarlos saldría el 403 pelón.
+            .remove(KEY_MANAGER_PIN_OVERRIDE_ENABLED)
+            .remove(KEY_DISCOUNT_REASON_REQUIRED)
+            .remove(KEY_DISCOUNT_REASONS)
+            .remove(KEY_EXCHANGES_ENABLED)
+            .remove(KEY_STORE_CREDIT_ONLY)
+            .remove(KEY_STORE_CREDIT_AVAILABLE)
+            .apply()
+        // Releer dice si quedó sin esperar al disco en el hilo de pantalla de ANDROID (como [clearSession]).
+        if (prefs.getString(KEY_VENUE_ID, null) != venue.id) return false
+        com.avoqado.pos.core.util.VenueTimeZone.set(venue.timezone)
         generacion++
-        // Plan is per-venue: clear stale plan from the previous venue so we
-        // fail OPEN until the new venue's settings (with plan) are fetched.
-        this.planTier = null
-        this.planExempt = false
-        // El PIN de autorización también es POR VENUE. Se apaga hasta que
-        // lleguen los ajustes de la nueva sucursal: heredar un ON ajeno pintaría
-        // candados que ese local no activó, y al tocarlos saldría el 403 pelón.
-        this.managerPinOverrideEnabled = false
-        this.discountReasonRequired = false
-        this.discountReasons = emptyList()
-        this.exchangesEnabled = false
-        this.storeCreditOnly = false
-        this.storeCreditAvailable = null
+        return true
     }
 
     fun saveBiometricCredentials(
@@ -1231,8 +1300,10 @@ class SecureStorage @Inject constructor(
 
     @Synchronized
     fun clearSession() {
-        generacion++
-        _sessionInvalidated.tryEmit(generacion)
+        // hz:66afeac5:D6: desde aquí nadie lee a quien sale, ni quien ya esperaba al disco (en WINDOWS, si falla, reintenta ~1.5 s; Codex
+        // r4 #1). Luego se borra y, al final, se sube la generación y se avisa: quien despierta con el aviso (anuncios, pantallas «para
+        // esta persona») ya no ve las llaves de quien salió (QA en el aparato, 14-dic).
+        cierreSinGuardar = generacion
         prefs.edit()
             .remove(KEY_USER_ID)
             .remove(KEY_USER_EMAIL)
@@ -1270,6 +1341,12 @@ class SecureStorage @Inject constructor(
             .remove(KEY_VERIFICADOR_DE_PIN)
             .remove(KEY_PIN_DE_LA_SESION)
             .apply()
+        // hz:66afeac5:D6: en WINDOWS `apply()` guarda en el momento y, si el disco no lo acepta, la memoria vuelve a quien salió; en
+        // ANDROID la memoria ya quedó vacía. Releer dice cuál pasó sin esperar al disco en el hilo de pantalla (Codex r2 #6).
+        if (prefs.getString(KEY_ACCESS_TOKEN, null) == null && prefs.getString(KEY_USER_ID, null) == null) cierreSinGuardar = null
+        generacion++
+        selloDelCierre = generacion
+        _sessionInvalidated.tryEmit(generacion)
     }
 
     // MARK: - Bloqueo de pantalla con PIN (hz:5e806e4b, bloqueo-final.md)
@@ -1348,10 +1425,6 @@ class SecureStorage @Inject constructor(
 
     private fun <T> leerDelCandado(llave: String, serializer: kotlinx.serialization.KSerializer<T>): T? =
         prefs.getString(llave, null)?.takeIf { it.isNotBlank() }?.let { runCatching { JSON_DEL_CANDADO.decodeFromString(serializer, it) }.getOrNull() }
-
-    private fun olvidarDelCandado() {
-        prefs.edit().remove(KEY_VERIFICADOR_DE_PIN).remove(KEY_PIN_DE_LA_SESION).apply()
-    }
 
     /** Borra la huella sólo si su llave sigue siendo la que mandó el intento que falló: un error que llega tarde no
      *  borra la que otro intento acaba de renovar (Codex plan r2 #5). */
@@ -1454,6 +1527,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_MARCAS_DE_VENTA = "marcasDeVenta"
         private const val KEY_SELECTED_STAFF_ID_PREFIX = "selectedStaffId"
         private const val KEY_SELECTED_STAFF_NAME_PREFIX = "selectedStaffName"
+        private const val KEY_VENDIENDO_LO_ELIGIO = "vendiendoLoEligio"
         private const val KEY_CALENDAR_VIEW_PREFIX = "calendarView"
         private const val KEY_SHOW_CLASS_SESSIONS_PREFIX = "showClassSessions"
         private const val KEY_FLOOR_AREA_TAB_PREFIX = "floorAreaTab"

@@ -1,6 +1,6 @@
 package com.avoqado.pos.reservations.data
 
-import com.avoqado.pos.core.data.network.peticionNuncaSalio
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.reservations.data.model.CancelReservationRequest
@@ -207,7 +207,7 @@ class ReservationRepository @Inject constructor(
             }
         }
         when {
-            peticionNuncaSalio(e) -> Result.failure(OfflineRequiredException(mensajeSinRed(action)))
+            nuncaSalio(e) -> Result.failure(OfflineRequiredException(mensajeSinRed(action)))
             e is com.avoqado.pos.core.data.network.SesionSinRenovar -> r // no salió: la pantalla ya tiene su texto
             esDudosa(e) -> {
                 // No sabemos si quedó. La llave se queda para el siguiente toque. La relectura es sólo para enseñarla, con el

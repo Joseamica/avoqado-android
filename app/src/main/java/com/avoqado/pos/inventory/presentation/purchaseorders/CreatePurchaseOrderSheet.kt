@@ -2,7 +2,6 @@ package com.avoqado.pos.inventory.presentation.purchaseorders
 
 import android.os.SystemClock
 import androidx.compose.foundation.background
-import androidx.compose.runtime.LaunchedEffect
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,6 +36,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -57,6 +57,7 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.inventory.data.ArticuloYaPedido
+import com.avoqado.pos.inventory.data.CostoSugerido
 import com.avoqado.pos.inventory.data.NuevaOrdenDeCompra
 import com.avoqado.pos.inventory.data.RenglonNuevo
 import com.avoqado.pos.inventory.data.lineasDeYaPedido
@@ -70,10 +71,10 @@ import java.util.Locale
 import java.util.TimeZone
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
-// MARK: - Renglón de la hoja (estado local)
+// MARK: - Renglón de la hoja
 
 /** hz:99a60f18:D1: un renglón de la orden. Una sugerencia que llega tarde nunca pisa lo que la persona escribió. */
-private data class RenglonDeLaHoja(
+internal data class RenglonDeLaHoja(
     val id: String,
     val nombre: String,
     val esInsumo: Boolean,
@@ -81,6 +82,37 @@ private data class RenglonDeLaHoja(
     /** null mientras la persona no lo toque: se ve el sugerido vigente. */
     val costoTecleado: String? = null,
 )
+
+/**
+ * hz:e0204fcf:D12 — lo capturado en «Nueva orden de compra». Vive en [InventoryViewModel.nuevaOrden], no en la pantalla:
+ * al salir a Inicio y volver, Android puede recrear la pantalla (el giro la recrea a propósito, D15) y lo que estaba en
+ * `remember` se perdía. El ViewModel sobrevive a eso, a un cambio de diseño teléfono/tablet y al cargador que desmonta la
+ * sección, y es él quien cierra la hoja al crear la orden (una hoja restaurada no se queda con «Crear orden» de una orden
+ * ya guardada). Cambiar de sucursal, de modo o de usuario monta Inventario de cero: ahí la captura se va, como antes.
+ */
+internal data class BorradorDeOrden(
+    /** Qué captura es: la respuesta de una orden vieja no cierra la captura que se abrió después (Codex D12 r2 #2). */
+    val id: Long = 0,
+    val proveedor: Supplier? = null,
+    /** Dígitos DDMMYYYY, como los teclea la persona. */
+    val fechaEsperada: String = "",
+    val notas: String = "",
+    val articulos: List<RenglonDeLaHoja> = emptyList(),
+)
+
+/** El renglón como se manda, con su sugerencia vigente; null si todavía le falta algo ([faltaDelRenglon]). */
+private fun RenglonDeLaHoja.paraMandar(sugerencia: CostoSugerido?): RenglonNuevo? {
+    val costo = costoVisible(costoTecleado, sugerencia?.costo)
+    if (sugerencia == null || faltaDelRenglon(cantidad, costo, esInsumo, sugerencia) != null) return null
+    return RenglonNuevo(
+        productId = id.takeUnless { esInsumo },
+        rawMaterialId = id.takeIf { esInsumo },
+        quantity = leerCantidad(cantidad) ?: return null,
+        unitCost = leerCosto(costo, if (esInsumo) 8 else 2) ?: return null,
+        unit = sugerencia.unidad ?: "PIECE",
+        ivaCompra = sugerencia.ivaCompra,
+    )
+}
 
 // MARK: - Date helpers
 
@@ -120,7 +152,8 @@ fun CreatePurchaseOrderSheet(
     /** La orden ya existe: la lista sube para enseñarla (full-testing en la SAMSUNG: quedaba arriba, fuera de la vista). */
     onCreada: () -> Unit = {},
 ) {
-    val isSaving by viewModel.isSaving.collectAsState()
+    val borrador = viewModel.nuevaOrden.collectAsState().value ?: return
+    val enCamino by viewModel.capturaEnCamino.collectAsState()
     val stockItems by viewModel.stockItems.collectAsState()
     val insumos by viewModel.countableRawMaterials.collectAsState()
     val suppliers by viewModel.suppliers.collectAsState()
@@ -129,34 +162,29 @@ fun CreatePurchaseOrderSheet(
     val sugerenciasFallaron by viewModel.sugerenciasFallaron.collectAsState()
     val hayReintento by viewModel.hayReintento.collectAsState()
     val avisoDeAlta by viewModel.avisoDeAlta.collectAsState()
-    var selectedSupplier by remember { mutableStateOf<Supplier?>(null) }
+    val selectedSupplier = borrador.proveedor
+    // El error viejo se limpia al ABRIR la hoja (InventoryViewModel.abrirNuevaOrden), no al montarla: una hoja restaurada
+    // tras recrear la pantalla no debe borrar el aviso de su propio intento (Codex D12 r2 #5).
     val invSheetError by viewModel.errorMessage.collectAsState()
-    LaunchedEffect(Unit) {
-        viewModel.clearErrorMessage()
-        viewModel.abrirHoja()
-    }
     // Raw digit-only date string (DDMMYYYY), formatted visually via DateVisualTransformation
-    var expectedDate by remember { mutableStateOf("") }
-    var notes by remember { mutableStateOf("") }
-    var selectedItems by remember { mutableStateOf(listOf<RenglonDeLaHoja>()) }
-    // Mientras una orden está en duda, la captura no se edita: «Reintentar» manda exactamente lo que se mandó (no otra orden).
-    val editable = !hayReintento && !isSaving
+    val expectedDate = borrador.fechaEsperada
+    val notes = borrador.notas
+    val selectedItems = borrador.articulos
+    fun cambiar(cambio: (BorradorDeOrden) -> BorradorDeOrden) = viewModel.cambiarNuevaOrden(cambio)
+    // Sobre lo que hay AL TOCAR (dos toques rápidos no pisan uno al otro).
+    fun cambiarRenglon(id: String, cambio: (RenglonDeLaHoja) -> RenglonDeLaHoja) =
+        cambiar { b -> b.copy(articulos = b.articulos.map { if (it.id == id) cambio(it) else it }) }
+    // Mientras una orden viaja o está en duda, la captura no se edita: «Reintentar» manda exactamente lo que se mandó (no otra orden).
+    val editable = !hayReintento && enCamino != borrador.id
     val idsDeLaHoja = selectedItems.map { it.id }
     LaunchedEffect(selectedSupplier?.id, idsDeLaHoja) { viewModel.costosSugeridos(selectedSupplier?.id, idsDeLaHoja) }
-    // Lo que se manda de cada renglón, o por qué todavía no se puede (null = listo).
     fun costoDe(r: RenglonDeLaHoja): String = costoVisible(r.costoTecleado, sugerencias[r.id]?.costo)
+    // Por qué el renglón todavía no se puede mandar (null = listo, o todavía se está calculando).
     fun faltaEn(r: RenglonDeLaHoja): String? =
         if (calculando || sugerenciasFallaron) null else faltaDelRenglon(r.cantidad, costoDe(r), r.esInsumo, sugerencias[r.id])
-    val listos = selectedItems.isNotEmpty() && !calculando && !sugerenciasFallaron &&
-        selectedItems.all { sugerencias[it.id] != null && faltaEn(it) == null }
-    val estimado = estimar(
-        selectedItems.mapNotNull { r ->
-            val cantidad = leerCantidad(r.cantidad) ?: return@mapNotNull null
-            val costo = leerCosto(costoDe(r), if (r.esInsumo) 8 else 2) ?: return@mapNotNull null
-            val iva = sugerencias[r.id]?.ivaCompra ?: return@mapNotNull null
-            Triple(cantidad.toDouble(), costo, iva)
-        },
-    )
+    val renglones = selectedItems.mapNotNull { it.paraMandar(sugerencias[it.id]) }
+    val listos = selectedItems.isNotEmpty() && renglones.size == selectedItems.size
+    val estimado = estimar(renglones.map { Triple(it.quantity.toDouble(), it.unitCost, it.ivaCompra) })
     var showProductPicker by remember { mutableStateOf(false) }
     var showSupplierPicker by remember { mutableStateOf(false) }
     var showDatePicker by remember { mutableStateOf(false) }
@@ -266,14 +294,15 @@ fun CreatePurchaseOrderSheet(
             OutlinedTextField(
                 value = expectedDate,
                 onValueChange = { raw ->
-                    expectedDate = raw.filter { it.isDigit() }.take(8)
+                    cambiar { it.copy(fechaEsperada = raw.filter { c -> c.isDigit() }.take(8)) }
                 },
+                enabled = editable,
                 placeholder = { Text("DD/MM/AAAA") },
                 singleLine = true,
                 visualTransformation = DateVisualTransformation,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 trailingIcon = {
-                    IconButton(onClick = { showDatePicker = true }) {
+                    IconButton(onClick = { showDatePicker = true }, enabled = editable) {
                         Icon(
                             imageVector = Icons.Default.CalendarMonth,
                             contentDescription = "Abrir calendario",
@@ -335,7 +364,7 @@ fun CreatePurchaseOrderSheet(
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = { selectedItems = selectedItems.filterIndexed { i, _ -> i != index } },
+                                onClick = { cambiar { b -> b.copy(articulos = b.articulos.filterNot { it.id == item.id }) } },
                                 enabled = editable,
                                 modifier = Modifier.size(32.dp),
                             ) {
@@ -363,11 +392,7 @@ fun CreatePurchaseOrderSheet(
                         ) {
                             OutlinedTextField(
                                 value = item.cantidad,
-                                onValueChange = { texto ->
-                                    selectedItems = selectedItems.toMutableList().also {
-                                        it[index] = item.copy(cantidad = texto)
-                                    }
-                                },
+                                onValueChange = { texto -> cambiarRenglon(item.id) { it.copy(cantidad = texto) } },
                                 enabled = editable,
                                 label = { Text("Cantidad") },
                                 suffix = unidad?.let { u -> { Text(unitSuffixOf(u).trim()) } },
@@ -378,11 +403,7 @@ fun CreatePurchaseOrderSheet(
                             )
                             OutlinedTextField(
                                 value = costoDe(item),
-                                onValueChange = { texto ->
-                                    selectedItems = selectedItems.toMutableList().also {
-                                        it[index] = item.copy(costoTecleado = texto)
-                                    }
-                                },
+                                onValueChange = { texto -> cambiarRenglon(item.id) { it.copy(costoTecleado = texto) } },
                                 enabled = editable,
                                 label = { Text("Costo") },
                                 prefix = { Text("$") },
@@ -445,7 +466,7 @@ fun CreatePurchaseOrderSheet(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxs))
             OutlinedTextField(
                 value = notes,
-                onValueChange = { notes = it },
+                onValueChange = { nota -> cambiar { it.copy(notas = nota) } },
                 enabled = editable,
                 placeholder = { Text("Notas adicionales...") },
                 minLines = 3,
@@ -477,40 +498,36 @@ fun CreatePurchaseOrderSheet(
             // «Crear orden» sólo con proveedor y cada renglón con cantidad, costo e IVA vigentes. En duda, «Reintentar» manda la misma.
             PrimaryButton(
                 text = when {
-                    isSaving -> "Creando..."
+                    enCamino != null -> "Creando..."
                     hayReintento -> "Reintentar"
                     else -> "Crear orden"
                 },
                 onClick = {
                     if (hayReintento) {
-                        viewModel.reintentarOrden { onCreada(); onDismiss() }
+                        viewModel.reintentarOrden(onCreada)
                         return@PrimaryButton
                     }
-                    val supplier = selectedSupplier ?: return@PrimaryButton
-                    val renglones = selectedItems.map { r ->
-                        val sugerencia = sugerencias.getValue(r.id)
-                        RenglonNuevo(
-                            productId = r.id.takeUnless { r.esInsumo },
-                            rawMaterialId = r.id.takeIf { r.esInsumo },
-                            quantity = leerCantidad(r.cantidad)!!,
-                            unitCost = leerCosto(costoDe(r), if (r.esInsumo) 8 else 2)!!,
-                            unit = sugerencia.unidad ?: "PIECE",
-                            ivaCompra = sugerencia.ivaCompra,
-                        )
-                    }
+                    // Lo que hay AL TOCAR, no lo de la última vez que se pintó la hoja (Codex D12 r2 #3).
+                    val actual = viewModel.nuevaOrden.value ?: return@PrimaryButton
+                    val supplier = actual.proveedor ?: return@PrimaryButton
+                    val vigentes = viewModel.sugerencias.value
+                    val porMandar = actual.articulos.map { it.paraMandar(vigentes[it.id]) ?: return@PrimaryButton }
+                    if (porMandar.isEmpty()) return@PrimaryButton
                     viewModel.crearOrdenDeCompra(
                         NuevaOrdenDeCompra(
                             operationId = java.util.UUID.randomUUID().toString(),
                             supplierId = supplier.id,
                             orderDate = java.time.Instant.now().toString(),
-                            expectedDeliveryDate = ddMMYYYYToIsoOrNull(expectedDate),
-                            notes = notes.ifBlank { null },
-                            items = renglones,
+                            expectedDeliveryDate = ddMMYYYYToIsoOrNull(actual.fechaEsperada),
+                            notes = actual.notas.ifBlank { null },
+                            items = porMandar,
                         ),
                         proveedorNombre = supplier.name,
-                    ) { onCreada(); onDismiss() }
+                        captura = actual.id,
+                        onCreada = onCreada,
+                    )
                 },
-                enabled = !isSaving && (hayReintento || (selectedSupplier != null && listos)),
+                enabled = enCamino == null && (hayReintento || (selectedSupplier != null && listos)),
                 modifier = Modifier.testTag("crear-orden"),
             )
 
@@ -528,11 +545,12 @@ fun CreatePurchaseOrderSheet(
         ProductPickerSheet(
             products = availableProducts,
             onProductSelected = { stock ->
-                selectedItems = selectedItems + RenglonDeLaHoja(
-                    id = stock.id,
-                    nombre = stock.name,
-                    esInsumo = stock.id in idsDeInsumos,
-                )
+                cambiar { b ->
+                    if (b.articulos.any { it.id == stock.id }) b
+                    else b.copy(
+                        articulos = b.articulos + RenglonDeLaHoja(id = stock.id, nombre = stock.name, esInsumo = stock.id in idsDeInsumos),
+                    )
+                }
             },
             onDismiss = { showProductPicker = false },
         )
@@ -542,7 +560,7 @@ fun CreatePurchaseOrderSheet(
     if (showSupplierPicker) {
         SupplierPickerSheet(
             suppliers = suppliers,
-            onSupplierSelected = { selectedSupplier = it },
+            onSupplierSelected = { proveedor -> cambiar { it.copy(proveedor = proveedor) } },
             onDismiss = { showSupplierPicker = false },
         )
     }
@@ -556,7 +574,7 @@ fun CreatePurchaseOrderSheet(
                 TextButton(
                     onClick = {
                         datePickerState.selectedDateMillis?.let { millis ->
-                            expectedDate = millisToDDMMYYYY(millis)
+                            cambiar { it.copy(fechaEsperada = millisToDDMMYYYY(millis)) }
                         }
                         showDatePicker = false
                     },

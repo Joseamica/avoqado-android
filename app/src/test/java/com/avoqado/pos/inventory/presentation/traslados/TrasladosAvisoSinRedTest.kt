@@ -69,7 +69,7 @@ class TrasladosAvisoSinRedTest {
                 ),
             ),
         )
-        coEvery { api.receive(any(), any()) } returns Result.failure(ConnectException())
+        coEvery { api.receive(any(), any(), any()) } returns Result.failure(ConnectException())
         val vm = vm()
         vm.openDetail("t1")
         vm.openReceive("t1")

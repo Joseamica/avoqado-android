@@ -219,7 +219,7 @@ class MaquinaDeEfectivoViewModel @Inject constructor(
                 when (r) {
                     is com.avoqado.pos.printing.data.PrinterService.PrintOutcome.Printed -> it.copy(listo = "¡Comprobante impreso!", aviso = null)
                     com.avoqado.pos.printing.data.PrinterService.PrintOutcome.OutOfPaper -> it.copy(aviso = "La impresora no tiene papel")
-                    com.avoqado.pos.printing.data.PrinterService.PrintOutcome.NoPrinter -> it.copy(aviso = "No hay impresora de recibos en esta PC")
+                    com.avoqado.pos.printing.data.PrinterService.PrintOutcome.NoPrinter -> it.copy(aviso = "No hay impresora de tickets en esta PC")
                     is com.avoqado.pos.printing.data.PrinterService.PrintOutcome.Failed -> it.copy(aviso = "No se pudo imprimir: ${r.reason}")
                     null -> it.copy(aviso = "Ese cobro ya no le debe nada al cliente")
                 }

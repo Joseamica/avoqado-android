@@ -83,7 +83,7 @@ class KioskPantallaEnLaD3Test {
 
     @Test
     fun `la compra confirmada no promete papel ni ensena nombre`() {
-        assertTrue("«Recibo impreso» promete lo que no sabemos", "Recibo impreso" !in tienda)
+        assertTrue("«Ticket impreso» promete lo que no sabemos", "Ticket impreso" !in tienda && "Recibo impreso" !in tienda)
         assertTrue("sin «Compra confirmada»", "Big(\"Compra confirmada\")" in tienda)
         assertTrue("Imprimir sin integrada", "onPrint?.takeIf { content.canPrint && compra != null }" in tienda)
         assertTrue("la compra vuelve a enseñar un nombre", "customerName" !in tienda.substringAfter("internal fun Purchased(").substringBefore("// MARK: - 7. Coach"))

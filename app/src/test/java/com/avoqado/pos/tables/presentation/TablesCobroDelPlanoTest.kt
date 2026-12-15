@@ -206,7 +206,7 @@ class TablesCobroDelPlanoTest {
             assertNull(subject.prepararPreCuenta(table))
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
             assertNull(subject.prepararPreCuenta(table))
-            assertEquals(TableActionState.Error("La cuenta no se pudo leer del servidor: la pre-cuenta sale cuando vuelva la conexión."), subject.actionState.value)
+            assertEquals(TableActionState.Error("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión."), subject.actionState.value)
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -711,7 +711,7 @@ class TablesCobroDelPlanoTest {
             subject.printPreBill(table); advanceUntilIdle()
             assertTrue(receipt.isCaptured)
             val text = PreCuentaProducto4Fixtures.text(receipt.captured, listOf(com.avoqado.pos.printing.receiptlayout.ReceiptBlock.OrderInfo(showOrderType = false)))
-            assertTrue(text.contains("PRE-CUENTA"))
+            assertTrue(text.contains("PRECUENTA"))
             assertTrue(text.contains("NO ACREDITA PAGO"))
         } finally { subject.viewModelScope.cancel() }
     }
@@ -722,7 +722,7 @@ class TablesCobroDelPlanoTest {
             subject.printPreBill(table); advanceUntilIdle()
             assertTrue(receipt.isCaptured)
             val text = PreCuentaProducto4Fixtures.text(receipt.captured, emptyList())
-            assertTrue(text.contains("PRE-CUENTA"))
+            assertTrue(text.contains("PRECUENTA"))
             assertTrue(text.contains("NO ACREDITA PAGO"))
         } finally { subject.viewModelScope.cancel() }
     }

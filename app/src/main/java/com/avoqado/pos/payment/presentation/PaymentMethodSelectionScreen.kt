@@ -117,6 +117,8 @@ fun PaymentMethodSelectionScreen(
     onRetryTerminals: () -> Unit = {},
     /** Link "Dividir importe" arriba (Mesas y tienda, como Square) — null lo oculta. */
     onSplitImporte: (() -> Unit)? = null,
+    /** Fase 2 (hz:ca384958:D3): «Dividir importe» en gris con este motivo (el premio combo se cobra en un solo pago). null = como hoy. */
+    motivoSinDividir: String? = null,
     /** Cobro que NO pasó por Avoqado (terminal ajena, transferencia). */
     onManualMethodSelected: ((com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit)? = null,
     /** Tipos de pago del catálogo del negocio, ya cacheados (vacío = sólo los fijos). */
@@ -616,6 +618,19 @@ fun PaymentMethodSelectionScreen(
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier.clickable(enabled = metodosHabilitados, onClick = onSplitImporte),
                 )
+            } else if (motivoSinDividir != null) {
+                Column {
+                    Text(
+                        text = "Dividir importe",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    )
+                    Text(
+                        text = motivoSinDividir,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 Spacer(modifier = Modifier.size(1.dp))
             }
@@ -1148,7 +1163,7 @@ private fun ManualMethodSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
             )
-            if (esPagoMixto && tenderTypes.isNotEmpty()) Text("Métodos del negocio", style = MaterialTheme.typography.labelLarge)
+            if (esPagoMixto && tenderTypes.isNotEmpty()) Text("Formas de pago del negocio", style = MaterialTheme.typography.labelLarge)
             tenderTypes
                 .sortedWith(compareBy({ it.posSection != "PRIMARY" }, { it.displayOrder }, { it.name }))
                 .forEach { tender ->
@@ -1168,7 +1183,7 @@ private fun ManualMethodSheet(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = if (tender.captureTip) "Tipo de pago del negocio" else "Tipo de pago del negocio · sin propina",
+                                text = if (tender.captureTip) "Forma de pago del negocio" else "Forma de pago del negocio · sin propina",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1856,7 +1871,7 @@ private fun BotonesDePagoMixto(
             color = color.surface,
             contentColor = if (metodosHabilitados) color.onSurface else color.onSurface.copy(alpha = 0.38f),
         ) {
-            BotonDeMetodoDeMesa("Otro método", otraForma, metodosHabilitados, enWindows, icono = Icons.Filled.ChevronRight)
+            BotonDeMetodoDeMesa("Otra forma de pago", otraForma, metodosHabilitados, enWindows, icono = Icons.Filled.ChevronRight)
         }
     }
     Column(Modifier.fillMaxWidth().padding(vertical = espacio.xxs)) {
@@ -1996,7 +2011,7 @@ private fun ColumnaDeMetodosDeMesa(
                     }
                 }
                 TeclaDeMetodoDeMesa(
-                    "Otro método", null, habilitados, enWindows, onOtroMetodo, renglon.fillMaxWidth(), llenar = true,
+                    "Otra forma de pago", null, habilitados, enWindows, onOtroMetodo, renglon.fillMaxWidth(), llenar = true,
                 )
             }
         }

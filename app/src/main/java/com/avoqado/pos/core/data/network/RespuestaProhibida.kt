@@ -3,6 +3,7 @@ package com.avoqado.pos.core.data.network
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 
 /**
@@ -26,6 +27,13 @@ object RespuestaProhibida {
         (objeto(cuerpo)?.get("required") as? JsonPrimitive)?.takeIf { it.isString }?.content == permiso
 
     /**
+     * hz:a3cf9914:D28: ¿el «no» es de [permiso] y el SERVIDOR ofrece el PIN de gerente (`overridable`, el campo que lee el
+     * [ForbiddenInterceptor])? Sólo entonces un formulario con candado vuelve a pedir el PIN.
+     */
+    fun esRenovable(cuerpo: String, permiso: String): Boolean =
+        esFaltaDePermiso(cuerpo, permiso) && (objeto(cuerpo)?.get("overridable") as? JsonPrimitive)?.booleanOrNull == true
+
+    /**
      * hz:5fad4f26:D7 (Codex r2): ¿el SERVIDOR negó el acceso? La falta de permiso de `checkPermission` (trae `required`) o el
      * rechazo del negocio, con sus textos EXACTOS (`checkPermission`, `requireVenueMembership`, `validateVenueAccess`). Un JSON
      * cualquiera con `message` (un proxy) no cuenta: ése sigue siendo «sin red».
@@ -46,6 +54,7 @@ object RespuestaProhibida {
     private val RECHAZOS_DEL_NEGOCIO = setOf(
         "No access to this venue",
         "No tienes acceso a este establecimiento",
+        "No tienes acceso a esta sucursal",
         "No tienes acceso a este venue",
     )
 

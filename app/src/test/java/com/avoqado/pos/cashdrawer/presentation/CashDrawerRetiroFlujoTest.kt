@@ -448,7 +448,7 @@ class CashDrawerRetiroFlujoTest {
         val sinImpresora = hoja(vm).localId
         vm.confirmarRetiro(500_000, "Bajada")
         coVerify(exactly = 0) { store.marcarImpreso(match { it.localId == sinImpresora }, any()) }
-        assertEquals("El retiro quedó registrado, pero no hay impresora de recibos en esta caja.", vm.avisoDelRetiro.value)
+        assertEquals("El retiro quedó registrado, pero no hay impresora de tickets en esta caja.", vm.avisoDelRetiro.value)
     }
 
     /** H10: el papel que no salió (impresora apagada) sale al volver a Caja con la impresora buena, como REIMPRESIÓN, y entonces se quita. */
@@ -503,7 +503,7 @@ class CashDrawerRetiroFlujoTest {
         val id = hoja(vm).localId
         vm.confirmarRetiro(500_000, "Bajada")
         vm.esperarSuTrabajo()
-        assertEquals("El retiro quedó registrado, pero no hay impresora de recibos en esta caja.", vm.avisoDelRetiro.value)
+        assertEquals("El retiro quedó registrado, pero no hay impresora de tickets en esta caja.", vm.avisoDelRetiro.value)
 
         // Se fue a otra pantalla sin tocar «Entendido» y volvió a Caja.
         vm.alEntrar()
@@ -790,7 +790,7 @@ class CashDrawerRetiroFlujoTest {
         impresora = null
         vm.reimprimirRetiro(movimiento("srv-1"))
         esperar("sin aviso") { vm.avisoDelRetiro.value != null }
-        assertEquals("No se pudo reimprimir el retiro: no hay impresora de recibos en esta caja.", vm.avisoDelRetiro.value)
+        assertEquals("No se pudo reimprimir el retiro: no hay impresora de tickets en esta caja.", vm.avisoDelRetiro.value)
 
         vm.descartarAvisoDelRetiro()
         impresora = SavedPrinter(name = "Recibos", connectionType = "wifi", address = "10.0.0.9", port = 9100)

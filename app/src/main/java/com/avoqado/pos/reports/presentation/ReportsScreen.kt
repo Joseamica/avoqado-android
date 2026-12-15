@@ -671,7 +671,7 @@ private fun SalesSummarySection(
                     ),
                     MetricCardData(
                         icon = Icons.AutoMirrored.Filled.Undo,
-                        label = "Devoluciones",
+                        label = "Reembolsos",
                         value = summary.refundsFormatted,
                     ),
                     MetricCardData(
@@ -1025,7 +1025,7 @@ private fun PaymentMethodsSection(paymentMethods: List<PaymentMethodBreakdown>) 
                 .padding(spacing.lg),
             verticalArrangement = Arrangement.spacedBy(spacing.lg),
         ) {
-            SectionHeader(title = "MÉTODOS DE PAGO")
+            SectionHeader(title = "FORMAS DE PAGO")
 
             paymentMethods.forEach { method ->
                 PaymentMethodRow(method = method)

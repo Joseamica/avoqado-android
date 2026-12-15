@@ -183,7 +183,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             coVerify(exactly = 0) { auth.switchVenue(any()) }
             assertEquals(
                 "Hay 2 operaciones pendientes: 1 operación por revisar y 1 más. Sincroniza o resuelve lo demás y " +
-                    "resuelve lo rechazado en Ventas › Pendientes › «Otras operaciones y revisiones anteriores» antes de cambiar de establecimiento.",
+                    "resuelve lo rechazado en Ventas › Pendientes › «Otras operaciones y revisiones anteriores» antes de cambiar de sucursal.",
                 vm.sessionGuardMessage.value,
             )
         }
@@ -204,6 +204,28 @@ class MoreMenuViewModelCambiarUsuarioTest {
 
             coVerify(exactly = 1) { auth.switchVenue(any()) }
             assertEquals(null, vm.sessionGuardMessage.value)
+        }
+    }
+
+    /** hz:b258abec:D1: el aparato no guardó el cambio (el aviso lo da WINDOWS): la pantalla no se repinta como si hubiera cambiado. */
+    @Test
+    fun `P1 un cambio de sucursal que no se guardo deja la pantalla en la anterior`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            coEvery { auth.switchVenue(any()) } returns false
+            val vm = construir(cola(), f.service)
+            val nombre = vm.venueName.value
+            var repintadas = 0
+
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro")) { repintadas++ }
+            assertEquals(nombre, vm.venueName.value)
+            assertEquals(0, repintadas)
+            assertEquals("se quedó el «Cambiando a…»", false, vm.isSwitching.value)
+
+            coEvery { auth.switchVenue(any()) } returns true
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro")) { repintadas++ }
+            assertEquals("Sucursal Centro", vm.venueName.value)
+            assertEquals(1, repintadas)
         }
     }
 
@@ -276,7 +298,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro"))
 
             assertEquals(
-                "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de establecimiento.",
+                "Hay 1 operación offline pendiente o en conciliación. Resuélvela antes de cambiar de sucursal.",
                 vm.sessionGuardMessage.value,
             )
         }

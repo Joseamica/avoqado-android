@@ -70,7 +70,7 @@ class AnularProductoEnviadoTest {
         coVerify(exactly = 1) { repo.voidItem("a", "o", "line", "El cliente cambió de parecer") }
         coVerify(exactly = 0) { repo.compItem(any(), any(), any(), any()) }
         assertEquals(9, session.current()?.version)
-        assertEquals("Producto anulado — El cliente cambió de parecer", vm.actionMessage.value)
+        assertEquals("Producto cancelado — El cliente cambió de parecer", vm.actionMessage.value)
         assertFalse(vm.actionIsError.value)
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any()) }
     }
@@ -83,12 +83,12 @@ class AnularProductoEnviadoTest {
 
         coVerify(exactly = 0) { repo.voidItem(any(), any(), any(), any()) }
         coVerify(exactly = 0) { outbox.enqueue(any(), any(), any(), any(), any(), any()) }
-        assertEquals("Sin conexión — anular un producto enviado necesita internet; se habilita al volver la señal", vm.mensajeSinRed.value)
+        assertEquals("Sin conexión — cancelar un producto enviado necesita internet; se habilita al volver la señal", vm.mensajeSinRed.value)
         assertFalse(vm.actionIsError.value)
     }
 
     @Test fun elRechazoDelServidorSeDiceTalCual() = runTest {
-        val cuerpo = """{"success":false,"message":"Es el único producto de la cuenta. Para quitarlo usa «Anular cuenta», o manda primero lo que lo reemplaza y luego anúlalo.","code":"ORDER_ITEM_VOID_LAST_ITEM"}"""
+        val cuerpo = """{"success":false,"message":"Es el único producto de la cuenta. Para quitarlo usa «Cancelar cuenta», o manda primero lo que lo reemplaza y luego cancélalo.","code":"ORDER_ITEM_VOID_LAST_ITEM"}"""
         val http = retrofit2.HttpException(retrofit2.Response.error<Any>(400, cuerpo.toResponseBody("application/json".toMediaTypeOrNull())))
         coEvery { repo.voidItem(any(), any(), any(), any()) } returns Result.failure(http)
         vm.loadCheck(); advanceUntilIdle()

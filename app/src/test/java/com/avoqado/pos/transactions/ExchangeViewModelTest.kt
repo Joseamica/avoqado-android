@@ -57,6 +57,19 @@ class ExchangeViewModelTest {
         assertEquals(listOf("scan"), vm.searchProducts("750123456").map { it.id })
     }
 
+    @Test fun `la pistola con dos lecturas ensena lo de las dos y la cajera elige (no se adivina)`() {
+        val vm = vm(item())
+        catalog.value = listOf(Product("a", "A AB'1"), Product("b", "B AB-1"))
+        assertEquals(listOf("a", "b"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        // Lo agotado sale (en gris en la lista); lo vendido por peso no se puede elegir en Cambio y no sale.
+        catalog.value = listOf(Product("a", "A AB'1"), Product("p", "Por kilo AB-1", soldByWeight = true))
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        // El mismo producto por las dos lecturas sale una vez.
+        catalog.value = listOf(Product("a", "A AB'1 AB-1"))
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1", "AB-1")).map { it.id })
+        assertEquals(listOf("a"), vm.buscarLecturas(listOf("AB'1")).map { it.id })
+    }
+
     @Test fun `barcode search does not distinguish upper and lower case`() {
         catalog.value = listOf(Product("scan", "Shampoo", barcode = "ABC-750"))
         val vm = vm(item())
@@ -222,7 +235,7 @@ class ExchangeViewModelTest {
         assertEquals("La clienta paga $1.25", exchangeBar(125).label)
         assertEquals("Cobrar $1.25", exchangeBar(125).action)
         assertEquals("A favor de la clienta $1.25", exchangeBar(-125).label)
-        assertEquals("Devolver $1.25", exchangeBar(-125).action)
+        assertEquals("Reembolsar $1.25", exchangeBar(-125).action)
         assertTrue(exchangeBar(-125).isPayout)
     }
 

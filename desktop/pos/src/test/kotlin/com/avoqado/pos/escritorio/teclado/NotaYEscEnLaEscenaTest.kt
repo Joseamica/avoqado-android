@@ -279,7 +279,7 @@ class NotaYEscEnLaEscenaTest {
                 }
             }
         }
-        onNodeWithText("Sin recibo").performMouseInput { doubleClick() }
+        onNodeWithText("Sin ticket").performMouseInput { doubleClick() }
         waitForIdle()
         assertEquals(1, salidas, "el doble clic hizo más de una venta nueva")
         assertEquals(0, notas, "el segundo clic cayó en la venta nueva")
@@ -296,7 +296,7 @@ class NotaYEscEnLaEscenaTest {
                 )
             }
         }
-        onNodeWithText("Sin recibo").performClick()
+        onNodeWithText("Sin ticket").performClick()
         waitForIdle()
         assertEquals(1, salidas)
         onNodeWithText("Venta nueva").performMouseInput { doubleClick() }

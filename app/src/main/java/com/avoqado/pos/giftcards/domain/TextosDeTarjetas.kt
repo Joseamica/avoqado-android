@@ -81,6 +81,12 @@ object TextosDeTarjetas {
     const val MONTO_CON_SALDO = "Monto a pagar con saldo"
     const val PAGAR_CON_SALDO = "Pagar con saldo"
     const val COMPROBANDO_COBRO = "Comprobando el cobro con saldo…"
+    /** Fase 2 (hz:ca384958:D3, Codex r2 #1): con un combo, el SERVIDOR no tiene el cobro de la llave: no se gastó nada. */
+    const val COMBO_NO_SE_COBRO = "No se cobró y el premio sigue en el carrito: cobra otra vez."
+    /** Dirección A (hz:ca384958:D3): con un premio combo la tarjeta de regalo está apagada ([ComboConTarjetaDeRegalo]). La fila, corto. */
+    const val NO_CON_PREMIO_COMBO = "No disponible con premio combo"
+    /** Lo mismo, completo (lo dice el SERVIDOR con `STAMP_COMBO_NO_GIFT_CARD`): «Consultar saldo» y el cobro frenado. */
+    const val COMBO_SIN_TARJETA_DE_REGALO = "El premio combo todavía no se puede pagar con tarjeta de regalo. Cobra de otra forma o quita el premio."
     const val REGRESAR_SALDO_Y_CANCELAR = "Regresar el saldo y cancelar la cuenta"
     const val REGRESAR_SALDO_CUERPO = "Todo lo que se pagó con tarjeta de regalo en esta cuenta regresa a su misma tarjeta, y la cuenta se cancela. No se entrega efectivo."
     const val COBRAR_CON_ESTA = "Cobrar con esta tarjeta"
@@ -89,11 +95,11 @@ object TextosDeTarjetas {
     const val REGRESAR_A_LA_TARJETA = "Regresar a la tarjeta"
     const val CANCELAR_VENTA = "Cancelar venta"
     const val LIBERAR = "Liberar"
-    const val COMPROBE_NO_DEVUELTO = "Comprobé que la devolución NO se hizo"
+    const val COMPROBE_NO_DEVUELTO = "Comprobé que el reembolso NO se hizo"
     const val METODO_EN_INFORMES = "Tarjeta de regalo"
     const val VENDIDAS_EN_INFORMES = "Tarjetas de regalo vendidas"
     const val OBLIGATORIO_CON_ENTREGA = "Obligatorio con WhatsApp o correo"
-    const val DEVUELVE_COMPLETO = "Ahora devuelve completo cada cobro de esta venta."
+    const val DEVUELVE_COMPLETO = "Ahora reembolsa completo cada cobro de esta venta."
     const val LO_REVISO_DESPUES = "Lo reviso después"
     const val TARJETA_SIN_SALDO = "Esta tarjeta de regalo no tiene saldo."
     const val SALDO_NO_ALCANZA_PROPINA = "El saldo no alcanza para la propina; cobra la propina con otro medio."
@@ -133,6 +139,8 @@ object TextosDeTarjetas {
     const val CERT_BARRAS = "Mismo código en barras, para lectores de rayas."
     const val CERT_NO_EFECTIVO = "No se cambia por efectivo. Quien tenga el código puede usarla: cuídala como efectivo."
     const val COBRO_RECUPERADO = "Cobro con saldo recuperado"
+    /** hz:a5bfa5e4:D6 (Codex r3 #7): el cobro se confirmó en segundo plano, fuera de la pantalla que imprime. */
+    const val RECUPERADO_Y_PAGADA = "La venta quedó pagada. Si falta su ticket o su comanda, reimprímelos en Más › Cuentas."
     const val CONTINUAR = "Continuar"
     const val ENTENDIDO = "Entendido"
     const val VOLVER_A_CONSULTAR_TARJETAS = "Volver a consultar las tarjetas"
@@ -155,6 +163,14 @@ object TextosDeTarjetas {
         else "$n cobros con saldo sin confirmar$monto. Todavía pueden cobrarse: no cobres otra vez esas ventas."
     }
     fun cobrar(totalCents: Int) = "Cobrar ${formatMoneyFromCents(totalCents)}"
+    /** hz:a5bfa5e4:D6 (plan B): en la ventana de la cuenta, arriba de «Falta $X de $Y», tras un abono con saldo. */
+    fun yaPagoConSaldo(montoCents: Int, last4: String?, quedanCents: Int?) =
+        "Ya pagó ${formatMoneyFromCents(montoCents)} con saldo" + (last4?.let { " de la tarjeta •••• $it" } ?: "") +
+            (quedanCents?.let { " (a la tarjeta le quedan ${formatMoneyFromCents(it)})" } ?: "") + "."
+    /** hz:a5bfa5e4:D6: la cajera salió de la cuenta con saldo sin cobrar lo que falta. */
+    const val SALDO_REGRESADO = "Cuenta cancelada"
+    const val SALDO_REGRESADO_DETALLE = "El saldo regresó a su tarjeta de regalo."
+    const val CUENTA_QUEDO_ABIERTA = "La cuenta sigue abierta con saldo por cobrar. También la encuentras en Más › Cuentas."
     fun yaPago(xCents: Int, yCents: Int) = "Ya pagó ${formatMoneyFromCents(xCents)} con saldo; faltan ${formatMoneyFromCents(yCents)}"
     fun venceEl(fecha: String) = "Vence el $fecha"
     fun entre(minCents: Int, maxCents: Int) = "Entre ${formatMoneyFromCents(minCents)} y ${formatMoneyFromCents(maxCents)}"

@@ -49,12 +49,14 @@ import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.waste.presentation.ArticuloPreseleccionado
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
+import com.avoqado.pos.inventory.presentation.purchaseorders.BorradorDeOrden
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -682,10 +684,21 @@ class InventoryViewModel @Inject constructor(
     suspend fun yaPedidoDe(ids: List<String>): Map<String, ArticuloYaPedido> =
         yaPedidoPorArticulo(repository.fetchYaPedido(ids).getOrDefault(emptyList()))
 
-    // MARK: - Alta de la orden con llave (hz:99a60f18:D1)
+    // MARK: - Nueva orden de compra: la captura (hz:e0204fcf:D12) y su alta con llave (hz:99a60f18:D1)
+
+    /** La hoja «Nueva orden de compra» abierta y lo capturado; `null` = cerrada. Ver [BorradorDeOrden]. */
+    private val _nuevaOrden = MutableStateFlow<BorradorDeOrden?>(null)
+    internal val nuevaOrden: StateFlow<BorradorDeOrden?> = _nuevaOrden.asStateFlow()
+
+    private var ultimaNuevaOrden = 0L
+
+    /** La captura cuya alta va en camino (una a la vez); `null` = ninguna. Propia: `isSaving` lo apaga cualquier otra operación. */
+    private val _capturaEnCamino = MutableStateFlow<Long?>(null)
+    val capturaEnCamino: StateFlow<Long?> = _capturaEnCamino.asStateFlow()
 
     /** El alta armada UNA vez: «Reintentar» manda este mismo texto con el sello de quien la capturó. */
     private data class AltaPendiente(
+        val captura: Long,
         val cuerpo: String,
         val sello: Long,
         val venueId: String?,
@@ -696,17 +709,13 @@ class InventoryViewModel @Inject constructor(
     )
 
     private var altaPendiente: AltaPendiente? = null
-    private var generacionDeLaHoja = 0L
-    private var creandoOrden = false
 
     private val _hayReintento = MutableStateFlow(false)
     val hayReintento: StateFlow<Boolean> = _hayReintento.asStateFlow()
 
-    /** El aviso de la hoja «Crear orden». Propio: `errorMessage` también lo pinta el snackbar de la pantalla. */
+    /** El aviso de la hoja «Nueva orden de compra». Propio: `errorMessage` también lo pinta el snackbar de la pantalla. */
     private val _avisoDeAlta = MutableStateFlow<String?>(null)
     val avisoDeAlta: StateFlow<String?> = _avisoDeAlta.asStateFlow()
-
-    fun avisoDeAltaVisto() { _avisoDeAlta.value = null }
 
     private val _sugerencias = MutableStateFlow<Map<String, CostoSugerido>>(emptyMap())
     val sugerencias: StateFlow<Map<String, CostoSugerido>> = _sugerencias.asStateFlow()
@@ -717,91 +726,108 @@ class InventoryViewModel @Inject constructor(
     private var consultaDeSugerencias = 0L
     private var ultimaConsulta: Pair<String?, List<String>>? = null
 
-    /** La hoja se abre en limpio: lo que estaba en duda se olvida (lo peor: un borrador repetido, visible en «Compras»). */
-    fun abrirHoja() {
-        generacionDeLaHoja++
-        altaPendiente = null
-        _hayReintento.value = false
-        _avisoDeAlta.value = null
+    /** Abre la hoja; si ya había una captura, la deja como estaba, con su duda y su «Reintentar». */
+    fun abrirNuevaOrden() {
+        if (_nuevaOrden.value != null) return
+        _nuevaOrden.value = BorradorDeOrden(id = ++ultimaNuevaOrden)
+        clearErrorMessage()
+        // Una hoja nueva empieza en limpio: lo que estaba en duda se olvida (lo peor: un borrador repetido, visible en «Compras»).
+        olvidarAlta()
         consultaDeSugerencias++
         ultimaConsulta = null
         _sugerencias.value = emptyMap()
         _calculandoSugerencias.value = false
         _sugerenciasFallaron.value = false
+        // hz:7dc9092c:D8: si la primera carga del catálogo falló, «Seleccionar artículo» abría vacío. Se pide UNA vez al abrir,
+        // no al montar la hoja: el cargador la desmonta y la vuelve a montar, y eso pedía otra vez sin fin (Codex D12 r2 #1).
+        asegurarCatalogo()
     }
 
-    fun crearOrdenDeCompra(peticion: NuevaOrdenDeCompra, proveedorNombre: String, onCreada: () -> Unit) {
-        if (creandoOrden) return
-        val alta = AltaPendiente(
-            cuerpo = cuerpoDelAlta.encodeToString(NuevaOrdenDeCompra.serializer(), peticion),
-            sello = repository.selloDeSesion(),
-            venueId = repository.venueIdActual(),
-            userId = repository.personaEnSesion(),
-            proveedor = proveedorNombre,
+    private fun olvidarAlta() {
+        altaPendiente = null
+        _hayReintento.value = false
+        _avisoDeAlta.value = null
+    }
+
+    internal fun cambiarNuevaOrden(cambio: (BorradorDeOrden) -> BorradorDeOrden) {
+        // En duda tampoco se edita: «Reintentar» manda exactamente lo que se mandó.
+        if (_hayReintento.value) return
+        // La captura que va en camino no se edita: lo que se toque ya no viaja y el éxito cierra la hoja (Codex D12 r3 #3).
+        // Sólo ESA: otra hoja abierta mientras tanto sí se llena (r4 #1).
+        _nuevaOrden.update { if (it == null || it.id == _capturaEnCamino.value) it else cambio(it) }
+    }
+
+    /** Cierra la hoja. Con [soloSi], sólo si sigue abierta ESA captura (la respuesta de una orden ya enviada). */
+    fun cerrarNuevaOrden(soloSi: Long? = null) {
+        _nuevaOrden.update { if (soloSi == null || it?.id == soloSi) null else it }
+    }
+
+    /** [onCreada]: la lista sube para enseñar la orden nueva. La hoja la cierra este ViewModel, no la pantalla que pudo recrearse. */
+    fun crearOrdenDeCompra(peticion: NuevaOrdenDeCompra, proveedorNombre: String, captura: Long, onCreada: () -> Unit = {}) {
+        if (_capturaEnCamino.value != null) return
+        mandarAlta(
+            AltaPendiente(
+                captura = captura,
+                cuerpo = cuerpoDelAlta.encodeToString(NuevaOrdenDeCompra.serializer(), peticion),
+                sello = repository.selloDeSesion(),
+                venueId = repository.venueIdActual(),
+                userId = repository.personaEnSesion(),
+                proveedor = proveedorNombre,
+            ),
+            onCreada,
         )
-        altaPendiente = alta
-        mandarAlta(alta, onCreada)
     }
 
-    fun reintentarOrden(onCreada: () -> Unit) {
-        if (creandoOrden) return
+    fun reintentarOrden(onCreada: () -> Unit = {}) {
+        if (_capturaEnCamino.value != null) return
         val alta = altaPendiente ?: return
         if (alta.userId != repository.personaEnSesion() || alta.venueId != repository.venueIdActual()) {
-            altaPendiente = null
-            _hayReintento.value = false
+            olvidarAlta()
             return
         }
         // La misma persona que volvió a entrar tiene otro sello: es suya, sale con el nuevo (con el viejo nunca saldría).
-        val alDia = alta.copy(sello = repository.selloDeSesion())
-        altaPendiente = alDia
-        mandarAlta(alDia, onCreada)
+        mandarAlta(alta.copy(sello = repository.selloDeSesion()), onCreada)
     }
 
     private fun mandarAlta(alta: AltaPendiente, onCreada: () -> Unit) {
-        creandoOrden = true
+        _capturaEnCamino.value = alta.captura
         _isSaving.value = true
-        val hoja = generacionDeLaHoja
         viewModelScope.launch {
             try {
                 val desenlace = repository.crearOrden(alta.cuerpo, alta.sello)
-                val vigente = hoja == generacionDeLaHoja &&
-                    alta.venueId == repository.venueIdActual() &&
-                    alta.userId == repository.personaEnSesion()
-                if (!vigente) return@launch
-                when (desenlace) {
-                    is DesenlaceDeAlta.Creada -> {
-                        altaPendiente = null
-                        _hayReintento.value = false
-                        _avisoDeAlta.value = null
-                        // Codex r7 #14: el aviso sale YA, con la persona que tocó; guardar recarga la lista por la red y puede tardar.
-                        _avisoDeExito.value = AvisoDeExito("¡Orden creada!", alta.proveedor.takeIf { it.isNotBlank() })
-                        onCreada()
-                        repository.guardarOrdenCreada(desenlace.orden)
-                    }
-                    DesenlaceDeAlta.NoSalio -> if (alta.salio) {
-                        _hayReintento.value = true
-                        _avisoDeAlta.value = "Sin conexión. Toca «Reintentar» cuando vuelva la red: no se va a repetir"
-                    } else {
-                        altaPendiente = null
-                        _hayReintento.value = false
-                        _avisoDeAlta.value = "Sin conexión: la orden no se creó"
-                    }
-                    DesenlaceDeAlta.EnDuda -> {
-                        altaPendiente = alta.copy(salio = true)
-                        _hayReintento.value = true
-                        _avisoDeAlta.value = "No pudimos confirmar la orden. Toca «Reintentar»: no se va a repetir"
-                    }
-                    is DesenlaceDeAlta.Rechazada -> {
-                        // Codex r7 #13: el SERVIDOR ya decidió con esta llave y este cuerpo; otro intento recibe lo mismo.
-                        altaPendiente = null
-                        _hayReintento.value = false
-                        _avisoDeAlta.value = desenlace.mensaje
-                        // Lo que la hoja sabe (unidad, IVA, si se compra) puede ser viejo: se vuelve a pedir.
-                        ultimaConsulta?.let { (s, ids) -> costosSugeridos(s, ids) }
-                    }
+                if (alta.venueId != repository.venueIdActual() || alta.userId != repository.personaEnSesion()) return@launch
+                if (desenlace is DesenlaceDeAlta.Creada) {
+                    // Codex r7 #14: el aviso sale YA, con la persona que tocó; guardar recarga la lista por la red y puede tardar.
+                    if (ultimaNuevaOrden == alta.captura) olvidarAlta()
+                    _avisoDeExito.value = AvisoDeExito("¡Orden creada!", alta.proveedor.takeIf { it.isNotBlank() })
+                    cerrarNuevaOrden(soloSi = alta.captura)
+                    onCreada()
+                    repository.guardarOrdenCreada(desenlace.orden)
+                    return@launch
                 }
+                val enDuda = desenlace is DesenlaceDeAlta.EnDuda || alta.salio && desenlace is DesenlaceDeAlta.NoSalio
+                if (_nuevaOrden.value?.id != alta.captura) {
+                    // Cerró la hoja mientras viajaba: lo que pasó con esa orden se dice en la lista, no se pierde en silencio.
+                    _errorMessage.value = when {
+                        enDuda -> "No pudimos confirmar la orden de ${alta.proveedor}. Revisa la lista antes de crearla otra vez"
+                        desenlace is DesenlaceDeAlta.Rechazada -> "La orden de ${alta.proveedor} no se creó. ${desenlace.mensaje}"
+                        else -> "Sin conexión: la orden de ${alta.proveedor} no se creó"
+                    }
+                    return@launch
+                }
+                // Codex r7 #13: si el SERVIDOR rechazó, ya decidió con esta llave y este cuerpo; otro intento recibe lo mismo.
+                altaPendiente = alta.copy(salio = true).takeIf { enDuda }
+                _hayReintento.value = enDuda
+                _avisoDeAlta.value = when {
+                    desenlace is DesenlaceDeAlta.Rechazada -> desenlace.mensaje
+                    desenlace is DesenlaceDeAlta.EnDuda -> "No pudimos confirmar la orden. Toca «Reintentar»: no se va a repetir"
+                    enDuda -> "Sin conexión. Toca «Reintentar» cuando vuelva la red: no se va a repetir"
+                    else -> "Sin conexión: la orden no se creó"
+                }
+                // Lo que la hoja sabe (unidad, IVA, si se compra) puede ser viejo: se vuelve a pedir.
+                if (desenlace is DesenlaceDeAlta.Rechazada) ultimaConsulta?.let { (s, ids) -> costosSugeridos(s, ids) }
             } finally {
-                creandoOrden = false
+                _capturaEnCamino.value = null
                 _isSaving.value = false
             }
         }

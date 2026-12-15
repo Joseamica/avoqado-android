@@ -25,17 +25,26 @@ fun puedeCobrarseDesdeLaLista(cobrosConSaldo: Int?, detalle: OrderDetail, porTer
 
 // MARK: - Enums
 
+// D3 (hz:abdd85a0:D3): un valor por cada estado del SERVIDOR (`OrderStatus`/`PaymentStatus` de su schema). Antes un pedido
+// en línea «Listo» se pintaba «Pendiente» y la venta de una devolución «Sin pagar».
 enum class OrderStatus(val label: String) {
     PENDING("Pendiente"),
     COMPLETED("Completado"),
     CONFIRMED("Confirmado"),
-    CANCELLED("Cancelado");
+    PREPARING("En preparación"),
+    READY("Listo"),
+    CANCELLED("Cancelado"),
+    DELETED("Eliminado");
+
+    /** La cuenta sigue viva (se puede seguir cobrando): lo que antes era «PENDING» a secas. */
+    val abierta: Boolean get() = this == PENDING || this == PREPARING || this == READY
 }
 
 enum class PaymentStatus(val label: String) {
     PENDING("Sin pagar"),
     PARTIAL("Parcial"),
-    PAID("Pagado");
+    PAID("Pagado"),
+    REFUNDED("Reembolsado");
 }
 
 enum class OrderType(val label: String) {
@@ -123,7 +132,10 @@ data class OrderSummary(
         "PENDING" -> OrderStatus.PENDING
         "COMPLETED" -> OrderStatus.COMPLETED
         "CONFIRMED" -> OrderStatus.CONFIRMED
+        "PREPARING" -> OrderStatus.PREPARING
+        "READY" -> OrderStatus.READY
         "CANCELLED" -> OrderStatus.CANCELLED
+        "DELETED" -> OrderStatus.DELETED
         else -> OrderStatus.PENDING
     }
 
@@ -131,6 +143,7 @@ data class OrderSummary(
     val orderPaymentStatus: PaymentStatus = when (paymentStatus.uppercase()) {
         "PARTIAL" -> PaymentStatus.PARTIAL
         "PAID" -> PaymentStatus.PAID
+        "REFUNDED" -> PaymentStatus.REFUNDED
         else -> PaymentStatus.PENDING
     }
 
@@ -231,6 +244,8 @@ object SaldoTolerante : KSerializer<PreBillBalance?> {
 data class OrderDetail(
     val id: String,
     val esCuentaDeTarjetas: Boolean = false,
+    /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos), que el SERVIDOR manda aparte de `payments`. */
+    val pagadoEnLineaCents: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",
@@ -270,7 +285,10 @@ data class OrderDetail(
         "PENDING" -> OrderStatus.PENDING
         "COMPLETED" -> OrderStatus.COMPLETED
         "CONFIRMED" -> OrderStatus.CONFIRMED
+        "PREPARING" -> OrderStatus.PREPARING
+        "READY" -> OrderStatus.READY
         "CANCELLED" -> OrderStatus.CANCELLED
+        "DELETED" -> OrderStatus.DELETED
         else -> OrderStatus.PENDING
     }
 
@@ -278,6 +296,7 @@ data class OrderDetail(
     val orderPaymentStatus: PaymentStatus = when (paymentStatus.uppercase()) {
         "PARTIAL" -> PaymentStatus.PARTIAL
         "PAID" -> PaymentStatus.PAID
+        "REFUNDED" -> PaymentStatus.REFUNDED
         else -> PaymentStatus.PENDING
     }
 
@@ -345,9 +364,12 @@ data class OrderPaymentInfo(
     val status: String = "",
     val createdAt: String = "",
     val processedBy: String? = null,
+    /** hz:89bb2e77:D1: el nombre de la forma de pago del negocio («Vales»). Un SERVIDOR viejo no lo manda. */
+    val tenderLabel: String? = null,
 ) {
     @Transient
-    val methodLabel: String = if (esSaldoDeTarjeta == true) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO else when (method.uppercase()) {
+    val methodLabel: String = if (esSaldoDeTarjeta == true) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO
+    else com.avoqado.pos.payment.domain.nombrePropioDelPago(method, tenderLabel) ?: when (method.uppercase()) {
         "CASH" -> "Efectivo"
         "CARD", "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
         // El server manda BANK_TRANSFER (enum PaymentMethod); sin esto el detalle lo mostraba crudo.

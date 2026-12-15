@@ -91,19 +91,20 @@ fun resumenDePlatillos(items: List<KDSOrderItem>): String {
     val anulados = items.count { it.removedAt != null }
     val vivos = items.size - anulados
     val platillos = "$vivos ${if (vivos == 1) "platillo" else "platillos"}"
-    return if (anulados == 0) platillos else "$platillos · $anulados ${if (anulados == 1) "anulado" else "anulados"}"
+    return if (anulados == 0) platillos else "$platillos · $anulados ${if (anulados == 1) "cancelado" else "cancelados"}"
 }
 
 /** Un renglón quitado, partido para pintarlo: la etiqueta sin tachar y el nombre tachado. */
 data class RenglonQuitado(val etiqueta: String, val nombre: String)
 
-private val ETIQUETAS_DE_QUITADO = listOf("ANULADO", "RETIRADO")
+private val ETIQUETAS_DE_QUITADO = listOf("ANULADO", "CANCELADO", "RETIRADO")
 
-/** D15: `null` si el renglón sigue vivo; si el servidor lo quitó, su etiqueta (la del nombre, o «ANULADO») y el nombre sin ella. */
+/** D15: `null` si el renglón sigue vivo; si el servidor lo quitó, su etiqueta (la del nombre, o «CANCELADO») y el nombre sin ella. */
 fun KDSOrderItem.quitado(): RenglonQuitado? {
     if (removedAt == null) return null
-    val etiqueta = ETIQUETAS_DE_QUITADO.firstOrNull { productName.startsWith("$it · ") } ?: return RenglonQuitado("ANULADO", productName)
-    return RenglonQuitado(etiqueta, productName.removePrefix("$etiqueta · "))
+    val etiqueta = ETIQUETAS_DE_QUITADO.firstOrNull { productName.startsWith("$it · ") } ?: return RenglonQuitado("CANCELADO", productName)
+    // D2 (un mismo nombre): el SERVIDOR todavía puede mandar «ANULADO · »; en la pantalla se lee «CANCELADO».
+    return RenglonQuitado(if (etiqueta == "ANULADO") "CANCELADO" else etiqueta, productName.removePrefix("$etiqueta · "))
 }
 
 /**

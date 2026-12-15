@@ -723,10 +723,10 @@ class CobroRechazadoSinConfirmarTest {
     fun `P1 D53 el cobro interrumpido dice como se cobro`() {
         assertEquals("Cobro en efectivo", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", null))
         assertEquals("Cobro con transferencia", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("TRANSFER", null))
-        assertEquals("Cobro con otro tipo de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1"))
+        assertEquals("Cobro con otra forma de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1"))
         // D68 #5: con el nombre del tipo del negocio, se dice su nombre; sin él, el genérico.
         assertEquals("Cobro con Transferencia", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1", "Transferencia"))
-        assertEquals("Cobro con otro tipo de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1", "  "))
+        assertEquals("Cobro con otra forma de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1", "  "))
     }
 
     /** M-1 (espejo de iOS): tras «No se pudo cancelar», «Reintentar» reintenta la CANCELACIÓN, nunca el cobro. */
@@ -1152,7 +1152,7 @@ class CobroRechazadoSinConfirmarTest {
             .replace(Regex("""\s+"""), "")
         assertFalse("una pantalla del cobro cierra sin borrar los apartados", codigo.contains("onCancel=onCancel,"))
         assertTrue(codigo.contains("if(viewModel.descartarApartadosDeEstaVenta())salirSinCobrar()"))
-        assertTrue(codigo.contains("valsalirSinCobrar:()->Unit={viewModel.alSalirSinCobrar();onCancel()}"))
+        assertTrue(codigo.contains("valsalirSinCobrar:()->Unit={viewModel.alSalirSinCobrar();onCancel();viewModel.quitarBotonesDelCliente()}"))
         // Con el efectivo en vuelo (o registrando el último pago) no se ofrece «Cancelar»; si no, cancela la venta.
         assertTrue(codigo.contains("registrandoUltimo||(currentStateas?PaymentFlowState.Processing)?.efectivoEnVuelo==true->nullelse->({viewModel.cancelarVenta()})"))
     }

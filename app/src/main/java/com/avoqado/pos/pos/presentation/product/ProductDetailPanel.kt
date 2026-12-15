@@ -145,7 +145,7 @@ fun ProductDetailPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(com.avoqado.pos.pos.presentation.ladoDelPanel())
                     .width(400.dp)
                     .fillMaxHeight()
                     // 🔴 Sin esto el contenido se mete DEBAJO de la barra de

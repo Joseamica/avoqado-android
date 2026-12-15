@@ -17,9 +17,9 @@ internal const val CAMBIOS_SIN_SINCRONIZAR = "Esta mesa tiene cambios sin sincro
 internal const val MESA_CAMBIO_RECHAZADO =
     "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de cobrarla."
 internal const val PRE_CUENTA_CON_RECHAZO =
-    "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de imprimir la pre-cuenta."
-internal const val PRE_CUENTA_CON_PENDIENTES = "Esta mesa tiene cambios sin sincronizar: la pre-cuenta sale cuando se sincronicen."
-internal const val PRE_CUENTA_SIN_CONEXION = "La cuenta no se pudo actualizar: la pre-cuenta sale cuando vuelva la conexión."
+    "Esta mesa tiene un cambio que el servidor rechazó: un gerente lo resuelve en Operaciones por revisar antes de imprimir la precuenta."
+internal const val PRE_CUENTA_CON_PENDIENTES = "Esta mesa tiene cambios sin sincronizar: la precuenta sale cuando se sincronicen."
+internal const val PRE_CUENTA_SIN_CONEXION = "La cuenta no se pudo actualizar: la precuenta sale cuando vuelva la conexión."
 /** Un efectivo rechazado se revisa como cobro (no tiene «Marcar resuelta»): el mismo aviso que ya usa «Pagar». */
 internal fun motivoDeRechazo(hayCobro: Boolean): String = if (hayCobro) MESA_COBRO_POR_REVISAR else MESA_CAMBIO_RECHAZADO
 internal fun avisoDePreCuentaConCambios(trabajo: com.avoqado.pos.core.data.sync.TrabajoSinResolver): String = when {

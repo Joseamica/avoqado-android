@@ -46,6 +46,6 @@ class RefrescoSilenciosoDelDetalleTest {
         val r = repo()
         coEvery { r.fetchOrderDetail("A") } returns null
         r.loadOrderDetail("A")
-        assertEquals("No se encontró la orden", r.errorMessage.value)
+        assertEquals("No se encontró la cuenta", r.errorMessage.value)
     }
 }

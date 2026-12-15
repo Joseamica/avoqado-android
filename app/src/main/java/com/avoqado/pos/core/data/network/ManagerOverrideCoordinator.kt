@@ -133,6 +133,8 @@ open class ManagerOverrideCoordinator @Inject constructor(
         /** Si viene, el token del servidor sólo sirve para esa operación. */
         val operationKey: String? = null,
         val contexto: String? = null,
+        /** hz:a3cf9914:D28: el sello de la sesión de la apertura que lo pidió; el PIN no sale con otra. `null` = sin revisar (lo de siempre). */
+        val sello: Long? = null,
     ) {
         /** Por orden de llegada; la primera es la que abrió. Sale de aquí al recibir su token o al soltarse. */
         val pendientes = ArrayDeque<Espera>().apply { addLast(abrio) }
@@ -286,6 +288,34 @@ open class ManagerOverrideCoordinator @Inject constructor(
         } ?: return false
         stashPreauthorized(permission, operationKey, token)
         return true
+    }
+
+    /**
+     * hz:a3cf9914:D28: el PIN que pide un formulario con candado al TOCAR, y el token es SUYO: se le devuelve a quien lo pidió y
+     * nunca pasa por el almacén global (Codex r2 #6: otra acción igual no lo puede tomar). El PIN sale con [sello]: si entra otra
+     * persona, no se manda.
+     *
+     * @param sigue si la apertura sigue en pie (misma sesión). Si deja de seguir con el teclado abierto, el teclado se retira y
+     *   devuelve `null`; si la pantalla cancela la espera, también se retira.
+     * @return el token, o `null` si cancelaron, venció, cambió la sesión o no se pudo.
+     */
+    open suspend fun autorizarApertura(permission: String, contexto: String? = null, sello: Long, sigue: () -> Boolean): String? {
+        val espera = Espera(sigue)
+        val grupo = Grupo(null, permission, espera, null, contexto, sello)
+        presentar(grupo)
+        return try {
+            // La misma vigilancia que `awaitToken`: una apertura que deja de seguir no sostiene su teclado ([abandonar] le
+            // contesta `null`).
+            while (!espera.token.isCompleted) {
+                withTimeoutOrNull(VIGILANCIA_MS) { espera.token.await() }
+                if (!espera.token.isCompleted && !espera.vivo()) abandonar(grupo, espera)
+            }
+            espera.token.await()
+        } catch (e: CancellationException) {
+            // La pantalla dejó de esperar (cerró el formulario): el teclado no se queda abierto para nadie.
+            soltar(grupo)
+            throw e
+        }
     }
 
     /**
@@ -466,7 +496,7 @@ open class ManagerOverrideCoordinator @Inject constructor(
             while (true) {
                 val turno = siguienteTurno(grupo) ?: break
                 // El PIN viaja una vez por token: el servidor lo valida y lo audita cada vez. Nunca se guarda.
-                val result = repository.requestToken(venueId, pin, grupo.permission, grupo.operationKey, huella)
+                val result = repository.requestToken(venueId, pin, grupo.permission, grupo.operationKey, huella, grupo.sello)
                 if (result is OverrideResult.Granted) {
                     // Entregar y soltar se deciden bajo el MISMO candado (Codex código r1 #1): si mientras viajaba este
                     // token se canceló o venció el teclado, ya se soltó a todas y el token se tira sin usarse.

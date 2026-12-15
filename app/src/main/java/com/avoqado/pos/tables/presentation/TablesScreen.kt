@@ -1,11 +1,11 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.designsystem.theme.LocalEsOscuro
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -454,14 +454,11 @@ fun TablesScreen(
                             showBulkUnir = false
                             val sources = seleccion.filter { it.claveDeSeleccion() != table.claveDeSeleccion() }
                             var enCola = 0
-                            viewModel.bulkUnir(table, sources, alEncolar = { enCola = it }) { ok, fail, err ->
+                            var sinConfirmar: Throwable? = null
+                            viewModel.bulkUnir(table, sources, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, err ->
                                 val msg = textoDeUnirLote(table.etiqueta, ok, enCola, fail, err)
                                 // Ola 8: lo encolado no se anuncia como hecho (aviso neutral).
-                                when {
-                                    fail > 0 -> viewModel.showError(msg)
-                                    enCola > 0 -> viewModel.showAviso(msg)
-                                    else -> viewModel.showMessage(msg)
-                                }
+                                viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
                                 exitSelection()
                             }
                         },
@@ -479,15 +476,12 @@ fun TablesScreen(
             onConfirm = { reason ->
                 showBulkAnular = false
                 var enCola = 0
-                viewModel.bulkAnular(seleccionDelDialogo, reason, alEncolar = { enCola = it }) { ok, fail, motivo ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkAnular(seleccionDelDialogo, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, motivo ->
                     val msg = textoDeAnularLote(ok, enCola, fail)
                     // El motivo de la primera que falló va como PISTA: con fila enfrente lo que
                     // hace falta es el siguiente movimiento, no sólo el conteo. Ola 8: lo encolado, aviso neutral.
-                    when {
-                        fail > 0 -> viewModel.showError(msg, motivo)
-                        enCola > 0 -> viewModel.showAviso(msg)
-                        else -> viewModel.showMessage(msg)
-                    }
+                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar, motivo)
                 }
                 exitSelection()
             },
@@ -500,9 +494,10 @@ fun TablesScreen(
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
-                viewModel.bulkCortesia(selectedOccupied, reason) { ok, fail ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkCortesia(selectedOccupied, reason, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
                     val msg = "$ok cuentas de cortesía" + (if (fail > 0) ", $fail fallaron" else "")
-                    if (fail > 0) viewModel.showError(msg) else viewModel.showMessage(msg)
+                    viewModel.avisoDeLote(msg, fail, 0, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -523,14 +518,11 @@ fun TablesScreen(
             onStaffSelected = { staff ->
                 showBulkAsignar = false
                 var enCola = 0
-                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }) { ok, fail ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
                     val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail)
                     // D24: lo encolado (sin red) es aviso neutral, no «asignadas»; un rechazo, fallo.
-                    when {
-                        fail > 0 -> viewModel.showError(msg)
-                        enCola > 0 -> viewModel.showAviso(msg)
-                        else -> viewModel.showMessage(msg)
-                    }
+                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -554,10 +546,11 @@ fun TablesScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     showBulkMover = false
-                                    viewModel.bulkMover(source, t.id) { ok, msg ->
-                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo.
+                                    var sinConfirmar: Throwable? = null
+                                    viewModel.bulkMover(source, t.id, alNoConfirmar = { sinConfirmar = it }) { ok, msg ->
+                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo. D28: sin confirmar, gris.
                                         when {
-                                            !ok -> viewModel.showError(msg)
+                                            !ok -> viewModel.showError(msg, causa = sinConfirmar)
                                             msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> viewModel.showAviso(msg)
                                             else -> viewModel.showMessage(msg)
                                         }
@@ -643,8 +636,19 @@ internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int)
 
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
 internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String =
-    listOfNotNull("$ok anuladas".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+    listOfNotNull("$ok canceladas".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
+/**
+ * El aviso de un lote del plano (Unir, Anular, Cortesía, Asignar). hz:a3cf9914:D28: gana el fallo real (Dudas #8); si sólo quedó alguna
+ * sin confirmar (se mandó con el PIN y se perdió la respuesta), [TablesViewModel.showError] con su causa lo dice en gris y recarga.
+ */
+internal fun TablesViewModel.avisoDeLote(msg: String, fail: Int, enCola: Int, sinConfirmar: Throwable?, motivo: String? = null) = when {
+    fail > 0 -> showError(msg, motivo)
+    sinConfirmar != null -> showError(msg, causa = sinConfirmar)
+    enCola > 0 -> showAviso(msg)
+    else -> showMessage(msg)
+}
 
 /** Ola 8: el resultado de «Unir»; lo encolado no se anuncia como unido. La etiqueta del destino ya dice «Mesa 7», «Bar 1» o «Juan». */
 internal fun textoDeUnirLote(destino: String, ok: Int, enCola: Int, fail: Int, err: String?): String = when {
@@ -789,7 +793,7 @@ private fun BulkActionBar(
             BulkAction("Mover", Icons.AutoMirrored.Filled.DriveFileMove, selectedCount == 1, onMover)
             BulkAction("Asignar", Icons.Filled.Person, hasSel, onAsignar)
             BulkAction("Cortesía", Icons.Filled.CardGiftcard, hasSel, onCortesia)
-            BulkAction("Anular", Icons.Filled.Cancel, hasSel, onAnular, destructive = true)
+            BulkAction("Cancelar", Icons.Filled.Cancel, hasSel, onAnular, destructive = true)
         }
     }
 }
@@ -837,7 +841,7 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
     val occupied = table.isOccupied
     val nowMs = rememberFloorClock(ajuste)
     val nivel = nivelDeEspera(table, ajuste, nowMs)
-    val colors = tableColors(occupied, isSystemInDarkTheme(), nivel)
+    val colors = tableColors(occupied, LocalEsOscuro.current, nivel)
     val content = colors.content
     val label = etiquetaDeTarjetaDeMesa(table, nowMs, ajuste)
     Column(
@@ -916,9 +920,9 @@ private fun TableCheckSheet(
                 text = textoEstadoDeMesa(table, actionState),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (!table.isOccupied && !table.isReserved && actionState is TableActionState.OcupadaEnOtraCaja) {
-                    tableColors(occupied = true, dark = isSystemInDarkTheme()).fill
+                    tableColors(occupied = true, dark = LocalEsOscuro.current).fill
                 } else {
-                    statusColor(table, isSystemInDarkTheme())
+                    statusColor(table, LocalEsOscuro.current)
                 },
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1102,7 +1106,7 @@ private fun TableCheckSheet(
                     onClick = { fotoParaAnular = table },
                     modifier = Modifier.fillMaxWidth(),
                 ) {
-                    Text("Anular cuenta", color = Color(0xFFD32F2F))
+                    Text("Cancelar cuenta", color = Color(0xFFD32F2F))
                 }
                 fotoParaAnular?.let { foto ->
                     AnularCuentaDialog(
@@ -1195,15 +1199,15 @@ internal val MOTIVOS_DE_RENGLON_ENVIADO = listOf(
 
 /** Anular el único renglón cancelaría la cuenta sin soltar la mesa: el SERVIDOR lo rechaza y aquí sale en gris con la salida. */
 internal const val ULTIMO_PRODUCTO_SIN_ANULAR =
-    "Es el único producto de la cuenta. Para quitarlo usa «Anular cuenta», o manda primero lo que lo reemplaza y luego anúlalo."
+    "Es el único producto de la cuenta. Para quitarlo usa «Cancelar cuenta», o manda primero lo que lo reemplaza y luego cancélalo."
 
 /** Una pieza suelta de una promoción dejaría las demás a precio de combo (Codex r1 #2): el SERVIDOR la rechaza con este texto. */
 internal const val PROMOCION_SIN_ANULAR =
-    "Es parte de una promoción y no se anula suelto. Puedes darlo de cortesía o anular la cuenta completa."
+    "Es parte de una promoción y no se cancela suelto. Puedes darlo de cortesía o cancelar la cuenta completa."
 
 /** Con un cobro en la cuenta el SERVIDOR no anula (Codex r2 #8): el mismo texto, antes de tocar (y antes de pedir un PIN). */
 internal const val CUENTA_CON_PAGOS_SIN_ANULAR =
-    "Esta cuenta ya tiene pagos registrados y ya no se pueden anular sus productos. Si hay que devolver dinero, alguien con permiso lo hace con Reembolso en el POS o en el panel."
+    "Esta cuenta ya tiene pagos registrados y ya no se pueden cancelar sus productos. Si hay que devolver dinero, alguien con permiso lo hace con Reembolso en el POS o en el panel."
 
 /** Por qué «Anular producto» va en gris para [item] de la cuenta [check] (null = se puede). La cortesía no cambia. */
 internal fun motivoParaNoAnular(item: com.avoqado.pos.tables.data.OrderDetailItem, check: com.avoqado.pos.tables.data.OrderDetail?): String? =
@@ -1235,12 +1239,12 @@ internal fun RenglonEnviadoDialog(
     AvoqadoDialog(
         title = productName,
         // Codex r2 #2: no dice «ya se mandó a cocina»: la TPV puede guardar en la cuenta algo que todavía no manda.
-        description = "Elige el motivo: «Anular producto» lo quita de la cuenta; «Dar de cortesía» lo deja sin cobrar.",
+        description = "Elige el motivo: «Cancelar producto» lo quita de la cuenta; «Dar de cortesía» lo deja sin cobrar.",
         onDismiss = onDismiss,
         actionButton = {
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 PrimaryButton(
-                    text = "Anular producto",
+                    text = "Cancelar producto",
                     onClick = { selected?.let(onAnular) },
                     enabled = selected != null && sinAnular == null,
                     fullWidth = true,
@@ -1299,15 +1303,15 @@ internal fun AnularCuentaDialog(
     var selected by remember { mutableStateOf<String?>(null) }
 
     AvoqadoDialog(
-        title = "Anular cuenta — $etiqueta",
-        description = "Se eliminarán todos los artículos y se cerrará la cuenta inmediatamente.",
+        title = "Cancelar cuenta — $etiqueta",
+        description = "Se cancelarán todos los productos y se cerrará la cuenta inmediatamente.",
         onDismiss = onDismiss,
         // Destructivo e irreversible: fuera del click al vacío. Se sale por la X
         // o por Atrás, nunca por un toque accidental en el fondo.
         dismissOnClickOutside = false,
         actionButton = {
             PrimaryButton(
-                text = "Anular",
+                text = "Sí, cancelar cuenta",
                 onClick = { selected?.let(onConfirm) },
                 enabled = selected != null,
                 fullWidth = true,
@@ -1316,7 +1320,7 @@ internal fun AnularCuentaDialog(
         },
     ) {
         Column {
-            Text("Razón de la anulación", fontWeight = FontWeight.SemiBold)
+            Text("Motivo de la cancelación", fontWeight = FontWeight.SemiBold)
             reasons.forEach { reason ->
                 Row(
                     modifier = Modifier

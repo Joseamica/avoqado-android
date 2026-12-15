@@ -353,7 +353,7 @@ private fun MainScaffold(
 ) {
     // Status bar icons: follow theme (light icons on dark, dark icons on light)
     val view = LocalView.current
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val isDark = com.avoqado.pos.designsystem.theme.LocalEsOscuro.current
     SideEffect {
         val window = (view.context as Activity).window
         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark
@@ -365,6 +365,7 @@ private fun MainScaffold(
     // El cobro se abre en un Dialog que NO cubre la pantalla completa: sin esto
     // el tab bar asomaba por debajo y era tocable a media transacción.
     val isPaying by com.avoqado.pos.payment.domain.PaymentOverlayState.isPaying.collectAsState()
+    val cobroDeCobrarAbierto by com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.collectAsState()
     // Session invalidation clears RoleManager's storage before AppState can
     // remove this scaffold. Capture permissions once so tabs, start route and
     // registered destinations cannot describe different instants mid-frame.
@@ -392,6 +393,8 @@ private fun MainScaffold(
     }
     DisposableEffect(Unit) { onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.enRaiz.value = false } }
     val tapada by com.avoqado.pos.bloqueo.PantallaDelPos.tapada.collectAsState()
+    // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
+    val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
     fun navigateToTab(tab: MainTab) {
         navController.navigate(tab.route) {
@@ -466,7 +469,10 @@ private fun MainScaffold(
         if (resultadosDeTarjetas.none { it.second == orderId }) resultadosDeTarjetas.add(s?.llave to orderId)
         s?.llave?.let { if (it !in resultadosVistos) resultadosVistos.add(it) }
     }
-    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas) {
+    // hz:a23ac506:D1: con la caja tapada el resultado que se abre solo espera a que se destape (si ya estaba abierto, queda debajo
+    // del candado con lo tecleado).
+    LaunchedEffect(resultadosRecuperados, pendientesDeTarjetas, avisosEsperan) {
+        if (avisosEsperan) return@LaunchedEffect
         pendientesDeTarjetas.filter { it.venueId == entryPoint.secureStorage().venueId && it.tipo == "GIFT_CARD_SALE" &&
             it.llave in resultadosRecuperados && it.llave !in resultadosVistos }.forEach { s -> s.orderId?.let(::abrirResultadoDeTarjetas) }
     }
@@ -566,6 +572,8 @@ private fun MainScaffold(
     }
 
     val isExchanging = currentDestination?.route == EXCHANGE_ROUTE
+    val cobrandoEnCobrar = PestanaDeLaBarra.cobrandoEnCobrar(
+        cobroDeCobrarAbierto, currentDestination?.route, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     var cuentaConSaldoDeArranque by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
@@ -585,7 +593,7 @@ private fun MainScaffold(
                 is AvisoDeSaldo.Cuenta -> aviso.cuenta.orderId?.let(resolutorDeTarjetas::ofrecido)
             }
         }, onAbrirCuenta = { cuentaConSaldoDeArranque = it },
-        otraPantallaAbierta = resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
+        otraPantallaAbierta = avisosEsperan || resultadosDeTarjetas.isNotEmpty() || cuentaConSaldoDeArranque != null)
     cuentaConSaldoDeArranque?.let { id -> com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id,
         onSalir = { cuentaConSaldoDeArranque = null }) }
 
@@ -632,7 +640,7 @@ private fun MainScaffold(
             bottomBar = {
                 // Durante el cobro el tab bar se esconde: el diálogo del pago no
                 // cubre la pantalla completa y este quedaba asomando y tocable.
-                if (!isPaying && !isExchanging) TabletTabBar(
+                if (!isPaying && !isExchanging && !cobrandoEnCobrar) TabletTabBar(
                     visibleTabs = graphVisibleTabs,
                     selectedTab = selectedTab,
                     onTabSelected = { tab -> tocarPestana(tab) },
@@ -968,7 +976,7 @@ private fun MainScaffold(
                 // muestra, porque asoma por debajo del diálogo del pago.
                 // Pegada a la orilla, sin el relleno de la barra del sistema (ver TabletTabBar):
                 // si el cajero la asoma con un deslizón, se encima unos segundos y se va sola.
-                if (!isPaying && !isExchanging) NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
+                if (!isPaying && !isExchanging && !cobrandoEnCobrar) NavigationBar(windowInsets = WindowInsets(0, 0, 0, 0)) {
                     graphVisibleTabs.forEach { tab ->
                         val selected = tab == pestanaMarcada
                         NavigationBarItem(
