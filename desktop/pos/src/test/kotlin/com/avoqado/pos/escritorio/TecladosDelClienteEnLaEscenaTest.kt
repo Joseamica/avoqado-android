@@ -68,6 +68,7 @@ class TecladosDelClienteEnLaEscenaTest {
             assertTrue(onNodeWithText(it).getUnclippedBoundsInRoot().bottom.value <= alto, "«$it» dentro de la pantalla")
         }
         assertEquals(altoDe(deArriba), altoDe(deAbajo), 0.5f, "«$deAbajo» no sale a medias")
+        // Con margen: la letra del servidor de pruebas es más alta que la de la D3 (ahí miden ~50 dp, y ~43 con el aviso de error).
         assertTrue(altoDe(deAbajo) >= tecla, "la tecla se puede tocar: ${altoDe(deAbajo)}")
     }
 
@@ -79,16 +80,16 @@ class TecladosDelClienteEnLaEscenaTest {
 
     @Test fun `en la D3 el teclado de WhatsApp deja ver el 0, Atras y Enviar`() = enPantalla(853, 533) { state ->
         onNodeWithText("WhatsApp").performClick()
-        seVeEntero("5", "0", 533, tecla = 48f)
+        seVeEntero("5", "0", 533, tecla = 44f)
         fallaElEnvio(state)
-        seVeEntero("5", "0", 533, tecla = 40f)
+        seVeEntero("5", "0", 533, tecla = 36f)
     }
 
     @Test fun `en la D3 el teclado de correo deja ver su ultima fila, Atras y Enviar, y manda`() = enPantalla(853, 533) { state ->
         onNodeWithText("Correo").performClick()
-        seVeEntero("g", "@", 533, tecla = 48f)
+        seVeEntero("g", "@", 533, tecla = 44f)
         fallaElEnvio(state)
-        seVeEntero("g", "@", 533, tecla = 40f)
+        seVeEntero("g", "@", 533, tecla = 36f)
         listOf("a", "@", "b", ".", "m", "x").forEach { onNodeWithText(it).performClick() }
         onNodeWithText("Enviar").performClick()
         assertEquals("a@b.mx", correo)
