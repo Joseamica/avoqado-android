@@ -1127,6 +1127,12 @@ internal fun colaTrasAdoptarLaCaja(
      * servidor de ESA caja (su alias). Si no, se queda con su caja: el conteo de A nunca sale con el id de B.
      */
     cierreViaja: Boolean = false,
+    /**
+     * hz:fa9f0001:D1 (Codex r2 y r3 #1): la hora de la FILA de cada movimiento de [deSesion], por su llave. Con [ventana], la cola
+     * decide con ella y no con su propio `at`: así el envío va a la misma caja que la fila de Room (`repointEventsFrom` usa la hora de
+     * la fila). Un retiro de una versión anterior guardaba dos horas distintas; sin fila, se usa la del envío.
+     */
+    horaDeLaFila: Map<String, Long> = emptyMap(),
 ): List<PendingDrawerOp> {
     if (deSesion == aSesion) return cola
     return cola.map { op ->
@@ -1135,7 +1141,7 @@ internal fun colaTrasAdoptarLaCaja(
             ventana == null && op.kind == "CLOSE" -> if (cierreViaja) op.copy(sessionId = aSesion) else op
             ventana == null -> op.copy(sessionId = aSesion)
             op.kind == "OPEN" -> op
-            op.kind != "CLOSE" && op.at >= ventana -> op.copy(sessionId = aSesion)
+            op.kind != "CLOSE" && (horaDeLaFila[op.localId] ?: op.at) >= ventana -> op.copy(sessionId = aSesion)
             op.rechazadaEn != null -> op
             else -> op.copy(rechazadaEn = ahora, motivoDelRechazo = motivoHuerfano)
         }
@@ -1364,6 +1370,67 @@ class CashDrawerRepository @Inject constructor(
     data class TenderRow(val method: String, val totalCents: Int, val tipsCents: Int = 0)
 
     /**
+     * hz:80ad6cb1:D1: un renglón del corte en tres partes («Corte que cuadra con el banco»). [seccion]: `EFECTIVO`, `AVOQADO` («Lo
+     * deposita Avoqado») u `OTRAS`; una que la app no conoce se pinta en «Otras formas de pago». [etiqueta] es el nombre que ve el
+     * dueño («Tarjeta de crédito», «Uber Eats»); [method] decide el conteo ciego, como hoy.
+     */
+    data class RenglonPorOrigen(val seccion: String, val etiqueta: String, val method: String, val totalCents: Int, val tipsCents: Int = 0)
+
+    /**
+     * hz:80ad6cb1:D1: el desglose de UNA lectura del SERVIDOR. Es la lista de [TenderRow] de siempre (pantalla, parcial y papel la
+     * reciben igual) y, cuando la sucursal tiene prendido el corte en tres partes (o el corte firmado lo trae en su foto), lleva
+     * pegado [porOrigen] de ESA misma lectura: el papel nunca junta filas de una lectura con partes de otra. Cualquier copia o
+     * filtro de la lista lo pierde y el corte sale como hoy, nunca a medias.
+     *
+     * [prendido] (Codex r8 #1): la sucursal tiene prendido el corte en tres partes, pero esta lectura salió por método (la base tardó
+     * o hay demasiados grupos). El corte sale como hoy y el conteo ciego sigue sin enseñar lo que esconden las tres partes.
+     */
+    class Desglose(
+        val filas: List<TenderRow>,
+        val porOrigen: List<RenglonPorOrigen>? = null,
+        val prendido: Boolean = false,
+    ) : List<TenderRow> by filas {
+        // Igual a cualquier lista con las mismas filas (contrato de List); entre dos Desglose también cuentan [porOrigen] y
+        // [prendido], para que la pantalla se entere si la segunda lectura trae las partes y la primera no.
+        override fun equals(other: Any?): Boolean =
+            if (other is Desglose) filas == other.filas && porOrigen == other.porOrigen && prendido == other.prendido else filas == other
+        override fun hashCode(): Int = filas.hashCode()
+        override fun toString(): String = "Desglose(filas=$filas, porOrigen=$porOrigen, prendido=$prendido)"
+    }
+
+    /**
+     * hz:80ad6cb1:D1: `porOrigen` de la respuesta, o `null` (el corte sale como hoy) si no viene, si un renglón no se entiende o si
+     * no suma, método por método, lo mismo que [filas]: unas partes que no cuadran con el desglose de arriba no se enseñan.
+     */
+    internal fun leerPorOrigen(data: JsonObject, filas: List<TenderRow>): List<RenglonPorOrigen>? {
+        return runCatching {
+            val arr = data["porOrigen"] as? JsonArray ?: return null
+            // Codex r7 #8: estricto. Un campo de otro tipo («"tips":"sin dato"», un número en texto) descarta TODO `porOrigen` y el
+            // corte sale por método, como hoy: nunca se adivina un 0.
+            fun JsonObject.texto(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            fun JsonObject.centavos(k: String) =
+                (this[k] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.let { (it * 100).roundToInt() }
+            val renglones = arr.map { el ->
+                val obj = el as? JsonObject ?: return null
+                RenglonPorOrigen(
+                    seccion = obj.texto("seccion") ?: return null,
+                    etiqueta = obj.texto("etiqueta")?.takeIf { it.isNotBlank() } ?: return null,
+                    method = obj.texto("method") ?: return null,
+                    totalCents = obj.centavos("total") ?: return null,
+                    tipsCents = obj.centavos("tips") ?: return null,
+                )
+            }
+            val metodos = (filas.map { it.method } + renglones.map { it.method }).toSet()
+            val cuadra = metodos.all { m ->
+                renglones.filter { it.method == m }.let { r -> r.sumOf { it.totalCents } to r.sumOf { it.tipsCents } } ==
+                    filas.filter { it.method == m }.let { f -> f.sumOf { it.totalCents } to f.sumOf { it.tipsCents } }
+            }
+            if (!cuadra) Log.e(TAG, "❌ porOrigen no cuadra con tenderBreakdown: el corte sale por método")
+            renglones.takeIf { cuadra }
+        }.getOrNull()
+    }
+
+    /**
      * Payments grouped by method for the session window [fromMillis, toMillis].
      * The drawer only tracks CASH physically, so card/other totals come from the
      * server's payment records. Returns empty on any failure (corte still renders).
@@ -1401,7 +1468,8 @@ class CashDrawerRepository @Inject constructor(
                 return null
             }
             val root = json.decodeFromString<JsonObject>(body)
-            val arr = root["data"]?.jsonObject?.get("tenderBreakdown")?.jsonArray ?: return null
+            val data = root["data"]?.jsonObject ?: return null
+            val arr = data["tenderBreakdown"]?.jsonArray ?: return null
 // 🔴 Un renglón que no se entiende invalida el DESGLOSE ENTERO, no se salta.
             //
             // Saltárselo (`mapNotNull`) tenía dos formas de mentir, las dos silenciosas: si fallan
@@ -1428,7 +1496,9 @@ class CashDrawerRepository @Inject constructor(
                 Log.e(TAG, "❌ tender-breakdown con ${filas.count { it == null }} renglón(es) ilegibles: se reporta como NO consultado")
                 return null
             }
-            filas.filterNotNull()
+            // Sólo un `true` de JSON cuenta (nunca el texto "true"): ante la duda, el conteo ciego de hoy.
+            val prendido = (data["corteQueCuadra"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+            filas.filterNotNull().let { Desglose(it, leerPorOrigen(data, it), prendido) }
         } catch (e: Exception) {
             Log.e(TAG, "❌ tender-breakdown error: ${e.message}")
             null
@@ -2006,6 +2076,25 @@ class CashDrawerRepository @Inject constructor(
                     val esLaDeEstaApertura = provisional.id == sesionLocal
                     val ajena = esLaDeEstaApertura && !esLaPropia
                     val desde = if (esLaDeEstaApertura && esLaPropia) 0L else server.openedAt
+                    // 🔴 hz:fa9f0001:D1 · «la caja la dice la tablet, nunca su reloj» (founder, 8-dic): OTRA caja abierta de este
+                    // aparato que el SERVIDOR conoce y que no es esta apertura ni su alias (A: la cerró otro aparato y abrió ésta, B).
+                    // No se muda NADA de A, ni la fila ni la cola: lo que la cajera registró en A sube con el id de A y el SERVIDOR lo
+                    // pone en el corte de A, normal o «Llegó después del corte», igual que si el envío no hubiera fallado. Antes se
+                    // mudaba a B y el SERVIDOR lo sumaba al esperado de la caja siguiente. Aquí sólo se cierra A en el aparato: lo
+                    // nuevo ya va a B. Una A que el SERVIDOR no conoce (apertura vieja sin llave, Codex r1 #2) sigue como antes.
+                    // Codex r4 #2 y #3: sin nada suyo (sólo su apertura) se va, como antes de D1: su corte firmado lo trae el historial, y
+                    // así no queda una tarjeta de A con la hora de B ni dos tarjetas del mismo corte. Con movimientos se queda cerrada.
+                    if (!esLaDeEstaApertura && !esSuApertura && idDelServidor(provisional.id) != server.id && laConoceElServidor(provisional.id)) {
+                        val suyos = dao.getSessionEvents(provisional.id)
+                        if (suyos.all { it.type == CashDrawerEventType.OPEN.name }) {
+                            suyos.forEach { dao.deleteEvent(it.id) }
+                            dao.deleteSession(provisional.id)
+                        } else {
+                            dao.updateSession(provisional.copy(status = CashDrawerStatus.CLOSED.name, closedAt = provisional.closedAt ?: server.openedAt))
+                        }
+                        Log.d(TAG, "🗄️ Caja ${provisional.id} cerrada en otro aparato: conserva sus movimientos; la de ahora es ${server.id}")
+                        return@forEach
+                    }
                     dao.repointEventsFrom(provisional.id, server.id, desde)
                     // La cola durable nombra a la caja igual que Room, o sus movimientos viajarían
                     // con un id que el servidor no conoce. Ver [reapuntarPendientes].
@@ -2948,7 +3037,9 @@ class CashDrawerRepository @Inject constructor(
             // 2. La operación. La fila local nace provisional y adopta el id del server si éste confirma.
             val instante = instanteMonotonicoAhora()
             val op = PendingDrawerOp(
-                "PAY_OUT", session.id, amountCents, note, event.id, System.currentTimeMillis(), autorizacion = autorizacion,
+                // La MISMA hora que la fila (hz:fa9f0001:D1, Codex r1 #3): al adoptar otra caja, Room y la cola se parten con
+                // esa hora; con dos lecturas del reloj, una caja abierta entre ellas dejaba la fila en A y el envío en B.
+                "PAY_OUT", session.id, amountCents, note, event.id, event.createdAt, autorizacion = autorizacion,
                 arranque = instante.arranque, atMonotonico = instante.ms, autor = quien,
             )
             if (!runCatching { encolar(op, sucursal) }.getOrDefault(false)) {
@@ -3453,17 +3544,33 @@ class CashDrawerRepository @Inject constructor(
      * [colaTrasAdoptarLaCaja], que es pura. `null` = múdalo todo — el caso de siempre, cuando la
      * caja adoptada es la mía.
      */
-    private fun reapuntarPendientes(
+    private suspend fun reapuntarPendientes(
         deSesion: String,
         aSesion: String,
         ventana: Long? = null,
         /** `true` = [aSesion] es la MISMA apertura que [deSesion] (eco de su llave): su cierre viaja aunque el alias no se haya leído. */
         mismaApertura: Boolean = false,
+    ) {
+        // hz:fa9f0001:D1: con ventana, la cola sigue a la hora de su fila (ver [colaTrasAdoptarLaCaja]). Se lee antes del candado de la cola.
+        val horaDeLaFila = if (ventana == null || deSesion == aSesion) emptyMap() else dao.getSessionEvents(deSesion).associate { it.id to it.createdAt }
+        reapuntarLaCola(deSesion, aSesion, ventana, mismaApertura, horaDeLaFila)
+    }
+
+    private fun reapuntarLaCola(
+        deSesion: String,
+        aSesion: String,
+        ventana: Long?,
+        mismaApertura: Boolean,
+        horaDeLaFila: Map<String, Long>,
     ) = synchronized(candadoDeLaCola) {
         if (deSesion == aSesion) return@synchronized
         val lista = pendientes()
         if (lista.none { it.sessionId == deSesion }) return@synchronized
-        val nueva = colaTrasAdoptarLaCaja(lista, deSesion, aSesion, ventana, System.currentTimeMillis(), cierreViaja = mismaApertura || idDelServidor(deSesion) == aSesion)
+        val nueva = colaTrasAdoptarLaCaja(
+            lista, deSesion, aSesion, ventana, System.currentTimeMillis(),
+            cierreViaja = mismaApertura || idDelServidor(deSesion) == aSesion,
+            horaDeLaFila = horaDeLaFila,
+        )
         if (nueva == lista) return@synchronized
         guardarPendientes(nueva)
         Log.d(TAG, "🔀 Cola del cajón reapuntada: $deSesion → $aSesion (ventana=$ventana)")

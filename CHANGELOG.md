@@ -15,6 +15,12 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Corte que cuadra con el banco (ANDROID y WINDOWS, tarjeta hz:80ad6cb1:D1).** Si la sucursal lo prende en el panel (viene apagado), el
+  corte de caja y el «Corte parcial», en pantalla, papel y reimpresión, salen en tres partes: «Efectivo», «Lo deposita Avoqado» (lo que
+  cobraron las terminales de Avoqado y lo cobrado en línea, antes de comisiones) y «Otras formas de pago», cada una con su nombre. Así la
+  tarjeta registrada a mano ya no se suma a la de la terminal. Las propinas salen igual de separadas y el conteo ciego sigue ocultando lo
+  mismo. Un corte ya firmado se reimprime como se firmó. Apagado, o con un SERVIDOR viejo, el corte sale como siempre. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Entrar con Google en el POS (ANDROID y WINDOWS, tarjeta hz:6bfcd3a1:D1).** En la pantalla «Iniciar sesión», debajo de «Siguiente», hay una «o»
   y el botón «Continuar con Google». En ANDROID se abre Google en una pestaña de incógnito de Chrome
   (necesita Chrome actualizado); en WINDOWS, en una ventana aparte de Microsoft Edge que se cierra y se borra sola. La persona escribe su correo
@@ -47,6 +53,10 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Una impresora de cocina apagada ya no retrasa el segundo tiempo de las demás (hz:d97109a2:D6).** Al mandar una ronda con varios
+  tiempos, el POS insistía cerca de un minuto con la impresora que no contesta antes de mandar el siguiente tiempo, y las que sí sirven lo
+  recibían tarde. Ahora primero manda todos los tiempos una vez y después insiste sólo con lo que faltó. En una misma impresora nunca
+  salen al revés ni se repite una hoja. iOS: pendiente.
 - **La entrada de efectivo sale en Caja en cuanto se confirma (ANDROID y WINDOWS, hz:b258abec:D3).** Con internet malo tardaba hasta 37
   segundos en aparecer en «Movimientos» y en el efectivo esperado, y parecía que no se había registrado. Si el aparato no pudo guardarla, o
   ya no hay caja abierta, ahora lo dice. Si la app se cierra justo al confirmar, la entrada ya no queda sólo en esa caja: sube igual.

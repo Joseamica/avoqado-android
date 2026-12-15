@@ -81,6 +81,8 @@ data class ContextoDeAjustes(
     val esSunmi: Boolean = false,
     /** Lo que este aparato tiene guardado de sí mismo (Ajustes › Este aparato). */
     val delAparato: AjustesDelAparato = AjustesDelAparato(),
+    /** Hay cajas sin cámara (Sunmi D3): ahí «Escáner con la cámara» no tiene qué ajustar (hz:f28a005c:D7). */
+    val tieneCamara: Boolean = true,
 )
 
 /** Qué se abre al tocar cada entrada de la tablet: las pantallas que hoy abre la hoja de Ajustes. */
@@ -315,7 +317,7 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             destino = contenidos.escanerConCamara,
             valor = prendido(ctx.delAparato.escanerConCamara),
             palabras = listOf("pistola", "código de barras", "lector", TextosDelAparato.ESCANER, TextosDelAparato.ESCANER_DESCRIPCION),
-        ).takeIf { !ctx.esEscritorio }, // la PC no tiene cámara: usa su propio escáner
+        ).takeIf { !ctx.esEscritorio && ctx.tieneCamara }, // la PC no tiene cámara: usa su propio escáner
         EntradaDeAjuste(
             id = IdsDeAjustes.ACTUALIZAR_APP,
             seccion = SeccionDeAjustes.ESTE_APARATO,

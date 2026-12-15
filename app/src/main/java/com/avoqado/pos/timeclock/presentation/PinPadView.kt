@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,14 @@ internal fun confirmaConTecla(key: Key, pin: String, minLength: Int, maxLength: 
     else -> null
 }
 
+/**
+ * Hay un teclado de PIN en pantalla: su Enter confirma, aunque las cifras entren tan rápido como una pistola (lo mira
+ * `SinDisparosDeLaPistola`, que en las demás ventanas ignora el Enter de un código leído).
+ */
+internal object PinEnPantalla {
+    var cuantos = 0
+}
+
 @Composable
 fun PinPadView(
     pin: String,
@@ -89,6 +98,10 @@ fun PinPadView(
     // en el botón, el foco se quedaba allá y los dígitos ya no entraban (Codex, 4-oct).
     val foco = remember { FocusRequester() }
     LaunchedEffect(pin.isEmpty()) { if (pin.isEmpty()) foco.requestFocus() }
+    DisposableEffect(Unit) {
+        PinEnPantalla.cuantos++
+        onDispose { PinEnPantalla.cuantos-- }
+    }
 
     fun cambiar(nuevo: String) {
         if (nuevo != leerPin()) onPinChange(nuevo)

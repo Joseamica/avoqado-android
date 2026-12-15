@@ -29,13 +29,19 @@ object VentanaDeLaCaja {
     @Volatile var actual: ComposeWindow? = null
 }
 
+/** La ventana del candado mientras está abierta: con la caja tapada, sólo ella oye el teclado físico (`PistolaDeLaVentana`). */
+object VentanaDelCandadoAbierta {
+    @Volatile var actual: java.awt.Window? = null
+}
+
 /**
  * Reemplazo de escritorio de `app/src/main/java/.../bloqueo/VentanaDelCandado.kt` (ver excluidos.txt). Bloqueo de pantalla con PIN
  * (hz:5e806e4b), en WINDOWS:
  *
  * - una ventana PROPIA sin bordes, siempre encima, del tamaño de la ventana de la caja y que la sigue al moverla;
- * - tiene el foco y se traga Esc y TODO el teclado físico (también la pistola: `PistolaDeLaVentana` vacía lo retenido sin
- *   entregarlo); el PIN se escribe con clic o con el dedo;
+ * - tiene el foco; el PIN se escribe con clic, con el dedo o con el teclado de la PC (dígitos, Retroceso, Enter = «Entrar»;
+ *   hz:4e87da3e:D12). Lo que el PIN no atiende (Esc, los atajos de la caja) se traga aquí. La pistola de códigos no llega: el
+ *   lector (`PistolaDeLaVentana`) la reconoce por su ritmo y, con la caja tapada, tira el código en vez de entregarlo;
  * - al volver a la app, el foco va al candado; los atajos de la caja no hacen nada (`AtajosDeTeclado.atender`).
  *
  * Sin la ventana de la caja (pruebas), una capa a toda la ventana que no se cierra con Esc ni tocando afuera.
@@ -67,7 +73,9 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
         resizable = false,
         alwaysOnTop = true,
         focusable = true,
-        onPreviewKeyEvent = { true },
+        // Primero atiende el teclado del PIN; lo que no le toca no sale de la ventana (hz:4e87da3e:D12: antes se tragaba TODO aquí,
+        // antes de llegar al PIN, y la cajera sin pantalla táctil sólo podía destapar con el mouse).
+        onKeyEvent = { true },
     ) {
         val candado = window
         DisposableEffect(caja, candado) {
@@ -89,10 +97,12 @@ fun VentanaDelCandado(contenido: @Composable () -> Unit) {
             caja.addComponentListener(alMover)
             caja.addWindowStateListener(alMinimizar)
             caja.addWindowFocusListener(alEnfocar)
+            VentanaDelCandadoAbierta.actual = candado
             seguir()
             candado.toFront()
             candado.requestFocus()
             onDispose {
+                if (VentanaDelCandadoAbierta.actual === candado) VentanaDelCandadoAbierta.actual = null
                 caja.removeComponentListener(alMover)
                 caja.removeWindowStateListener(alMinimizar)
                 caja.removeWindowFocusListener(alEnfocar)

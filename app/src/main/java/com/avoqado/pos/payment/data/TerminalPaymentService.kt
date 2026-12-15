@@ -915,6 +915,7 @@ class TerminalPaymentService @Inject constructor(
                                 else -> false
                             },
                             cuentaInexistente = rejectionDto?.code == "ORDER_NOT_FOUND",
+                            cuentaCancelada = rejectionDto?.code == "ORDER_CANCELLED_NO_NEW_CHARGE",
                         )
                     }
                     if (CardChargeDecision.mustReconcile(
@@ -1169,6 +1170,7 @@ class TerminalPaymentService @Inject constructor(
             TerminalPaymentResult.Error(
                 message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo,
                 cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable, cuentaInexistente = cuentaInexistente,
+                cuentaCancelada = cuentaCancelada,
             ).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
@@ -1541,6 +1543,8 @@ sealed class TerminalPaymentResult {
         val remainingCents: Int? = null,
         val cuentaNoCobrable: Boolean = false,
         val cuentaInexistente: Boolean = false,
+        /** Fase 2 (hz:ca384958:D3): la venta ya estaba cancelada (`ORDER_CANCELLED_NO_NEW_CHARGE` o la lápida `REJECTED_ORDER_CANCELLED`). */
+        val cuentaCancelada: Boolean = false,
     ) : TerminalPaymentResult()
 
     /**

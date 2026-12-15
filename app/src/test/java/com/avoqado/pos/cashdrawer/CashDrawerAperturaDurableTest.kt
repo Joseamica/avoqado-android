@@ -1151,6 +1151,305 @@ class CashDrawerAperturaDurableTest {
         assertEquals("Monto inválido", nueva[0].motivoDelRechazo)
     }
 
+    // MARK: - 11. Lo que se registró en una caja se queda con ella (hz:fa9f0001:D1, 15-dic-2026)
+
+    /** La sesión B que abrió OTRO POS (con su llave), tal como la contesta `/current`. */
+    private fun cajaBDelOtroPos(abrioB: Long) = sesionJson(
+        "srv-B",
+        eventoJson("srv-open-B", "OPEN", "300.00", localId = "llave-del-otro-pos", createdAt = abrioB),
+        openedAt = abrioB,
+        startingAmount = 300.00,
+    )
+
+    /** Los alias se guardan en el disco de la prueba (el almacén de base no los recuerda). */
+    private fun conMarcas(st: SecureStorage): SecureStorage = st.also {
+        var alias: String? = null
+        every { it.drawerSessionAliasesJson(any()) } answers { alias }
+        every { it.setDrawerSessionAliasesJson(any(), any()) } answers { alias = secondArg() }
+    }
+
+    /** La caja A (del SERVIDOR) con una entrada de $100 hecha antes de que existiera B y otra de $20 hecha con B ya abierta. */
+    private fun cajaAConDosEntradas(entrada: Long, despues: Long): Pair<SecureStorage, FakeCashDrawerDao> {
+        val st = conMarcas(
+            almacenConCola(
+                colaCon(
+                    ingreso("srv-A", 10_000, "ev-entrada", at = entrada),
+                    ingreso("srv-A", 2_000, "ev-despues", at = despues),
+                ),
+            ),
+        )
+        val dao = FakeCashDrawerDao()
+        dao.sessions["srv-A"] = sesionLocal("srv-A").copy(openedAt = haceMinutos(120))
+        dao.events["ev-entrada"] = eventoLocal("ev-entrada", "srv-A", "PAY_IN", 10_000, createdAt = entrada)
+        dao.events["ev-despues"] = eventoLocal("ev-despues", "srv-A", "PAY_IN", 2_000, createdAt = despues)
+        return st to dao
+    }
+
+    /** El cuerpo con que subió [llave] por `/pay-in`, o falla la prueba. */
+    private fun envioDe(llamadas: List<LlamadaCapturada>, llave: String): String =
+        llamadas.lastOrNull { it.path.endsWith("/pay-in") && it.body.contains(llave) }?.body
+            ?: throw AssertionError("$llave no se reenvió: ${llamadas.map { it.path }}")
+
+    /**
+     * 🔴 EL DEFECTO: la CAJERA confirma en la caja A una entrada de $100 y luego otra de $20; los envíos fallan (internet malo).
+     * OTRO POS cierra A y abre B, y la tablet consulta su caja y adopta B ANTES de reenviar. La cola se mudaba a B y el SERVIDOR
+     * sumaba las entradas al «Efectivo esperado» de B (faltante falso en B; sobrante sin explicar en A).
+     *
+     * «La caja la dice la tablet, nunca su reloj» (founder, 8-dic): lo que se registró en A sube con A, las dos, y el SERVIDOR lo
+     * pone en el corte de A como «Llegó después del corte», igual que si el envío no hubiera fallado. B sólo lleva lo de después.
+     */
+    @Test
+    fun `D1 lo que se registro en A se queda con A aunque la tablet adopte B`() = runTest {
+        val entrada = haceMinutos(50) // la entrada de $100, cuyo envío falló
+        val abrioB = haceMinutos(30) // otro POS cerró A y abrió B
+        val (st, dao) = cajaAConDosEntradas(entrada, despues = haceMinutos(10))
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repo(
+            st,
+            clienteConCodigos(
+                "/cash-drawer/current" to (200 to cajaBDelOtroPos(abrioB)),
+                "/cash-drawer/pay-in" to (200 to """{"success":true,"data":${eventoJson("srv-entrada", "PAY_IN", "100.00", localId = "ev-entrada", createdAt = entrada)}}"""),
+                capturadas = llamadas,
+            ),
+            dao,
+        )
+
+        // La tablet consulta su caja ANTES de reenviar (el envío de las entradas había fallado).
+        repo.syncCurrentSession()
+
+        val porLlave = cola(st).associateBy { it.localId }
+        for (llave in listOf("ev-entrada", "ev-despues")) {
+            assertEquals("$llave se registró en A y sube con A: ${cola(st)}", "srv-A", porLlave[llave]?.sessionId)
+            assertNull("y no se marca: A existe en el servidor y la recibe como «Llegó después»", porLlave[llave]?.rechazadaEn)
+            assertEquals("la fila de la pantalla dice lo mismo que la cola", "srv-A", dao.events[llave]?.sessionId)
+        }
+        assertEquals("el esperado de B no lleva lo que se registró en A", 30_000, repo.computeExpectedAmount("srv-B", 30_000))
+        assertEquals("A queda cerrada en el aparato: la de ahora es B", "CLOSED", dao.sessions["srv-A"]?.status)
+        assertEquals("srv-B", dao.sessions.values.single { it.status == "OPEN" }.id)
+
+        // Y al reenviar, las dos suben con A.
+        repo.reproducirPendientes()
+        for (llave in listOf("ev-entrada", "ev-despues")) {
+            val cuerpo = envioDe(llamadas, llave)
+            assertTrue("$llave subió con otra caja: $cuerpo", cuerpo.contains("\"srv-A\"") && !cuerpo.contains("\"srv-B\""))
+        }
+    }
+
+    /** Lo que la CAJERA registra DESPUÉS de que la tablet adoptó B ya es de B. */
+    @Test
+    fun `D1 lo que se registra despues de adoptar B va a B`() = runTest {
+        val (st, dao) = cajaAConDosEntradas(haceMinutos(50), despues = haceMinutos(40))
+        val repo = repo(
+            st,
+            clienteConCodigos(
+                "/cash-drawer/current" to (200 to cajaBDelOtroPos(haceMinutos(30))),
+                "/cash-drawer/pay-in" to (503 to """{"success":false}"""),
+            ),
+            dao,
+        )
+        repo.syncCurrentSession()
+
+        val nueva = repo.addPayIn(2_000, "cambio")
+
+        assertEquals("srv-B", nueva.sessionId)
+        assertEquals("srv-B", cola(st).single { it.localId == nueva.id }.sessionId)
+        assertEquals(30_000 + 2_000, repo.computeExpectedAmount("srv-B", 30_000))
+    }
+
+    /**
+     * El recorrido normal (Codex r1 #5): la sincronización reenvía PRIMERO; si ese envío falla (503) y `/current` sí contesta, la
+     * tablet adopta B con las entradas todavía en la cola. Al volver el servidor, las dos suben con A.
+     */
+    @Test
+    fun `D1 en la sincronizacion normal el reenvio que falla y la adopcion de B dejan las entradas con A`() = runTest {
+        val entrada = haceMinutos(50)
+        val abrioB = haceMinutos(30)
+        val (st, dao) = cajaAConDosEntradas(entrada, despues = haceMinutos(10))
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val conElEnvioCaido = repo(
+            st,
+            clienteConCodigos(
+                "/cash-drawer/current" to (200 to cajaBDelOtroPos(abrioB)),
+                "/cash-drawer/pay-in" to (503 to """{"success":false}"""),
+                capturadas = llamadas,
+            ),
+            dao,
+        )
+
+        conElEnvioCaido.syncFromApi()
+
+        assertTrue("el reenvío tenía que intentarse primero: ${llamadas.map { it.path }}", llamadas.first().path.endsWith("/pay-in"))
+        assertTrue("y después se adopta B: ${llamadas.map { it.path }}", llamadas.any { it.path.endsWith("/cash-drawer/current") })
+        assertTrue(cola(st).filter { it.kind == "PAY_IN" }.all { it.sessionId == "srv-A" && it.rechazadaEn == null })
+
+        llamadas.clear()
+        val conElServidorDeVuelta = repo(
+            st,
+            clienteConCodigos(
+                "/cash-drawer/pay-in" to (200 to """{"success":true,"data":${eventoJson("srv-entrada", "PAY_IN", "100.00", localId = "ev-entrada", createdAt = entrada)}}"""),
+                capturadas = llamadas,
+            ),
+            dao,
+        )
+        conElServidorDeVuelta.reproducirPendientes()
+
+        for (llave in listOf("ev-entrada", "ev-despues")) {
+            val cuerpo = envioDe(llamadas, llave)
+            assertTrue("$llave subió con otra caja: $cuerpo", cuerpo.contains("\"srv-A\"") && !cuerpo.contains("\"srv-B\""))
+        }
+    }
+
+    /**
+     * Una provisional que el SERVIDOR no conoce (un UUID sin alias ni apertura en la cola: lo deja una versión vieja que abría sin
+     * llave) puede ser la MISMA caja que contesta `/current`. Codex r1 #2: marcarla dejaba sin subir dinero de una caja que sí está
+     * abierta. Por eso esa caja sigue como antes del arreglo: su cola se muda entera.
+     */
+    @Test
+    fun `D1 una caja que el servidor no conoce se muda entera como antes`() = runTest {
+        val prov = "1b4e28ba-2fa1-11d2-883f-0016d3cca427" // provisional: un UUID sin alias
+        val entrada = haceMinutos(50)
+        val abrioB = haceMinutos(30)
+        val st = almacenConCola(colaCon(retiro(prov, 5_000, "ev-retiro", at = entrada)))
+        val dao = FakeCashDrawerDao()
+        dao.sessions[prov] = sesionLocal(prov).copy(openedAt = haceMinutos(120))
+        dao.events["ev-retiro"] = eventoLocal("ev-retiro", prov, "PAY_OUT", 5_000, createdAt = entrada)
+        val repo = repo(st, clienteConCodigos("/cash-drawer/current" to (200 to cajaBDelOtroPos(abrioB))), dao)
+
+        repo.syncCurrentSession()
+
+        val op = cola(st).single { it.localId == "ev-retiro" }
+        assertEquals("sube con la caja del servidor, como antes: ${cola(st)}", "srv-B", op.sessionId)
+        assertNull("y no se marca", op.rechazadaEn)
+    }
+
+    /**
+     * Codex r2: un retiro que una versión anterior guardó con DOS horas (la fila antes de que existiera B; la cola, unos ms después,
+     * ya con B abierta) y que sigue en la cola al actualizar. Con una A que el SERVIDOR conoce no se muda nada: fila y envío con A.
+     */
+    @Test
+    fun `D1 un retiro viejo con dos horas se queda con la caja de su fila`() = runTest {
+        val abrioB = haceMinutos(30)
+        val st = almacenConCola(colaCon(retiro("srv-A", 5_000, "ev-legado", at = abrioB + 5)))
+        val dao = FakeCashDrawerDao()
+        dao.sessions["srv-A"] = sesionLocal("srv-A").copy(openedAt = haceMinutos(120))
+        dao.events["ev-legado"] = eventoLocal("ev-legado", "srv-A", "PAY_OUT", 5_000, createdAt = abrioB - 5)
+        val repo = repo(st, clienteConCodigos("/cash-drawer/current" to (200 to cajaBDelOtroPos(abrioB))), dao)
+
+        repo.syncCurrentSession()
+
+        assertEquals("la fila se quedó en A", "srv-A", dao.events["ev-legado"]?.sessionId)
+        val op = cola(st).single { it.localId == "ev-legado" }
+        assertEquals("y su envío también: ${cola(st)}", "srv-A", op.sessionId)
+        assertNull(op.rechazadaEn)
+        assertEquals("el esperado de B no lleva el retiro", 30_000, repo.computeExpectedAmount("srv-B", 30_000))
+    }
+
+    /**
+     * Codex r3 #1: el mismo retiro viejo de dos horas en el camino del 409 (la caja de este aparato nunca existió en el SERVIDOR y
+     * se liga la de otro). La primera mudanza de la cola decidía con la hora del envío (después de abrir la otra) y la fila con la
+     * suya (antes): el envío salía con la caja ajena. Ahora la cola sigue a la hora de su fila: se queda y se marca, como su fila.
+     */
+    @Test
+    fun `D1 por 409 el retiro viejo de dos horas sigue a su fila y no sale con la caja ajena`() = runTest {
+        val abrio = haceMinutos(120)
+        val ajena = haceMinutos(60)
+        val st = almacenConCola(
+            colaCon(
+                apertura("prov-1", 50_000, "ev-open", at = abrio),
+                retiro("prov-1", 5_000, "ev-legado", at = ajena + 5),
+            ),
+        )
+        val dao = FakeCashDrawerDao()
+        dao.sessions["prov-1"] = sesionLocal("prov-1").copy(openedAt = abrio, startingAmountCents = 50_000)
+        dao.events["ev-open"] = eventoLocal("ev-open", "prov-1", "OPEN", 50_000, createdAt = abrio)
+        dao.events["ev-legado"] = eventoLocal("ev-legado", "prov-1", "PAY_OUT", 5_000, createdAt = ajena - 5)
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repo(
+            st,
+            clienteConCodigos(
+                "/cash-drawer/open" to (409 to errorJson(CODIGO_CAJA_YA_ABIERTA, "Ya hay un turno de caja abierto en este negocio.")),
+                "/cash-drawer/current" to (
+                    200 to sesionJson(
+                        "srv-ajena",
+                        eventoJson("srv-open", "OPEN", "300.00", localId = "llave-de-la-otra-tablet", createdAt = ajena),
+                        openedAt = ajena,
+                        startingAmount = 300.00,
+                    )
+                    ),
+                capturadas = llamadas,
+            ),
+            dao,
+        )
+
+        repo.reproducirPendientes()
+
+        assertEquals("prov-1", dao.events["ev-legado"]?.sessionId)
+        val op = cola(st).single { it.localId == "ev-legado" }
+        assertEquals("el envío sigue a su fila: ${cola(st)}", "prov-1", op.sessionId)
+        assertEquals(MOTIVO_CAJA_NO_REGISTRADA, op.motivoDelRechazo)
+        assertTrue("no se mandó con la caja ajena: ${llamadas.map { it.path }}", llamadas.none { it.path.endsWith("/pay-out") })
+        assertEquals(30_000, repo.computeExpectedAmount("srv-ajena", 30_000))
+    }
+
+    /**
+     * Codex r4 #2: una A sin nada suyo en el aparato (sólo su apertura) no se queda como tarjeta del Historial con la hora de B y
+     * «Sin conteo»: se va, como antes del arreglo, y su corte firmado lo trae el historial.
+     */
+    @Test
+    fun `D1 una A sin nada suyo se va al adoptar B y no deja un corte que no es el firmado`() = runTest {
+        val st = conMarcas(almacenConCola())
+        val dao = FakeCashDrawerDao()
+        dao.sessions["srv-A"] = sesionLocal("srv-A").copy(openedAt = haceMinutos(120))
+        dao.events["srv-open-A"] = eventoLocal("srv-open-A", "srv-A", "OPEN", 200_000, createdAt = haceMinutos(120))
+        val repo = repo(st, clienteConCodigos("/cash-drawer/current" to (200 to cajaBDelOtroPos(haceMinutos(30)))), dao)
+
+        repo.syncCurrentSession()
+
+        assertNull("la copia de A se fue: ${dao.sessions.keys}", dao.sessions["srv-A"])
+        assertTrue(repo.cajasCerradas().isEmpty())
+        assertEquals("srv-B", dao.sessions.values.single { it.status == "OPEN" }.id)
+    }
+
+    /**
+     * Codex r4 #3: la app murió después de guardar el alias de su apertura (UUID → A) y antes de confirmarla en el aparato; luego OTRO
+     * POS cerró A y abrió B. La provisional sin nada suyo no se queda como una segunda tarjeta del mismo corte de A.
+     */
+    @Test
+    fun `D1 una apertura con alias a A sin nada suyo no deja una segunda tarjeta del mismo corte`() = runTest {
+        val prov = "6f1c2a3b-4d5e-4f60-8a7b-9c0d1e2f3a4c"
+        val st = conMarcas(almacenConCola())
+        val dao = FakeCashDrawerDao()
+        dao.sessions[prov] = sesionLocal(prov).copy(openedAt = haceMinutos(120))
+        dao.events["ev-open"] = eventoLocal("ev-open", prov, "OPEN", 200_000, createdAt = haceMinutos(120))
+        // El historial ya trajo A, firmada en el otro POS.
+        dao.sessions["srv-A"] = sesionLocal("srv-A").copy(openedAt = haceMinutos(120), status = "CLOSED", closedAt = haceMinutos(31))
+        val repo = repo(st, clienteConCodigos("/cash-drawer/current" to (200 to cajaBDelOtroPos(haceMinutos(30)))), dao)
+        assertTrue(repo.guardarAliasDeCaja(prov, "srv-A"))
+
+        repo.syncCurrentSession()
+
+        assertEquals("una sola tarjeta para el corte de A", listOf("srv-A"), repo.cajasCerradas().map { it.caja.id })
+    }
+
+    /** La función pura: con ventana, cada envío decide con la hora de SU fila; sin fila, con la suya. */
+    @Test
+    fun `D1 la cola sigue a la hora de su fila`() {
+        val cola = listOf(
+            PendingDrawerOp("PAY_OUT", "A", 5_000, null, "fila-antes", 60), // envío dentro de la ventana; su fila, antes
+            PendingDrawerOp("PAY_IN", "A", 2_000, null, "fila-despues", 70),
+            PendingDrawerOp("PAY_IN", "A", 1_000, null, "sin-fila", 80),
+        )
+
+        val nueva = colaTrasAdoptarLaCaja(
+            cola, "A", "B", ventana = 50, ahora = 99, horaDeLaFila = mapOf("fila-antes" to 40L, "fila-despues" to 70L),
+        ).associateBy { it.localId }
+
+        assertEquals("A", nueva["fila-antes"]?.sessionId)
+        assertEquals("se marca, como su fila: su caja nunca existió", MOTIVO_CAJA_NO_REGISTRADA, nueva["fila-antes"]?.motivoDelRechazo)
+        assertEquals("B", nueva["fila-despues"]?.sessionId)
+        assertEquals("B", nueva["sin-fila"]?.sessionId)
+    }
+
     // MARK: - Helpers de la cola
 
     private fun colaCon(vararg filas: String) = "[" + filas.joinToString(",") + "]"
