@@ -445,7 +445,7 @@ class CashDrawerViewModel @Inject constructor(
                 // con la caja abierta (hz:b258abec:D3, Codex r8 #3). Con la entrada que un cierre de la app dejó a medias, ya repuesta (r9 #4).
                 // Sólo la caja y sus movimientos: si la apertura va en camino, todavía no se sabe si hay que decir «sin conexión» (D9).
                 runCatching { repository.reponerEntradasEncoladas() }
-                cajaGuardada()?.let { pintarLaCaja(it) }
+                releerLaCaja(sinAviso = true)
                 // Un cierre que se quedó sin red se reintenta cada vez que se entra a Caja, no sólo al
                 // crear el ViewModel (que sobrevive entre visitas): visto en la Samsung, 27-ago.
                 runCatching { repository.reproducirCierresPendientes() }
@@ -458,17 +458,23 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    /** La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. */
-    private suspend fun releerLaCaja() {
+    /**
+     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinAviso]: antes de preguntar; si hay caja
+     * la pinta, sin decidir si su apertura está «sin conexión» ni quitar la que se esté abriendo.
+     */
+    private suspend fun releerLaCaja(sinAviso: Boolean = false) {
         // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
         // provisional.
         for (intento in 1..2) {
             val session = cajaGuardada()
+            if (sinAviso && session == null) return
             _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
             _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
             pintarLaCaja(session)
-            _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
-                .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            if (!sinAviso) {
+                _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
+                    .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            }
             if (cajaGuardada()?.id == session?.id) return
         }
     }
