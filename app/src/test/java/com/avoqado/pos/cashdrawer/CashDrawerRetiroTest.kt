@@ -354,15 +354,20 @@ class CashDrawerRetiroTest {
         assertTrue(cola().isEmpty())
     }
 
-    /** Codex r5 #2: si la base vuelve a aceptar justo al cerrar, el corte ya cuenta la entrada: sin esto salía un sobrante falso. */
+    /** Codex r5 #2 y r6 #2: el corte cuenta la entrada que faltaba reponer; si la base no la acepta, no se cierra con un sobrante falso. */
     @Test fun `el cierre cuenta la entrada que faltaba reponer`() = runBlocking {
         val muere = object : FakeCashDrawerDao() {
             var viva = false
-            override suspend fun insertEvent(event: CashDrawerEventEntity) { if (viva) super.insertEvent(event) else throw ProcesoMuerto() }
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                if (viva || event.type != "PAY_IN") super.insertEvent(event) else throw ProcesoMuerto()
+            }
         }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60), startingAmountCents = 50_000)) }
         runCatching { repoCon(muere, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio") }
-        muere.viva = true
 
+        assertTrue(runCatching { repoCon(muere, servidor { null }).closeSession("srv-1", 50_000 + PAY_IN_CENTS, null) }.isFailure)
+        assertEquals("OPEN", muere.sessions.getValue("srv-1").status)
+
+        muere.viva = true
         repoCon(muere, servidor { null }).closeSession("srv-1", 50_000 + PAY_IN_CENTS, null)
 
         assertEquals(0, muere.sessions.getValue("srv-1").overShortCents)

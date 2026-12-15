@@ -2699,23 +2699,30 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Las entradas encoladas con [PendingDrawerOp.sinFila] (el proceso murió antes de guardar su fila, o la base no la aceptó, ver
      * [addPayIn]) vuelven a Caja, como los cierres ([cerrarEnLocalLoEncolado]), en la caja que hoy tiene el aparato: la del servidor si
-     * ya está aquí, si no la provisional. Toma [candadoDeLaEntrada]: la que se está guardando ahora no se toca.
+     * ya está aquí, si no la provisional. Toma [candadoDeLaEntrada]: la que se está guardando ahora no se toca. `false` = alguna sigue
+     * sin su fila (la base no la aceptó).
      *
      * 🔴 Una operación con la marca NUNCA se ha mandado (ni el primer POST ni el replay la mandan): el servidor no la pudo confirmar ni
      * cambiarle el id a su fila, así que buscarla por su llave local es exacto y reponerla no la cuenta dos veces (Codex r4 #1 y #2).
      */
-    private suspend fun reponerEntradasEncoladas() = candadoDeLaEntrada.withLock {
+    private suspend fun reponerEntradasEncoladas(): Boolean = candadoDeLaEntrada.withLock {
         val sucursal = venueId
+        var todas = true
         for (op in pendientesDe(sucursal)) {
             val id = op.localId?.takeIf { op.sinFila } ?: continue
             runCatching { reponerEntrada(op, id, sucursal) }
                 .onSuccess { marcarConFila(op, sucursal) }
-                .onFailure { Log.e(TAG, "❌ No se repuso la entrada $id: ${it.message}") }
+                .onFailure { todas = false; Log.e(TAG, "❌ No se repuso la entrada $id: ${it.message}") }
         }
+        todas
     }
 
-    /** En UNA transacción, como la adopción ([adoptServerSession]): la caja no se muda entre elegirla y escribir la fila (Codex r5 #1). */
-    private suspend fun reponerEntrada(op: PendingDrawerOp, id: String, sucursal: String) = enTransaccion {
+    /**
+     * En UNA transacción, como la adopción ([adoptServerSession]), y con la operación releída adentro: la caja no se muda entre elegirla y
+     * escribir la fila (Codex r5 #1 y r6 #1).
+     */
+    private suspend fun reponerEntrada(leida: PendingDrawerOp, id: String, sucursal: String) = enTransaccion {
+        val op = pendientesDe(sucursal).firstOrNull { mismaOperacion(it, leida) } ?: return@enTransaccion
         val caja = (listOf(idDelServidor(op.sessionId, sucursal)) + idsRelacionados(op.sessionId))
             .firstNotNullOfOrNull { dao.getSession(it) }?.id ?: op.sessionId
         val fila = dao.getEvent(id)
@@ -3126,7 +3133,8 @@ class CashDrawerRepository @Inject constructor(
     private fun marcaDelCierreSinGuardar(sessionId: String): Boolean = marcaDelCierre(sessionId) == MarcaDelCierre.SIN_GUARDAR
 
     suspend fun closeSession(sessionId: String, actualAmountCents: Int, note: String?): CierreDeLaCaja? {
-        reponerEntradasEncoladas() // la diferencia del corte suma las filas (hz:b258abec:D3, Codex r5 #2)
+        // La diferencia del corte suma las filas: si falta una que no se pudo reponer, no se cierra con un sobrante falso (Codex r5 #2 y r6 #2).
+        if (!reponerEntradasEncoladas()) throw CierreNoGuardado()
         // Codex t14 r2 #3: la caja pudo recibir su id del servidor (y perder su fila provisional) entre leer el alias y leer la fila:
         // si no aparece, se relee el alias una vez.
         val session = cajaContadaAbierta(sessionId) ?: cajaContadaAbierta(sessionId)
