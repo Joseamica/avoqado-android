@@ -49,6 +49,15 @@ class EntradaSinDiscoTest {
         assertLasLlavesAlFinal(escrituras, "staff-lupita", "venue-2", "token-lupita")
     }
 
+    /** Codex r3 #3: en ANDROID la lista de permisos cambia en memoria y el disco se escribe aparte: la pantalla no espera al `commit`. */
+    @Test fun `guardar los permisos no espera al disco`() {
+        val (almacen, values) = VerificadorDePinTest.AlmacenDePrueba.nuevo(fallaElCommit = { true })
+        values["venueId"] = "venue-1"
+        assertTrue(almacen.guardarPermisosDeLaSesionSi(almacen.generacion, "venue-1", listOf("orders:read")))
+        assertEquals(listOf("orders:read"), almacen.venuePermissions)
+        assertTrue(almacen.listaDePermisosVigente)
+    }
+
     private fun repositorio(almacen: SecureStorage) = AuthRepository(
         apiService = mockk<ApiService> {
             coEvery { login(any()) } returns LoginResponse(

@@ -154,6 +154,11 @@ class ListaDePermisosVigenteTest {
         assertEquals(null, s.refreshToken)
         // Codex r2 #3: con alguien «adentro» y sin llave, un 401 tardío de la cola cerraba otra vez y tiraba la entrada en camino.
         assertEquals(null, s.userId, "sigue el usuario de quien salió")
+        // Codex r3 #2: todo lo de la sesión se lee vacío junto, como tras una salida normal. Con sucursal y sin usuario, una entrada de
+        // efectivo a medio confirmar quedaba en la cola sin autor.
+        assertEquals(null, s.venueId, "sigue la sucursal de quien salió")
+        assertEquals(null, s.userRole)
+        assertEquals(emptyList(), s.venuePermissions)
         assertFalse(s.isLoggedIn)
         assertFalse(s.entrar(venue = "venue-b"), "entrar sin disco")
         assertFalse(s.isLoggedIn, "tras la entrada que no se guardó")
@@ -172,6 +177,37 @@ class ListaDePermisosVigenteTest {
         quitarDisco()
         assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", listOf("orders:read")))
         assertEquals("venue-a", s.selloYSucursal().second)
+    }
+
+    /** Codex r3 #1: un cambio por PIN cortado entre «Vendiendo» y las llaves deja a Ana adentro (el SERVIDOR no la ha cerrado): vende Ana. */
+    @Test fun `el Vendiendo de otra sesion no vale al reabrir`() {
+        val folder = Files.createTempDirectory("vendiendo")
+        try {
+            SecureStorage(ContextoDeEscritorio(folder)).apply {
+                entrar()
+                venderComoQuienEntra("venue-a", "u1", "Ana")
+                venderComoQuienEntra("venue-a", "u2", "Lupita") // se fue la luz antes de `saveLogin` de Lupita
+            }
+            val alReabrir = SecureStorage(ContextoDeEscritorio(folder))
+            assertEquals("u1", alReabrir.userId)
+            assertEquals(null, alReabrir.selectedStaffIdForCurrentVenue, "Ana cobraría a nombre de Lupita")
+            assertEquals(null, alReabrir.selectedStaffNameForCurrentVenue)
+            // Elegir a otro vendedor dentro de la sesión sigue valiendo, también al reabrir.
+            alReabrir.saveSelectedStaffForCurrentVenue("u3", "Beto")
+            assertEquals("u3", SecureStorage(ContextoDeEscritorio(folder)).selectedStaffIdForCurrentVenue)
+        } finally { folder.toFile().deleteRecursively() }
+    }
+
+    /** Lo que guardó una versión anterior (sin de quién es) sigue valiendo: actualizar la app no cambia quién vende. */
+    @Test fun `el Vendiendo de una version anterior sigue valiendo`() {
+        val folder = Files.createTempDirectory("vendiendo-viejo")
+        try {
+            val contexto = ContextoDeEscritorio(folder)
+            SecureStorage(contexto).entrar()
+            contexto.getSharedPreferences("avoqado_prefs", 0).edit()
+                .putString("selectedStaffId_venue-a", "u3").putString("selectedStaffName_venue-a", "Beto").commit()
+            assertEquals("u3", SecureStorage(ContextoDeEscritorio(folder)).selectedStaffIdForCurrentVenue)
+        } finally { folder.toFile().deleteRecursively() }
     }
 
     /** Candado del modo (hz:66afeac5, Codex b4 #1): tras salir no hay sucursal para escribir, aunque el disco no haya podido borrarla. */

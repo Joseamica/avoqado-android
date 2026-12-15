@@ -34,7 +34,7 @@ fun AvisoDeFallaDeGuardado() {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             for (falla in fallas) {
-                val despues = if (falla.despuesSiGuardo) " (después sí se pudo guardar)" else ""
+                val despues = if (falla.despuesSiGuardo) " (lo siguiente sí se guardó)" else ""
                 Text(
                     text = "Archivo: ${falla.archivo} · ${falla.hora.format(HORA)}$despues",
                     style = MaterialTheme.typography.bodySmall,
@@ -45,5 +45,6 @@ fun AvisoDeFallaDeGuardado() {
     }
 }
 
-internal const val TEXTO_DEL_AVISO = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (entrar, salir, " +
-    "un cobro, un retiro, una entrada de efectivo o un cierre de caja) puede no haber quedado guardado. No cierres Avoqado POS y avisa a soporte."
+internal const val TEXTO_DEL_AVISO = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (salir, " +
+    "un cobro, un retiro, una entrada de efectivo o un cierre de caja) puede no haber quedado guardado. Si estabas entrando o " +
+    "cambiando de usuario, vuelve a iniciar sesión. No cierres Avoqado POS y avisa a soporte."
