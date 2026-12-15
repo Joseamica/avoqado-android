@@ -1027,7 +1027,7 @@ class TableOrderViewModel @Inject constructor(
                     chequeLeidoEn = vId to detail.id
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
-                    rondasYaLeidas = rondasConfirmadas
+                    tableSession.rondasYaLeidas += rondasConfirmadas
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
                     reconcileDraftRounds(detail)
@@ -3304,7 +3304,7 @@ class TableOrderViewModel @Inject constructor(
             val ronda = rondaDe(line.externalId)
             line.tiempoEnLaCuenta == course && line.item.type is CartItemType.ProductItem && line.item.quantity > 0 &&
                 line.item.serviceCourse?.preparationVersion != 1 && line.externalId !in enLaCuenta &&
-                ronda !in _rondasRechazadas.value && ronda !in rondasYaLeidas && !(cuentaAlDiaAqui && ronda in rondasConfirmadas)
+                ronda !in _rondasRechazadas.value && ronda !in tableSession.rondasYaLeidas && !(cuentaAlDiaAqui && ronda in rondasConfirmadas)
         }
     }
 
@@ -3424,8 +3424,6 @@ class TableOrderViewModel @Inject constructor(
     /** Llaves de ronda (ADD_ITEMS) que el servidor ya confirmó en esta vida del VM o al reabrir. Estado observable (como
      *  trabajoParaSaldo): la confirmación al reabrir llega DESPUÉS de pintar y la pantalla tiene que enterarse sola. */
     private var rondasConfirmadas by mutableStateOf(emptySet<String>())
-    /** Las confirmadas que la última lectura buena ya reflejó: lo que esa cuenta no trajo, lo anularon, aunque ahora se esté releyendo. */
-    private var rondasYaLeidas = emptySet<String>()
     private fun hayRondaSinConfirmar(): Boolean =
         _queued.value.any { linea -> rondasConfirmadas.none { llave -> linea.externalId?.startsWith("sync:$llave:") == true } }
 

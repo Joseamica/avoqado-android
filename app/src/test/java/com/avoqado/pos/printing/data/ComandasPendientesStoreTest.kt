@@ -116,12 +116,13 @@ class ComandasPendientesStoreTest {
     }
 
     @Test
-    fun `un reloj que se fue hacia atras tampoco resucita un aviso`() {
+    fun `un reloj que se corrige hacia atras no tira la comanda, pero uno que se fue lejos no resucita un aviso`() {
         val almacen = AlmacenFalso()
         val store = ComandasPendientesStore(almacen)
         store.guardar(fallo, ahora)
 
-        assertNull("un aviso 'del futuro' no es de fiar", store.leer("venue-1", ahora - 60_000))
+        assertNotNull("acaba de fallar: sigue pendiente", store.leer("venue-1", ahora - 60 * 60_000))
+        assertNull("un aviso de otro día no es de fiar", store.leer("venue-1", ahora - 24L * 60 * 60_000))
     }
 
     @Test

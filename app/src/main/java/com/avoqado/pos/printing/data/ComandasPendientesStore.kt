@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.data
 
 import android.content.Context
 import android.util.Log
+import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -294,27 +295,29 @@ class ComandasPendientesStore @Inject constructor(
      * terminar, quien lo apartó llama a [soltarSi] (ya no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se
      * enseña ni lo toma el reloj.
      *
-     * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva ocupa el lugar de la que seguía pendiente, en la MISMA escritura, y sólo si trae
-     * todos sus renglones a las MISMAS estaciones. Si alguno ya no viene (lo movieron a otra cuenta) o el producto cambió de estación, la
-     * vieja se queda con su aviso: repetido, nunca perdido.
+     * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva le quita a la que seguía pendiente, en la MISMA escritura, los renglones que ella
+     * también lleva a esa MISMA estación. Si no le queda ninguno, ocupa su lugar; lo que la nueva no trae (lo movieron a otra cuenta, o el
+     * producto cambió de estación) sigue pendiente con su aviso: ni dos veces a la misma estación, ni perdido.
      */
     fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
         synchronized(cerrojo) {
             asegurarLeido(ahora)
             if (reemplaza == null) {
-                val nuevas = renglonesPorEstacion(trabajo)
-                entradas = entradas.filterNot { e ->
+                entradas = entradas.mapNotNull { e ->
                     val suya = e.estado.trabajo
-                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya))
+                    if (suya?.marcha == null || suya.marcha != trabajo.marcha || e.venueId != trabajo.venueId) return@mapNotNull e
+                    val resta = sinLoQueTrae(suya, trabajo)
+                    when (resta.planes) {
+                        suya.planes -> e
+                        emptyList<TicketPlan>() -> null
+                        else -> e.copy(estado = e.publicado(e.estado.copy(estaciones = estacionesDe(resta), trabajo = resta)))
+                    }
                 }
             }
             if (entradas.any { it.estado.trabajo == trabajo }) return
             val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
             if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
-            val estaciones = trabajo.planes.map { plan ->
-                trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
-            }.distinct()
-            val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
+            val aviso = EstadoDeComanda.NoSalio(estacionesDe(trabajo), causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
             entradas = if (previa != null) {
                 entradas.map { if (it === previa) it.copy(estado = it.publicado(aviso)) else it }
             } else {
@@ -325,8 +328,18 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
-    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> =
-        trabajo.planes.flatMap { plan -> plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it } }.toSet()
+    private fun estacionesDe(trabajo: TrabajoPendiente): List<String> = trabajo.planes.map { plan ->
+        trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+    }.distinct()
+
+    /** [vieja] sin los renglones que [nueva] le lleva a la misma estación. */
+    private fun sinLoQueTrae(vieja: TrabajoPendiente, nueva: TrabajoPendiente): TrabajoPendiente {
+        val lleva = nueva.planes.flatMap { plan -> plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it } }.toSet()
+        return vieja.copy(planes = vieja.planes.mapNotNull { plan ->
+            val lineas = plan.lines.filterNot { l -> l.orderItemIds.isNotEmpty() && l.orderItemIds.all { (plan.stationId to it) in lleva } }
+            if (lineas.isEmpty()) null else plan.copy(lines = lineas)
+        })
+    }
 
     /**
      * Lo que dejó un reintento de [anterior] — el reloj o «Volver a imprimir» (D11, 16-nov-2026).
@@ -355,8 +368,7 @@ class ComandasPendientesStore @Inject constructor(
         // Un reintento que falló igual devuelve un aviso NUEVO con el mismo contenido: la comanda se queda con el suyo (su
         // identidad es ese objeto, el que la pantalla pinta) y su historia no crece cada minuto.
         if (resultado == previa.estado && !previa.enCurso) return !discoAtrasado
-        // minOf: si el reloj del aparato se atrasó mientras se imprimía, su hora quedaba en el futuro y contaba como vencida.
-        val nueva = previa.copy(estado = previa.publicado(resultado), desde = minOf(previa.desde ?: ahora, ahora), enCurso = false)
+        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora, enCurso = false)
         // Sin nada reenviable y con un aviso IDÉNTICO a otro de la MISMA sucursal (mismo folio, estaciones y causa): al
         // cajero le dicen exactamente lo mismo y ninguno tiene qué reintentar, así que se queda uno, que hereda la llave
         // del otro (Codex D1 r7 #2; r8 #2: nunca entre sucursales).
@@ -409,7 +421,8 @@ class ComandasPendientesStore @Inject constructor(
         entradas.lastOrNull { it.venueId == venueIdActual && it.estado.trabajo != null }?.estado
     }
 
-    private fun vencida(desde: Long, ahora: Long) = ahora - desde > VIGENCIA_MS || ahora < desde
+    /** En valor absoluto: un aparato que corrige su hora hacia atrás no puede tirar la comanda que acaba de fallar (hz:d97109a2:D4). */
+    private fun vencida(desde: Long, ahora: Long) = kotlin.math.abs(ahora - desde) > VIGENCIA_MS
 
     /**
      * Lo que hay en disco, de todas las sucursales, sin lo vencido a [ahora] (`null` = no se mira el reloj). Bajo [cerrojo].
