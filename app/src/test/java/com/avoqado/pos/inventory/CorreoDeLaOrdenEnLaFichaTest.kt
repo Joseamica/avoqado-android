@@ -365,6 +365,22 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
+    fun `P1 Codex r16 5 - una version mas nueva de la orden gana aunque su consulta haya empezado antes`() = runTest(scheduler) {
+        val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
+        val editada = enviada.copy(updatedAt = "2026-12-09T19:00:00.000Z", notes = "editada en el panel")
+        val vm = viewModel()
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
+        vm.selectPurchaseOrder(enviada)
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
+        vm.selectPurchaseOrder(enviada)
+
+        segunda.complete(enviada)
+        primera.complete(editada)
+
+        assertEquals(editada, vm.selectedPurchaseOrder.value)
+    }
+
+    @Test
     fun `si la relectura mas nueva falla, la anterior si se pone`() = runTest(scheduler) {
         val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
         val vm = viewModel()

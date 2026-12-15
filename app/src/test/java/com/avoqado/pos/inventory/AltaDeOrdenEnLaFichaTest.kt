@@ -183,6 +183,34 @@ class AltaDeOrdenEnLaFichaTest {
     }
 
     @Test
+    fun `P1 Codex r16 6 - sin permiso despues de una duda - sigue en duda y el siguiente reintento manda el mismo cuerpo`() = runTest(scheduler) {
+        val sinPermiso = DesenlaceDeAlta.Rechazada("No tienes permiso para esta acción.", enLaPuerta = true)
+        responde(DesenlaceDeAlta.EnDuda, sinPermiso, DesenlaceDeAlta.Creada(orden))
+        val vm = viewModel()
+
+        vm.crear()
+        vm.reintentarOrden()
+        assertEquals("No pudimos confirmar tu primer intento. No tienes permiso para esta acción.", vm.avisoDeAlta.value)
+        assertTrue(vm.hayReintento.value)
+
+        vm.reintentarOrden()
+        assertEquals(1, cuerpos.toSet().size)
+        assertEquals(3, cuerpos.size)
+        assertEquals(AvisoDeExito("¡Orden creada!", "Proveedor"), vm.avisoDeExito.value)
+    }
+
+    @Test
+    fun `sin permiso en el primer intento - no se creo, sin reintentar`() = runTest(scheduler) {
+        responde(DesenlaceDeAlta.Rechazada("No tienes permiso para esta acción.", enLaPuerta = true))
+        val vm = viewModel()
+
+        vm.crear()
+
+        assertEquals("No tienes permiso para esta acción.", vm.avisoDeAlta.value)
+        assertFalse(vm.hayReintento.value)
+    }
+
+    @Test
     fun `doble toque llama una sola vez`() = runTest(scheduler) {
         val respuesta = CompletableDeferred<DesenlaceDeAlta>()
         coEvery { repository.crearOrden(any(), any()) } coAnswers { cuerpos += firstArg<String>(); respuesta.await() }

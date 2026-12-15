@@ -112,6 +112,13 @@ class InventoryRepositoryAltaDeOrdenTest {
     }
 
     @Test
+    fun `un 403 se queda en la puerta - no dice nada de un intento anterior`() = runBlocking {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"success":false,"message":"No tienes permiso para esta acción."}"""))
+
+        assertEquals(DesenlaceDeAlta.Rechazada("No tienes permiso para esta acción.", enLaPuerta = true), repo.crearOrden(cuerpo, sello = 5L))
+    }
+
+    @Test
     fun `con el SERVIDOR apagado la peticion no salio`() = runBlocking {
         server.shutdown()
 

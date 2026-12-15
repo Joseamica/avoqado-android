@@ -493,14 +493,15 @@ class InventoryViewModel @Inject constructor(
     private var puestaEnLaFicha = 0
 
     /**
-     * Lo que enseña la ficha es siempre del SERVIDOR, y lo viejo nunca pisa lo nuevo: ni una lectura que empezó antes de otra que ya se
-     * puso (Codex r14 #3), ni una versión anterior de la orden. La respuesta de una acción cuenta como la más nueva al llegar.
+     * Lo que enseña la ficha es siempre del SERVIDOR, y lo viejo nunca pisa lo nuevo: gana la versión más nueva de la orden (Codex r16
+     * #5) y, con la misma, la lectura que empezó después (el correo no cambia la versión; r14 #3). La respuesta de una acción cuenta como
+     * la más nueva al llegar.
      */
     private fun ponerEnLaFicha(orden: PurchaseOrder, numero: Int = ++pedidasDeLaFicha) {
         val actual = _selectedPurchaseOrder.value?.takeIf { it.id == orden.id } ?: return
-        if (numero < puestaEnLaFicha) return
-        if (actual.updatedAt != null && orden.updatedAt != null && actual.updatedAt > orden.updatedAt) return
-        puestaEnLaFicha = numero
+        val version = if (actual.updatedAt != null && orden.updatedAt != null) orden.updatedAt.compareTo(actual.updatedAt) else 0
+        if (version < 0 || version == 0 && numero < puestaEnLaFicha) return
+        puestaEnLaFicha = maxOf(puestaEnLaFicha, numero)
         _selectedPurchaseOrder.value = orden
     }
 
@@ -770,7 +771,9 @@ class InventoryViewModel @Inject constructor(
                     repository.guardarOrdenCreada(desenlace.orden)
                     return@launch
                 }
-                val enDuda = desenlace is DesenlaceDeAlta.EnDuda || alta.salio && desenlace is DesenlaceDeAlta.NoSalio
+                // Tras un intento en duda, quedarse sin red o sin permiso no dice si aquél entró (Codex r16 #6).
+                val enDuda = desenlace is DesenlaceDeAlta.EnDuda ||
+                    alta.salio && (desenlace is DesenlaceDeAlta.NoSalio || (desenlace as? DesenlaceDeAlta.Rechazada)?.enLaPuerta == true)
                 if (_nuevaOrden.value?.id != alta.captura) {
                     // Cerró la hoja mientras viajaba: lo que pasó con esa orden se dice en la lista, no se pierde en silencio.
                     _errorMessage.value = when {
@@ -784,6 +787,7 @@ class InventoryViewModel @Inject constructor(
                 altaPendiente = alta.copy(salio = true).takeIf { enDuda }
                 _hayReintento.value = enDuda
                 _avisoDeAlta.value = when {
+                    desenlace is DesenlaceDeAlta.Rechazada && enDuda -> "No pudimos confirmar tu primer intento. ${desenlace.mensaje}"
                     desenlace is DesenlaceDeAlta.Rechazada -> desenlace.mensaje
                     desenlace is DesenlaceDeAlta.EnDuda -> "No pudimos confirmar la orden. Toca «Reintentar»: no se va a repetir"
                     enDuda -> "Sin conexión. Toca «Reintentar» cuando vuelva la red: no se va a repetir"

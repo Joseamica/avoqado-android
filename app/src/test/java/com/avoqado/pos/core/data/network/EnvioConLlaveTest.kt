@@ -83,6 +83,19 @@ class EnvioConLlaveTest {
         assertEquals("el que quedó en duda conserva la suya", enDuda, llave())
     }
 
+    @Test fun `quien lo pide conserva la llave en duda aunque pase mucho tiempo`() = runTest {
+        val sinCaducar = EnvioConLlave(cliente, vigenciaNanos = Long.MAX_VALUE)
+        var ahora = 0L
+        sinCaducar.reloj = { ahora }
+        repeat(2) { server.enqueue(corte) }
+        sinCaducar.post(url, "{}", confirma = { it == "ok" })
+        val enDuda = llave().also { llave() }
+        ahora = 3 * 60 * 60_000_000_000L
+        server.enqueue(MockResponse().setBody("ok"))
+        sinCaducar.post(url, "{}", confirma = { it == "ok" })
+        assertEquals(enDuda, llave())
+    }
+
     @Test fun `no conectar es que no salio, salvo que otro intento pudiera llegar`() {
         assertTrue(nuncaSalio(ConnectException()))
         assertTrue(nuncaSalio(ConnectException().apply { addSuppressed(EnviadoConAutorizacion) }))

@@ -27,7 +27,11 @@ import javax.net.ssl.SSLPeerUnverifiedException
  * teclado del gerente: nadie la tocó, y su formulario pudo cerrarse. Si sigue en duda, [Desenlace.SinConfirmar] y la llave se queda
  * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también.
  */
-class EnvioConLlave(private val client: OkHttpClient) {
+class EnvioConLlave(
+    private val client: OkHttpClient,
+    /** Cuánto vale una llave en duda. Quien tenga un SERVIDOR que decide cuándo ya no se puede repetir, la deja vivir. */
+    private val vigenciaNanos: Long = 10 * 60_000_000_000L,
+) {
     sealed interface Desenlace {
         /** El SERVIDOR contestó, y eso es lo que pasó. */
         data class Respondio(val codigo: Int, val cuerpo: String) : Desenlace
@@ -65,7 +69,7 @@ class EnvioConLlave(private val client: OkHttpClient) {
         val firma = "$url\n$json\n$intento"
         val nuevo = Intento(UUID.randomUUID().toString(), reloj())
         // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
-        abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= VIGENCIA_NANOS }
+        abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= vigenciaNanos }
         val abierto = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
         val peticion = Request.Builder().url(url).apply(cabeceras)
             .header("Idempotency-Key", abierto.llave)
@@ -115,7 +119,6 @@ class EnvioConLlave(private val client: OkHttpClient) {
 
     private companion object {
         const val ESPERA_MS = 1_000L
-        const val VIGENCIA_NANOS = 10 * 60_000_000_000L
     }
 }
 

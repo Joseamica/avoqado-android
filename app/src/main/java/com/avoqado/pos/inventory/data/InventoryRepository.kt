@@ -124,8 +124,8 @@ sealed interface DesenlaceDeAlta {
     data object NoSalio : DesenlaceDeAlta
     /** Salió y no hubo respuesta que leer: pudo crearse. */
     data object EnDuda : DesenlaceDeAlta
-    /** El SERVIDOR la rechazó y dijo por qué: no se creó nada. */
-    data class Rechazada(val mensaje: String) : DesenlaceDeAlta
+    /** El SERVIDOR la rechazó y dijo por qué: no se creó nada. [enLaPuerta]: sin permiso o sin sesión, ni siquiera miró la llave. */
+    data class Rechazada(val mensaje: String, val enLaPuerta: Boolean = false) : DesenlaceDeAlta
 }
 
 @Serializable
@@ -1242,7 +1242,7 @@ class InventoryRepository @Inject constructor(
                     DesenlaceDeAlta.Creada(json.decodeFromString(PurchaseOrder.serializer(), respuesta.getJSONObject("data").toString()))
                 // Sólo un 4xx con el texto del SERVIDOR dice «no se creó». Un 408 o un 429 no prueban nada: con la llave, reintentar es seguro.
                 code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true ->
-                    DesenlaceDeAlta.Rechazada(extractApiMessage(body, fallback = "No se pudo crear la orden ($code)"))
+                    DesenlaceDeAlta.Rechazada(extractApiMessage(body, fallback = "No se pudo crear la orden ($code)"), enLaPuerta = code == 401 || code == 403)
                 else -> DesenlaceDeAlta.EnDuda
             }
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -1334,7 +1334,8 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    private val envioDelCorreo by lazy { EnvioConLlave(clienteDelEnvio) }
+    // Sin caducidad aquí (Codex r16 #1): el SERVIDOR sabe si esa llave ya salió o ya no se puede repetir; una nueva mandaría otro correo.
+    private val envioDelCorreo by lazy { EnvioConLlave(clienteDelEnvio, vigenciaNanos = Long.MAX_VALUE) }
 
     /**
      * hz:99a60f18:D1 (founder, «A» y 15-dic): «Mandar por correo». La llave la pone y la conserva [EnvioConLlave]: con un envío en duda,
