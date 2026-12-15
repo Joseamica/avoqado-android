@@ -398,6 +398,7 @@ fun CheckoutScreen(
     var cuentaConSaldoPendiente by rememberSaveable { mutableStateOf<String?>(null) }
     var cuentaConSaldoVisible by rememberSaveable { mutableStateOf<String?>(null) }
     var cuentaQueQuedoAbierta by rememberSaveable { mutableStateOf<String?>(null) }
+    var saldoRegresado by rememberSaveable { mutableStateOf(false) }
     // hz:a5bfa5e4:D6 (plan B): del último abono con saldo, el `externalId` de su cuenta (para su comanda al quedar pagada) y lo que pagó.
     var externalIdDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
     /** Codex r3 #8: la cuenta de ese `externalId`. Otra cuenta que se abra aquí (un rechazo de otra venta) no hereda su folio. */
@@ -1445,9 +1446,16 @@ fun CheckoutScreen(
             onSalirConSaldoPendiente = { cuentaQueQuedoAbierta = id },
             onSalir = { cierre ->
                 cuentaConSaldoVisible = null; avisoDelAbono = null
+                saldoRegresado = cierre == com.avoqado.pos.payment.presentation.CierreDeCuenta.CANCELADA
                 if (cierre != com.avoqado.pos.payment.presentation.CierreDeCuenta.ABIERTA) externalIdDelAbono = null
             })
     }
+    if (saldoRegresado) AvoqadoSuccessToast(
+        message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO,
+        subtitle = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO_DETALLE,
+        onDismiss = { saldoRegresado = false },
+        durationMs = 4000L,
+    )
     cuentaQueQuedoAbierta?.takeIf { cuentaConSaldoVisible == null }?.let { id ->
         AvoqadoWarningToast(
             message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_QUEDO_ABIERTA,
@@ -1460,13 +1468,15 @@ fun CheckoutScreen(
     }
 
     consultaDeTarjeta?.takeIf { hojaDeTarjetas.mosaicoVisible }?.let { (venue, prueba) ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { consultaDeTarjeta = null },
+        // hz:7fab3d27:D1: la consulta arranca el cobro para leer el saldo y el cliente ve su propina; al cerrarla vuelve a ver su compra.
+        val cerrarLaConsulta = { consultaDeTarjeta = null; if (!showPaymentFlow) cartViewModel.refreshCustomerDisplay() }
+        androidx.compose.ui.window.Dialog(onDismissRequest = cerrarLaConsulta,
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
-                onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
+                onCerrar = cerrarLaConsulta, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
                     val desde = paymentFlowViewModel.toqueActual // D7 v21 (r22 #6): el toque de «Cobrar con esta», antes del refresco
