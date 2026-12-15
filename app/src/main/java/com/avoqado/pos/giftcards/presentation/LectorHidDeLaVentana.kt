@@ -40,7 +40,7 @@ internal class EnterDeLaPistola {
     fun ignorar(e: KeyEvent, hayDondeEscribir: Boolean): Boolean {
         val esEnter = e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER
         if (!esEnter) {
-            if (e.unicodeChar != 0) ultimaLetraMs = e.eventTime
+            if (e.unicodeChar > ' '.code) ultimaLetraMs = e.eventTime   // ni Tab ni espacio: con ellos se mueve una persona
             return false
         }
         if (e.action == KeyEvent.ACTION_DOWN) comido = !hayDondeEscribir && e.eventTime - ultimaLetraMs <= PEGADO_A_LAS_LETRAS_MS
