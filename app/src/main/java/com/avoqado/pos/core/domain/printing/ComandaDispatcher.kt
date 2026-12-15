@@ -119,12 +119,6 @@ class ComandaDispatcher @Inject constructor(
     val marchasEnVuelo = java.util.concurrent.ConcurrentHashMap<String, Job>()
 
     /**
-     * Los renglones que ya se marcharon («renglón|tiempo»): otro toque manda sólo lo nuevo, o todo marcado «REIMPRESIÓN».
-     * ponytail: sólo en memoria; al reabrir la app, el primer toque vuelve a salir sin la marca.
-     */
-    val marchados: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
-
-    /**
      * Etapa 3 del KDS (3.4): el ámbito de los despachos que NO pueden depender de una pantalla. Esta clase es
      * `@Singleton`, así que vive con la app. `Dispatchers.Default` y no `Main`: la impresión ya salta a su hilo, y así
      * las pruebas de JVM no necesitan un `Main` falso. El manejador sólo registra: `dispatch` no lanza por contrato,

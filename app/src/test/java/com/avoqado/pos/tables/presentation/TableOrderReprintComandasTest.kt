@@ -142,6 +142,9 @@ class TableOrderReprintComandasTest {
         override fun leer() = texto
         override fun escribir(texto: String): Boolean { this.texto = texto; return true }
         override fun borrar() { texto = null }
+        @Volatile var marchados = emptyList<String>()
+        override fun leerMarchados() = marchados
+        override fun escribirMarchados(llaves: List<String>) { marchados = llaves }
     }
 
     /** Marchar corre en el ámbito del despachador (otro hilo): se espera su aviso en vez de leerlo al instante. */
@@ -655,13 +658,13 @@ class TableOrderReprintComandasTest {
 
     /** Cocina ya recibió la suya y la app se cierra mientras insiste con Barra: al reabrir sólo falta Barra. */
     @Test
-    fun `si la app muere con Barra pendiente, en disco solo queda Barra - y tocar tras reabrir avisa POSIBLE REPETIDA`() = runTest {
+    fun `si la app muere con Barra pendiente, en disco solo queda Barra - y tocar tras reabrir manda solo Barra`() = runTest {
         esperaDelReintento = { kotlinx.coroutines.awaitCancellation() }
-        val tipos = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val estaciones = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             val planes = firstArg<List<TicketPlan>>()
-            tipos += arg<String>(3)
-            if (tipos.size > 1) ok(attempted = planes.size, printed = planes.size)
+            estaciones += planes.map { it.stationId }
+            if (estaciones.size > 1) ok(attempted = planes.size, printed = planes.size)
             else fallo(planes.filter { it.stationId == "st-barra" }, "Barra").copy(attempted = planes.size, printed = planes.size - 1)
         }
         val disco = discoEnMemoria()
@@ -677,20 +680,30 @@ class TableOrderReprintComandasTest {
         val otra = buildVm(items = dos, config = cocinaYBarra, catalogo = bebidas, comandasPendientes = alReabrir)
         otra.marcharCourse("Plato fuerte")
         esperarAviso(otra, "¡Marchando Plato fuerte!")
-        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte! · POSIBLE REPETIDA", tipos.last())
+        assertEquals(listOf<String?>("st-barra"), estaciones.last())
         assertTrue("el reloj ya no manda la vieja", alReabrir.vigentes().isEmpty())
     }
 
+    /** Una reimpresión que falla no borra que la primera sí salió. */
     @Test
-    fun `una impresion que nunca contesta no deja la hoja escondida para siempre`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
-        val pendientes = libreta()
-        buildVm(items = platoFuerte, comandasPendientes = pendientes).marcharCourse("Plato fuerte")
-        coVerify(timeout = 5_000, exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+    fun `si la reimpresion no encuentra impresora, la siguiente sigue diciendo REIMPRESION`() = runTest {
+        val tipos = java.util.concurrent.CopyOnWriteArrayList<String>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            tipos += arg<String>(3)
+            if (tipos.size == 2) ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("SIN ESTACIÓN"), skippedPlans = firstArg())
+            else ok(attempted = 1, printed = 1)
+        }
+        every { printerService.savedPrinters } returns MutableStateFlow(emptyList())
+        val vm = buildVm(items = platoFuerte, config = PrintConfig(), defaultKitchenPrinter = null)
 
-        val ahora = System.currentTimeMillis()
-        assertTrue(pendientes.vigentes(ahora + 60_000).isEmpty())
-        assertEquals(1, pendientes.vigentes(ahora + 11 * 60_000).size)
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        esperarQueTermine(vm, "Plato fuerte")
+        esperarAviso(vm, "No hay ninguna impresora de cocina configurada")
+        esperarQueTermine(vm, "Plato fuerte")
+        esperarAviso(vm, "Se reimprimió Plato fuerte en cocina")
+
+        assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte! · REIMPRESIÓN", tipos.last())
     }
 
     /** La app se cierra mientras insiste: la hoja ya estaba en disco y al reabrir el reloj la saca. */

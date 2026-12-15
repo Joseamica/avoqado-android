@@ -3176,7 +3176,7 @@ class TableOrderViewModel @Inject constructor(
         }
         val tiempo = course ?: "Inmediato"
         val sello = "¡MARCHAR $tiempo!"
-        val marchados = comandaDispatcher.marchados
+        val marchados = comandasPendientesStore.yaMarchados()
         val ids = courseItems.map { it.id }.toSet()
         val nuevos = courseItems.filterNot { "${it.id}|$tiempo" in marchados }
         // Algo de este tiempo sigue sin salir: se vuelve a mandar ESO, por el mismo ejecutor que el reloj. Mandar el tiempo completo
@@ -3203,17 +3203,8 @@ class TableOrderViewModel @Inject constructor(
         }
         // Ya había salido todo: es otra hoja de lo mismo y lo dice, para que la cocina no lo prepare dos veces.
         val repetida = nuevos.isEmpty()
-        // La app se reabrió con algo pendiente: ya no se sabe qué estación recibió la suya ni qué es nuevo. Sale el tiempo completo y
-        // lo advierte, en lugar de lo que estaba pendiente.
-        val enDuda = if (nuevos.size == courseItems.size) faltan else emptyList()
-        val marca = when {
-            repetida -> " · REIMPRESIÓN"
-            enDuda.isNotEmpty() -> " · POSIBLE REPETIDA"
-            else -> ""
-        }
         val envio = nuevos.ifEmpty { courseItems }
         val marcas = envio.map { "${it.id}|$tiempo" }.toSet()
-        marchados += marcas
         // Con esto sale sólo si no salió en el momento (la vuelve a mandar el reloj, otro toque o la app al reabrirse).
         val atrasada = listOf(
             com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + "ATRASADA · se pidió a las " +
@@ -3237,13 +3228,13 @@ class TableOrderViewModel @Inject constructor(
             pedidos = listOf(
                 com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
                     lines = lineas,
-                    orderType = "${session.etiqueta} · $sello$marca",
+                    orderType = "${session.etiqueta} · $sello" + if (repetida) " · REIMPRESIÓN" else "",
                     omitirSinComanda = true,
                     // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir sigue pendiente lo que falta.
                     alFaltar = { t ->
                         val hoja = t.copy(encabezado = atrasada)
                         comandasPendientesStore.apartar(hoja, reemplaza = apartado.getAndSet(hoja))
-                        enDuda.forEach { comandasPendientesStore.soltarSi(it) }
+                        comandasPendientesStore.marcarMarchados(marcas)
                     },
                 ),
             ),
@@ -3252,9 +3243,10 @@ class TableOrderViewModel @Inject constructor(
                 var visto = estado
                 if (estado !is com.avoqado.pos.printing.data.EstadoDeComanda.Insistiendo) {
                     visto = cerrarMarcha(apartado.get(), estado, atrasada)
-                    if (visto !is com.avoqado.pos.printing.data.EstadoDeComanda.Salio &&
+                    // Si es reimpresión, la primera sí salió: se sigue sabiendo.
+                    if (!repetida && visto !is com.avoqado.pos.printing.data.EstadoDeComanda.Salio &&
                         (visto as? com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio)?.let { it.trabajo != null || it.algoSalio } != true
-                    ) marchados -= marcas // no salió ni va a salir nada: el siguiente toque es el primero
+                    ) comandasPendientesStore.desmarcarMarchados(marcas) // no salió ni va a salir nada: el siguiente toque es el primero
                     // Ya hay respuesta: otro toque vuelve a servir aunque el reporte al SERVIDOR siga en camino (hasta 5 s sin internet).
                     enVuelo.remove(clave)
                 }

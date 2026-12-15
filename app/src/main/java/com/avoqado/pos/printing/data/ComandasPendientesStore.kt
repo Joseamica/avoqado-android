@@ -212,8 +212,6 @@ class ComandasPendientesStore @Inject constructor(
     fun vigentes(ahora: Long = System.currentTimeMillis()): List<EstadoDeComanda.NoSalio> = synchronized(cerrojo) {
         asegurarLeido(ahora)
         if (expirar(ahora) || discoAtrasado) persistir(ahora)
-        // Una impresión que nunca contestó (la integrada perdió su servicio a media hoja) no deja la comanda escondida para siempre.
-        entradas = entradas.map { if (it.enCurso && it.desde != null && ahora - it.desde > EN_CURSO_MAX_MS) it.copy(enCurso = false) else it }
         publicar()
         _pendientes.value
     }
@@ -515,6 +513,26 @@ class ComandasPendientesStore @Inject constructor(
         c.venueId == trabajo.venueId && c.orderNumber == trabajo.orderNumber && trabajo.planes.all { it in c.planes }
     }
 
+    private val marchados: LinkedHashSet<String> by lazy { LinkedHashSet(runCatching { almacen.leerMarchados() }.getOrDefault(emptyList())) }
+
+    /**
+     * Los renglones que ya se marcharon («renglón|tiempo», hz:d97109a2:D4), también tras reabrir la app: otro toque manda sólo lo
+     * nuevo, o todo marcado «REIMPRESIÓN». ponytail: guarda los últimos [MARCHADOS_MAX], más de un día de un restaurante.
+     */
+    fun yaMarchados(): Set<String> = synchronized(cerrojo) { marchados.toSet() }
+
+    fun marcarMarchados(llaves: Set<String>) = cambiarMarchados { it.removeAll(llaves); it.addAll(llaves) }
+
+    fun desmarcarMarchados(llaves: Set<String>) = cambiarMarchados { it.removeAll(llaves) }
+
+    private fun cambiarMarchados(cambio: (LinkedHashSet<String>) -> Unit) {
+        synchronized(cerrojo) {
+            cambio(marchados)
+            while (marchados.size > MARCHADOS_MAX) marchados.remove(marchados.first())
+            runCatching { almacen.escribirMarchados(marchados.toList()) }
+        }
+    }
+
     /** Vacía la libreta entera, en memoria y en disco (todas las sucursales). Lo normal es soltar UNA: [soltarSi]. */
     fun limpiar() = synchronized(cerrojo) {
         leidoDelDisco = true
@@ -525,14 +543,12 @@ class ComandasPendientesStore @Inject constructor(
     }
 
     private companion object {
-        /** Más que la insistencia más larga (6 intentos, varias impresoras mudas). Ver [vigentes]. */
-        private const val EN_CURSO_MAX_MS = 10 * 60 * 1000L
-
         /** Codex r2 #4: reintentos del borrado de las entregas de «Ya la canté» si la base tropieza. */
         val REINTENTOS_DEL_CIERRE_MS = listOf(1_000L, 5_000L, 30_000L)
         const val TAG = "ComandasPendientes"
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
+        const val MARCHADOS_MAX = 1_000
     }
 }
 
@@ -542,6 +558,9 @@ interface AlmacenDeTexto {
     /** @return `true` si de verdad quedó en disco — ver la nota de `commit()` vs `apply()`. */
     fun escribir(texto: String): Boolean
     fun borrar()
+    /** Sólo la libreta de comandas los guarda. Ver [ComandasPendientesStore.yaMarchados]. */
+    fun leerMarchados(): List<String> = emptyList()
+    fun escribirMarchados(llaves: List<String>) = Unit
 }
 
 class PrefsComoAlmacen(context: Context) : AlmacenDeTexto {
@@ -554,4 +573,6 @@ class PrefsComoAlmacen(context: Context) : AlmacenDeTexto {
     // del camino del cobro. Devuelve si de verdad quedó guardado.
     override fun escribir(texto: String): Boolean = prefs.edit().putString("ultima_no_salio", texto).commit()
     override fun borrar() { prefs.edit().remove("ultima_no_salio").commit() }
+    override fun leerMarchados(): List<String> = prefs.getString("marchados", null)?.lines().orEmpty()
+    override fun escribirMarchados(llaves: List<String>) { prefs.edit().putString("marchados", llaves.joinToString("\n")).commit() }
 }
