@@ -240,6 +240,22 @@ class AltaDeOrdenEnLaFichaTest {
     }
 
     @Test
+    fun `P1 Codex r17 4 - rechazada tras una duda con la hoja ya cerrada - no dice que no se creo`() = runTest(scheduler) {
+        val respuesta = CompletableDeferred<DesenlaceDeAlta>()
+        val seElimino = "La orden que guardaste se eliminó después. Revisa la lista."
+        responde(DesenlaceDeAlta.EnDuda)
+        val vm = viewModel()
+        vm.crear()
+        coEvery { repository.crearOrden(any(), any()) } coAnswers { respuesta.await() }
+
+        vm.reintentarOrden()
+        vm.cerrarNuevaOrden()
+        respuesta.complete(DesenlaceDeAlta.Rechazada(seElimino))
+
+        assertEquals("Orden de Proveedor: $seElimino", vm.errorMessage.value)
+    }
+
+    @Test
     fun `la respuesta que llega con otra sucursal no toca la pantalla`() = runTest(scheduler) {
         val respuesta = CompletableDeferred<DesenlaceDeAlta>()
         coEvery { repository.crearOrden(any(), any()) } coAnswers { respuesta.await() }

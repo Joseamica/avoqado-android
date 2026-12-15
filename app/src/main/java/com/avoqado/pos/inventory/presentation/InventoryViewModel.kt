@@ -778,6 +778,8 @@ class InventoryViewModel @Inject constructor(
                     // Cerró la hoja mientras viajaba: lo que pasó con esa orden se dice en la lista, no se pierde en silencio.
                     _errorMessage.value = when {
                         enDuda -> "No pudimos confirmar la orden de ${alta.proveedor}. Revisa la lista antes de crearla otra vez"
+                        // Tras un intento en duda, el motivo lo cuenta el SERVIDOR: pudo existir (Codex r17 #4).
+                        desenlace is DesenlaceDeAlta.Rechazada && alta.salio -> "Orden de ${alta.proveedor}: ${desenlace.mensaje}"
                         desenlace is DesenlaceDeAlta.Rechazada -> "La orden de ${alta.proveedor} no se creó. ${desenlace.mensaje}"
                         else -> "Sin conexión: la orden de ${alta.proveedor} no se creó"
                     }
