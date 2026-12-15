@@ -572,6 +572,8 @@ class TableOrderReprintComandasTest {
         esperarAviso(vm, "No salió la comanda de: Cocina")
         assertEquals(1, pendientes.pendientes.value.size)
 
+        // La cuenta se movió de mesa mientras tanto: sigue siendo la misma hoja pendiente.
+        tableSession.start(tableSession.current()!!.copy(tableNumber = "8"))
         prendida = true
         esperarQueTermine(vm, "Plato fuerte")
         esperarAviso(vm, "¡Marchando Plato fuerte!")
@@ -668,6 +670,22 @@ class TableOrderReprintComandasTest {
         puerta.complete(Unit)
 
         coVerify(timeout = 5_000, exactly = 2) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `el Marchando de una cuenta no sale encima de otra cuenta`() = runTest {
+        val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers { puerta.await(); ok(attempted = 1, printed = 1) }
+        val despachador = despachadorReal()
+        val vm = buildVm(items = platoFuerte, despachador = despachador)
+        vm.marcharCourse("Plato fuerte")
+        val enCamino = despachador.marchasEnVuelo.values.single()
+
+        tableSession.start(tableSession.current()!!.copy(orderId = "o2", orderNumber = "ORD-2"))
+        puerta.complete(Unit)
+        kotlinx.coroutines.runBlocking { enCamino.join() }
+
+        assertNull(vm.actionMessage.value)
     }
 
     @Test
