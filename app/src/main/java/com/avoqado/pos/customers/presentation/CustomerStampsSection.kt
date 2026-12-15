@@ -216,6 +216,14 @@ private fun AjustarSellosDialog(
             Text("Motivo", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
             AvoqadoPillTextField(value = motivo, onValueChange = { motivo = it.take(500); onEditar() }, placeholder = "Ej. Migración de sellos")
+            if (resultado == ResultadoDeAjuste.SinConfirmar) {
+                Text(
+                    "No se pudo confirmar si se guardó. Toca «Guardar» otra vez: no se suma dos veces.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm),
+                )
+            }
             if (sinRed) {
                 Text(TEXTO_SIN_RED, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             }

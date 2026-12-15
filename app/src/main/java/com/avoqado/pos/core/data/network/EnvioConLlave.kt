@@ -1,0 +1,116 @@
+package com.avoqado.pos.core.data.network
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
+
+/**
+ * hz:95925cb6:D3: un POST que el SERVIDOR reconoce por su `Idempotency-Key` (`conClave`): repetirlo con la misma llave contesta lo
+ * que ya se hizo, sin hacerlo otra vez ni pedir otro PIN. Sólo para rutas que leen esa llave.
+ *
+ * Si la respuesta se pierde, la pregunta la contesta el SERVIDOR, nunca la tablet comparando datos (podría tomar a otra persona, o
+ * la venta de otra caja). Se repite sola una vez, salvo que ya se haya esperado el plazo completo o que el envío llevara el PIN que
+ * pidió el propio [ForbiddenInterceptor] (ese token no está aquí: repetir sacaría otro teclado). Si sigue en duda,
+ * [Desenlace.SinConfirmar] y la llave se queda para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el
+ * formulario también.
+ */
+class EnvioConLlave(private val client: OkHttpClient) {
+    sealed interface Desenlace {
+        /** El SERVIDOR contestó, y eso es lo que pasó. */
+        data class Respondio(val codigo: Int, val cuerpo: String) : Desenlace
+
+        /** Se mandó y no sabemos si quedó. Nunca es «falló». */
+        data object SinConfirmar : Desenlace
+
+        /** Seguro no salió del aparato. */
+        data object NuncaSalio : Desenlace
+    }
+
+    private class Intento(val llave: String, val desdeNanos: Long)
+
+    /** Lo mandado que todavía no tiene una respuesta cierta: dirección y cuerpo → su llave. */
+    private val abiertos = ConcurrentHashMap<String, Intento>()
+
+    /** Reloj monotónico (las pruebas lo adelantan). */
+    internal var reloj: () -> Long = System::nanoTime
+
+    /**
+     * @param confirma ¿este cuerpo de un 2xx es el de NUESTRA ruta? Uno cortado o ajeno (la página de un WiFi con portal) no es un «sí».
+     * @param cabeceras las de la petición (sello, PIN del gerente…). Un [SesionCambiada] se relanza: entró otra persona.
+     */
+    suspend fun post(url: String, json: String, confirma: (String) -> Boolean, cabeceras: Request.Builder.() -> Unit = {}): Desenlace {
+        val firma = "$url\n$json"
+        val nuevo = Intento(UUID.randomUUID().toString(), reloj())
+        // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
+        val intento = abiertos.compute(firma) { _, v -> v?.takeIf { nuevo.desdeNanos - it.desdeNanos < VIGENCIA_NANOS } ?: nuevo }!!
+        val peticion = Request.Builder().url(url).apply(cabeceras)
+            .header("Idempotency-Key", intento.llave)
+            .post(json.toRequestBody("application/json".toMediaType()))
+            .build()
+        var pudoLlegar = intento !== nuevo
+        var repetir = true
+        for (vuelta in 1..2) {
+            if (vuelta == 2 && (!pudoLlegar || !repetir)) break
+            if (vuelta == 2) delay(ESPERA_MS)
+            try {
+                val (codigo, cuerpo, conPinDelInterceptor) = withContext(Dispatchers.IO) {
+                    client.newCall(peticion).execute().use {
+                        Triple(it.code, it.body?.string() ?: "", it.header(ForbiddenInterceptor.CON_AUTORIZACION_HEADER) != null)
+                    }
+                }
+                if (!dejaEnDuda(codigo, cuerpo, confirma, pudoLlegar)) {
+                    abiertos.remove(firma, intento)
+                    return Desenlace.Respondio(codigo, cuerpo)
+                }
+                pudoLlegar = true
+                repetir = !conPinDelInterceptor
+            } catch (e: SesionCambiada) {
+                throw e
+            } catch (e: IOException) {
+                if (e !is SesionSinRenovar && !nuncaSalio(e)) pudoLlegar = true
+                // Con el SERVIDOR colgado ya se esperó el plazo completo: no se espera otro igual.
+                repetir = e !is InterruptedIOException && !e.sinConfirmarTrasAutorizar()
+            }
+        }
+        if (pudoLlegar) return Desenlace.SinConfirmar
+        abiertos.remove(firma, intento)
+        return Desenlace.NuncaSalio
+    }
+
+    private fun dejaEnDuda(codigo: Int, cuerpo: String, confirma: (String) -> Boolean, yaPudoLlegar: Boolean): Boolean = when {
+        codigo == 408 || codigo >= 500 -> true
+        codigo in 200..299 -> !confirma(cuerpo)
+        // La primera con esta llave sigue en el SERVIDOR.
+        codigo == 409 -> "IDEMPOTENCY_IN_FLIGHT" in cuerpo
+        // Se contestan antes de mirar la llave: no dicen nada del envío anterior.
+        codigo == 401 || codigo == 429 -> yaPudoLlegar
+        else -> false
+    }
+
+    private companion object {
+        const val ESPERA_MS = 1_000L
+        const val VIGENCIA_NANOS = 10 * 60_000_000_000L
+    }
+}
+
+/**
+ * Seguro no salió del aparato: no conectó. Si OkHttp ya había intentado antes con otra conexión (`suppressed`), ese intento pudo
+ * llegar: entonces es dudosa. La marca del reenvío con el PIN (hz:a3cf9914:D28) no es otro intento.
+ */
+internal fun nuncaSalio(e: Throwable): Boolean = e.suppressed.none { it !== EnviadoConAutorizacion } && (
+    e is ConnectException || e is UnknownHostException || e is NoRouteToHostException ||
+        e is SSLHandshakeException || e is SSLPeerUnverifiedException
+    )

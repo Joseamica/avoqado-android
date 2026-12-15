@@ -1,0 +1,67 @@
+package com.avoqado.pos.core.data.network
+
+import kotlinx.coroutines.test.runTest
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import java.net.ConnectException
+import java.util.concurrent.TimeUnit
+
+/** hz:95925cb6:D3: los relojes de [EnvioConLlave]; lo demás lo prueban sus dos escritores (alta de cliente y sellos). */
+class EnvioConLlaveTest {
+    private lateinit var server: MockWebServer
+    private val cliente = OkHttpClient.Builder().retryOnConnectionFailure(false).readTimeout(300, TimeUnit.MILLISECONDS).build()
+    private val envio = EnvioConLlave(cliente)
+    private var ahora = 0L
+    private val corte = MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST)
+
+    @Before fun setUp() {
+        server = MockWebServer().also { it.start() }
+        envio.reloj = { ahora }
+    }
+
+    @After fun tearDown() = server.shutdown()
+
+    private suspend fun post() = envio.post(server.url("/x").toString(), "{}", confirma = { it == "ok" })
+    private fun llave() = server.takeRequest().getHeader("Idempotency-Key")
+
+    @Test fun `con el SERVIDOR colgado no se espera otro plazo igual`() = runTest {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        assertEquals(EnvioConLlave.Desenlace.SinConfirmar, post())
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `un 200 que no es de nuestra ruta no es un si, y conserva la llave`() = runTest {
+        for (ajeno in listOf("", "{}", "<html>WiFi</html>")) {
+            repeat(2) { server.enqueue(MockResponse().setBody(ajeno)) }
+            assertEquals(ajeno, EnvioConLlave.Desenlace.SinConfirmar, post())
+        }
+        server.enqueue(MockResponse().setBody("ok"))
+        assertEquals(EnvioConLlave.Desenlace.Respondio(200, "ok"), post())
+        assertEquals(1, List(7) { llave() }.toSet().size)
+    }
+
+    @Test fun `una llave en duda vale 10 minutos`() = runTest {
+        repeat(4) { server.enqueue(corte) }
+        post()
+        val primera = llave().also { llave() }
+        ahora = 11 * 60_000_000_000L
+        post()
+        assertNotEquals(primera, llave())
+    }
+
+    @Test fun `no conectar es que no salio, salvo que otro intento pudiera llegar`() {
+        assertTrue(nuncaSalio(ConnectException()))
+        assertTrue(nuncaSalio(ConnectException().apply { addSuppressed(EnviadoConAutorizacion) }))
+        assertFalse(nuncaSalio(ConnectException().apply { addSuppressed(java.io.IOException("unexpected end of stream")) }))
+        assertFalse(nuncaSalio(java.net.SocketTimeoutException()))
+    }
+}
