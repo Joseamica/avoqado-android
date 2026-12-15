@@ -1152,7 +1152,7 @@ class CobroRechazadoSinConfirmarTest {
             .replace(Regex("""\s+"""), "")
         assertFalse("una pantalla del cobro cierra sin borrar los apartados", codigo.contains("onCancel=onCancel,"))
         assertTrue(codigo.contains("if(viewModel.descartarApartadosDeEstaVenta())salirSinCobrar()"))
-        assertTrue(codigo.contains("valsalirSinCobrar:()->Unit={viewModel.alSalirSinCobrar();onCancel()}"))
+        assertTrue(codigo.contains("valsalirSinCobrar:()->Unit={viewModel.alSalirSinCobrar();onCancel();viewModel.quitarBotonesDelCliente()}"))
         // Con el efectivo en vuelo (o registrando el último pago) no se ofrece «Cancelar»; si no, cancela la venta.
         assertTrue(codigo.contains("registrandoUltimo||(currentStateas?PaymentFlowState.Processing)?.efectivoEnVuelo==true->nullelse->({viewModel.cancelarVenta()})"))
     }

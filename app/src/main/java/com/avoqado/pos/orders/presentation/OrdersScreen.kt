@@ -884,6 +884,13 @@ private fun OrderItemsSection(items: List<OrderDetailItem>) {
  */
 internal fun ivaAgregadoDeLaOrden(order: OrderDetail): Double? = order.addedTaxAmount?.takeIf { it > 0 }
 
+/**
+ * hz:bdaccc8f:D2: por qué una cuenta de $800 cobra $600: lo que la clienta pagó en línea al reservar. Null sin anticipo, con la llegada
+ * deshecha (0) o con un SERVIDOR viejo. Lo que falta lo dice sólo el botón «Cobrar», con su propia lectura (Codex r1 #1).
+ */
+internal fun importePagadoEnLinea(order: OrderDetail): String? =
+    order.pagadoEnLineaCents?.takeIf { it > 0 }?.let { "-$%,.2f".format(it / 100.0) }
+
 @Composable
 private fun OrderTotalsSection(order: OrderDetail) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
@@ -933,6 +940,9 @@ private fun OrderTotalsSection(order: OrderDetail) {
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colorScheme.onSurface,
                     )
+                }
+                importePagadoEnLinea(order)?.let {
+                    TotalRow(label = com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA, amount = it)
                 }
             }
         }

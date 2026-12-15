@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.lan.Apertura
 import com.avoqado.pos.core.data.lan.LeaseOutcome
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.ReceiptData
@@ -253,11 +254,33 @@ class TablesViewModel @Inject constructor(
      * @param hint qué HACER. El motivo dice qué pasó; con fila en la caja lo que
      *   hace falta es el siguiente movimiento.
      */
-    fun showError(text: String, hint: String? = null) {
+    fun showError(text: String, hint: String? = null,
+        /** hz:a3cf9914:D28: el fallo de la operación. Si se mandó con el PIN y perdió la respuesta, gris y se recarga el plano. */
+        causa: Throwable? = null) {
+        if (causa?.sinConfirmarTrasAutorizar() == true) { avisarSinConfirmar(); return }
         _actionMessage.value = text
         _actionIsError.value = true
         _actionEsAviso.value = false
         _actionHint.value = hint
+    }
+
+    /**
+     * hz:a3cf9914:D28: lo que se mandó con el PIN del gerente y perdió la respuesta. No se sabe si el SERVIDOR lo hizo: no es un
+     * fallo (gris) y el plano se recarga para enseñar cómo quedó. Lo decide cada resultado, sin bandera (r5 #2).
+     */
+    private fun avisarSinConfirmar() {
+        showAviso(com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
+        venueId?.let { vId -> viewModelScope.launch { repository.refresh(vId) } }
+    }
+
+    /** El fallo de una acción del plano ([TableActionState.Error]); con la [causa] sin confirmar (D28), aviso gris y recarga. */
+    private fun errorDelPlano(text: String, causa: Throwable? = null) {
+        if (causa?.sinConfirmarTrasAutorizar() == true) {
+            _actionState.value = TableActionState.Idle
+            avisarSinConfirmar()
+        } else {
+            _actionState.value = TableActionState.Error(text)
+        }
     }
 
     private val _actionIsError = MutableStateFlow(false)
@@ -513,7 +536,7 @@ class TablesViewModel @Inject constructor(
                         // intent al outbox (write-ahead), folio particionado, sesión
                         // con UUID local que el ack promoverá al id del server.
                         // Errores de NEGOCIO (403/409/4xx) NO abren offline.
-                        if (isNetworkError(e)) {
+                        if (isNetworkError(e) && !e.sinConfirmarTrasAutorizar()) {
                             var aperturaLocal: TableSession.Active? = null
                             try {
                                 val opened = openTableOffline(vId, table, covers, original, sessionEpoch, entradas, visitaNueva, nombreDeCuenta,
@@ -529,7 +552,7 @@ class TablesViewModel @Inject constructor(
                                 _actionState.value = TableActionState.Error("No se pudo guardar la mesa en este aparato. Libera espacio e inténtalo de nuevo.")
                             }
                         } else {
-                            _actionState.value = TableActionState.Error(friendlyTableError(e, "No se pudo abrir la mesa"))
+                            errorDelPlano(friendlyTableError(e, "No se pudo abrir la mesa"), e)
                         }
                     },
                 )
@@ -850,7 +873,7 @@ class TablesViewModel @Inject constructor(
                 },
                 onFailure = { e ->
                     repository.refresh(vId)
-                    _actionState.value = TableActionState.Error(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"))
+                    errorDelPlano(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), e)
                 },
             )
         }
@@ -899,8 +922,8 @@ class TablesViewModel @Inject constructor(
                     repository.refresh(vId)
                     // Un cobro con tarjeta vivo tiene texto propio: dice QUÉ hacer (cancelarlo o
                     // esperar), no sólo qué pasó.
-                    _actionState.value = TableActionState.Error(
-                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"),
+                    errorDelPlano(
+                        com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(e, "No se pudo cancelar la cuenta"), e,
                     )
                 },
             )
@@ -1002,6 +1025,8 @@ class TablesViewModel @Inject constructor(
     fun bulkAnular(seleccion: List<DiningTable>, reason: String,
         /** Ola 8: cuántas quedaron en la cola (se aplicarán al sincronizar); [onDone] cuenta en `ok` sólo las que el SERVIDOR ya hizo. */
         alEncolar: (Int) -> Unit = {},
+        /** hz:a3cf9914:D28: la primera que se mandó con el PIN y perdió la respuesta (no cuenta en `fail`); se entrega antes de [onDone]. */
+        alNoConfirmar: (Throwable) -> Unit = {},
         onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
@@ -1012,6 +1037,7 @@ class TablesViewModel @Inject constructor(
             // mesero sin su siguiente movimiento — y el motivo más probable es un cobro vivo.
             var primerMotivo: String? = null
             var enCola = 0
+            var sinConfirmar: Throwable? = null
             seleccion.forEach { foto ->
                 val table = conIdVigente(vId, foto)
                 val order = table.primaryCheck ?: return@forEach
@@ -1030,6 +1056,8 @@ class TablesViewModel @Inject constructor(
                         if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++
                     },
                     onFailure = { e ->
+                        // D28: la que se mandó con el PIN y perdió la respuesta no es fallida (no se sabe): se avisa aparte.
+                        if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e; return@fold }
                         fail++
                         if (primerMotivo == null) {
                             primerMotivo = com.avoqado.pos.core.data.network.ServerErrorText
@@ -1040,51 +1068,62 @@ class TablesViewModel @Inject constructor(
             }
             repository.refresh(vId)
             alEncolar(enCola)
+            sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail, primerMotivo)
         }
     }
 
     /** Asigna las cuentas de las mesas seleccionadas a otro mesero. D24: [alEncolar] cuenta las que quedaron en la cola sin red; `ok` sólo las que el SERVIDOR ya hizo. */
-    fun bulkAsignar(tables: List<DiningTable>, staffId: String, alEncolar: (Int) -> Unit = {}, onDone: (Int, Int) -> Unit) {
+    fun bulkAsignar(tables: List<DiningTable>, staffId: String, alEncolar: (Int) -> Unit = {},
+        /** hz:a3cf9914:D28: como en [bulkAnular]. */
+        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
         val vId = venueId ?: return
         viewModelScope.launch {
             var ok = 0
             var fail = 0
             var enCola = 0
+            var sinConfirmar: Throwable? = null
             tables.forEach { table ->
                 val order = table.primaryCheck ?: return@forEach
                 mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.assignOrder(vId, order.id, staffId) }.fold(
                     onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
-                    onFailure = { fail++ },
+                    onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
                 )
             }
             repository.refresh(vId)
             alEncolar(enCola)
+            sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail)
         }
     }
 
     /** Cortesía de la cuenta COMPLETA de cada mesa seleccionada. */
-    fun bulkCortesia(tables: List<DiningTable>, reason: String, onDone: (Int, Int) -> Unit) {
+    fun bulkCortesia(tables: List<DiningTable>, reason: String,
+        /** hz:a3cf9914:D28: como en [bulkAnular]. */
+        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
         val vId = venueId ?: return
         viewModelScope.launch {
             var ok = 0
             var fail = 0
+            var sinConfirmar: Throwable? = null
             tables.forEach { table ->
                 val order = table.primaryCheck ?: return@forEach
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { fail++; return@forEach }
                 mutarCuenta(vId, setOf(order.id)) { repository.compWholeOrder(vId, order.id, reason) }.fold(
                     onSuccess = { ok++ },
-                    onFailure = { fail++ },
+                    onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
                 )
             }
             repository.refresh(vId)
+            sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail)
         }
     }
 
     /** Mueve la cuenta de UNA mesa seleccionada a una mesa libre. */
-    fun bulkMover(source: DiningTable, targetTableId: String, onDone: (Boolean, String) -> Unit) {
+    fun bulkMover(source: DiningTable, targetTableId: String,
+        /** hz:a3cf9914:D28: se mandó con el PIN y perdió la respuesta; se entrega antes de su `onDone(false, …)`. */
+        alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Boolean, String) -> Unit) {
         val vId = venueId ?: return
         val order = source.primaryCheck ?: return
         val sessionEpoch = tableSession.contextoActual()
@@ -1097,7 +1136,10 @@ class TablesViewModel @Inject constructor(
                     onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta movida"
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                 },
-                onFailure = { e -> onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover")) },
+                onFailure = { e ->
+                    if (e.sinConfirmarTrasAutorizar()) alNoConfirmar(e)
+                    onDone(false, com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo mover"))
+                },
             )
         }
     }
@@ -1119,6 +1161,8 @@ class TablesViewModel @Inject constructor(
     fun bulkUnir(destino: DiningTable, origenes: List<DiningTable>,
         /** Ola 8: cuántas uniones quedaron en la cola; [onDone] cuenta en `ok` sólo las que el SERVIDOR ya hizo. */
         alEncolar: (Int) -> Unit = {},
+        /** hz:a3cf9914:D28: como en [bulkAnular]; las sin confirmar nunca cuentan como fallidas, tampoco en la salida anticipada. */
+        alNoConfirmar: (Throwable) -> Unit = {},
         onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         if (destino.primaryCheck == null) return
@@ -1137,6 +1181,9 @@ class TablesViewModel @Inject constructor(
             var fail = 0
             var enCola = 0
             var firstError: String? = null
+            // D28: las que se mandaron con el PIN y perdieron la respuesta: no son fallidas (no se sabe), se avisan aparte.
+            var sinConfirmar = 0
+            var primeraSinConfirmar: Throwable? = null
             // 🔴 TODAS las cuentas abiertas, no solo la "actual" de cada mesa.
             // Unir el cheque actual dejaba la mesa origen OCUPADA con sus otros
             // cheques —el server la re-apunta a una cuenta hermana— y entonces
@@ -1171,10 +1218,11 @@ class TablesViewModel @Inject constructor(
                 // cuántas sí entraron (nunca se junta una cuenta con efectivo sin subir).
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
                     discoParaFusionar))?.let { motivo ->
-                    fail = todas.size - ok - enCola
+                    fail = todas.size - ok - enCola - sinConfirmar
                     if (firstError == null) firstError = motivo
                     repository.refresh(vId)
                     alEncolar(enCola)
+                    primeraSinConfirmar?.let(alNoConfirmar)
                     onDone(ok, fail, firstError)
                     return@launch
                 }
@@ -1192,6 +1240,11 @@ class TablesViewModel @Inject constructor(
                         if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++
                     },
                     onFailure = { e ->
+                        if (e.sinConfirmarTrasAutorizar()) {
+                            sinConfirmar++
+                            if (primeraSinConfirmar == null) primeraSinConfirmar = e
+                            return@fold
+                        }
                         fail++
                         if (firstError == null) {
                             firstError = com.avoqado.pos.core.data.network.ServerErrorText
@@ -1202,6 +1255,7 @@ class TablesViewModel @Inject constructor(
             }
             repository.refresh(vId)
             alEncolar(enCola)
+            primeraSinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail, firstError)
         }
     }

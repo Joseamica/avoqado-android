@@ -420,9 +420,9 @@ class ReservationRepository @Inject constructor(
 
         /**
          * Seguro no salió del aparato: no conectó. Si OkHttp ya había intentado antes con otra conexión (`suppressed`), ese
-         * intento pudo llegar: entonces es dudosa.
+         * intento pudo llegar: entonces es dudosa. La marca del reenvío con el PIN (hz:a3cf9914:D28) no es otro intento.
          */
-        private fun nuncaSalio(e: Throwable): Boolean = e.suppressed.isEmpty() && (
+        private fun nuncaSalio(e: Throwable): Boolean = e.suppressed.none { it !== com.avoqado.pos.core.data.network.EnviadoConAutorizacion } && (
             e is ConnectException || e is UnknownHostException || e is NoRouteToHostException ||
                 e is SSLHandshakeException || e is SSLPeerUnverifiedException
             )

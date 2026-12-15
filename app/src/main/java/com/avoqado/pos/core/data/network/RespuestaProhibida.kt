@@ -3,6 +3,7 @@ package com.avoqado.pos.core.data.network
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.jsonObject
 
 /**
@@ -24,6 +25,13 @@ object RespuestaProhibida {
      */
     fun esFaltaDePermiso(cuerpo: String, permiso: String): Boolean =
         (objeto(cuerpo)?.get("required") as? JsonPrimitive)?.takeIf { it.isString }?.content == permiso
+
+    /**
+     * hz:a3cf9914:D28: ¿el «no» es de [permiso] y el SERVIDOR ofrece el PIN de gerente (`overridable`, el campo que lee el
+     * [ForbiddenInterceptor])? Sólo entonces un formulario con candado vuelve a pedir el PIN.
+     */
+    fun esRenovable(cuerpo: String, permiso: String): Boolean =
+        esFaltaDePermiso(cuerpo, permiso) && (objeto(cuerpo)?.get("overridable") as? JsonPrimitive)?.booleanOrNull == true
 
     /**
      * hz:5fad4f26:D7 (Codex r2): ¿el SERVIDOR negó el acceso? La falta de permiso de `checkPermission` (trae `required`) o el

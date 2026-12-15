@@ -454,14 +454,11 @@ fun TablesScreen(
                             showBulkUnir = false
                             val sources = seleccion.filter { it.claveDeSeleccion() != table.claveDeSeleccion() }
                             var enCola = 0
-                            viewModel.bulkUnir(table, sources, alEncolar = { enCola = it }) { ok, fail, err ->
+                            var sinConfirmar: Throwable? = null
+                            viewModel.bulkUnir(table, sources, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, err ->
                                 val msg = textoDeUnirLote(table.etiqueta, ok, enCola, fail, err)
                                 // Ola 8: lo encolado no se anuncia como hecho (aviso neutral).
-                                when {
-                                    fail > 0 -> viewModel.showError(msg)
-                                    enCola > 0 -> viewModel.showAviso(msg)
-                                    else -> viewModel.showMessage(msg)
-                                }
+                                viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
                                 exitSelection()
                             }
                         },
@@ -479,15 +476,12 @@ fun TablesScreen(
             onConfirm = { reason ->
                 showBulkAnular = false
                 var enCola = 0
-                viewModel.bulkAnular(seleccionDelDialogo, reason, alEncolar = { enCola = it }) { ok, fail, motivo ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkAnular(seleccionDelDialogo, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, motivo ->
                     val msg = textoDeAnularLote(ok, enCola, fail)
                     // El motivo de la primera que falló va como PISTA: con fila enfrente lo que
                     // hace falta es el siguiente movimiento, no sólo el conteo. Ola 8: lo encolado, aviso neutral.
-                    when {
-                        fail > 0 -> viewModel.showError(msg, motivo)
-                        enCola > 0 -> viewModel.showAviso(msg)
-                        else -> viewModel.showMessage(msg)
-                    }
+                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar, motivo)
                 }
                 exitSelection()
             },
@@ -500,9 +494,10 @@ fun TablesScreen(
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
-                viewModel.bulkCortesia(selectedOccupied, reason) { ok, fail ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkCortesia(selectedOccupied, reason, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
                     val msg = "$ok cuentas de cortesía" + (if (fail > 0) ", $fail fallaron" else "")
-                    if (fail > 0) viewModel.showError(msg) else viewModel.showMessage(msg)
+                    viewModel.avisoDeLote(msg, fail, 0, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -523,14 +518,11 @@ fun TablesScreen(
             onStaffSelected = { staff ->
                 showBulkAsignar = false
                 var enCola = 0
-                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }) { ok, fail ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
                     val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail)
                     // D24: lo encolado (sin red) es aviso neutral, no «asignadas»; un rechazo, fallo.
-                    when {
-                        fail > 0 -> viewModel.showError(msg)
-                        enCola > 0 -> viewModel.showAviso(msg)
-                        else -> viewModel.showMessage(msg)
-                    }
+                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -554,10 +546,11 @@ fun TablesScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     showBulkMover = false
-                                    viewModel.bulkMover(source, t.id) { ok, msg ->
-                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo.
+                                    var sinConfirmar: Throwable? = null
+                                    viewModel.bulkMover(source, t.id, alNoConfirmar = { sinConfirmar = it }) { ok, msg ->
+                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo. D28: sin confirmar, gris.
                                         when {
-                                            !ok -> viewModel.showError(msg)
+                                            !ok -> viewModel.showError(msg, causa = sinConfirmar)
                                             msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> viewModel.showAviso(msg)
                                             else -> viewModel.showMessage(msg)
                                         }
@@ -645,6 +638,17 @@ internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int)
 internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String =
     listOfNotNull("$ok canceladas".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
+/**
+ * El aviso de un lote del plano (Unir, Anular, Cortesía, Asignar). hz:a3cf9914:D28: gana el fallo real (Dudas #8); si sólo quedó alguna
+ * sin confirmar (se mandó con el PIN y se perdió la respuesta), [TablesViewModel.showError] con su causa lo dice en gris y recarga.
+ */
+internal fun TablesViewModel.avisoDeLote(msg: String, fail: Int, enCola: Int, sinConfirmar: Throwable?, motivo: String? = null) = when {
+    fail > 0 -> showError(msg, motivo)
+    sinConfirmar != null -> showError(msg, causa = sinConfirmar)
+    enCola > 0 -> showAviso(msg)
+    else -> showMessage(msg)
+}
 
 /** Ola 8: el resultado de «Unir»; lo encolado no se anuncia como unido. La etiqueta del destino ya dice «Mesa 7», «Bar 1» o «Juan». */
 internal fun textoDeUnirLote(destino: String, ok: Int, enCola: Int, fail: Int, err: String?): String = when {
