@@ -171,7 +171,7 @@ fun MoreMenuScreen(
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
     var showArticles by remember { mutableStateOf(false) }
-    var showCustomers by remember { mutableStateOf(false) }
+    var showCustomers by rememberSaveable { mutableStateOf(false) }
     // Guardable: girar la tablet recrea la Activity y cerraba el formulario (y con él «Imprimir comprobante»). Codex r5.
     var showLogWaste by rememberSaveable { mutableStateOf(false) }
     var showPendingWaste by remember { mutableStateOf(false) }
