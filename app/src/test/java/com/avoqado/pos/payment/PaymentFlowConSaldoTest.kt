@@ -137,6 +137,7 @@ class PaymentFlowConSaldoTest {
         runBlocking { withTimeout(5000) { cerrarScopes() } }
         server.shutdown();System.clearProperty("avoqado.test.baseUrl")
     }
+    private val pantallaDelCliente by lazy { com.avoqado.pos.customerdisplay.CustomerDisplayState() } // después de que la regla ponga Dispatchers.Main
     internal fun vm(orderId:String?=null, flags:Set<String> = emptySet(), efectivoReal:Boolean=false,
         colaDeMesas:com.avoqado.pos.core.data.sync.SyncOutbox=mockk(relaxed=true), alFrenarPorDescuento:() -> Unit = {}, cliente:String?=null):PaymentFlowViewModel {
         coEvery {terminal.fetchOnlineTerminals(any())} returns TerminalListResult.Success(emptyList())
@@ -167,7 +168,7 @@ class PaymentFlowConSaldoTest {
             paymentSyncService=mockk(relaxed=true),cashDrawerRepository=mockk(relaxed=true),kdsRepository=mockk(relaxed=true),
             kdsOrderBus=mockk(relaxed=true),printerService=impresora,secureStorage=storage,
             comandaDispatcher=comandas,comandasPendientesStore=mockk(relaxed=true),replayDeComandas=mockk(relaxed=true),
-            customerDisplay=com.avoqado.pos.customerdisplay.CustomerDisplayState(),areaTicketRepository=areas,
+            customerDisplay=pantallaDelCliente,areaTicketRepository=areas,
             cancelacionDeCobro=mockk(relaxed=true),savedStateHandle=androidx.lifecycle.SavedStateHandle(),tableSession=session,
             syncOutbox=colaDeMesas,connectivityMonitor=network,cobroConSaldo=coordinator,tarjetasRepository=repo,
             rolesDeSaldo=roles,cobrosLocalesDeSaldo=local,productsRepository=productos)
@@ -1752,6 +1753,22 @@ class PaymentFlowConSaldoTest {
         assertTrue(lineasDeLaComanda().isEmpty())
         coVerify(exactly=0) { impresora.autoPrintReceipt(any()) }
         assertEquals("o",subject.cobroParcialConSaldo?.orderId)
+    }
+
+    /** El cliente no lee «¡Gracias por tu compra!» ni el QR de un ticket cuando todavía debe: ve lo que falta. Al pagar todo, sí. */
+    @Test fun trasUnAbonoElClienteVeLoQueFaltaYNoElGracias()=runTest {
+        cart=CartState(items=listOf(CartItem(id="line",type=CartItemType.ProductItem("catalog"),name="Servicio",unitPrice=10000)))
+        val subject=vm();server.enqueue(response(body=success(20)))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerContent.Total(totalCents=2000,etiqueta="Falta por pagar"),pantallaDelCliente.content.value)
+    }
+    @Test fun siElSaldoPagaTodoElClienteSiVeElGracias()=runTest {
+        cart=CartState(items=listOf(CartItem(id="line",type=CartItemType.ProductItem("catalog"),name="Servicio",unitPrice=8000)))
+        val subject=vm();server.enqueue(response(body=success(0)))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        runCurrent() // sin avanzar el reloj: el «Gracias» se quita solo a los 30 s
+        assertTrue(pantallaDelCliente.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Done)
     }
 
     /**

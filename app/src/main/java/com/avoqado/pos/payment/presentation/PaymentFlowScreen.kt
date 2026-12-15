@@ -947,6 +947,7 @@ fun PaymentFlowScreen(
                             viewModel.consumeCompletion()?.let(onPaymentCommitted)
                             alSaltarReciboDeSaldo?.invoke(abonoConSaldo)
                             onDone()
+                            viewModel.quitarBotonesDelCliente() // «Falta por pagar» no se queda en la pantalla del cliente si nadie sigue cobrando.
                         }
                     }
                 } else {

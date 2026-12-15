@@ -1992,8 +1992,11 @@ class PaymentFlowViewModel @Inject constructor(
                         message = "Procesando tu pago…",
                     )
 
-                is PaymentFlowState.Success ->
-                    com.avoqado.pos.customerdisplay.CustomerContent.Done(
+                // hz:a5bfa5e4:D6: un abono con saldo no es la compra terminada: ni «Gracias» ni QR; el cliente ve lo que falta.
+                is PaymentFlowState.Success -> cobroParcialConSaldo?.takeIf { it.orderRemaining > 0 }?.let {
+                    com.avoqado.pos.customerdisplay.CustomerContent.Total(
+                        totalCents = it.orderRemaining.toString().moneyToCents(), etiqueta = "Falta por pagar")
+                } ?: com.avoqado.pos.customerdisplay.CustomerContent.Done(
                         totalCents = st.totalAmount,
                         // La URL del backend si vino; si no, se arma contra el DASHBOARD.
                         // Sin llave de recibo no se dibuja QR: mejor nada que un
