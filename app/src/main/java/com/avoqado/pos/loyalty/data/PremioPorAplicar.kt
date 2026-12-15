@@ -116,6 +116,9 @@ fun queFaltaAlPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents:
 enum class EstadoDelPremio { APLICA, POR_CONFIRMAR, FALTA }
 
 fun estadoDelPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): EstadoDelPremio {
+    // Codex rumbo A r1 #9: el combo lo confirma la cotización del SERVIDOR. Sólo ordena el escaneo (`premioParaOfrecer`); el combo
+    // se sigue aplicando y cotizando igual (`premioAplica` lee `queFaltaAlPremio`, no esto).
+    if (esCombo(premio.partes)) return EstadoDelPremio.POR_CONFIRMAR
     val lectura = leerPremio(premio, items, baseCents) ?: return EstadoDelPremio.APLICA
     return when {
         lectura.faltantes.isNotEmpty() -> EstadoDelPremio.FALTA

@@ -276,6 +276,22 @@ class PremioPorAplicarTest {
         assertNull(premioParaOfrecer(emptyList(), emptyList()))
     }
 
+    /** Codex rumbo A r1 #9: la caja ya no lee el combo (lo confirma la cotización): nunca le gana a un premio de una parte que sí aplica. */
+    @Test
+    fun `P2 un combo anterior no esconde un premio de una parte que si aplica, y solo el combo se ofrece`() {
+        val combo = ScannedReward(id = "rw-combo", rewardLabel = "Gel y limonada", rewardType = "FREE_PRODUCT", parts = listOf(
+            ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel"), ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")))
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+        val pan = ScannedReward(id = "rw-pan", rewardLabel = "Pan gratis", rewardType = "FREE_PRODUCT",
+            parts = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val cuenta = listOf(producto("p-gel", 8000), producto("p-cafe", 4500))
+
+        assertEquals(cafe, premioParaOfrecer(listOf(combo, cafe), cuenta))
+        assertEquals("sólo el combo: el combo", combo, premioParaOfrecer(listOf(combo), cuenta))
+        assertEquals("el combo antes que uno al que le falta su producto", combo, premioParaOfrecer(listOf(combo, pan), cuenta))
+        assertNull("y el combo sigue aplicando: lo confirma la cotización", queFaltaAlPremio(combo.comoPremioPorAplicar(), cuenta, baseCents = 0))
+    }
+
     @Test
     fun `un premio con partes ilegibles no se ofrece ni se estima como lo mas caro`() {
         val roto = ScannedReward(id = "rw-roto", rewardLabel = "Roto", rewardType = "FREE_PRODUCT", partsUnreadable = true)
@@ -354,7 +370,8 @@ class PremioPorAplicarTest {
         val unCafe = listOf(producto("p-cafe", 4500))
         assertNull(queFaltaAlPremio(dosDeCafe, unCafe, baseCents = 4500))
         assertEquals(0, premioEstimadoCents(dosDeCafe, unCafe + producto("p-cafe", 4500).copy(id = "l-cafe-2"), baseCents = 9000))
-        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.APLICA, com.avoqado.pos.loyalty.data.estadoDelPremio(dosDeCafe, unCafe, 4500))
+        // Codex rumbo A r1 #9: el escaneo lo pone POR CONFIRMAR (lo confirma la cotización); se sigue aplicando (abajo).
+        assertEquals(com.avoqado.pos.loyalty.data.EstadoDelPremio.POR_CONFIRMAR, com.avoqado.pos.loyalty.data.estadoDelPremio(dosDeCafe, unCafe, 4500))
         val carrito = CartState(items = unCafe, pendingStampReward = dosDeCafe)
         assertTrue("aplica: lo decide el SERVIDOR al cotizar", carrito.comboQueAplica)
         assertTrue(carrito.comboSinCotizar)

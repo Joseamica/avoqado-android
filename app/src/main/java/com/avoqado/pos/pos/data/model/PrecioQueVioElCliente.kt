@@ -222,8 +222,9 @@ const val CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA =
  * decide si el dinero entra por fuera: ahí no viaja, v35), sin renglones de promoción (el SERVIDOR los
  * reparte a su modo) y con la hora del catálogo en todo producto (sin ella no puede nombrar un precio cambiado). v27 («1 · candado»):
  * viaja en CADA «Cobrar», también en el que sigue a un 409: el 201 siempre es el total que vio la cajera.
+ * Rumbo A (Codex rumbo A r1 #1): con el combo cotizado el total ya es del SERVIDOR, así que viaja también con promociones.
  */
-fun totalQueVioElCliente(cart: CartState): Int? = cart.totalCents.takeIf {
+fun totalQueVioElCliente(cart: CartState): Int? = cart.desgloseDelCombo?.totalCents ?: cart.totalCents.takeIf {
     cart.pendingStampReward != null && cart.premioAplica && cart.stampRewardCents > 0 && renglonesCompletos(cart)
 }
 

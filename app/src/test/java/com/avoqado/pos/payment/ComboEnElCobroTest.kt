@@ -1351,6 +1351,70 @@ class ComboEnElCobroTest {
         assertTrue(paymentViewModel.debeSalir.value)
     }
 
+    /** Codex rumbo A r1 #1: con una promoción de otros productos, el alta del combo también manda el total que vio el cliente. */
+    @Test
+    fun `P1 Rumbo A - con una promocion en la venta el alta del combo manda el total de la cotizacion, con tarjeta y en efectivo`() = runTest {
+        val pedidos = mutableListOf<CreateOrderRequest>()
+        coEvery {
+            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        } returns alta(comboCanjeado(debe = 10000))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns TerminalPaymentResult.Error("Tarjeta rechazada")
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        val promocion = base.copy(id = "l-promo", type = CartItemType.ProductItem("p-cafe"), unitPrice = 5000,
+            promotionInstanceId = "pi-1", promotionId = "promo-1", promotionGroupId = "g", promotionOptionId = "o")
+        fun venta(id: String) = CartState(items = cuentaDelCombo + promocion, pendingStampReward = gelYLimonada, identidadDeVenta = id)
+            .cotizado(11500, com.avoqado.pos.loyalty.data.RespuestaDeCotizacion(rewardId = "rw1", aplica = true,
+                desglose = com.avoqado.pos.loyalty.data.DesgloseDelCombo(26500, 0, 11500, 10000)))
+        assertFalse(com.avoqado.pos.pos.data.model.renglonesCompletos(venta("a")))
+
+        cobrarConTarjeta(venta("a"))
+        advanceUntilIdle()
+        cobrarEnEfectivo(venta("b"))
+        advanceUntilIdle()
+
+        assertEquals(listOf<Int?>(10000, 10000), pedidos.map { it.stampRewardExpectedTotal })
+        assertEquals("sin los precios de extras: la cotización tampoco los mandó", listOf(false, false), pedidos.map { it.preciosDeExtras })
+    }
+
+    /** Codex rumbo A r1 #2: el combo cobrado por fuera de la caja lo dice; en la caja viaja el total esperado y no la marca. */
+    @Test
+    fun `P1 Rumbo A - Ya pago de otra forma con combo manda la marca y no el total, efectivo y terminal al reves, sin combo nunca`() = runTest {
+        val pedidos = mutableListOf<CreateOrderRequest>()
+        coEvery {
+            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        } returns alta(comboCanjeado(debe = 10000))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns TerminalPaymentResult.Error("Tarjeta rechazada")
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null))
+        fun venta(id: String) = CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada, identidadDeVenta = id)
+            .cotizado(11500, com.avoqado.pos.loyalty.data.RespuestaDeCotizacion(rewardId = "rw1", aplica = true,
+                desglose = com.avoqado.pos.loyalty.data.DesgloseDelCombo(21500, 0, 11500, 10000)))
+        fun yaPago(carrito: CartState) {
+            paymentViewModel.startPaymentFlow(carrito)
+            paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+            paymentViewModel.confirmManualChoice(
+                com.avoqado.pos.payment.domain.ManualPaymentChoice.Fixed(com.avoqado.pos.payment.domain.ManualPaymentMethod.TRANSFER),
+            )
+        }
+
+        yaPago(venta("a"))
+        advanceUntilIdle()
+        cobrarEnEfectivo(venta("b"))
+        advanceUntilIdle()
+        cobrarConTarjeta(venta("c"))
+        advanceUntilIdle()
+        yaPago(CartState(items = cuentaDelCombo, identidadDeVenta = "d"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(true, false, false, false), pedidos.map { it.stampRewardPaidOutside })
+        assertEquals(listOf<Int?>(null, 10000, 10000, null), pedidos.map { it.stampRewardExpectedTotal })
+    }
+
     @Test
     fun `Rumbo A - el 409 de precio con combo cierra el cobro y la correccion va al carrito, que cotiza otra vez`() = runTest {
         altaFalla(OrderRepository.ServerException(409, "El precio de algunos productos cambió.", codigo = "ORDER_PRICE_CHANGED",

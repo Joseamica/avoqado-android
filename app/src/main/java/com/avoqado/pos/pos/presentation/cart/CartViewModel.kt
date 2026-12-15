@@ -1122,7 +1122,9 @@ class CartViewModel @Inject constructor(
         premioTrasSalir: com.avoqado.pos.pos.data.model.PremioTrasSalir?,
     ) {
         val estabaAbierto = cobroAbierto
-        if (estabaAbierto && correccion != null) delCobro { aplicarTotalCambiado(correccion) }
+        if (estabaAbierto && correccion != null) delCobro {
+            if (_cartState.value.premioEsCombo) aplicarTotalCambiadoDelCombo(correccion) else aplicarTotalCambiado(correccion)
+        }
         cobroAbierto = false
         premioTrasSalir?.let { tras ->
             val s = _cartState.value
@@ -1806,6 +1808,22 @@ class CartViewModel @Inject constructor(
             c.total.cambiosDePrecio, descuentosCambiados, delPremio ?: com.avoqado.pos.pos.data.model.AVISO_SIN_NADA_QUE_TOMAR.takeIf { sinSalida },
             antes.totalCents, despues.totalCents,
         )
+    }
+
+    /**
+     * 🔴 DINERO. Rumbo A (Codex rumbo A r1 #1): el 409 de total de una venta con combo. El total lo dice la cotización, no la regla del
+     * carrito: se toman los precios y descuentos que nombró, el premio se queda y la cotización se vence (`cerrarCobro`), así que el
+     * siguiente «Cobrar» cotiza otra vez. Nunca «Quita el premio…»: con un combo, volver a cotizar ES la salida.
+     */
+    private fun aplicarTotalCambiadoDelCombo(c: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro) {
+        val antes = _cartState.value
+        if (antes.identidadDeVenta != c.identidadDeVenta) return
+        val conPrecios = antes.conPreciosDelServidor(c.total.cambiosDePrecio, congelar = false)
+        _cartState.value = conPrecios.copy(items = com.avoqado.pos.pos.data.model.conDescuentosVigentes(conPrecios.items, c.total.descuentos).first)
+        refreshProducts()
+        val precios = c.total.cambiosDePrecio.filter { it.displayedUnitPriceCents != it.unitPriceCents }
+        _avisoDelTotal.value = if (precios.isEmpty()) com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO
+        else com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(precios)
     }
 
     fun descartarAvisoDelPremio() {
@@ -3573,20 +3591,29 @@ class CartViewModel @Inject constructor(
             }
             val nueva = com.avoqado.pos.loyalty.data.CotizacionDelCombo(huella, s.identidadDeVenta, premio.id, System.nanoTime())
             when (r) {
-                is com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Lista -> escribirCotizacion(ahora, nueva.copy(respuesta = r.respuesta))
+                // Codex rumbo A r1 #8: con precios que la caja no tenía, su total no es el de este carrito: no se guarda, como el 409.
+                is com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Lista -> if (r.respuesta.priceChanges.isEmpty()) {
+                    escribirCotizacion(ahora, nueva.copy(respuesta = r.respuesta))
+                } else {
+                    corregirPreciosDelCombo(ahora, r.respuesta.priceChanges)
+                }
                 is com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.SinRespuesta -> escribirCotizacion(ahora, nueva.copy(
                     fallo = if (r.sinRed) com.avoqado.pos.payment.data.model.MENSAJE_PREMIO_SIN_RED else com.avoqado.pos.loyalty.data.COMBO_SIN_CALCULAR,
                 ))
                 is com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Rechazo -> if (r.cambiosDePrecio.isEmpty()) {
                     escribirCotizacion(ahora, nueva.copy(fallo = r.mensaje))
                 } else {
-                    // 409 de precio: el patrón del carrito (precios sin congelar, catálogo nuevo, aviso); «Cobrar» vuelve a cotizar.
-                    _cartState.update { if (it === ahora) it.conPreciosDelServidor(r.cambiosDePrecio, congelar = false) else it }
-                    refreshProducts()
-                    _avisoDelPremio.value = com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(r.cambiosDePrecio)
+                    corregirPreciosDelCombo(ahora, r.cambiosDePrecio)
                 }
             }
         }
+    }
+
+    /** El patrón del 409 de precio en el carrito (precios sin congelar, catálogo nuevo, aviso), sin guardar cotización; «Cobrar» vuelve a cotizar. */
+    private fun corregirPreciosDelCombo(leido: CartState, cambios: List<com.avoqado.pos.pos.data.model.CambioDePrecio>) {
+        _cartState.update { if (it === leido) it.conPreciosDelServidor(cambios, congelar = false) else it }
+        refreshProducts()
+        _avisoDelPremio.value = com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(cambios)
     }
 
     /** La escribe sólo sobre el carrito que se leyó (ninguna escritura se coló entre leerlo y escribirla). */

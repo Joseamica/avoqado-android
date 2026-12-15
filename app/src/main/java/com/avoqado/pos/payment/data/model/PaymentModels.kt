@@ -300,6 +300,12 @@ data class CreateOrderRequest(
      */
     val stampRewardExpectedTotal: Int? = null,
     /**
+     * Rumbo A (Codex rumbo A r1 #2, hz:ca384958:D3): el alta de mostrador con premio COMBO cuyo dinero entró por fuera de la caja («Ya pagó
+     * de otra forma» o un tipo sin cajón). El SERVIDOR no rechaza «Usar sin …» con el dinero ya recibido. Sólo lo pone
+     * `conTotalQueVioElCliente`: ni la cotización ni `pay-new-order` ni la cola lo llevan.
+     */
+    val stampRewardPaidOutside: Boolean = false,
+    /**
      * D7 (r13 #1): la venta de mostrador con premio cobrada en la caja (no «Ya pagó de otra forma» ni un tipo sin cajón) manda el
      * precio de cada extra que vio el cliente (`displayedModifierPrices`), con o sin el total. No viaja ni se guarda: sólo lo lee
      * `createOrder` al armar el cuerpo. Cobrado por fuera, el dinero ya entró: un extra corregido cambiaría lo que se registra.

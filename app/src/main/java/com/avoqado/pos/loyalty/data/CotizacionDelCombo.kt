@@ -54,6 +54,11 @@ data class RespuestaDeCotizacion(
     val regala: List<RegaloDelCombo> = emptyList(),
     val faltantes: List<FaltanteDelCombo> = emptyList(),
     val usarSin: UsarSinDelCombo? = null,
+    /**
+     * Codex rumbo A r1 #8: los precios que el SERVIDOR usó y la caja no tenía (formato del 201 del alta). Con alguno, esta cotización no
+     * se guarda: el carrito toma los precios y «Cobrar» cotiza otra vez. Un SERVIDOR anterior no lo manda.
+     */
+    val priceChanges: List<com.avoqado.pos.pos.data.model.CambioDePrecio> = emptyList(),
 )
 
 /**
@@ -99,6 +104,9 @@ const val COMBO_CARRITO_VIEJO = "Este carrito es de una versión anterior: vuelv
 
 /** A3: la venta dejó de tener su cotización dentro del cobro (la restauró el saldo, cambiaron precios): el cobro se cierra. */
 const val COMBO_TOCA_COBRAR_OTRA_VEZ = "Toca «Cobrar» otra vez"
+
+/** El 409 `ORDER_TOTAL_CHANGED` de una venta con combo sin precios que tomar (Codex rumbo A r1 #1): se cotiza otra vez. */
+const val COMBO_TOTAL_CAMBIO = "El total cambió. $COMBO_TOCA_COBRAR_OTRA_VEZ."
 
 /** Por qué el combo no se cotiza todavía (el renglón lo dice), o null. */
 fun comboNoSeCotiza(s: CartState): String? = when {

@@ -48,6 +48,18 @@ class CotizacionDelComboTest {
         assertEquals("Gel", q.regala.single().producto)
     }
 
+    /** Codex rumbo A r1 #8: los precios que el SERVIDOR usó y la caja no tenía, con el formato del 201 del alta (`priceChanges`). */
+    @Test
+    fun `200 con priceChanges los lee dentro de la cotizacion o junto a ella, y sin ellos la lista va vacia`() {
+        val cambio = """{"externalId":"l-gel","productId":"p-gel","productName":"Gel","catalogAt":null,"displayedUnitPriceCents":10000,"unitPriceCents":8000}"""
+        val dentro = leer(200, """{"success":true,"quote":{"rewardId":"rw1","aplica":true,"priceChanges":[$cambio]}}""")
+        val junto = leer(200, """{"success":true,"quote":{"rewardId":"rw1","aplica":true},"priceChanges":[$cambio]}""")
+        val sin = leer(200, """{"success":true,"quote":{"rewardId":"rw1","aplica":true}}""")
+
+        for (r in listOf(dentro, junto)) assertEquals(8000, (r as ResultadoDeCotizacion.Lista).respuesta.priceChanges.single().unitPriceCents)
+        assertEquals(emptyList<Any>(), (sin as ResultadoDeCotizacion.Lista).respuesta.priceChanges)
+    }
+
     @Test
     fun `P1 sin respuesta del SERVIDOR - 503 ocupado, 5xx, 429 o basura - es Reintentar, nunca un no`() {
         assertEquals(ResultadoDeCotizacion.SinRespuesta(false), leer(503, """{"code":"STAMP_QUOTE_BUSY","message":"Ocupado"}"""))

@@ -313,6 +313,36 @@ class CombosEnElCarritoTest {
         assertEquals(com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(listOf(cambio)), vm.avisoDelPremio.value)
     }
 
+    /**
+     * Codex rumbo A r1 #8: el DUEÑO bajó el Pan de $100 a $80 y la caja todavía tiene $100. La cotización con `priceChanges` no se guarda
+     * (la pantalla del cliente inventaría un «Descuento $20»): el carrito toma el precio, avisa y «Cobrar» cotiza con el precio nuevo.
+     */
+    @Test
+    fun `P1 una cotizacion con priceChanges corrige el carrito, avisa y no se guarda`() {
+        val vm = createViewModel()
+        vm.addProduct(gel)
+        vm.addProduct(limonada)
+        vm.addProduct(pan)
+        val lineaDelPan = vm.cartState.value.items.first { (it.type as? CartItemType.ProductItem)?.productId == "p-pan" }.id
+        val cambio = com.avoqado.pos.pos.data.model.CambioDePrecio(
+            externalId = lineaDelPan, productId = "p-pan", productName = "Pan", displayedUnitPriceCents = 10000, unitPriceCents = 8000)
+        contesta(completo.copy(desglose = DesgloseDelCombo(19500, 0, 11500, 8000), priceChanges = listOf(cambio)))
+        val recargas = vm.recargasDelCatalogo.value
+        vm.setPendingStampReward(gelYLimonada)
+
+        val s = vm.cartState.value
+        assertEquals(8000, s.items.first { it.id == lineaDelPan }.unitPrice)
+        assertNull("no se guarda: su total no es el de este carrito", s.cotizacionDelCombo)
+        assertEquals(0, s.descuentoDeCuentaMostradoCents)
+        assertEquals(com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(listOf(cambio)), vm.avisoDelPremio.value)
+        assertEquals("y baja el catálogo nuevo", recargas + 1, vm.recargasDelCatalogo.value)
+
+        contesta(completo.copy(desglose = DesgloseDelCombo(19500, 0, 11500, 8000)))
+        assertTrue("«Cobrar» cotiza con el precio nuevo", vm.comboDetieneElCobro())
+        assertEquals(8000, vm.cartState.value.totalCents)
+        assertEquals(0, vm.cartState.value.descuentoDeCuentaMostradoCents)
+    }
+
     // MARK: - aplica:false, «Agregar …» y «Usar sin …» (A3c)
 
     @Test
@@ -489,6 +519,60 @@ class CombosEnElCarritoTest {
         assertEquals("el premio sigue", "rw1", s.pendingStampReward?.id)
         assertNull(s.cotizacionDelCombo)
         assertEquals(com.avoqado.pos.loyalty.data.COMBO_TOCA_COBRAR_OTRA_VEZ, vm.avisoDelPremio.value)
+    }
+
+    private fun totalCambiado(venta: String, precios: List<com.avoqado.pos.pos.data.model.CambioDePrecio> = emptyList()) =
+        com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro(venta, com.avoqado.pos.pos.data.model.TotalCambiado(
+            premioAplicado = true, premioCents = 11500, motivoDelPremio = null, descuentos = emptyList(), cambiosDePrecio = precios))
+
+    /** Codex rumbo A r1 #1: el 409 `ORDER_TOTAL_CHANGED` de una venta con combo (también con promociones). */
+    @Test
+    fun `P1 el 409 del total con un combo deja el premio, vence la cotizacion y el siguiente Cobrar cotiza, nunca Quita el premio`() {
+        val vm = completoEnElCarrito()
+        cotizaciones(1)
+        vm.abrirCobro()
+        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta), premioTrasSalir = null)
+
+        val s = vm.cartState.value
+        assertEquals("el premio sigue", "rw1", s.pendingStampReward?.id)
+        assertNull(s.cotizacionDelCombo)
+        assertEquals(com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO, vm.avisoDelTotal.value)
+        assertTrue("«Cobrar» no abre y cotiza otra vez", vm.comboDetieneElCobro())
+        cotizaciones(2)
+        assertFalse(vm.comboDetieneElCobro())
+    }
+
+    @Test
+    fun `el 409 del total con un combo y precios nuevos corrige el carrito y dice el aviso de precios`() {
+        val vm = completoEnElCarrito()
+        val lineaDelGel = vm.cartState.value.items.first { (it.type as? CartItemType.ProductItem)?.productId == "p-gel" }.id
+        val cambio = com.avoqado.pos.pos.data.model.CambioDePrecio(
+            externalId = lineaDelGel, productId = "p-gel", productName = "Gel", displayedUnitPriceCents = 8000, unitPriceCents = 9000)
+        vm.abrirCobro()
+        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta, listOf(cambio)), premioTrasSalir = null)
+
+        val s = vm.cartState.value
+        assertEquals(9000, s.items.first { it.id == lineaDelGel }.unitPrice)
+        assertEquals("rw1", s.pendingStampReward?.id)
+        assertTrue(s.comboSinCotizar)
+        assertEquals(com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(listOf(cambio)), vm.avisoDelTotal.value)
+    }
+
+    /**
+     * Codex rumbo A r1 #4: «Cobrar con esta tarjeta» en la venta A con el combo sin cotizar: el cobro no se abre y la tarjeta no se queda,
+     * así el «Cobrar» de la venta B no abre «Pagar con saldo» con la tarjeta de A. La regla es la de `CheckoutScreen` (sin el combo de excepción).
+     */
+    @Test
+    fun `P1 Cobrar con esta tarjeta con el combo sin cotizar no deja la tarjeta elegida para otra venta`() {
+        coEvery { ordenes.cotizarCombo(any(), any()) } returns ResultadoDeCotizacion.SinRespuesta(sinRed = false)
+        val vm = completoEnElCarrito()
+        assertTrue(vm.cartState.value.comboSinCotizar)
+
+        val abrio = !vm.comboDetieneElCobro()
+        assertFalse("el cobro de A no se abre", abrio)
+        assertFalse(com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(cobroAbierto = abrio, esperaElMotivo = false))
+        assertTrue("con el cobro abierto sí", com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(true, false))
+        assertTrue("y esperando el motivo de ESTE cobro", com.avoqado.pos.pos.presentation.checkout.seQuedaLaTarjetaElegida(false, true))
     }
 
     @Test

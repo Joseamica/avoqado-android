@@ -1472,12 +1472,7 @@ fun CheckoutScreen(
                         // se le pone encima a ése.
                         if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@respuesta }
                         tarjetaPreseleccionada = it; consultaDeTarjeta = null; proceedToPayment()
-                        // D9 (Codex r3 #3): si una puerta frenó el cobro (el teclado del gerente, un aviso), la tarjeta no se queda
-                        // elegida para el siguiente «Cobrar», que puede ser de otra venta. La ventana del motivo sigue con ESTE cobro
-                        // al tocar «Continuar» (r4 #2): ahí se conserva. Rumbo A (A3b): también mientras se cotiza el combo de ESTA venta.
-                        if (!showPaymentFlow && motivosPorPedir == null && !cartViewModel.cartState.value.comboSinCotizar) {
-                            tarjetaPreseleccionada = null
-                        }
+                        if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null)) tarjetaPreseleccionada = null
                     } }
                 })
         }
@@ -3739,3 +3734,10 @@ internal fun textoDeCodigoDesconocido(codigo: String, puedeCrear: Boolean): Stri
 
 /** El botón del aviso de código desconocido: «Crear nuevo» sólo a quien puede dar de alta; a los demás, cerrar (D4). PURA. */
 internal fun botonDeCodigoDesconocido(puedeCrear: Boolean): String = if (puedeCrear) "Crear nuevo" else "Entendido"
+
+/**
+ * «Cobrar con esta tarjeta» (D9 Codex r3 #3; rumbo A, Codex rumbo A r1 #4): la tarjeta elegida sólo se queda si el cobro de ESTA venta se
+ * abrió o espera su motivo (la ventana sigue con este cobro, r4 #2). Si una puerta lo frenó (el PIN del gerente, un aviso, la cotización
+ * del combo), se suelta: el siguiente «Cobrar» puede ser de otra venta y abriría «Pagar con saldo» con la tarjeta de otra clienta. PURA.
+ */
+internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Boolean): Boolean = cobroAbierto || esperaElMotivo

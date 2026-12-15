@@ -430,9 +430,12 @@ class OrderRepository @Inject constructor(
                 return runCatching {
                     val raiz = errorParserJson.parseToJsonElement(body).jsonObject
                     val quote = (raiz["quote"] ?: raiz["data"])?.takeIf { it is JsonObject } ?: raiz
-                    com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Lista(
-                        errorParserJson.decodeFromJsonElement(com.avoqado.pos.loyalty.data.RespuestaDeCotizacion.serializer(), quote),
-                    )
+                    val r = errorParserJson.decodeFromJsonElement(com.avoqado.pos.loyalty.data.RespuestaDeCotizacion.serializer(), quote)
+                    // Codex rumbo A r1 #8: `priceChanges` dentro de la cotización o junto a ella.
+                    val junto = (raiz["priceChanges"] as? JsonArray)?.takeIf { quote !== raiz && r.priceChanges.isEmpty() }
+                    com.avoqado.pos.loyalty.data.ResultadoDeCotizacion.Lista(junto?.let {
+                        r.copy(priceChanges = errorParserJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(CambioDePrecio.serializer()), it))
+                    } ?: r)
                 }.getOrElse { sinRespuesta }
             }
             if (code !in 400..499 || code == 429 || isTransient4xx(code, contentType, ngrokError, body)) return sinRespuesta
@@ -1090,6 +1093,8 @@ class OrderRepository @Inject constructor(
                     // D7 (hz:ca384958:D7): el total que vio el cliente. Si el SERVIDOR calcula otro, no crea nada y contesta 409
                     // `ORDER_TOTAL_CHANGED`. Nunca en la cola: esa venta ya ocurrió.
                     request.stampRewardExpectedTotal?.takeIf { it >= 0 && !isOfflineReplay }?.let { put("stampRewardExpectedTotal", it) }
+                    // Rumbo A (Codex rumbo A r1 #2): el combo cobrado por fuera de la caja. Sólo `true`; nunca en la cola.
+                    if (request.stampRewardPaidOutside && !isOfflineReplay) put("stampRewardPaidOutside", true)
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }

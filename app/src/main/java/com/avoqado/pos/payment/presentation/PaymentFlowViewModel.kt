@@ -1242,13 +1242,16 @@ class PaymentFlowViewModel @Inject constructor(
      * D7: el pedido de mostrador con premio lleva el total que vio el cliente (o null, y sale como hoy) si se cobra en la caja. El que entra
      * por fuera («Ya pagó de otra forma» o un tipo que no abre el cajón) sale como en `develop`, sin total ni extras: el dinero ya entró y
      * un 409 lo dejaría sin registrar (v35, decisión del founder: A). El precio de los extras sólo viaja con el total y si este SERVIDOR ya
-     * mostró que revisa (v32, r33 #2).
+     * mostró que revisa (v32, r33 #2). Rumbo A: y con todos los renglones completos, la misma condición que la cotización del combo.
      */
     private fun conTotalQueVioElCliente(pedido: CreateOrderRequest, cart: CartState, porFuera: Boolean): CreateOrderRequest {
         val total = com.avoqado.pos.pos.data.model.totalQueVioElCliente(cart)?.takeIf { !porFuera }
         return pedido.copy(
             stampRewardExpectedTotal = total,
-            preciosDeExtras = total != null && com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor,
+            preciosDeExtras = total != null && com.avoqado.pos.pos.data.model.renglonesCompletos(cart) &&
+                com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor,
+            // Codex rumbo A r1 #2: el combo cobrado por fuera lo dice; en la caja viaja el total, no la marca.
+            stampRewardPaidOutside = porFuera && cart.premioEsCombo,
         )
     }
 
