@@ -296,6 +296,97 @@ class AtajosDelCobroEnLaEscenaTest {
         runOnIdle { assertEquals("SPEI", (cobro.manual as com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender).option.name) }
     }
 
+    /** D27: venta de $100 + $10 de propina, con dos tipos «sin propina» (uno es tarjeta) y uno que sí la lleva. */
+    @Composable
+    private fun SelectorConPropina(cobro: Cobro, propina: Int = 1_000) = PaymentMethodSelectionScreen(
+        paymentContext = PaymentContext(subtotalCents = 10_000, tipCents = propina, totalCents = 10_000 + propina),
+        onMethodSelected = { cobro.metodo = it },
+        onCancel = { cobro.cancelado++ },
+        onManualMethodSelected = { cobro.manual = it },
+        tenderTypes = listOf(
+            tipoDelNegocio("Vale", "OTHER").copy(captureTip = false),
+            tipoDelNegocio("Terminal del banco", "CREDIT_CARD").copy(captureTip = false),
+            tipoDelNegocio("SPEI", "BANK_TRANSFER"),
+        ),
+    )
+
+    private val sinPropinaTitulo = "Esta forma de pago no lleva propina"
+    private val sinPropinaBoton = "Registrar \$100.00 sin propina"
+
+    @Test fun `P1 D27 una forma sin propina avisa antes de registrar, y «Elegir otra forma» regresa a la hoja`() = runComposeUiTest {
+        val cobro = Cobro()
+        setContent { EnWindowsConPantalla { SelectorConPropina(cobro) } }
+        onNodeWithText("Ya pagó de otra forma").performClick()
+        assertEquals("cada renglón «sin propina» dice lo que se registraría", 2,
+            onAllNodesWithText("Sin propina: se registran \$100.00").fetchSemanticsNodes().size)
+        onNodeWithText("Vale").performClick()
+        onNodeWithText(sinPropinaTitulo).assertExists()
+        onNodeWithText("El cliente dejó \$10.00 de propina. Con «Vale» se registran \$100.00 y la propina no queda en la venta.").assertExists()
+        onNodeWithText("¿Cómo pagó el cliente?").assertDoesNotExist()
+        runOnIdle {
+            assertNull(cobro.manual)
+            assertFalse(AtajosDeTeclado.atender(Key.F4)); assertFalse(AtajosDeTeclado.atender(Key.Escape))
+        }
+
+        onNodeWithText("Elegir otra forma").performClick()
+        onNodeWithText(sinPropinaTitulo).assertDoesNotExist()
+        onNodeWithText("¿Cómo pagó el cliente?").assertExists()
+        runOnIdle { assertNull(cobro.manual); assertEquals(0, cobro.cancelado) }
+
+        onNodeWithText("Vale").performClick()
+        // Registra dinero: en Windows Enter y Espacio no la pican.
+        onNodeWithText(sinPropinaBoton).performSemanticsAction(SemanticsActions.RequestFocus)
+        onNodeWithText(sinPropinaBoton).performKeyInput { pressKey(Key.Enter); pressKey(Key.Spacebar) }
+        runOnIdle { assertNull(cobro.manual) }
+        onNodeWithText(sinPropinaBoton).performClick()
+        onNodeWithText(sinPropinaTitulo).assertDoesNotExist()
+        onNodeWithText("¿Cómo pagó el cliente?").assertDoesNotExist()
+        runOnIdle {
+            val elegido = cobro.manual as com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender
+            assertEquals("Vale", elegido.option.name)
+            assertTrue(elegido.sinPropina)
+        }
+    }
+
+    @Test fun `P1 D27 una tarjeta sin propina hace las dos preguntas, una tras otra, y la segunda dice lo que se registra`() = runComposeUiTest {
+        val cobro = Cobro()
+        val aviso = com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado
+        setContent { EnWindowsConPantalla { SelectorConPropina(cobro) } }
+        onNodeWithText("Ya pagó de otra forma").performClick()
+        onNodeWithText("Terminal del banco").performClick()
+        onNodeWithText(sinPropinaTitulo).assertExists()
+        onNodeWithText(aviso.TITULO).assertDoesNotExist()
+
+        onNodeWithText(sinPropinaBoton).performClick()
+        onNodeWithText(sinPropinaTitulo).assertDoesNotExist()
+        onNodeWithText(aviso.TITULO).assertExists()
+        runOnIdle { assertNull(cobro.manual) }
+
+        onNodeWithText(aviso.registrar("\$100.00")).performClick()
+        runOnIdle {
+            val elegido = cobro.manual as com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender
+            assertEquals("Terminal del banco", elegido.option.name)
+            assertTrue(elegido.sinPropina)
+        }
+    }
+
+    @Test fun `D27 sin propina, o con una forma que sí la lleva, se registra al primer toque`() = runComposeUiTest {
+        val cobro = Cobro()
+        var propina by mutableStateOf(1_000)
+        setContent { EnWindowsConPantalla { SelectorConPropina(cobro, propina) } }
+        fun elegido() = cobro.manual as com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender
+        onNodeWithText("Ya pagó de otra forma").performClick()
+        onNodeWithText("SPEI").performClick()
+        runOnIdle { assertEquals("SPEI", elegido().option.name); assertFalse(elegido().sinPropina) }
+
+        runOnIdle { propina = 0 }
+        onNodeWithText("Ya pagó de otra forma").performClick()
+        assertEquals(2, onAllNodesWithText("Forma de pago del negocio · sin propina").fetchSemanticsNodes().size)
+        onNodeWithText("Vale").performClick()
+        onNodeWithText(sinPropinaTitulo).assertDoesNotExist()
+        runOnIdle { assertEquals("Vale", elegido().option.name); assertFalse(elegido().sinPropina) }
+    }
+
     @Test fun `P1 en Windows Enter y Espacio no pican Reintentar del error de pago, y Cancelar sí responde`() = runComposeUiTest {
         var reintentos = 0
         var cancelado = 0
