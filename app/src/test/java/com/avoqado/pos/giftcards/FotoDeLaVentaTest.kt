@@ -91,7 +91,10 @@ class FotoDeLaVentaTest {
             "autorizacionDeCuenta" -
             // D21 (hz:a3cf9914:D21): la generación del PIN de cuenta es de ESA venta, como el PIN: la restaurada estrena identidad y
             // un PIN que llegue en camino se descarta por la identidad, así que la cuenta vuelve a empezar en 0.
-            "generacionDelPinDeCuenta"
+            "generacionDelPinDeCuenta" -
+            // Rumbo A (hz:ca384958:D3): la cotización del combo es de ESA venta y sus entradas: la restaurada nace sin ella y «Cobrar»
+            // la vuelve a pedir (el cobro sale al carrito si llega sin cotización). La huella es su caché.
+            "cotizacionDelCombo" - "huellaDeLaCotizacion\$delegate"
         val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento") -
             // D19 (Codex r8 #2): dice de qué app es la FOTO (si ya conocía la «Compra mínima»), no es un dato del carrito.
             "minimoConocido"
