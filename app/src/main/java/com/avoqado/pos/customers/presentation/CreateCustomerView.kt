@@ -57,11 +57,11 @@ import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 
 /**
  * ¿Se puede guardar el alta? Con [requirePhone] (el saldo a favor se usa con el teléfono, spec §4) pide nombre Y un teléfono de 10 a 15 dígitos (la misma regla de «Guardar teléfono»);
- * sin él, basta un dato, como siempre.
+ * sin él, el teléfono o el correo: el SERVIDOR no guarda a nadie sin uno de los dos (hz:95925cb6:D3).
  */
 internal fun puedeGuardarCliente(firstName: String, lastName: String, phone: String, email: String, requirePhone: Boolean): Boolean =
     if (requirePhone) (firstName.isNotBlank() || lastName.isNotBlank()) && telefonoValido(phone)
-    else firstName.isNotBlank() || lastName.isNotBlank() || phone.isNotBlank() || email.isNotBlank()
+    else phone.isNotBlank() || email.isNotBlank()
 
 /** W-1 (A5): con teléfono obligatorio, lo tecleado que todavía no alcanza se marca (la ayuda «10 a 15 dígitos» dice por qué). */
 internal fun telefonoIncompleto(phone: String, requirePhone: Boolean): Boolean =
@@ -313,7 +313,7 @@ fun CreateCustomerView(
                 onValueChange = { phone = it },
                 // W-1 (A5): con teléfono obligatorio (saldo a favor) se marca y se dice qué pide, para que «Guardar» en gris se entienda.
                 label = { Text(if (requirePhone) "Teléfono *" else "Teléfono") },
-                supportingText = if (requirePhone) { { Text(TextosCambio.TELEFONO_DIGITOS) } } else null,
+                supportingText = { Text(if (requirePhone) TextosCambio.TELEFONO_DIGITOS else "Escribe el teléfono o el correo") },
                 isError = telefonoIncompleto(phone, requirePhone),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -337,7 +337,7 @@ fun CreateCustomerView(
 
     desenlace?.error?.let { motivo ->
         AvoqadoDialog(
-            title = "No se pudo crear el cliente",
+            title = if (desenlace.enDuda) "No se pudo confirmar" else "No se pudo crear el cliente",
             onDismiss = { onAlta(null) },
             actionButton = {
                 PrimaryButton(
