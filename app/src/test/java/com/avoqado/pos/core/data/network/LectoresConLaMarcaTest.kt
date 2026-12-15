@@ -1,6 +1,15 @@
 package com.avoqado.pos.core.data.network
 
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.reservations.data.PendingReservationActionDao
+import com.avoqado.pos.reservations.data.ReservationApi
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.transactions.presentation.formatRefundError
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.Headers.Companion.headersOf
 import org.junit.Assert.assertEquals
@@ -12,6 +21,8 @@ import retrofit2.Response
 import java.io.IOException
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import javax.net.ssl.SSLHandshakeException
 
 /**
  * hz:a3cf9914:D28: la marca de «se reenvió con el PIN y se perdió la respuesta» viaja en `suppressed` de la MISMA excepción. Los
@@ -80,5 +91,38 @@ class LectoresConLaMarcaTest {
     @Test
     fun `otro error cualquiera no es sin confirmar`() {
         assertFalse(IllegalStateException("x").sinConfirmarTrasAutorizar())
+    }
+
+    /**
+     * Revisión de la Tarea 5: las reservas leen `suppressed` para saber si OkHttp ya probó otra conexión (ese intento pudo llegar:
+     * dudosa). La marca sola no es otro intento: una escritura de reserva que se reenvía con el PIN y no conecta sigue siendo «sin red».
+     */
+    @Test
+    fun `reservas - la marca sola no vuelve dudosa una peticion que no conecto, otro intento de OkHttp si`() = runTest {
+        val api: ReservationApi = mockk()
+        val dao: PendingReservationActionDao = mockk { every { pendingCount() } returns kotlinx.coroutines.flow.flowOf(0) }
+        val red: ConnectivityMonitor = mockk { every { isOnline() } returns true }
+        val repo = ReservationRepository(api, dao, red)
+        coEvery { api.releer(any()) } returns Result.failure(IOException("sin relectura en esta prueba"))
+        val noConecto: List<() -> IOException> = listOf(
+            { ConnectException("Failed to connect") },
+            { UnknownHostException("api") },
+            { SSLHandshakeException("handshake") },
+        )
+        for (nueva in noConecto) {
+            val otroIntento = { e: IOException -> e.apply { addSuppressed(ConnectException("ruta anterior")) } }
+            val casos = listOf(
+                "sin nada" to (nueva() to ReservationRepository.OfflineRequiredException::class.java),
+                "sólo la marca" to (marcada(nueva()) to ReservationRepository.OfflineRequiredException::class.java),
+                "otro intento de OkHttp" to (otroIntento(nueva()) to ReservationRepository.UnknownOutcomeException::class.java),
+                "otro intento y la marca" to (marcada(otroIntento(nueva())) to ReservationRepository.UnknownOutcomeException::class.java),
+            )
+            for ((caso, par) in casos) {
+                val (falla, esperada) = par
+                coEvery { api.confirm("r1", any()) } returns Result.failure(falla)
+                val e = repo.runAction("r1", ReservationAction.CONFIRM).exceptionOrNull()
+                assertTrue("${falla.javaClass.simpleName} $caso: $e", esperada.isInstance(e))
+            }
+        }
     }
 }
