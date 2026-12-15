@@ -186,7 +186,7 @@ class ComandaDispatcher @Inject constructor(
             pedidos.size > 1 -> { _ -> true }
             else -> { _ -> false }
         }
-        suspend fun mandar(pedido: Pedido, turno: TurnoDeTiempo) {
+        suspend fun despacharTiempo(pedido: Pedido, turno: TurnoDeTiempo) {
             // I-2 de la revisión (ronda 1): sin esta guarda, un `dispatch` que revienta se llevaba entre pies a
             // TODOS los pedidos que seguían — el `for` moría ahí y el único rastro quedaba en el log del
             // `CoroutineExceptionHandler` de arriba. `dispatch` está documentado como que no lanza, pero
@@ -230,7 +230,7 @@ class ComandaDispatcher @Inject constructor(
         supervisorScope {
             val tiempos = pedidos.map { pedido ->
                 val turno = TurnoDeTiempo(ocupadas)
-                val tiempo = launch { try { mandar(pedido, turno) } finally { turno.intentado.complete(Unit) } }
+                val tiempo = launch { try { despacharTiempo(pedido, turno) } finally { turno.intentado.complete(Unit) } }
                 turno.intentado.await()
                 turno to tiempo
             }
@@ -350,8 +350,6 @@ class ComandaDispatcher @Inject constructor(
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
         /** La config de toda la ronda ([despacharEnFondo], Codex 3.6 #4): no se refresca ni se relee la vigente. */
         configDeLaRonda: PrintConfig? = null,
-        /** El lugar de este tiempo en su ronda ([despacharEnFondo], hz:d97109a2:D6). `null` = insiste de corrido, como siempre. */
-        turno: TurnoDeTiempo? = null,
         /** Lo que lee la pantalla de cocina arriba («Mesa 8»); `null` = [orderType]. Ver [Pedido]. */
         etiquetaPantalla: String? = null,
         /** El tiempo de estos renglones en la pantalla de cocina («Aperitivos»). */
@@ -380,6 +378,8 @@ class ComandaDispatcher @Inject constructor(
          * callarSinCocina = false`: quita lo de «Sin comanda» pero no esconde un fallo). Default `null` = [omitirSinComanda], lo de siempre (no un default derivado: MockK lo registra como `eq(<azar>)` y vuelve flaky los stubs con `any()`).
          */
         callarSinCocina: Boolean? = null,
+        /** El lugar de este tiempo en su ronda ([despacharEnFondo], hz:d97109a2:D6). `null` = insiste de corrido, como siempre. */
+        turno: TurnoDeTiempo? = null,
     ): EstadoDeComanda? {
         // Sin renglones no hay nada que imprimir — y nos ahorramos hasta el refresh, igual que el
         // mostrador, que salía antes de tocar la red. No es un guard de configuración: es que
