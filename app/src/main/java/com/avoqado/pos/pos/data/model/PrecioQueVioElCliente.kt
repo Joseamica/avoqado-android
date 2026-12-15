@@ -166,15 +166,18 @@ data class TotalCambiadoDelCobro(
     val identidadDeVenta: String,
     val total: TotalCambiado,
     /**
-     * Dirección B (hz:ca384958:D3): el total que vio el cliente, si ya lo pagó por fuera de la caja (null = se cobraba aquí): el aviso dice
-     * que ESE pago no se registró. Lo trae el cobro: al salir el alta, el carrito vivo ya no tiene la cotización (Codex r5 #1).
+     * Dirección B (hz:ca384958:D3): lo que el cliente ya pagó por fuera de la caja, con su propina (null = se cobraba aquí): el aviso dice
+     * que ESE pago no se registró. Lo trae el cobro: al salir el alta, el carrito vivo ya no tiene la cotización (Codex r5 #1, r6 #1).
      */
     val pagadoPorFueraCents: Int? = null,
+    val propinaPorFueraCents: Int = 0,
 )
 
 /** El aviso del 409 de una venta con combo que el cliente ya pagó por fuera: nada se registró y la diferencia se arregla con él. */
-fun avisoDePagoPorFueraSinRegistrar(totalAntesCents: Int): String =
-    "El total ya no es ${formatMoneyFromCents(totalAntesCents)} y el pago que ya hizo el cliente todavía no se registra. " +
+fun avisoDePagoPorFueraSinRegistrar(pagadoCents: Int, propinaCents: Int): String =
+    "El total ya no es ${formatMoneyFromCents(pagadoCents)}" +
+        (if (propinaCents > 0) " (con ${formatMoneyFromCents(propinaCents)} de propina)" else "") +
+        " y el pago que ya hizo el cliente todavía no se registra. " +
         "Toca «Cobrar» otra vez y arregla con el cliente sólo la diferencia."
 
 /**

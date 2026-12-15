@@ -1625,6 +1625,25 @@ class ComboEnElCobroTest {
         assertEquals("sin saldo pendiente", 0, paymentViewModel.consumeCompletion()!!.remainingBalanceCents)
     }
 
+    /** Codex r6 #1: la hoja dijo «Se registra $110.00» (con $10 de propina) y eso transfirió la clienta: es lo que cita el aviso. */
+    @Test
+    fun `P1 Direccion B - por fuera con propina el aviso lleva lo que pago la clienta con todo y propina`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        val a = pagosPorFuera(altas = listOf(otroTotal()))
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        assertTrue("montaje: pide propina", paymentViewModel.state.value is PaymentFlowState.CollectingTip)
+        paymentViewModel.submitTip(1000)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        yaPagoDeOtraForma()
+        advanceUntilIdle()
+
+        assertEquals("el total de D7 sigue sin propina", listOf<Int?>(10000), a.pedidos.map { it.stampRewardExpectedTotal })
+        val corregido = requireNotNull(paymentViewModel.tomarTotalCambiado())
+        assertEquals(11000 to 1000, corregido.pagadoPorFueraCents to corregido.propinaPorFueraCents)
+    }
+
     /** Dirección B: el 409 de PRECIO por fuera con combo también cierra el cobro y va al carrito, que cotiza otra vez (como en efectivo). */
     @Test
     fun `P1 Direccion B - por fuera con combo y el 409 de precio - la correccion va al carrito`() = runTest {

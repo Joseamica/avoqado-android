@@ -1141,7 +1141,7 @@ class CartViewModel @Inject constructor(
             val pagado = correccion.pagadoPorFueraCents
             if (pagado != null && s.identidadDeVenta == correccion.identidadDeVenta) _avisoDelTotal.update { aviso ->
                 listOfNotNull(aviso?.takeIf { it != com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO },
-                    com.avoqado.pos.pos.data.model.avisoDePagoPorFueraSinRegistrar(pagado)).joinToString("\n")
+                    com.avoqado.pos.pos.data.model.avisoDePagoPorFueraSinRegistrar(pagado, correccion.propinaPorFueraCents)).joinToString("\n")
             }
         }
         cobroAbierto = false

@@ -643,6 +643,18 @@ class CombosEnElCarritoTest {
             "Toca «Cobrar» otra vez y arregla con el cliente sólo la diferencia.", vm.avisoDelTotal.value)
     }
 
+    /** Codex r6 #1: la clienta transfirió los $110 con su propina; el aviso cita eso, no los $100 de mercancía. */
+    @Test
+    fun `P1 Direccion B - con propina el aviso cita todo lo que pago el cliente y cuanto fue de propina`() {
+        val vm = completoEnElCarrito()
+        vm.abrirCobro()
+        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta).copy(pagadoPorFueraCents = 11000, propinaPorFueraCents = 1000),
+            premioTrasSalir = null)
+
+        assertEquals("El total ya no es \$110.00 (con \$10.00 de propina) y el pago que ya hizo el cliente todavía no se registra. " +
+            "Toca «Cobrar» otra vez y arregla con el cliente sólo la diferencia.", vm.avisoDelTotal.value)
+    }
+
     @Test
     fun `P1 Direccion B - con precios nuevos el aviso los dice y agrega que el pago por fuera no se registro`() {
         val vm = completoEnElCarrito()
