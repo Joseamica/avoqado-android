@@ -233,7 +233,8 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         return DesenlaceDeCobro.Incierto
     }
 
-    private fun confirmar(s: SolicitudDeTarjeta, r: CobroConSaldo): DesenlaceDeCobro {
+    private fun confirmar(s: SolicitudDeTarjeta, cobro: CobroConSaldo): DesenlaceDeCobro {
+        val r = if (s.nuevaCuenta) cobro.copy(externalIdDeLaCuenta = externalIdDeCuentaConSaldo(s.llave)) else cobro
         // D12 (final fix ronda 2, R2-1): TODO positivo de saldo pasa por aquí (cobro directo, consulta, reuso de la llave y el resolutor,
         // que no pasa por la pantalla). La copia de «Pedidos» se entera ANTES de soltar la solicitud, que es lo que hasta ahora la deja gris.
         if (cuentasCobradas?.anotar(com.avoqado.pos.orders.data.CuentaCobradaAqui(llave = "saldo:${s.llave}", venueId = s.venueId,

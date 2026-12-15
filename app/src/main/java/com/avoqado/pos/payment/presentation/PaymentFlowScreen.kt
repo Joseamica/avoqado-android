@@ -58,6 +58,7 @@ import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
+import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -121,6 +122,14 @@ fun PaymentFlowScreen(
      * `PEDIDO_EN_LINEA`: el cobro es de [resumeOrderId] aunque una mesa haya quedado en PAYING.
      */
     origen: com.avoqado.pos.payment.domain.OrigenDelCobro = com.avoqado.pos.payment.domain.OrigenDelCobro.NORMAL,
+    /**
+     * hz:a5bfa5e4:D6 (plan B): tras un ABONO con saldo (falta algo) no se enseña el recibo: después de la palomita se llama con el cobro y
+     * se cierra como con «Venta nueva», para que quien abrió el cobro siga con la cuenta. Lo pasa sólo quien sabe seguir con ella (Cobrar
+     * y la ventana de la cuenta). null = el recibo de siempre. Una mesa sigue su camino.
+     */
+    alSaltarReciboDeSaldo: ((com.avoqado.pos.giftcards.data.CobroConSaldo) -> Unit)? = null,
+    /** hz:a5bfa5e4:D6 (plan B): [resumeOrderId] nació de un abono con saldo; ver `PaymentFlowViewModel.startPaymentFlow`. */
+    cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null,
     /**
      * La «apertura» de este cobro cuando quien lo abre la guarda en su ViewModel (vive más que esta composición: p. ej. la
      * superposición de «Más» se cierra al recrearse la Activity y vuelve a abrirse). null = la de siempre, en un
@@ -493,6 +502,7 @@ fun PaymentFlowScreen(
             alNoPasarLaPuerta = alNoPasarLaPuerta,
             dineroConocido = dineroConocido,
             saldoLeidoDeLaCuenta = saldoLeidoDeLaCuenta,
+            cuentaNacidaDeSaldo = cuentaNacidaDeSaldo,
             soloConConexion = soloConConexion,
             habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
             continuacionDePagoMixto = continuacionDePagoMixto,
@@ -928,8 +938,26 @@ fun PaymentFlowScreen(
                     ?: "${currentState.totalAmount}-${currentState.method}-${currentState.isQueued}"
                 var splashDone by rememberSaveable(splashKey) { mutableStateOf(false) }
 
+                val abonoConSaldo = viewModel.cobroParcialConSaldo?.takeIf { alSaltarReciboDeSaldo != null && !viewModel.cobroDeMesa }
                 if (!splashDone) {
                     PaymentSuccessSplashScreen(onFinished = { splashDone = true })
+                } else if (abonoConSaldo != null) {
+                    // hz:a5bfa5e4:D6 (plan B): el abono no cierra la venta; sin recibo intermedio, se sigue con la cuenta.
+                    // Codex r5 #2: si el cobro repetido deja la venta ya pagada, su aviso se ve AQUÍ: después no queda ventana que lo enseñe.
+                    var avisoVisto by rememberSaveable(splashKey) { mutableStateOf(!pideAvisoAntesDeSalir(abonoConSaldo.orderPaymentStatus)) }
+                    if (!avisoVisto) {
+                        AvoqadoDialog(onDismiss = { avisoVisto = true }, title = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COBRO_RECUPERADO) {
+                            Text(abonoConSaldo.avisoTrasElAbono())
+                            TextButton(onClick = { avisoVisto = true }) { Text(com.avoqado.pos.giftcards.domain.TextosDeTarjetas.ENTENDIDO) }
+                        }
+                    } else {
+                        LaunchedEffect(splashKey) {
+                            viewModel.consumeCompletion()?.let(onPaymentCommitted)
+                            alSaltarReciboDeSaldo?.invoke(abonoConSaldo)
+                            onDone()
+                            viewModel.quitarBotonesDelCliente() // «Falta por pagar» no se queda en la pantalla del cliente si nadie sigue cobrando.
+                        }
+                    }
                 } else {
                     val whatsAppSending by viewModel.whatsAppSending.collectAsState()
                     val whatsAppResult by viewModel.whatsAppResult.collectAsState()
@@ -1538,3 +1566,6 @@ private fun textoSoloEfectivoDe(origen: com.avoqado.pos.payment.domain.OrigenDel
     else if (mesaSinRed) PaymentFlowViewModel.TEXTO_MESA_SIN_RED
     else if (origen.esDePlataforma) com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.REPARTO_SOLO_EFECTIVO
     else com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.SOLO_EFECTIVO_SIN_SALDO
+
+/** Codex r5 #2: un abono que el SERVIDOR ya da por PAGADO (cobro repetido) avisa antes de cerrar la pantalla. */
+internal fun pideAvisoAntesDeSalir(estadoDeLaVenta: String?): Boolean = estadoDeLaVenta == "PAID"
