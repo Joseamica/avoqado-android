@@ -15,6 +15,12 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Corte que cuadra con el banco (ANDROID y WINDOWS, tarjeta hz:80ad6cb1:D1).** Si la sucursal lo prende en el panel (viene apagado), el
+  corte de caja y el «Corte parcial», en pantalla, papel y reimpresión, salen en tres partes: «Efectivo», «Lo deposita Avoqado» (lo que
+  cobraron las terminales de Avoqado y lo cobrado en línea, antes de comisiones) y «Otras formas de pago», cada una con su nombre. Así la
+  tarjeta registrada a mano ya no se suma a la de la terminal. Las propinas salen igual de separadas y el conteo ciego sigue ocultando lo
+  mismo. Un corte ya firmado se reimprime como se firmó. Apagado, o con un SERVIDOR viejo, el corte sale como siempre. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Entrar con Google en el POS (ANDROID y WINDOWS, tarjeta hz:6bfcd3a1:D1).** En la pantalla «Iniciar sesión», debajo de «Siguiente», hay una «o»
   y el botón «Continuar con Google». En ANDROID se abre Google en una pestaña de incógnito de Chrome
   (necesita Chrome actualizado); en WINDOWS, en una ventana aparte de Microsoft Edge que se cierra y se borra sola. La persona escribe su correo
