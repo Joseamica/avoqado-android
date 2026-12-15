@@ -403,7 +403,7 @@ class CustomerDisplayState @Inject constructor() {
         } else {
             CustomerContent.Cart(
                 renglones = renglonesParaElCliente(state.items),
-                subtotalCents = state.subtotalCents,
+                subtotalCents = state.subtotalMostradoCents,
                 // El premio de cartilla también es un descuento para el cliente: sin él, sus
                 // productos sumarían más que el total y nada lo explicaría.
                 descuentos = descuentosParaElCliente(state, premioCents = state.stampRewardCents),

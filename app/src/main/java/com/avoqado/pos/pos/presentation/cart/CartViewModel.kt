@@ -516,13 +516,18 @@ data class CartState(
         get() = items.any { it.type is CartItemType.ProductItem && it.promotionInstanceId == null && it.catalogAt == null }
 
     /**
-     * Lo que se PINTA como descuento de la cuenta. Con la cotización, el que cuadra el total del SERVIDOR (él calcula el % de la cuenta
-     * sobre lo que queda tras el premio); nunca viaja: `discount` sigue siendo [orderDiscountCents].
+     * Codex rumbo A r2 #7: con la cotización se PINTAN los cuatro números del SERVIDOR tal cual (`desglose`): su subtotal, sus otros
+     * descuentos, el premio y el total. Nunca un descuento por resta (una promoción que el SERVIDOR valoró distinto salía como
+     * «Descuento»). Sin cotización, los de la caja. Nada de esto viaja: `discount` sigue siendo [orderDiscountCents].
      */
+    val subtotalMostradoCents: Int get() = desgloseDelCombo?.subtotalCents ?: subtotalCents
+
+    /** Los otros descuentos del SERVIDOR en sus dos renglones: el de productos (el de la caja, sin pasarse) y el resto, el de la cuenta. */
+    val descuentoDeProductosMostradoCents: Int
+        get() = desgloseDelCombo?.let { minOf(itemDiscountCents, it.otrosDescuentosCents) } ?: itemDiscountCents
     val descuentoDeCuentaMostradoCents: Int
-        get() = if (desgloseDelCombo == null) orderDiscountCents
-        else (subtotalCents - itemDiscountCents - stampRewardCents - totalCents).coerceAtLeast(0)
-    val descuentosMostradosCents: Int get() = itemDiscountCents + descuentoDeCuentaMostradoCents
+        get() = desgloseDelCombo?.let { it.otrosDescuentosCents - descuentoDeProductosMostradoCents } ?: orderDiscountCents
+    val descuentosMostradosCents: Int get() = descuentoDeProductosMostradoCents + descuentoDeCuentaMostradoCents
 
     /** La cuenta ya descontada (subtotal − descuentos de línea, de cuenta y cupón) sobre la que se estima el premio y se ata su corrección. */
     val baseDelPremioCents: Int get() = (subtotalCents - discountCents).coerceAtLeast(0)
@@ -562,6 +567,12 @@ data class CartState(
         get() = cotizacionVigente?.takeIf { it.usarSinAceptado }?.respuesta?.let { r ->
             "sin " + com.avoqado.pos.loyalty.data.unirNombres(r.faltantes.map { it.nombre })
         }
+
+    /** Codex rumbo A r2 #7: con el combo COMPLETO cotizado, «Gratis: Gel y Limonada» bajo la etiqueta (lo que el SERVIDOR confirmó, `regala`). */
+    val textoDelRegalo: String?
+        get() = cotizacionVigente?.takeIf { comboQueAplica && !it.usarSinAceptado && it.respuesta?.aplica == true }?.respuesta
+            ?.regala?.map { it.producto }?.filter { it.isNotBlank() }?.takeIf { it.isNotEmpty() }
+            ?.let { "Gratis: " + com.avoqado.pos.loyalty.data.unirNombres(it) }
 
     /** «Usar sin Limonada», sólo si el SERVIDOR lo ofrece en la respuesta vigente (`usarSin`). */
     val usarSinEtiqueta: String?
@@ -605,7 +616,7 @@ data class CartState(
     val discountDisplay: String get() = formatCents(descuentosMostradosCents)
     /** Los dos descuentos por separado: se pintan en renglones distintos, con su
      *  propio nombre, para no atribuirle a uno el monto del otro. */
-    val itemDiscountDisplay: String get() = formatCents(itemDiscountCents)
+    val itemDiscountDisplay: String get() = formatCents(descuentoDeProductosMostradoCents)
     val orderDiscountDisplay: String get() = formatCents(descuentoDeCuentaMostradoCents)
     val taxDisplay: String get() = formatCents(taxCents)
     val totalDisplay: String get() = formatCents(totalCents)
@@ -1123,7 +1134,12 @@ class CartViewModel @Inject constructor(
     ) {
         val estabaAbierto = cobroAbierto
         if (estabaAbierto && correccion != null) delCobro {
-            if (_cartState.value.premioEsCombo) aplicarTotalCambiadoDelCombo(correccion) else aplicarTotalCambiado(correccion)
+            // Codex rumbo A r2 #1: S4 («Usar sin …» con el combo completo ya en la cuenta) sale por el camino de hoy: el premio sale del
+            // carrito (límite de la v5). Su código es el del importe (`STAMP_REWARD_AMOUNT_CHANGED`), así que se reconoce por lo único que
+            // S4 necesita: el «no» del canje con «Usar sin …» aceptado. Cualquier otro 409 del combo deja el premio y «Cobrar» cotiza otra vez.
+            val s = _cartState.value
+            val deS4 = !correccion.total.premioAplicado && s.cotizacionVigente?.usarSinAceptado == true
+            if (s.premioEsCombo && !deS4) aplicarTotalCambiadoDelCombo(correccion) else aplicarTotalCambiado(correccion)
         }
         cobroAbierto = false
         premioTrasSalir?.let { tras ->

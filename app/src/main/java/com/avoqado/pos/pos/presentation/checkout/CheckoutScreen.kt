@@ -63,7 +63,6 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
-import com.avoqado.pos.loyalty.data.premioParaOfrecer
 import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.loyalty.data.ventaCalifica
@@ -1906,7 +1905,9 @@ fun CheckoutScreen(
         val ofrecibles = if (cartState.items.any { it.locked }) {
             tarjeta.rewardsToClaim.filterNot { com.avoqado.pos.loyalty.data.esCombo(it.parts) }
         } else tarjeta.rewardsToClaim
-        val premio = premioParaOfrecer(ofrecibles, cartState.items)?.takeIf { puedeCambiarPremio }
+        // Codex rumbo A r2 #8: sin uno que aplique, un «Aplicar …» por cada combo distinto (la caja no sabe cuál cabe).
+        val premios = if (puedeCambiarPremio) com.avoqado.pos.loyalty.data.premiosParaOfrecer(ofrecibles, cartState.items) else emptyList()
+        val premio = premios.firstOrNull()
         val premioBloqueado = tarjeta.rewardsToClaim.isNotEmpty() && !puedeCambiarPremio
         val premioIlegible = ofrecibles.isNotEmpty() && puedeCambiarPremio && premio == null
         val faltante = premio?.let { queFaltaAlPremio(it.comoPremioPorAplicar(), cartState.items, cartState.baseDelPremioCents) }
@@ -1919,7 +1920,7 @@ fun CheckoutScreen(
         // sello? Entonces no se promete «le suma otro»: sólo el avance.
         // Rumbo A (hz:ca384958:D3): con un combo (el que se ofrece o el aplicado) lo que regala lo sabe el SERVIDOR al cobrar: no se promete
         // sello ni se dice qué falta (eso lo dice la cotización en el carrito).
-        val conCombo = com.avoqado.pos.loyalty.data.esCombo(premio?.parts) || cartState.premioEsCombo
+        val conCombo = premios.any { com.avoqado.pos.loyalty.data.esCombo(it.parts) } || cartState.premioEsCombo
         val estaCompra = if (!puedeCambiarPremio || conCombo) {
             ""
         } else {
@@ -1934,7 +1935,8 @@ fun CheckoutScreen(
         val detalle = if (premio != null) {
             // El premio se dice PRIMERO: es lo único que el cajero tiene que accionar,
             // y si va después del avance se lo salta.
-            "🎁 Tiene un premio por cobrar: ${premio.rewardLabel}" + (faltante?.let { "\n$it" } ?: "") + "\n\n$avance$estaCompra"
+            (if (premios.size > 1) "🎁 Tiene premios por cobrar: " + com.avoqado.pos.loyalty.data.unirNombres(premios.map { it.rewardLabel })
+            else "🎁 Tiene un premio por cobrar: ${premio.rewardLabel}") + (faltante?.let { "\n$it" } ?: "") + "\n\n$avance$estaCompra"
         } else if (premioIlegible) {
             "🎁 Tiene un premio por cobrar, pero esta caja no lo puede leer. Avisa a soporte.\n\n$avance$estaCompra"
         } else if (premioBloqueado) {
@@ -1959,14 +1961,18 @@ fun CheckoutScreen(
                 // servidor lo aplica al crearla — por eso el total que se cobra ya
                 // viene descontado.
                 if (premio != null) {
-                    PrimaryButton(
-                        text = "Aplicar ${premio.rewardLabel}",
-                        onClick = {
-                            cartViewModel.setPendingStampReward(premio.comoPremioPorAplicar())
-                            scannedCustomerCard = null
-                        },
-                        fullWidth = true,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+                        premios.forEach { p ->
+                            PrimaryButton(
+                                text = "Aplicar ${p.rewardLabel}",
+                                onClick = {
+                                    cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
+                                    scannedCustomerCard = null
+                                },
+                                fullWidth = true,
+                            )
+                        }
+                    }
                 } else {
                     PrimaryButton(
                         text = "Listo",

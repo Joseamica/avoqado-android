@@ -398,7 +398,7 @@ fun CartPanelView(
                     // sin descuento de orden no se pintaba NADA, así que un
                     // descuento por artículo era invisible en el carrito aunque sí
                     // se cobrara.
-                    if (cartState.itemDiscountCents > 0) {
+                    if (cartState.descuentoDeProductosMostradoCents > 0) {
                         SummaryAmountRow(
                             name = "Descuentos por artículo",
                             amount = "-${cartState.itemDiscountDisplay}",
@@ -442,7 +442,8 @@ fun CartPanelView(
                             },
                             onQuitar = onRemoveStampReward.takeIf { premioEditable },
                             useDenseTabletLayout = useDenseTabletLayout,
-                            sinPartes = cartState.textoSinPartes,
+                            // Codex rumbo A r2 #7: «sin Limonada» con «Usar sin …», o lo que el SERVIDOR confirmó que regala el combo completo.
+                            sinPartes = cartState.textoSinPartes ?: cartState.textoDelRegalo,
                             acciones = accionesDelCombo?.takeIf { premioEditable && !calculando && (fallo != null || cartState.comboPorDecidir != null) },
                             usarSinEtiqueta = cartState.usarSinEtiqueta,
                             conReintentar = fallo != null,

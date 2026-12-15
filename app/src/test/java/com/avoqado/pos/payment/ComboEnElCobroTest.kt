@@ -1379,6 +1379,53 @@ class ComboEnElCobroTest {
         assertEquals("sin los precios de extras: la cotización tampoco los mandó", listOf(false, false), pedidos.map { it.preciosDeExtras })
     }
 
+    /**
+     * Codex rumbo A r2 #1: con el combo cotizado se garantiza el TOTAL, no cada renglón. Si el alta manda lo que vio cada renglón, un
+     * extra con su precio viejo (que sin los precios de extras el SERVIDOR no reconoce) lo rechaza por renglón con el total igual, y cada
+     * «Cobrar» repite el mismo 409. Sin combo, el premio de una parte sigue mandando cada renglón (D7, como hoy).
+     */
+    @Test
+    fun `P1 Rumbo A r2 1 - el alta del combo cotizado manda el total y no lo que vio cada renglon, sin combo si`() = runTest {
+        val pedidos = mutableListOf<CreateOrderRequest>()
+        coEvery {
+            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(),
+                permisoDeGerente = any(), stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
+        } returns alta(comboCanjeado(debe = 10000))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns TerminalPaymentResult.Error("Tarjeta rechazada")
+        val conCatalogo = cuentaDelCombo.map { it.copy(catalogAt = "2026-12-01T10:00:00.000Z") }
+        val promocion = base.copy(id = "l-promo", type = CartItemType.ProductItem("p-cafe"), unitPrice = 5000,
+            promotionInstanceId = "pi-1", promotionId = "promo-1", promotionGroupId = "g", promotionOptionId = "o")
+        val combo = CartState(items = conCatalogo + promocion, pendingStampReward = gelYLimonada, identidadDeVenta = "a")
+            .cotizado(11500, com.avoqado.pos.loyalty.data.RespuestaDeCotizacion(rewardId = "rw1", aplica = true,
+                desglose = com.avoqado.pos.loyalty.data.DesgloseDelCombo(26500, 0, 11500, 15000)))
+        val deUnaParte = CartState(items = listOf(base.copy(catalogAt = "2026-12-01T10:00:00.000Z")), pendingStampReward = premio30, identidadDeVenta = "b")
+        assertTrue(deUnaParte.premioAplica && deUnaParte.stampRewardCents > 0)
+
+        cobrarConTarjeta(combo)
+        advanceUntilIdle()
+        cobrarConTarjeta(deUnaParte)
+        advanceUntilIdle()
+
+        assertEquals(listOf<Int?>(15000, 7000), pedidos.map { it.stampRewardExpectedTotal })
+        assertEquals("el combo: ningún renglón lleva lo que vio", listOf<Int?>(), pedidos[0].items.mapNotNull { it.lineaQueVioElCliente })
+        assertEquals("sin combo: cada renglón, como hoy", listOf<Int?>(10000), pedidos[1].items.mapNotNull { it.lineaQueVioElCliente })
+    }
+
+    /** Codex rumbo A r2 #7: el resumen del cobro pinta el subtotal y los descuentos del SERVIDOR, sin un «Descuento» por resta. */
+    @Test
+    fun `P2 Rumbo A r2 7 - el resumen del cobro con combo pinta el subtotal y los descuentos de la cotizacion`() {
+        // El SERVIDOR valoró una pieza $10 más barata que la caja: subtotal $205, sin otros descuentos, premio $115, total $90.
+        val carrito = CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada).cotizado(11500,
+            com.avoqado.pos.loyalty.data.RespuestaDeCotizacion(rewardId = "rw1", aplica = true,
+                desglose = com.avoqado.pos.loyalty.data.DesgloseDelCombo(20500, 0, 11500, 9000)))
+        paymentViewModel.startPaymentFlow(carrito)
+
+        val resumen = paymentViewModel.buildPaymentContext()
+        assertEquals(20500, resumen.subtotalCents)
+        assertEquals("sólo el premio", 11500, resumen.discountCents)
+        assertEquals(9000, resumen.totalCents)
+    }
+
     /** Codex rumbo A r1 #2: el combo cobrado por fuera de la caja lo dice; en la caja viaja el total esperado y no la marca. */
     @Test
     fun `P1 Rumbo A - Ya pago de otra forma con combo manda la marca y no el total, efectivo y terminal al reves, sin combo nunca`() = runTest {

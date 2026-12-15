@@ -468,6 +468,46 @@ class CombosEnElCarritoTest {
         assertEquals("el cobro (`buildPaymentContext`)", 9000, s.subtotalCents - (s.descuentosMostradosCents + s.stampRewardCents))
     }
 
+    /**
+     * Codex rumbo A r2 #7: con el combo cotizado el carrito y la pantalla del cliente pintan los cuatro números del SERVIDOR tal cual. El
+     * SERVIDOR valoró una pieza $10 más barata que la caja (una promoción que bajó en el panel): antes salía «Descuento $10» por resta.
+     */
+    @Test
+    fun `P2 con el combo cotizado se pintan el subtotal y los descuentos del SERVIDOR, nunca un Descuento por resta`() {
+        contesta(completo.copy(desglose = DesgloseDelCombo(subtotalCents = 20500, otrosDescuentosCents = 0, rewardCents = 11500, totalCents = 9000)))
+        val vm = completoEnElCarrito()
+
+        val s = vm.cartState.value
+        assertEquals("la caja suma lo suyo", 21500, s.subtotalCents)
+        assertEquals(20500, s.subtotalMostradoCents)
+        assertEquals("ningún descuento que nadie aplicó", 0, s.descuentosMostradosCents)
+        assertEquals(0, s.descuentoDeCuentaMostradoCents)
+        val cobro = com.avoqado.pos.customerdisplay.desgloseDelCobro(s, 0, s.stampRewardCents, true, s.totalCents)
+        val enVivo = com.avoqado.pos.customerdisplay.CustomerDisplayState().apply { showCart(s) }.content.value
+            as com.avoqado.pos.customerdisplay.CustomerContent.Cart
+        for ((sub, descuentos, total) in listOf(
+            Triple(cobro.subtotalCents, cobro.descuentos, cobro.totalCents), Triple(enVivo.subtotalCents, enVivo.descuentos, enVivo.totalCents),
+        )) {
+            assertEquals(20500, sub)
+            assertEquals(listOf(com.avoqado.pos.customerdisplay.DescuentoCliente("Premio: Gel y limonada", 11500)), descuentos)
+            assertEquals(9000, total)
+        }
+    }
+
+    /** Codex rumbo A r2 #7: el combo COMPLETO dice bajo su etiqueta los productos que el SERVIDOR confirmó (`regala`); «Usar sin» sigue igual. */
+    @Test
+    fun `el combo completo nombra lo que regala el SERVIDOR y Usar sin sigue con lo que deja`() {
+        val completoVm = completoEnElCarrito()
+        assertEquals("Gratis: Gel y Limonada", completoVm.cartState.value.textoDelRegalo)
+        assertNull(completoVm.cartState.value.textoSinPartes)
+
+        val vm = conSoloElGel()
+        assertNull("sin decidir, no regala nada todavía", vm.cartState.value.textoDelRegalo)
+        assertTrue(vm.usarSinLoQueFalta(requireNotNull(vm.prepararUsarSin())))
+        assertNull(vm.cartState.value.textoDelRegalo)
+        assertEquals("sin Limonada", vm.cartState.value.textoSinPartes)
+    }
+
     // MARK: - A3: carrito viejo, carrito guardado
 
     private fun copia(catalogAt: String?) = com.avoqado.pos.pos.data.model.SavedCart(id = "g1", name = "Entrada", items = listOf(
@@ -540,6 +580,36 @@ class CombosEnElCarritoTest {
         assertTrue("«Cobrar» no abre y cotiza otra vez", vm.comboDetieneElCobro())
         cotizaciones(2)
         assertFalse(vm.comboDetieneElCobro())
+    }
+
+    private fun noCanjeo(venta: String) = com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro(venta, com.avoqado.pos.pos.data.model.TotalCambiado(
+        premioAplicado = false, premioCents = null, motivoDelPremio = "El premio ahora descuenta \$115.00: revisa el cobro",
+        descuentos = emptyList(), cambiosDePrecio = emptyList(), codigoDelPremio = "STAMP_REWARD_AMOUNT_CHANGED"))
+
+    /**
+     * Codex rumbo A r2 #1 (la otra mitad): S4 rechaza dentro del 409 (`applied:false`): «Usar sin Limonada» aceptado y, entre la cotización
+     * y el alta, la Limonada ya cabe (p. ej. cambió su categoría en el panel). La v5: el camino de hoy, el premio sale del carrito y no se
+     * gasta. Sin «Usar sin …», el mismo «no» del combo (su importe cambió con el catálogo) deja el premio y «Cobrar» cotiza otra vez.
+     */
+    @Test
+    fun `P1 el 409 de S4 dentro del alta quita el premio con su aviso como hoy, y sin Usar sin el combo se queda y cotiza otra vez`() {
+        val vm = conSoloElGel()
+        assertTrue(vm.usarSinLoQueFalta(requireNotNull(vm.prepararUsarSin())))
+        vm.abrirCobro()
+        vm.cerrarCobro(noCanjeo(vm.cartState.value.identidadDeVenta), premioTrasSalir = null)
+
+        val s = vm.cartState.value
+        assertNull("el premio sale del carrito; no se gastó", s.pendingStampReward)
+        assertNull(s.cotizacionDelCombo)
+        assertTrue(vm.avisoDelTotal.value.orEmpty().startsWith("El premio no se aplicó: El premio ahora descuenta \$115.00"))
+        assertFalse("sin premio, «Cobrar» ya no cotiza", vm.comboDetieneElCobro())
+
+        val completoVm = completoEnElCarrito()
+        completoVm.abrirCobro()
+        completoVm.cerrarCobro(noCanjeo(completoVm.cartState.value.identidadDeVenta), premioTrasSalir = null)
+        assertEquals("rw1", completoVm.cartState.value.pendingStampReward?.id)
+        assertEquals(com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO, completoVm.avisoDelTotal.value)
+        assertTrue(completoVm.comboDetieneElCobro())
     }
 
     @Test

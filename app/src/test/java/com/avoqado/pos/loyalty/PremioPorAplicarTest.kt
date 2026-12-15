@@ -8,6 +8,7 @@ import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.versionSiEsCombo
 import com.avoqado.pos.loyalty.data.premioEstimadoCents
 import com.avoqado.pos.loyalty.data.premioParaOfrecer
+import com.avoqado.pos.loyalty.data.premiosParaOfrecer
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -290,6 +291,23 @@ class PremioPorAplicarTest {
         assertEquals("sólo el combo: el combo", combo, premioParaOfrecer(listOf(combo), cuenta))
         assertEquals("el combo antes que uno al que le falta su producto", combo, premioParaOfrecer(listOf(combo, pan), cuenta))
         assertNull("y el combo sigue aplicando: lo confirma la cotización", queFaltaAlPremio(combo.comoPremioPorAplicar(), cuenta, baseCents = 0))
+    }
+
+    /** Codex rumbo A r2 #8: con dos combos DISTINTOS por confirmar, el escaneo ofrece los dos; uno de una parte que aplica sigue ganando. */
+    @Test
+    fun `P2 dos combos distintos por confirmar se ofrecen los dos, el mismo combo una vez, y uno de una parte que aplica gana`() {
+        val gelYLimonada = ScannedReward(id = "rw-a", rewardLabel = "Gel y limonada", rewardType = "FREE_PRODUCT", parts = listOf(
+            ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel"), ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")))
+        val otroGelYLimonada = gelYLimonada.copy(id = "rw-a2")
+        val panYCafe = ScannedReward(id = "rw-b", rewardLabel = "Pan y café", rewardType = "FREE_PRODUCT", parts = listOf(
+            ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan"), parteCafe))
+        val cafe = ScannedReward(id = "rw-cafe", rewardLabel = "Café gratis", rewardType = "FREE_PRODUCT", parts = listOf(parteCafe))
+        val cuenta = listOf(producto("p-pan", 2000), producto("p-cafe", 4500))
+
+        assertEquals(listOf(gelYLimonada, panYCafe), premiosParaOfrecer(listOf(gelYLimonada, otroGelYLimonada, panYCafe), cuenta))
+        assertEquals("el primero sigue siendo el de hoy", gelYLimonada, premioParaOfrecer(listOf(gelYLimonada, otroGelYLimonada, panYCafe), cuenta))
+        assertEquals("r1 #9: el de una parte que aplica, solo", listOf(cafe), premiosParaOfrecer(listOf(gelYLimonada, panYCafe, cafe), cuenta))
+        assertEquals(listOf(gelYLimonada), premiosParaOfrecer(listOf(gelYLimonada, otroGelYLimonada), cuenta))
     }
 
     @Test

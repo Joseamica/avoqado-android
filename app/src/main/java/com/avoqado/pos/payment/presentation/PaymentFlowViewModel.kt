@@ -1247,6 +1247,9 @@ class PaymentFlowViewModel @Inject constructor(
     private fun conTotalQueVioElCliente(pedido: CreateOrderRequest, cart: CartState, porFuera: Boolean): CreateOrderRequest {
         val total = com.avoqado.pos.pos.data.model.totalQueVioElCliente(cart)?.takeIf { !porFuera }
         return pedido.copy(
+            // Codex rumbo A r2 #1: con el combo cotizado se garantiza el TOTAL, no cada renglón («A · exacto en dinero»). Lo que vio cada
+            // renglón haría que el SERVIDOR rechazara por renglón con el total igual, y cada «Cobrar» repetiría el mismo 409.
+            items = if (cart.desgloseDelCombo != null) pedido.items.map { it.copy(lineaQueVioElCliente = null) } else pedido.items,
             stampRewardExpectedTotal = total,
             preciosDeExtras = total != null && com.avoqado.pos.pos.data.model.renglonesCompletos(cart) &&
                 com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor,
@@ -10371,7 +10374,7 @@ class PaymentFlowViewModel @Inject constructor(
 
         return when (splitTypeValue) {
             "FULLPAYMENT" -> PaymentContext(
-                subtotalCents = cart.subtotalCents,
+                subtotalCents = cart.subtotalMostradoCents,
                 discountCents = cart.descuentosMostradosCents + premioEnLaCuenta(cart),
                 taxCents = cart.taxCents,
                 tipCents = currentTipCents,

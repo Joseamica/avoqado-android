@@ -133,13 +133,22 @@ fun estadoDelPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: 
  * más viejo, y la caja le dice qué agregar. 🔴 Un premio con partes ilegibles no se ofrece ni se estima como «lo más caro»: el canje lo
  * rechazaría (`STAMP_REWARD_PARTS_UNREADABLE`).
  */
-fun premioParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): ScannedReward? {
+fun premioParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): ScannedReward? = premiosParaOfrecer(premios, items).firstOrNull()
+
+/**
+ * Codex rumbo A r2 #8: los «Aplicar …» del escaneo. Como [premioParaOfrecer], y además, sin uno que APLICA, cada combo DISTINTO por
+ * confirmar (otras partes), del más viejo al más nuevo: la caja no sabe cuál cabe (lo dice la cotización) y la clienta llega al segundo
+ * sin tocar el carrito. Dos premios del mismo combo se ofrecen una vez (el más viejo).
+ */
+fun premiosParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): List<ScannedReward> {
     val legibles = premios.filterNot { it.ilegible }
     // Los premios del escaneo son recién leídos (sin `montoDelServidor`): la base de la cuenta no cambia su estado.
     val estados = legibles.map { it to estadoDelPremio(it.comoPremioPorAplicar(), items, baseCents = 0) }
-    return estados.firstOrNull { it.second == EstadoDelPremio.APLICA }?.first
-        ?: estados.firstOrNull { it.second == EstadoDelPremio.POR_CONFIRMAR }?.first
-        ?: legibles.firstOrNull()
+    estados.firstOrNull { it.second == EstadoDelPremio.APLICA }?.let { return listOf(it.first) }
+    val porConfirmar = estados.filter { it.second == EstadoDelPremio.POR_CONFIRMAR }.map { it.first }
+    val primero = porConfirmar.firstOrNull() ?: return listOfNotNull(legibles.firstOrNull())
+    return listOf(primero) + porConfirmar.filter { esCombo(it.parts) && it.id != primero.id }.distinctBy { it.parts }
+        .filter { it.parts != primero.parts }
 }
 
 /**
