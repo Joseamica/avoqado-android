@@ -67,8 +67,7 @@ class TecladosDelClienteEnLaEscenaTest {
             assertEquals(84f, altoDe(it), 0.5f, "alto de «$it»")
             assertTrue(onNodeWithText(it).getUnclippedBoundsInRoot().bottom.value <= alto, "«$it» dentro de la pantalla")
         }
-        assertEquals(altoDe(deArriba), altoDe(deAbajo), 0.5f, "«$deAbajo» no sale a medias")
-        // Con margen: la letra del servidor de pruebas es más alta que la de la D3 (ahí miden ~50 dp, y ~43 con el aviso de error).
+        assertEquals(altoDe(deArriba), altoDe(deAbajo), 0.1f, "«$deAbajo» no sale a medias")
         assertTrue(altoDe(deAbajo) >= tecla, "la tecla se puede tocar: ${altoDe(deAbajo)}")
     }
 

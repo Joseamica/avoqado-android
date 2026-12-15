@@ -86,6 +86,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 
 /**
@@ -1458,7 +1459,9 @@ private fun EntryPad(
 @Composable
 private fun ColumnScope.TeclasQueCaben(filas: Int, separacion: Dp, altoDeSiempre: Dp, teclado: @Composable (altoDeTecla: Dp) -> Unit) {
     BoxWithConstraints(Modifier.weight(1f, fill = false)) {
-        teclado(((maxHeight - separacion * (filas - 1)) / filas).coerceIn(0.dp, altoDeSiempre))
+        // En pixeles enteros, hacia abajo: con medios pixeles cada fila se redondea hacia arriba y la última sale más baja.
+        val alto = with(LocalDensity.current) { ((constraints.maxHeight - separacion.roundToPx() * (filas - 1)) / filas).toDp() }
+        teclado(alto.coerceIn(0.dp, altoDeSiempre))
     }
 }
 
