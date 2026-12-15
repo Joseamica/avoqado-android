@@ -709,12 +709,13 @@ class TableOrderReprintComandasTest {
     /** Barra se quedó sin impresora: su bebida no salió, así que otro toque la manda junto con la nueva, sin repetirle a Cocina. */
     @Test
     fun `lo que se salto por no tener impresora sale con el siguiente toque`() = runTest {
+        every { printerService.savedPrinters } returns MutableStateFlow(emptyList())
         val hojas = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             val planes = firstArg<List<TicketPlan>>()
             hojas += planes.flatMap { p -> p.lines.flatMap { it.orderItemIds } }
             val barra = planes.filter { it.stationId == "st-barra" }
-            if (hojas.size == 1) ComandaPrinter.Result(attempted = 2, printed = 1, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("Barra"), skippedPlans = barra)
+            if (hojas.size == 1) ComandaPrinter.Result(attempted = 2, printed = 1, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("Barra"), skippedPlans = barra, hojas = 1)
             else ok(attempted = planes.size, printed = planes.size)
         }
         val bebidas = listOf("i2" to "Limonada", "i3" to "Agua").map { (id, n) -> Product(id = "prod-$id", name = n, categoryId = "cat-bebidas") }
