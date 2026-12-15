@@ -1,6 +1,7 @@
 package com.avoqado.pos.cashdrawer
 
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.avoqado.pos.cashdrawer.data.CajaDelAparato
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
@@ -183,12 +184,27 @@ class CashDrawerRetiroTest {
         assertTrue("el POST va a su sucursal: ${enElCable.map { it.url }}", enElCable.all { "/venues/$VENUE_ID/" in it.url.encodedPath })
     }
 
+    /** Codex r7: la caja del aparato se lee UNA vez: si el DUEÑO la cambia en ese instante, el movimiento no cae en la principal. */
+    @Test fun `un movimiento no cae en la principal si cambian la caja del aparato al confirmarlo`() = runBlocking {
+        fun conCambio(): () -> CajaDelAparato? {
+            var lecturas = 0
+            return { if (lecturas++ == 0) CajaDelAparato(nombre = "Ninguna", ninguna = true) else CajaDelAparato(id = "caja-2", nombre = "Barra") }
+        }
+        val repo = repo(servidor { null })
+        repo.cajaDelAparato = conCambio()
+        repo.addPayIn(PAY_IN_CENTS, "Cambio")
+        repo.cajaDelAparato = conCambio()
+        repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("movimientos en la caja principal: ${dao.events.values}", dao.events.isEmpty())
+    }
+
     /** Codex r5 #2: con varias cajas, tampoco cae en la principal porque la sesión se cerró antes de leer cuál es la de este aparato. */
     @Test fun `un retiro no cae en la caja principal si la sesion se cierra al confirmarlo`() = runBlocking {
         var lecturas = 0
         every { storage.venueId } answers { if (lecturas++ == 0) VENUE_ID else null }
         val repo = repo(servidor { null })
-        repo.cajaActual = { if (storage.venueId == null) null else "caja-2" }
+        repo.cajaDelAparato = { if (storage.venueId == null) null else CajaDelAparato(id = "caja-2", nombre = "Barra") }
 
         repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
 

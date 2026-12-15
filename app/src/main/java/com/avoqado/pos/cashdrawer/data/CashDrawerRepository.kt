@@ -1176,7 +1176,7 @@ class CashDrawerRepository @Inject constructor(
     internal var cajaDelAparato: () -> CajaDelAparato? = { cajaDelAparatoStore?.confirmadaDe(venueId) }
 
     /** La caja de [cajaDelAparato] como la guarda Room: null = la principal. Con «Ninguna» no se usa: ver [enNinguna]. */
-    internal var cajaActual: () -> String? = { cajaDelAparato()?.takeUnless { it.ninguna }?.id }
+    private fun cajaActual(): String? = cajaDelAparato()?.takeUnless { it.ninguna }?.id
 
     /** El aparato está en «Ninguna»: no tiene gaveta, así que no toma sesión ni pregunta por una. */
     private fun enNinguna(): Boolean = cajaDelAparato()?.ninguna == true
@@ -2599,10 +2599,12 @@ class CashDrawerRepository @Inject constructor(
      * Quién y dónde se hace un movimiento de efectivo, leído UNA vez, antes de cualquier espera (H6, Codex r1 #7), y de un golpe: bajo el
      * candado de [SecureStorage] (entrar, salir y cambiar de sucursal son `@Synchronized` ahí), así que nadie entra ni sale a media
      * lectura. Por pedazos, una salida en ese instante dejaba el movimiento sin autor, en otra caja o en una cola sin sucursal
-     * (hz:66afeac5:D6, Codex r4 a r6). Si ya no hay nadie adentro, la sucursal viene vacía y no hay caja abierta que encontrar.
+     * (hz:66afeac5:D6, Codex r4 a r6). Si ya no hay nadie adentro, la sucursal viene vacía y no hay caja abierta que encontrar. La caja del
+     * aparato también se lee una sola vez: la cambia el sondeo, fuera de este candado (Codex r7).
      */
     private fun quienYDonde(): QuienYDonde = synchronized(secureStorage) {
-        QuienYDonde(staffId, staffName, cajaActual(), enNinguna(), venueId)
+        val aparato = cajaDelAparato()
+        QuienYDonde(staffId, staffName, aparato?.takeUnless { it.ninguna }?.id, aparato?.ninguna == true, venueId)
     }
 
     suspend fun addPayIn(amountCents: Int, note: String?): CashDrawerEventEntity? {
