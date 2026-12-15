@@ -67,7 +67,7 @@ class CashDrawerEventKeyMergeTest {
         // Sin ruta configurada para /pay-in: la llamada SALE y luego se cae, que es
         // justo el caso donde la llave hace falta (el server aplicó, se perdió la
         // respuesta). El cuerpo se captura igual.
-        val repo = cashDrawerRepo(dao, cashDrawerClient(capturadas = enElCable))
+        val repo = cashDrawerRepo(dao, cashDrawerClient(capturadas = enElCable), secureStorage = cashDrawerSecureStorageConCola())
 
         repo.addPayIn(PAY_IN_CENTS, "Fondo extra")
 
@@ -116,7 +116,7 @@ class CashDrawerEventKeyMergeTest {
 
         // 1) El POS registra el pay-in; la respuesta nunca llega.
         val enElCable = mutableListOf<LlamadaCapturada>()
-        cashDrawerRepo(dao, cashDrawerClient(capturadas = enElCable))
+        cashDrawerRepo(dao, cashDrawerClient(capturadas = enElCable), secureStorage = cashDrawerSecureStorageConCola())
             .addPayIn(PAY_IN_CENTS, "Fondo extra")
         val llave = llaveDe(enElCable.single { it.path.endsWith("/cash-drawer/pay-in") }.body)
 

@@ -105,6 +105,19 @@ class CustomersViewModelAltaConPinTest {
     private fun guardar(v: CustomersViewModel) = v.createCustomer("Ana", null, "5511112222", null)
 
     @Test
+    fun `sin candado, dos toques en Guardar son un solo envio`() {
+        val v = vm()
+        val viaje = CompletableDeferred<Result<Customer>>()
+        coEvery { repo.createCustomer(any(), any()) } coAnswers { viaje.await() }
+        val primero = guardar(v)
+        assertEquals("el segundo toque es el mismo alta", primero, guardar(v))
+        viaje.complete(Result.success(ana))
+        coVerify(exactly = 1) { repo.createCustomer(any(), any()) }
+        assertEquals(ana, v.altaTerminada.value?.cliente)
+        assertFalse(v.isSaving.value)
+    }
+
+    @Test
     fun `abrirAltaConPin pide el PIN antes del formulario`() {
         val v = vm()
         val teclado = coordinador.retiene()
