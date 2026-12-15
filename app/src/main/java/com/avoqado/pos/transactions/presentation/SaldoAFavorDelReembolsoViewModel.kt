@@ -2,6 +2,7 @@ package com.avoqado.pos.transactions.presentation
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.core.domain.ActionVisibility
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.customers.data.CustomersRepository
@@ -10,6 +11,7 @@ import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import com.avoqado.pos.transactions.data.model.Transaction
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeStoreCreditCustomer
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
+import com.avoqado.pos.transactions.presentation.exchange.crearClienteDelSaldo
 import com.avoqado.pos.transactions.presentation.exchange.fichaDeLaClientaDeLaVenta
 import com.avoqado.pos.transactions.presentation.exchange.motivoAlGuardarTelefono
 import com.avoqado.pos.transactions.presentation.exchange.pedidoDeTelefonoDelSaldo
@@ -27,7 +29,7 @@ import javax.inject.Inject
 @HiltViewModel
 class SaldoAFavorDelReembolsoViewModel @Inject constructor(
     private val customers: CustomersRepository,
-    settings: TpvSettingsRepository,
+    private val settings: TpvSettingsRepository,
     private val role: RoleManager,
     private val monitor: ConnectivityMonitor,
 ) : ViewModel() {
@@ -40,6 +42,8 @@ class SaldoAFavorDelReembolsoViewModel @Inject constructor(
     private val _mensaje = MutableStateFlow<String?>(null)
     val mensaje = _mensaje.asStateFlow()
     val puedeCrearCliente: Boolean get() = role.hasVenuePermission("customers:create")
+    /** hz:a3cf9914:D28: «Crear cliente» al escoger a quién se abona; con candado pide el PIN al tocar. */
+    val crearCliente: ActionVisibility get() = crearClienteDelSaldo(role, settings.managerPinOverrideEnabled.value)
     private var ficha: Customer? = null
     /** Cada apertura de la hoja cuenta: lo que llega tarde de otra apertura (un teléfono guardado) se tira (Codex apps r1, P1). */
     private var apertura = 0L

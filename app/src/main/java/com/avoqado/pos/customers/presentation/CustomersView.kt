@@ -18,13 +18,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +42,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.core.domain.ActionVisibility
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.components.CloseButton
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
@@ -52,6 +57,11 @@ fun CustomersView(
     onDismiss: () -> Unit,
     onCreateCustomer: (searchText: String) -> Unit,
     canCreateCustomer: Boolean = true,
+    /**
+     * hz:a3cf9914:D28: cómo sale «Crear». Con candado (`LOCKED`) pide el PIN de un gerente al tocar y, con él, abre el formulario.
+     * Sólo Transacciones, Devolución a saldo y Cambio lo pasan; las demás siguen con [canCreateCustomer].
+     */
+    crearCliente: ActionVisibility = if (canCreateCustomer) ActionVisibility.ALLOWED else ActionVisibility.HIDDEN,
 ) {
     val customers by viewModel.customers.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
@@ -70,6 +80,19 @@ fun CustomersView(
     // (Checkout lo conserva entre aperturas) y no debe arrastrar la búsqueda anterior.
     LaunchedEffect(Unit) {
         viewModel.abrirLista()
+    }
+    // La lista se cierra con el teclado del PIN a la vista: se retira (una apertura ya dada sigue con su formulario).
+    DisposableEffect(Unit) { onDispose { viewModel.cancelarEspera() } }
+
+    val puedeCrear = crearCliente != ActionVisibility.HIDDEN
+    val conCandado = crearCliente == ActionVisibility.LOCKED
+    fun crear() {
+        if (conCandado) {
+            viewModel.abrirAltaConPin { onCreateCustomer(searchText) }
+        } else {
+            viewModel.cerrarAlta()
+            onCreateCustomer(searchText)
+        }
     }
 
     val configuration = LocalConfiguration.current
@@ -114,9 +137,9 @@ fun CustomersView(
                     modifier = Modifier.width(actionSlotWidth),
                     contentAlignment = Alignment.CenterEnd,
                 ) {
-                    if (canCreateCustomer) {
+                    if (puedeCrear) {
                         Button(
-                            onClick = { onCreateCustomer(searchText) },
+                            onClick = { crear() },
                             shape = RoundedCornerShape(50),
                             contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
                             colors = ButtonDefaults.buttonColors(
@@ -126,6 +149,10 @@ fun CustomersView(
                                 disabledContentColor = headerActionContent.copy(alpha = 0.75f),
                             ),
                         ) {
+                            if (conCandado) {
+                                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
+                            }
                             Text(
                                 text = "Crear",
                                 style = if (denseMode) {
@@ -221,7 +248,7 @@ fun CustomersView(
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                     Text(
-                        text = if (canCreateCustomer) {
+                        text = if (puedeCrear) {
                             "Crea un nuevo cliente con esta información"
                         } else {
                             "No se encontraron resultados"
@@ -230,16 +257,20 @@ fun CustomersView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
 
-                    if (canCreateCustomer) {
+                    if (puedeCrear) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                         Button(
-                            onClick = { onCreateCustomer(searchText) },
+                            onClick = { crear() },
                             shape = RoundedCornerShape(50),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = headerActionContainer,
                                 contentColor = headerActionContent,
                             ),
                         ) {
+                            if (conCandado) {
+                                Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xxs))
+                            }
                             Text(
                                 text = "Crear cliente",
                                 style = MaterialTheme.typography.titleSmall,
