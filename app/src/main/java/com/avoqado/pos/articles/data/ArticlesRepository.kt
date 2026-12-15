@@ -53,7 +53,22 @@ private data class ApiEnvelope<T>(val success: Boolean = true, val data: T)
 private data class CustomerBalanceEnvelope(
     val success: Boolean = true,
     val purchases: List<CreditPurchaseBalance> = emptyList(),
+    /** hz:e681e423:D2: paquetes que la clienta ya compró hasta su máximo. Null = servidor viejo que no lo manda. */
+    val packsAtLimit: List<String>? = null,
 )
+
+/** El saldo de la clienta y los paquetes que ya no puede comprar (su máximo). Un servidor viejo no lo dice: se vende como antes. */
+data class SaldoDelCliente(
+    val compras: List<CreditPurchaseBalance>,
+    val paquetesEnSuMaximo: Set<String>,
+)
+
+private val jsonDelSaldo = Json { ignoreUnknownKeys = true }
+
+internal fun saldoDeRespuesta(body: String): SaldoDelCliente {
+    val sobre = jsonDelSaldo.decodeFromString(CustomerBalanceEnvelope.serializer(), body)
+    return SaldoDelCliente(sobre.purchases, sobre.packsAtLimit.orEmpty().toSet())
+}
 
 /** Lo que contestó el servidor al entregar un paquete. `code` null = no hubo respuesta. */
 data class RespuestaDeEntrega(val code: Int?, val mensaje: String?)
@@ -1095,7 +1110,7 @@ class ArticlesRepository @Inject constructor(
     suspend fun fetchCustomerCredits(
         customerId: String,
         background: Boolean = false,
-    ): List<CreditPurchaseBalance>? {
+    ): SaldoDelCliente? {
         val url = baseUrl() ?: return null
         return try {
             val request = Request.Builder()
@@ -1105,7 +1120,7 @@ class ArticlesRepository @Inject constructor(
                 .build()
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
-                json.decodeFromString(CustomerBalanceEnvelope.serializer(), body).purchases
+                saldoDeRespuesta(body)
             } else {
                 Log.e(TAG, "❌ fetchCustomerCredits error: HTTP $code")
                 null

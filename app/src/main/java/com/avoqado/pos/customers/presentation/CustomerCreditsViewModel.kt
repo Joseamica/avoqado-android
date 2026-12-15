@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -57,6 +58,10 @@ class CustomerCreditsViewModel @Inject constructor(
     private val _loadError = MutableStateFlow(false)
     val loadError: StateFlow<Boolean> = _loadError.asStateFlow()
 
+    /** hz:e681e423:D2: los paquetes que esta clienta ya compró hasta su máximo. Null = todavía no se sabe (cargando o sin red). */
+    private val _paquetesEnSuMaximo = MutableStateFlow<Set<String>?>(null)
+    val paquetesEnSuMaximo: StateFlow<Set<String>?> = _paquetesEnSuMaximo.asStateFlow()
+
     /**
      * Cuántas membresías YA COBRADAS se quedaron sin entregar en el último
      * intento. Van encoladas (no se pierden), pero el mostrador tiene que
@@ -90,13 +95,27 @@ class CustomerCreditsViewModel @Inject constructor(
      * saldo vacío como "Sin paquetes activos" — callar el 403 la haría mentir.
      */
     fun load(customerId: String, background: Boolean = false) {
-        viewModelScope.launch {
+        // Codex r3 #5: la respuesta tardía de la clienta anterior no pinta a la que se abrió después (ni su máximo).
+        cargaDelSaldo?.cancel()
+        cargaDelSaldo = viewModelScope.launch {
             _isLoading.value = true
+            // Lo de la clienta anterior no vale para ésta: mientras carga, no se sabe.
+            _paquetesEnSuMaximo.value = null
             val result = articlesRepository.fetchCustomerCredits(customerId, background = background)
             _loadError.value = result == null
-            _balances.value = result ?: emptyList()
+            _balances.value = result?.compras ?: emptyList()
+            _paquetesEnSuMaximo.value = result?.paquetesEnSuMaximo
             _isLoading.value = false
         }
+    }
+
+    private var cargaDelSaldo: Job? = null
+
+    /** Al abrir «Vender»: la lista de paquetes y, otra vez, sus compras (pudo comprar en línea desde que se abrió la ficha; Codex r3 #4). */
+    fun abrirVenta(customerId: String) {
+        limpiarAvisoDeVenta()
+        loadPacks()
+        load(customerId)
     }
 
     fun loadPacks() {
@@ -180,6 +199,19 @@ class CustomerCreditsViewModel @Inject constructor(
             if (ok) load(customerId)
         }
     }
+}
+
+/**
+ * hz:e681e423:D2: por qué la ficha no deja vender este paquete, o null si se puede. La cajera cobra ANTES de tocar «Ya cobré», y
+ * el servidor rechaza la entrega de un paquete que la clienta ya compró hasta su máximo: se frena aquí, antes de cobrar. Un paquete
+ * sin máximo se vende siempre (también sin red); uno con máximo, sólo cuando se sabe que no lo ha alcanzado.
+ */
+internal fun motivoParaNoVender(pack: CreditPack, enSuMaximo: Set<String>?, sinRespuesta: Boolean): String? = when {
+    // Primero el saldo: es más nuevo que la lista de paquetes guardada (la dueña pudo ponerle máximo después; Codex r2 #6).
+    enSuMaximo != null && pack.id in enSuMaximo -> "Ya compró el máximo"
+    pack.maxPerCustomer == null -> null
+    enSuMaximo == null -> if (sinRespuesta) "No se pudo revisar si ya lo compró" else "Revisando sus compras…"
+    else -> null
 }
 
 /** D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes. */

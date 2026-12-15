@@ -204,12 +204,13 @@ private fun SellPackDialog(
     val packs by viewModel.packs.collectAsStateWithLifecycle()
     val sellingId by viewModel.sellingPackId.collectAsStateWithLifecycle()
     val avisoDeVenta by viewModel.avisoDeVenta.collectAsStateWithLifecycle()
+    // hz:e681e423:D2: el que ya compró su máximo sale en gris, antes de que la cajera cobre.
+    val enSuMaximo by viewModel.paquetesEnSuMaximo.collectAsStateWithLifecycle()
+    val cargando by viewModel.isLoading.collectAsStateWithLifecycle()
+    val falloLaCarga by viewModel.loadError.collectAsStateWithLifecycle()
     var pendingPack by remember { mutableStateOf<CreditPack?>(null) }
 
-    LaunchedEffect(Unit) {
-        viewModel.limpiarAvisoDeVenta()
-        viewModel.loadPacks()
-    }
+    LaunchedEffect(Unit) { viewModel.abrirVenta(customer.id) }
     // Una venta ya quedó guardada o rechazada en esta ventana: volver a tocar vendería OTRA (con otra llave). Para otra venta, se
     // cierra y se vuelve a abrir.
     val puedeVender = sellingId == null && avisoDeVenta == null
@@ -236,10 +237,11 @@ private fun SellPackDialog(
                     )
                 } else {
                     packs.forEach { pack ->
+                        val motivo = motivoParaNoVender(pack, enSuMaximo, sinRespuesta = falloLaCarga && !cargando)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = puedeVender) { pendingPack = pack }
+                                .clickable(enabled = puedeVender && motivo == null) { pendingPack = pack }
                                 .padding(vertical = AvoqadoTheme.spacing.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -248,10 +250,11 @@ private fun SellPackDialog(
                                     text = pack.name,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (motivo == null) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "${pack.creditsLabel} · ${pack.displayPrice}",
+                                    text = motivo ?: "${pack.creditsLabel} · ${pack.displayPrice}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -266,7 +269,8 @@ private fun SellPackDialog(
                                     text = pack.displayPrice,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (motivo == null) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
