@@ -175,50 +175,6 @@ fun emisorDelBus(bus: LectorHidBus): (String) -> Unit {
 }
 
 /**
- * hz:4e87da3e:D12, Codex r1 #4: si la cajera destapa con Enter y lo sostiene, la repetición de Windows no llega a la caja (activaría lo
- * que tenga el foco). Sólo el Enter, y sólo mientras se repite: un Enter que llega más de [REPETICION_MS] después del anterior es otra
- * pulsación (un escaneo, otro Enter) y pasa. Así no queda nada pendiente si suelta la tecla en otra app ni se come letras (Codex r2).
- */
-internal class TeclasDelDestape(private var tapadaAntes: Boolean) {
-    private var enterAbajoMs: Long? = null   // el último Enter que bajó en el candado y no ha subido
-    private var tragarDesdeMs: Long? = null  // tras destapar con ese Enter abajo: el último que se tragó
-
-    /** @return true si la caja se acaba de tapar o destapar (quien llama vacía el lector). */
-    fun cambio(tapada: Boolean): Boolean {
-        if (tapada == tapadaAntes) return false
-        tapadaAntes = tapada
-        tragarDesdeMs = if (!tapada) enterAbajoMs else null
-        enterAbajoMs = null
-        return true
-    }
-
-    /** @return true si la tecla no debe llegar a nadie. */
-    fun tragar(id: Int, keyCode: Int, keyChar: Char, ms: Long, tapada: Boolean): Boolean {
-        val esEnter = keyCode == KeyEvent.VK_ENTER || (id == KeyEvent.KEY_TYPED && (keyChar == '\n' || keyChar == '\r'))
-        if (!esEnter) return false
-        if (tapada) {
-            when (id) {
-                KeyEvent.KEY_PRESSED -> enterAbajoMs = ms
-                KeyEvent.KEY_RELEASED -> enterAbajoMs = null
-            }
-            return false
-        }
-        val desde = tragarDesdeMs ?: return false
-        if (ms - desde > REPETICION_MS) {
-            tragarDesdeMs = null
-            return false
-        }
-        tragarDesdeMs = if (id == KeyEvent.KEY_RELEASED) null else ms
-        return true
-    }
-
-    private companion object {
-        /** El retraso de repetición de Windows va de 250 ms a 1 s (Panel de control › Teclado); luego repite cada ~33 ms. */
-        const val REPETICION_MS = 1_100L
-    }
-}
-
-/**
  * A qué ventana le toca el teclado físico: con la caja tapada, sólo a la del candado (la cajera teclea su PIN, hz:4e87da3e:D12); sin
  * tapar, sólo a la de la caja. Las demás ventanas de la app no pasan por el lector.
  */
@@ -250,12 +206,15 @@ object PistolaDeLaVentana {
             },
             programar = { ms, f -> Timer(ms) { f() }.apply { isRepeats = false }.start() },
         )
-        val destape = TeclasDelDestape(PantallaDelPos.tapada.value)
+        var tapadaAntes = PantallaDelPos.tapada.value
         despachador = KeyEventDispatcher { e ->
             val tapada = PantallaDelPos.tapada.value
-            // Al taparse o destaparse, lo retenido de antes se tira: no se mezcla con lo que llega a la otra ventana.
-            if (destape.cambio(tapada)) runCatching { lector.vaciarSinEntregar() }
-            if (destape.tragar(e.id, e.keyCode, e.keyChar, e.`when`, tapada)) return@KeyEventDispatcher true
+            // Al taparse o destaparse, lo retenido de antes se tira: no se mezcla con lo que llega a la otra ventana. Un Enter que la
+            // cajera sostiene al destapar sí llega a la caja, como en «Cambiar usuario» (Codex r3: filtrarlo abría casos peores).
+            if (tapada != tapadaAntes) {
+                tapadaAntes = tapada
+                runCatching { lector.vaciarSinEntregar() }
+            }
             // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada sólo el candado oye el teclado físico; lo de las demás ventanas
             // se tira. hz:4e87da3e:D12: lo del candado pasa por el lector, que separa la pistola (se tira) de la persona (al PIN).
             if (!leToca(e, ventana)) return@KeyEventDispatcher tapada
