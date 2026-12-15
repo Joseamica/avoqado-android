@@ -9632,7 +9632,9 @@ class PaymentFlowViewModel @Inject constructor(
         } else if (estado is EstadoDeComanda.NoSalio && estado.trabajo != null) {
             // El veredicto final CON algo que reenviar va al almacén, que es lo que ven TODAS
             // las pantallas y lo que el reloj reintenta solo.
-            _avisoEnCurso.value = null
+            // hz:d97109a2:D6: el aviso SIN trabajo de otro tiempo de la misma venta se queda: es el único rastro de que no salió.
+            val enCurso = _avisoEnCurso.value
+            if (!(enCurso is EstadoDeComanda.NoSalio && enCurso.trabajo == null && enCurso.orderNumber == estado.orderNumber)) _avisoEnCurso.value = null
             _ocultoSinResolver.value = null
             comandasPendientesStore.guardar(estado)
         } else {
