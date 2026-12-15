@@ -2,7 +2,9 @@ package com.avoqado.pos.inventory
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.AuthInterceptor
+import com.avoqado.pos.inventory.data.DesenlaceDelCorreo
 import com.avoqado.pos.inventory.data.InventoryRepository
+import com.avoqado.pos.inventory.data.SIN_CONEXION_CORREO
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import io.mockk.coVerify
 import io.mockk.every
@@ -16,6 +18,7 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -61,66 +64,90 @@ class InventoryRepositoryCorreoYEstadoTest {
         server.shutdown()
     }
 
+    private val vista = "2026-12-09T18:05:00.000Z"
+    private var persona: String? = "staff-1"
+    private suspend fun mandar(yaEnviado: String? = null) = repo.mandarCorreo("po-1", vista, "compras@proveedor.mx", yaEnviado, sello = 5L)
+    private fun contesta(codigo: Int, cuerpo: String) = server.enqueue(MockResponse().setResponseCode(codigo).setBody(cuerpo))
+    private fun enviado() = contesta(200, """{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx","orden":null}}""")
+    private fun llave() = server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("Idempotency-Key")!!
+
     @Test
-    fun `P1 mandar lleva la llave, la version y el correo, y ya no la marca (founder B)`() = runBlocking {
-        server.enqueue(MockResponse().setResponseCode(200).setBody("""{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx"}}"""))
+    fun `P1 mandar lleva su llave, la version y el correo que se vieron, y devuelve la orden del servidor`() = runBlocking {
+        val orden = JSONObject(enviada).getJSONObject("data")
+            .put("correoAlProveedor", JSONObject("""{"correo":"a@b.mx","puedeMandar":true,"ultimo":{"estado":"ENVIADO","correo":"a@b.mx","fecha":"2026-12-09T18:06:00.000Z"}}"""))
+        contesta(200, """{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx","orden":$orden}}""")
 
-        repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
+        val r = mandar() as DesenlaceDelCorreo.Enviado
 
-        val cuerpo = JSONObject(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
-        assertEquals("llave-1", cuerpo.getString("confirmationKey"))
-        assertEquals("2026-12-09T18:05:00.000Z", cuerpo.getString("updatedAt"))
+        assertEquals("a@b.mx", r.correo)
+        assertEquals("ENVIADO", r.orden!!.correoAlProveedor!!.ultimo!!.estado)
+        val peticion = server.takeRequest(2, TimeUnit.SECONDS)!!
+        assertEquals(36, peticion.getHeader("Idempotency-Key")!!.length)
+        val cuerpo = JSONObject(peticion.body.readUtf8())
+        assertEquals(setOf("updatedAt", "correo"), cuerpo.keys().asSequence().toSet())
+        assertEquals(vista, cuerpo.getString("updatedAt"))
         assertEquals("compras@proveedor.mx", cuerpo.getString("correo"))
-        assertTrue(!cuerpo.has("marcaVista"))
-        assertTrue(!cuerpo.has("ultimoVisto"))
     }
 
     @Test
-    fun `P1 Codex r11 6 - un reintento que ya no se puede repetir igual dice no se confirmo, sin reintentar`() = runBlocking {
-        server.enqueue(
-            MockResponse().setResponseCode(409).setBody(
-                """{"success":false,"code":"PURCHASE_ORDER_EMAIL_UNCONFIRMED","message":"No sabemos si el correo de tu primer intento salió."}""",
-            ),
-        )
+    fun `P1 en duda, volver a mandarlo (otra ventana) va con la misma llave - ya enviado, o si lo manda otra persona, con otra`() = runBlocking {
+        every { secure.userId } answers { persona }
+        // El SERVIDOR falla y, en la repetición sola, tampoco sabe: en duda.
+        contesta(500, "{}")
+        contesta(200, """{"success":true,"data":{"estado":"EN_DUDA","correo":"a@b.mx","mensaje":"No sabemos."}}""")
+        assertEquals(DesenlaceDelCorreo.SinConfirmar, mandar())
+        val primera = llave()
+        assertEquals(primera, llave())
 
-        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
+        persona = "staff-2"
+        enviado()
+        mandar()
+        assertNotEquals(primera, llave())
 
-        assertEquals(
-            com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(
-                "No sabemos si el correo de tu primer intento salió.", reintentar = false, ordenCambio = true, enDuda = true,
-            ),
-            r,
-        )
+        persona = "staff-1"
+        enviado()
+        assertTrue(mandar() is DesenlaceDelCorreo.Enviado)
+        assertEquals(primera, llave())
+
+        // Terminado, el siguiente es otro envío; y también si la ficha ya lo daba por enviado aunque esta tablet siguiera en duda.
+        repeat(2) { contesta(500, "{}") }
+        mandar()
+        val enDuda = llave().also { llave() }
+        assertNotEquals(primera, enDuda)
+        enviado()
+        mandar(yaEnviado = "2026-12-09T18:06:00.000Z")
+        assertNotEquals(enDuda, llave())
     }
 
     @Test
-    fun `P1 Codex r14 4 - el desenlace de la llave es de todos sus intentos, un 403 sólo de este toque`() = runBlocking {
-        server.enqueue(
-            MockResponse().setResponseCode(200).setBody(
-                """{"success":true,"data":{"estado":"NO_SALIO","correo":"a@b.mx","mensaje":"El correo del proveedor no es válido."}}""",
-            ),
-        )
-        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"success":false,"message":"No tienes permiso para esta acción."}"""))
+    fun `P1 Codex r11 6 - un reintento que ya no se puede repetir igual sigue en duda, y no se repite solo`() = runBlocking {
+        contesta(409, """{"success":false,"code":"PURCHASE_ORDER_EMAIL_UNCONFIRMED","message":"No sabemos si el correo de tu primer intento salió."}""")
 
-        val deLaLlave = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
-        val delToque = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
-
-        assertEquals(true, (deLaLlave as com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio).deLaLlave)
-        assertEquals(false, (delToque as com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio).deLaLlave)
+        assertEquals(DesenlaceDelCorreo.Rechazado("No sabemos si el correo de tu primer intento salió.", enDuda = true), mandar())
+        assertEquals(1, server.requestCount)
     }
 
     @Test
-    fun `P2 Codex r11 7 - el servidor no contesto a tiempo no se dice sin conexion`() = runBlocking {
+    fun `P1 Codex r14 4 - un no salio es del envio, un 403 sólo de este toque`() = runBlocking {
+        contesta(200, """{"success":true,"data":{"estado":"NO_SALIO","correo":"a@b.mx","mensaje":"El correo del proveedor no es válido.","orden":null}}""")
+        contesta(403, """{"success":false,"message":"No tienes permiso para esta acción."}""")
+
+        assertEquals(DesenlaceDelCorreo.NoSalio("El correo del proveedor no es válido."), mandar())
+        assertEquals(DesenlaceDelCorreo.Rechazado("No tienes permiso para esta acción."), mandar())
+    }
+
+    @Test
+    fun `P2 Codex r11 7 - el servidor no contesto a tiempo - en duda, nunca sin conexion`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("{}").setHeadersDelay(3, TimeUnit.SECONDS))
 
-        val r = repo.mandarCorreo("po-1", "llave-1", "2026-12-09T18:05:00.000Z", "compras@proveedor.mx", sello = 5L)
+        assertEquals(DesenlaceDelCorreo.SinConfirmar, mandar())
+    }
 
-        assertEquals(
-            com.avoqado.pos.inventory.data.DesenlaceDelCorreo.NoSalio(
-                com.avoqado.pos.inventory.data.SIN_RESPUESTA_CORREO, reintentar = true,
-            ),
-            r,
-        )
+    @Test
+    fun `P1 sin conexion no salio, y lo dice`() = runBlocking {
+        server.shutdown()
+
+        assertEquals(DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true), mandar())
     }
 
     @Test

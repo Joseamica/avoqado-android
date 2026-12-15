@@ -7,7 +7,9 @@ import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.BorradorDeConteoStore
 import com.avoqado.pos.inventory.data.DesenlaceDelCorreo
+import com.avoqado.pos.inventory.data.EN_DUDA_CORREO
 import com.avoqado.pos.inventory.data.InventoryRepository
+import com.avoqado.pos.inventory.data.SIN_CONEXION_CORREO
 import com.avoqado.pos.inventory.data.model.CorreoAlProveedor
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.UltimoCorreo
@@ -28,7 +30,6 @@ import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -38,7 +39,8 @@ import kotlin.time.Duration
 
 /**
  * hz:99a60f18:D1 (founder, «A», como Square): «Enviar orden» sólo cambia el estado y DESPUÉS se pregunta «¿Mandar el pedido por
- * correo?». Cada confirmación lleva su llave; «Reintentar» repite la misma (al proveedor no le llega dos veces) con la versión que se vio.
+ * correo?». Qué pasó con el correo lo dice el SERVIDOR (15-dic): la ficha enseña la orden que él contesta y la tablet no lo deduce.
+ * La llave del envío la pone el repositorio (`InventoryRepositoryCorreoYEstadoTest`).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CorreoDeLaOrdenEnLaFichaTest {
@@ -56,17 +58,17 @@ class CorreoDeLaOrdenEnLaFichaTest {
         createdAt = "", createdByName = "", updatedAt = "2026-12-09T18:00:00.000Z",
     )
     private val enviada = borrador.copy(status = "SENT", updatedAt = "2026-12-09T18:05:00.000Z", correoAlProveedor = correo)
-    private val llaves = mutableListOf<String>()
-    private val versiones = mutableListOf<String>()
-    private val correos = mutableListOf<String>()
+    private val salio = UltimoCorreo("ENVIADO", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
+    /** La orden como la contesta el SERVIDOR después de mandar el correo. */
+    private val yaMandada = enviada.copy(correoAlProveedor = correo.copy(ultimo = salio, pudoLlegar = salio))
+    /** Lo que se mandó en cada toque: versión, correo y el envío que la ficha ya daba por hecho. */
+    private val toques = mutableListOf<Triple<String, String, String?>>()
     private var permisos: com.avoqado.pos.core.domain.RoleManager? = null
 
     private fun correoResponde(vararg desenlaces: DesenlaceDelCorreo) {
         val fila = ArrayDeque(desenlaces.toList())
         coEvery { repository.mandarCorreo(any(), any(), any(), any(), any()) } coAnswers {
-            llaves += secondArg<String>()
-            versiones += thirdArg<String>()
-            correos += arg<String>(3)
+            toques += Triple(secondArg<String>(), thirdArg<String>(), arg<String?>(3))
             fila.removeFirst()
         }
     }
@@ -117,14 +119,13 @@ class CorreoDeLaOrdenEnLaFichaTest {
         assertNotNull(pregunta)
         assertEquals("compras@proveedor.mx", pregunta!!.correo)
         assertEquals("2026-12-09T18:05:00.000Z", pregunta.version)
-        assertEquals(36, pregunta.llave.length)
         assertEquals(enviada, vm.selectedPurchaseOrder.value)
         coVerify(exactly = 0) { repository.mandarCorreo(any(), any(), any(), any(), any()) }
     }
 
     @Test
-    fun `P1 mandar - palomita y se cierra`() = runTest(scheduler) {
-        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+    fun `P1 mandar - palomita, se cierra y la ficha enseña lo que contesto el servidor, sin otra consulta`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx", yaMandada))
         val vm = viewModel()
         enviarOrden(vm)
 
@@ -132,41 +133,38 @@ class CorreoDeLaOrdenEnLaFichaTest {
 
         assertNull(vm.correoPorMandar.value)
         assertEquals(AvisoDeExito("¡Correo enviado!", "compras@proveedor.mx"), vm.avisoDeExito.value)
-        assertEquals(listOf("2026-12-09T18:05:00.000Z"), versiones)
+        assertEquals(listOf(Triple("2026-12-09T18:05:00.000Z", "compras@proveedor.mx", null)), toques)
+        assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
     }
 
     @Test
-    fun `P1 reintentar repite la misma llave y la misma version`() = runTest(scheduler) {
-        correoResponde(
-            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
-            DesenlaceDelCorreo.Enviado("compras@proveedor.mx"),
-        )
+    fun `P1 sin confirmar - lo dice, ofrece reintentar y repite exactamente lo mismo`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.SinConfirmar, DesenlaceDelCorreo.Enviado("compras@proveedor.mx", yaMandada))
         val vm = viewModel()
         enviarOrden(vm)
 
         vm.mandarCorreo()
-        assertEquals("No sabemos si el correo salió.", vm.correoPorMandar.value?.error)
-        assertTrue(vm.correoPorMandar.value!!.reintentar)
+        val enDuda = vm.correoPorMandar.value!!
+        assertEquals(EN_DUDA_CORREO, enDuda.error)
+        assertTrue(enDuda.reintentar && enDuda.enDuda)
         vm.mandarCorreo()
 
-        assertEquals(2, llaves.size)
-        assertEquals(llaves[0], llaves[1])
-        assertEquals(versiones[0], versiones[1])
+        assertEquals(1, toques.toSet().size)
+        assertEquals(2, toques.size)
         assertNull(vm.correoPorMandar.value)
     }
 
     @Test
-    fun `P1 ahora no y volver a tocar es otra confirmacion - otra llave`() = runTest(scheduler) {
-        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+    fun `P1 ya enviado, mandarlo otra vez a proposito es otro envio`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx", yaMandada), DesenlaceDelCorreo.Enviado("compras@proveedor.mx", yaMandada))
         val vm = viewModel()
         enviarOrden(vm)
-        val primera = vm.correoPorMandar.value!!.llave
+        vm.mandarCorreo()
 
-        vm.cerrarCorreo()
-        assertNull(vm.correoPorMandar.value)
         vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+        vm.mandarCorreo()
 
-        assertNotEquals(primera, vm.correoPorMandar.value!!.llave)
+        assertEquals(listOf(null, salio.fecha), toques.map { it.third })
     }
 
     @Test
@@ -180,7 +178,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
         vm.cerrarCorreo()
         assertTrue(vm.correoPorMandar.value!!.enviando)
         persona = "staff-2"
-        respuesta.complete(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+        respuesta.complete(DesenlaceDelCorreo.Enviado("compras@proveedor.mx", yaMandada))
 
         assertNull(vm.correoPorMandar.value)
         assertNull(vm.avisoDeExito.value)
@@ -189,7 +187,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     @Test
     fun `P1 la orden cambio - se relee la ficha y el aviso lo dice sin reintentar`() = runTest(scheduler) {
         correoResponde(
-            DesenlaceDelCorreo.NoSalio("La orden cambió desde que la abriste. Ábrela de nuevo antes de mandarla.", reintentar = false, ordenCambio = true),
+            DesenlaceDelCorreo.Rechazado("La orden cambió desde que la abriste. Ábrela de nuevo antes de mandarla."),
         )
         val releida = enviada.copy(updatedAt = "2026-12-09T18:10:00.000Z", notes = "editada en el panel")
         val vm = viewModel()
@@ -263,68 +261,53 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P1 Codex r8 1 - mandar lleva el correo que se vio`() = runTest(scheduler) {
-        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+    fun `P1 Codex r8 2 - cerrar en duda y volver a tocar manda lo mismo - el envio en duda se termina, no empieza otro`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.SinConfirmar, DesenlaceDelCorreo.Enviado("compras@proveedor.mx", yaMandada))
         val vm = viewModel()
         enviarOrden(vm)
-
-        vm.mandarCorreo()
-
-        assertEquals(listOf("compras@proveedor.mx"), correos)
-    }
-
-    @Test
-    fun `P1 Codex r8 2 - cerrar tras un no sabemos y volver a tocar repite la misma llave`() = runTest(scheduler) {
-        correoResponde(
-            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
-            DesenlaceDelCorreo.Enviado("compras@proveedor.mx"),
-        )
-        val vm = viewModel()
-        enviarOrden(vm)
+        // Al releer, la ficha ya dice «No sabemos si salió»: sigue siendo el mismo envío.
+        val enDuda = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
+        coEvery { repository.leerOrden(any(), any()) } returns enviada.copy(correoAlProveedor = correo.copy(ultimo = enDuda, pudoLlegar = enDuda))
         vm.mandarCorreo()
         vm.cerrarCorreo()
+        assertEquals("EN_DUDA", vm.selectedPurchaseOrder.value!!.correoAlProveedor!!.ultimo!!.estado)
 
         vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
+        assertNull("la ventana no avisa, como Square", vm.correoPorMandar.value!!.error)
         vm.mandarCorreo()
 
-        assertEquals(2, llaves.size)
-        assertEquals(llaves[0], llaves[1])
-        // Ya salió: la siguiente confirmación es otra.
-        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
-        assertNotEquals(llaves[0], vm.correoPorMandar.value!!.llave)
+        assertEquals(2, toques.size)
+        assertEquals(1, toques.toSet().size)
+        assertEquals("ENVIADO", vm.selectedPurchaseOrder.value!!.correoAlProveedor!!.ultimo!!.estado)
     }
 
     @Test
     fun `P1 Codex r11 6 - un reintento que ya no se puede repetir igual - no se confirmo, sin reintentar, y se relee la ficha`() = runTest(scheduler) {
         correoResponde(
-            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
-            DesenlaceDelCorreo.NoSalio("No sabemos si el correo de tu primer intento salió.", reintentar = false, ordenCambio = true, enDuda = true),
+            DesenlaceDelCorreo.SinConfirmar,
+            DesenlaceDelCorreo.Rechazado("No sabemos si salió el correo de tu primer intento, y ya no se puede repetir igual.", enDuda = true),
         )
         val releida = enviada.copy(updatedAt = "2026-12-09T18:10:00.000Z", notes = "editada en el panel")
         val vm = viewModel()
         enviarOrden(vm)
         vm.mandarCorreo()
-        assertEquals(true, vm.correoPorMandar.value?.enDuda)
         coEvery { repository.leerOrden("po-1", any()) } returns releida
 
         vm.mandarCorreo()
 
         val c = vm.correoPorMandar.value!!
+        assertEquals("No sabemos si salió el correo de tu primer intento, y ya no se puede repetir igual.", c.error)
         assertEquals(true, c.enDuda)
         assertEquals(false, c.reintentar)
         assertEquals(releida, vm.selectedPurchaseOrder.value)
-        // La siguiente confirmación es otra (otra llave): la de antes ya no se puede repetir.
-        vm.cerrarCorreo()
-        vm.ofrecerCorreo(releida)
-        assertNotEquals(llaves[0], vm.correoPorMandar.value!!.llave)
     }
 
     @Test
     fun `P1 Codex r12 4 - tras un intento en duda, el no del reintento (sin permiso) no dice que no salio`() = runTest(scheduler) {
         // El 403 sólo dice que ESTE toque no pasó; el primero pudo llegarle al proveedor.
         correoResponde(
-            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
-            DesenlaceDelCorreo.NoSalio("No tienes permiso para esta acción.", reintentar = false),
+            DesenlaceDelCorreo.SinConfirmar,
+            DesenlaceDelCorreo.Rechazado("No tienes permiso para esta acción."),
         )
         val vm = viewModel()
         enviarOrden(vm)
@@ -339,128 +322,111 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P1 Codex r13 1 - tras correo enviado, la ficha dice Correo enviado aunque no se pudo releer`() = runTest(scheduler) {
-        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
-        coEvery { repository.leerOrden(any(), any()) } returns null
+    fun `P1 Codex r13 1 - enviado sin la orden en la respuesta - la ficha la relee`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx", orden = null))
         val vm = viewModel()
         enviarOrden(vm)
+        coEvery { repository.leerOrden(any(), any()) } returns yaMandada
 
         vm.mandarCorreo()
 
-        assertEquals("ENVIADO", vm.selectedPurchaseOrder.value!!.correoAlProveedor!!.ultimo!!.estado)
-    }
-
-    @Test
-    fun `P1 Codex r13 2 - al reabrir con el correo en duda, el no del siguiente toque sigue en duda y la llave se queda`() = runTest(scheduler) {
-        correoResponde(
-            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
-            DesenlaceDelCorreo.NoSalio("No tienes permiso para esta acción.", reintentar = false),
-            DesenlaceDelCorreo.Enviado("compras@proveedor.mx"),
-        )
-        val vm = viewModel()
-        enviarOrden(vm)
-        vm.mandarCorreo()
-        vm.cerrarCorreo()
-        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
-
-        vm.mandarCorreo()
-
-        val c = vm.correoPorMandar.value!!
-        assertEquals(true, c.enDuda)
-        assertEquals("No sabemos si salió el correo de tu primer intento. No tienes permiso para esta acción.", c.error)
-        // Ya con permiso, es la MISMA confirmación: al proveedor no le llega otro.
-        vm.cerrarCorreo()
-        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
-        vm.mandarCorreo()
-        assertEquals(1, llaves.toSet().size)
+        assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
     }
 
     @Test
     fun `P1 Codex r14 3 - una relectura que empezo antes del envio no borra Correo enviado`() = runTest(scheduler) {
-        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx"))
+        correoResponde(DesenlaceDelCorreo.Enviado("compras@proveedor.mx", yaMandada))
         val vieja = CompletableDeferred<PurchaseOrder?>()
         val vm = viewModel()
         enviarOrden(vm)
         coEvery { repository.leerOrden(any(), any()) } coAnswers { vieja.await() }
         vm.selectPurchaseOrder(enviada)
         vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
-        coEvery { repository.leerOrden(any(), any()) } returns null
         vm.mandarCorreo()
 
         vieja.complete(enviada)
 
-        assertEquals("ENVIADO", vm.selectedPurchaseOrder.value!!.correoAlProveedor!!.ultimo!!.estado)
+        assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
+    }
+
+    @Test
+    fun `P1 Codex r15 3 - de dos relecturas cruzadas gana la que empezo despues`() = runTest(scheduler) {
+        val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
+        val vm = viewModel()
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
+        vm.selectPurchaseOrder(enviada)
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
+        vm.selectPurchaseOrder(enviada)
+
+        segunda.complete(yaMandada)
+        primera.complete(enviada)
+
+        assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
+    }
+
+    @Test
+    fun `si la relectura mas nueva falla, la anterior si se pone`() = runTest(scheduler) {
+        val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
+        val vm = viewModel()
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
+        vm.selectPurchaseOrder(enviada)
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
+        vm.selectPurchaseOrder(enviada)
+
+        segunda.complete(null)
+        primera.complete(yaMandada)
+
+        assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
     }
 
     @Test
     fun `P1 founder B - la ventana no avisa de un envio anterior, como Square - eso lo dice la ficha`() = runTest(scheduler) {
-        val salio = UltimoCorreo("ENVIADO", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
         val enDuda = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
         val noSalio = UltimoCorreo("NO_SALIO", "compras@proveedor.mx", "2026-12-09T18:20:00.000Z")
         val vm = viewModel()
 
-        listOf(correo.copy(ultimo = salio, pudoLlegar = salio), correo.copy(ultimo = enDuda, pudoLlegar = enDuda), correo.copy(ultimo = noSalio, pudoLlegar = salio))
-            .forEach { info ->
-                assertTrue(vm.ofrecerCorreo(enviada.copy(correoAlProveedor = info)))
-                assertNull(vm.correoPorMandar.value!!.mismoEnvio)
-                vm.cerrarCorreo()
-            }
+        listOf(
+            correo.copy(ultimo = salio, pudoLlegar = salio) to salio.fecha,
+            correo.copy(ultimo = enDuda, pudoLlegar = enDuda) to null, // en duda no es «ya enviado»: se termina ése
+            correo.copy(ultimo = noSalio, pudoLlegar = salio) to salio.fecha,
+        ).forEach { (info, yaEnviado) ->
+            assertTrue(vm.ofrecerCorreo(enviada.copy(correoAlProveedor = info)))
+            assertNull(vm.correoPorMandar.value!!.error)
+            assertEquals(yaEnviado, vm.correoPorMandar.value!!.yaEnviado)
+            vm.cerrarCorreo()
+        }
     }
 
     @Test
-    fun `P1 Codex r14 4 - al reabrir, un no salio de la llave no se pinta en duda y la suelta`() = runTest(scheduler) {
-        // Sin red la petición pudo no salir nunca; al volver, el SERVIDOR contesta por la LLAVE (todos sus intentos): no salió.
-        correoResponde(
-            DesenlaceDelCorreo.NoSalio("Sin conexión.", reintentar = true),
-            DesenlaceDelCorreo.NoSalio("El correo del proveedor no es válido.", reintentar = false, deLaLlave = true),
-        )
+    fun `P1 Codex r14 4 - el no salio del servidor termina la duda - dice por que y la ficha queda al dia`() = runTest(scheduler) {
+        val noSalio = UltimoCorreo("NO_SALIO", "compras@proveedor.mx", "2026-12-09T18:20:00.000Z")
+        val rechazada = enviada.copy(correoAlProveedor = correo.copy(ultimo = noSalio))
+        correoResponde(DesenlaceDelCorreo.SinConfirmar, DesenlaceDelCorreo.NoSalio("El correo del proveedor no es válido.", rechazada))
         val vm = viewModel()
         enviarOrden(vm)
         vm.mandarCorreo()
-        vm.cerrarCorreo()
-        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
 
         vm.mandarCorreo()
 
         val c = vm.correoPorMandar.value!!
-        assertEquals(false, c.enDuda)
         assertEquals("El correo del proveedor no es válido.", c.error)
-        vm.cerrarCorreo()
-        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
-        assertNotEquals(llaves[0], vm.correoPorMandar.value!!.llave)
+        assertEquals(false, c.enDuda)
+        assertEquals(false, c.reintentar)
+        assertEquals(rechazada, vm.selectedPurchaseOrder.value)
     }
 
     @Test
-    fun `P2 un no salio del servidor no esta en duda`() = runTest(scheduler) {
-        correoResponde(DesenlaceDelCorreo.NoSalio("El correo del proveedor no existe.", reintentar = false))
+    fun `P2 sin red la peticion no salio - lo dice y ofrece reintentar, sin ponerlo en duda`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true))
         val vm = viewModel()
         enviarOrden(vm)
 
         vm.mandarCorreo()
 
-        assertEquals(false, vm.correoPorMandar.value?.enDuda)
-    }
-
-    @Test
-    fun `P1 Codex r10 3 - al repetir la misma confirmacion va con la misma llave`() = runTest(scheduler) {
-        correoResponde(
-            DesenlaceDelCorreo.NoSalio("No sabemos si el correo salió.", reintentar = true),
-            DesenlaceDelCorreo.Enviado("compras@proveedor.mx"),
-        )
-        val vm = viewModel()
-        enviarOrden(vm)
-        vm.mandarCorreo()
-        vm.cerrarCorreo()
-
-        // La ficha ya trae el intento en duda de esta misma confirmación.
-        val enDuda = UltimoCorreo("EN_DUDA", "compras@proveedor.mx", "2026-12-09T18:06:00.000Z")
-        vm.ofrecerCorreo(enviada.copy(correoAlProveedor = correo.copy(ultimo = enDuda, pudoLlegar = enDuda)))
-        val pregunta = vm.correoPorMandar.value!!
-        vm.mandarCorreo()
-
-        assertEquals(llaves[0], llaves[1])
-        // Es la misma confirmación: si ya le llegó, no se le manda otro (no «podría recibirlo dos veces»).
-        assertTrue(pregunta.mismoEnvio!!.endsWith("Si ya le llegó, no se le manda otro."))
+        val c = vm.correoPorMandar.value!!
+        assertEquals(SIN_CONEXION_CORREO, c.error)
+        assertEquals(false, c.enDuda)
+        assertEquals(true, c.reintentar)
     }
 
     @Test

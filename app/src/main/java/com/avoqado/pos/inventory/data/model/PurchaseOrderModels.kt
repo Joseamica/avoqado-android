@@ -143,7 +143,7 @@ fun cantidadLegible(cantidad: Double): String =
  * hz:99a60f18:D1 (founder, «A», como Square): el correo al proveedor es un paso aparte de «Enviar orden». El SERVIDOR dice a dónde va,
  * si se puede mandar (si no, `motivo` lo explica en llano), cómo terminó el último intento (`ultimo`) y lo que pudo llegarle
  * (`pudoLlegar`: el último que salió o, si ninguno, el último en duda; Codex r10 #4 y r11 #2). Dos personas que lo mandan a la vez
- * mandan dos correos, como Square (founder, 10-dic: «B»): la ventana avisa lo que se veía al abrirla.
+ * mandan dos correos, como Square (founder, 10-dic: «B»). La ventana no avisa de un envío anterior (11-dic): lo dice esta línea.
  */
 @Serializable
 data class CorreoAlProveedor(

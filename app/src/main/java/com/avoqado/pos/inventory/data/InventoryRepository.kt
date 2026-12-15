@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.data.network.nuncaSalio
@@ -98,28 +99,25 @@ data class NuevaOrdenDeCompra(
     val items: List<RenglonNuevo>,
 )
 
-/** Cómo terminó el alta. Sólo [Creada] dice que la orden existe; [EnDuda] pudo haber entrado (reintentar con el mismo texto). */
-/** hz:99a60f18:D1: cómo terminó «Mandar por correo». `reintentar`: con la misma llave es seguro (no le llega dos veces). */
+/** hz:99a60f18:D1: cómo terminó «Mandar por correo», según el SERVIDOR. La tablet no lo deduce. */
 sealed interface DesenlaceDelCorreo {
-    data class Enviado(val correo: String) : DesenlaceDelCorreo
-    /**
-     * [enDuda]: el correo pudo haber salido (la ventana dice «no se confirmó», no «no se mandó»). [deLaLlave]: el SERVIDOR contestó por
-     * la LLAVE, o sea por todos sus intentos (Codex r14 #4); si no, el «no» es sólo de este toque (sin permiso, la orden cambió).
-     */
-    data class NoSalio(
-        val mensaje: String,
-        val reintentar: Boolean,
-        val ordenCambio: Boolean = false,
-        val enDuda: Boolean = reintentar,
-        val deLaLlave: Boolean = false,
-    ) : DesenlaceDelCorreo
+    /** [orden]: como quedó, con su correo; null si el SERVIDOR no la pudo releer. */
+    data class Enviado(val correo: String, val orden: PurchaseOrder?) : DesenlaceDelCorreo
+
+    /** Seguro no salió: lo dijo el SERVIDOR, o la petición nunca dejó el aparato ([reintentar]). */
+    data class NoSalio(val mensaje: String, val orden: PurchaseOrder? = null, val reintentar: Boolean = false) : DesenlaceDelCorreo
+
+    /** El SERVIDOR no dejó pasar ESTE toque (permiso, la orden cambió). De un intento anterior no dice nada, salvo [enDuda]. */
+    data class Rechazado(val mensaje: String, val enDuda: Boolean = false) : DesenlaceDelCorreo
+
+    /** Pudo haber salido. Repetir es seguro: si ya salió, el SERVIDOR no manda otro. */
+    data object SinConfirmar : DesenlaceDelCorreo
 }
 
-internal const val SIN_CONEXION_CORREO = "Sin conexión. Toca «Reintentar» cuando vuelva la red: si el correo ya salió, no se le manda otro."
-internal const val EN_DUDA_CORREO = "No sabemos si el correo salió. Toca «Reintentar»: si ya le llegó, no se le manda otro."
-/** Codex r11 #6: el SERVIDOR no contestó a tiempo (15 s). La petición pudo llegar: no es «sin conexión». */
-internal const val SIN_RESPUESTA_CORREO = "El servidor no contestó. Toca «Reintentar»: si el correo ya salió, no se le manda otro."
+internal const val SIN_CONEXION_CORREO = "Sin conexión: el correo no se mandó. Toca «Reintentar» cuando vuelva la red."
+internal const val EN_DUDA_CORREO = "No pudimos confirmar si el correo salió. Toca «Reintentar»: si ya le llegó, no se le manda otro."
 
+/** Cómo terminó el alta. Sólo [Creada] dice que la orden existe; [EnDuda] pudo haber entrado (reintentar con el mismo texto). */
 sealed interface DesenlaceDeAlta {
     data class Creada(val orden: PurchaseOrder) : DesenlaceDeAlta
     /** La petición no salió del aparato (sin red, o entró otra persona): no se creó nada. */
@@ -1336,70 +1334,50 @@ class InventoryRepository @Inject constructor(
         }
     }
 
+    private val envioDelCorreo by lazy { EnvioConLlave(clienteDelEnvio) }
+
     /**
-     * hz:99a60f18:D1 (founder, «A»): «Mandar por correo». [llave] es de ESTA confirmación: «Reintentar» la repite y el SERVIDOR manda la
-     * misma petición con la misma llave del proveedor de correo, así que al proveedor no le llega dos veces. [version] es el `updatedAt`
-     * que vio quien confirma: si la orden cambió, no sale. [correo] es la dirección que vio (Codex r8 #1): si el proveedor cambió de
-     * correo, no sale a la nueva. Sale con el [sello] de quien tocó.
+     * hz:99a60f18:D1 (founder, «A» y 15-dic): «Mandar por correo». La llave la pone y la conserva [EnvioConLlave]: con un envío en duda,
+     * volver a tocar (en la misma ventana o en otra) repite ése y al proveedor no le llega dos veces. [version] y [correo] son lo que vio
+     * quien confirma: si cambiaron, no sale. [yaEnviado] es el envío que la ficha ya daba por hecho: mandarlo otra vez a propósito es otro
+     * correo. Sale con el [sello] de quien tocó.
      */
-    suspend fun mandarCorreo(
-        poId: String,
-        llave: String,
-        version: String,
-        correo: String,
-        sello: Long,
-    ): DesenlaceDelCorreo {
+    suspend fun mandarCorreo(poId: String, version: String, correo: String, yaEnviado: String?, sello: Long): DesenlaceDelCorreo {
         val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
-        val cuerpo = org.json.JSONObject().put("confirmationKey", llave).put("updatedAt", version).put("correo", correo).toString()
-        val request = Request.Builder()
-            .url("$base/purchase-orders/$poId/email")
-            .post(cuerpo.toRequestBody("application/json".toMediaType()))
-            .conSello(sello)
-            .build()
-        return try {
-            val (code, body) = withContext(Dispatchers.IO) {
-                clienteDelEnvio.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
-            }
-            val respuesta = runCatching { org.json.JSONObject(body) }.getOrNull()
-            val data = respuesta?.takeIf { code in 200..299 && it.optBoolean("success", false) }?.optJSONObject("data")
-            when {
-                data?.optString("estado") == "ENVIADO" -> DesenlaceDelCorreo.Enviado(data.optString("correo"))
-                // Codex r9 #5: «Reintentar» sólo si quedó en duda. Un «no salió» del SERVIDOR ya terminó: repetir la misma
-                // llave contestaría lo mismo; quien quiera mandarlo otra vez toca «Mandar por correo» y va con otra.
-                data != null -> DesenlaceDelCorreo.NoSalio(
-                    data.optString("mensaje").ifBlank { EN_DUDA_CORREO },
-                    reintentar = data.optString("estado") == "EN_DUDA",
-                    deLaLlave = true,
-                )
-                // Codex r11 #6: el primer intento pudo salir y ya no se puede repetir igual. Nunca «no salió»: la ventana dice «no se
-                // confirmó», sin «Reintentar», y la ficha se pone al día.
-                respuesta?.optString("code") == "PURCHASE_ORDER_EMAIL_UNCONFIRMED" -> DesenlaceDelCorreo.NoSalio(
-                    extractApiMessage(body, fallback = EN_DUDA_CORREO),
-                    reintentar = false,
-                    ordenCambio = true,
-                    enDuda = true,
-                )
-                // Un 4xx con texto del SERVIDOR es un «no» de negocio: reintentar lo mismo no cambia nada.
-                code in 400..499 && code != 408 && code != 429 && respuesta?.has("message") == true -> DesenlaceDelCorreo.NoSalio(
-                    extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),
-                    reintentar = false,
-                    // La orden cambió: la ficha se pone al día.
-                    ordenCambio = respuesta.optString("code") == "PURCHASE_ORDER_CHANGED",
-                )
-                else -> DesenlaceDelCorreo.NoSalio(EN_DUDA_CORREO, reintentar = true)
-            }
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e("📦", "❌ Correo de la orden: ${e.message}")
-            when (e) {
-                is SesionCambiada -> DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.", reintentar = false)
-                // Se acabó el tiempo esperando la respuesta (también el `callTimeout`): la petición pudo llegar.
-                is java.io.InterruptedIOException -> DesenlaceDelCorreo.NoSalio(SIN_RESPUESTA_CORREO, reintentar = true)
-                else -> DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
-            }
+        val desenlace = try {
+            envioDelCorreo.post(
+                url = "$base/purchase-orders/$poId/email",
+                json = org.json.JSONObject().put("updatedAt", version).put("correo", correo).toString(),
+                confirma = { cuerpo -> datosDelCorreo(cuerpo)?.optString("estado") in setOf("ENVIADO", "NO_SALIO") },
+                intento = "${personaEnSesion()} $yaEnviado",
+            ) { conSello(sello) }
+        } catch (_: SesionCambiada) {
+            return DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.")
+        }
+        val (code, body) = when (desenlace) {
+            EnvioConLlave.Desenlace.NuncaSalio -> return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
+            EnvioConLlave.Desenlace.SinConfirmar -> return DesenlaceDelCorreo.SinConfirmar
+            is EnvioConLlave.Desenlace.Respondio -> desenlace
+        }
+        if (code !in 200..299) {
+            return DesenlaceDelCorreo.Rechazado(
+                extractApiMessage(body, fallback = "No se pudo mandar el correo ($code)"),
+                enDuda = "PURCHASE_ORDER_EMAIL_UNCONFIRMED" in body,
+            )
+        }
+        val datos = datosDelCorreo(body) ?: return DesenlaceDelCorreo.SinConfirmar
+        val orden = datos.optJSONObject("orden")?.let { o ->
+            runCatching { json.decodeFromString(PurchaseOrder.serializer(), o.toString()) }.getOrNull()
+        }
+        return if (datos.optString("estado") == "ENVIADO") {
+            DesenlaceDelCorreo.Enviado(datos.optString("correo").ifBlank { correo }, orden)
+        } else {
+            DesenlaceDelCorreo.NoSalio(datos.optString("mensaje").ifBlank { "No se pudo mandar el correo." }, orden)
         }
     }
+
+    private fun datosDelCorreo(cuerpo: String): org.json.JSONObject? =
+        runCatching { org.json.JSONObject(cuerpo).takeIf { it.optBoolean("success") }?.optJSONObject("data") }.getOrNull()
 
     /**
      * Receive items for a purchase order.

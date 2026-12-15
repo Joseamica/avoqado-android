@@ -72,6 +72,17 @@ class EnvioConLlaveTest {
         assertNotEquals(primera, llave())
     }
 
+    @Test fun `lo mismo mandado a proposito otra vez es otro intento, con otra llave`() = runTest {
+        repeat(2) { server.enqueue(corte) }
+        post()
+        val enDuda = llave().also { llave() }
+        repeat(2) { server.enqueue(MockResponse().setBody("ok")) }
+        envio.post(url, "{}", confirma = { it == "ok" }, intento = "otro")
+        assertNotEquals(enDuda, llave())
+        post()
+        assertEquals("el que quedó en duda conserva la suya", enDuda, llave())
+    }
+
     @Test fun `no conectar es que no salio, salvo que otro intento pudiera llegar`() {
         assertTrue(nuncaSalio(ConnectException()))
         assertTrue(nuncaSalio(ConnectException().apply { addSuppressed(EnviadoConAutorizacion) }))

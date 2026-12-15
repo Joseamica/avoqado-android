@@ -52,19 +52,26 @@ class EnvioConLlave(private val client: OkHttpClient) {
 
     /**
      * @param confirma ¿este cuerpo de un 2xx es el de NUESTRA ruta? Uno cortado o ajeno (la página de un WiFi con portal) no es un «sí».
+     * @param intento para lo que se puede repetir A PROPÓSITO con los mismos datos: otro valor es otro envío, con otra llave.
      * @param cabeceras las de la petición (sello, PIN del gerente…). Un [SesionCambiada] se relanza: entró otra persona.
      */
-    suspend fun post(url: String, json: String, confirma: (String) -> Boolean, cabeceras: Request.Builder.() -> Unit = {}): Desenlace {
-        val firma = "$url\n$json"
+    suspend fun post(
+        url: String,
+        json: String,
+        confirma: (String) -> Boolean,
+        intento: String = "",
+        cabeceras: Request.Builder.() -> Unit = {},
+    ): Desenlace {
+        val firma = "$url\n$json\n$intento"
         val nuevo = Intento(UUID.randomUUID().toString(), reloj())
         // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
         abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= VIGENCIA_NANOS }
-        val intento = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
+        val abierto = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
         val peticion = Request.Builder().url(url).apply(cabeceras)
-            .header("Idempotency-Key", intento.llave)
+            .header("Idempotency-Key", abierto.llave)
             .post(json.toRequestBody("application/json".toMediaType()))
             .build()
-        var pudoLlegar = intento !== nuevo
+        var pudoLlegar = abierto !== nuevo
         var repetir = true
         for (vuelta in 1..2) {
             val sola = vuelta == 2
@@ -89,7 +96,7 @@ class EnvioConLlave(private val client: OkHttpClient) {
                     else -> false
                 }
                 if (!duda) {
-                    abiertos.remove(firma, intento)
+                    abiertos.remove(firma, abierto)
                     return Desenlace.Respondio(codigo, cuerpo)
                 }
                 pudoLlegar = true
@@ -102,7 +109,7 @@ class EnvioConLlave(private val client: OkHttpClient) {
             }
         }
         if (pudoLlegar) return Desenlace.SinConfirmar
-        abiertos.remove(firma, intento)
+        abiertos.remove(firma, abierto)
         return Desenlace.NuncaSalio
     }
 

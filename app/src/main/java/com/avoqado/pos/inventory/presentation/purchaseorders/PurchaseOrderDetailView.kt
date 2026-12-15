@@ -394,11 +394,11 @@ private fun FilaDeTotal(etiqueta: String, monto: Double, fuerte: Boolean = false
 @Composable
 private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPorMandar, onMandar: () -> Unit, onCerrar: () -> Unit) {
     AvoqadoDialog(
-        // Si pudo salir (sin red, sin respuesta, o ya no se puede repetir igual) el título no dice «no se mandó» (Codex r8 y r11, 👁).
+        // Si pudo salir, el título no dice que no; y «no se pudo» habla de ESTE toque, no de uno anterior en duda (eso lo dice la ficha).
         title = when {
             c.error == null -> "¿Mandar el pedido a ${c.proveedor} por correo?"
             c.enDuda -> "El correo no se confirmó"
-            else -> "No se mandó el correo"
+            else -> "No se pudo mandar el correo"
         },
         onDismiss = onCerrar,
         dismissOnClickOutside = !c.enviando,
@@ -422,12 +422,8 @@ private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPor
             }
         },
     ) {
-        val texto = c.error ?: buildString {
-            append("Se lo mandamos a ${c.correo} con los artículos y precios de esta orden.")
-            c.mismoEnvio?.let { append("\n\n$it") }
-        }
         Text(
-            text = texto,
+            text = c.error ?: "Se lo mandamos a ${c.correo} con los artículos y precios de esta orden.",
             style = MaterialTheme.typography.bodyMedium,
             color = if (c.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.verticalScroll(rememberScrollState()),
