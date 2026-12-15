@@ -270,6 +270,8 @@ class CustomersViewModel @Inject constructor(
 
     /** «Crear» con candado: primero el PIN; con él se guarda la autorización y, como último paso, se abre el formulario. */
     fun abrirAltaConPin(abrirFormulario: () -> Unit) {
+        // El dueño pudo apagar «PIN de gerente» con la lista abierta: el SERVIDOR rechazaría cualquier PIN. Sin teclado.
+        if (!tpvSettingsRepository.managerPinOverrideEnabled.value) return
         if (espera?.isActive == true) return // dos toques: un teclado
         espera = viewModelScope.launch {
             val autorizacion = pedirAutorizacion(

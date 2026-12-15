@@ -15,6 +15,10 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -59,6 +63,10 @@ class CustomersViewModelAltaConPinTest {
     private val storage = mockk<SecureStorage>()
     private var generacion = 7L
 
+    /** «PIN de gerente» del negocio, como lo tiene el aparato. */
+    private val pin = MutableStateFlow(true)
+    private val ajustes = mockk<TpvSettingsRepository>(relaxed = true) { every { managerPinOverrideEnabled } returns pin }
+
     /** Reloj falso (nanosegundos) del token de la apertura. */
     private var ahora = 0L
     private val vence = 46_000_000_000L
@@ -80,7 +88,7 @@ class CustomersViewModelAltaConPinTest {
     private fun vm(): CustomersViewModel {
         every { repo.clientesGuardados() } returns emptyList()
         every { storage.generacion } answers { generacion }
-        return CustomersViewModel(repo, mockk<RoleManager>(relaxed = true), coordinador, mockk<TpvSettingsRepository>(relaxed = true), storage)
+        return CustomersViewModel(repo, mockk<RoleManager>(relaxed = true), coordinador, ajustes, storage)
             .also { it.reloj = { ahora } }
     }
 
@@ -129,6 +137,18 @@ class CustomersViewModelAltaConPinTest {
         assertEquals(1, coordinador.abiertos)
         teclado.complete("tok-1")
         assertEquals("un solo formulario", 1, abierto)
+    }
+
+    /** C3: el dueño apagó «PIN de gerente» con la lista abierta: el SERVIDOR rechazaría cualquier PIN, así que no sale teclado. */
+    @Test
+    fun `PIN de gerente apagado al tocar Crear con candado - ningun teclado ni formulario`() {
+        val v = vm()
+        pin.value = false
+        coordinador.contesta("tok-1")
+        var abierto = 0
+        v.abrirAltaConPin { abierto++ }
+        assertTrue("ningun teclado", coordinador.sellos.isEmpty())
+        assertEquals(0, abierto)
     }
 
     @Test
@@ -340,6 +360,28 @@ class CustomersViewModelAltaConPinTest {
         assertFalse(v.isSaving.value)
         assertTrue(enviadas.isEmpty())
         assertNull("sin un falso sinAutorizar", v.altaTerminada.value)
+    }
+
+    /**
+     * C1: el PIN de renovación ya se entregó y el formulario se cierra ANTES de que «Guardar» se reanude. Dentro de una corrutina sin
+     * despachador lo que se reanuda espera su turno en orden: el teclado entrega el token (y deja «Guardar» en la fila), luego el
+     * cierre y luego «Guardar».
+     */
+    @Test
+    fun `el PIN de renovacion llega y el formulario se cierra antes de seguir - cero POST y sin aviso`() {
+        val v = abiertoConCandado()
+        repoContesta(Result.success(ana))
+        ahora += vence
+        val teclado = coordinador.retiene()
+        guardar(v)
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            teclado.complete("tok-2")
+            launch { v.cerrarAlta() }
+        }
+        assertEquals("el de abrir y el de renovar", 2, coordinador.sellos.size)
+        assertTrue("ningun POST", enviadas.isEmpty())
+        assertNull("sin aviso", v.altaTerminada.value)
+        assertFalse(v.isSaving.value)
     }
 
     @Test

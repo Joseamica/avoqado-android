@@ -2031,7 +2031,7 @@ class TableOrderViewModel @Inject constructor(
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
-                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"))
+                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar de cortesía"), causa = e)
                 },
             )
         }

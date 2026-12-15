@@ -138,10 +138,11 @@ class SellosConCandadoRedTest {
         assertEquals(1, server.requestCount)
     }
 
+    /** C6: lo que pasó es que cambió la persona, no que falte internet: «Se necesita autorización», no «Sin conexión». */
     @Test
-    fun `si entra otra persona justo antes de Guardar no sale ninguna peticion`() = runBlocking {
+    fun `si entra otra persona justo antes de Guardar no sale ninguna peticion y da SinAutorizar, no SinRed`() = runBlocking {
         generacion = 8L
-        assertEquals(ResultadoDeAjuste.SinRed, repo.ajustar("c1", 5, "Migracion de sellos", vista, conCandado))
+        assertEquals(ResultadoDeAjuste.SinAutorizar, repo.ajustar("c1", 5, "Migracion de sellos", vista, conCandado))
         assertEquals(0, server.requestCount)
         assertEquals(0, coordinador.esperas)
     }

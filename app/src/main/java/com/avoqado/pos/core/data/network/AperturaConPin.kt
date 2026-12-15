@@ -42,7 +42,8 @@ suspend fun pedirAutorizacion(
  * «Guardar» de un formulario con candado, el mismo para todos. Manda con el token de [inicial]; si venció, o [mandar] contesta
  * [pinOtraVez] (el 403 renovable), la MISMA apertura pide el PIN con su sello: a lo más UN PIN de renovación por «Guardar»,
  * venga del token vencido o del 403. Nunca más de dos envíos ni un bucle.
- * - Antes de cualquier segundo PIN mira [sigueAbierta]: si el formulario ya se cerró, no pide nada.
+ * - Antes de cualquier segundo PIN y de cada envío mira [sigueAbierta]: si el formulario ya se cerró, no pide ni manda nada
+ *   (un PIN que llega con el formulario recién cerrado no sale).
  * - El PIN va dentro de una espera ([ponerEspera]): cerrar el formulario la cancela y retira el teclado. El envío corre fuera.
  * - Antes de cada envío la apertura se queda sin token ([alGastar]): sirve una vez.
  *
@@ -76,6 +77,7 @@ suspend fun <R> guardarConCandado(
             autorizacion = (if (pedido.isCancelled) null else pedido.await())
                 ?: return if (sigueAbierta()) pinOtraVez else null
         }
+        if (!sigueAbierta()) return null
         alGastar(autorizacion.gastada())
         val r = mandar(autorizacion)
         if (r != pinOtraVez) return r

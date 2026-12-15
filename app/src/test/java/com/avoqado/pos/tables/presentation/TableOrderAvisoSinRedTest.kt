@@ -191,6 +191,37 @@ class TableOrderAvisoSinRedTest {
     }
 
     @Test
+    fun `D28 cortesia de UN articulo con PIN que pierde la respuesta - gris, no la cruz roja, y relee la cuenta`() = runTest {
+        enLinea.value = true
+        coEvery { repository.compItem(any(), any(), any(), any()) } answers { Result.failure(marcada()) }
+        val s = vm()
+        relecturaSinRed()
+        advanceUntilIdle()
+        s.compSentItem("i1", "cumpleaños")
+        advanceUntilIdle()
+
+        assertEquals(NO_SE_PUDO_CONFIRMAR, s.actionMessage.value)
+        assertTrue(sinRed(s))
+        assertFalse(s.actionIsError.value)
+        coVerify(atLeast = 2) { repository.getOrderDetail(any(), any()) }
+    }
+
+    @Test
+    fun `D28 cortesia de UN articulo que falla sin la marca - rojo con su texto, como hoy`() = runTest {
+        enLinea.value = true
+        coEvery { repository.compItem(any(), any(), any(), any()) } answers { Result.failure(IllegalStateException("El artículo ya es cortesía")) }
+        val s = vm()
+        relecturaSinRed()
+        advanceUntilIdle()
+        s.compSentItem("i1", "cumpleaños")
+        advanceUntilIdle()
+
+        assertEquals("El artículo ya es cortesía", s.actionMessage.value)
+        assertTrue(s.actionIsError.value)
+        assertFalse(sinRed(s))
+    }
+
+    @Test
     fun `D28 fusionar con PIN que pierde la respuesta - otro aviso mientras se recarga no se tapa, luego gris y nunca onDone false`() = runTest {
         enLinea.value = true
         val retenido = CompletableDeferred<Unit>()

@@ -137,6 +137,11 @@ class CustomerStampsViewModel @Inject constructor(
         val cliente = clienteActual ?: return
         val e = _estado.value as? EstadoDeSellos.Listo ?: return
         if (e.ajusteConPin) {
+            // El dueño pudo apagar «PIN de gerente» con la ficha abierta: el SERVIDOR rechazaría cualquier PIN. Sin teclado ni candado.
+            if (ajustes?.managerPinOverrideEnabled?.value != true) {
+                _estado.value = e.copy(ajusteConPin = false)
+                return
+            }
             val c = coordinador ?: return
             if (espera?.isActive == true) return // dos toques: un teclado
             _resultado.value = null

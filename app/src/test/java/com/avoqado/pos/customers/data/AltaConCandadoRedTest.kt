@@ -9,8 +9,10 @@ import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
 import com.avoqado.pos.customers.presentation.CustomersViewModel
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
@@ -88,7 +90,10 @@ class AltaConCandadoRedTest {
     private val renovable =
         """{"error":"Forbidden","message":"Permission 'customers:create' required","required":"customers:create","userRole":"WAITER","overridable":true}"""
 
-    private fun vm() = CustomersViewModel(repo, mockk(relaxed = true), coordinador, mockk(relaxed = true), storage)
+    private fun vm() = CustomersViewModel(
+        repo, mockk(relaxed = true), coordinador,
+        mockk<TpvSettingsRepository>(relaxed = true) { every { managerPinOverrideEnabled } returns MutableStateFlow(true) }, storage,
+    )
 
     /** «Guardar» y espera su desenlace (el POST corre en el hilo de red). */
     private fun guardarYEsperar(v: CustomersViewModel): CustomersViewModel.AltaTerminada = runBlocking {

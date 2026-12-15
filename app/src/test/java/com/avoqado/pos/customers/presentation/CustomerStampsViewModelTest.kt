@@ -13,7 +13,10 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -439,6 +442,43 @@ class CustomerStampsViewModelTest {
         assertFalse(v.guardando.value)
         assertTrue(enviadas.isEmpty())
         assertNull("sin aviso", v.resultado.value)
+    }
+
+    /**
+     * C1: el PIN de renovación ya se entregó y el diálogo se cierra ANTES de que «Guardar» se reanude. Dentro de una corrutina sin
+     * despachador lo que se reanuda espera su turno en orden: el teclado entrega el token (y deja «Guardar» en la fila), luego el
+     * cierre y luego «Guardar».
+     */
+    @Test
+    fun `el PIN de renovacion llega y el dialogo se cierra antes de seguir - cero POST y sin aviso`() {
+        val v = abiertoConCandado()
+        repoContesta(ResultadoDeAjuste.Hecho(5, false))
+        ahora += vence
+        val teclado = coordinador.retiene()
+        v.guardarAjuste(5, "Migracion de sellos")
+        CoroutineScope(Dispatchers.Unconfined).launch {
+            teclado.complete("tok-2")
+            launch { v.cerrarAjuste() }
+        }
+        assertEquals("el de abrir y el de renovar", 2, coordinador.sellos.size)
+        assertTrue("ningun POST", enviadas.isEmpty())
+        assertNull("sin aviso", v.resultado.value)
+        assertFalse(v.guardando.value)
+    }
+
+    /** C3: el dueño apagó «PIN de gerente» con la ficha abierta: al tocar no sale teclado y el candado desaparece. */
+    @Test
+    fun `PIN de gerente apagado al tocar el candado - ningun teclado y el boton sin candado`() {
+        coEvery { repo.obtener("c1") } returns Result.success(tarjeta)
+        val v = vmConCandado()
+        v.cargar("c1")
+        assertEquals(EstadoDeSellos.Listo(tarjeta, puedeAjustar = false, ajusteConPin = true), v.estado.value)
+        every { ajustes.managerPinOverrideEnabled } returns MutableStateFlow(false)
+        coordinador.contesta("tok-1")
+        v.abrirAjuste()
+        assertTrue("ningun teclado", coordinador.sellos.isEmpty())
+        assertNull(v.ajusteAbierto.value)
+        assertEquals(EstadoDeSellos.Listo(tarjeta, puedeAjustar = false), v.estado.value)
     }
 
     @Test

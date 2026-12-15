@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.conSello
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -144,6 +145,8 @@ class SellosRepository @Inject constructor(
             } else {
                 errorDe(code, obj)
             }
+        } catch (e: SesionCambiada) {
+            ResultadoDeAjuste.SinAutorizar // con candado ya entró otra persona: no es falta de red
         } catch (e: IOException) {
             ResultadoDeAjuste.SinRed
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
