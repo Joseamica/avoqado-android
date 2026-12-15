@@ -459,15 +459,14 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /**
-     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinAviso]: antes de preguntar; si hay caja
-     * la pinta, sin decidir si su apertura está «sin conexión» ni quitar la que se esté abriendo.
+     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinAviso]: antes de preguntar; no
+     * decide todavía si la apertura está «sin conexión».
      */
     private suspend fun releerLaCaja(sinAviso: Boolean = false) {
         // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
         // provisional.
         for (intento in 1..2) {
             val session = cajaGuardada()
-            if (sinAviso && session == null) return
             _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
             _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
             pintarLaCaja(session)
