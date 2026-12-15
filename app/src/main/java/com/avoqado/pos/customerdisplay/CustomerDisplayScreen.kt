@@ -134,8 +134,9 @@ fun CustomerDisplayScreen(
                     onConfirm = { state.onUpsellConfirmed?.invoke() },
                     onDismiss = { state.onUpsellDismissed?.invoke() },
                 )
-            is CustomerContent.Rating -> RatingPrompt(c) { if (state.sigueEnPantalla(c)) alCalificar(it) }
-            is CustomerContent.Tip -> TipPrompt(c) { if (state.sigueEnPantalla(c)) alDejarPropina(it) }
+            // `key`: los botones de otra venta son OTROS; un dedo que ya estaba abajo no los toca al soltar (hz:7fab3d27:D1, Codex r6 #1).
+            is CustomerContent.Rating -> key(c.de) { RatingPrompt(c) { if (state.sigueEnPantalla(c)) alCalificar(it) } }
+            is CustomerContent.Tip -> key(c.de) { TipPrompt(c) { if (state.sigueEnPantalla(c)) alDejarPropina(it) } }
             is CustomerContent.Total -> TotalOnly(c)
             is CustomerContent.Charging -> ChargingPrompt(c)
             is CustomerContent.Done ->

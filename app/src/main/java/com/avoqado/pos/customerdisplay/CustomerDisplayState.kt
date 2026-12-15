@@ -384,6 +384,9 @@ class CustomerDisplayState @Inject constructor() {
         return if (aLaVista != null) aLaVista === cobro else pintor === cobro || _content.value is CustomerContent.Idle
     }
 
+    /** Lo que el cliente tiene enfrente lo pintó [cobro]. */
+    fun loPinto(cobro: CobroALaVista): Boolean = pintor === cobro
+
     /** La pantalla de [cobro] se montó. */
     fun aparece(cobro: CobroALaVista) {
         cobrosALaVista += cobro

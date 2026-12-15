@@ -1952,6 +1952,8 @@ class PaymentFlowViewModel @Inject constructor(
     private fun mirrorToCustomerDisplay(st: PaymentFlowState) {
         // hz:7fab3d27:D1: escondido no tapa lo de otra venta; lo suyo se enseña al volver a él ([volverALaVista]).
         if (!customerDisplay.puedePintar(this)) return
+        // Un «Gracias» que el cliente ya vio no regresa después de lo de otra venta, aunque su resultado cambie tarde (r6 #2).
+        if (yaEnsenoSuGracias(st) && !customerDisplay.loPinto(this)) return
         ultimoPintado = st
         tomarLosToquesDelCliente()
         customerDisplay.show(
@@ -5195,9 +5197,10 @@ class PaymentFlowViewModel @Inject constructor(
      */
     override fun volverALaVista() {
         val st = _state.value
-        if (st is PaymentFlowState.Success && ultimoPintado is PaymentFlowState.Success) return
-        mirrorToCustomerDisplay(st)
+        if (!yaEnsenoSuGracias(st)) mirrorToCustomerDisplay(st)
     }
+
+    private fun yaEnsenoSuGracias(st: PaymentFlowState) = st is PaymentFlowState.Success && ultimoPintado is PaymentFlowState.Success
 
     /** Después de la X: en «Cobrar» el carrito ya repintó y no hay nada que quitar; en las demás nadie lo hacía. */
     fun quitarBotonesDelCliente() = customerDisplay.quitarBotones()

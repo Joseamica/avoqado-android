@@ -4002,8 +4002,15 @@ class PaymentFlowViewModelTest {
         b.alAparecer()
         laTerminalAprueba(b, pago = "pay-2")
         advanceTimeBy(5_000)
+        val graciasDeB = customerDisplay.content.value
         b.alDesaparecer() // «Sin ticket»: debajo sigue el recibo de A
-        assertTrue(customerDisplay.content.value is CustomerContent.Done)
+        assertEquals(graciasDeB, customerDisplay.content.value)
+        // «Agregar cliente» de A contesta después de volver y cambia su resultado (Codex r6 #2; sólo lo hace con el aviso de cliente).
+        val estadoDeA = PaymentFlowViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(viewModel)
+        @Suppress("UNCHECKED_CAST")
+        (estadoDeA as kotlinx.coroutines.flow.MutableStateFlow<PaymentFlowState>).let { it.value = (it.value as PaymentFlowState.Success).copy(customerLinkWarning = "Revisa el cliente") }
+        advanceTimeBy(1_000)
+        assertEquals(graciasDeB, customerDisplay.content.value)
         coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any()) } returns Result.success(Unit)
         customerDisplay.onWhatsAppSubmit!!.invoke("5512345678")
         advanceTimeBy(1_000)

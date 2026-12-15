@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runComposeUiTest
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.customerdisplay.CustomerContent
@@ -141,6 +142,28 @@ class ReciboOpcionalEnLaEscenaTest {
         mainClock.advanceTimeBy(1_000)
         onNodeWithText("Sin propina").performClick() // ya dibujada: sí cuenta
         mainClock.advanceTimeBy(1_000)
+        kotlin.test.assertEquals(1, propinas)
+    }
+
+    /** hz:7fab3d27:D1 (Codex r6 #1): el dedo baja en la propina de B, la caja vuelve a A, y el cliente suelta: no es la propina de A. */
+    @Test fun `un dedo que ya estaba abajo no toca la propina de otra venta al soltar`() = runComposeUiTest {
+        fun cobro() = object : com.avoqado.pos.customerdisplay.CobroALaVista { override fun volverALaVista() = Unit }
+        val state = tactil()
+        val opciones = listOf(com.avoqado.pos.customerdisplay.TipOption(10, 1_000))
+        state.show(CustomerContent.Tip(10_000, opciones, selectedTipCents = null, de = cobro()))
+        var propinas = 0
+        mainClock.autoAdvance = false
+        setContent { superficie { CustomerDisplayScreen(state = state, onRating = {}, onTip = { propinas++ }) } }
+        mainClock.advanceTimeBy(1_000)
+        onNodeWithText("Sin propina").performTouchInput { down(center) }
+        mainClock.advanceTimeBy(100)
+        state.show(CustomerContent.Tip(10_000, opciones, selectedTipCents = null, de = cobro()))
+        mainClock.advanceTimeBy(500)
+        onNodeWithText("Sin propina").performTouchInput { up() }
+        mainClock.advanceTimeBy(500)
+        kotlin.test.assertEquals(0, propinas)
+        onNodeWithText("Sin propina").performClick()
+        mainClock.advanceTimeBy(500)
         kotlin.test.assertEquals(1, propinas)
     }
 }
