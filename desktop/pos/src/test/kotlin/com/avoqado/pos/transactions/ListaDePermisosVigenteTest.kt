@@ -164,6 +164,23 @@ class ListaDePermisosVigenteTest {
         assertFalse(s.isLoggedIn, "tras la entrada que no se guardó")
     }
 
+    /**
+     * Codex r4 #1: con el disco fallando la salida tarda segundos en reintentar, y quien lee mientras tanto se queda esperando al mismo
+     * archivo. Desde que empieza a cerrarse, lee vacío: un retiro no toma la sucursal de quien sale y luego un autor vacío.
+     */
+    @Test fun `mientras la salida espera al disco, nadie lee a quien sale`() = sinDisco { s, quitarDisco ->
+        s.entrar()
+        quitarDisco()
+        val salida = thread { s.clearSession() }
+        Thread.sleep(300) // la salida ya está reintentando (~1.5 s)
+        assertTrue(salida.isAlive, "la salida terminó antes de leer: la prueba no mide nada")
+        assertEquals(null, s.venueId)
+        assertEquals(null, s.userId)
+        salida.join()
+        assertEquals(null, s.venueId)
+        assertFalse(s.isLoggedIn)
+    }
+
     /** Codex r1 #3: la misma lista SIN la marca de vigente (sesión de un servidor viejo) no es «ya está»: si no se guarda, se cierra. */
     @Test fun `si el disco no guarda la marca de vigente, la sesion se cierra`() = sinDisco { s, quitarDisco ->
         s.entrar(permisos = emptyList(), vigentes = false)

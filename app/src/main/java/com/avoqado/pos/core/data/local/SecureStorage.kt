@@ -86,7 +86,7 @@ class SecureStorage @Inject constructor(
     @Volatile
     private var sidCerradoAlArrancar: String? = null
 
-    /** hz:66afeac5:D6: la generación de una [clearSession] (o [saveLogin]) que el disco no guardó (ver [accessToken]). Antes del `init`,
+    /** hz:66afeac5:D6: la generación en que se empezó a cerrar una sesión que el disco no soltó (ver [cerradaSinGuardar]). Antes del `init`,
      *  por lo mismo que [sidCerradoAlArrancar] (Codex r2 #4). `Long?` y no -1: hay pruebas que arman esta clase sin constructor y un
      *  `Long` valdría 0, la generación inicial. */
     @Volatile
@@ -148,9 +148,13 @@ class SecureStorage @Inject constructor(
     /**
      * hz:66afeac5:D6: un dato de la sesión. Tras una salida (o una entrada) que el disco no guardó, WINDOWS regresa la memoria a quien
      * estaba: aquí TODO se lee vacío junto, como tras una salida normal. A medias era peor: sin llave y con usuario, un 401 tardío volvía
-     * a cerrar (Codex r2 #3); sin usuario y con sucursal, un movimiento de caja quedaba sin autor (Codex r3 #2).
+     * a cerrar (Codex r2 #3); sin usuario y con sucursal, un movimiento de caja quedaba sin autor (Codex r3 #2). Se mira DESPUÉS de leer:
+     * la lectura pudo esperar al disco que está fallando (Codex r4 #1).
      */
-    private fun deLaSesion(llave: String): String? = if (cierreSinGuardar == generacion) null else prefs.getString(llave, null)
+    private fun deLaSesion(llave: String): String? = prefs.getString(llave, null).takeUnless { cerradaSinGuardar() }
+
+    /** Desde que una salida (o una entrada que falló) empieza a cerrarse y hasta la entrada siguiente, que sube la [generacion] otra vez. */
+    private fun cerradaSinGuardar(): Boolean = cierreSinGuardar.let { it != null && generacion - it <= 1 }
 
     var userId: String?
         get() = deLaSesion(KEY_USER_ID)
@@ -519,7 +523,7 @@ class SecureStorage @Inject constructor(
      * apaga. Ver `puedeRetirar`.
      */
     var listaDePermisosVigente: Boolean
-        get() = cierreSinGuardar != generacion && prefs.getBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, false)   // ver [deLaSesion]
+        get() = prefs.getBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, false) && !cerradaSinGuardar()   // ver [deLaSesion]
         set(value) { prefs.edit().putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, value).apply() }
 
     /**
@@ -1048,7 +1052,7 @@ class SecureStorage @Inject constructor(
         com.avoqado.pos.core.util.VenueTimeZone.set(venueTimezone)
         // hz:66afeac5:D6: una entrada que no llegó al disco no queda abierta en memoria (en WINDOWS ahí sigue la sesión anterior). Se
         // marca ANTES de subir la generación: subirla despierta a quien pinta «para esta persona» (anuncios, QA en el aparato 14-dic).
-        if (!guardada) cierreSinGuardar = generacion + 1
+        if (!guardada) cierreSinGuardar = generacion
         generacion++
         return guardada
     }
@@ -1216,7 +1220,7 @@ class SecureStorage @Inject constructor(
     @Synchronized
     fun switchVenue(venue: StoredVenue) {
         // hz:66afeac5:D6 (Codex r2 #2): un cambio que esperaba turno no reabre una sesión que se cerró sin poder guardarlo.
-        if (cierreSinGuardar == generacion) return
+        if (cerradaSinGuardar()) return
         this.venueId = venue.id
         this.venueName = venue.name
         this.venueSlug = venue.slug
@@ -1286,8 +1290,10 @@ class SecureStorage @Inject constructor(
 
     @Synchronized
     fun clearSession() {
-        // hz:66afeac5:D6: primero se borra y se mira si el disco lo guardó; después se sube la generación y se avisa. Así quien
-        // despierta con el aviso (anuncios, pantallas «para esta persona») ya no ve las llaves de quien salió (QA en el aparato, 14-dic).
+        // hz:66afeac5:D6: desde aquí nadie lee a quien sale, ni quien ya esperaba al disco (en WINDOWS, si falla, reintenta ~1.5 s; Codex
+        // r4 #1). Luego se borra y, al final, se sube la generación y se avisa: quien despierta con el aviso (anuncios, pantallas «para
+        // esta persona») ya no ve las llaves de quien salió (QA en el aparato, 14-dic).
+        cierreSinGuardar = generacion
         prefs.edit()
             .remove(KEY_USER_ID)
             .remove(KEY_USER_EMAIL)
@@ -1327,7 +1333,7 @@ class SecureStorage @Inject constructor(
             .apply()
         // hz:66afeac5:D6: en WINDOWS `apply()` guarda en el momento y, si el disco no lo acepta, la memoria vuelve a quien salió; en
         // ANDROID la memoria ya quedó vacía. Releer dice cuál pasó sin esperar al disco en el hilo de pantalla (Codex r2 #6).
-        if (prefs.getString(KEY_ACCESS_TOKEN, null) != null || prefs.getString(KEY_USER_ID, null) != null) cierreSinGuardar = generacion + 1
+        if (prefs.getString(KEY_ACCESS_TOKEN, null) == null && prefs.getString(KEY_USER_ID, null) == null) cierreSinGuardar = null
         generacion++
         selloDelCierre = generacion
         _sessionInvalidated.tryEmit(generacion)

@@ -131,6 +131,18 @@ class CashDrawerRetiroTest {
 
     // MARK: - El retiro al momento
 
+    /** hz:66afeac5:D6 (Codex r4 #1): si la sesión se cierra mientras se confirma, el retiro se rechaza o lleva a su autor, nunca sin autor. */
+    @Test fun `un retiro nunca queda sin autor si la sesion se cierra al confirmarlo`() = runBlocking {
+        var salio = false
+        every { storage.venueId } answers { if (salio) null else VENUE_ID.also { salio = true } }   // se cierra justo después de leer dónde
+        every { storage.userId } answers { if (salio) null else "staff-1" }
+
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("retiro sin autor: ${retiros()}", retiros().all { it.staffId == "staff-1" })
+        assertTrue("en la cola sin autor: ${cola()}", cola().all { it.autor == "staff-1" })
+    }
+
     @Test fun `201 confirma, quita la cola y trae el autorizador del servidor`() = runBlocking {
         val r = repo(servidor { 201 to retiroDelServidor("""{"id":"sv-9","name":"Daniel"}""") })
             .addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1")
