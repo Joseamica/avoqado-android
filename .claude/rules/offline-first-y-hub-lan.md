@@ -270,6 +270,11 @@ red (`despacharEnFondo` refresca la config una vez, rutea todos y los guarda; ca
 refrescar). Si el proceso muere entre dos cursos, el replay empuja o imprime el que faltaba. Sin esto el curso 2 no existía
 en ningún lado, y un LISTO sin red sobre el curso 1 cerraba el folio entero en el servidor: pérdida, no duplicado.
 
+🔴 **Los tiempos en papel (hz:d97109a2:D6):** primero UN intento de todos los tiempos, en orden, y después se insiste con lo que
+tronó, también en orden (`TurnoDeTiempo`). Así una impresora apagada no retrasa ~50 s el siguiente tiempo de las que sí sirven. La
+impresora que tronó con un tiempo no recibe los siguientes hasta que aquél salga o se rinda (`Result.detenidos`): si revive en
+medio, nunca salen al revés. Se reconoce por su dirección o su registro, no por la estación. Nunca hay dos tiempos imprimiendo a la vez.
+
 ---
 
 ## 4. Impresión offline (varios bugs reales)

@@ -1350,6 +1350,67 @@ class CashDrawerRepository @Inject constructor(
     data class TenderRow(val method: String, val totalCents: Int, val tipsCents: Int = 0)
 
     /**
+     * hz:80ad6cb1:D1: un renglón del corte en tres partes («Corte que cuadra con el banco»). [seccion]: `EFECTIVO`, `AVOQADO` («Lo
+     * deposita Avoqado») u `OTRAS`; una que la app no conoce se pinta en «Otras formas de pago». [etiqueta] es el nombre que ve el
+     * dueño («Tarjeta de crédito», «Uber Eats»); [method] decide el conteo ciego, como hoy.
+     */
+    data class RenglonPorOrigen(val seccion: String, val etiqueta: String, val method: String, val totalCents: Int, val tipsCents: Int = 0)
+
+    /**
+     * hz:80ad6cb1:D1: el desglose de UNA lectura del SERVIDOR. Es la lista de [TenderRow] de siempre (pantalla, parcial y papel la
+     * reciben igual) y, cuando la sucursal tiene prendido el corte en tres partes (o el corte firmado lo trae en su foto), lleva
+     * pegado [porOrigen] de ESA misma lectura: el papel nunca junta filas de una lectura con partes de otra. Cualquier copia o
+     * filtro de la lista lo pierde y el corte sale como hoy, nunca a medias.
+     *
+     * [prendido] (Codex r8 #1): la sucursal tiene prendido el corte en tres partes, pero esta lectura salió por método (la base tardó
+     * o hay demasiados grupos). El corte sale como hoy y el conteo ciego sigue sin enseñar lo que esconden las tres partes.
+     */
+    class Desglose(
+        val filas: List<TenderRow>,
+        val porOrigen: List<RenglonPorOrigen>? = null,
+        val prendido: Boolean = false,
+    ) : List<TenderRow> by filas {
+        // Igual a cualquier lista con las mismas filas (contrato de List); entre dos Desglose también cuentan [porOrigen] y
+        // [prendido], para que la pantalla se entere si la segunda lectura trae las partes y la primera no.
+        override fun equals(other: Any?): Boolean =
+            if (other is Desglose) filas == other.filas && porOrigen == other.porOrigen && prendido == other.prendido else filas == other
+        override fun hashCode(): Int = filas.hashCode()
+        override fun toString(): String = "Desglose(filas=$filas, porOrigen=$porOrigen, prendido=$prendido)"
+    }
+
+    /**
+     * hz:80ad6cb1:D1: `porOrigen` de la respuesta, o `null` (el corte sale como hoy) si no viene, si un renglón no se entiende o si
+     * no suma, método por método, lo mismo que [filas]: unas partes que no cuadran con el desglose de arriba no se enseñan.
+     */
+    internal fun leerPorOrigen(data: JsonObject, filas: List<TenderRow>): List<RenglonPorOrigen>? {
+        return runCatching {
+            val arr = data["porOrigen"] as? JsonArray ?: return null
+            // Codex r7 #8: estricto. Un campo de otro tipo («"tips":"sin dato"», un número en texto) descarta TODO `porOrigen` y el
+            // corte sale por método, como hoy: nunca se adivina un 0.
+            fun JsonObject.texto(k: String) = (this[k] as? JsonPrimitive)?.takeIf { it.isString }?.content
+            fun JsonObject.centavos(k: String) =
+                (this[k] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.let { (it * 100).roundToInt() }
+            val renglones = arr.map { el ->
+                val obj = el as? JsonObject ?: return null
+                RenglonPorOrigen(
+                    seccion = obj.texto("seccion") ?: return null,
+                    etiqueta = obj.texto("etiqueta")?.takeIf { it.isNotBlank() } ?: return null,
+                    method = obj.texto("method") ?: return null,
+                    totalCents = obj.centavos("total") ?: return null,
+                    tipsCents = obj.centavos("tips") ?: return null,
+                )
+            }
+            val metodos = (filas.map { it.method } + renglones.map { it.method }).toSet()
+            val cuadra = metodos.all { m ->
+                renglones.filter { it.method == m }.let { r -> r.sumOf { it.totalCents } to r.sumOf { it.tipsCents } } ==
+                    filas.filter { it.method == m }.let { f -> f.sumOf { it.totalCents } to f.sumOf { it.tipsCents } }
+            }
+            if (!cuadra) Log.e(TAG, "❌ porOrigen no cuadra con tenderBreakdown: el corte sale por método")
+            renglones.takeIf { cuadra }
+        }.getOrNull()
+    }
+
+    /**
      * Payments grouped by method for the session window [fromMillis, toMillis].
      * The drawer only tracks CASH physically, so card/other totals come from the
      * server's payment records. Returns empty on any failure (corte still renders).
@@ -1387,7 +1448,8 @@ class CashDrawerRepository @Inject constructor(
                 return null
             }
             val root = json.decodeFromString<JsonObject>(body)
-            val arr = root["data"]?.jsonObject?.get("tenderBreakdown")?.jsonArray ?: return null
+            val data = root["data"]?.jsonObject ?: return null
+            val arr = data["tenderBreakdown"]?.jsonArray ?: return null
 // 🔴 Un renglón que no se entiende invalida el DESGLOSE ENTERO, no se salta.
             //
             // Saltárselo (`mapNotNull`) tenía dos formas de mentir, las dos silenciosas: si fallan
@@ -1414,7 +1476,9 @@ class CashDrawerRepository @Inject constructor(
                 Log.e(TAG, "❌ tender-breakdown con ${filas.count { it == null }} renglón(es) ilegibles: se reporta como NO consultado")
                 return null
             }
-            filas.filterNotNull()
+            // Sólo un `true` de JSON cuenta (nunca el texto "true"): ante la duda, el conteo ciego de hoy.
+            val prendido = (data["corteQueCuadra"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == true
+            filas.filterNotNull().let { Desglose(it, leerPorOrigen(data, it), prendido) }
         } catch (e: Exception) {
             Log.e(TAG, "❌ tender-breakdown error: ${e.message}")
             null
