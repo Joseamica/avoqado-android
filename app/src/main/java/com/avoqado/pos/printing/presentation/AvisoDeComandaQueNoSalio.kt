@@ -30,16 +30,17 @@ class AvisoDeComandaViewModel @Inject constructor(
     private val store: ComandasPendientesStore,
     private val replay: ReplayDeComandasPendientes,
 ) : ViewModel() {
-    private val oculto = MutableStateFlow<EstadoDeComanda.NoSalio?>(null)
+    private val ocultos = MutableStateFlow<List<EstadoDeComanda.NoSalio>>(emptyList())
     private val _reintentando = MutableStateFlow(false)
     val reintentando: StateFlow<Boolean> = _reintentando.asStateFlow()
 
-    val aviso: StateFlow<EstadoDeComanda.NoSalio?> = combine(store.pendiente, oculto) { pendiente, escondido ->
-        pendiente?.takeIf { escondido == null || !store.mismaComanda(it, escondido) }
+    /** La más reciente que nadie ha escondido aquí: esconder una enseña la siguiente, no la calla. */
+    val aviso: StateFlow<EstadoDeComanda.NoSalio?> = combine(store.pendientes, ocultos) { pendientes, escondidos ->
+        pendientes.lastOrNull { p -> escondidos.none { store.mismaComanda(p, it) } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
     /** Tocar fuera o Atrás: la quita de la vista sin resolverla; la caja la sigue intentando. */
-    fun ocultar(visto: EstadoDeComanda.NoSalio) { oculto.value = visto }
+    fun ocultar(visto: EstadoDeComanda.NoSalio) { ocultos.value += visto }
 
     /** Con el aviso que se PINTÓ: otra comanda pudo llegar entre que se vio y el toque. */
     fun yaLaCante(visto: EstadoDeComanda.NoSalio) { store.yaLaCante(visto) }
@@ -93,5 +94,6 @@ fun AvisoDeComandaQueNoSalio(
         onDismiss = onYaLaCante,
         // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
         onCerrarSinResolver = onOcultar,
+        dejaBloquear = true,
     )
 }

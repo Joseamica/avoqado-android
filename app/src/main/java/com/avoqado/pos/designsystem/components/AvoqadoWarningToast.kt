@@ -92,6 +92,11 @@ fun AvoqadoWarningToast(
      * Mismo aviso, en gris y con el wifi tachado, como el «Sin conexión» de la pantalla de cobro.
      */
     sinRed: Boolean = false,
+    /**
+     * hz:ffa5d034:D1: `true` = salió solo y puede quedarse horas sin que nadie lo toque: no impide que la pantalla se bloquee. Sólo
+     * para quien se quita con `PantallaDelPos.avisosEsperan`; si no, quedaría encima del candado.
+     */
+    dejaBloquear: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
     val esAccionable = (primaryLabel != null && onPrimary != null) || secondaryLabel != null
@@ -118,7 +123,7 @@ fun AvoqadoWarningToast(
     )
 
     // Un aviso ámbar se lee antes de seguir: con él encima, las teclas de la pantalla esperan (Windows).
-    BarreraDeAtajos()
+    BarreraDeAtajos(cuentaComoVentana = !dejaBloquear)
     Dialog(
         onDismissRequest = { (onCerrarSinResolver ?: onDismiss)() },
         properties = DialogProperties(

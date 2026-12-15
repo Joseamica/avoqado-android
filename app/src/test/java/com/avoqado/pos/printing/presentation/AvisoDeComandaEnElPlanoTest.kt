@@ -111,18 +111,30 @@ class AvisoDeComandaEnElPlanoTest {
         assertNull("ya salió", vm.aviso.value)
     }
 
-    // Aquí no hay `createComposeRule`: el cableado de la pantalla se revisa en la fuente, como en AvisoQuitarValeTest.
     @Test
-    fun `el plano lo pinta y las tres pantallas usan el mismo aviso, que espera a la pantalla bloqueada`() {
-        val raiz = "src/main/java/com/avoqado/pos"
-        fun leer(ruta: String) = java.io.File("$raiz/$ruta").readText()
-        for (ruta in listOf(
-            "tables/presentation/TablesScreen.kt",
-            "pos/presentation/checkout/CheckoutScreen.kt",
-            "payment/presentation/PaymentFlowScreen.kt",
-        )) assertTrue(ruta, leer(ruta).contains("AvisoDeComandaQueNoSalio("))
-        val aviso = leer("printing/presentation/AvisoDeComandaQueNoSalio.kt")
-        assertTrue(aviso.contains("PantallaDelPos.avisosEsperan"))
-        assertTrue("tocar afuera no es «Ya la canté»", aviso.contains("onCerrarSinResolver = onOcultar"))
+    fun `dos rondas que no salieron - esconder una ensena la otra`() = runTest {
+        val a = noSalio("A")
+        val b = noSalio("B")
+        store.guardar(a)
+        store.guardar(b)
+        advanceUntilIdle()
+        assertEquals(b, vm.aviso.value)
+        vm.ocultar(b)
+        advanceUntilIdle()
+        assertEquals("nadie la había visto", a, vm.aviso.value)
+        vm.ocultar(a)
+        advanceUntilIdle()
+        assertNull(vm.aviso.value)
+    }
+
+    // Aquí no hay `createComposeRule`: el cableado se revisa en la fuente; lo que se ve, en `AvisoDeComandaEnLaEscenaTest` (desktop).
+    @Test
+    fun `el plano lo pinta, sin encimarse a lo que este abierto`() {
+        val plano = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TablesScreen.kt").readText()
+        val llamada = plano.substringBefore("AvisoDeComandaEnElPlano()", "").takeLast(700)
+        assertTrue("el plano no pinta el aviso", llamada.isNotEmpty())
+        assertTrue(llamada.contains("if (actionMessage == null && avisoDeMesaBorrada == null && !algoAbierto)"))
+        for (abierto in listOf("selectedTableId != null", "showAbrirCuenta", "showBulkUnir", "showBulkAnular", "showBulkCortesia", "showBulkAsignar", "showBulkMover"))
+            assertTrue(abierto, llamada.substringAfter("val algoAbierto").contains(abierto))
     }
 }
