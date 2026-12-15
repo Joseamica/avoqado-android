@@ -310,6 +310,24 @@ class PremioPorAplicarTest {
         assertEquals(listOf(gelYLimonada), premiosParaOfrecer(listOf(gelYLimonada, otroGelYLimonada), cuenta))
     }
 
+    /** Tanda 5 (Codex r3 #8): dos combos distintos con el MISMO nombre no dan dos botones idénticos: el que se repite dice sus partes. */
+    @Test
+    fun `P2 dos combos con el mismo nombre se distinguen por sus partes en el boton`() {
+        val viejo = ScannedReward(id = "rw-a", rewardLabel = "Premio de la casa", rewardType = "FREE_PRODUCT", parts = listOf(
+            ParteDelPremio("PRODUCTO", productId = "p-cafe", nombre = "Café"), ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        val nuevo = viejo.copy(id = "rw-b", parts = listOf(
+            ParteDelPremio("PRODUCTO", productId = "p-cafe", nombre = "Café"), ParteDelPremio("PRODUCTO", productId = "p-galleta", nombre = "Galleta")))
+        val otro = ScannedReward(id = "rw-c", rewardLabel = "Gel y limonada", rewardType = "FREE_PRODUCT", parts = listOf(
+            ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel"), ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")))
+        val botones = listOf(viejo, nuevo, otro)
+
+        assertEquals("Aplicar Premio de la casa · Café y Pan", com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(viejo, botones))
+        assertEquals("Aplicar Premio de la casa · Café y Galleta", com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(nuevo, botones))
+        assertEquals("un nombre que no se repite queda igual", "Aplicar Gel y limonada",
+            com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(otro, botones))
+        assertEquals("un solo botón queda igual", "Aplicar Premio de la casa", com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(viejo, listOf(viejo)))
+    }
+
     @Test
     fun `un premio con partes ilegibles no se ofrece ni se estima como lo mas caro`() {
         val roto = ScannedReward(id = "rw-roto", rewardLabel = "Roto", rewardType = "FREE_PRODUCT", partsUnreadable = true)

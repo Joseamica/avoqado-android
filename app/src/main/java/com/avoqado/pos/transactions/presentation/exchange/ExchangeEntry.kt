@@ -12,6 +12,7 @@ object ExchangeEntry {
             transaction.exchangeable == null || transaction.exchange == null || transaction.payoutOptions == null ||
             (!canRefund && !overrideEnabled)) return EntryDecision(false)
         val reason = when {
+            transaction.motivoSinReembolso != null -> transaction.motivoSinReembolso // hz:bdaccc8f:D2: ni con conexión se puede
             !online -> TextosCambio.SIN_CONEXION
             transaction.exchangeable == false -> reason(transaction.notExchangeableReason)
             else -> null

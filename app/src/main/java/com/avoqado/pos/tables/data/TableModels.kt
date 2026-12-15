@@ -443,6 +443,8 @@ data class OrderDetailResponse(val success: Boolean = true, val order: OrderDeta
 data class OrderDetail(
     val id: String,
     val esCuentaDeTarjetas: Boolean = false,
+    /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos). El SERVIDOR lo manda aparte de `payments`; null en uno viejo. */
+    val pagadoEnLineaCents: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",
@@ -481,6 +483,9 @@ data class OrderDetail(
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
     val source: String? = null,
+    /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
+     *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
+    val externalId: String? = null,
 )
 
 @Serializable
@@ -533,6 +538,10 @@ data class OrderDetailItem(
     val quantity: Int = 1,
     val unitPrice: Double = 0.0,
     val total: Double = 0.0,
+    /** hz:a5bfa5e4:D6: kilos de una línea vendida por peso (null en las demás). La comanda de una cuenta guardada la nombra con ellos. */
+    val weightQuantity: Double? = null,
+    /** hz:a5bfa5e4:D6: la categoría vigente del producto según el SERVIDOR (null con un SERVIDOR viejo o en un importe libre). */
+    val categoryId: String? = null,
     val notes: String? = null,
     val modifiers: List<OrderDetailModifier> = emptyList(),
     /** Course/tiempo the line was fired under. Null = "Inmediato". */
@@ -779,6 +788,10 @@ data class OrderDetailPayment(
     val tipAmount: Double = 0.0,
     val status: String = "",
     val method: String? = null,
+    /** El SERVIDOR lo manda desde la 1b de tarjetas de regalo: este pago se hizo con saldo de una tarjeta de regalo. */
+    val esSaldoDeTarjeta: Boolean = false,
+    /** hz:89bb2e77:D1: el nombre de la forma de pago del negocio («Vales»). Un SERVIDOR viejo no lo manda. */
+    val tenderLabel: String? = null,
 )
 
 @Serializable

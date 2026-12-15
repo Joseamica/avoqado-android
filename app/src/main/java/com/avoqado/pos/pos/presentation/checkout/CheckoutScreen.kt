@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.checkout
 
+import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -407,8 +408,16 @@ fun CheckoutScreen(
     // pantalla debe seguir ahí al volver.
     var showPaymentFlow by rememberSaveable { mutableStateOf(false) }
     var tarjetaPreseleccionada by remember { mutableStateOf<com.avoqado.pos.giftcards.data.TarjetaIdentificada?>(null) }
-    var cuentaConSaldoPendiente by remember { mutableStateOf<String?>(null) }
-    var cuentaConSaldoVisible by remember { mutableStateOf<String?>(null) }
+    // hz:a5bfa5e4:D6 (Codex r1 #7): saveable, para que girar la tablet no pierda la cuenta con saldo ni lo que pidió la cajera.
+    var cuentaConSaldoPendiente by rememberSaveable { mutableStateOf<String?>(null) }
+    var cuentaConSaldoVisible by rememberSaveable { mutableStateOf<String?>(null) }
+    var cuentaQueQuedoAbierta by rememberSaveable { mutableStateOf<String?>(null) }
+    var saldoRegresado by rememberSaveable { mutableStateOf(false) }
+    // hz:a5bfa5e4:D6 (plan B): del último abono con saldo, el `externalId` de su cuenta (para su comanda al quedar pagada) y lo que pagó.
+    var externalIdDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Codex r3 #8: la cuenta de ese `externalId`. Otra cuenta que se abra aquí (un rechazo de otra venta) no hereda su folio. */
+    var ordenDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
+    var avisoDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
     // Desenlace de un cobro que quedó pendiente de OTRA venta. Vive aquí —y no en el flujo
     // de pago— porque el mensaje tiene que sobrevivir al cierre de ese flujo.
     var previousChargeNotice by rememberSaveable { mutableStateOf<String?>(null) }
@@ -830,8 +839,8 @@ fun CheckoutScreen(
             LaunchedEffect(pestanasTablet) {
                 if (selectedTab !in pestanasTablet) selectedTab = pestanasTablet.first()
             }
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Left panel - Input area
+            com.avoqado.pos.pos.presentation.FilaConElCarrito(modifier = Modifier.fillMaxSize()) {
+                // Left panel - Input area (Ajustes › Lado del carrito puede ponerlo a la derecha)
                 Box(
                     modifier = Modifier
                         .weight(0.5f)
@@ -1451,18 +1460,44 @@ fun CheckoutScreen(
         enCobro = showPaymentFlow || mostrarHojaDeTarjetas || ventaDeTarjetas != null || consultaDeTarjeta != null ||
             cuentaConSaldoVisible != null,
     )
+    // hz:a5bfa5e4:D6 (plan B): tras un abono con saldo, la caja pasa directo a la cuenta («Ya pagó $80… · Falta $20 de $100 · Cobrar»);
+    // la comanda y el ticket salen cuando quede pagada. Si la cajera sale sin cobrarlo, un aviso le dice dónde quedó y la deja volver.
     cuentaConSaldoVisible?.let { id ->
-        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, onSalir = { cuentaConSaldoVisible = null })
+        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, externalIdDeLaCuenta = externalIdDelAbono.takeIf { ordenDelAbono == id }, avisoAlAbrir = avisoDelAbono,
+            onSalirConSaldoPendiente = { cuentaQueQuedoAbierta = id },
+            onSalir = { cierre ->
+                cuentaConSaldoVisible = null; avisoDelAbono = null
+                saldoRegresado = cierre == com.avoqado.pos.payment.presentation.CierreDeCuenta.CANCELADA
+                if (cierre != com.avoqado.pos.payment.presentation.CierreDeCuenta.ABIERTA) externalIdDelAbono = null
+            })
+    }
+    if (saldoRegresado) AvoqadoSuccessToast(
+        message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO,
+        subtitle = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SALDO_REGRESADO_DETALLE,
+        onDismiss = { saldoRegresado = false },
+        durationMs = 4000L,
+    )
+    cuentaQueQuedoAbierta?.takeIf { cuentaConSaldoVisible == null }?.let { id ->
+        AvoqadoWarningToast(
+            message = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CUENTA_QUEDO_ABIERTA,
+            onDismiss = { cuentaQueQuedoAbierta = null },
+            durationMs = 8000L,
+            primaryLabel = "Ver cuenta",
+            onPrimary = { cuentaQueQuedoAbierta = null; cuentaConSaldoVisible = id },
+            secondaryLabel = "Cerrar",
+        )
     }
 
     consultaDeTarjeta?.takeIf { hojaDeTarjetas.mosaicoVisible }?.let { (venue, prueba) ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { consultaDeTarjeta = null },
+        // hz:7fab3d27:D1: la consulta arranca el cobro para leer el saldo y el cliente ve su propina; al cerrarla vuelve a ver su compra.
+        val cerrarLaConsulta = { consultaDeTarjeta = null; if (!showPaymentFlow) cartViewModel.refreshCustomerDisplay() }
+        androidx.compose.ui.window.Dialog(onDismissRequest = cerrarLaConsulta,
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
-                onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
+                onCerrar = cerrarLaConsulta, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
                     val desde = paymentFlowViewModel.toqueActual // D7 v21 (r22 #6): el toque de «Cobrar con esta», antes del refresco
@@ -1966,7 +2001,7 @@ fun CheckoutScreen(
                     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                         premios.forEach { p ->
                             PrimaryButton(
-                                text = "Aplicar ${p.rewardLabel}",
+                                text = com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(p, premios),
                                 onClick = {
                                     cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
                                     scannedCustomerCard = null
@@ -2393,6 +2428,7 @@ fun CheckoutScreen(
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
+                alSaltarReciboDeSaldo = { cobro -> ordenDelAbono = cobro.orderId; externalIdDelAbono = cobro.externalIdDeLaCuenta; avisoDelAbono = cobro.avisoTrasElAbono() },
                 onCreacionIncierta = cartViewModel::marcarCreacionIncierta,
                 onIntentoConTarjeta = cartViewModel::marcarIntentoConTarjeta,
                 onCreacionResuelta = cartViewModel::limpiarCreacionIncierta,
@@ -3171,7 +3207,7 @@ internal fun CartItemDetailPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(com.avoqado.pos.pos.presentation.ladoDelPanel())
                     .width(400.dp)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.surface)

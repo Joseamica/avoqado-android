@@ -105,6 +105,8 @@ data class EntradaDeAjuste(
     val razonNoDisponible: String? = null,
     /** Id de otra entrada que ésta sustituye (p. ej. la liga `panel:ESTACIONES_DE_IMPRESION`); ver [combinar]. */
     val reemplaza: String? = null,
+    /** A qué cajas llega lo de esta página, debajo de su título («Sólo en este aparato»); null = la página no lo dice. */
+    val alcance: String? = null,
 )
 
 /** Las secciones que tienen al menos una entrada, en el orden del enum. */

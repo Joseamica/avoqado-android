@@ -54,6 +54,7 @@ class OrdersImprimirTicketTest {
     private val printer = mockk<PrinterService>()
     private val printConfigRepository = mockk<PrintConfigRepository>()
     private val roleManager = mockk<RoleManager>()
+    private val cuentas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>()
 
     private val guardadas = MutableStateFlow<List<SavedPrinter>>(emptyList())
     private val config = MutableStateFlow(PrintConfig())
@@ -97,7 +98,7 @@ class OrdersImprimirTicketTest {
         return if (conDependencias) {
             OrdersViewModel(
                 repository, factory, mockk(relaxed = true), secureStorage, mockk(relaxed = true), null,
-                transactions, printer, printConfigRepository, roleManager,
+                transactions, printer, printConfigRepository, roleManager, cuentas,
             )
         } else {
             OrdersViewModel(repository, factory, mockk(relaxed = true), secureStorage, mockk(relaxed = true))
@@ -133,6 +134,100 @@ class OrdersImprimirTicketTest {
             cobro("viejo", 80.0, "REFUNDED"), cobro("devolucion-propina", 0.0, propina = -10.0),
         )
         assertEquals(listOf("pago-1", "pago-2", "cortesia", "propina", "viejo"), vm.cobrosConTicket(pedido).map { it.id })
+    }
+
+    // MARK: - hz:d97109a2:D2: el ticket de toda la venta
+
+    private fun pagadaEnPartes(vararg pagos: OrderPaymentInfo) = pedidoCon(*pagos).copy(paymentStatus = "PAID",
+        preBillBalance = com.avoqado.pos.tables.data.PreBillBalance(14500, 14500, 0, 0))
+    private val vales = cobro("pago-1", 45.0).copy(method = "OTHER", tenderLabel = "Vales", createdAt = "2026-12-14T18:00:00Z")
+    private val efectivo = cobro("pago-2", 100.0).copy(createdAt = "2026-12-14T19:00:00Z")
+
+    private fun cuentaLeida(pagos: List<com.avoqado.pos.tables.data.OrderDetailPayment>) = com.avoqado.pos.tables.data.OrderDetail(
+        "orden-1", orderNumber = "ORD-1", paymentStatus = "PAID", esDeMesa = false, subtotal = 145.0, total = 145.0,
+        preBillBalance = com.avoqado.pos.tables.data.PreBillBalance(14500, 14500, 0, 0), payments = pagos,
+        items = listOf(com.avoqado.pos.tables.data.OrderDetailItem(id = "i1", productId = "p", productName = "Café", quantity = 1, unitPrice = 145.0, total = 145.0)),
+    )
+    private val pagosLeidos = listOf(
+        com.avoqado.pos.tables.data.OrderDetailPayment("pago-1", 45.0, 0.0, "COMPLETED", "OTHER", tenderLabel = "Vales"),
+        com.avoqado.pos.tables.data.OrderDetailPayment("pago-2", 100.0, 0.0, "COMPLETED", "CASH"),
+    )
+
+    @Test
+    fun `D2 el ticket de la venta sale en un solo papel con los productos y cada forma de pago`() = runTest {
+        coEvery { cuentas.cuentaEnSegundoPlano("venue-1", "orden-1") } returns cuentaLeida(pagosLeidos)
+        val papel = mutableListOf<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printer.manualPrintReceipt(capture(papel)) } returns PrinterService.PrintOutcome.Printed(1)
+        val vm = vm()
+        vm.elegir(pagadaEnPartes(efectivo, vales)) // en desorden: la liga y el QR son los del ÚLTIMO cobro
+
+        vm.imprimirTicketDeLaVenta("orden-1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { transactions.leerDetalle("pago-2", any(), any()) }
+        val t = papel.single()
+        assertEquals(listOf("Café"), t.items.map { it.name })
+        assertEquals(listOf("Vales" to 4500, "Efectivo" to 10000), t.pagos?.map { it.etiqueta to it.montoCents })
+        assertEquals(14500, t.total)
+        assertTrue(vm.avisoDelTicket.value!!.mensaje.startsWith("Ticket impreso"))
+    }
+
+    @Test
+    fun `D2 el ticket de la venta solo se ofrece si se pago en partes y no cambio`() {
+        val vm = vm()
+        assertTrue(vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo)))
+        assertTrue("anticipo en línea + un cobro", vm.ofreceTicketDeLaVenta(pagadaEnPartes(efectivo).copy(pagadoEnLineaCents = 4500)))
+        assertTrue("una propina cobrada sola también cuenta (Codex r7 #3)", vm.ofreceTicketDeLaVenta(
+            pagadaEnPartes(vales, efectivo.copy(amount = 90.0), cobro("propina", 0.0, propina = 10.0))))
+        assertFalse("un solo cobro", vm.ofreceTicketDeLaVenta(pagadaEnPartes(efectivo)))
+        assertFalse("un cobro de más: no cuadra", vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo, cobro("tardio", 100.0))))
+        assertFalse("SERVIDOR viejo, sin el total de la cuenta", vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo).copy(preBillBalance = null)))
+        assertFalse("todavía debe", vm.ofreceTicketDeLaVenta(pedidoCon(vales, efectivo).copy(paymentStatus = "PARTIAL")))
+        assertFalse("con devolución", vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo).copy(refundState = "PARTIAL")))
+        assertFalse("plataforma", vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo).copy(source = "RAPPI")))
+        assertFalse("venta de tarjetas de regalo", vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo).copy(esCuentaDeTarjetas = true)))
+        assertFalse("sin permiso de ver pagos no hay ticket", run {
+            every { roleManager.hasVenuePermission("payments:read", any()) } returns false
+            vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo))
+        })
+    }
+
+    @Test
+    fun `D2 la copia de una mesa dice que atendio su mesero y no quien cobro el ultimo pago`() = runTest {
+        // Codex r6 #4 y r7 #4: como el ticket original de la mesa, de la misma lectura del SERVIDOR.
+        coEvery { transactions.leerDetalle(any(), any(), any()) } answers {
+            LecturaDeDetalle(Transaction(id = firstArg(), orderNumber = "ORD-1", method = "CASH", amount = 100.0, staffName = "Cajera"))
+        }
+        val papel = mutableListOf<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { printer.manualPrintReceipt(capture(papel)) } returns PrinterService.PrintOutcome.Printed(1)
+        val vm = vm()
+        listOf(true, false).forEach { deMesa ->
+            coEvery { cuentas.cuentaEnSegundoPlano(any(), any()) } returns
+                cuentaLeida(pagosLeidos).copy(esDeMesa = deMesa, waiter = com.avoqado.pos.tables.data.TableWaiter("w", "Mesero"))
+            vm.elegir(pagadaEnPartes(vales, efectivo))
+            vm.imprimirTicketDeLaVenta("orden-1")
+            advanceUntilIdle()
+        }
+        assertEquals(listOf("Mesero", "Cajera"), papel.map { it.cashierName })
+    }
+
+    @Test
+    fun `D2 sin respuesta o con la venta cambiada no imprime un papel a medias y lo dice`() = runTest {
+        val vm = vm()
+        vm.elegir(pagadaEnPartes(vales, efectivo))
+
+        coEvery { cuentas.cuentaEnSegundoPlano(any(), any()) } returns null
+        vm.imprimirTicketDeLaVenta("orden-1")
+        advanceUntilIdle()
+        assertEquals(TICKET_DE_LA_VENTA_SIN_RESPUESTA, vm.avisoDelTicket.value?.mensaje)
+
+        coEvery { cuentas.cuentaEnSegundoPlano(any(), any()) } returns cuentaLeida(pagosLeidos +
+            com.avoqado.pos.tables.data.OrderDetailPayment("dev", -45.0, 0.0, "COMPLETED", "OTHER"))
+        vm.imprimirTicketDeLaVenta("orden-1")
+        advanceUntilIdle()
+        assertEquals(com.avoqado.pos.transactions.presentation.TICKET_DE_LA_VENTA_NO_CUADRA, vm.avisoDelTicket.value?.mensaje)
+        assertFalse(vm.imprimiendoTicket.value)
+        coVerify(exactly = 0) { printer.manualPrintReceipt(any()) }
     }
 
     @Test

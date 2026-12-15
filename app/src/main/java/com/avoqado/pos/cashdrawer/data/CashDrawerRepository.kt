@@ -1176,7 +1176,7 @@ class CashDrawerRepository @Inject constructor(
     internal var cajaDelAparato: () -> CajaDelAparato? = { cajaDelAparatoStore?.confirmadaDe(venueId) }
 
     /** La caja de [cajaDelAparato] como la guarda Room: null = la principal. Con «Ninguna» no se usa: ver [enNinguna]. */
-    internal var cajaActual: () -> String? = { cajaDelAparato()?.takeUnless { it.ninguna }?.id }
+    private fun cajaActual(): String? = cajaDelAparato()?.takeUnless { it.ninguna }?.id
 
     /** El aparato está en «Ninguna»: no tiene gaveta, así que no toma sesión ni pregunta por una. */
     private fun enNinguna(): Boolean = cajaDelAparato()?.ninguna == true
@@ -2593,15 +2593,30 @@ class CashDrawerRepository @Inject constructor(
 
     // MARK: - Events
 
+    private class QuienYDonde(val staffId: String, val nombre: String, val caja: String?, val sinCaja: Boolean, val sucursal: String)
+
+    /**
+     * Quién y dónde se hace un movimiento de efectivo, leído UNA vez, antes de cualquier espera (H6, Codex r1 #7), y de un golpe: bajo el
+     * candado de [SecureStorage] (entrar, salir y cambiar de sucursal son `@Synchronized` ahí), así que nadie entra ni sale a media
+     * lectura. Por pedazos, una salida en ese instante dejaba el movimiento sin autor, en otra caja o en una cola sin sucursal
+     * (hz:66afeac5:D6, Codex r4 a r6). Si ya no hay nadie adentro, la sucursal viene vacía y no hay caja abierta que encontrar. La caja del
+     * aparato también se lee una sola vez: la cambia el sondeo, fuera de este candado (Codex r7).
+     */
+    private fun quienYDonde(): QuienYDonde = synchronized(secureStorage) {
+        val aparato = cajaDelAparato()
+        QuienYDonde(staffId, staffName, aparato?.takeUnless { it.ninguna }?.id, aparato?.ninguna == true, venueId)
+    }
+
     suspend fun addPayIn(amountCents: Int, note: String?): CashDrawerEventEntity? {
-        // Quién lo hizo, leído ANTES de cualquier espera (Codex r1 #7, como el retiro): viaja con la operación (na7ab987).
-        val quien = staffId
-        val nombre = staffName
-        val session = getOpenSession() ?: return null
+        val aqui = quienYDonde()
+        val sucursal = aqui.sucursal
+        val quien = aqui.staffId
+        val nombre = aqui.nombre
+        val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja)) ?: return null
         val event = CashDrawerEventEntity(
             id = UUID.randomUUID().toString(),
             sessionId = session.id,
-            venueId = venueId,
+            venueId = sucursal,
             type = CashDrawerEventType.PAY_IN.name,
             amountCents = amountCents,
             note = note,
@@ -2618,13 +2633,15 @@ class CashDrawerRepository @Inject constructor(
             "PAY_IN", session.id, amountCents, note, event.id, System.currentTimeMillis(),
             arranque = instante.arranque, atMonotonico = instante.ms, autor = quien,
         )
-        encolar(op)
-        val confirmado = fireApiPayIn(amountCents, note, event.id, session.id, quien)
-        if (confirmado != null) quitar(op)
+        encolar(op, sucursal)
+        val confirmado = fireApiPayIn(amountCents, note, event.id, session.id, quien, sucursal)
+        if (confirmado != null) quitar(op, sucursal)
         return confirmado ?: event
     }
 
-    private suspend fun fireApiPayIn(amountCents: Int, note: String?, localEventId: String, sessionId: String, autor: String?): CashDrawerEventEntity? {
+    private suspend fun fireApiPayIn(
+        amountCents: Int, note: String?, localEventId: String, sessionId: String, autor: String?, sucursal: String,
+    ): CashDrawerEventEntity? {
         try {
             val dollars = amountCents / 100.0
             val requestBody = json.encodeToString(
@@ -2634,7 +2651,7 @@ class CashDrawerRepository @Inject constructor(
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
-                .url("$baseUrl/pay-in")
+                .url("${baseUrlDe(sucursal)}/pay-in")
                 .post(requestBody)
                 .build()
 
@@ -2688,14 +2705,12 @@ class CashDrawerRepository @Inject constructor(
         autorizacion: String? = null,
         comprobante: ComprobanteDeRetiro? = null,
     ): ResultadoDelRetiro = withContext(NonCancellable) {
-        // Quién y dónde, leídos UNA vez, antes de cualquier espera (H6).
-        val sucursal = venueId
-        val caja = cajaActual()
-        val sinCaja = enNinguna()
-        val quien = staffId
-        val nombre = staffName
+        val aqui = quienYDonde()
+        val sucursal = aqui.sucursal
+        val quien = aqui.staffId
+        val nombre = aqui.nombre
         candadoDelReplay.withLock {
-            val session = (if (sinCaja) null else dao.getOpenSession(sucursal, caja)) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
+            val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja)) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
             val event = CashDrawerEventEntity(
                 id = localId,
                 sessionId = session.id,

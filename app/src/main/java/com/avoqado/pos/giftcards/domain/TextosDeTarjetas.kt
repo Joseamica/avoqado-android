@@ -136,6 +136,8 @@ object TextosDeTarjetas {
     const val CERT_BARRAS = "Mismo código en barras, para lectores de rayas."
     const val CERT_NO_EFECTIVO = "No se cambia por efectivo. Quien tenga el código puede usarla: cuídala como efectivo."
     const val COBRO_RECUPERADO = "Cobro con saldo recuperado"
+    /** hz:a5bfa5e4:D6 (Codex r3 #7): el cobro se confirmó en segundo plano, fuera de la pantalla que imprime. */
+    const val RECUPERADO_Y_PAGADA = "La venta quedó pagada. Si falta su ticket o su comanda, reimprímelos en Más › Cuentas."
     const val CONTINUAR = "Continuar"
     const val ENTENDIDO = "Entendido"
     const val VOLVER_A_CONSULTAR_TARJETAS = "Volver a consultar las tarjetas"
@@ -158,6 +160,14 @@ object TextosDeTarjetas {
         else "$n cobros con saldo sin confirmar$monto. Todavía pueden cobrarse: no cobres otra vez esas ventas."
     }
     fun cobrar(totalCents: Int) = "Cobrar ${formatMoneyFromCents(totalCents)}"
+    /** hz:a5bfa5e4:D6 (plan B): en la ventana de la cuenta, arriba de «Falta $X de $Y», tras un abono con saldo. */
+    fun yaPagoConSaldo(montoCents: Int, last4: String?, quedanCents: Int?) =
+        "Ya pagó ${formatMoneyFromCents(montoCents)} con saldo" + (last4?.let { " de la tarjeta •••• $it" } ?: "") +
+            (quedanCents?.let { " (a la tarjeta le quedan ${formatMoneyFromCents(it)})" } ?: "") + "."
+    /** hz:a5bfa5e4:D6: la cajera salió de la cuenta con saldo sin cobrar lo que falta. */
+    const val SALDO_REGRESADO = "Cuenta cancelada"
+    const val SALDO_REGRESADO_DETALLE = "El saldo regresó a su tarjeta de regalo."
+    const val CUENTA_QUEDO_ABIERTA = "La cuenta sigue abierta con saldo por cobrar. También la encuentras en Más › Cuentas."
     fun yaPago(xCents: Int, yCents: Int) = "Ya pagó ${formatMoneyFromCents(xCents)} con saldo; faltan ${formatMoneyFromCents(yCents)}"
     fun venceEl(fecha: String) = "Vence el $fecha"
     fun entre(minCents: Int, maxCents: Int) = "Entre ${formatMoneyFromCents(minCents)} y ${formatMoneyFromCents(maxCents)}"

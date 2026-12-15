@@ -55,6 +55,28 @@ class RingtoneTest {
         assertEquals(0, bips.get())
     }
 
+    @Test fun `otro sonido de Windows por nombre sale de la misma carpeta Media (aviso de no se cobro)`() {
+        val windir = windirConSonido()
+        File(windir, "Media/Windows Critical Stop.wav").writeBytes(wavDeSilencio())
+        val wav = Ringtone.sonidoDeWindows(windir.path, "Windows Critical Stop.wav")
+        assertEquals(File(windir, "Media/Windows Critical Stop.wav").canonicalFile, wav?.canonicalFile)
+        assertNull(Ringtone.sonidoDeWindows(null, "Windows Critical Stop.wav"))
+        val reproductor = ReproductorFalso()
+        val bips = AtomicInteger()
+
+        Ringtone(true, wav, reproductor, { bips.incrementAndGet() }, enEsteHilo).play()
+
+        assertEquals(listOf(wav), reproductor.tocados)
+        assertEquals(0, bips.get())
+    }
+
+    @Test fun `el respaldo del aviso de no se cobro son dos bips separados y no detiene a quien llama`() {
+        // No se puede oír en la prueba: se comprueba que dosBips regresa al instante (corre en su hilo) y no lanza.
+        val antes = System.nanoTime()
+        Ringtone.dosBips()
+        assertTrue((System.nanoTime() - antes) / 1_000_000 < Ringtone.SEPARACION_DE_LOS_BIPS_MS)
+    }
+
     @Test fun `en Windows sin el archivo suena el bip`() {
         val sinArchivo = File(Files.createTempDirectory("WINDIR vacío").toFile(), "Media/Windows Notify System Generic.wav")
         val reproductor = ReproductorFalso()

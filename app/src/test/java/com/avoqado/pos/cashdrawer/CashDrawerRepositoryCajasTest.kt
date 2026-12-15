@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer
 
+import com.avoqado.pos.cashdrawer.data.CajaDelAparato
 import com.avoqado.pos.cashdrawer.data.CODIGO_CAJA_NO_EXISTE
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.DesenlaceDeLaApertura
@@ -86,7 +87,7 @@ class CashDrawerRepositoryCajasTest {
         dao.sessions["prov-B"] = sesionLocal("prov-B", openedAt = haceMinutos(70), cajaId = barra)
         dao.events["ev-open-B"] = eventoLocal("ev-open-B", "prov-B", "OPEN", FONDO_CENTS, createdAt = haceMinutos(70))
         val servidor = Servidor(mapOf("/current" to (200 to current(sesionJson("srv-B", aperturaDelServer, cashRegisterId = barra), barra))))
-        val repo = repo(dao, servidor).apply { cajaActual = { barra } }
+        val repo = repo(dao, servidor).apply { cajaDelAparato = { CajaDelAparato(id = barra, nombre = "Barra") } }
 
         assertTrue(repo.syncFromApi())
 
@@ -136,7 +137,7 @@ class CashDrawerRepositoryCajasTest {
         dao.conLaPrincipalAbierta()
         dao.sessions["srv-B"] = sesionLocal("srv-B", openedAt = haceMinutos(30), cajaId = barra)
         val servidor = Servidor(mapOf("/current" to (200 to """{"success":true,"data":null,"caja":{"id":"$barra","nombre":"Barra","ninguna":true}}""")))
-        val repo = repo(dao, servidor).apply { cajaActual = { barra } }
+        val repo = repo(dao, servidor).apply { cajaDelAparato = { CajaDelAparato(id = barra, nombre = "Barra") } }
 
         assertTrue(repo.syncFromApi())
 
@@ -175,7 +176,7 @@ class CashDrawerRepositoryCajasTest {
         val dao = FakeCashDrawerDao()
         val almacen = AlmacenDelCierre()
         val servidor = Servidor()
-        val repo = repo(dao, servidor, almacen).apply { cajaActual = { barra } }
+        val repo = repo(dao, servidor, almacen).apply { cajaDelAparato = { CajaDelAparato(id = barra, nombre = "Barra") } }
         repo.openSession(FONDO_CENTS)
         val noExiste = 404 to """{"success":false,"code":"CAJA_NO_EXISTE","message":"Esa caja no existe en este negocio"}"""
         servidor.rutas = mapOf(
@@ -234,7 +235,7 @@ class CashDrawerRepositoryCajasTest {
             }
         }
         var caja: String? = null
-        val repo = repo(FakeCashDrawerDao(), servidor).apply { cajaActual = { caja } }
+        val repo = repo(FakeCashDrawerDao(), servidor).apply { cajaDelAparato = { CajaDelAparato(id = caja, nombre = "Barra") } }
 
         val primero = async { repo.syncFromApi() }
         assertTrue(entro.await(10, TimeUnit.SECONDS))
@@ -276,7 +277,7 @@ class CashDrawerRepositoryCajasTest {
         dao.sessions["srv-P"] = sesionLocal("srv-P", openedAt = abrioLaPrincipal, status = "CLOSED")
         dao.sessions["srv-B"] = sesionLocal("srv-B", openedAt = haceMinutos(30), cajaId = barra)
         val servidor = Servidor(mapOf("/tender-breakdown" to (200 to """{"success":true,"data":{"tenderBreakdown":[]}}""")))
-        val repo = repo(dao, servidor).apply { cajaActual = { barra } }
+        val repo = repo(dao, servidor).apply { cajaDelAparato = { CajaDelAparato(id = barra, nombre = "Barra") } }
 
         // Reimprimir el corte de la principal desde un aparato que ya está en Barra (vc-r1 #10).
         assertEquals(emptyList<Any>(), repo.getTenderBreakdown(abrioLaPrincipal, haceMinutos(100)))
@@ -295,7 +296,7 @@ class CashDrawerRepositoryCajasTest {
         val dao = FakeCashDrawerDao()
         val almacen = AlmacenDelCierre()
         val servidor = Servidor()
-        val repo = repo(dao, servidor, almacen).apply { cajaActual = { barra } }
+        val repo = repo(dao, servidor, almacen).apply { cajaDelAparato = { CajaDelAparato(id = barra, nombre = "Barra") } }
 
         val sesion = repo.openSession(FONDO_CENTS)
 
@@ -317,7 +318,7 @@ class CashDrawerRepositoryCajasTest {
         // …el aparato pasa a Barra (que ya tiene su caja abierta) antes de que la apertura suba…
         dao.sessions["srv-B"] = sesionLocal("srv-B", openedAt = haceMinutos(10), cajaId = barra)
         dao.events["ev-B"] = eventoLocal("ev-B", "srv-B", "PAY_IN", PAY_IN_CENTS, createdAt = haceMinutos(5))
-        repo.cajaActual = { barra }
+        repo.cajaDelAparato = { CajaDelAparato(id = barra, nombre = "Barra") }
         // …y el SERVIDOR ya tiene la de la principal.
         servidor.rutas = mapOf(
             "/open" to (409 to """{"message":"Ya hay un turno de caja abierto en este negocio.","code":"CASH_SHIFT_ALREADY_OPEN"}"""),
@@ -344,7 +345,7 @@ class CashDrawerRepositoryCajasTest {
         val dao = FakeCashDrawerDao().apply { conLaPrincipalAbierta() }
         val repo = repo(dao, Servidor())
         // Hoy el aparato está en «Ninguna»; el cobro empezó en la principal (abierta) y su pago viajó con PRINCIPAL.
-        repo.cajaDelAparato = { com.avoqado.pos.cashdrawer.data.CajaDelAparato(nombre = "Ninguna", ninguna = true) }
+        repo.cajaDelAparato = { CajaDelAparato(nombre = "Ninguna", ninguna = true) }
         repo.addCashSale(8_000, orderId = null, llaveDelCobro = "llave-1", cajaDelCobro = "PRINCIPAL")
         assertEquals("srv-P", dao.events.values.single { it.type == "CASH_SALE" }.sessionId)
 
