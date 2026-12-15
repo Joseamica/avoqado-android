@@ -388,6 +388,28 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
         }
     }
 
+    /** Codex r6 #1: «lectura fallida» es que la consulta tronó; una cuenta que ya está pagada contestó bien y no se vuelve a leer. */
+    @Test fun `una cuenta ya pagada no cuenta como lectura fallida y un error de red si`() = runTest {
+        val storage = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "v"; every { giftCardRequestsJson } returns "[]"
+        }
+        val repo = mockk<TableServiceRepository>()
+        val roles = mockk<com.avoqado.pos.core.domain.RoleManager> { every { hasVenuePermission(any()) } returns true }
+        val m = com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel(repo, storage, red, roles,
+            com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore(storage))
+        coEvery { repo.getOrderDetail("v", "o") } returns Result.success(OrderDetail("o", paymentStatus = "PAID"))
+        m.cargar("o")
+        assertFalse(m.lecturaFallida)
+        assertNull(m.detalle.value)
+        coEvery { repo.getOrderDetail("v", "o") } returns Result.failure(java.io.IOException("sin red"))
+        m.cargar("o")
+        assertTrue(m.lecturaFallida)
+        coEvery { repo.getOrderDetail("v", "o") } returns Result.success(OrderDetail("o"))
+        m.cargar("o")
+        assertFalse(m.lecturaFallida)
+        assertEquals("o", m.detalle.value?.id)
+    }
+
     @Test fun `una consulta cancelada no deja un texto tecnico en la cuenta`() = runTest {
         val storage = mockk<SecureStorage>(relaxed = true) {
             every { venueId } returns "v"; every { giftCardRequestsJson } returns "[]"

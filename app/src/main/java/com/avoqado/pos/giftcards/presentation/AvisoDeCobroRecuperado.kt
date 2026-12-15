@@ -33,7 +33,17 @@ internal fun siguienteAvisoDeSaldo(contexto: Pair<String?, String?>, actual: Pai
     val restante = when (aviso) { is AvisoDeSaldo.Cobro -> kotlin.math.round(aviso.cobro.orderRemaining * 100).toInt(); is AvisoDeSaldo.Cuenta -> aviso.cuenta.restanteCents }
     var puede by remember(aviso.llave) { mutableStateOf(false) }
     LaunchedEffect(aviso.llave, rows.filter { it.venueId == contexto.second && it.orderId == orderId }.toSet()) {
-        puede = vm.puedeContinuar(orderId) && contexto == contextoActual()
+        // hz:a5bfa5e4:D6 (full-testing): el cobro guardado que frenaba «Continuar» pudo subir ya. Se mira cada 3 s y, al soltarse, se
+        // relee la cuenta ANTES de prender el botón: si quedó pagada el aviso se retira solo; si no, sigue con su importe al día.
+        var esperaba = false
+        while (true) {
+            val libre = vm.puedeContinuar(orderId) && contexto == contextoActual()
+            if (libre && esperaba) vm.releerCuentas()
+            puede = libre
+            if (libre) break
+            esperaba = true
+            kotlinx.coroutines.delay(3_000)
+        }
     }
     fun visto() {
         if (contexto != contextoActual()) return
