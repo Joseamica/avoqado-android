@@ -164,7 +164,7 @@ class ComandasPendientesStore @Inject constructor(
 
     /** Suelta lo vencido (8 h desde su primer fallo, o un reloj que se fue hacia atrás). @return si quitó algo. */
     private fun expirar(ahora: Long): Boolean {
-        val siguen = entradas.filter { it.desde == null || !vencida(it.desde, ahora) }
+        val siguen = entradas.filter { it.enCurso || it.desde == null || !vencida(it.desde, ahora) } // la que se está imprimiendo la cierra quien la apartó
         if (siguen.size == entradas.size) return false
         entradas = siguen
         return true
@@ -525,9 +525,9 @@ class ComandasPendientesStore @Inject constructor(
 
     fun desmarcarMarchados(llaves: Set<String>) = cambiarMarchados { it.removeAll(llaves) }
 
-    private fun cambiarMarchados(cambio: (LinkedHashSet<String>) -> Unit) {
+    private fun cambiarMarchados(cambio: (LinkedHashSet<String>) -> Boolean) {
         synchronized(cerrojo) {
-            cambio(marchados)
+            if (!cambio(marchados)) return
             while (marchados.size > MARCHADOS_MAX) marchados.remove(marchados.first())
             runCatching { almacen.escribirMarchados(marchados.toList()) }
         }
