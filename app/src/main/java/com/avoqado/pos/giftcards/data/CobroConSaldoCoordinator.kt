@@ -155,18 +155,11 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         val quienPregunta = secureStorage.userId // auditor r1 #3: la marca es de quien preguntó, aunque a media petición entre otra
         // 🔴 hz:a029cb6b:D26 (Codex r1 #1): un combo no se reenvía, así que «no encontré el cobro» no basta para soltar la venta (el primer
         // envío puede seguir en camino). Se CIERRA la llave: o contesta el cobro, o garantiza que ya no se hará.
-        val r = if (llevaCombo(s)) cerrarOAcreditar(s) else repo.recuperarCobro(s.venueId, s.llave)
+        val r = if (llevaCombo(s)) repo.cerrarCobro(s.venueId, s.llave) else repo.recuperarCobro(s.venueId, s.llave)
         // Auditor r1 #2: sólo el 403 de permisos (sin código o PERMISSION_DENIED, como `texto`); otro 403 trae su propio motivo.
         val faltaPermiso = r is Respuesta.Rechazo && r.fallo.http == 403 && (r.fallo.code == null || r.fallo.code == "PERMISSION_DENIED")
         sinPermiso.value = if (faltaPermiso) sinPermiso.value + (s.llave to (s.venueId to quienPregunta)) else sinPermiso.value - s.llave
         return consultado(s, r, entregar, destinoVigente)
-    }
-    /** Codex r2 #6: un SERVIDOR sin la ruta de cierre (404) no cierra nada, pero su consulta sí acredita un cobro hecho. Sin cobro, sigue en duda. */
-    private suspend fun cerrarOAcreditar(s: SolicitudDeTarjeta): Respuesta<CobroConSaldo?> {
-        val cierre = repo.cerrarCobro(s.venueId, s.llave)
-        if (cierre !is Respuesta.Rechazo || cierre.fallo.http != 404) return cierre
-        val hallado = repo.recuperarCobro(s.venueId, s.llave)
-        return if (hallado is Respuesta.Ok && hallado.valor == null) Respuesta.SinRespuesta else hallado
     }
     private suspend fun consultado(s: SolicitudDeTarjeta, r: Respuesta<CobroConSaldo?>, entregar: ((FotoDeLaVenta) -> Boolean)?,
         destinoVigente: () -> Boolean): DesenlaceDeCobro = when (r) {
