@@ -441,6 +441,12 @@ class CatalogoDelPosTest {
     fun `WINDOWS no ofrece el escaner con camara`() = assertNull(porId(ctx(esEscritorio = true), IdsDeAjustes.ESCANER_CON_CAMARA))
 
     @Test
+    fun `un aparato sin camara no ofrece el escaner con camara`() {
+        assertNull(porId(ctx().copy(tieneCamara = false), IdsDeAjustes.ESCANER_CON_CAMARA))
+        assertEquals("Prendido", porId(ctx(), IdsDeAjustes.ESCANER_CON_CAMARA)!!.valor)
+    }
+
+    @Test
     fun `los valores dicen lo de hoy y siguen a lo guardado`() {
         assertEquals("Como el sistema", porId(ctx(), IdsDeAjustes.ASPECTO)!!.valor)
         assertEquals("Derecha", porId(ctx(), IdsDeAjustes.LADO_DEL_CARRITO)!!.valor)

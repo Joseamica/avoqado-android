@@ -191,8 +191,17 @@ class ExchangeViewModel @Inject constructor(
      */
     fun buscarLecturas(lecturas: List<String>): List<Product> = lecturas.flatMap(::searchProducts).distinctBy { it.id }
 
+    /**
+     * Lo que se ve en la casilla tras un disparo con dos lecturas: la que encontró algo («AB-1», no «AB'1»). Sólo cambia lo que se
+     * enseña: se siguen buscando las dos, por si el catálogo que viene en camino trae la otra (Codex r1 #2).
+     */
+    fun lecturaQueSeEnsena(query: String, otraLectura: String?): String =
+        if (otraLectura != null && searchProducts(query).isEmpty() && searchProducts(otraLectura).isNotEmpty()) otraLectura else query
+
     fun searchProducts(query: String): List<Product> =
-        (productsRepository.searchProducts(query) + products.value.filter { query.isNotBlank() && it.barcode.equals(query, ignoreCase = true) })
+        // El GTIN también: es lo primero que imprimen nuestras etiquetas y lo que trae la ropa de fábrica (Codex r1 #6).
+        (productsRepository.searchProducts(query) +
+            products.value.filter { p -> query.isNotBlank() && listOf(p.barcode, p.gtin).any { it.equals(query, ignoreCase = true) } })
             .distinctBy { it.id }.filter(::sellable)
     private fun sellable(p: Product) = p.active != false && !p.soldByWeight && catalogPriceCents(p) != null &&
         p.type !in setOf("APPOINTMENTS_SERVICE", "CLASS", "EVENT", "DIGITAL", "GIFT_CARD", "DONATION", "SERVICE")
