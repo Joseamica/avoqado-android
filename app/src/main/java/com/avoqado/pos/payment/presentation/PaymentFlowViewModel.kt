@@ -1241,8 +1241,9 @@ class PaymentFlowViewModel @Inject constructor(
     /**
      * D7: el pedido de mostrador con premio lleva el total que vio el cliente (o null, y sale como hoy) si se cobra en la caja. El que entra
      * por fuera («Ya pagó de otra forma» o un tipo que no abre el cajón) sale como en `develop`, sin total ni extras: el dinero ya entró y
-     * un 409 lo dejaría sin registrar (v35, decisión del founder: A). El precio de los extras sólo viaja con el total y si este SERVIDOR ya
-     * mostró que revisa (v32, r33 #2). Rumbo A: y con todos los renglones completos, la misma condición que la cotización del combo.
+     * un 409 lo dejaría sin registrar (v35, decisión del founder: A). Con un premio de una parte, el precio de los extras sólo viaja con el
+     * total y si este SERVIDOR ya mostró que revisa (v32, r33 #2), y con todos los renglones completos. Con el combo cotizado (A2, A4),
+     * siempre que los renglones estén completos: la misma condición que su cotización.
      */
     private fun conTotalQueVioElCliente(pedido: CreateOrderRequest, cart: CartState, porFuera: Boolean): CreateOrderRequest {
         val total = com.avoqado.pos.pos.data.model.totalQueVioElCliente(cart)?.takeIf { !porFuera }
@@ -1251,8 +1252,11 @@ class PaymentFlowViewModel @Inject constructor(
             // renglón haría que el SERVIDOR rechazara por renglón con el total igual, y cada «Cobrar» repetiría el mismo 409.
             items = if (cart.desgloseDelCombo != null) pedido.items.map { it.copy(lineaQueVioElCliente = null) } else pedido.items,
             stampRewardExpectedTotal = total,
-            preciosDeExtras = total != null && com.avoqado.pos.pos.data.model.renglonesCompletos(cart) &&
-                com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor,
+            // Dirección A (A2, Codex rumbo A r2 #3) y A4: con el combo cotizado van siempre (efectivo, terminal y por fuera), sin la
+            // bandera: el alta manda el mismo cuerpo que la cotización, cuyo SERVIDOR ya los lee. El total de D7 sigue sin viajar por
+            // fuera (v35). El premio de una parte, como antes: con el total y con la bandera.
+            preciosDeExtras = com.avoqado.pos.pos.data.model.renglonesCompletos(cart) && (cart.desgloseDelCombo != null ||
+                total != null && com.avoqado.pos.pos.data.model.RevisionDelTotal.laHaceElServidor),
             // Codex rumbo A r1 #2: el combo cobrado por fuera lo dice; en la caja viaja el total, no la marca.
             stampRewardPaidOutside = porFuera && cart.premioEsCombo,
         )
@@ -4649,7 +4653,8 @@ class PaymentFlowViewModel @Inject constructor(
             mesaDelCobro != null,desdeCuentasDeSaldo,id != null,pendiente,
             rolesDeSaldo?.canReadGiftCards == true,rolesDeSaldo?.hasVenuePermission("orders:create") == true),
             origenDelCobro, cobroDeLaBandeja?.esFolio == true)
-        return conductaDeSaldoDeLaMesa(fila, estadoDeLaCuenta.value)
+        // Dirección A (hz:ca384958:D3, Codex rumbo A r2 #4): con un combo, la tarjeta de regalo está apagada; todas las puertas pasan aquí.
+        return sinComboConSaldo(conductaDeSaldoDeLaMesa(fila, estadoDeLaCuenta.value), cart.comboQueAplica || ventaConCombo)
     }
 
     internal fun conductaDeSaldoDeLaMesa(fila: ConductaDeTarjeta, cuenta: EstadoDeLaCuenta?): ConductaDeTarjeta =
@@ -4724,7 +4729,8 @@ class PaymentFlowViewModel @Inject constructor(
         try {
             val fila = conductaDeSaldo()
             if (!puedeEnviar()) return sinEnviar
-            if (!fila.habilitada || bloquearCobroMixto()) return DesenlaceDeCobro.NoSalio(fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+            if (!fila.habilitada || bloquearCobroMixto())
+                return DesenlaceDeCobro.NoSalio(avisoDeSaldoConCombo(fila) ?: fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 .also { resultadoDeSaldo.value = it }
             // Fase 2 (hz:ca384958:D3): con un combo, sólo la deuda completa (un solo pago).
             if (unSoloPagoPorCombo() && montoCents != currentBaseAmount())

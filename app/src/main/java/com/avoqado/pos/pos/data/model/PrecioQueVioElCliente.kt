@@ -232,6 +232,7 @@ fun totalQueVioElCliente(cart: CartState): Int? = cart.desgloseDelCombo?.totalCe
  * D7 v32 (r33 #2): este SERVIDOR revisa el total (ya contestó un 201 con `totalRevisado` o un 409 `ORDER_TOTAL_CHANGED`). Hasta verlo, la
  * caja no manda el precio visto de los extras: un SERVIDOR anterior lo respetaría sin revisar el total y la caja cobraría otro número.
  * Vive lo que vive el proceso: tras reiniciar la app se vuelve a aprender con la primera venta con premio.
+ * A4 (hz:ca384958:D3): con el combo cotizado no se consulta (la cotización y su alta mandan los extras siempre).
  */
 object RevisionDelTotal {
     @Volatile var laHaceElServidor = false

@@ -83,6 +83,10 @@ object TextosDeTarjetas {
     const val COMPROBANDO_COBRO = "Comprobando el cobro con saldo…"
     /** Fase 2 (hz:ca384958:D3, Codex r2 #1): con un combo, el SERVIDOR no tiene el cobro de la llave: no se gastó nada. */
     const val COMBO_NO_SE_COBRO = "No se cobró y el premio sigue en el carrito: cobra otra vez."
+    /** Dirección A (hz:ca384958:D3): con un premio combo la tarjeta de regalo está apagada ([ComboConTarjetaDeRegalo]). La fila, corto. */
+    const val NO_CON_PREMIO_COMBO = "No disponible con premio combo"
+    /** Lo mismo, completo (lo dice el SERVIDOR con `STAMP_COMBO_NO_GIFT_CARD`): «Consultar saldo» y el cobro frenado. */
+    const val COMBO_SIN_TARJETA_DE_REGALO = "El premio combo todavía no se puede pagar con tarjeta de regalo. Cobra de otra forma o quita el premio."
     const val REGRESAR_SALDO_Y_CANCELAR = "Regresar el saldo y cancelar la cuenta"
     const val REGRESAR_SALDO_CUERPO = "Todo lo que se pagó con tarjeta de regalo en esta cuenta regresa a su misma tarjeta, y la cuenta se cancela. No se entrega efectivo."
     const val COBRAR_CON_ESTA = "Cobrar con esta tarjeta"

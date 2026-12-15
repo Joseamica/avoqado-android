@@ -1462,6 +1462,7 @@ fun CheckoutScreen(
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
+                avisoSinCobrar = com.avoqado.pos.giftcards.domain.avisoDeSaldoConCombo(paymentFlowViewModel.conductaDelSaldo.collectAsState().value),
                 onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
@@ -1541,6 +1542,8 @@ fun CheckoutScreen(
                 cartViewModel.ponerMotivoEnLoQueFalta(motivo)
                 motivosPorPedir = null
                 siguiente()
+                // Codex rumbo A r2 #4: si «Continuar» tampoco abre el cobro (otra puerta lo frenó), la tarjeta elegida no se queda.
+                if (!seQuedaLaTarjetaElegida(showPaymentFlow, motivosPorPedir != null)) tarjetaPreseleccionada = null
             },
             // D9 (Codex r5 #2): sin motivo no hay cobro: la tarjeta de regalo elegida no se queda para la siguiente venta.
             onCancelar = { motivosPorPedir = null; tarjetaPreseleccionada = null },
@@ -1967,6 +1970,8 @@ fun CheckoutScreen(
                                 text = "Aplicar ${p.rewardLabel}",
                                 onClick = {
                                     cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
+                                    // Dirección A (hz:ca384958:D3): un combo no se cobra con tarjeta de regalo; la elegida se suelta.
+                                    if (com.avoqado.pos.loyalty.data.esCombo(p.parts)) tarjetaPreseleccionada = null
                                     scannedCustomerCard = null
                                 },
                                 fullWidth = true,
