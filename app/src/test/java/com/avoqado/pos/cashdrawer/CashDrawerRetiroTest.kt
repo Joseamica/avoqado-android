@@ -143,6 +143,18 @@ class CashDrawerRetiroTest {
         assertTrue("en la cola sin autor: ${cola()}", cola().all { it.autor == "staff-1" })
     }
 
+    /** Codex r5 #2: con varias cajas, tampoco cae en la principal porque la sesión se cerró antes de leer cuál es la de este aparato. */
+    @Test fun `un retiro no cae en la caja principal si la sesion se cierra al confirmarlo`() = runBlocking {
+        var lecturas = 0
+        every { storage.venueId } answers { if (lecturas++ == 0) VENUE_ID else null }
+        val repo = repo(servidor { null })
+        repo.cajaActual = { if (storage.venueId == null) null else "caja-2" }
+
+        repo.addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        assertTrue("retiro en la caja principal: ${retiros()}", retiros().isEmpty())
+    }
+
     @Test fun `201 confirma, quita la cola y trae el autorizador del servidor`() = runBlocking {
         val r = repo(servidor { 201 to retiroDelServidor("""{"id":"sv-9","name":"Daniel"}""") })
             .addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1")

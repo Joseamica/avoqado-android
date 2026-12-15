@@ -2688,13 +2688,13 @@ class CashDrawerRepository @Inject constructor(
         autorizacion: String? = null,
         comprobante: ComprobanteDeRetiro? = null,
     ): ResultadoDelRetiro = withContext(NonCancellable) {
-        // Quién y dónde, leídos UNA vez, antes de cualquier espera (H6). Quién va PRIMERO (como en addPayIn): si la sesión se cierra entre
-        // las dos lecturas ya no hay sucursal y se rechaza, en vez de quedar en la cola sin autor (hz:66afeac5:D6, Codex r4 #1).
+        // Quién y dónde, leídos UNA vez, antes de cualquier espera (H6). La sucursal va AL FINAL: si la sesión se cierra entre lectura y
+        // lectura ya no hay sucursal y se rechaza, en vez de quedar sin autor o en la caja principal (hz:66afeac5:D6, Codex r4 #1 y r5 #2).
         val quien = staffId
         val nombre = staffName
-        val sucursal = venueId
         val caja = cajaActual()
         val sinCaja = enNinguna()
+        val sucursal = venueId
         candadoDelReplay.withLock {
             val session = (if (sinCaja) null else dao.getOpenSession(sucursal, caja)) ?: return@withLock ResultadoDelRetiro.Rechazado("No hay una caja abierta.")
             val event = CashDrawerEventEntity(

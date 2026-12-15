@@ -118,6 +118,17 @@ class ListaDePermisosVigenteTest {
         vigente(); s.clearSession(); assertFalse(s.listaDePermisosVigente, "clearSession")
     }
 
+    /** Codex r5 #1: un cambio de sucursal que esperaba turno no se instala si ya no hay nadie adentro, ni tapa el aviso del cierre. */
+    @Test fun `un cambio de sucursal que llega tras la salida no abre nada`() = conStorage { s ->
+        s.entrar()
+        s.clearSession()
+        val alSalir = s.generacion
+        s.switchVenue(StoredVenue(id = "venue-b", name = "B", permissions = listOf("de-b")))
+        assertEquals(null, s.venueId)
+        assertEquals(emptyList(), s.venuePermissions)
+        assertEquals(alSalir, s.generacion, "el aviso del cierre se descartaría por viejo y la pantalla seguiría abierta")
+    }
+
     /** Con la carpeta de las preferencias en sólo lectura: el disco de la PC ya no guarda nada (WINDOWS revierte la memoria). */
     private fun sinDisco(bloque: (SecureStorage, () -> Unit) -> Unit) {
         val folder = Files.createTempDirectory("sin-disco")

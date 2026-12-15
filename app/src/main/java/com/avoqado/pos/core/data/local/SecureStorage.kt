@@ -1219,8 +1219,9 @@ class SecureStorage @Inject constructor(
      */
     @Synchronized
     fun switchVenue(venue: StoredVenue) {
-        // hz:66afeac5:D6 (Codex r2 #2): un cambio que esperaba turno no reabre una sesión que se cerró sin poder guardarlo.
-        if (cerradaSinGuardar()) return
+        // hz:66afeac5:D6 (Codex r2 #2 y r5 #1): un cambio que esperaba turno no se instala si la sesión ya se cerró (se haya guardado o
+        // no el cierre): dejaba la sucursal puesta sin nadie adentro y, al subir la generación, la pantalla tiraba el aviso del cierre.
+        if (userId == null) return
         this.venueId = venue.id
         this.venueName = venue.name
         this.venueSlug = venue.slug
