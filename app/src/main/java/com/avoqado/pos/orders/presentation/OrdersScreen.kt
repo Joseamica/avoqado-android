@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1031,6 +1033,8 @@ class TicketDelPedido(
     val imprimiendo: Boolean,
     val aviso: com.avoqado.pos.transactions.data.model.ResultadoDeReimpresion?,
     val onImprimir: (paymentId: String) -> Unit,
+    /** hz:d97109a2:D2: el ticket de toda la venta; null = no se ofrece (un solo cobro, una devolución…). */
+    val onImprimirVenta: (() -> Unit)? = null,
 )
 
 @Composable
@@ -1038,7 +1042,11 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
     val imprimiendo by viewModel.imprimiendoTicket.collectAsState()
     val aviso by viewModel.avisoDelTicket.collectAsState()
     val cobros = viewModel.cobrosConTicket(pedido).ifEmpty { return null }
-    return TicketDelPedido(cobros, imprimiendo, aviso) { viewModel.imprimirTicket(pedido.id, it) }
+    return TicketDelPedido(
+        cobros, imprimiendo, aviso,
+        onImprimir = { viewModel.imprimirTicket(pedido.id, it) },
+        onImprimirVenta = { viewModel.imprimirTicketDeLaVenta(pedido.id) }.takeIf { viewModel.ofreceTicketDeLaVenta(pedido) },
+    )
 }
 
 /**
@@ -1047,34 +1055,59 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
  * ticket»; pagada en partes, cada botón dice cuál («Imprimir ticket 1 · Efectivo $60.00»). El aviso pinta su TONO, como
  * Ventas: verde salió, ámbar salió sin QR o sin red (estado normal), rojo no salió.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun ImprimirTicketSection(ticket: TicketDelPedido) {
+internal fun ImprimirTicketSection(ticket: TicketDelPedido) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         // Codex código r3 #2: numerados en el orden en que se cobraron (el de «PAGOS»), para distinguir dos tarjetas del mismo importe.
+        // hz:d97109a2:D2: el de toda la venta primero y solo él resaltado: es el que pide el cliente. Los de cada cobro quedan debajo.
+        ticket.onImprimirVenta?.let { imprimirVenta ->
+            PrimaryButton(text = "Imprimir ticket de la venta", onClick = imprimirVenta, enabled = !ticket.imprimiendo, fullWidth = true)
+        }
         ticket.cobros.forEachIndexed { i, cobro ->
-            PrimaryButton(
-                text = if (ticket.cobros.size == 1) {
-                    "Imprimir ticket"
-                } else {
-                    "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
-                },
-                onClick = { ticket.onImprimir(cobro.id) },
-                enabled = !ticket.imprimiendo,
-                isLoading = ticket.imprimiendo && ticket.cobros.size == 1,
-                fullWidth = true,
-            )
+            val texto = if (ticket.cobros.size == 1 && ticket.onImprimirVenta == null) {
+                "Imprimir ticket"
+            } else {
+                "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
+            }
+            if (ticket.onImprimirVenta != null) {
+                androidx.compose.material3.OutlinedButton(
+                    onClick = { ticket.onImprimir(cobro.id) },
+                    enabled = !ticket.imprimiendo,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
+                    shape = RoundedCornerShape(50),
+                ) { Text(texto) }
+            } else {
+                PrimaryButton(
+                    text = texto,
+                    onClick = { ticket.onImprimir(cobro.id) },
+                    enabled = !ticket.imprimiendo,
+                    isLoading = ticket.imprimiendo && ticket.cobros.size == 1,
+                    fullWidth = true,
+                )
+            }
         }
         // Mientras imprime se dice, en vez del aviso anterior: con varios cobros los botones sólo se apagan, y con red lenta
         // la espera llega a ~8 s (medido en la SAMSUNG con 3 s ± 1 s por respuesta).
+        // hz:d97109a2:D2: va debajo de todos los botones y en la tablet quedaba bajo el borde: al tocar, la pantalla se desliza hasta él.
+        // Un aviso que ya estaba (se volvió a la misma cuenta) no mueve nada.
+        val aLaVista = remember { BringIntoViewRequester() }
+        var imprimioAqui by remember(ticket.cobros.firstOrNull()?.id) { mutableStateOf(false) }
+        LaunchedEffect(ticket.imprimiendo, ticket.aviso) {
+            if (ticket.imprimiendo) imprimioAqui = true
+            if (imprimioAqui) aLaVista.bringIntoView()
+        }
         if (ticket.imprimiendo) {
             Text(
                 text = "Imprimiendo ticket…",
+                modifier = Modifier.bringIntoViewRequester(aLaVista),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else ticket.aviso?.let { aviso ->
             Text(
                 text = aviso.mensaje,
+                modifier = Modifier.bringIntoViewRequester(aLaVista),
                 style = MaterialTheme.typography.bodySmall,
                 color = when (aviso.tono) {
                     com.avoqado.pos.transactions.data.model.TonoDelAviso.EXITO -> Success

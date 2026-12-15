@@ -160,8 +160,11 @@ import javax.inject.Singleton
                 try {
                     val actual = store.delNegocio(venue).firstOrNull { it.llave == fila.llave && it.porTerminar } ?: continue
                     val detalle = cuentas?.getOrderDetail(venue, orderId)?.getOrNull() ?: continue
-                    if (detalle.paymentStatus == "PAID" || detalle.status == "CANCELLED") store.quitar(actual.llave)
-                    else {
+                    // hz:a5bfa5e4:D6 (full-testing): la cuenta que ya quedó pagada tampoco se sigue ofreciendo: el aviso «faltan $X» se retira.
+                    if (detalle.paymentStatus == "PAID" || detalle.status == "CANCELLED") {
+                        store.quitar(actual.llave)
+                        cuentasPorOfrecer.value = cuentasPorOfrecer.value.filterNot { it.orderId == orderId }
+                    } else {
                         val restante = restanteCents(detalle)
                         if (store.dejarPorTerminar(actual.llave, orderId, actual.orderNumber, restante) && vigente(t) && restante != null && restante > 0 && orderId !in ofrecidas) {
                             cuentasPorOfrecer.value = (cuentasPorOfrecer.value.filterNot { it.orderId == orderId } + actual.copy(restanteCents = restante)).distinctBy { it.orderId }

@@ -35,6 +35,8 @@ import javax.inject.Inject
     val venue: String? get() = storage.venueId
     fun recuperables() = venue?.let(store::delNegocio).orEmpty().filter { it.nuevaCuenta && it.orderId == null && it.porRecuperar }
     fun avisos() = avisosDeCuentasConSaldo(venue?.let(store::delNegocio).orEmpty())
+    /** hz:a5bfa5e4:D6: vuelve a leer las cuentas «por terminar»; la que ya quedó pagada deja de ofrecerse. */
+    suspend fun releerCuentas() { resolutor?.resolverAhora() }
     suspend fun puedeContinuar(id: String): Boolean {
         val actual = venue ?: return false
         return runCatching { !locales.hayPendiente(actual, id) && venue == actual }.getOrDefault(false)
