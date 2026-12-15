@@ -47,6 +47,10 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Una impresora de cocina apagada ya no retrasa el segundo tiempo de las demás (hz:d97109a2:D6).** Al mandar una ronda con varios
+  tiempos, el POS insistía cerca de un minuto con la impresora que no contesta antes de mandar el siguiente tiempo, y las que sí sirven lo
+  recibían tarde. Ahora primero manda todos los tiempos una vez y después insiste sólo con lo que faltó. En una misma impresora nunca
+  salen al revés ni se repite una hoja. iOS: pendiente.
 - **La entrada de efectivo sale en Caja en cuanto se confirma (ANDROID y WINDOWS, hz:b258abec:D3).** Con internet malo tardaba hasta 37
   segundos en aparecer en «Movimientos» y en el efectivo esperado, y parecía que no se había registrado. Si el aparato no pudo guardarla, o
   ya no hay caja abierta, ahora lo dice. Si la app se cierra justo al confirmar, la entrada ya no queda sólo en esa caja: sube igual.
