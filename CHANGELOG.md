@@ -53,6 +53,10 @@
   imprimir» en Cobrar (sólo la que faltó, también sin internet; si el pedido se canceló, se tira). En Uber y Rappi la franja también dice
   en cuál faltó. Con estaciones o con una impresora no cambia nada.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una impresora de cocina apagada ya no retrasa el segundo tiempo de las demás (hz:d97109a2:D6).** Al mandar una ronda con varios
+  tiempos, el POS insistía cerca de un minuto con la impresora que no contesta antes de mandar el siguiente tiempo, y las que sí sirven lo
+  recibían tarde. Ahora primero manda todos los tiempos una vez y después insiste sólo con lo que faltó. En una misma impresora un
+  tiempo espera al anterior mientras el POS sigue insistiendo con él, y no se repite una hoja. iOS: pendiente.
 - **La entrada de efectivo sale en Caja en cuanto se confirma (ANDROID y WINDOWS, hz:b258abec:D3).** Con internet malo tardaba hasta 37
   segundos en aparecer en «Movimientos» y en el efectivo esperado, y parecía que no se había registrado. Si el aparato no pudo guardarla, o
   ya no hay caja abierta, ahora lo dice. Si la app se cierra justo al confirmar, la entrada ya no queda sólo en esa caja: sube igual.

@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.data
 
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.TicketPlan
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -125,6 +126,29 @@ data class TrabajoPendiente(
 )
 
 /**
+ * hz:d97109a2:D6: el lugar de UN tiempo en su ronda. Todos los tiempos hacen primero su primer intento, en orden, y sólo después se
+ * insiste con lo que tronó, también en orden: una impresora apagada no retrasa lo que va a las demás. Nunca hay dos tiempos
+ * imprimiendo a la vez. Lo reparte [com.avoqado.pos.core.domain.printing.ComandaDispatcher.despacharEnFondo].
+ *
+ * @param ocupadas las impresoras que tronaron en la ronda, una sola lista para todos sus tiempos.
+ */
+class TurnoDeTiempo(private val ocupadas: MutableSet<String>) {
+    /** Este tiempo ya hizo su primer intento (o terminó): puede empezar el siguiente. */
+    val intentado = CompletableDeferred<Unit>()
+
+    /** Los tiempos anteriores ya terminaron: éste puede insistir. */
+    val adelante = CompletableDeferred<Unit>()
+
+    fun ocupadasHoy(): Set<String> = ocupadas.toSet()
+
+    suspend fun esperar(impresorasCaidas: Set<String>) {
+        ocupadas += impresorasCaidas
+        intentado.complete(Unit)
+        adelante.await()
+    }
+}
+
+/**
  * Insiste con las comandas que no salieron.
  *
  * 🔴 Existe porque la app imprimía la comanda UNA sola vez: si la impresora no contestaba en ese
@@ -194,6 +218,8 @@ class ReintentoDeComanda @Inject constructor(
         saltadasPrevias: List<String> = emptyList(),
         /** Líneas extra del ticket (pedido en línea). Antes de [alCambiarEstado] para no robarle el lambda final. */
         encabezado: List<String>? = null,
+        /** hz:d97109a2:D6: sólo los tiempos de una ronda. `null` = insiste de corrido, como siempre. */
+        turno: TurnoDeTiempo? = null,
         /**
          * D2 con «No lleva comanda» (Codex código r1 #2 y r2): `true` = el negocio no tiene cocina (ver
          * [com.avoqado.pos.printing.presentation.sinImpresoraDeCocina]). Se pregunta SÓLO si nada TRONÓ y lo que faltó fue
@@ -211,7 +237,17 @@ class ReintentoDeComanda @Inject constructor(
         var pendientes = plans
         var ultimo = comandaPrinter.printComandas(
             pendientes, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
+            turno?.ocupadasHoy().orEmpty(),
         )
+        if (turno != null && (ultimo.failedPlans.isNotEmpty() || ultimo.detenidos.isNotEmpty())) {
+            turno.esperar(ultimo.impresorasCaidas)
+            // Lo detenido todavía no se intenta: éste es su primer intento, y ya nadie anterior espera esa impresora.
+            if (ultimo.detenidos.isNotEmpty()) {
+                ultimo += comandaPrinter.printComandas(
+                    ultimo.detenidos, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
+                )
+            }
+        }
         // 🔴 Las estaciones SALTADAS se acumulan entre intentos. Un intento posterior sólo lleva
         // los planes que TRONARON, así que su resultado ya no menciona la que se saltó — y el
         // veredicto, que se calculaba sobre el ÚLTIMO resultado, la perdía: salía «Salio» con una

@@ -2674,6 +2674,25 @@ class PaymentFlowViewModelTest {
         assertEquals(primerTiempo, viewModel.comandaWarning.value)
     }
 
+    /**
+     * hz:d97109a2:D6 (Codex r1 #3): el tiempo sin impresora da su veredicto ANTES que el que insiste. El fallo final de éste va a la
+     * libreta y no borra el único aviso de aquél, que no tiene nada que reimprimir.
+     */
+    @Test
+    fun `P1 D6 el fallo final de un tiempo no borra el aviso sin trabajo de otro de la misma venta`() = runTest {
+        val sinImpresora = EstadoDeComanda.NoSalio(estaciones = listOf("Postres"), causa = "sin impresora", orderNumber = comandaX.orderNumber)
+
+        viewModel.aplicarEstadoDeComanda(sinImpresora, comandaX.orderNumber)
+        viewModel.aplicarEstadoDeComanda(comandaX, comandaX.orderNumber)
+        advanceUntilIdle()
+
+        assertEquals(sinImpresora, viewModel.comandaWarning.value)
+        assertEquals("el otro sigue en la libreta", comandaX, storeDePendientes.pendiente.value)
+        viewModel.clearComandaWarning(sinImpresora)
+        advanceUntilIdle()
+        assertEquals("al atenderlo se ve el que faltaba", comandaX, viewModel.comandaWarning.value)
+    }
+
     /** El reverso: el «salió» SÍ borra el «reintentando» de su propia venta (lo de hoy no cambia). */
     @Test
     fun `D6 el salio sigue borrando el reintentando de su venta`() = runTest {
