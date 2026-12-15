@@ -68,7 +68,6 @@ class PaymentFlowConSaldoTest {
         every { it.products } returns MutableStateFlow(listOf(com.avoqado.pos.pos.data.model.Product(id="catalog",name="Servicio",categoryId="barra")))
     }
     private var cuentaNacida: CuentaNacidaDeSaldo? = null
-    private var cuentaQueSeTermina: com.avoqado.pos.tables.data.OrderDetail? = null
     private val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true)
     private val settings = AjustesDeTarjetas(true,emptyList(),1.0,10000.0,sale=VentaPermitida(true))
     @Before fun setUp() {
@@ -173,7 +172,7 @@ class PaymentFlowConSaldoTest {
             cancelacionDeCobro=mockk(relaxed=true),savedStateHandle=androidx.lifecycle.SavedStateHandle(),tableSession=session,
             syncOutbox=colaDeMesas,connectivityMonitor=network,cobroConSaldo=coordinator,tarjetasRepository=repo,
             rolesDeSaldo=roles,cobrosLocalesDeSaldo=local,productsRepository=productos,tableServiceRepository=mesas)
-        result.startPaymentFlow(cart,customerId=cliente,resumeOrderId=orderId,cuentaDeTarjetas="regalo" in flags,cuentaNacidaDeSaldo=cuentaNacida,cuentaQueSeTermina=cuentaQueSeTermina)
+        result.startPaymentFlow(cart,customerId=cliente,resumeOrderId=orderId,cuentaDeTarjetas="regalo" in flags,cuentaNacidaDeSaldo=cuentaNacida)
         result.configurarSaldo(ventaViva={cart},foto={cart.aFoto(null)},vaciar={
             val rows=store.delNegocio("a");clearSawDurable=rows.size==1 && rows.single().mandado && rows.single().foto!=null
             cleared++;cart=CartState()
@@ -1862,7 +1861,6 @@ class PaymentFlowConSaldoTest {
      * La comanda no se repite: ya salió al guardarla.
      */
     @Test fun alTerminarDeCobrarCualquierCuentaConAbonosSaleElTicketCompletoSinComanda()=runTest {
-        cuentaQueSeTermina=cuentaConAbonoEnEfectivo
         coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns (cuentaConAbonoEnEfectivo.copy(paymentStatus="PAID",
             preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
             payments=cuentaConAbonoEnEfectivo.payments+com.avoqado.pos.tables.data.OrderDetailPayment("p",80.0,0.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true)))
@@ -1880,7 +1878,6 @@ class PaymentFlowConSaldoTest {
 
     /** hz:d97109a2:D2: si la relectura falla (sin red, SERVIDOR colgado), sale el ticket de este cobro como siempre, no uno inventado. */
     @Test fun sinLaRelecturaSaleElTicketDeEsteCobro()=runTest {
-        cuentaQueSeTermina=cuentaConAbonoEnEfectivo
         coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns null
         cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
         val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0)))

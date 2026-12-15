@@ -885,8 +885,6 @@ fun CobroDeCuentaScreen(
                 // hz:a5bfa5e4:D6 (plan B): otro abono con saldo regresa aquí, con lo que pagó arriba de lo que falta.
                 alSaltarReciboDeSaldo = { cobro -> avisoDelSaldo = cobro.avisoTrasElAbono() },
                 cuentaNacidaDeSaldo = com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(cuenta, externalIdDeLaCuenta),
-                // hz:d97109a2:D2: el ticket final de cualquier cuenta (no la de venta de tarjetas, que tiene el suyo).
-                cuentaQueSeTermina = cuenta.takeIf { !it.esCuentaDeTarjetas },
                 onPaymentCommitted = { restanteTrasCobrar = it.remainingBalanceCents },
                 onDone = {
                     if (restanteTrasCobrar == 0) salir(CierreDeCuenta.PAGADA)

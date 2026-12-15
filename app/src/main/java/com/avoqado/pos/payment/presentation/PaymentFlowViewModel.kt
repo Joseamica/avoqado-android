@@ -4228,8 +4228,6 @@ class PaymentFlowViewModel @Inject constructor(
     var cobroParcialConSaldo: CobroConSaldo? = null
         private set
     private var cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null
-    /** hz:d97109a2:D2: la cuenta de Más › Cuentas que este cobro puede dejar pagada; su ticket final lleva productos y todos los pagos. */
-    private var cuentaQueSeTermina: com.avoqado.pos.tables.data.OrderDetail? = null
     val cuentaDelResultadoDeSaldo: String? get() = ultimoCobroConSaldo?.orderId
     val llaveDeLaSolicitudDeSaldo: String? get() = llaveDelSaldo
     /** D2: el saldo frenó por el descuento del cliente; el carrito relee su aviso (ofrece «Pedir autorización»). */
@@ -4696,12 +4694,6 @@ class PaymentFlowViewModel @Inject constructor(
          */
         cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null,
         /**
-         * hz:d97109a2:D2: [resumeOrderId] es una cuenta guardada que se cobra desde Más › Cuentas (la lectura con que se abrió este cobro).
-         * Si este cobro la deja pagada, su ticket lleva los productos de la cuenta y todas las formas de pago. Sólo el ticket: la comanda
-         * la decide [cuentaNacidaDeSaldo] (una cuenta de «Pagar después» ya mandó la suya). null = como siempre.
-         */
-        cuentaQueSeTermina: com.avoqado.pos.tables.data.OrderDetail? = null,
-        /**
          * D39 r10 (Codex r9 #1, founder «Sí, como Toast»): una cuenta en la que esta caja canjeó (o intentó canjear) puntos se cobra sólo
          * con conexión desde esta caja: si la red se cae a media petición, el efectivo NO se guarda en el aparato (su importe pudo ser el
          * de antes del canje). La venta con la respuesta comprobada (2xx) sigue como siempre.
@@ -4898,7 +4890,6 @@ class PaymentFlowViewModel @Inject constructor(
         mesaDelCobro?.let { createdOrderId = it.orderId }
         continuaVentaPartida = mesaDelCobro == null && !resumeOrderId.isNullOrBlank()
         this.cuentaNacidaDeSaldo = cuentaNacidaDeSaldo?.takeIf { mesaDelCobro == null && it.detalle.id == resumeOrderId }
-        this.cuentaQueSeTermina = cuentaQueSeTermina?.takeIf { mesaDelCobro == null && it.id == resumeOrderId }
         // hz:bdd815fd:D5: sólo si la orden que se cobra ES la que leyó la pantalla (una mesa en PAYING la reemplaza arriba).
         saldoQueVioLaPantalla = saldoLeidoDeLaCuenta?.takeIf { it >= 0 && mesaDelCobro == null }?.let { saldo ->
             resumeOrderId?.takeIf { it.isNotBlank() && it == createdOrderId }?.let { SaldoQueVioLaPantalla(it, saldo) }
@@ -9295,11 +9286,14 @@ class PaymentFlowViewModel @Inject constructor(
         // con los de la venta nueva, y sus avisos no la pisan.
         val recibo = (reciboDeMesa ?: buildReceiptSnapshot(method, changeCents))?.also { lastReceipt = it }
         val maquinaDelTicket = cierreDeLaMaquina
-        // hz:d97109a2:D2 (Codex r1): una cuenta de Más › Cuentas que este cobro deja pagada imprime el ticket de TODA la cuenta, armado
+        // hz:d97109a2:D2 (Codex r1): una venta ya empezada (con un abono: el resto desde «Cobrar» o desde Más › Cuentas) que este cobro
+        // deja pagada imprime el ticket de TODA la cuenta, armado
         // con la lectura del SERVIDOR de después de este cobro (no con la de al abrirlo: otra caja pudo abonar, y la propina y los
         // reembolsos los sabe él). Sin esa lectura, o si no cuadra, sale el ticket de este cobro como siempre. Un cobro encolado no se
         // relee. Vale también para la cuenta nacida de un saldo (D6), cuya comanda sigue aparte; una de «Pagar después» ya mandó la suya.
-        val cuentaPorReleer = (cuentaQueSeLiquida?.detalle?.id ?: cuentaQueSeTermina?.id)?.takeIf { reciboDeMesa == null && !esAbono && servidorLaTiene }
+        // La venta de tarjetas de regalo tiene su propio ticket.
+        val cuentaPorReleer = (cuentaQueSeLiquida?.detalle?.id ?: createdOrderId?.takeIf { continuaVentaPartida && !cuentaDeTarjetas.value })
+            ?.takeIf { reciboDeMesa == null && !esAbono && servidorLaTiene }
         val ordenDeLaComanda = createdOrderId
         val negocioDeLaComanda = secureStorage.venueId
         val venta = ventaEnCurso

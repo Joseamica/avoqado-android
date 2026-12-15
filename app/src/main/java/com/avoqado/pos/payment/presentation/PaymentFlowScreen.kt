@@ -130,8 +130,6 @@ fun PaymentFlowScreen(
     alSaltarReciboDeSaldo: ((com.avoqado.pos.giftcards.data.CobroConSaldo) -> Unit)? = null,
     /** hz:a5bfa5e4:D6 (plan B): [resumeOrderId] nació de un abono con saldo; ver `PaymentFlowViewModel.startPaymentFlow`. */
     cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null,
-    /** hz:d97109a2:D2: la cuenta de Más › Cuentas que se cobra; si queda pagada, su ticket lleva productos y todos los pagos. */
-    cuentaQueSeTermina: com.avoqado.pos.tables.data.OrderDetail? = null,
     /**
      * La «apertura» de este cobro cuando quien lo abre la guarda en su ViewModel (vive más que esta composición: p. ej. la
      * superposición de «Más» se cierra al recrearse la Activity y vuelve a abrirse). null = la de siempre, en un
@@ -499,7 +497,6 @@ fun PaymentFlowScreen(
             dineroConocido = dineroConocido,
             saldoLeidoDeLaCuenta = saldoLeidoDeLaCuenta,
             cuentaNacidaDeSaldo = cuentaNacidaDeSaldo,
-            cuentaQueSeTermina = cuentaQueSeTermina,
             soloConConexion = soloConConexion,
             habilitarPagoMixtoDeMesa = habilitarPagoMixtoDeMesa,
             continuacionDePagoMixto = continuacionDePagoMixto,
