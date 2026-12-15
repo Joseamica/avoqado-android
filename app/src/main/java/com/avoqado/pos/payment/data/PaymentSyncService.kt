@@ -108,8 +108,6 @@ class PaymentSyncService @Inject constructor(
          * correcto, barrera 3). Con un aparato que abrió A, cerró A y abrió B sin red: 1.ª apertura A y cobros de A (el cierre
          * de A espera a sus cobros); 2.ª cierre de A, apertura B y cobros de B; 3.ª por si algo más quedó listo.
          */
-        /** hz:fa9f0001:D4: cuántas veces una pasada espera a que venza la espera de 30 s de la apertura (≈ 2 min). */
-        internal const val MAX_ESPERAS_DE_LA_APERTURA = 4
         internal const val MAX_VUELTAS = 3
 
         /** El largo máximo que el servidor acepta para la caja de la venta; algo más largo no se manda (sería un 400). */
@@ -331,6 +329,14 @@ class PaymentSyncService @Inject constructor(
         secureStorage.venueId, secureStorage.userId, secureStorage.userRole, syncOutbox.contextoDeSesionQ15(),
     )
     private var timerJob: Job? = null
+    /**
+     * hz:fa9f0001:D4 (dirección A, Astra): el reloj propio de la apertura que falló con red. Vive fuera de la pasada (como el reintento
+     * corto del outbox de Mesas): uno a la vez, para UNA hora de vencimiento ([relojPara]); otros movimientos de la caja no lo reinician
+     * y sólo un fallo nuevo con red (otra hora) lo vuelve a armar. Al vencer pide una pasada «por vencimiento», que no gasta los pases
+     * del cierre que espera sus ventas (D6).
+     */
+    private var relojDeLaApertura: Job? = null
+    private var relojPara: Long? = null
     private var connectivityJob: Job? = null
     /**
      * hz:77672fb6:D6: otro disparo (otra venta, «Reintentar», el reloj de 15 min, la red que vuelve) llegó mientras la pasada espera la
@@ -470,6 +476,7 @@ class PaymentSyncService @Inject constructor(
 
         // Start periodic timer
         startTimer()
+        vigilarLaApertura()
 
         // Listen for connectivity changes
         startConnectivityListener()
@@ -486,6 +493,11 @@ class PaymentSyncService @Inject constructor(
         Log.d(TAG, "Stopping payment sync service")
         timerJob?.cancel()
         connectivityJob?.cancel()
+        cajon.alSoltarUnaEntrada = null
+        cajon.alCambiarLaCola = null
+        relojDeLaApertura?.cancel()
+        relojDeLaApertura = null
+        relojPara = null
         stoppingJob?.cancel()
         pendingCountJob?.cancel()
         failedCountJob?.cancel()
@@ -508,6 +520,46 @@ class PaymentSyncService @Inject constructor(
                         if (isStarted && syncCycle == cycle && syncScope === scope) syncNow()
                     }
                 }
+            }
+        }
+    }
+
+    // MARK: - Reloj de la apertura (hz:fa9f0001:D4)
+
+    private fun vigilarLaApertura() {
+        val scope = syncScope
+        val cycle = syncCycle
+        // Avisos directos del cajón (un solo oyente: este servicio). hz:fa9f0001:D2: una entrada que soltó la cola detenida en ella pide la
+        // pasada. D4: cada cambio de la cola vuelve a mirar la hora de la apertura.
+        cajon.alSoltarUnaEntrada = {
+            synchronized(this@PaymentSyncService) { if (isStarted && syncCycle == cycle && syncScope === scope) syncNow() }
+        }
+        cajon.alCambiarLaCola = { programarLaApertura(scope, cycle) }
+        // La apertura que ya esperaba antes de arrancar (reinicio de la app); una entrada soltada antes de arrancar ya la cubre esta pasada.
+        programarLaApertura(scope, cycle)
+    }
+
+    @Synchronized
+    private fun programarLaApertura(scope: CoroutineScope, cycle: Long) {
+        if (!isStarted || syncCycle != cycle || syncScope !== scope) return
+        val vence = cajon.vencimientoDeLaApertura()?.takeIf { it > 0 } ?: return // 0 = sin hora
+        if (vence == relojPara) return // ya armado (o ya dio su vuelta) para esa hora: sin tormenta si no hay red
+        relojDeLaApertura?.cancel()
+        relojPara = vence
+        relojDeLaApertura = scope.launch {
+            while (true) {
+                delay((vence - ahora()).coerceAtLeast(0))
+                var propia = false
+                val pasada = synchronized(this@PaymentSyncService) {
+                    if (!isStarted || syncCycle != cycle || syncScope !== scope || relojPara != vence) return@launch
+                    syncJob?.takeIf { it.isActive } ?: run { syncNow(porVencimiento = true); propia = true; syncJob }
+                } ?: return@launch
+                // Se espera a que la pasada termine. Si intentó la apertura y volvió a fallar con red, la hora cambió y el reloj nuevo es
+                // otro. Una pasada ajena pudo empezar antes de vencer (la saltó): se pide la propia. Si la propia la encontró todavía en su
+                // espera (la hora del aparato se corrigió hacia atrás, Codex r3 #9), se vuelve a esperar lo que falte.
+                pasada.join()
+                if (cajon.vencimientoDeLaApertura() != vence) return@launch
+                if (propia && ahora() >= vence) return@launch // la intentó (o no había red): el siguiente es otro disparo
             }
         }
     }
@@ -785,7 +837,7 @@ class PaymentSyncService @Inject constructor(
     // Codex N4: «¿hay un drenado activo? / arranco uno» es atómico; si no, reconexión y reintento manual podían
     // arrancar dos drenados a la vez sobre la misma cola.
     @Synchronized
-    fun syncNow() {
+    fun syncNow(porVencimiento: Boolean = false) {
         if (syncJob?.isActive == true) {
             syncRequested = syncContext()
             otroDisparo.trySend(Unit) // D6: si espera la pausa de su venta, da su vuelta ya
@@ -821,8 +873,8 @@ class PaymentSyncService @Inject constructor(
                 // D6: si el drenado se corta en una venta que está en su pausa entre reintentos, esta MISMA pasada la espera y da
                 // otra vuelta ([esperarSuPausa]).
                 var armada: PausaArmada? = null
-                var porDisparo = true // la primera vuelta la pidió un disparo
-                var esperasDeLaApertura = 0 // hz:fa9f0001:D4
+                // La primera vuelta la pidió un disparo, salvo la del reloj de la apertura (hz:fa9f0001:D4), que es un vencimiento.
+                var porDisparo = !porVencimiento
                 try { do {
                     val esperan = mutableSetOf<String>()
                     val bloqueadas = mutableSetOf<String>()
@@ -868,13 +920,6 @@ class PaymentSyncService @Inject constructor(
                             Log.d(TAG, "🔁 La vuelta $vuelta avanzó (cajón=$avanzoElCajon, outbox=$delOutbox, cobros=${drenado.resueltos}): otra vuelta caja → cobros")
                         }
                     }
-                    // hz:fa9f0001:D4: una apertura que la corrida saltó por su espera de 30 s también se espera aquí; si no, nadie la
-                    // volvía a intentar hasta la siguiente acción de caja o el reloj de 15 min.
-                    // Codex r1 #10: con tope por pasada (un 429 que no cede la tendría viva para siempre); luego, el siguiente disparo.
-                    // ponytail: tope fijo de vueltas, un contador por apertura si alguna vez hace falta.
-                    val deLaApertura = if (esperasDeLaApertura < MAX_ESPERAS_DE_LA_APERTURA) cajon.esperaDeLaApertura()?.takeIf { it > 0 } else null
-                    if (deLaApertura != null) esperasDeLaApertura++
-                    pausa = listOfNotNull(pausa, deLaApertura).minOrNull()
                     // D6 (Codex r8 #3): la pausa corre desde que el drenado se cortó, no desde que termina la consulta de salud del cierre.
                     armada = pausa?.let { armarPausa(it) }
                     // D6 (Codex r8 #2, r9 #3–#4): el pase del cierre lo cuenta una vuelta que pidió un disparo, como en `develop`; las

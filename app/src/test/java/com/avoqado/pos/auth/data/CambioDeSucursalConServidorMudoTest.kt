@@ -14,6 +14,7 @@ import io.mockk.coVerify
 import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.currentTime
@@ -32,8 +33,11 @@ class CambioDeSucursalConServidorMudoTest {
     private val respuestaDelToken = CompletableDeferred<RefreshResponse>()
     private val apiService = mockk<ApiService> { coEvery { refreshToken(any()) } coAnswers { respuestaDelToken.await() } }
     private var sucursal = "venue-otra"
+    private var gen = 0L
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
-        every { switchVenue(any()) } returns true
+        every { switchVenue(any()) } answers { gen++; true }
+        every { generacion } answers { gen }
+        every { selloYSucursal() } answers { gen to sucursal }
         every { venueId } answers { sucursal }
         every { refreshSiSigue(any(), any()) } returns "refresh-viejo"
         every { updateTokensSiSigue(any(), any(), any()) } returns true
@@ -75,6 +79,7 @@ class CambioDeSucursalConServidorMudoTest {
         hastaQue { ajustesPedidos > 0 }
 
         assertTrue(repository.ligaDeLaSucursal?.isCompleted == true)
+        verify { secureStorage.marcarLigada(1L) } // la liga de ESTE cambio: Mesas ya puede mandar
         coVerifyOrder {
             apiService.refreshToken(any())
             productos.fetchProducts("venue-otra", any())
@@ -90,6 +95,21 @@ class CambioDeSucursalConServidorMudoTest {
         repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro"))
 
         sucursal = "venue-tercera"
+        respuestaDelToken.complete(RefreshResponse(accessToken = "a-nuevo", refreshToken = "r-nuevo"))
+        hastaQue { repository.ligaDeLaSucursal?.isCompleted == true }
+        repeat(5) { runCurrent() }
+
+        coVerify(exactly = 0) { productos.fetchProducts(any(), any()) }
+        coVerify(exactly = 0) { ajustes.refreshSettingsForVenue(any()) }
+    }
+
+    /** Dirección A: Centro → Norte → Centro. Lo del primer cambio no se pide aunque la sucursal vuelva a ser la misma. */
+    @Test
+    fun `si mientras ligaba hubo otro cambio, aunque sea a la misma sucursal, lo del primero ya no se pide`() = runTest {
+        repository.alcanceDeLaRed = backgroundScope
+        repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro"))
+
+        gen += 2 // a Norte y de regreso a Centro
         respuestaDelToken.complete(RefreshResponse(accessToken = "a-nuevo", refreshToken = "r-nuevo"))
         hastaQue { repository.ligaDeLaSucursal?.isCompleted == true }
         repeat(5) { runCurrent() }

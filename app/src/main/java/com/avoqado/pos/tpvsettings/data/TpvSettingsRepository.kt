@@ -537,11 +537,13 @@ class TpvSettingsRepository internal constructor(
      */
     suspend fun hidratarDelDisco(venueId: String) {
         if (secureStorage.venueId != venueId || loadedVenueId == venueId) return
+        val sello = secureStorage.generacion // dirección A: la identidad del cambio, no sólo la sucursal
         val boleto = refreshTicket.get()
         try {
             seleccionarDelDisco(venueId, loadIncludeTaxInTipBaseOverride(venueId)) { write ->
                 synchronized(ticketLock) {
-                    (boleto == refreshTicket.get() && secureStorage.venueId == venueId && loadedVenueId != venueId).also { if (it) write() }
+                    (boleto == refreshTicket.get() && secureStorage.generacion == sello && secureStorage.venueId == venueId && loadedVenueId != venueId)
+                        .also { if (it) write() }
                 }
             }
         } catch (e: Exception) {

@@ -4,6 +4,7 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.EstadoDeLosCobros
 import com.avoqado.pos.cashdrawer.data.BACKOFF_DE_LA_APERTURA_MS
+import com.avoqado.pos.cashdrawer.data.BACKOFF_MAX_DE_LA_APERTURA_MS
 import com.avoqado.pos.cashdrawer.data.TOPE_DE_LA_BARRERA_MS
 import com.avoqado.pos.cashdrawer.data.aperturaEnBackoff
 import com.avoqado.pos.cashdrawer.data.esMiPropiaCaja
@@ -455,25 +456,29 @@ class CashDrawerReplayAlReconectarTest {
         assertEquals("La apertura sale en cuanto vuelve la red", 1, aperturas.get())
     }
 
-    /** hz:fa9f0001:D4: cuánto le falta a la espera de la apertura, para que el sincronizador la espere en la misma pasada. */
+    /** hz:fa9f0001:D4: la hora en que vence la espera de la apertura, para el reloj propio del sincronizador. */
     @Test
-    fun `D4 la espera de la apertura se lee de la cola real, tambien si vencio a media pasada`() = runTest {
+    fun `D4 el vencimiento de la apertura se lee de la cola real y la espera crece mientras siga fallando`() = runTest {
         val st = almacenConCola("[" + apertura("local-1", 50_000, "ev-1", 1_000) + "]")
         val repo = repo(st, servidorConRedQueFalla(AtomicInteger(0)), hayRed = true)
         val ahora = System.currentTimeMillis()
-        assertNull("sin un intento con red no hay espera", repo.esperaDeLaApertura(ahora))
+        assertNull("sin un intento con red no hay espera", repo.vencimientoDeLaApertura())
 
-        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - 10_000) }
-        assertEquals(BACKOFF_DE_LA_APERTURA_MS - 10_000, repo.esperaDeLaApertura(ahora))
+        reescribirCola(st) { it.copy(primerReintentoEn = ahora - 10_000, ultimoReintentoEn = ahora - 10_000) }
+        assertEquals("el primer reintento sigue a los 30 s", ahora - 10_000 + BACKOFF_DE_LA_APERTURA_MS, repo.vencimientoDeLaApertura())
 
-        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - BACKOFF_DE_LA_APERTURA_MS - 5_000) }
-        assertEquals("venció a media pasada: se intenta ya", 1_000L, repo.esperaDeLaApertura(ahora))
+        val hace = ahora - 3 * BACKOFF_DE_LA_APERTURA_MS
+        reescribirCola(st) { it.copy(primerReintentoEn = hace, ultimoReintentoEn = hace) }
+        assertEquals("vencida hace mucho: la hora sigue ahí, el reloj la intenta una vez", hace + BACKOFF_DE_LA_APERTURA_MS, repo.vencimientoDeLaApertura())
 
-        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - 3 * BACKOFF_DE_LA_APERTURA_MS) }
-        assertNull("vieja: la trae el siguiente disparo", repo.esperaDeLaApertura(ahora))
+        reescribirCola(st) { it.copy(primerReintentoEn = ahora - 70_000, ultimoReintentoEn = ahora) }
+        assertEquals("lleva 70 s fallando: espera 70 s", ahora + 70_000, repo.vencimientoDeLaApertura())
 
-        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - 10_000, rechazadaEn = ahora) }
-        assertNull("rechazada: nadie la espera", repo.esperaDeLaApertura(ahora))
+        reescribirCola(st) { it.copy(primerReintentoEn = ahora - 3_600_000, ultimoReintentoEn = ahora) }
+        assertEquals("con tope", ahora + BACKOFF_MAX_DE_LA_APERTURA_MS, repo.vencimientoDeLaApertura())
+
+        reescribirCola(st) { it.copy(rechazadaEn = ahora) }
+        assertNull("rechazada: nadie la espera", repo.vencimientoDeLaApertura())
     }
 
     /** La función pura del backoff, en su frontera exacta. */

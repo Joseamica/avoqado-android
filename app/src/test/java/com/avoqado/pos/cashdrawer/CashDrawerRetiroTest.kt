@@ -105,7 +105,10 @@ class CashDrawerRetiroTest {
             ?: emptyList()
 
     /** `responder` null = sin red. Guarda cada petición (con sus headers) ANTES de contestar. */
-    private fun servidor(responder: (Request) -> Pair<Int, String>?): OkHttpClient = mockk {
+    private fun servidor(responder: (Request) -> Pair<Int, String>?): OkHttpClient = servidor(null, responder)
+
+    /** [encabezado] va en cada respuesta (p. ej. la marca del reenvío con el PIN del gerente). */
+    private fun servidor(encabezado: Pair<String, String>?, responder: (Request) -> Pair<Int, String>?): OkHttpClient = mockk {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             enElCable += request
@@ -113,6 +116,7 @@ class CashDrawerRetiroTest {
             every { call.execute() } answers {
                 val r = responder(request) ?: throw IOException("sin red: ${request.url.encodedPath}")
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(r.first).message("x")
+                    .apply { encabezado?.let { header(it.first, it.second) } }
                     .body(r.second.toResponseBody("application/json".toMediaType())).build()
             }
             call
@@ -548,7 +552,7 @@ class CashDrawerRetiroTest {
     /** hz:fa9f0001:D2: la entrada rechazada al momento (403 sin permiso) ya no se queda sumada al esperado del aparato. */
     @Test fun `una entrada rechazada al momento se deshace y dice por que - ni fila ni cola`() = runBlocking {
         val error = runCatching {
-            repo(servidor { 403 to """{"error":"Forbidden","message":"No tienes permiso para registrar entradas"}""" })
+            repo(servidor { 403 to """{"error":"Forbidden","message":"No tienes permiso para registrar entradas","required":"payments:create"}""" })
                 .addPayIn(PAY_IN_CENTS, "Cambio")
         }.exceptionOrNull()
 
@@ -568,8 +572,64 @@ class CashDrawerRetiroTest {
 
     /** Codex r1 #3: si el disco no guarda la marca del rechazo, no se borra la fila (la operación viva subiría sin contarse en Caja). */
     @Test fun `una entrada rechazada cuya marca no se guarda se queda como estaba`() = runBlocking {
-        repo(servidor { fallarAlEscribirLaCola = true; 403 to """{"message":"Sin permiso"}""" }).addPayIn(PAY_IN_CENTS, "Cambio")
+        repo(servidor { fallarAlEscribirLaCola = true; 403 to """{"error":"Forbidden","message":"No tienes permiso para registrar entradas","required":"payments:create"}""" }).addPayIn(PAY_IN_CENTS, "Cambio")
         fallarAlEscribirLaCola = false
+
+        assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
+        assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
+    }
+
+    /** Dirección A (Astra): un JSON cualquiera con `message` puede ser de un proxy; sólo el «no» que nombra el permiso la deshace. */
+    @Test fun `una entrada con un 403 en JSON que no nombra el permiso se queda en Caja y en la cola`() = runBlocking {
+        repo(servidor { 403 to """{"error":"Forbidden","message":"Access denied"}""" }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
+        assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
+    }
+
+    /**
+     * hz:fa9f0001:D2, dirección A: un solo envío por entrada. Mientras el primero sigue en curso (el PIN del gerente esperando), el replay
+     * se detiene en ella y no la manda; así el «no» del SERVIDOR se deshace sin que otro envío la haya registrado. Al soltarla, avisa.
+     */
+    @Test fun `el replay no manda la entrada cuyo primer envio sigue en curso, y al soltarla pide que la cola siga`() = runBlocking {
+        val enCurso = CountDownLatch(1)
+        val contestar = CountDownLatch(1)
+        val r = repo(servidor { req ->
+            if (req.url.encodedPath.endsWith("/pay-in")) { enCurso.countDown(); contestar.await() }
+            403 to """{"error":"Forbidden","message":"No tienes permiso para registrar entradas","required":"payments:create"}"""
+        })
+        var avisos = 0
+        r.alSoltarUnaEntrada = { avisos++ }
+
+        val entrada = async(Dispatchers.IO) { runCatching { r.addPayIn(PAY_IN_CENTS, "Cambio") } }
+        enCurso.await()
+        r.reproducirPendientes()
+        assertEquals("el replay la mandó otra vez", 1, enElCable.count { it.url.encodedPath.endsWith("/pay-in") })
+
+        contestar.countDown()
+        val error = entrada.await().exceptionOrNull()
+        assertTrue("no avisó: $error", error is com.avoqado.pos.cashdrawer.data.EntradaNoRegistrada)
+        assertTrue("quedó en la cola: ${cola()}", cola().isEmpty())
+        assertEquals("la cola detenida no se despertó", 1, avisos)
+    }
+
+    /** Codex r3 #2: sólo el «no» por `payments:create` la deshace; otro permiso, un 400/422/409 o un JSON genérico pueden ser de otro. */
+    @Test fun `una entrada con otro permiso o un 4xx generico se queda en Caja y en la cola`() = runBlocking {
+        val respuestas = listOf(
+            403 to """{"error":"Forbidden","message":"No","required":"menu:read"}""",
+            400 to """{"message":"Bad request"}""", 422 to """{"message":"Unprocessable"}""", 409 to """{"message":"Conflict"}""",
+        )
+        for ((code, cuerpo) in respuestas) repo(servidor { code to cuerpo }).addPayIn(PAY_IN_CENTS, "Cambio $code")
+
+        assertEquals(respuestas.size, dao.events.values.count { it.type == "PAY_IN" })
+        assertEquals(respuestas.size, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
+    }
+
+    /** Codex r3 #1: el «no» que llega tras un reenvío (el PIN del gerente ya gastado, o un 503 reintentado) no prueba que no se registró. */
+    @Test fun `una entrada cuyo no llega de un reenvio se queda en Caja y en la cola`() = runBlocking {
+        val marca = com.avoqado.pos.core.data.network.ForbiddenInterceptor.CON_AUTORIZACION_HEADER to "1"
+        repo(servidor(marca) { 403 to """{"error":"Forbidden","message":"No tienes permiso para registrar entradas","required":"payments:create"}""" })
+            .addPayIn(PAY_IN_CENTS, "Cambio")
 
         assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
         assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })

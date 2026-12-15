@@ -209,8 +209,10 @@ class ProductsRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body?.string() ?: return
                 val result = json.decodeFromString<ProductsResponse>(body)
-                if (!sigueSiendo(venue)) {
-                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio ($venue) descartada: se cambió de negocio")
+                // hz:fa9f0001:D3 (Codex r3 #5): también si se cambió de sucursal y se volvió a ésta (Centro → Norte → Centro): la
+                // carga del regreso es la dueña; ésta trae el catálogo de antes y no lo pisa (ni en pantalla ni en disco).
+                if (!sigueSiendo(venue) || secureStorage.generacion != sesion) {
+                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
                     return
                 }
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).

@@ -71,10 +71,18 @@ class AuthRepository @Inject constructor(
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
     /** Huella: el sondeo de la sucursal anterior se detiene ANTES de vaciar (Codex windows r1 #4). Default para las pruebas de JVM. */
     private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
+    /** hz:fa9f0001:D3: la renovación con plazo total del autenticador, para ligar la sucursal. Default (Retrofit) para las pruebas de JVM. */
+    private val renovador: com.avoqado.pos.core.data.network.TokenRefreshAuthenticator? = null,
 ) {
     // Event emitted when venue changes — CartViewModel observes this to clear the cart
     private val _venueSwitched = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
     val venueSwitched: SharedFlow<Unit> = _venueSwitched.asSharedFlow()
+
+    /**
+     * hz:fa9f0001:D3 (dirección A): los ajustes de la sucursal nueva llegaron por detrás, ya soltada la ventana «Cambiando a…». La
+     * pantalla recalcula sólo sus pestañas (p. ej. «Calendario») sin rehacer la navegación: una venta empezada entretanto se queda.
+     */
+    @Volatile var alLlegarAjustesDeLaSucursal: (() -> Unit)? = null
 
     /**
      * «¿Olvidaste tu contraseña?» (1-nov-2026: en ANDROID no hacía nada; iOS ya lo pedía). Devuelve `false` sólo si no
@@ -531,13 +539,19 @@ class AuthRepository @Inject constructor(
      * Falla abierto cuando no hay red. El POS conserva su sesión y puede seguir
      * trabajando offline; el siguiente arranque o cambio de venue reintentará.
      */
-    suspend fun repairCurrentVenueBinding(): Boolean {
+    /**
+     * hz:fa9f0001:D3: liga la sesión a la sucursal sólo si el cambio de sucursal todavía no lo logró ([SecureStorage.sucursalPorLigar]).
+     * La usa la cola de Mesas antes de mandar: así una liga que falló (sin red, el SERVIDOR mudo) se reintenta con sus disparadores.
+     */
+    suspend fun ligarSiFalta(): Boolean = !secureStorage.sucursalPorLigar() || repairCurrentVenueBinding(soloSiFalta = true)
+
+    suspend fun repairCurrentVenueBinding(soloSiFalta: Boolean = false): Boolean {
         // D4: si la sucursal cambia con la renovación en vuelo, las llaves rotadas se guardan igual (tirarlas deja un
         // refresh consumido) y se da UNA vuelta más por la sucursal que quedó (Codex plan r1 #4). Las dos vueltas son de
         // la sesión con que empezó: si mientras tanto entró otra persona, la segunda no la adopta (Codex código r1 #4).
         val sello = secureStorage.generacion
         repeat(2) {
-            when (ligarAlVenueActual(sello)) {
+            when (ligarAlVenueActual(sello, soloSiFalta)) {
                 Ligado.SI -> return true
                 Ligado.NO -> return false
                 Ligado.CAMBIO_LA_SUCURSAL -> Log.w("🔄", "La sucursal cambió mientras se ligaba: otra vuelta por la vigente")
@@ -548,7 +562,7 @@ class AuthRepository @Inject constructor(
 
     private enum class Ligado { SI, NO, CAMBIO_LA_SUCURSAL }
 
-    private suspend fun ligarAlVenueActual(sello: Long): Ligado {
+    private suspend fun ligarAlVenueActual(sello: Long, soloSiFalta: Boolean = false): Ligado {
         val venueId = secureStorage.venueId?.takeIf { it.isNotBlank() } ?: return Ligado.NO
 
         return try {
@@ -558,11 +572,14 @@ class AuthRepository @Inject constructor(
             // Pedir y GUARDAR van los dos adentro: guardando afuera, otro renovador podía tomar turno con el refresh
             // que esta petición acababa de consumir (Codex plan r1).
             enExclusiva {
+                // hz:fa9f0001:D3: otro ya la ligó mientras esta esperaba turno: no se rota el token otra vez.
+                if (soloSiFalta && !secureStorage.sucursalPorLigar()) return@enExclusiva Ligado.SI
                 // Si mientras esperaba turno entró o salió alguien, o se eligió otra sucursal, no se pide nada: esta
                 // reparación ya no es de la sesión ni del local que hay (D4; el cambio de sucursal pide la suya).
                 // Sesión, sucursal y llave se leen en un solo paso: entre mirar y leer no se cuela otra persona.
                 val vigente = secureStorage.refreshSiSigue(sello, venueId) ?: return@enExclusiva Ligado.NO
-                val tokens = apiService.refreshToken(RefreshRequest(vigente, venueId = venueId))
+                val tokens = renovador?.let { it.renovarParaLaSucursal(vigente, venueId) ?: return@enExclusiva Ligado.NO }
+                    ?: apiService.refreshToken(RefreshRequest(vigente, venueId = venueId))
                 // hz:ddfcd1d0:D5: es un dato de las sucursales, no de la sesión: se guarda aunque la sesión ya sea otra.
                 secureStorage.anotarMarcas(tokens.marcasDeSucursal)
                 // Si mientras tanto entró otra persona o se cerró la sesión, no se pisa (Codex, D9 del Cambio, 29-oct).
@@ -573,6 +590,7 @@ class AuthRepository @Inject constructor(
                     Ligado.CAMBIO_LA_SUCURSAL
                 } else {
                     Log.d("🔄", "✅ Token ligado al venue actual")
+                    secureStorage.marcarLigada(sello)
                     Ligado.SI
                 }
             }
@@ -589,15 +607,17 @@ class AuthRepository @Inject constructor(
      * La red del cambio de sucursal, por detrás: primero el token ([ligarLaSucursal]), después el catálogo, los descuentos, las promociones y los
      * ajustes, como siempre. Si mientras tanto se eligió otra sucursal, no se pide nada: esa trae su propio refresco.
      */
-    private suspend fun refrescarLaSucursal(venueId: String, liga: Job) {
+    private suspend fun refrescarLaSucursal(venueId: String, sello: Long, liga: Job) {
         liga.join()
-        if (secureStorage.venueId != venueId) return
+        // Dirección A: por generación, no sólo por sucursal (Centro → Norte → Centro: el primer Centro ya caducó).
+        if (secureStorage.selloYSucursal() != (sello to venueId)) return
 
         // 3. Refetch essential data for the new venue
         productsRepository.fetchProducts(venueId)
         discountsRepository.fetchDiscounts(venueId)
         promotionsRepository.refresh(venueId)
         tpvSettingsRepository.refreshSettingsForVenue(venueId)
+        if (secureStorage.selloYSucursal() == (sello to venueId)) alLlegarAjustesDeLaSucursal?.invoke()
     }
 
     /**
@@ -663,8 +683,9 @@ class AuthRepository @Inject constructor(
         // 3. La red, en su orden de siempre (ligar el token y luego pedir), en un alcance propio que no se corta: la ventana
         // «Cambiando a …» la espera a lo más [ESPERA_CON_LA_VENTANA_MS] y lo que falte sigue por detrás. Con el SERVIDOR mudo cada
         // petición esperaba hasta 30 s y la ventana tapaba la caja más de un minuto (medido en la SAMSUNG el 15-dic).
+        val sello = secureStorage.generacion
         val liga = alcanceDeLaRed.launch { ligarLaSucursal() }.also { ligaDeLaSucursal = it }
-        val red = alcanceDeLaRed.launch { refrescarLaSucursal(venue.id, liga) }
+        val red = alcanceDeLaRed.launch { refrescarLaSucursal(venue.id, sello, liga) }
         withTimeoutOrNull(ESPERA_CON_LA_VENTANA_MS) { red.join() }
             ?: Log.w("🔄", "La sucursal sigue refrescándose por detrás: el SERVIDOR tarda")
 

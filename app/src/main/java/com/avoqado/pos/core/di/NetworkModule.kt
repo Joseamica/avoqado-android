@@ -66,6 +66,7 @@ object NetworkModule {
         fotosDeMesas: com.avoqado.pos.core.data.sync.FotosDeMesas,
     ): OkHttpClient {
         val logging = registroDeRed(BuildConfig.DEBUG)
+        tokenRefreshAuthenticator.encabezadosDelAparato = deviceHeadersInterceptor // la liga a otra sucursal registra el aparato
 
         // Nace del cliente base compartido (ver ConexionesCompartidas): el refresco de sesión reusa estas conexiones.
         return com.avoqado.pos.core.data.network.ConexionesCompartidas.base.newBuilder()

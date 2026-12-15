@@ -43,7 +43,14 @@ class PromotionsRepositoryTest {
         mockk(relaxed = true) {
             every { accessToken } returns token
             every { venueId } answers { sucursalElegida }
+            every { generacion } answers { generacionDePrueba }
+            every { siSigueLaGeneracion(any(), any()) } answers {
+                (firstArg<Long>() == generacionDePrueba).also { if (it) secondArg<() -> Unit>()() }
+            }
         }
+
+    /** La generación de la sesión; un cambio de sucursal la sube. */
+    private var generacionDePrueba = 0L
 
     /** Fake respaldado por mapa — misma llave `"type:venueId"` que el PayloadCache real. */
     private fun fakePayloadCache(backing: MutableMap<String, PayloadCache.Cached> = mutableMapOf()): PayloadCache =
@@ -231,13 +238,32 @@ class PromotionsRepositoryTest {
     @Test
     fun `la respuesta de la sucursal anterior no pisa las promociones de la nueva`() = runTest {
         val backing = mutableMapOf<String, PayloadCache.Cached>()
-        sucursalElegida = "venue-b"
-        val repo = PromotionsRepository(secureStorage(), clientReturning(200, successBody(listOf(promotion()))), fakePayloadCache(backing))
+        val call = callReturning(200, successBody(listOf(promotion())))
+        // Mientras la petición de venue-a viaja, la cajera cambia a venue-b.
+        val client = mockk<OkHttpClient> { every { newCall(any()) } answers { sucursalElegida = "venue-b"; generacionDePrueba++; call } }
+        sucursalElegida = "venue-a"
+        val repo = PromotionsRepository(secureStorage(), client, fakePayloadCache(backing))
 
         repo.refresh("venue-a")
 
         assertTrue("pisó las de la nueva", repo.promotions.value.active.isEmpty())
         assertTrue("la copia de la anterior es suya y se guarda", backing.containsKey("promotions:venue-a"))
+    }
+
+    /** Dirección A: Centro → Norte → Centro. La respuesta del primer Centro llega con Centro elegida otra vez, pero ya caducó. */
+    @Test
+    fun `una respuesta de un cambio anterior a la misma sucursal tampoco publica`() = runTest {
+        val call = callReturning(200, successBody(listOf(promotion())))
+        val client = mockk<OkHttpClient> { every { newCall(any()) } answers { generacionDePrueba += 2; call } }
+        sucursalElegida = "venue-a"
+        val backing = mutableMapOf<String, PayloadCache.Cached>()
+        val repo = PromotionsRepository(secureStorage(), client, fakePayloadCache(backing))
+
+        repo.refresh("venue-a")
+
+        assertTrue("publicó la respuesta caducada", repo.promotions.value.active.isEmpty())
+        assertTrue("pisó la copia del regreso a la misma sucursal (Codex r3 #5)", !backing.containsKey("promotions:venue-a"))
+        assertEquals("tocó el estado del refresco vigente", EstadoCatalogo.CARGANDO, repo.estado.value)
     }
 
     @Test
