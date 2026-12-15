@@ -443,6 +443,8 @@ data class OrderDetailResponse(val success: Boolean = true, val order: OrderDeta
 data class OrderDetail(
     val id: String,
     val esCuentaDeTarjetas: Boolean = false,
+    /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos). El SERVIDOR lo manda aparte de `payments`; null en uno viejo. */
+    val pagadoEnLineaCents: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",

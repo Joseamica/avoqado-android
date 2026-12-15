@@ -55,6 +55,25 @@ class ReciboFinalDeLaCuentaTest {
             cuenta(listOf(OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "CASH"), OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "OTHER"))),
             "p2")!!
         assertEquals(listOf("Efectivo", "Tarjeta (otra terminal)"), t.pagos?.map { it.etiqueta })
+        // Codex r4 #3: «Ya pagó de otra forma › Tarjeta de débito»: el SERVIDOR lo guarda como DEBIT_CARD («Tarjeta»); manda lo elegido.
+        val debito = reciboFinalDeLaCuenta(base.copy(paymentMethod = "Tarjeta de débito", cashTendered = null, changeAmount = null),
+            cuenta(listOf(OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "CASH"), OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "DEBIT_CARD"))),
+            "p2")!!
+        assertEquals(listOf("Efectivo", "Tarjeta de débito"), debito.pagos?.map { it.etiqueta })
+    }
+
+    @Test fun elAnticipoPagadoEnLineaVaComoUnPagoMas() {
+        // Codex r4 #4: reserva de $100 con $20 de anticipo en línea (aparte de `payments`); la caja cobra $80.
+        val t = reciboFinalDeLaCuenta(base, cuenta(listOf(OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH"))).copy(
+            pagadoEnLineaCents = 2000), "p2")!!
+        assertEquals(listOf("Pagado en línea", "Efectivo"), t.pagos?.map { it.etiqueta })
+        assertEquals(listOf(2000, 8000), t.pagos?.map { it.montoCents })
+    }
+
+    @Test fun unaCuentaDePlataformaConservaSuTicket() {
+        // Codex r4 #2: Rappi guarda aparte lo que cobra por su cuenta; el papel contaría mal el efectivo.
+        assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(pagoDe20, OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH")))
+            .copy(source = "RAPPI"), "p2"))
     }
 
     @Test fun conUnReembolsoSaleElTicketDeSiempre() {

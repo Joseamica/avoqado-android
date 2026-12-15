@@ -62,22 +62,23 @@ internal fun lineasDeCocinaDeLaCuenta(
 /**
  * hz:d97109a2:D2 (Codex r1): el ticket final de una cuenta de Más › Cuentas que [pagoDeEsteCobro] dejó pagada, armado con [fresca], la
  * lectura del SERVIDOR DESPUÉS de este cobro: los productos, el total (con todas las propinas) y cada pago, también los que hizo otra caja
- * mientras tanto. Sólo lo de ESTE pago (recibido, cambio, últimos 4, redondeo, y la etiqueta si el SERVIDOR sólo dice «otra») sale de [base], el ticket de este cobro. null =
+ * mientras tanto. Sólo lo de ESTE pago (etiqueta, recibido, cambio, últimos 4, redondeo) sale de [base], el ticket de este cobro. null =
  * no se puede afirmar el ticket de toda la cuenta y sale [base] como siempre: la lectura no dice pagada, no trae este pago, sus pagos
  * no suman el total, o hay un reembolso (un abono devuelto sigue `COMPLETED` y su devolución viene en negativo, también la de la propina).
  */
 internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoDeEsteCobro: String?): ReceiptData? {
     if (pagoDeEsteCobro == null || fresca.payments.any { it.amount < 0 || it.tipAmount < 0 || it.status.contains("REFUND") }) return null
-    val cuenta = fresca.comoEstadoDeLaCuenta()?.takeIf { it.pagada && it.cierre == null } ?: return null
-    if (cuenta.pagos.size < 2 || cuenta.pagos.none { it.paymentId == pagoDeEsteCobro }) return null
-    // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar. Un centavo
-    // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`).
-    if (kotlin.math.abs(cuenta.pagos.sumOf { it.montoCents } - cuenta.totalCents) > 1) return null
-    val pagos = cuenta.pagos.map { p ->
+    // Codex r4 #2: una cuenta de plataforma (Rappi, Uber…) guarda aparte lo que cobra la plataforma y el papel contaría mal el efectivo.
+    val cuenta = fresca.comoEstadoDeLaCuenta()?.takeIf { it.pagada && it.cierre == null && it.admitePagoMixto } ?: return null
+    if (cuenta.pagos.none { it.paymentId == pagoDeEsteCobro }) return null
+    // Codex r4 #4: el anticipo de una reserva pagado en línea viaja aparte de `payments`; también es una parte de lo pagado.
+    val anticipo = fresca.pagadoEnLineaCents?.takeIf { it > 0 }?.let { PagoDelTicket("Pagado en línea", it) }
+    val pagos = listOfNotNull(anticipo) + cuenta.pagos.map { p ->
         if (p.paymentId != pagoDeEsteCobro) PagoDelTicket(p.etiqueta, p.montoCents)
         else PagoDelTicket(
-            // La del SERVIDOR si sabe cuál es (efectivo, tarjeta, saldo de tarjeta de regalo); si sólo dice «otra», la que eligió la cajera.
-            etiqueta = p.etiqueta.takeUnless { it == "Otra forma de pago" } ?: base.paymentMethod ?: p.etiqueta,
+            // La que eligió la cajera («Tarjeta de débito», «Transferencia»…, Codex r4 #3), salvo el saldo de una tarjeta de regalo, que el
+            // SERVIDOR sabe nombrar y en la caja sale como «Tarjeta».
+            etiqueta = p.etiqueta.takeIf { it == com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO } ?: base.paymentMethod ?: p.etiqueta,
             montoCents = p.montoCents,
             recibidoCents = base.cashTendered,
             cambioCents = base.changeAmount,
@@ -85,5 +86,9 @@ internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoD
             redondeoCents = base.cashRoundingCents,
         )
     }
+    if (pagos.size < 2) return null
+    // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar. Un centavo
+    // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`).
+    if (kotlin.math.abs(pagos.sumOf { it.montoCents } - cuenta.totalCents) > 1) return null
     return base.conDatosDeLaMesa(fresca, cuenta, pagos)
 }

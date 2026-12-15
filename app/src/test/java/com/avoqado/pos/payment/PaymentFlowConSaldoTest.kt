@@ -1850,6 +1850,7 @@ class PaymentFlowConSaldoTest {
         assertTrue(lineasDeLaComanda().isEmpty())
         coVerify(exactly=1) { impresora.autoPrintReceipt(any()) }
         assertNull(subject.cobroParcialConSaldo)
+    }
 
     /** hz:d97109a2:D2: una cuenta de «Pagar después» con un abono de $20 en efectivo (no nació de un saldo). */
     private val cuentaConAbonoEnEfectivo=cuentaDeUnAbono.copy(
