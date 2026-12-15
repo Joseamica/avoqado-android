@@ -4,6 +4,8 @@ import android.app.Application
 import android.os.SystemClock
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
@@ -68,5 +70,23 @@ class VentanaSinDisparosDeLaPistolaTest {
         enfocarElBoton()
         mandar(teclas("", pausaMs = 200))
         assertEquals(1, efectivo)
+    }
+
+    /** Codex r3 #2: en un teclado físico, un PIN tecleado muy rápido parece una pistola; su Enter tiene que confirmar. */
+    @Test fun `un PIN tecleado rapido se confirma con Enter`() {
+        var pin by androidx.compose.runtime.mutableStateOf("")
+        var confirmados = 0
+        rule.setContent {
+            AvoqadoTheme {
+                AvoqadoDialog(title = "Cambiar usuario", onDismiss = {}) {
+                    com.avoqado.pos.timeclock.presentation.PinPadView(pin = pin, onPinChange = { pin = it }, leerPin = { pin }, compact = true,
+                        onConfirmar = { confirmados++ })
+                }
+            }
+        }
+        rule.waitForIdle()
+        mandar(teclas("1234", pausaMs = 40))
+        assertEquals("1234", pin)
+        assertEquals(1, confirmados)
     }
 }

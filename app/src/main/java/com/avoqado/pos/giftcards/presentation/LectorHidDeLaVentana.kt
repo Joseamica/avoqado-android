@@ -6,6 +6,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
 import com.avoqado.pos.pos.data.LectorHidBus
+import com.avoqado.pos.timeclock.presentation.PinEnPantalla
 
 @Composable
 fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) {
@@ -21,8 +22,8 @@ fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) {
  * Con una ventana encima, las teclas de la pistola no pasan por `MainActivity`: su Enter apretaba el primer botón. En «Cambio» un
  * disparo con «Elige cómo se paga la diferencia» abierta cobró en efectivo sin que nadie lo tocara (Sunmi D3, 15-dic).
  *
- * Sólo se ignora el Enter que cierra un código leído: el de una persona pasa, las letras también y, con el cursor en un campo, todo
- * sigue igual (ahí la pistola escribe a propósito).
+ * Sólo se ignora el Enter que cierra un código leído: el de una persona pasa, las letras también y, con el cursor en un campo o un
+ * teclado de PIN en pantalla, todo sigue igual.
  */
 @Composable
 fun SinDisparosDeLaPistola() {
@@ -30,7 +31,7 @@ fun SinDisparosDeLaPistola() {
     val vista = LocalView.current
     LectorHidDeLaVentana { e ->
         mirador.procesar(e) && (e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
-            !vista.onCheckIsTextEditor()
+            !vista.onCheckIsTextEditor() && PinEnPantalla.cuantos == 0
     }
 }
 

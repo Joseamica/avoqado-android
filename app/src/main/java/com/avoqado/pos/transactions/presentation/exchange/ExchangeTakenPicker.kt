@@ -34,13 +34,15 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     val families = remember(catalog) { familiasDe(catalog) }
     val hojaDeTallas = familyId?.let { families[it] }   // la familia puede salir del catálogo con la hoja abierta (Codex r2 #1)
     val hojaAbierta by rememberUpdatedState(hojaDeTallas != null)
-    var ultimoDisparo by remember { mutableLongStateOf(-1_000L) }   // uptimeMillis
+    // Con el cursor en el buscador, el teclado todavía escribe las últimas teclas de la pistola después de leerla: medio segundo se
+    // ignora lo que llegue por ahí (menos «Limpiar») y la misma lectura por el otro camino.
+    var leidoEnElCampoMs by remember { mutableLongStateOf(-1_000L) }
+    val recienLeidoEnElCampo = { android.os.SystemClock.uptimeMillis() - leidoEnElCampoMs <= 500 }
     val alDisparar: (com.avoqado.pos.pos.data.CodigoLeido) -> Unit = { leido ->
         if (!viewModel.submissionLocked && !hojaAbierta) {
             query = leido.texto
             otraLectura = leido.lecturaUs
             scanner = false
-            ultimoDisparo = android.os.SystemClock.uptimeMillis()
         }
     }
     // La pistola no teclea en el campo: entra por `LectorHidBus`, como en Cobrar y en la mesa, con el recuadro del escáner abierto o
@@ -49,7 +51,7 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
     val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(ciclo) {
         ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-            viewModel.codigosEscaneados.collect(alDisparar)
+            viewModel.codigosEscaneados.collect { if (!recienLeidoEnElCampo()) alDisparar(it) }
         }
     }
     val selected = state.returned.filter { it.quantity > 0 }
@@ -63,9 +65,9 @@ fun ExchangeTakenPicker(state: ExchangeUiState, viewModel: ExchangeViewModel, mo
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SearchPillField(
                         enLaCasilla,
-                        // Con el cursor aquí, el teclado todavía escribe las últimas teclas de la pistola después de leerla.
-                        { if (android.os.SystemClock.uptimeMillis() - ultimoDisparo > 500) { query = it; otraLectura = null } },
-                        TextosCambio.BUSCAR, Modifier.weight(1f), textFieldModifier = Modifier.pistolaEnElCampo(alDisparar),
+                        { if (it.isEmpty() || !recienLeidoEnElCampo()) { query = it; otraLectura = null } },
+                        TextosCambio.BUSCAR, Modifier.weight(1f),
+                        textFieldModifier = Modifier.pistolaEnElCampo { leidoEnElCampoMs = android.os.SystemClock.uptimeMillis(); alDisparar(it) },
                     )
                     IconButton(onClick = { scanner = true }) { Icon(Icons.Filled.QrCodeScanner, TextosCambio.ESCANEAR) }
                 }

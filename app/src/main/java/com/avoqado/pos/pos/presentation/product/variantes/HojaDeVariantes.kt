@@ -80,7 +80,8 @@ fun HojaDeVariantes(
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         ImmersiveWindow()
-        teclas?.let { com.avoqado.pos.giftcards.presentation.LectorHidDeLaVentana(it) }
+        if (teclas != null) com.avoqado.pos.giftcards.presentation.LectorHidDeLaVentana(teclas)
+        else com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()   // su Enter apretaba «Agregar al carrito»
         Column(
             modifier = Modifier
                 .fillMaxWidth()
