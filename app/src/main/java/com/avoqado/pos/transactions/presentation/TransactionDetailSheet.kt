@@ -378,7 +378,9 @@ private fun LoadedDetailView(
                             label = TextosCambio.EMITIR_REEMBOLSO,
                             modifier = Modifier.weight(1f),
                             enabled = transaction.remainingRefundable > 0.001 && !reembolsoBloqueado,
-                            locked = !canRefund,
+                            // hz:bdaccc8f:D2: lo pagado en línea al reservar se devuelve desde la reservación: apagado y con su motivo.
+                            locked = !canRefund && transaction.motivoSinReembolso == null,
+                            blockedReason = transaction.motivoSinReembolso,
                             // Con candado esto pide el PIN PRIMERO y sólo abre el
                             // formulario si alguien autoriza. Sin candado, abre
                             // directo — y el 403 del server sigue siendo la red.
@@ -406,7 +408,7 @@ private fun LoadedDetailView(
                     }
                 }
             }
-            exchangeEntry.blockedReason?.let { reason ->
+            (transaction.motivoSinReembolso ?: exchangeEntry.blockedReason)?.let { reason ->
                 Text(reason, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             }

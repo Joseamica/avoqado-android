@@ -884,6 +884,19 @@ private fun OrderItemsSection(items: List<OrderDetailItem>) {
  */
 internal fun ivaAgregadoDeLaOrden(order: OrderDetail): Double? = order.addedTaxAmount?.takeIf { it > 0 }
 
+/**
+ * hz:bdaccc8f:D2: por qué una cuenta de $800 cobra $600: lo que la clienta pagó en línea al reservar y, si todavía debe, lo que falta
+ * (el saldo del SERVIDOR, el mismo del botón «Cobrar»). Vacío sin anticipo, con la llegada deshecha (0) o con un SERVIDOR viejo.
+ */
+internal fun renglonesDelAnticipo(order: OrderDetail): List<Pair<String, String>> {
+    val anticipo = order.pagadoEnLineaCents?.takeIf { it > 0 } ?: return emptyList()
+    val falta = order.preBillBalance?.remainingBalanceCents?.takeIf { it > 0 && order.orderPaymentStatus != PaymentStatus.PAID }
+    return listOfNotNull(
+        com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA to "-$%,.2f".format(anticipo / 100.0),
+        falta?.let { "Por pagar" to "$%,.2f".format(it / 100.0) },
+    )
+}
+
 @Composable
 private fun OrderTotalsSection(order: OrderDetail) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
@@ -918,21 +931,9 @@ private fun OrderTotalsSection(order: OrderDetail) {
                     modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.xs),
                 )
 
-                // Total (bold)
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = "Total",
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "$%,.2f".format(order.total),
-                        style = MaterialTheme.typography.bodyMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
+                TotalRow(label = "Total", amount = "$%,.2f".format(order.total), fuerte = true)
+                renglonesDelAnticipo(order).forEachIndexed { i, (etiqueta, importe) ->
+                    TotalRow(label = etiqueta, amount = importe, fuerte = i == 1) // «Por pagar», como en Mesas
                 }
             }
         }
@@ -940,19 +941,13 @@ private fun OrderTotalsSection(order: OrderDetail) {
 }
 
 @Composable
-private fun TotalRow(label: String, amount: String) {
+private fun TotalRow(label: String, amount: String, fuerte: Boolean = false) {
+    val estilo = if (fuerte) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall
+    val peso = if (fuerte) FontWeight.Bold else null
+    val color = if (fuerte) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     Row(modifier = Modifier.fillMaxWidth()) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = amount,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        Text(text = label, style = estilo, fontWeight = peso, color = color, modifier = Modifier.weight(1f))
+        Text(text = amount, style = estilo, fontWeight = peso, color = color)
     }
 }
 
