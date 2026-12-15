@@ -6856,20 +6856,28 @@ class PaymentFlowViewModelTest {
     // emitía y el espejo no volvía a poner las estrellas: la caja decía «El cliente está calificando» y el cliente veía
     // «Tu compra».
 
-    /** La X tal como la hace `CheckoutScreen.onCancel`: el cobro se cierra sin cobrar y el carrito repinta la venta. */
+    /** La X tal como la hacen `salirSinCobrar` y `CheckoutScreen.onCancel`: se cierra sin cobrar, el carrito repinta y la pantalla se va. */
     private fun salirConLaX(cart: CartState) {
         viewModel.alSalirSinCobrar()
         customerDisplay.showCart(cart)
+        viewModel.quitarBotonesDelCliente()
+        viewModel.alDesaparecer()
+    }
+
+    /** «Cobrar»: la pantalla de cobro se monta y arranca (hz:7fab3d27:D1: pinta el cobro que está a la vista). */
+    private fun cobrar(cart: CartState, apertura: String) {
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(cart, apertura = apertura)
     }
 
     @Test
     fun `D2 un Cobrar nuevo por el mismo importe vuelve a poner las estrellas en la pantalla del cliente`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = true, showTipScreen = true)
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-1")
+        cobrar(cartConImporteTecleado(), "apertura-1")
         assertTrue("montaje: el cliente ve las estrellas", customerDisplay.content.value is CustomerContent.Rating)
         salirConLaX(cartConImporteTecleado())
 
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-2")
+        cobrar(cartConImporteTecleado(), "apertura-2")
 
         assertTrue(viewModel.state.value is PaymentFlowState.CollectingRating)
         val visto = customerDisplay.content.value
@@ -6879,10 +6887,10 @@ class PaymentFlowViewModelTest {
     @Test
     fun `D2 lo mismo con la propina cuando el cobro empieza en ella`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-1")
+        cobrar(cartConImporteTecleado(), "apertura-1")
         salirConLaX(cartConImporteTecleado())
 
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-2")
+        cobrar(cartConImporteTecleado(), "apertura-2")
 
         assertTrue(viewModel.state.value is PaymentFlowState.CollectingTip)
         val visto = customerDisplay.content.value
