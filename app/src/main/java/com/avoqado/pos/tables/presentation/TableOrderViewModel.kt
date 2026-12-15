@@ -3171,11 +3171,11 @@ class TableOrderViewModel @Inject constructor(
             showMessage("$tiempo ya se está mandando a cocina")
             return
         }
-        val tipo = "${session.etiqueta} · ¡MARCHAR $tiempo!"
+        val sello = " · ¡MARCHAR $tiempo!"
         // Ya no había salido y el mesero lo vuelve a tocar: este envío reemplaza al que esperaba en la libreta, o la cocina
-        // recibiría la misma hoja dos veces al volver la impresora.
+        // recibiría la misma hoja dos veces al volver la impresora. Por folio y tiempo: la cuenta pudo cambiar de mesa.
         comandasPendientesStore.pendientes.value.mapNotNull { it.trabajo }
-            .filter { it.orderNumber == session.orderNumber && it.orderType == tipo }
+            .filter { it.orderNumber == session.orderNumber && it.orderType.endsWith(sello) }
             .forEach { comandasPendientesStore.soltarSi(it) }
         val lineas = courseItems.map { item ->
             RoutableItem(
@@ -3194,19 +3194,19 @@ class TableOrderViewModel @Inject constructor(
             pedidos = listOf(
                 com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
                     lines = lineas,
-                    orderType = tipo,
+                    orderType = session.etiqueta + sello,
                     omitirSinComanda = true,
                 ),
             ),
             orderId = session.orderId.takeUnless { session.isProvisional },
-            alCambiarEstado = { avisarMarcha(tiempo, it) },
+            alCambiarEstado = { avisarMarcha(session, tiempo, it) },
         )
         enVuelo[clave] = job
         job.invokeOnCompletion { enVuelo.remove(clave, job) }
     }
 
     /** «¡Marchando!» sólo cuando el papel salió. Lo que no salió se guarda y se avisa igual que la comanda de una ronda. */
-    private fun avisarMarcha(tiempo: String, estado: com.avoqado.pos.printing.data.EstadoDeComanda) {
+    private fun avisarMarcha(cuenta: TableSession.Active, tiempo: String, estado: com.avoqado.pos.printing.data.EstadoDeComanda) {
         if (estado is com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio && !estado.sinImpresoraDeCocina) {
             avisarComandaDeRonda(estado)
             return
@@ -3214,6 +3214,8 @@ class TableOrderViewModel @Inject constructor(
         // Llega en el hilo del despachador y la mesa pudo cerrarse: mismo cuidado que [avisarComandaDeRonda].
         if (!viewModelScope.isActive) return
         viewModelScope.launch {
+            // Ya se ve otra cuenta de la mesa: «¡Marchando!» de ésta parecería de aquélla.
+            if (tableSession.current()?.let { cuenta.orderId !in it.idsDeLaOrden } == true) return@launch
             when (estado) {
                 is com.avoqado.pos.printing.data.EstadoDeComanda.Salio -> showMessage("¡Marchando $tiempo!")
                 is com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda ->
