@@ -139,8 +139,9 @@ class AuthRepository @Inject constructor(
         }
 
         // Save session data (y la lista de venues del MISMO login, en el mismo paso: D4)
+        var guardada = true
         val instalada = secureStorage.instalarSiSigue(sello) {
-            secureStorage.saveLogin(
+            guardada = secureStorage.saveLogin(
                 userId = user.id,
                 email = user.email,
                 firstName = user.firstName,
@@ -155,13 +156,20 @@ class AuthRepository @Inject constructor(
                 venuePermissions = primaryVenue.permissions,
                 permisosVigentes = primaryVenue.permisosVigentes,
             )
-            secureStorage.venuesList = venues.map { it.toStoredVenue() }
+            // hz:66afeac5:D6: la lista de sucursales y «Vendiendo» también: si no se guardan, no se entra (seguiría quien salió).
+            guardada = secureStorage.guardarSucursales(venues.map { it.toStoredVenue() }) && guardada
             secureStorage.anotarMarcas(venues.map { it.marca() })
-            venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
+            guardada = venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email) && guardada
         }
         if (instalada == null) {
             Log.w("🔐", "Login tardío: ya entró otra persona en este aparato, no se instala")
             return LoginResult.Error(OTRA_PERSONA_ENTRO)
+        }
+        if (!guardada) {
+            // hz:66afeac5:D6: el disco no aceptó la entrada (en WINDOWS la memoria vuelve a la sesión anterior): se cierra, como el relevo.
+            Log.e("🔐", "La entrada no se pudo guardar en el aparato: se cierra la sesión")
+            secureStorage.clearSessionSiSigueLaGeneracion(instalada)
+            return LoginResult.Error(NO_SE_GUARDO_LA_ENTRADA)
         }
 
         Log.d("🔐", "✅ Login successful - user: ${user.id}, venue: ${primaryVenue.name}")
@@ -336,13 +344,13 @@ class AuthRepository @Inject constructor(
             // «Propietario». Un rol que miente sobre lo que alguien puede hacer es peor que no
             // mostrarlo. Se arregla en las DOS apps aunque el síntoma se viera en una: la lista
             // la leen varias pantallas y el dato quedaba viejo igual.
-            secureStorage.venuesList = listOf(venue.toStoredVenue())
+            guardada = secureStorage.guardarSucursales(listOf(venue.toStoredVenue())) && guardada
             secureStorage.anotarMarcas(user.venues.map { it.marca() })
 
             // 🔴 La venta se atribuye a quien acaba de entrar. Sin esto, entra Ana y las ventas
             // siguen saliendo a nombre del anterior. El cajero puede cambiarlo enseguida desde
             // Cobrar, sin PIN — eso no se toca.
-            venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email)
+            guardada = venderComoQuienEntra(user.id, user.firstName, user.lastName, user.email) && guardada
 
             // hz:4e87da3e:D8 (Codex r1): los avisos personales de quien salió no se le enseñan a quien entra, ni un instante al abrir
             // «Notificaciones»: se vacían en la misma instalación.
@@ -352,8 +360,8 @@ class AuthRepository @Inject constructor(
             Log.w("🔐", "PIN tardío: ya entró otra persona en este aparato, no se instala")
             return SwitchUserResult.Error(OTRA_PERSONA_ENTRO)
         }
-        if (verificador != null && !guardada) {
-            // El disco no aceptó la sesión de quien entró (con su verificador se espera al disco): no se dice «listo» con una sesión
+        if (!guardada) {
+            // El disco no aceptó la sesión de quien entró (se espera al disco; hz:66afeac5:D6 también sin verificador): no se dice «listo» con una sesión
             // que se perdería al reiniciar. Se cierra (como una sesión vencida) y se vuelve a entrar con contraseña.
             Log.e("🔐", "El relevo no se pudo guardar en el aparato: se cierra la sesión")
             secureStorage.clearSessionSiSigueLaGeneracion(instalada)
@@ -653,6 +661,7 @@ class AuthRepository @Inject constructor(
     companion object {
         /** Un intento de entrar cuya respuesta llegó después de que entró o salió alguien (D4). */
         const val OTRA_PERSONA_ENTRO = "Ya entró otra persona en este aparato."
+        const val NO_SE_GUARDO_LA_ENTRADA = "No se pudo guardar la sesión en este aparato. Revisa que tenga espacio libre y vuelve a intentarlo."
 
         /**
          * C2 (ensayo 16-nov, `hz:033d44ca:D9`): entrar con correo y contraseña sin internet decía «Error de conexión. Verifica tu

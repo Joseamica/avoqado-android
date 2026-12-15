@@ -40,6 +40,10 @@ class AuthRepositoryGoogleTest {
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
         every { generacion } returns 7L
         every { instalarSiSigue(7L, any()) } answers { secondArg<() -> Unit>().invoke(); 8L }
+        // hz:66afeac5:D6: el disco guarda la entrada (sesión, sucursales y vendedor esperan al disco; un mock relajado diría que no).
+        every { saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns true
+        every { guardarSucursales(any()) } returns true
+        every { venderComoQuienEntra(any(), any()) } returns true
     }
     private val repository = AuthRepository(
         apiService = apiService,

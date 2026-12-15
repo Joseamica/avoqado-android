@@ -271,7 +271,12 @@ class VerificadorDePinTest {
             val s = unsafeClass.getMethod("allocateInstance", Class::class.java).invoke(unsafe, SecureStorage::class.java) as SecureStorage
             fun campo(nombre: String, valor: Any) { SecureStorage::class.java.getDeclaredField(nombre).apply { isAccessible = true }.set(s, valor) }
             campo("prefs", preferencias())
-            campo("plainPrefs", mockk<SharedPreferences>(relaxed = true))
+            // hz:66afeac5:D6: el archivo sin cifrar (sucursales, «Vendiendo») está en el mismo disco: su commit falla igual.
+            val editorPlano = mockk<SharedPreferences.Editor>(relaxed = true)
+            every { editorPlano.putString(any(), any()) } returns editorPlano
+            every { editorPlano.remove(any()) } returns editorPlano
+            every { editorPlano.commit() } answers { !fallaElCommit() }
+            campo("plainPrefs", mockk<SharedPreferences>(relaxed = true) { every { edit() } returns editorPlano })
             campo("json", kotlinx.serialization.json.Json { ignoreUnknownKeys = true })
             campo("_sessionInvalidated", kotlinx.coroutines.flow.MutableSharedFlow<Long>(extraBufferCapacity = 1))
             return s to values

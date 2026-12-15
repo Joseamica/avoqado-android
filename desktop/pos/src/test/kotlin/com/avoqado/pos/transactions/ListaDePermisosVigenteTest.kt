@@ -118,6 +118,60 @@ class ListaDePermisosVigenteTest {
         vigente(); s.clearSession(); assertFalse(s.listaDePermisosVigente, "clearSession")
     }
 
+    /** Con la carpeta de las preferencias en sólo lectura: el disco de la PC ya no guarda nada (WINDOWS revierte la memoria). */
+    private fun sinDisco(bloque: (SecureStorage, () -> Unit) -> Unit) {
+        val folder = Files.createTempDirectory("sin-disco")
+        try {
+            bloque(SecureStorage(ContextoDeEscritorio(folder))) { folder.toFile().walk().forEach { it.setWritable(false) } }
+        } finally {
+            folder.toFile().walk().forEach { it.setWritable(true) }
+            folder.toFile().deleteRecursively()
+        }
+    }
+
+    /** hz:66afeac5:D6 #1: salir y entrar sin disco no se da por hecho (en memoria seguiría quien salió). */
+    @Test fun `si el disco no guarda la entrada, saveLogin no la da por hecha`() = sinDisco { s, quitarDisco ->
+        s.entrar(permisos = listOf("de-a"))
+        quitarDisco()
+        s.clearSession()
+        assertFalse(s.entrar(venue = "venue-b", permisos = listOf("de-b")))
+    }
+
+    /** hz:66afeac5:D6 #2: un permiso quitado que el disco no guarda cierra la sesión: no sigue valiendo en esa PC. */
+    @Test fun `si el disco no guarda una lista distinta, la sesion se cierra`() = sinDisco { s, quitarDisco ->
+        s.entrar(permisos = listOf("cash-drawer:pay-out"), vigentes = true)
+        quitarDisco()
+        assertFalse(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", emptyList()))
+        assertEquals(null, s.selloYSucursal().second, "la caja sigue abierta con el permiso quitado")
+    }
+
+    /** Codex r1 #2: la salida que el disco no guarda deja en memoria (WINDOWS) las llaves de quien salió; nadie las usa. */
+    @Test fun `si el disco no guarda la salida, no quedan llaves ni sesion abierta`() = sinDisco { s, quitarDisco ->
+        s.entrar()
+        quitarDisco()
+        s.clearSession()
+        assertEquals(null, s.selloYAccess().second, "las peticiones salen con la llave de quien salió")
+        assertEquals(null, s.refreshToken)
+        assertFalse(s.isLoggedIn)
+        assertFalse(s.entrar(venue = "venue-b"), "entrar sin disco")
+        assertFalse(s.isLoggedIn, "tras la entrada que no se guardó")
+    }
+
+    /** Codex r1 #3: la misma lista SIN la marca de vigente (sesión de un servidor viejo) no es «ya está»: si no se guarda, se cierra. */
+    @Test fun `si el disco no guarda la marca de vigente, la sesion se cierra`() = sinDisco { s, quitarDisco ->
+        s.entrar(permisos = emptyList(), vigentes = false)
+        quitarDisco()
+        assertFalse(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", emptyList()))
+        assertEquals(null, s.selloYSucursal().second)
+    }
+
+    @Test fun `si el disco no guarda la misma lista, la sesion sigue`() = sinDisco { s, quitarDisco ->
+        s.entrar(permisos = listOf("orders:read"), vigentes = true)
+        quitarDisco()
+        assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", listOf("orders:read")))
+        assertEquals("venue-a", s.selloYSucursal().second)
+    }
+
     /** Candado del modo (hz:66afeac5, Codex b4 #1): tras salir no hay sucursal para escribir, aunque el disco no haya podido borrarla. */
     @Test fun `tras salir, selloYSucursal no da sucursal aunque el disco no guarde la salida`() {
         val folder = Files.createTempDirectory("salida-sin-disco")
