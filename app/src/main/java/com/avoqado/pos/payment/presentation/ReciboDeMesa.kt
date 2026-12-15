@@ -56,7 +56,10 @@ internal fun reciboDeCuentaLiquidada(
         redondeoCents = base.cashRoundingCents,
     )
     val deAntes = antes.pagos.filter { it.paymentId != pagoDeEsteCobro }.map { PagoDelTicket(it.etiqueta, it.montoCents) }
-    return base.conDatosDeLaMesa(detalle, antes.copy(propinaPagadaCents = antes.propinaPagadaCents + (base.tipAmount ?: 0)), deAntes + este)
+    // Codex r3 #3: [detalle] es la lectura de ANTES de este cobro: su total y su propina todavía no traen la propina de este cobro.
+    val propinaDeEste = base.tipAmount ?: 0
+    return base.conDatosDeLaMesa(detalle,
+        antes.copy(totalCents = antes.totalCents + propinaDeEste, propinaPagadaCents = antes.propinaPagadaCents + propinaDeEste), deAntes + este)
 }
 
 /** hz:a5bfa5e4:D6: los renglones de cocina de una cuenta guardada (sólo productos), con la categoría del catálogo para su estación. */
@@ -67,10 +70,19 @@ internal fun lineasDeCocinaDeLaCuenta(
     com.avoqado.pos.printing.routing.RoutableItem(
         orderItemId = item.id,
         productId = item.productId,
-        categoryId = item.productId?.let { categoriaPorProducto[it] },
-        productName = item.productName?.takeIf { it.isNotBlank() } ?: "Artículo",
+        // Codex r3 #4: la categoría que dice el SERVIDOR (con la que él rutea su comanda de pantalla) gana a la del catálogo de esta caja,
+        // que puede ir atrasado o vacío; la del catálogo queda de respaldo para un SERVIDOR viejo.
+        categoryId = item.categoryId ?: item.productId?.let { categoriaPorProducto[it] },
+        // Codex r3 #5: lo vendido por peso va con sus kilos, como en el carrito (`CartItem.nombreEnCocina`) y en el SERVIDOR.
+        productName = (item.productName?.takeIf { it.isNotBlank() } ?: "Artículo").let { nombre ->
+            item.weightQuantity?.let { "$nombre (${com.avoqado.pos.pos.data.model.formatWeightKg(it)} kg)" } ?: nombre
+        },
         quantity = item.quantity,
         modifiers = item.modifiers.map { com.avoqado.pos.pos.domain.etiquetaEnCocina(it.name, it.notes) },
         notes = item.notes,
+        // Codex r4 #6: el tiempo elegido al vender viaja con la línea; sin él, un tiempo retenido salía en papel antes de liberarlo.
+        serviceCourse = item.serviceCourse,
+        externalId = item.externalId,
+        orderPromotionId = item.orderPromotionId,
     )
 }

@@ -1806,6 +1806,43 @@ class PaymentFlowConSaldoTest {
         assertEquals(10000,t.total)
     }
 
+    /** Codex r3 #3: la propina del cobro que liquida también va en el total del ticket final: total = suma de los pagos. */
+    @Test fun elTicketFinalCuadraConLaPropinaDelCobroQueLiquida()=runTest {
+        cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono)
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0).replace("\"tipAmount\":0","\"tipAmount\":10")))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        val ticket=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coVerify(exactly=1) { impresora.autoPrintReceipt(capture(ticket)) }
+        val t=ticket.captured
+        assertEquals(1000,t.tipAmount)
+        assertEquals(11000,t.total)
+        assertEquals(t.total,t.pagos?.sumOf { it.montoCents })
+    }
+
+    /** Codex r3 #2: el SERVIDOR deja PAGADA una venta a la que le falta un centavo (su tolerancia): es un pago, con su ticket y su comanda. */
+    @Test fun laVentaQueElServidorDaPorPagadaConUnCentavoDeToleranciaSiImprimeYMandaComanda()=runTest {
+        cart=CartState(items=listOf(CartItem(id="line",type=CartItemType.ProductItem("catalog"),name="Servicio",unitPrice=8001)))
+        val subject=vm();server.enqueue(response(body=success(0).replace("\"orderRemaining\":0","\"orderRemaining\":0.01")))
+        assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        assertEquals(1,lineasDeLaComanda().size)
+        coVerify(exactly=1) { impresora.autoPrintReceipt(any()) }
+        assertNull(subject.cobroParcialConSaldo)
+    }
+
+    /** Codex r3 #10: en una cuenta que NO nació de saldo (una de «Pagar después»), el abono con saldo conserva su comprobante y su ticket. */
+    @Test fun elAbonoConSaldoEnUnaCuentaQueNoNacioDeSaldoConservaSuTicket()=runTest {
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=8000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(20)))
+        assertTrue(subject.cobrarConSaldo(identified,6000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        assertTrue(lineasDeLaComanda().isEmpty())
+        coVerify(exactly=1) { impresora.autoPrintReceipt(any()) }
+        assertNull(subject.cobroParcialConSaldo)
+    }
+
     /** Plan B: otro abono sobre esa cuenta (sigue debiendo) no manda nada todavía. */
     @Test fun otroAbonoEnUnaCuentaNacidaDeSaldoNoMandaNada()=runTest {
         cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono)

@@ -19,7 +19,7 @@ import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.designsystem.components.*
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
-import com.avoqado.pos.giftcards.data.textoDelAbono
+import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import com.avoqado.pos.giftcards.domain.SolicitudDeTarjeta
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.pos.data.model.CartItem
@@ -831,7 +831,21 @@ fun CobroDeCuentaScreen(
     var restanteTrasCobrar by rememberSaveable(orderId) { mutableStateOf<Int?>(null) }
     // D39 r10: se decide al tocar «Cobrar»; mientras, lo estricto.
     var soloConConexion by rememberSaveable(orderId) { mutableStateOf(true) }
-    LaunchedEffect(orderId) { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) }
+    // Codex r4 #3: al girar la tablet con el cobro abierto no se relee (leer vacía la foto y desmontaría el cobro en curso).
+    LaunchedEffect(orderId) { if (leeAlAbrir(enLinea, cobrar, detalle?.id == orderId)) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) }
+    // Codex r3 #9 y r4 #2: una lectura que quedó pendiente (la de abrir falló, o un cobro terminó sin red) se hace sola al volver la
+    // red. Codex r4 #4: UNA vez; si esa lectura también falla (p. ej. un 500, que baja y sube la conexión), sigue «Volver a consultar».
+    val lecturaPendiente = remember(orderId) { booleanArrayOf(true) }
+    val alAbrir = remember(orderId) { booleanArrayOf(true) } // La lectura de abrir la ventana es la de arriba; ésta sólo las reconexiones.
+    LaunchedEffect(enLinea) {
+        if (alAbrir[0]) { alAbrir[0] = false; return@LaunchedEffect }
+        if (releeAlVolverLaRed(enLinea, cobrar, lecturaPendiente[0])) {
+            lecturaPendiente[0] = false
+            viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
+        }
+    }
+    // La relectura de después de un cobro: si no hay red, queda pendiente para cuando vuelva.
+    fun releerTrasCobrar() { if (enLinea) scope.launch { viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) } else lecturaPendiente[0] = true }
     // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro.
     fun intentarCobrar() { scope.launch { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) && viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(orderId)) {
         soloConConexion = viewModel.tieneCanjeAqui(orderId)
@@ -860,9 +874,9 @@ fun CobroDeCuentaScreen(
                 saldoLeidoDeLaCuenta = saldoLeidoDelServidor(cuenta, cents),
                 soloConConexion = soloConConexion,
                 antesDeRecibirEfectivo = if (soloConConexion) suspend { viewModel.sinConexionParaElEfectivo() } else null,
-                onCuentaConSaldo = { cobrar = false; scope.launch { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) } },
+                onCuentaConSaldo = { cobrar = false; releerTrasCobrar() },
                 // hz:a5bfa5e4:D6 (plan B): otro abono con saldo regresa aquí, con lo que pagó arriba de lo que falta.
-                alSaltarReciboDeSaldo = { cobro -> avisoDelSaldo = cobro.textoDelAbono() },
+                alSaltarReciboDeSaldo = { cobro -> avisoDelSaldo = cobro.avisoTrasElAbono() },
                 cuentaNacidaDeSaldo = com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(cuenta, externalIdDeLaCuenta),
                 onPaymentCommitted = { restanteTrasCobrar = it.remainingBalanceCents },
                 onDone = {
@@ -870,11 +884,11 @@ fun CobroDeCuentaScreen(
                     else {
                         cobrar = false
                         restanteTrasCobrar = null
-                        scope.launch { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) }
+                        releerTrasCobrar()
                     }
                 },
                 onCancel = { salirAbierta() },
-                onPreviousChargeResolved = { texto -> cobrar = false; avisoLocal = texto; scope.launch { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) } },
+                onPreviousChargeResolved = { texto -> cobrar = false; avisoLocal = texto; releerTrasCobrar() },
             )
         } else {
             Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
@@ -883,6 +897,8 @@ fun CobroDeCuentaScreen(
                 Column(Modifier.padding(AvoqadoTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg)) {
                     (if (enLinea) avisoLocal ?: mensaje else com.avoqado.pos.giftcards.domain.avisoDeCuentaSinRed(
                         cuenta?.esCuentaDeTarjetas != false, cuenta?.cobrosConSaldo, sePuedeCobrar = (cents ?: 0) > 0))?.let { Text(it) }
+                    // Codex r3 #9: lo que el cobro ya confirmó se dice aunque todavía no haya lectura de la cuenta.
+                    if (cuenta == null) avisoDelSaldo?.let { Text(it) }
                     when {
                         cents == null && cuenta != null -> Text("No se pudo consultar lo que falta. Vuelve a abrir la cuenta.")
                         cents == 0 && cuenta?.let(::cierraEnCero) != true -> Text(SIN_SALDO_PENDIENTE)
@@ -1342,6 +1358,12 @@ fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, pagada: Boolea
 }
 
 internal fun controlDeRedDeCuenta(conectado: Boolean, servidor: Boolean, disponible: Boolean): Boolean = conectado && servidor && disponible
+
+/** hz:a5bfa5e4:D6 (Codex r4 #3): la lectura de abrir la ventana. No se repite sobre un cobro ya abierto con su cuenta (al girar la tablet). */
+internal fun leeAlAbrir(enLinea: Boolean, cobrando: Boolean, hayCuenta: Boolean): Boolean = enLinea && !(cobrando && hayCuenta)
+
+/** hz:a5bfa5e4:D6 (Codex r4 #2 y #4): al volver la red se lee sola sólo si quedó una lectura pendiente y no hay un cobro abierto. */
+internal fun releeAlVolverLaRed(enLinea: Boolean, cobrando: Boolean, lecturaPendiente: Boolean): Boolean = enLinea && !cobrando && lecturaPendiente
 
 internal suspend fun cancelarCuentaDesdeDialogo(motivo: String, cancelar: suspend (String) -> Boolean,
     onCancelada: () -> Unit): Boolean {

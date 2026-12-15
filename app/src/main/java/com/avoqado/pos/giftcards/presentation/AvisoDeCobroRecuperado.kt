@@ -54,6 +54,8 @@ internal fun siguienteAvisoDeSaldo(contexto: Pair<String?, String?>, actual: Pai
             PrimaryButton(text = TextosDeTarjetas.CONTINUAR, enabled = puede, onClick = {
                 if (contexto == contextoActual()) { visto(); onAbrirCuenta(orderId) }
             })
+        } else if (aviso is AvisoDeSaldo.Cobro && aviso.cobro.orderPaymentStatus == "PAID" && !aviso.cobro.deFolio) {
+            Text(TextosDeTarjetas.RECUPERADO_Y_PAGADA)
         }
         TextButton(onClick = ::visto) { Text(if (aviso is AvisoDeSaldo.Cobro) TextosDeTarjetas.ENTENDIDO else TextosDeTarjetas.LO_REVISO_DESPUES) }
     }

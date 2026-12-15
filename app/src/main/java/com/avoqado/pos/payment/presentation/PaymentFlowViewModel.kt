@@ -4580,7 +4580,10 @@ class PaymentFlowViewModel @Inject constructor(
         createdOrderId = r.orderId; createdOrderNumber = r.orderNumber; lastPaymentId = r.paymentId
         lastReceiptAccessKey = r.receiptAccessKey; lastReceiptUrl = r.receiptUrl
         currentTipCents = r.tipAmount.toString().moneyToCents()
-        val parcial = esAbonoConSaldo(r, cobradoCents = r.amount.toString().moneyToCents(), baseDeLaVentaCents = currentBaseAmount())
+        // Codex r3 #10: sólo en la venta que NACE de saldo (aquí, o al retomarla) el abono no termina la venta. En las demás cuentas (una de
+        // «Pagar después», una venta ya partida) el abono con saldo conserva su comprobante y su ticket, como antes.
+        val parcial = (r.externalIdDeLaCuenta != null || cuentaNacidaDeSaldo != null) &&
+            esAbonoConSaldo(r, cobradoCents = r.amount.toString().moneyToCents(), baseDeLaVentaCents = currentBaseAmount())
         cobroParcialConSaldo = r.takeIf { parcial }
         if (r.orderRemaining > 0) {
             // hz:a5bfa5e4:D6: la base del pago parcial es lo cobrado con saldo. Sin ella, el ticket que se imprime a mano desde el recibo
@@ -9324,6 +9327,16 @@ class PaymentFlowViewModel @Inject constructor(
         if (lineas.isEmpty()) return
         val orderNumber = cuenta.detalle.id.takeLast(4)
         try {
+            // Codex r4 #6: con tiempos, por el mismo camino que el carrito (un tiempo retenido no sale en papel hasta liberarlo).
+            val porTiempo = com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas)
+            if (porTiempo != null) {
+                comandaDispatcher.despacharEnFondo(
+                    venueId = venueId, orderNumber = orderNumber, pedidos = porTiempo,
+                    orderId = cuenta.detalle.id, servidorLaTiene = servidorLaTiene, origenDelFolio = "sale:${cuenta.externalId}",
+                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta) },
+                ).join()
+                return
+            }
             comandaDispatcher.dispatch(
                 venueId = venueId,
                 lines = lineas,

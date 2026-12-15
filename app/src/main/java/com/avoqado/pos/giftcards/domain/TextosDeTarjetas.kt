@@ -133,6 +133,8 @@ object TextosDeTarjetas {
     const val CERT_BARRAS = "Mismo código en barras, para lectores de rayas."
     const val CERT_NO_EFECTIVO = "No se cambia por efectivo. Quien tenga el código puede usarla: cuídala como efectivo."
     const val COBRO_RECUPERADO = "Cobro con saldo recuperado"
+    /** hz:a5bfa5e4:D6 (Codex r3 #7): el cobro se confirmó en segundo plano, fuera de la pantalla que imprime. */
+    const val RECUPERADO_Y_PAGADA = "La venta quedó pagada. Si falta su ticket o su comanda, reimprímelos en Más › Cuentas."
     const val CONTINUAR = "Continuar"
     const val ENTENDIDO = "Entendido"
     const val VOLVER_A_CONSULTAR_TARJETAS = "Volver a consultar las tarjetas"

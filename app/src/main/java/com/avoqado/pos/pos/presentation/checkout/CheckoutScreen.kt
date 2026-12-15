@@ -1,6 +1,6 @@
 package com.avoqado.pos.pos.presentation.checkout
 
-import com.avoqado.pos.giftcards.data.textoDelAbono
+import com.avoqado.pos.giftcards.data.avisoTrasElAbono
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -400,6 +400,8 @@ fun CheckoutScreen(
     var cuentaQueQuedoAbierta by rememberSaveable { mutableStateOf<String?>(null) }
     // hz:a5bfa5e4:D6 (plan B): del último abono con saldo, el `externalId` de su cuenta (para su comanda al quedar pagada) y lo que pagó.
     var externalIdDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
+    /** Codex r3 #8: la cuenta de ese `externalId`. Otra cuenta que se abra aquí (un rechazo de otra venta) no hereda su folio. */
+    var ordenDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
     var avisoDelAbono by rememberSaveable { mutableStateOf<String?>(null) }
     // Desenlace de un cobro que quedó pendiente de OTRA venta. Vive aquí —y no en el flujo
     // de pago— porque el mensaje tiene que sobrevivir al cierre de ese flujo.
@@ -1439,7 +1441,7 @@ fun CheckoutScreen(
     // hz:a5bfa5e4:D6 (plan B): tras un abono con saldo, la caja pasa directo a la cuenta («Ya pagó $80… · Falta $20 de $100 · Cobrar»);
     // la comanda y el ticket salen cuando quede pagada. Si la cajera sale sin cobrarlo, un aviso le dice dónde quedó y la deja volver.
     cuentaConSaldoVisible?.let { id ->
-        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, externalIdDeLaCuenta = externalIdDelAbono, avisoAlAbrir = avisoDelAbono,
+        com.avoqado.pos.payment.presentation.CobroDeCuentaScreen(id, externalIdDeLaCuenta = externalIdDelAbono.takeIf { ordenDelAbono == id }, avisoAlAbrir = avisoDelAbono,
             onSalirConSaldoPendiente = { cuentaQueQuedoAbierta = id },
             onSalir = { cierre ->
                 cuentaConSaldoVisible = null; avisoDelAbono = null
@@ -2376,7 +2378,7 @@ fun CheckoutScreen(
                     cartViewModel.releaseChargingOrder(); pendingSplitConfig = SplitConfig(); tarjetaPreseleccionada = null
                     cuentaConSaldoVisible = id
                 },
-                alSaltarReciboDeSaldo = { cobro -> externalIdDelAbono = cobro.externalIdDeLaCuenta; avisoDelAbono = cobro.textoDelAbono() },
+                alSaltarReciboDeSaldo = { cobro -> ordenDelAbono = cobro.orderId; externalIdDelAbono = cobro.externalIdDeLaCuenta; avisoDelAbono = cobro.avisoTrasElAbono() },
                 onCreacionIncierta = cartViewModel::marcarCreacionIncierta,
                 onIntentoConTarjeta = cartViewModel::marcarIntentoConTarjeta,
                 onCreacionResuelta = cartViewModel::limpiarCreacionIncierta,

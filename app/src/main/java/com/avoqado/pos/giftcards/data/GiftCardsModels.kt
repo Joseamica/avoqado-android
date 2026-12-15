@@ -73,10 +73,17 @@ data class CuentaNacidaDeSaldo(val externalId: String, val detalle: com.avoqado.
 /**
  * hz:a5bfa5e4:D6: ¿el cobro con saldo dejó algo por cobrar? La respuesta normal trae lo que faltaba AL cobrar. La repetida (`replay`, tras
  * perder la respuesta) trae lo que falta AHORA: si otra caja liquidó mientras tanto dice 0 aunque este cobro sólo abonó (Codex r2 #3). Ahí
- * decide lo cobrado contra lo que costaba la venta, salvo que el SERVIDOR haya cambiado precios (entonces manda su 0).
+ * decide lo cobrado contra lo que costaba la venta, salvo que el SERVIDOR haya cambiado precios (entonces manda su 0). Codex r4 #1: el
+ * SERVIDOR da por pagada una venta a la que le falta un centavo; un cobro que la cubre salvo ese centavo no es abono.
  */
 fun esAbonoConSaldo(r: CobroConSaldo, cobradoCents: Int, baseDeLaVentaCents: Int): Boolean =
-    r.orderRemaining > 0 || (r.replay && r.priceChanges.isNullOrEmpty() && cobradoCents < baseDeLaVentaCents)
+    r.orderRemaining > 0 || (r.replay && r.priceChanges.isNullOrEmpty() && cobradoCents + 1 < baseDeLaVentaCents)
+/**
+ * hz:a5bfa5e4:D6 (Codex r4 #1): lo que se le dice a la cajera al volver de un abono con saldo. Si la respuesta repetida dice que la venta
+ * ya quedó pagada, esta caja no puede saber si la liquidó este cobro u otra caja después: no imprime sola y lo dice.
+ */
+fun CobroConSaldo.avisoTrasElAbono(): String =
+    if (orderPaymentStatus == "PAID") textoDelAbono() + " " + com.avoqado.pos.giftcards.domain.TextosDeTarjetas.RECUPERADO_Y_PAGADA else textoDelAbono()
 /** hz:a5bfa5e4:D6 (plan B): «Ya pagó $80.00 con saldo de la tarjeta •••• 1234 (a la tarjeta le quedan $0.00).» */
 fun CobroConSaldo.textoDelAbono(): String = redeemed.singleOrNull().let { tarjeta ->
     com.avoqado.pos.giftcards.domain.TextosDeTarjetas.yaPagoConSaldo(kotlin.math.round(amount * 100).toInt(), tarjeta?.last4,

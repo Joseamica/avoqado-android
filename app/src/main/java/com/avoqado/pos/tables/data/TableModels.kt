@@ -536,6 +536,10 @@ data class OrderDetailItem(
     val quantity: Int = 1,
     val unitPrice: Double = 0.0,
     val total: Double = 0.0,
+    /** hz:a5bfa5e4:D6: kilos de una línea vendida por peso (null en las demás). La comanda de una cuenta guardada la nombra con ellos. */
+    val weightQuantity: Double? = null,
+    /** hz:a5bfa5e4:D6: la categoría vigente del producto según el SERVIDOR (null con un SERVIDOR viejo o en un importe libre). */
+    val categoryId: String? = null,
     val notes: String? = null,
     val modifiers: List<OrderDetailModifier> = emptyList(),
     /** Course/tiempo the line was fired under. Null = "Inmediato". */

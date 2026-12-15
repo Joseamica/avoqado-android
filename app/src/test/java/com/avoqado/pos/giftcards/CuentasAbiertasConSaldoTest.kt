@@ -6,6 +6,8 @@ import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
 import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
 import com.avoqado.pos.payment.presentation.avisarQueSigueAbierta
+import com.avoqado.pos.payment.presentation.leeAlAbrir
+import com.avoqado.pos.payment.presentation.releeAlVolverLaRed
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
 import com.avoqado.pos.tables.data.*
 import io.mockk.*
@@ -61,6 +63,53 @@ class CuentasAbiertasConSaldoTest {
                 OrderDetailPayment("p2", 1.0, 0.0, "COMPLETED", "OTHER")))
         assertEquals(listOf("Tarjeta de regalo", "Otra forma de pago"),
             d.comoEstadoDeLaCuenta()!!.pagos.map { it.etiqueta })
+    }
+
+    /** hz:a5bfa5e4:D6 (Codex r3 #5): la comanda de una cuenta guardada dice los kilos de lo vendido por peso, como la del carrito. */
+    @Test fun laComandaDeLaCuentaDiceLosKilosDeLoVendidoPorPeso() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val d = json.decodeFromString<OrderDetail>(
+            """{"id":"o","total":50.0,"items":[{"id":"i1","productId":"p1","productName":"Arrachera","quantity":1,"weightQuantity":0.75},
+                {"id":"i2","productId":"p2","productName":"Refresco","quantity":2,"categoryId":"barra"},{"id":"i3","productName":"Importe","quantity":1}]}""")
+        // Codex r3 #4: la categoría del SERVIDOR gana a la del catálogo de la caja; sin ella (SERVIDOR viejo), la del catálogo.
+        val lineas = com.avoqado.pos.payment.presentation.lineasDeCocinaDeLaCuenta(d, mapOf("p1" to "carnes", "p2" to "bebidas-vieja"))
+        assertEquals(listOf("Arrachera (0.750 kg)", "Refresco"), lineas.map { it.productName })
+        assertEquals(listOf("carnes", "barra"), lineas.map { it.categoryId })
+    }
+
+    /** hz:a5bfa5e4:D6 (Codex r4 #6): la comanda de la cuenta conserva el tiempo de cada línea y sale por tiempos, como la del carrito
+     *  (así el despachador no saca en papel un tiempo retenido); sin tiempos, sigue por el camino de siempre. */
+    @Test fun laComandaDeLaCuentaConservaLosTiemposDeCadaLinea() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val d = json.decodeFromString<OrderDetail>(
+            """{"id":"o","total":50.0,"items":[{"id":"i1","productId":"p1","productName":"Torta","quantity":1,"externalId":"combo:c1:g:g1","orderPromotionId":"c1",
+                "serviceCourse":{"id":"immediate","label":"Inmediato","kind":"IMMEDIATE"}},
+                {"id":"i2","productId":"p2","productName":"Flan","quantity":1,"externalId":"combo:c1:g:g2","orderPromotionId":"c1",
+                "serviceCourse":{"id":"desserts","label":"Postres","kind":"STANDARD","preparationVersion":1}}]}""")
+        val lineas = com.avoqado.pos.payment.presentation.lineasDeCocinaDeLaCuenta(d, emptyMap())
+        assertEquals(listOf(null, 1), lineas.map { it.serviceCourse?.preparationVersion })
+        assertEquals(listOf("combo:c1:g:g1", "combo:c1:g:g2"), lineas.map { it.externalId })
+        assertEquals(listOf("c1", "c1"), lineas.map { it.orderPromotionId })
+        val pedidos = com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas)!!
+        assertEquals(listOf(null, "Postres"), pedidos.map { it.curso })
+        assertEquals(listOf("En tienda", "En tienda · Postres"), pedidos.map { it.orderType })
+        assertTrue(pedidos.all { it.omitirSinComanda })
+        val sinTiempos = json.decodeFromString<OrderDetail>("""{"id":"o","total":50.0,"items":[{"id":"i1","productId":"p1","productName":"Torta","quantity":1}]}""")
+        assertNull(com.avoqado.pos.payment.domain.pedidosPorTiempo(com.avoqado.pos.payment.presentation.lineasDeCocinaDeLaCuenta(sinTiempos, emptyMap())))
+    }
+
+    /** hz:a5bfa5e4:D6 (Codex r4 #2, #3 y #4): cuándo lee sola la ventana «Cuenta abierta». */
+    @Test fun laVentanaLeeSolaSoloCuandoToca() {
+        val alAbrir = ::leeAlAbrir
+        assertTrue(alAbrir(true, false, false))
+        assertTrue(alAbrir(true, true, false)) // Se perdió la cuenta (el proceso murió): hay que leerla para poder cobrar.
+        assertFalse(alAbrir(true, true, true)) // Giró la tablet con el cobro abierto: leer lo desmontaría.
+        assertFalse(alAbrir(false, false, false))
+        val alVolver = ::releeAlVolverLaRed
+        assertTrue(alVolver(true, false, true)) // Quedó una lectura pendiente (falló la de abrir, o un cobro terminó sin red).
+        assertFalse(alVolver(true, false, false)) // Ya se gastó: un 500 que baja y sube la conexión no la repite en bucle.
+        assertFalse(alVolver(true, true, true)) // Con un cobro abierto, nunca.
+        assertFalse(alVolver(false, false, true))
     }
 
     /** hz:bdd815fd:D5: «Pedidos → Cobrar» manda lo que faltaba sólo si lo dijo el SERVIDOR y es lo que cobra la pantalla. */
