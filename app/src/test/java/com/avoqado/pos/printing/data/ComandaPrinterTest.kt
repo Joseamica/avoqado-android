@@ -698,6 +698,26 @@ class ComandaPrinterTest {
         assertEquals(emptyList<TicketPlan>(), r2.failedPlans)
     }
 
+    /** Codex r1 #1 de D6: la impresora tronó y la app ya aprendió su dirección nueva. Es el mismo aparato: el tiempo siguiente espera. */
+    @Test
+    fun `P1 D6 una impresora ocupada lo sigue estando aunque cambie de direccion o la use otra estacion`() = runTest {
+        guardadas(deCocina("1"))
+        papeles("1")
+        val caidas = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234").impresorasCaidas
+
+        for (misma in listOf(deCocina("1").copy(address = "10.0.0.77"), deCocina("1").copy(id = "otro registro"))) {
+            guardadas(misma)
+            val salieron = papeles()
+            val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234", ocupadas = caidas)
+            assertEquals(emptyList<String>(), salieron.map { it.first })
+            assertEquals(1, r.detenidos.size)
+        }
+        guardadas(deCocina("2"))
+        val salieron = papeles()
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234", ocupadas = caidas)
+        assertEquals("otro aparato no espera", listOf("2"), salieron.map { it.first })
+    }
+
     @Test
     fun `D3 si el panel agrega una estacion antes del reintento, la hoja sale en la que faltaba`() = runTest {
         guardadas(deCocina("1"), deCocina("2"))

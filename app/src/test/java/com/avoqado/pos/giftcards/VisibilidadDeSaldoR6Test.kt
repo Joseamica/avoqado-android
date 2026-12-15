@@ -111,6 +111,14 @@ class VisibilidadDeSaldoR6Test {
         }
         assertEquals(cobro, (siguienteAvisoDeSaldo(contexto, contexto, listOf(cobro), emptyList(), emptyList()) as AvisoDeSaldo.Cobro).cobro)
     }
+    /** Codex r2 #3 (hz:ca384958:D3): el flujo ya decidió salir al carrito (combo en un solo pago): la hoja se cierra sola, salvo saldo en vuelo. */
+    @Test fun `Codex r2 3 - el flujo que sale cierra la hoja del saldo`() {
+        val rechazo = DesenlaceDeCobro.Rechazado("El premio combo se cobra en un solo pago", false, "STAMP_COMBO_ONE_PAYMENT")
+        assertTrue(hojaDeSaldoVigente(rechazo, false, null, "venue", emptyList()))
+        assertFalse(hojaDeSaldoVigente(rechazo, false, null, "venue", emptyList(), saliendo = true))
+        assertTrue("con saldo en vuelo se conserva", hojaDeSaldoVigente(null, true, null, "venue", emptyList(), saliendo = true))
+        assertTrue(fuente("payment/presentation/PaymentFlowScreen").contains("saliendo = debeSalir"))
+    }
     @Test fun `union E todas las entradas observan capacidades y dinero mantiene sus pantallas`() {
         val checkout = fuente("pos/presentation/checkout/CheckoutScreen")
         assertTrue(checkout.contains("if (!hojaDeTarjetas.mosaicoVisible) {"))

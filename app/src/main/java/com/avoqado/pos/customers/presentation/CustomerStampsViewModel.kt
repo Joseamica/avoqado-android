@@ -168,6 +168,16 @@ class CustomerStampsViewModel @Inject constructor(
         espera = null
     }
 
+    /**
+     * La X, «atrás» o tocar fuera. hz:95925cb6:D3: mientras guarda no cierra (a lo más, el plazo de la petición): sin ver el desenlace,
+     * una tarjeta completada se ve en 0 y la repetirían, con otro premio.
+     */
+    fun descartarAjuste() {
+        if (_guardando.value) return
+        cerrarAjuste()
+        limpiarResultado()
+    }
+
     /** Manda [total] para la foto de la apertura vigente. Su desenlace sólo toca esa apertura. */
     fun guardarAjuste(total: Int, motivo: String) {
         val a = _ajusteAbierto.value ?: return
