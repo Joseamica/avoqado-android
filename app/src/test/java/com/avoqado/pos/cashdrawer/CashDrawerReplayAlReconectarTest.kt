@@ -30,6 +30,7 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -452,6 +453,27 @@ class CashDrawerReplayAlReconectarTest {
         }
         assertTrue(repo(st, conRed, hayRed = true).sincronizarCajonPrimero())
         assertEquals("La apertura sale en cuanto vuelve la red", 1, aperturas.get())
+    }
+
+    /** hz:fa9f0001:D4: cuánto le falta a la espera de la apertura, para que el sincronizador la espere en la misma pasada. */
+    @Test
+    fun `D4 la espera de la apertura se lee de la cola real, tambien si vencio a media pasada`() = runTest {
+        val st = almacenConCola("[" + apertura("local-1", 50_000, "ev-1", 1_000) + "]")
+        val repo = repo(st, servidorConRedQueFalla(AtomicInteger(0)), hayRed = true)
+        val ahora = System.currentTimeMillis()
+        assertNull("sin un intento con red no hay espera", repo.esperaDeLaApertura(ahora))
+
+        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - 10_000) }
+        assertEquals(BACKOFF_DE_LA_APERTURA_MS - 10_000, repo.esperaDeLaApertura(ahora))
+
+        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - BACKOFF_DE_LA_APERTURA_MS - 5_000) }
+        assertEquals("venció a media pasada: se intenta ya", 1_000L, repo.esperaDeLaApertura(ahora))
+
+        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - 3 * BACKOFF_DE_LA_APERTURA_MS) }
+        assertNull("vieja: la trae el siguiente disparo", repo.esperaDeLaApertura(ahora))
+
+        reescribirCola(st) { it.copy(ultimoReintentoEn = ahora - 10_000, rechazadaEn = ahora) }
+        assertNull("rechazada: nadie la espera", repo.esperaDeLaApertura(ahora))
     }
 
     /** La función pura del backoff, en su frontera exacta. */

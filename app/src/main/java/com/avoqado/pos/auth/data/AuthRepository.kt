@@ -26,8 +26,13 @@ import com.avoqado.pos.pos.data.PromotionsRepository
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.transactions.data.TransactionRepository
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -577,6 +582,52 @@ class AuthRepository @Inject constructor(
         }
     }
 
+    /** hz:fa9f0001:D3: donde corre la red del cambio de sucursal; no depende de la pantalla. Una prueba pone el suyo. */
+    internal var alcanceDeLaRed: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * La red del cambio de sucursal, por detrás: primero el token ([ligarLaSucursal]), después el catálogo, los descuentos, las promociones y los
+     * ajustes, como siempre. Si mientras tanto se eligió otra sucursal, no se pide nada: esa trae su propio refresco.
+     */
+    private suspend fun refrescarLaSucursal(venueId: String, liga: Job) {
+        liga.join()
+        if (secureStorage.venueId != venueId) return
+
+        // 3. Refetch essential data for the new venue
+        productsRepository.fetchProducts(venueId)
+        discountsRepository.fetchDiscounts(venueId)
+        promotionsRepository.refresh(venueId)
+        tpvSettingsRepository.refreshSettingsForVenue(venueId)
+    }
+
+    /**
+     * hz:fa9f0001:D3 (Codex r1 #5): ligar el token a la sucursal nueva, que puede seguir en vuelo cuando la ventana ya se soltó. Quien
+     * mande algo que el SERVIDOR compara contra el token (`sync/intents`) espera a que termine: [AppState] arranca la cola de Mesas detrás.
+     */
+    @Volatile
+    var ligaDeLaSucursal: Job? = null
+        private set
+
+    private suspend fun ligarLaSucursal() {
+        // 1.b 🔴 Re-emitir el token para el local nuevo.
+        //
+        // Sin esto la sesión quedaba partida: el storage decía un local y el
+        // token seguía diciendo el anterior. Casi todo seguía "funcionando"
+        // porque el server lee el venue de la URL, pero `sync/intents` compara
+        // la URL contra el token y respondía 403 en bucle: los cobros hechos sin
+        // red se quedaban atorados en el outbox sin subir nunca, sin aviso.
+        //
+        // Si falla (sin red), NO se aborta el cambio de local: el POS tiene que
+        // poder vender igual. El token se re-emitirá en el siguiente refresh,
+        // que ya conserva el venue.
+        if (!repairCurrentVenueBinding() && secureStorage.refreshToken.isNullOrBlank()) {
+            // Sin refresh token no hay forma de re-emitir: la sesión queda atada
+            // al local anterior hasta el siguiente login. Se avisa en vez de
+            // callar, que es justo lo que escondía el desajuste.
+            Log.w("🔄", "Sin refresh token guardado: el token sigue apuntando al local anterior")
+        }
+    }
+
     /** `false` = el aparato no lo pudo guardar (o la sesión ya se cerró): sigue en la sucursal anterior y aquí no se tocó nada. */
     suspend fun switchVenue(venue: StoredVenue): Boolean {
         Log.d("🔄", "Switching to venue: ${venue.name}")
@@ -595,24 +646,6 @@ class AuthRepository @Inject constructor(
         // 1.a D8: los carritos guardados ya no se borran: cada uno se queda con su sucursal y se enseña sólo en ella.
         savedCartsRepository.alCambiarLaSesion()
 
-        // 1.b 🔴 Re-emitir el token para el local nuevo.
-        //
-        // Sin esto la sesión quedaba partida: el storage decía un local y el
-        // token seguía diciendo el anterior. Casi todo seguía "funcionando"
-        // porque el server lee el venue de la URL, pero `sync/intents` compara
-        // la URL contra el token y respondía 403 en bucle: los cobros hechos sin
-        // red se quedaban atorados en el outbox sin subir nunca, sin aviso.
-        //
-        // Si falla (sin red), NO se aborta el cambio de local: el POS tiene que
-        // poder vender igual. El token se re-emitirá en el siguiente refresh,
-        // que ya conserva el venue.
-        if (!repairCurrentVenueBinding() && secureStorage.refreshToken.isNullOrBlank()) {
-            // Sin refresh token no hay forma de re-emitir: la sesión queda atada
-            // al local anterior hasta el siguiente login. Se avisa en vez de
-            // callar, que es justo lo que escondía el desajuste.
-            Log.w("🔄", "Sin refresh token guardado: el token sigue apuntando al local anterior")
-        }
-
         // 2. Clear ALL venue-specific cached data
         productsRepository.clearCache()
         discountsRepository.clearCache()
@@ -622,11 +655,18 @@ class AuthRepository @Inject constructor(
         transactionRepository.clearCache()
         notificationsRepository.clearCache()
 
-        // 3. Refetch essential data for the new venue
-        productsRepository.fetchProducts()
-        discountsRepository.fetchDiscounts()
-        promotionsRepository.refresh(venue.id)
-        tpvSettingsRepository.refreshSettings()
+        // 2.b hz:fa9f0001:D3: lo guardado en el aparato de la sucursal nueva, sin red: catálogo y ajustes (sin ellos un cobro saldría
+        // con los de fábrica). Es lo mismo que queda hoy al cambiar SIN WiFi, cuando cada petición falla al instante.
+        productsRepository.hidratarDelDisco(venue.id)
+        tpvSettingsRepository.hidratarDelDisco(venue.id)
+
+        // 3. La red, en su orden de siempre (ligar el token y luego pedir), en un alcance propio que no se corta: la ventana
+        // «Cambiando a …» la espera a lo más [ESPERA_CON_LA_VENTANA_MS] y lo que falte sigue por detrás. Con el SERVIDOR mudo cada
+        // petición esperaba hasta 30 s y la ventana tapaba la caja más de un minuto (medido en la SAMSUNG el 15-dic).
+        val liga = alcanceDeLaRed.launch { ligarLaSucursal() }.also { ligaDeLaSucursal = it }
+        val red = alcanceDeLaRed.launch { refrescarLaSucursal(venue.id, liga) }
+        withTimeoutOrNull(ESPERA_CON_LA_VENTANA_MS) { red.join() }
+            ?: Log.w("🔄", "La sucursal sigue refrescándose por detrás: el SERVIDOR tarda")
 
         // 4. Notify observers (CartViewModel) to clear cart
         _venueSwitched.tryEmit(Unit)
@@ -666,6 +706,9 @@ class AuthRepository @Inject constructor(
 
     companion object {
         /** Un intento de entrar cuya respuesta llegó después de que entró o salió alguien (D4). */
+        /** hz:fa9f0001:D3: lo más que la ventana «Cambiando a …» espera a la red; con red normal termina antes. */
+        const val ESPERA_CON_LA_VENTANA_MS = 5_000L
+
         const val OTRA_PERSONA_ENTRO = "Ya entró otra persona en este aparato."
         const val NO_SE_GUARDO_LA_ENTRADA = "No se pudo guardar tu sesión. Vuelve a intentarlo. Si sigue igual, avisa a tu encargado: puede faltar espacio en este aparato."
 

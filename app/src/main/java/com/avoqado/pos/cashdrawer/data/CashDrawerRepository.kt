@@ -2671,9 +2671,33 @@ class CashDrawerRepository @Inject constructor(
         Log.d(TAG, "✅ Pay-in recorded locally: $amountCents")
         alGuardar()
         if (!guardada.sePuedeMandar) return event // la manda el replay, cuando le quite la marca
-        val confirmado = fireApiPayIn(amountCents, note, event.id, op.sessionId, quien, sucursal)
-        if (confirmado != null) quitar(op, sucursal)
-        return confirmado ?: event
+        return when (val respuesta = fireApiPayIn(amountCents, note, event.id, op.sessionId, quien, sucursal)) {
+            is RespuestaDeLaEntrada.Confirmada -> { quitar(op, sucursal); respuesta.event }
+            // hz:fa9f0001:D2: un «no» del SERVIDOR con la cajera enfrente (p. ej. sin permiso, tras cancelar el PIN del gerente) se
+            // deshace como el retiro (H9): la entrada sale de Caja y la cajera ve por qué. Antes se quedaba sumada al esperado y,
+            // tras «Ya lo vi», el corte del aparato esperaba ese dinero de más.
+            // Codex r1 #2: bajo el candado del replay, que la pudo mandar mientras el PIN del gerente esperaba: si ya la confirmó (salió de
+            // la cola), el SERVIDOR la tiene y no se deshace. Codex r1 #3: si el disco no guardó la marca, se queda como antes del arreglo.
+            is RespuestaDeLaEntrada.Rechazada -> {
+                val deshecha = withContext(NonCancellable) {
+                    candadoDelReplay.withLock {
+                        val sigue = pendientesDe(sucursal).any { mismaOperacion(it, op) }
+                        sigue && deshacerRechazo(op, null, respuesta.motivo, sucursal, exigirLaMarca = true)
+                    }
+                }
+                if (!deshecha) return dao.getEvent(event.id) ?: event
+                throw EntradaNoRegistrada("No se registró la entrada: ${respuesta.motivo}")
+            }
+            RespuestaDeLaEntrada.SinConfirmar -> event
+        }
+    }
+
+    /** Lo que contestó el SERVIDOR al primer envío de una entrada, clasificado como en el replay ([clasificarRespuestaDelServer]). */
+    private sealed interface RespuestaDeLaEntrada {
+        data class Confirmada(val event: CashDrawerEventEntity) : RespuestaDeLaEntrada
+        data class Rechazada(val motivo: String) : RespuestaDeLaEntrada
+        /** Sin red, 5xx, 404, 409 de cierre en proceso: se queda en la cola y el replay la manda con la misma llave. */
+        data object SinConfirmar : RespuestaDeLaEntrada
     }
 
     /** Una entrada ya en el aparato. Con la marca [PendingDrawerOp.sinFila] todavía puesta no se manda nunca ([reponerEntradasEncoladas]). */
@@ -2752,7 +2776,7 @@ class CashDrawerRepository @Inject constructor(
 
     private suspend fun fireApiPayIn(
         amountCents: Int, note: String?, localEventId: String, sessionId: String, autor: String?, sucursal: String,
-    ): CashDrawerEventEntity? {
+    ): RespuestaDeLaEntrada {
         try {
             val dollars = amountCents / 100.0
             val requestBody = json.encodeToString(
@@ -2771,16 +2795,26 @@ class CashDrawerRepository @Inject constructor(
                 response.code to (response.body?.string() ?: "")
             }
 
-            if (code in 200..299) {
-                Log.d(TAG, "✅ API pay-in success")
-                return promoteEvent(localEventId, parseEventId(body), body)
-            } else {
-                Log.e(TAG, "❌ API pay-in failed: $code - $body")
+            when (clasificarRespuestaDelServer("PAY_IN", code, codigoDeNegocio(body))) {
+                DestinoDeLaOperacion.CONFIRMADA -> {
+                    Log.d(TAG, "✅ API pay-in success")
+                    // Si no se pudo adoptar su id, el servidor ya la tiene: sigue en la cola y el replay recibe el 200 de lo ya registrado.
+                    return promoteEvent(localEventId, parseEventId(body), body)?.let { RespuestaDeLaEntrada.Confirmada(it) }
+                        ?: RespuestaDeLaEntrada.SinConfirmar
+                }
+                // Codex r1 #1: sólo un «no» del SERVIDOR (su JSON) la deshace; un 403 de una página de un proxy no es de Avoqado y sigue en la cola.
+                DestinoDeLaOperacion.RECHAZADA -> if (esRespuestaDeAvoqado(body)) {
+                    Log.e(TAG, "🛑 Pay-in rechazado al momento ($code): se deshace — $body")
+                    return RespuestaDeLaEntrada.Rechazada(mensajeDeRechazo(code, body))
+                } else {
+                    Log.e(TAG, "❌ Pay-in $code sin respuesta de Avoqado (¿proxy?): sigue en la cola — ${body.take(200)}")
+                }
+                else -> Log.e(TAG, "❌ API pay-in failed: $code - $body")
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ API pay-in error: ${e.message}")
         }
-        return null
+        return RespuestaDeLaEntrada.SinConfirmar
     }
 
     /**
@@ -2911,15 +2945,28 @@ class CashDrawerRepository @Inject constructor(
      *     de un rechazo del replay, que el cajero ve en Caja. Nunca una fila contada sin su aviso, ni un papel sin su marca.
      * La cola vive fuera de Room: no hay transacción que abarque las cuatro. Corre bajo el `NonCancellable` de [addPayOut].
      */
-    private suspend fun deshacerRechazo(op: PendingDrawerOp, comprobante: ComprobanteDeRetiro?, motivo: String, sucursal: String) {
-        runCatching { marcarRechazada(op, motivo, sucursal) }.onFailure { Log.e(TAG, "❌ No se pudo marcar el retiro rechazado: ${it.message}") }
+    private suspend fun deshacerRechazo(
+        op: PendingDrawerOp,
+        comprobante: ComprobanteDeRetiro?,
+        motivo: String,
+        sucursal: String,
+        exigirLaMarca: Boolean = false,
+    ): Boolean {
+        val marcada = runCatching { marcarRechazada(op, motivo, sucursal) }
+            .onFailure { Log.e(TAG, "❌ No se pudo marcar el retiro rechazado: ${it.message}") }.getOrDefault(false)
+        // hz:fa9f0001:D2 (Codex r1 #3): la entrada exige la marca en disco antes de borrar su fila (`marcarRechazada` devuelve false, no
+        // lanza): sin ella, una operación viva sin fila subiría después sin que Caja la contara. El retiro sigue como siempre (Codex r2 #3):
+        // quitar su papel y su fila es lo que evita que se reimprima.
+        if (exigirLaMarca && !marcada) { Log.e(TAG, "❌ La marca del rechazo no quedó en el disco: la entrada no se deshace"); return false }
         if (comprobante != null) {
             runCatching { comprobantes?.quitar(comprobante.venueId, comprobante.localId) }
-                .onFailure { Log.e(TAG, "❌ No se pudo quitar el papel del retiro rechazado (la marca lo protege): ${it.message}"); return }
+                .onFailure { Log.e(TAG, "❌ No se pudo quitar el papel del retiro rechazado (la marca lo protege): ${it.message}"); return false }
         }
         runCatching { op.localId?.let { dao.deleteEvent(it) } }
-            .onFailure { Log.e(TAG, "❌ No se pudo borrar la fila del retiro rechazado: ${it.message}"); return }
+            .onFailure { Log.e(TAG, "❌ No se pudo borrar la fila del retiro rechazado: ${it.message}"); return false }
+        // Si la cola no se guarda, queda marcada como rechazada: no sube y el aviso la enseña. La fila ya no está: deshecha.
         runCatching { quitar(op, sucursal) }.onFailure { Log.e(TAG, "❌ No se pudo sacar de la cola el retiro rechazado: ${it.message}") }
+        return true
     }
 
     /** Quién autorizó, según el servidor (`authorizedBy.name`, hermano de `data`). null si no vino o no hubo autorizador. */
@@ -3508,6 +3555,9 @@ class CashDrawerRepository @Inject constructor(
         guardarPendientes(lista, sucursal)
     }
 
+    /** Un cuerpo JSON de objeto: lo contestó el SERVIDOR, no un proxy ni un portal cautivo. */
+    private fun esRespuestaDeAvoqado(cuerpo: String): Boolean = runCatching { json.parseToJsonElement(cuerpo).jsonObject }.isSuccess
+
     /** El mensaje del servidor si lo trae; si no, uno que el cajero pueda leer. */
     private fun mensajeDeRechazo(code: Int, cuerpo: String): String = try {
         json.parseToJsonElement(cuerpo).jsonObject["message"]?.jsonPrimitive?.contentOrNull
@@ -3698,6 +3748,22 @@ class CashDrawerRepository @Inject constructor(
         runCatching { cajasEsperandoApertura(pendientes(), reloj()) }.getOrDefault(emptySet())
 
     /** Cuántas operaciones vivas (sin rechazo) le quedan a la cola del cajón. Lo usan las vueltas de `syncNow`. */
+    /**
+     * hz:fa9f0001:D4: cuánto falta para que venza la espera de 30 s de una apertura que acaba de fallar CON RED ([aperturaEnBackoff]);
+     * null = ninguna espera. El sincronizador la espera dentro de su misma pasada, como la pausa de una venta (D6): si el SERVIDOR
+     * volvía antes de los 30 s, la reconexión se topaba con la espera y nadie la volvía a intentar hasta otra acción de caja.
+     */
+    fun esperaDeLaApertura(ahora: Long = System.currentTimeMillis()): Long? = runCatching {
+        pendientes().asSequence()
+            .filter { it.kind == "OPEN" && it.rechazadaEn == null }
+            .mapNotNull { op -> op.ultimoReintentoEn?.let { it + BACKOFF_DE_LA_APERTURA_MS - ahora } }
+            // Codex r1 #9: una que venció A MEDIA pasada (la corrida ya la había saltado) también: se intenta en 1 s. Una vencida hace más
+            // de otra espera entera no la saltó esta pasada (ya la intentó o no hubo red): ésa la trae el siguiente disparo, como siempre.
+            .filter { it > -BACKOFF_DE_LA_APERTURA_MS }
+            .map { it.coerceAtLeast(1_000) }
+            .minOrNull()
+    }.getOrNull()
+
     fun operacionesVivasDelCajon(): Int = runCatching { pendientes().count { it.rechazadaEn == null } }.getOrDefault(0)
 
     /**

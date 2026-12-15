@@ -21,6 +21,7 @@ import com.avoqado.pos.timeclock.data.TimeEntryRepository
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -203,7 +204,22 @@ class AppState @Inject constructor(
         secureStorage.venueId?.let { venueId ->
             // El observador Q15 debe capturar la identidad/epoch ya sincronizados.
             tableSyncCoordinator.start()
-            syncOutbox.start(venueId)
+            // hz:fa9f0001:D3 (Codex r1 #5): `sync/intents` compara la sucursal con la del token. Si el cambio de sucursal sigue ligándolo
+            // por detrás (el SERVIDOR tarda), la cola se detiene y arranca al terminar; mientras, lo nuevo sólo se guarda en el aparato.
+            val liga = authRepository.ligaDeLaSucursal
+            if (liga == null || liga.isCompleted) {
+                syncOutbox.start(venueId)
+            } else {
+                syncOutbox.stop()
+                viewModelScope.launch {
+                    // Codex r2 #5: con plazo (una renovación trabada no deja la cola detenida para siempre: después sale como cuando el
+                    // token no se pudo ligar sin red) y sólo si sigue siendo el último cambio (volver a una sucursal ya visitada).
+                    withTimeoutOrNull(ESPERA_DEL_TOKEN_PARA_MESAS_MS) { liga.join() }
+                    if (authRepository.ligaDeLaSucursal === liga && secureStorage.isLoggedIn && secureStorage.venueId == venueId) {
+                        syncOutbox.start(venueId)
+                    }
+                }
+            }
             // 🔴 La comanda que no salió: se recupera lo guardado de ESTE venue y se arranca el
             // reloj que la reintenta sola. Es lo que hace que salga al prender la impresora, sin
             // que nadie tenga que tocar un botón. Ver [ReplayDeComandasPendientes].
@@ -836,3 +852,6 @@ internal fun textoDelFrenoConRechazos(total: Int, rechazadas: Int, puedeResolver
  * revisar», con «Marcar resuelta».
  */
 private const val DONDE_SE_RESUELVE = "Ventas › Pendientes › «Otras operaciones y revisiones anteriores»"
+
+/** hz:fa9f0001:D3: cuánto espera la cola de Mesas a que el cambio de sucursal ligue el token (Codex r2 #5). */
+private const val ESPERA_DEL_TOKEN_PARA_MESAS_MS = 60_000L

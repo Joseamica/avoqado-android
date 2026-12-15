@@ -91,10 +91,15 @@ class PromotionsRepository @Inject constructor(
             return
         }
 
+        // hz:fa9f0001:D3 (Codex r2 #4): la de una sucursal que ya no es la elegida no toca ni el estado.
+        if (esDeOtraSucursal(venueId)) return
         _estado.value = EstadoCatalogo.CARGANDO
         // Pesimista a propósito: si algo revienta por un camino que no previmos,
         // el estado que queda es "no sé", nunca "sé que no hay".
         var resultado = EstadoCatalogo.NO_SE_PUDO
+        // hz:fa9f0001:D3 (Codex r1 #4): la respuesta de una sucursal que ya no es la elegida (dos cambios seguidos con el SERVIDOR lento)
+        // no pisa las promociones ni el estado de la nueva; su copia en disco sí se guarda, que es suya.
+        var ajena = false
         try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/promotions")
@@ -103,6 +108,11 @@ class PromotionsRepository @Inject constructor(
 
             val (code, body) = withContext(Dispatchers.IO) {
                 client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
+            }
+            if (esDeOtraSucursal(venueId)) {
+                ajena = true
+                if (code in 200..299) payloadCache.save(TYPE, venueId, body)
+                return
             }
 
             when {
@@ -137,14 +147,18 @@ class PromotionsRepository @Inject constructor(
         } catch (e: Exception) {
             // Sin red NO se toca el cache: es justo cuando más se necesita.
             Log.e(TAG, "❌ promotions sin red: ${e.message}")
+            if (esDeOtraSucursal(venueId)) { ajena = true; return }
             hydrateIfEmpty(venueId)
             resultado = estadoTrasRescate()
         } finally {
             // Pase lo que pase se sale del estado de carga. Qué queda depende de
             // si de verdad supimos algo — ver `resultado`.
-            _estado.value = resultado
+            if (!ajena) _estado.value = resultado
         }
     }
+
+    /** Sin sucursal elegida (sesión cerrándose) no se descarta nada: es lo de siempre. */
+    private fun esDeOtraSucursal(venueId: String) = secureStorage.venueId.let { it != null && it != venueId }
 
     /**
      * Después de un intento fallido: ¿alcanzamos a saber algo?
@@ -165,6 +179,7 @@ class PromotionsRepository @Inject constructor(
         if (_promotions.value.active.isNotEmpty() || _promotions.value.upcoming.isNotEmpty()) return
         payloadCache.load(TYPE, venueId)?.let { cached ->
             runCatching { json.decodeFromString<PromotionsResponse>(cached.json) }.getOrNull()?.let {
+                if (esDeOtraSucursal(venueId)) return // Codex r2 #4: la lectura del disco terminó ya en otra sucursal
                 _promotions.value = it.data
                 Log.w(TAG, "⚠️ Promociones sin red — cache (hace ${cached.ageMinutes} min)")
             }

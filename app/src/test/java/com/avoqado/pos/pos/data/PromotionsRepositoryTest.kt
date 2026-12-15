@@ -36,8 +36,14 @@ import java.io.IOException
  */
 class PromotionsRepositoryTest {
 
+    /** La sucursal elegida en el aparato; null = sin revisar (las pruebas de siempre). */
+    private var sucursalElegida: String? = null
+
     private fun secureStorage(token: String? = "access-token"): SecureStorage =
-        mockk(relaxed = true) { every { accessToken } returns token }
+        mockk(relaxed = true) {
+            every { accessToken } returns token
+            every { venueId } answers { sucursalElegida }
+        }
 
     /** Fake respaldado por mapa — misma llave `"type:venueId"` que el PayloadCache real. */
     private fun fakePayloadCache(backing: MutableMap<String, PayloadCache.Cached> = mutableMapOf()): PayloadCache =
@@ -219,6 +225,19 @@ class PromotionsRepositoryTest {
 
         // Si la llave no incluyera el venueId, aquí aparecería promo-a.
         assertTrue(repoVenueB.promotions.value.active.isEmpty())
+    }
+
+    /** hz:fa9f0001:D3 (Codex r1 #4): dos cambios seguidos con el SERVIDOR lento; la respuesta de la anterior no pisa a la nueva. */
+    @Test
+    fun `la respuesta de la sucursal anterior no pisa las promociones de la nueva`() = runTest {
+        val backing = mutableMapOf<String, PayloadCache.Cached>()
+        sucursalElegida = "venue-b"
+        val repo = PromotionsRepository(secureStorage(), clientReturning(200, successBody(listOf(promotion()))), fakePayloadCache(backing))
+
+        repo.refresh("venue-a")
+
+        assertTrue("pisó las de la nueva", repo.promotions.value.active.isEmpty())
+        assertTrue("la copia de la anterior es suya y se guarda", backing.containsKey("promotions:venue-a"))
     }
 
     @Test

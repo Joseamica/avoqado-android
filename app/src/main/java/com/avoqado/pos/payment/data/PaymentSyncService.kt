@@ -108,6 +108,8 @@ class PaymentSyncService @Inject constructor(
          * correcto, barrera 3). Con un aparato que abrió A, cerró A y abrió B sin red: 1.ª apertura A y cobros de A (el cierre
          * de A espera a sus cobros); 2.ª cierre de A, apertura B y cobros de B; 3.ª por si algo más quedó listo.
          */
+        /** hz:fa9f0001:D4: cuántas veces una pasada espera a que venza la espera de 30 s de la apertura (≈ 2 min). */
+        internal const val MAX_ESPERAS_DE_LA_APERTURA = 4
         internal const val MAX_VUELTAS = 3
 
         /** El largo máximo que el servidor acepta para la caja de la venta; algo más largo no se manda (sería un 400). */
@@ -820,6 +822,7 @@ class PaymentSyncService @Inject constructor(
                 // otra vuelta ([esperarSuPausa]).
                 var armada: PausaArmada? = null
                 var porDisparo = true // la primera vuelta la pidió un disparo
+                var esperasDeLaApertura = 0 // hz:fa9f0001:D4
                 try { do {
                     val esperan = mutableSetOf<String>()
                     val bloqueadas = mutableSetOf<String>()
@@ -865,6 +868,13 @@ class PaymentSyncService @Inject constructor(
                             Log.d(TAG, "🔁 La vuelta $vuelta avanzó (cajón=$avanzoElCajon, outbox=$delOutbox, cobros=${drenado.resueltos}): otra vuelta caja → cobros")
                         }
                     }
+                    // hz:fa9f0001:D4: una apertura que la corrida saltó por su espera de 30 s también se espera aquí; si no, nadie la
+                    // volvía a intentar hasta la siguiente acción de caja o el reloj de 15 min.
+                    // Codex r1 #10: con tope por pasada (un 429 que no cede la tendría viva para siempre); luego, el siguiente disparo.
+                    // ponytail: tope fijo de vueltas, un contador por apertura si alguna vez hace falta.
+                    val deLaApertura = if (esperasDeLaApertura < MAX_ESPERAS_DE_LA_APERTURA) cajon.esperaDeLaApertura()?.takeIf { it > 0 } else null
+                    if (deLaApertura != null) esperasDeLaApertura++
+                    pausa = listOfNotNull(pausa, deLaApertura).minOrNull()
                     // D6 (Codex r8 #3): la pausa corre desde que el drenado se cortó, no desde que termina la consulta de salud del cierre.
                     armada = pausa?.let { armarPausa(it) }
                     // D6 (Codex r8 #2, r9 #3–#4): el pase del cierre lo cuenta una vuelta que pidió un disparo, como en `develop`; las

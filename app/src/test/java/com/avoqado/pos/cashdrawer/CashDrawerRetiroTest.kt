@@ -545,6 +545,43 @@ class CashDrawerRetiroTest {
         assertTrue(cola().isEmpty())
     }
 
+    /** hz:fa9f0001:D2: la entrada rechazada al momento (403 sin permiso) ya no se queda sumada al esperado del aparato. */
+    @Test fun `una entrada rechazada al momento se deshace y dice por que - ni fila ni cola`() = runBlocking {
+        val error = runCatching {
+            repo(servidor { 403 to """{"error":"Forbidden","message":"No tienes permiso para registrar entradas"}""" })
+                .addPayIn(PAY_IN_CENTS, "Cambio")
+        }.exceptionOrNull()
+
+        assertTrue("no avisó: $error", error is com.avoqado.pos.cashdrawer.data.EntradaNoRegistrada)
+        assertEquals("No se registró la entrada: No tienes permiso para registrar entradas", error?.message)
+        assertTrue("quedó la fila: ${dao.events.values}", dao.events.values.none { it.type == "PAY_IN" })
+        assertTrue("quedó en la cola: ${cola()}", cola().isEmpty())
+    }
+
+    /** Codex r1 #1: un 403 que no es de Avoqado (la página de un proxy o un portal) no la deshace. */
+    @Test fun `una entrada con un 403 que no es de Avoqado se queda en Caja y en la cola`() = runBlocking {
+        repo(servidor { 403 to "<html><body>Forbidden</body></html>" }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
+        assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
+    }
+
+    /** Codex r1 #3: si el disco no guarda la marca del rechazo, no se borra la fila (la operación viva subiría sin contarse en Caja). */
+    @Test fun `una entrada rechazada cuya marca no se guarda se queda como estaba`() = runBlocking {
+        repo(servidor { fallarAlEscribirLaCola = true; 403 to """{"message":"Sin permiso"}""" }).addPayIn(PAY_IN_CENTS, "Cambio")
+        fallarAlEscribirLaCola = false
+
+        assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
+        assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
+    }
+
+    @Test fun `una entrada con 5xx al momento se queda en Caja y en la cola`() = runBlocking {
+        repo(servidor { 503 to "{}" }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
+        assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
+    }
+
     @Test fun `409 de cierre en proceso no - sigue en cola`() = runBlocking {
         val r = repo(servidor { 409 to """{"code":"SHIFT_CLOSE_IN_PROGRESS","message":"Cerrando turno"}""" })
             .addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1")

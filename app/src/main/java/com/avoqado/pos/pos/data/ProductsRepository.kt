@@ -131,6 +131,9 @@ class ProductsRepository @Inject constructor(
      * disco. Instantáneo y sin red — el fetch de red lo refresca después. Solo
      * pisa el estado si está vacío (nunca degrada datos frescos a cache viejo).
      */
+    /** hz:fa9f0001:D3: el cambio de sucursal pinta el catálogo guardado antes de ir a la red (la red va por detrás). */
+    suspend fun hidratarDelDisco(venue: String) = hydrateFromCache(venue)
+
     private suspend fun hydrateFromCache(venue: String) {
         if (_products.value.isNotEmpty()) return
         val cached = payloadCache.load(com.avoqado.pos.core.data.local.PayloadCache.TYPE_PRODUCTS, venue) ?: return

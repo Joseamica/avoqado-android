@@ -531,6 +531,46 @@ class TpvSettingsRepository internal constructor(
         }
     }
 
+    /**
+     * hz:fa9f0001:D3: el cambio de sucursal pinta los ajustes guardados de [venueId] antes de ir a la red (la red va por detrás y,
+     * con la sucursal ya cargada, sólo la refresca). No toma boleto: si ya salió un refresco más nuevo, no lo pisa.
+     */
+    suspend fun hidratarDelDisco(venueId: String) {
+        if (secureStorage.venueId != venueId || loadedVenueId == venueId) return
+        val boleto = refreshTicket.get()
+        try {
+            seleccionarDelDisco(venueId, loadIncludeTaxInTipBaseOverride(venueId)) { write ->
+                synchronized(ticketLock) {
+                    (boleto == refreshTicket.get() && secureStorage.venueId == venueId && loadedVenueId != venueId).also { if (it) write() }
+                }
+            }
+        } catch (e: Exception) {
+            Log.e("📦", "❌ No se pudieron leer los ajustes guardados de $venueId: ${e.message}")
+        }
+    }
+
+    /**
+     * El disco se lee ANTES de seleccionar, y selección e hidratación son UNA escritura: una petición vencida a medio leer no puede
+     * dejar la sucursal marcada como cargada y en fábrica (la siguiente se saltaría la hidratación y, sin red, el cobro saldría con
+     * DEFAULT; lección iOS #2). `false` = ya no era la vigente y no se escribió nada.
+     */
+    private suspend fun seleccionarDelDisco(venueId: String, localIncludeTaxOverride: Boolean?, siSigue: (() -> Unit) -> Boolean): Boolean {
+        val (cachedSettings, cachedNavigation) = readLastKnownSettings(venueId)
+        // Varias cajas: la caja guardada de esta sucursal, en memoria antes de que el cajón o un cobro la pidan.
+        cajaDelAparatoStore?.cargar(venueId)
+        // Codex POS r2 #3 y r4 #3: el modo de redondeo de ESTA sucursal, de su única llave (volver a ella sin red no lo apaga;
+        // sin llave propia no se redondea, nunca se hereda el de otra).
+        val cachedRounding = secureStorage.modoDeRedondeoDeLaSucursal(venueId)
+        val cachedBloqueo = leerBloqueoDePantalla(venueId)
+        return siSigue {
+            loadedVenueId = venueId
+            _bloqueoDePantalla.value = cachedBloqueo
+            _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
+            _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
+            _cashRoundingMode.value = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
+        }
+    }
+
     suspend fun refreshSettingsForVenue(venueId: String) {
         // Un poll que salió con la sesión anterior no toma boleto: vencería el refresco de la sucursal vigente.
         if (secureStorage.venueId != venueId) return
@@ -553,26 +593,7 @@ class TpvSettingsRepository internal constructor(
         try {
             val localIncludeTaxOverride = loadIncludeTaxInTipBaseOverride(venueId)
 
-            if (loadedVenueId != venueId) {
-                // El disco se lee ANTES de seleccionar, y selección e hidratación son UNA escritura: una petición vencida a
-                // medio leer no puede dejar la sucursal marcada como cargada y en fábrica (la siguiente se saltaría la
-                // hidratación y, sin red, el cobro saldría con DEFAULT; lección iOS #2).
-                val (cachedSettings, cachedNavigation) = readLastKnownSettings(venueId)
-                // Varias cajas: la caja guardada de esta sucursal, en memoria antes de que el cajón o un cobro la pidan.
-                cajaDelAparatoStore?.cargar(venueId)
-                // Codex POS r2 #3 y r4 #3: el modo de redondeo de ESTA sucursal, de su única llave (volver a ella sin red no lo apaga;
-                // sin llave propia no se redondea, nunca se hereda el de otra).
-                val cachedRounding = secureStorage.modoDeRedondeoDeLaSucursal(venueId)
-                val cachedBloqueo = leerBloqueoDePantalla(venueId)
-                val selected = whileCurrent {
-                    loadedVenueId = venueId
-                    _bloqueoDePantalla.value = cachedBloqueo
-                    _settings.value = applyIncludeTaxOverride(cachedSettings ?: TpvSettings.DEFAULT, localIncludeTaxOverride)
-                    _terminalNavigation.value = cachedNavigation ?: TerminalNavigationSettings.DEFAULT
-                    _cashRoundingMode.value = com.avoqado.pos.payment.domain.modoDeRedondeoDe(cachedRounding)
-                }
-                if (!selected) return
-            }
+            if (loadedVenueId != venueId && !seleccionarDelDisco(venueId, localIncludeTaxOverride, ::whileCurrent)) return
 
             // D4: el sello de quien manda la petición; si entra otra persona mientras viaja, su lista no se toca.
             val sello = secureStorage.generacion
