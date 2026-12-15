@@ -380,6 +380,8 @@ private fun Derecha(
             anterior = anterior,
             conRegresar = ancha && columna is Columna.Pagina,
             acciones = acciones,
+            // A qué cajas llega lo de esta página («Sólo en este aparato»); sólo en una página, nunca en una lista.
+            alcance = (columna as? Columna.Pagina)?.let { porId[it.id]?.alcance },
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -418,7 +420,14 @@ private fun tituloDelNivel(nivel: Nivel): String = when (nivel) {
 }
 
 @Composable
-private fun Cabecera(titulo: String, conCerrar: Boolean, anterior: String?, conRegresar: Boolean, acciones: Acciones) {
+private fun Cabecera(
+    titulo: String,
+    conCerrar: Boolean,
+    anterior: String?,
+    conRegresar: Boolean,
+    acciones: Acciones,
+    alcance: String? = null,
+) {
     val espacio = AvoqadoTheme.spacing
     Column(Modifier.fillMaxWidth().padding(horizontal = espacio.lg, vertical = espacio.md)) {
         if (conCerrar) {
@@ -452,6 +461,14 @@ private fun Cabecera(titulo: String, conCerrar: Boolean, anterior: String?, conR
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.testTag("ajustes-titulo"),
+            )
+        }
+        if (alcance != null) {
+            Text(
+                text = alcance,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.testTag("ajustes-alcance"),
             )
         }
     }

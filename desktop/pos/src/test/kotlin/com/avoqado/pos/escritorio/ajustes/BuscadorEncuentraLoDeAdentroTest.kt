@@ -97,7 +97,7 @@ class BuscadorEncuentraLoDeAdentroTest {
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "",
             bloqueoDePantalla = bloqueo, puedeCambiarBloqueo = true,
         )
-        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada, nada, nada))
+        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada))
             .filter { it.destino is DestinoDeAjuste.Pagina }
     }
 

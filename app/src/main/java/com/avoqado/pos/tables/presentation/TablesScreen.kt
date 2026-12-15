@@ -1,11 +1,11 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.designsystem.theme.LocalEsOscuro
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -841,7 +841,7 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
     val occupied = table.isOccupied
     val nowMs = rememberFloorClock(ajuste)
     val nivel = nivelDeEspera(table, ajuste, nowMs)
-    val colors = tableColors(occupied, isSystemInDarkTheme(), nivel)
+    val colors = tableColors(occupied, LocalEsOscuro.current, nivel)
     val content = colors.content
     val label = etiquetaDeTarjetaDeMesa(table, nowMs, ajuste)
     Column(
@@ -920,9 +920,9 @@ private fun TableCheckSheet(
                 text = textoEstadoDeMesa(table, actionState),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (!table.isOccupied && !table.isReserved && actionState is TableActionState.OcupadaEnOtraCaja) {
-                    tableColors(occupied = true, dark = isSystemInDarkTheme()).fill
+                    tableColors(occupied = true, dark = LocalEsOscuro.current).fill
                 } else {
-                    statusColor(table, isSystemInDarkTheme())
+                    statusColor(table, LocalEsOscuro.current)
                 },
                 fontWeight = FontWeight.SemiBold,
             )
