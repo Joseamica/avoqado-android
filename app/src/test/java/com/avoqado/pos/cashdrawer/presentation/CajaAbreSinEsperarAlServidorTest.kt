@@ -203,6 +203,19 @@ class CajaAbreSinEsperarAlServidorTest {
         assertEquals(null, vm.errorMessage.value)
     }
 
+    /** Codex r8 #3: se reabre la app con algo por subir y el servidor colgado: la caja abierta se ve ya, no «No hay caja abierta». */
+    @Test
+    fun `P1 al entrar a Caja con algo por subir y el servidor colgado se ve la caja abierta`() {
+        val dao = conCajaAbierta()
+        val disco = almacen()
+        runBlocking { repositorio("/pay-in", dao, disco) { throw UnknownHostException("sin red") }.addPayIn(4_200, "Cambio") }
+
+        val vm = pantalla(repositorio("/pay-in", dao, disco) { contesta.await(8, TimeUnit.SECONDS); throw IOException("colgado") })
+
+        esperar("no enseñó la caja mientras el servidor no contestaba") { vm.expectedAmountCents.value == 54_200 }
+        assertEquals(1L, contesta.count)
+    }
+
     @Test
     fun `P1 una entrada que el aparato no guardo lo dice y no queda contada`() {
         val sinDisco = almacen().also { every { it.setPendingDrawerOpsJson(any(), any()) } throws IllegalStateException("disco lleno") }

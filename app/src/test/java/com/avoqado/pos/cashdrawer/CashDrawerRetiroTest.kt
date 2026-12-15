@@ -356,24 +356,30 @@ class CashDrawerRetiroTest {
     }
 
     /**
-     * Codex r7 #1, con el disco sano: entre encolar y guardar la fila, el aparato se liga a la caja que abrió OTRO cajero: la provisional se
-     * borra, la cola ya apunta a la nueva y no queda alias. La entrada sale en la nueva, no en una caja que ya no existe.
+     * Codex r7 #1 y r8 #2, con el disco sano: el aparato se liga a la caja que abrió OTRO cajero justo mientras se guarda una entrada. La
+     * mudanza espera: ve la entrada completa (cola y fila) y las mueve juntas. Antes podía mover sólo la cola y borrar la caja de la fila.
      */
-    @Test fun `una entrada sigue a su operacion si el aparato se liga a la caja de otro`() = runBlocking {
-        dao.sessions.clear()
-        dao.insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60)))
-        var enDisco: String? = null
-        every { storage.pendingDrawerOpsJson(any()) } answers { enDisco }
-        every { storage.setPendingDrawerOpsJson(any(), any()) } answers {
-            enDisco = secondArg<String?>()?.replace("prov-1", "srv-otro") // en cuanto se encola, la adopción muda la cola…
-            dao.sessions.remove("prov-1") // …y borra la provisional
-            dao.sessions["srv-otro"] = sesionLocal("srv-otro", openedAt = haceMinutos(30))
-        }
+    @Test fun `la mudanza de la caja espera a que la entrada quede completa`() = runBlocking {
+        val enLaFila = CountDownLatch(1)
+        val seguir = CountDownLatch(1)
+        val lenta = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                if (event.type == "PAY_IN") { enLaFila.countDown(); seguir.await() }
+                super.insertEvent(event)
+            }
+        }.apply { insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60))) }
+        val r = repoCon(lenta, servidor { if (it.url.encodedPath.endsWith("/current")) 200 to sesionJson("srv-otro", aperturaDelServer) else null })
 
-        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        val entrada = async(Dispatchers.IO) { runCatching { r.addPayIn(PAY_IN_CENTS, "Cambio") } }
+        enLaFila.await()
+        val mudanza = async(Dispatchers.IO) { r.syncFromApi() }
+        Thread.sleep(300)
+        assertTrue("se mudó con la entrada a medias", "prov-1" in lenta.sessions)
+        seguir.countDown()
+        entrada.await(); mudanza.await()
 
-        assertEquals("srv-otro", dao.events.values.single().sessionId)
-        assertTrue("el envío va a la nueva", enElCable.single().body!!.let { b -> okio.Buffer().also { b.writeTo(it) }.readUtf8() }.contains("srv-otro"))
+        val fila = lenta.events.values.single { it.type == "PAY_IN" }
+        assertTrue("la entrada quedó en una caja que ya no existe: ${fila.sessionId}", fila.sessionId in lenta.sessions)
     }
 
     /** Codex r5 #2 y r6 #2: el corte cuenta la entrada que faltaba reponer; si la base no la acepta, no se cierra con un sobrante falso. */

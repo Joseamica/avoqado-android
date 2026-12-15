@@ -441,6 +441,9 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             try {
+                // Primero lo guardado: con el servidor colgado, la cola de abajo tarda en contestar y Caja decía «No hay caja abierta»
+                // con la caja abierta (hz:b258abec:D3, Codex r8 #3).
+                releerLaCaja()
                 // Un cierre que se quedó sin red se reintenta cada vez que se entra a Caja, no sólo al
                 // crear el ViewModel (que sobrevive entre visitas): visto en la Samsung, 27-ago.
                 runCatching { repository.reproducirCierresPendientes() }

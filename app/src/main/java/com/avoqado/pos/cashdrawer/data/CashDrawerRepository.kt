@@ -1870,7 +1870,10 @@ class CashDrawerRepository @Inject constructor(
         sucursalPedida: String = venueId,
         /** Varias cajas: la caja de esta sesión si el SERVIDOR no la dice (`cashRegisterId` ausente). Ver [parseSessionFromApi]. */
         cajaSiNoLaDice: String? = null,
-    ): CashDrawerSessionEntity = enTransaccion {
+    ): CashDrawerSessionEntity = candadoDeLaEntrada.withLock {
+        // hz:b258abec:D3 (Codex r7 y r8): una entrada está completa, cola y fila, antes o después de mudar la caja; nunca a la mitad.
+        reponerConElCandado()
+        enTransaccion {
         // 🔴 Codex final #1: una lectura con `paymentKeysUnavailable` no se adopta (ni la sesión ni sus movimientos), antes de escribir nada.
         if (traeLlavesNoDisponibles(sessionObj)) throw LecturaSinLlaves(sessionObj["id"]?.jsonPrimitive?.contentOrNull)
         // 🔴 Codex r14 A2: la fusión completa de la caja (promover, insertar, retirar) es UNA transacción: otra escritura (la salida de
@@ -2105,6 +2108,7 @@ class CashDrawerRepository @Inject constructor(
             )
         }
         server
+        }
     }
 
     private suspend fun <T> enTransaccion(bloque: suspend () -> T): T = try {
@@ -2616,8 +2620,9 @@ class CashDrawerRepository @Inject constructor(
     }
 
     /**
-     * 🔴 hz:b258abec:D3: una entrada de efectivo está en la cola Y en Room, o el replay todavía no la ve. Lo toman quien la guarda y quien
-     * lee la cola para mandarla; nunca se espera a la red con él (a diferencia de [candadoDelReplay]).
+     * 🔴 hz:b258abec:D3: una entrada de efectivo está en la cola Y en Room, o nadie más la ve a medias. Lo toman quien la guarda, quien lee la
+     * cola para mandarla y quien muda la caja ([adoptServerSession]); nunca se espera a la red con él (a diferencia de [candadoDelReplay]).
+     * Orden: este candado, la transacción de Room y al final [candadoDeLaCola].
      */
     private val candadoDeLaEntrada = Mutex()
 
@@ -2638,44 +2643,49 @@ class CashDrawerRepository @Inject constructor(
         val aqui = quienYDonde()
         val sucursal = aqui.sucursal
         val quien = aqui.staffId
-        val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja))
-            ?: throw EntradaNoRegistrada("No se registró la entrada: no hay una caja abierta.")
-        val event = CashDrawerEventEntity(
-            id = UUID.randomUUID().toString(),
-            sessionId = session.id,
-            venueId = sucursal,
-            type = CashDrawerEventType.PAY_IN.name,
-            amountCents = amountCents,
-            note = note,
-            staffId = quien,
-            staffName = aqui.nombre,
-            createdAt = System.currentTimeMillis(),
-        )
-        // La fila local nace provisional y adopta el id del server si éste confirma.
-        val instante = instanteMonotonicoAhora()
-        val op = PendingDrawerOp(
-            "PAY_IN", session.id, amountCents, note, event.id, event.createdAt,
-            arranque = instante.arranque, atMonotonico = instante.ms, autor = quien, sinFila = true,
-        )
-        val (vigente, sePuedeMandar) = withContext(NonCancellable) { candadoDeLaEntrada.withLock { guardarEntrada(event, op, sucursal) } }
+        val guardada = withContext(NonCancellable) {
+            candadoDeLaEntrada.withLock {
+                val session = (if (aqui.sinCaja) null else dao.getOpenSession(sucursal, aqui.caja))
+                    ?: throw EntradaNoRegistrada("No se registró la entrada: no hay una caja abierta.")
+                val event = CashDrawerEventEntity(
+                    id = UUID.randomUUID().toString(),
+                    sessionId = session.id,
+                    venueId = sucursal,
+                    type = CashDrawerEventType.PAY_IN.name,
+                    amountCents = amountCents,
+                    note = note,
+                    staffId = quien,
+                    staffName = aqui.nombre,
+                    createdAt = System.currentTimeMillis(),
+                )
+                // La fila local nace provisional y adopta el id del server si éste confirma.
+                val instante = instanteMonotonicoAhora()
+                val op = PendingDrawerOp(
+                    "PAY_IN", session.id, amountCents, note, event.id, event.createdAt,
+                    arranque = instante.arranque, atMonotonico = instante.ms, autor = quien, sinFila = true,
+                )
+                guardarEntrada(event, op, sucursal)
+            }
+        }
+        val (event, op) = guardada
         Log.d(TAG, "✅ Pay-in recorded locally: $amountCents")
         alGuardar()
-        if (!sePuedeMandar) return event // la manda el replay, cuando le quite la marca
-        val confirmado = fireApiPayIn(amountCents, note, event.id, vigente, quien, sucursal)
+        if (!guardada.sePuedeMandar) return event // la manda el replay, cuando le quite la marca
+        val confirmado = fireApiPayIn(amountCents, note, event.id, op.sessionId, quien, sucursal)
         if (confirmado != null) quitar(op, sucursal)
         return confirmado ?: event
     }
 
-    /**
-     * La entrada en el aparato, bajo [candadoDeLaEntrada]. Devuelve el id vigente de su caja y si ya se puede mandar: con la marca
-     * [PendingDrawerOp.sinFila] todavía puesta no se manda nunca (ver [reponerEntradasEncoladas]).
-     */
-    private suspend fun guardarEntrada(event: CashDrawerEventEntity, op: PendingDrawerOp, sucursal: String): Pair<String, Boolean> {
+    /** Una entrada ya en el aparato. Con la marca [PendingDrawerOp.sinFila] todavía puesta no se manda nunca ([reponerEntradasEncoladas]). */
+    private data class EntradaGuardada(val event: CashDrawerEventEntity, val op: PendingDrawerOp, val sePuedeMandar: Boolean)
+
+    /** La entrada en el aparato, bajo [candadoDeLaEntrada]: su operación (con el id con que viaja su caja), su fila y la marca quitada. */
+    private suspend fun guardarEntrada(event: CashDrawerEventEntity, op: PendingDrawerOp, sucursal: String): EntradaGuardada {
         val noSeGuardo = "No se pudo guardar la entrada en el aparato. Intenta de nuevo."
         if (!runCatching { encolar(op, sucursal) }.getOrDefault(false)) throw EntradaNoRegistrada(noSeGuardo)
         return try {
             val vigente = ponerFila(op, event, sucursal)
-            vigente to marcarConFila(op, sucursal)
+            EntradaGuardada(event, op.copy(sessionId = vigente), marcarConFila(op, sucursal))
         } catch (e: Exception) {
             Log.e(TAG, "❌ La fila de la entrada no se guardó: ${e.message}")
             // La fila antes que la cola: si una de las dos no se puede quitar, la operación sigue con su marca y la entrada se repone.
@@ -2699,7 +2709,9 @@ class CashDrawerRepository @Inject constructor(
      * 🔴 Una operación con la marca NUNCA se ha mandado (ni el primer POST ni el replay la mandan): el servidor no la pudo confirmar ni
      * cambiarle el id a su fila, así que buscarla por su llave local es exacto y reponerla no la cuenta dos veces (Codex r4 #1 y #2).
      */
-    private suspend fun reponerEntradasEncoladas(): Boolean = candadoDeLaEntrada.withLock {
+    private suspend fun reponerEntradasEncoladas(): Boolean = candadoDeLaEntrada.withLock { reponerConElCandado() }
+
+    private suspend fun reponerConElCandado(): Boolean {
         val sucursal = venueId
         var todas = true
         for (op in pendientesDe(sucursal)) {
@@ -2719,7 +2731,7 @@ class CashDrawerRepository @Inject constructor(
                 .onSuccess { marcarConFila(op, sucursal) }
                 .onFailure { todas = false; Log.e(TAG, "❌ No se repuso la entrada $id: ${it.message}") }
         }
-        todas
+        return todas
     }
 
     /**
