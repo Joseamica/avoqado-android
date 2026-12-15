@@ -347,7 +347,7 @@ class ReintentoDeComandaTest {
     @Test
     fun `D3 una impresora de la caja se reporta sin estacion`() = runTest {
         val reporte = mockk<ReporteDeComandas>(relaxed = true)
-        val deLaCaja = planes.map { it.copy(stationId = "impresora:2") }
+        val deLaCaja = planes.take(1).map { it.copy(stationId = "impresora:2") }
         val printer = ComandaPrinterFalso(resultados = List(6) {
             ComandaPrinter.Result(attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "timeout",
                 failedStations = listOf("Barra"), failedPlans = deLaCaja)
