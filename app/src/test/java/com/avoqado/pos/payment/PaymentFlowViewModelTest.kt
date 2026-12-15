@@ -3882,6 +3882,9 @@ class PaymentFlowViewModelTest {
         assertEquals(10_000, propinaDe())
         b.alAparecer()
         assertEquals("mientras B no pinte, el cliente sigue con A y sus toques", 10_000, propinaDe())
+        val propinaDeA = pantalla.content.value
+        b.startPaymentFlow(ventaDe(10_000), apertura = "C")
+        assertFalse("la propina de otra venta por lo mismo no es la misma (Codex r5 #1)", pantalla.sigueEnPantalla(propinaDeA))
         b.startPaymentFlow(ventaDe(15_000), apertura = "B")
         viewModel.volverALaVista() // un acuse relanza el arranque de A, que sigue debajo: no le gana a B (Codex r2 #4)
         assertEquals(15_000, propinaDe())

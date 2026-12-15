@@ -1957,7 +1957,7 @@ class PaymentFlowViewModel @Inject constructor(
         customerDisplay.show(
             when (st) {
                 is PaymentFlowState.CollectingRating ->
-                    com.avoqado.pos.customerdisplay.CustomerContent.Rating(st.amount)
+                    com.avoqado.pos.customerdisplay.CustomerContent.Rating(st.amount, de = this)
 
                 is PaymentFlowState.CollectingTip ->
                     com.avoqado.pos.customerdisplay.CustomerContent.Tip(
@@ -1965,6 +1965,7 @@ class PaymentFlowViewModel @Inject constructor(
                         // Montos ya calculados sobre la MISMA base que ve el cajero (sin IVA): ver tipCentsForPercent.
                         options = opcionesDePropinaDelCliente(),
                         selectedTipCents = null,
+                        de = this,
                     )
 
                 is PaymentFlowState.Confirming ->
@@ -5190,12 +5191,12 @@ class PaymentFlowViewModel @Inject constructor(
 
     /**
      * Se volvió a este cobro sin que empezara de nuevo (la misma apertura), o se cerró el que estaba encima. Un «Gracias» que el cliente
-     * ya vio no se repinta: revivía el formulario del ticket ya enviado (Codex r2 #5).
+     * ya vio no regresa: revivía el formulario del ticket ya enviado y tapaba el de quien acaba de pagar (Codex r2 #5, r5 #2).
      */
     override fun volverALaVista() {
         val st = _state.value
-        val yaLoVio = st is PaymentFlowState.Success && st === ultimoPintado
-        if (!yaLoVio) mirrorToCustomerDisplay(st)
+        if (st is PaymentFlowState.Success && ultimoPintado is PaymentFlowState.Success) return
+        mirrorToCustomerDisplay(st)
     }
 
     /** Después de la X: en «Cobrar» el carrito ya repintó y no hay nada que quitar; en las demás nadie lo hacía. */

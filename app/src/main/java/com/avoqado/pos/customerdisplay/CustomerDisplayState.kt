@@ -52,8 +52,11 @@ sealed interface CustomerContent {
             get() = cards.filter { it.ruleId in selectedRuleIds }.sumOf { it.displayPriceCents }
     }
 
-    /** Las estrellas: el cliente califica en SU pantalla. */
-    data class Rating(val amountCents: Int) : CustomerContent
+    /**
+     * Las estrellas: el cliente califica en SU pantalla. [de] = el cobro que las pide: las de otra venta por el mismo importe NO son las
+     * mismas (se vuelven a dibujar y un toque sobre las de antes no cuenta, ver [CustomerDisplayState.sigueEnPantalla]).
+     */
+    data class Rating(val amountCents: Int, val de: CobroALaVista? = null) : CustomerContent
 
     /**
      * Propina: el cliente elige en SU pantalla.
@@ -67,6 +70,8 @@ sealed interface CustomerContent {
         val amountCents: Int,
         val options: List<TipOption>,
         val selectedTipCents: Int?,
+        /** El cobro que la pide, como en [Rating]. */
+        val de: CobroALaVista? = null,
     ) : CustomerContent
 
     /** Total final confirmado; el cobro ocurre en la terminal. */
@@ -410,8 +415,8 @@ class CustomerDisplayState @Inject constructor() {
 
     /**
      * Un toque del cliente sólo cuenta si lo que tocó SIGUE en su pantalla: el que llega cuando la caja ya cambió de paso o de venta no
-     * avanza el cobro nuevo ni manda su ticket (Codex r3 #3, r4 #1 y #2). Por valor y no por instancia: dos pasos iguales no se
-     * vuelven a dibujar y por instancia sus botones quedarían muertos.
+     * avanza el cobro nuevo ni manda su ticket (Codex r3 #3, r4 #1 y #2, r5 #1). Por valor y no por instancia: dos pasos iguales del
+     * mismo cobro no se vuelven a dibujar y por instancia sus botones quedarían muertos.
      */
     fun sigueEnPantalla(dibujado: CustomerContent): Boolean = _content.value == dibujado
 
