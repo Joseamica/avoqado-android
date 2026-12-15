@@ -84,7 +84,10 @@ class SaldoAFavorCambioTest {
     }
 
     @Test fun `el alta desde el saldo a favor pide nombre y teléfono`() {
-        assertTrue(puedeGuardarCliente("Ana", "", "", "", requirePhone = false))
+        // hz:95925cb6:D3: el SERVIDOR siempre pidió teléfono o correo; sólo con nombre la tablet dejaba guardar y salía un error.
+        assertFalse(puedeGuardarCliente("Ana", "López", "", "", requirePhone = false))
+        assertTrue(puedeGuardarCliente("", "", "5512345678", "", requirePhone = false))
+        assertTrue(puedeGuardarCliente("", "", "", "ana@x.mx", requirePhone = false))
         assertFalse(puedeGuardarCliente("Ana", "", "", "", requirePhone = true))
         assertFalse(puedeGuardarCliente("", "", "5512345678", "", requirePhone = true))
         assertTrue(puedeGuardarCliente("", "López", "5512345678", "", requirePhone = true))

@@ -232,7 +232,8 @@ private fun TabletCashDrawerLayout(
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
-                viewModel.addPayIn(amountCents, note)
+                // Dos toques antes de que la hoja se vaya son UNA entrada: el segundo ya la encuentra cerrada.
+                if (showPayInSheet) viewModel.addPayIn(amountCents, note)
                 showPayInSheet = false
             },
             onDismiss = { showPayInSheet = false },
@@ -610,7 +611,8 @@ private fun PhoneCashDrawerLayout(
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
-                viewModel.addPayIn(amountCents, note)
+                // Dos toques antes de que la hoja se vaya son UNA entrada: el segundo ya la encuentra cerrada.
+                if (showPayInSheet) viewModel.addPayIn(amountCents, note)
                 showPayInSheet = false
             },
             onDismiss = { showPayInSheet = false },
