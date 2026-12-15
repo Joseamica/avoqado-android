@@ -297,9 +297,6 @@ class TableOrderViewModel @Inject constructor(
      */
     private val avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa =
         com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa(),
-    /** El único que reimprime lo pendiente (hz:d97109a2:D4). Hilt y Guice inyectan el singleton; el default es para las pruebas. */
-    private val replayDeComandas: com.avoqado.pos.printing.data.ReplayDeComandasPendientes =
-        com.avoqado.pos.printing.data.ReplayDeComandasPendientes(comandasPendientesStore, comandaDispatcher),
 ) : ViewModel() {
 
     /** D61: el cobro de la mesa vive aquí y no en la pantalla: sobrevive a girar el aparato (ver [CobroDeLaMesa]). */
@@ -3192,56 +3189,31 @@ class TableOrderViewModel @Inject constructor(
             com.avoqado.pos.tables.data.renglonDeCocinaDeRonda(conCategoriaDelCatalogo(line)).copy(orderItemId = llaveEnCocina(line.item.id, line.externalId))
         }
         val tiempo = course ?: "Inmediato"
-        val sello = "¡MARCHAR $tiempo!"
-        val marchados = comandasPendientesStore.yaMarchados()
-        val ids = courseItems.map { it.orderItemId }.toSet()
-        val nuevos = courseItems.filterNot { "${it.orderItemId}|$tiempo" in marchados }
-        // Algo de este tiempo sigue sin salir: se vuelve a mandar ESO, por el mismo ejecutor que el reloj. Mandar el tiempo completo
-        // le repetía la hoja a la estación que sí la recibió. Con productos nuevos además, salen los nuevos y el reloj sigue con lo otro.
-        val faltan = comandasPendientesStore.pendientes.value.mapNotNull { it.trabajo }
-            .filter { t -> sello in t.orderType && t.planes.any { p -> p.lines.any { l -> l.orderItemIds.any { it in ids } } } }
-        if (faltan.isNotEmpty() && nuevos.isEmpty()) {
-            viewModelScope.launch {
-                // Salir de la mesa a media hoja no puede dejarla impresa y todavía pendiente: el reloj la repetiría.
-                kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
-                    val estados = faltan.map { replayDeComandas.intentarAhora(solo = it) }
-                    val visto = estados.firstOrNull { it is com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio }
-                        ?: estados.takeIf { null !in it }?.first()
-                    if (visto == null) showMessage("$tiempo ya se está mandando a cocina") else avisarMarcha(session, tiempo, visto)
-                }
-            }
-            return
-        }
-        val enVuelo = comandaDispatcher.marchasEnVuelo
-        val clave = "${session.orderId}|$tiempo"
-        // Por todos sus ids: la mesa abierta sin red pudo sincronizar con la hoja en camino.
-        if (session.idsDeLaOrden.any { enVuelo["$it|$tiempo"]?.isActive == true }) {
+        // Otro toque manda otra vez el tiempo completo, como siempre, y la hoja lo dice con su hora: la caja no puede saber qué vio la
+        // cocina, y un platillo repetido se nota; uno que no salió, no (founder, 15-dic; `direccion.md` de la tarjeta).
+        val turno = comandasPendientesStore.tomarMarcha(
+            com.avoqado.pos.printing.data.TrabajoPendiente.llavesDeMarcha(tiempo, courseItems.map { it.orderItemId }),
+        ) ?: run {
             showMessage("$tiempo ya se está mandando a cocina")
             return
         }
-        // Ya había salido todo: es otra hoja de lo mismo y lo dice, para que la cocina no lo prepare dos veces.
-        val repetida = nuevos.isEmpty()
-        val envio = nuevos.ifEmpty { courseItems }
-        val marcas = envio.map { "${it.orderItemId}|$tiempo" }.toSet()
-        // Con esto sale sólo si no salió en el momento (la vuelve a mandar el reloj, otro toque o la app al reabrirse).
-        val atrasada = listOf(
-            com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + "ATRASADA · se pidió a las " +
-                com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm")),
-        )
+        val negrita = com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
+        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        // Con esto sale sólo si no salió en el momento (la vuelve a mandar el reloj o la app al reabrirse).
+        val atrasada = listOf("${negrita}TIEMPO COMPLETO", "${negrita}ATRASADA · se pidió a las $hora")
         val apartado = java.util.concurrent.atomic.AtomicReference<com.avoqado.pos.printing.data.TrabajoPendiente?>()
-        val job = comandaDispatcher.despacharEnFondo(
+        comandaDispatcher.despacharEnFondo(
             venueId = vId,
             orderNumber = session.orderNumber,
             pedidos = listOf(
                 com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
-                    lines = envio,
-                    orderType = "${session.etiqueta} · $sello" + if (repetida) " · REIMPRESIÓN" else "",
+                    lines = courseItems,
+                    orderType = "${session.etiqueta} · ¡MARCHAR $tiempo!",
                     omitirSinComanda = true,
+                    encabezado = listOf("${negrita}TIEMPO COMPLETO · $hora"),
                     // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir sigue pendiente lo que falta.
                     alFaltar = { t ->
-                        val hoja = t.copy(encabezado = atrasada)
-                        // Primero la marca: si la app muere entre las dos, otro toque saca todo con «REIMPRESIÓN», nunca dos hojas sin decirlo.
-                        if (apartado.get() == null) comandasPendientesStore.marcarMarchados(marcas)
+                        val hoja = t.copy(encabezado = atrasada, marcha = tiempo)
                         comandasPendientesStore.apartar(hoja, reemplaza = apartado.getAndSet(hoja))
                     },
                 ),
@@ -3251,25 +3223,12 @@ class TableOrderViewModel @Inject constructor(
                 var visto = estado
                 if (estado !is com.avoqado.pos.printing.data.EstadoDeComanda.Insistiendo) {
                     visto = cerrarMarcha(apartado.get(), estado, atrasada)
-                    // Lo que no salió ni va a salir (su estación no tiene impresora) no cuenta como marchado: el siguiente toque lo manda.
-                    // Si es reimpresión, la primera sí salió: se sigue sabiendo.
-                    val noSalio = visto as? com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio
-                    val sinHoja = when {
-                        repetida || visto is com.avoqado.pos.printing.data.EstadoDeComanda.Salio -> emptySet()
-                        noSalio != null && (noSalio.trabajo != null || noSalio.algoSalio) ->
-                            (estado as com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio).saltados
-                                .flatMap { p -> p.lines.flatMap { it.orderItemIds } }.map { "$it|$tiempo" }.toSet()
-                        else -> marcas
-                    }
-                    comandasPendientesStore.desmarcarMarchados(sinHoja)
                     // Ya hay respuesta: otro toque vuelve a servir aunque el reporte al SERVIDOR siga en camino (hasta 5 s sin internet).
-                    enVuelo.remove(clave)
+                    comandasPendientesStore.soltarMarcha(turno)
                 }
-                avisarMarcha(session, tiempo, visto, repetida)
+                avisarMarcha(session, tiempo, visto)
             },
-        )
-        enVuelo[clave] = job
-        job.invokeOnCompletion { enVuelo.remove(clave, job) }
+        ).invokeOnCompletion { comandasPendientesStore.soltarMarcha(turno) }
     }
 
     /** Deja en la libreta sólo lo que de verdad falta de la hoja [apartado]. @return el estado con el trabajo que quedó guardado. */
@@ -3282,7 +3241,7 @@ class TableOrderViewModel @Inject constructor(
         val falta = (estado as? com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio)
             // Sin impresora no hay qué reintentar. Sin trabajo por otra causa (tronó a media hoja) se conserva la completa.
             ?.takeIf { it.causa != com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SIN_IMPRESORA }
-            ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = atrasada) ?: apartado) }
+            ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = atrasada, marcha = apartado.marcha) ?: apartado) }
         if (falta == null) comandasPendientesStore.soltarSi(apartado) else comandasPendientesStore.reemplazar(apartado, falta)
         return falta ?: estado
     }
@@ -3292,7 +3251,6 @@ class TableOrderViewModel @Inject constructor(
         cuenta: TableSession.Active,
         tiempo: String,
         estado: com.avoqado.pos.printing.data.EstadoDeComanda,
-        repetida: Boolean = false,
     ) {
         if (estado is com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio && !estado.sinImpresoraDeCocina) {
             decirQueNoSalio(estado)
@@ -3305,7 +3263,7 @@ class TableOrderViewModel @Inject constructor(
             if (tableSession.current()?.let { cuenta.orderId !in it.idsDeLaOrden } == true) return@launch
             when (estado) {
                 is com.avoqado.pos.printing.data.EstadoDeComanda.Salio ->
-                    showMessage(if (repetida) "Se reimprimió $tiempo en cocina" else "¡Marchando $tiempo!")
+                    showMessage("¡Marchando $tiempo!")
                 is com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda ->
                     showMessage(com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
                 // Sólo al empezar a insistir: repetirlo en cada intento reabriría el aviso que el mesero ya cerró.

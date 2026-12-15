@@ -122,7 +122,17 @@ data class TrabajoPendiente(
     val orderId: String?,
     /** Líneas extra del ticket (pedido en línea). Con default `null`: un trabajo guardado antes de este campo se lee igual. */
     val encabezado: List<String>? = null,
-)
+    /** hz:d97109a2:D4: el tiempo que se marchó («Plato fuerte»); `null` = no es un «¡MARCHAR!». */
+    val marcha: String? = null,
+) {
+    /** Cómo se reconoce una marcha: por sus renglones y su tiempo (el id de la cuenta cambia al sincronizar). Vacío si no lo es. */
+    val llavesDeMarcha: Set<String>
+        get() = marcha?.let { t -> llavesDeMarcha(t, planes.flatMap { p -> p.lines.flatMap { it.orderItemIds } }) }.orEmpty()
+
+    companion object {
+        fun llavesDeMarcha(tiempo: String, renglones: List<String>): Set<String> = renglones.map { "$it|$tiempo" }.toSet()
+    }
+}
 
 /**
  * Insiste con las comandas que no salieron.
@@ -211,6 +221,8 @@ class ReintentoDeComanda @Inject constructor(
          * espera. Así, si la app muere mientras insiste, la estación que ya imprimió no recibe otra.
          */
         alFaltar: ((TrabajoPendiente) -> Unit)? = null,
+        /** Ver [TrabajoPendiente.marcha]: un reintento no la pierde. */
+        marcha: String? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -225,6 +237,7 @@ class ReintentoDeComanda @Inject constructor(
             venueId = venueId,
             orderId = orderId,
             encabezado = encabezado,
+            marcha = marcha,
         )
         alFaltar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
         var pendientes = plans
@@ -351,5 +364,6 @@ class ReintentoDeComanda @Inject constructor(
         saltadasPrevias = trabajo.saltadas,
         alCambiarEstado = alCambiarEstado,
         encabezado = trabajo.encabezado,
+        marcha = trabajo.marcha,
     )
 }

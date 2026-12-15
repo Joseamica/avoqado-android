@@ -77,16 +77,15 @@ class ReplayDeComandasPendientes @Inject constructor(
      * @return el estado del intento de la MÁS RECIENTE (la que el aviso enseña), o `null` si no había nada que mandar
      *   (o si otro intento estaba en curso — el candado no espera: si el reloj ya está adentro, el toque del cajero no
      *   encola un segundo envío).
-     * @param solo si se da, sólo esa comanda (hz:d97109a2:D4: otro «¡MARCHAR!» de un tiempo que sigue pendiente).
      */
-    suspend fun intentarAhora(solo: TrabajoPendiente? = null): EstadoDeComanda? {
+    suspend fun intentarAhora(): EstadoDeComanda? {
         if (!candado.tryLock()) {
             Log.d(TAG, "Ya hay un intento en curso — este se omite en vez de duplicar")
             return null
         }
         try {
             // `vigentes`, no `pendientes.value`: con la app abierta más de 8 h la comanda vence aquí también (Codex D11 r1 #3).
-            val trabajos = store.vigentes().mapNotNull { it.trabajo }.filter { solo == null || it == solo }
+            val trabajos = store.vigentes().mapNotNull { it.trabajo }
             var ultimo: EstadoDeComanda? = null
             for (trabajo in trabajos) {
                 if (!store.sigueVigente(trabajo)) continue
@@ -96,8 +95,15 @@ class ReplayDeComandasPendientes @Inject constructor(
                 trabajo.venueId?.let { comandaDispatcher.refrescarConfig(it) }
                 // 🔴 Otra vez, DESPUÉS del refresco y de las anteriores, que pueden tardar (Codex D1 r1 #3, #5 y #6): una
                 // persona pudo resolverla («Ya la canté»), pudo vencer, o cambiaron de sucursal y la config ya es de otra.
-                if (!store.sigueVigente(trabajo)) continue
-                ultimo = intentarUna(trabajo)
+                // hz:d97109a2:D4: si el mesero está marchando ese mismo tiempo, su hoja ya lleva esto. El turno se pide ANTES de la última
+                // revisión: si la suya acaba de ocupar el lugar de ésta, aquí ya no está.
+                val turno = store.tomarMarcha(trabajo.llavesDeMarcha) ?: continue
+                try {
+                    if (!store.sigueVigente(trabajo)) continue
+                    ultimo = intentarUna(trabajo)
+                } finally {
+                    store.soltarMarcha(turno)
+                }
             }
             return ultimo
         } finally {

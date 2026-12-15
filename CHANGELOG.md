@@ -54,8 +54,9 @@
   cuando salió. Si la impresora no contesta, avisa «Todavía no sale la comanda de: Cocina» y sigue insistiendo un par de minutos; si no salió,
   dice «No salió la comanda de: Cocina» y la guarda para imprimirla cuando la impresora vuelva, igual que una ronda. Regresar al plano
   no la cancela, y tocar otra vez mientras va en camino no saca otra hoja. La hoja queda guardada antes de imprimir: si la app se cierra,
-  sale al volver a abrirla. Otro toque manda sólo a la estación que falta; si hay platos nuevos en el tiempo, salen sólo ésos; si ya había
-  salido todo, la hoja dice «REIMPRESIÓN»; y la que sale tarde dice «ATRASADA · se pidió a las 14:07». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  sale al volver a abrirla. Cada toque manda el tiempo completo, como siempre, y ahora la hoja lo dice: «TIEMPO COMPLETO · 14:07». La que sale
+  tarde dice «ATRASADA · se pidió a las 14:07», y un toque nuevo ocupa el lugar de la pendiente: la caja no repite las dos. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **«¡MARCHAR!» ya funciona con lo que sigue «Por sincronizar» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D4).** Sin internet, la ronda salía
   en cocina pero su tiempo no traía el «…», y no se podía marchar hasta que volviera la red. Ahora la tarjeta «Por sincronizar — enviado a
   cocina» va por tiempo, cada uno con su «…»: «¡MARCHAR!» imprime la hoja con el folio, los platillos, las notas y la estación de su ronda, y

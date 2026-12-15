@@ -293,10 +293,20 @@ class ComandasPendientesStore @Inject constructor(
      * Apunta [trabajo] en disco ANTES de imprimirlo (hz:d97109a2:D4); con [reemplaza], es lo que queda de esa misma hoja. Al
      * terminar, quien lo apartó llama a [soltarSi] (ya no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se
      * enseña ni lo toma el reloj.
+     *
+     * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva ocupa el lugar de la que seguía pendiente, en la MISMA escritura, y sólo si trae
+     * todos sus renglones. Si alguno ya no viene (lo movieron a otra cuenta), la vieja se queda con su aviso: repetido, nunca perdido.
      */
     fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
         synchronized(cerrojo) {
             asegurarLeido(ahora)
+            if (reemplaza == null) {
+                val llaves = trabajo.llavesDeMarcha
+                entradas = entradas.filterNot { e ->
+                    val suyas = e.estado.trabajo?.llavesDeMarcha.orEmpty()
+                    e.venueId == trabajo.venueId && suyas.isNotEmpty() && llaves.containsAll(suyas)
+                }
+            }
             if (entradas.any { it.estado.trabajo == trabajo }) return
             val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
             if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
@@ -310,6 +320,7 @@ class ComandasPendientesStore @Inject constructor(
                 entradas + nuevaEntrada(aviso, ahora, trabajo.venueId, aqui = true).copy(enCurso = true)
             }
             persistir(ahora)
+            publicar()
         }
     }
 
@@ -514,24 +525,18 @@ class ComandasPendientesStore @Inject constructor(
         c.venueId == trabajo.venueId && c.orderNumber == trabajo.orderNumber && trabajo.planes.all { it in c.planes }
     }
 
-    private val marchados: LinkedHashSet<String> by lazy { LinkedHashSet(runCatching { almacen.leerMarchados() }.getOrDefault(emptyList())) }
+    private val turnos = HashMap<String, Any>()
 
     /**
-     * Los renglones que ya se marcharon («renglón|tiempo», hz:d97109a2:D4), también tras reabrir la app: otro toque manda sólo lo
-     * nuevo, o todo marcado «REIMPRESIÓN». ponytail: guarda los últimos [MARCHADOS_MAX], más de un día de un restaurante.
+     * hz:d97109a2:D4: un «¡MARCHAR!» lo imprime UNO a la vez —el toque del mesero, el reloj o «Volver a imprimir»—, también si sale de
+     * la mesa y vuelve a entrar. @return el turno para [soltarMarcha], o `null` si algo de [llaves] ya se está imprimiendo.
      */
-    fun yaMarchados(): Set<String> = synchronized(cerrojo) { marchados.toSet() }
+    fun tomarMarcha(llaves: Set<String>): Any? = synchronized(turnos) {
+        if (llaves.any { it in turnos }) null else Any().also { turno -> llaves.forEach { turnos[it] = turno } }
+    }
 
-    fun marcarMarchados(llaves: Set<String>) = cambiarMarchados { it.removeAll(llaves); it.addAll(llaves) }
-
-    fun desmarcarMarchados(llaves: Set<String>) = cambiarMarchados { it.removeAll(llaves) }
-
-    private fun cambiarMarchados(cambio: (LinkedHashSet<String>) -> Boolean) {
-        synchronized(cerrojo) {
-            if (!cambio(marchados)) return
-            while (marchados.size > MARCHADOS_MAX) marchados.remove(marchados.first())
-            runCatching { almacen.escribirMarchados(marchados.toList()) }
-        }
+    fun soltarMarcha(turno: Any) {
+        synchronized(turnos) { turnos.values.removeAll { it === turno } }
     }
 
     /** Vacía la libreta entera, en memoria y en disco (todas las sucursales). Lo normal es soltar UNA: [soltarSi]. */
@@ -549,7 +554,6 @@ class ComandasPendientesStore @Inject constructor(
         const val TAG = "ComandasPendientes"
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
-        const val MARCHADOS_MAX = 1_000
     }
 }
 
@@ -559,9 +563,6 @@ interface AlmacenDeTexto {
     /** @return `true` si de verdad quedó en disco — ver la nota de `commit()` vs `apply()`. */
     fun escribir(texto: String): Boolean
     fun borrar()
-    /** Sólo la libreta de comandas los guarda. Ver [ComandasPendientesStore.yaMarchados]. */
-    fun leerMarchados(): List<String> = emptyList()
-    fun escribirMarchados(llaves: List<String>) = Unit
 }
 
 class PrefsComoAlmacen(context: Context) : AlmacenDeTexto {
@@ -574,6 +575,4 @@ class PrefsComoAlmacen(context: Context) : AlmacenDeTexto {
     // del camino del cobro. Devuelve si de verdad quedó guardado.
     override fun escribir(texto: String): Boolean = prefs.edit().putString("ultima_no_salio", texto).commit()
     override fun borrar() { prefs.edit().remove("ultima_no_salio").commit() }
-    override fun leerMarchados(): List<String> = prefs.getString("marchados", null)?.lines().orEmpty()
-    override fun escribirMarchados(llaves: List<String>) { prefs.edit().putString("marchados", llaves.joinToString("\n")).commit() }
 }

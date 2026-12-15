@@ -113,12 +113,6 @@ class ComandaDispatcher @Inject constructor(
 ) {
 
     /**
-     * hz:d97109a2:D4: los «¡MARCHAR!» de Mesas que van en camino, por cuenta y tiempo. Viven aquí, como su despacho: si el mesero
-     * sale de la mesa y vuelve a entrar, otro toque tampoco saca otra hoja.
-     */
-    val marchasEnVuelo = java.util.concurrent.ConcurrentHashMap<String, Job>()
-
-    /**
      * Etapa 3 del KDS (3.4): el ámbito de los despachos que NO pueden depender de una pantalla. Esta clase es
      * `@Singleton`, así que vive con la app. `Dispatchers.Default` y no `Main`: la impresión ya salta a su hilo, y así
      * las pruebas de JVM no necesitan un `Main` falso. El manejador sólo registra: `dispatch` no lanza por contrato,
@@ -145,6 +139,8 @@ class ComandaDispatcher @Inject constructor(
         val omitirSinComanda: Boolean = false,
         /** Lo que falta de esta hoja, antes de cada intento. Ver [ReintentoDeComanda.insistir]. */
         val alFaltar: ((TrabajoPendiente) -> Unit)? = null,
+        /** Líneas extra de la hoja. Ver [dispatch]. */
+        val encabezado: List<String>? = null,
     )
 
     /**
@@ -177,7 +173,10 @@ class ComandaDispatcher @Inject constructor(
         // un tiempo «sólo impresora» no tiene fila en disco, detenerlo sería perderlo.
         val configDeLaRonda = guardada?.config ?: configCongelada ?: run {
             venueId?.let { printConfigRepository.refreshConTope(it) }
-            printConfigRepository.getCurrentConfig()
+            // hz:d97109a2:D4 (Codex r7 #6): la hoja que se guarda en disco lleva las estaciones de SU sucursal, aunque la caja ya esté en otra.
+            venueId?.takeIf { pedidos.any { p -> p.alFaltar != null } }?.let { v ->
+                try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            } ?: printConfigRepository.getCurrentConfig()
         }
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
@@ -210,6 +209,7 @@ class ComandaDispatcher @Inject constructor(
                     noMarcar = noMarcar,
                     omitirSinComanda = pedido.omitirSinComanda,
                     alFaltar = pedido.alFaltar,
+                    encabezado = pedido.encabezado,
                 )
             } catch (e: CancellationException) {
                 throw e
