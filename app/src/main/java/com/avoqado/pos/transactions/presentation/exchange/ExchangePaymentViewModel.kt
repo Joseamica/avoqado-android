@@ -68,6 +68,16 @@ internal fun motivoAlGuardarTelefono(e: Throwable): String = when {
     else -> null
 } ?: "No se pudo guardar el cliente. Intenta de nuevo."
 
+/**
+ * hz:a3cf9914:D28: «Crear cliente» al escoger a quién se abona el saldo (Devolución a saldo y Cambio). Con el permiso, como
+ * siempre; sin él, con candado si quien está puede VER clientes y el negocio prendió el PIN de gerente; si no, escondido.
+ */
+internal fun crearClienteDelSaldo(role: RoleManager, pinPrendido: Boolean): com.avoqado.pos.core.domain.ActionVisibility = when {
+    role.hasVenuePermission("customers:create") -> com.avoqado.pos.core.domain.ActionVisibility.ALLOWED
+    !role.hasVenuePermission("customers:read") -> com.avoqado.pos.core.domain.ActionVisibility.HIDDEN
+    else -> role.visibilityOf(false, pinPrendido)
+}
+
 /** Screen lifecycle only; submission and terminal service retain ownership of financial outcomes. */
 @HiltViewModel
 class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepository, private val store: ExchangePendingStore,
@@ -115,6 +125,9 @@ class ExchangePaymentViewModel @Inject constructor(repository: ExchangeRepositor
     private val _storeCreditCustomer = MutableStateFlow<ExchangeStoreCreditCustomer?>(null)
     val storeCreditCustomer = _storeCreditCustomer.asStateFlow()
     val canCreateCustomer: Boolean get() = role.hasVenuePermission("customers:create")
+    /** hz:a3cf9914:D28: «Crear cliente» al escoger a quién se abona; con candado pide el PIN al tocar. */
+    val crearCliente: com.avoqado.pos.core.domain.ActionVisibility
+        get() = crearClienteDelSaldo(role, settings.managerPinOverrideEnabled.value)
     /** La ficha completa del cliente escogido con «Cambiar» (para guardarle el teléfono sin perder sus otros datos). */
     private var storeCreditRecord: Customer? = null
     private var venue: String? = null

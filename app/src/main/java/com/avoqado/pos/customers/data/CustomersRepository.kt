@@ -3,6 +3,11 @@ package com.avoqado.pos.customers.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.AutorizacionDeApertura
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
 import com.avoqado.pos.customers.data.model.CreateCustomerResponse
 import com.avoqado.pos.customers.data.model.Customer
@@ -23,6 +28,9 @@ import javax.inject.Singleton
 
 /** El servidor contestó, y dijo que no ([codigo] = status HTTP). Lo distingue de un fallo de red. */
 class RechazoAlEditarCliente(val codigo: Int, mensaje: String) : Exception(mensaje)
+
+/** hz:a3cf9914:D28: el 403 renovable de `customers:create` con candado. Sólo va del repositorio al ViewModel; la pantalla nunca lo ve. */
+data object AltaPinOtraVez : Exception("Se necesita autorización")
 
 @Singleton
 class CustomersRepository @Inject constructor(
@@ -139,7 +147,11 @@ class CustomersRepository @Inject constructor(
         }
     }
 
-    suspend fun createCustomer(request: CreateCustomerRequest): Result<Customer> {
+    /**
+     * @param autorizacion hz:a3cf9914:D28: la de un «Crear cliente» con candado. Con ella la petición sale con el sello de la
+     *   apertura, su token y `LOCAL_ERROR` (el interceptor no abre su teclado) y el 403 se clasifica aquí. Sin ella, como siempre.
+     */
+    suspend fun createCustomer(request: CreateCustomerRequest, autorizacion: AutorizacionDeApertura? = null): Result<Customer> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
 
         return try {
@@ -149,6 +161,12 @@ class CustomersRepository @Inject constructor(
             val httpRequest = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venueId/customers")
                 .post(requestBody)
+                .apply {
+                    autorizacion?.let { a ->
+                        header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").conSello(a.sello)
+                        a.token?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) }
+                    }
+                }
                 .build()
 
             val (code, body) = withContext(Dispatchers.IO) {
@@ -165,6 +183,15 @@ class CustomersRepository @Inject constructor(
                     Result.success(customer)
                 } else {
                     Result.failure(Exception("Respuesta inválida del servidor"))
+                }
+            } else if (code == 403 && autorizacion != null) {
+                // Con candado el 403 no pasa por el teclado del interceptor: el renovable de ESTE permiso pide el PIN otra vez;
+                // cualquier otro (plan, acceso, otro permiso) es el rojo del formulario, con el texto del SERVIDOR.
+                Log.e("👤", "Create customer failed: $code - $body")
+                if (RespuestaProhibida.esRenovable(body, PERMISO_CREAR)) {
+                    Result.failure(AltaPinOtraVez)
+                } else {
+                    Result.failure(Exception(ServerErrorText.fromResponseBody(body, "Error al crear cliente")))
                 }
             } else {
                 Log.e("👤", "Create customer failed: $code - $body")
@@ -260,6 +287,9 @@ class CustomersRepository @Inject constructor(
     }
 
     companion object {
+        /** El permiso de dar de alta un cliente (`mobile.routes.ts`, `checkPermission('customers:create')`). */
+        const val PERMISO_CREAR = "customers:create"
+
         /** Lo que pide cada búsqueda. El servidor topa en 100. */
         const val PAGE_SIZE = 50
 
