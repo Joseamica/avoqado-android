@@ -200,7 +200,10 @@ class AltaConCandadoRedTest {
     fun `sin candado, un 403 es No se pudo crear el cliente por el camino de siempre`() {
         server.enqueue(prohibido(renovable))
         val t = guardarYEsperar(vm())
-        assertEquals("el rojo de siempre del formulario", "Error al crear cliente", t.error)
+        assertEquals(
+            "el rojo del formulario dice qué falta",
+            "No tienes permiso para hacer esto. Pídele a un administrador que te active «dar de alta un cliente».", t.error,
+        )
         assertFalse(t.sinAutorizar)
         assertEquals("el interceptor pide su PIN como hoy", 1, coordinador.esperas)
         val req = siguiente()

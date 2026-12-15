@@ -6,6 +6,7 @@ import com.avoqado.pos.auth.data.model.UserData
 import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.bloqueo.VerificadorDePinTest
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
 import io.mockk.coEvery
@@ -56,6 +57,28 @@ class EntradaSinDiscoTest {
         assertTrue(almacen.guardarPermisosDeLaSesionSi(almacen.generacion, "venue-1", listOf("orders:read")))
         assertEquals(listOf("orders:read"), almacen.venuePermissions)
         assertTrue(almacen.listaDePermisosVigente)
+    }
+
+    /**
+     * hz:b258abec:D1: cada escritura puede fallar por su cuenta (en WINDOWS, un antivirus suelta el archivo entre dos). Lo que llega al
+     * disco es la sucursal anterior completa o la nueva completa, nunca la nueva con el rol, los permisos o el PIN de la otra.
+     */
+    @Test fun `P1 el cambio de sucursal llega al disco de un golpe`() {
+        val escrituras = mutableListOf<Map<String, String?>>()
+        val (almacen, values) = VerificadorDePinTest.AlmacenDePrueba.nuevo(escrituras)
+        values["userId"] = "staff-ana"
+        almacen.switchVenue(StoredVenue("v-a", "A", role = "OWNER", permissions = listOf("de-a"), permisosVigentes = true))
+        almacen.managerPinOverrideEnabled = true
+        val deA = values.toMap()
+        escrituras.clear()
+
+        almacen.switchVenue(StoredVenue("v-b", "B", role = "WAITER", permissions = listOf("de-b")))
+
+        val deB = values.toMap()
+        assertEquals("v-b", deB["venueId"])
+        assertEquals("WAITER", almacen.userRole)
+        assertFalse(almacen.managerPinOverrideEnabled)
+        assertTrue("quedó a medias: ${escrituras.filter { it != deA && it != deB }}", escrituras.all { it == deA || it == deB })
     }
 
     private fun repositorio(almacen: SecureStorage) = AuthRepository(

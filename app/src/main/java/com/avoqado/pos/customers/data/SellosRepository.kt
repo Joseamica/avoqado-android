@@ -3,6 +3,7 @@ package com.avoqado.pos.customers.data
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.AutorizacionDeApertura
+import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.network.ServerErrorText
@@ -19,10 +20,8 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -44,6 +43,9 @@ sealed interface ResultadoDeAjuste {
     data class Cambio(val stampsEarned: Int) : ResultadoDeAjuste
     data object Apagado : ResultadoDeAjuste
     data object SinRed : ResultadoDeAjuste
+
+    /** hz:95925cb6:D3: se mandó y no sabemos si quedó. El diálogo sigue abierto, en gris; repetirlo contesta lo que ya se hizo. */
+    data object SinConfirmar : ResultadoDeAjuste
     data class Error(val mensaje: String) : ResultadoDeAjuste
 
     /** hz:a3cf9914:D28: con candado, el teclado se canceló o el PIN renovado tampoco sirvió. El diálogo sigue abierto, en gris. */
@@ -62,6 +64,7 @@ class SellosRepository @Inject constructor(
     private val client: OkHttpClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val envio = EnvioConLlave(client)
 
     /** Seam de pruebas: apuntar a un MockWebServer. */
     internal var baseUrl: String = ApiConstants.BASE_URL
@@ -121,18 +124,22 @@ class SellosRepository @Inject constructor(
                 put("expectedStampsRequired", vista.stampsRequired)
                 put("reason", motivo.trim())
             }.toString()
-            val req = Request.Builder().url(u).post(payload.toRequestBody("application/json".toMediaType())).apply {
-                autorizacion?.let { a ->
-                    header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").conSello(a.sello)
-                    a.token?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) }
-                }
-            }.build()
-            val (code, body) = ejecutar(req)
-            val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
-            if (code in 200..299 && obj != null) {
+            val desenlace = envio.post(u, payload, confirma = { totalAjustado(it) != null }) {
+                // hz:95925cb6:D3: la repetición también sale sólo con la sesión de quien tocó «Guardar».
+                conSello(autorizacion?.sello ?: secureStorage.generacion)
+                if (autorizacion != null) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+                autorizacion?.token?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) }
+            }
+            val (code, body) = when (desenlace) {
+                EnvioConLlave.Desenlace.NuncaSalio -> return ResultadoDeAjuste.SinRed
+                EnvioConLlave.Desenlace.SinConfirmar -> return ResultadoDeAjuste.SinConfirmar
+                is EnvioConLlave.Desenlace.Respondio -> desenlace
+            }
+            val obj = objeto(body)
+            if (code in 200..299) {
                 ResultadoDeAjuste.Hecho(
-                    to = obj["to"]?.jsonPrimitive?.intOrNull ?: total,
-                    completed = obj["completed"]?.jsonPrimitive?.contentOrNull == "true",
+                    to = totalAjustado(body) ?: return ResultadoDeAjuste.SinConfirmar,
+                    completed = obj?.get("completed")?.jsonPrimitive?.contentOrNull == "true",
                 )
             } else if (code == 403 && autorizacion != null) {
                 // Con candado el 403 no pasa por el teclado del interceptor: el renovable de ESTE permiso pide el PIN otra vez;
@@ -147,8 +154,6 @@ class SellosRepository @Inject constructor(
             }
         } catch (e: SesionCambiada) {
             ResultadoDeAjuste.SinAutorizar // con candado ya entró otra persona: no es falta de red
-        } catch (e: IOException) {
-            ResultadoDeAjuste.SinRed
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -160,6 +165,11 @@ class SellosRepository @Inject constructor(
         /** El permiso de ajustar sellos a mano (`mobile.routes.ts`, `checkPermission('loyalty:adjust')`). */
         const val PERMISO = "loyalty:adjust"
     }
+
+    private fun objeto(body: String): JsonObject? = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
+
+    /** El total que quedó, según el SERVIDOR; null = eso no lo contestó la ruta de ajustar. */
+    private fun totalAjustado(body: String): Int? = runCatching { objeto(body)?.get("to")?.jsonPrimitive?.intOrNull }.getOrNull()
 
     private fun errorDe(code: Int, obj: JsonObject?): ResultadoDeAjuste {
         val c = obj?.get("code")?.jsonPrimitive?.contentOrNull

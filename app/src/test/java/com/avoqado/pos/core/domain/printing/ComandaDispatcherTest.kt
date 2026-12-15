@@ -111,7 +111,7 @@ class ComandaDispatcherTest {
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         coEvery { printConfigRepository.refreshConTope(any(), any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns sinEstaciones
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
         coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
         coEvery { entrega.entregar(any(), any()) } returns emptySet()
@@ -128,6 +128,28 @@ class ComandaDispatcherTest {
             ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
             printerService,
         )
+    }
+
+    // MARK: - hz:d97109a2:D3: sin estaciones, sólo las ventas del POS salen en cada impresora de cocina
+
+    private suspend fun copiasPedidas(omitirSinComanda: Boolean, callarSinCocina: Boolean? = null): Map<String?, Int> {
+        val copias = slot<Map<String?, Int>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), capture(copias), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+        dispatcher.dispatch(
+            venueId = "venue-1", lines = listOf(taco), orderNumber = "1234", orderType = "En tienda",
+            omitirSinComanda = omitirSinComanda, callarSinCocina = callarSinCocina,
+        )
+        return copias.captured
+    }
+
+    @Test
+    fun `D3 la venta del POS se reparte y en linea o reparto piden una sola hoja, como siempre`() = runTest {
+        assertEquals("venta del POS", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = true))
+        assertEquals("pedido en línea", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = false))
+        assertEquals("reparto", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = true, callarSinCocina = false))
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        assertEquals("con estaciones, lo de siempre", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = false))
     }
 
     // MARK: - No regresión: el camino POST-PAGO del mostrador
@@ -209,7 +231,7 @@ class ComandaDispatcherTest {
     @Test
     fun `sin estaciones y sin fallback legado se rutea igual`() = runTest {
         val plansSlot = slot<List<TicketPlan>>()
-        coEvery { comandaPrinter.printComandas(capture(plansSlot), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(capture(plansSlot), any(), any(), any(), any(), copiasPendientes = any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         dispatcher.dispatch(
@@ -219,7 +241,7 @@ class ComandaDispatcherTest {
             orderType = "Mesa 8",
         )
 
-        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), sinEstaciones, "M-8", "Mesa 8", null) }
+        coVerify(exactly = 1) { comandaPrinter.printComandas(any(), sinEstaciones, "M-8", "Mesa 8", null, copiasPendientes = any()) }
         coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
         assertNull(plansSlot.captured.single().stationId)
     }
@@ -542,7 +564,7 @@ class ComandaDispatcherTest {
 
         assertTrue(impreso)
         coVerify(exactly = 1) {
-            comandaPrinter.printComandas(any(), sinEstaciones, "9470000015", "Vale de área", null)
+            comandaPrinter.printComandas(any(), sinEstaciones, "9470000015", "Vale de área", null, copiasPendientes = any())
         }
         coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
     }
@@ -2045,7 +2067,7 @@ class ComandaDispatcherTest {
         val sinCocina = PrintConfig(stations = listOf(tiendaSinComanda, StationInfo(id = "st_off", name = "Off", printerId = null, active = false)))
         every { printConfigRepository.getCurrentConfig() } returns sinCocina
         every { printerService.savedPrinters } returns MutableStateFlow(emptyList())
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), copiasPendientes = any()) } returns
             ComandaPrinter.Result(attempted = 0, printed = 0, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("SIN ESTACIÓN"))
         suspend fun estado(callar: Boolean?) = (
             if (callar == null) {
