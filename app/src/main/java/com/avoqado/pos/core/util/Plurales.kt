@@ -11,9 +11,9 @@ package com.avoqado.pos.core.util
  */
 object Plurales {
 
-    /** "1 artículo" · "3 artículos" · "0 artículos" */
+    /** "1 producto" · "3 productos" · "0 productos" */
     fun articulos(cantidad: Int): String =
-        if (cantidad == 1) "1 artículo" else "$cantidad artículos"
+        if (cantidad == 1) "1 producto" else "$cantidad productos"
 
     /**
      * Lo que dice un pedido de la lista. Un cobro de importe libre (teclado, sin productos) crea un

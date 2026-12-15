@@ -569,7 +569,7 @@ fun IssueRefundSheet(
                     horizontalArrangement = Arrangement.spacedBy(spacing.sm),
                 ) {
                     TabPill(
-                        label = "Reembolsar artículos",
+                        label = "Reembolsar productos",
                         active = tab == RefundTab.ITEMS,
                         modifier = Modifier.weight(1f),
                         enabled = transaction.items.isNotEmpty(),
@@ -934,7 +934,7 @@ fun IssueRefundSheet(
                     necesitaRed && (!conectado || !servidor) -> com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED
                     soloCompleto && enTerminal -> "Abre el reembolso en la terminal."
                     amountToRefund <= 0.0 -> if (tab == RefundTab.ITEMS) {
-                        "Selecciona al menos un artículo."
+                        "Selecciona al menos un producto."
                     } else {
                         "Escribe el importe a reembolsar."
                     }
@@ -1231,7 +1231,7 @@ private fun ItemsBody(
     Column(verticalArrangement = Arrangement.spacedBy(spacing.md)) {
         Column(verticalArrangement = Arrangement.spacedBy(spacing.xxs)) {
             Text(
-                text = "Selecciona los artículos a reembolsar",
+                text = "Selecciona los productos a reembolsar",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
             )
@@ -1240,7 +1240,7 @@ private fun ItemsBody(
             // no se ve. Sin esto, una venta de 3 artículos enseña 2 y el cajero reembolsa
             // lo que alcanza a ver (medido en la Sunmi, 2026-09-11).
             Text(
-                text = "${transaction.items.size} artículo${if (transaction.items.size == 1) "" else "s"} · " +
+                text = "${transaction.items.size} producto${if (transaction.items.size == 1) "" else "s"} · " +
                     "Venta máxima reembolsable: ${formatMoney(maxRefundable)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1395,7 +1395,7 @@ private fun ItemsBody(
                     fontWeight = FontWeight.SemiBold,
                 )
                 Text(
-                    text = "Marca solo los artículos que sí regresaron al inventario.",
+                    text = "Marca solo los productos que sí regresaron al inventario.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1414,7 +1414,7 @@ private fun ItemsBody(
                         Spacer(modifier = Modifier.width(spacing.sm))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = item.productName.ifBlank { "Artículo" },
+                                text = item.productName.ifBlank { "Producto" },
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
@@ -1795,7 +1795,7 @@ private fun FilaIncluirPropina(
                 Text(
                     text = when {
                         porArticulos && includeTip -> "Se devuelve también la propina del cobro."
-                        porArticulos -> "Solo se reembolsan los artículos; la propina del mesero queda intacta."
+                        porArticulos -> "Solo se reembolsan los productos; la propina del mesero queda intacta."
                         includeTip -> "Se reparte proporcional entre venta y propina del pago original."
                         else -> "Solo se reembolsa el producto; la propina del mesero queda intacta."
                     },

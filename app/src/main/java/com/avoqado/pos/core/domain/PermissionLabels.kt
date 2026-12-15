@@ -220,9 +220,9 @@ object PermissionLabels {
         "inventory-transfers:approve" to "aprobar un traspaso",
         "inventory-transfers:dispatch" to "enviar un traspaso",
         "inventory-transfers:receive" to "recibir un traspaso",
-        "serialized-inventory:sell" to "vender un artículo con número de serie",
-        "serialized-inventory:create" to "dar de alta artículos con número de serie",
-        "serialized-inventory:change-category" to "cambiar de categoría un artículo con número de serie",
+        "serialized-inventory:sell" to "vender un producto con número de serie",
+        "serialized-inventory:create" to "dar de alta productos con número de serie",
+        "serialized-inventory:change-category" to "cambiar de categoría un producto con número de serie",
         "tpv-sim-custody:accept" to "aceptar un traspaso de SIMs",
         "tpv-sim-custody:reject" to "rechazar un traspaso de SIMs",
 

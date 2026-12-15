@@ -497,7 +497,7 @@ class TableOrderReprintComandasTest {
         val vm = buildVm(items = listOf(OrderDetailItem(id = "i1", productId = null, productName = "Varios")))
         vm.reprintComandas()
 
-        assertEquals("No hay artículos enviados para reimprimir", vm.actionMessage.value)
+        assertEquals("No hay productos enviados para reimprimir", vm.actionMessage.value)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
     }
 
@@ -623,7 +623,7 @@ class TableOrderReprintComandasTest {
         vm.printPreBill()
 
         assertTrue(
-            "la pre-cuenta debe marcar el artículo como cortesía, igual que la del iPad para la misma cuenta",
+            "la pre-cuenta debe marcar el producto como cortesía, igual que la del iPad para la misma cuenta",
             impreso.captured.items.single().isCortesia,
         )
     }

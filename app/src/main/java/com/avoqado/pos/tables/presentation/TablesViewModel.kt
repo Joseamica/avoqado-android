@@ -846,7 +846,7 @@ class TablesViewModel @Inject constructor(
             mutarCuenta(vId, setOf(order.id)) { repository.compItem(vId, order.id, itemId, reason) }.fold(
                 onSuccess = {
                     repository.refresh(vId)
-                    _actionState.value = TableActionState.Success("Artículo de cortesía — $reason")
+                    _actionState.value = TableActionState.Success("Producto de cortesía — $reason")
                 },
                 onFailure = { e ->
                     repository.refresh(vId)

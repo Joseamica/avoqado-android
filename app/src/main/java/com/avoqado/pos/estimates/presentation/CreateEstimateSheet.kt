@@ -114,7 +114,7 @@ fun CreateEstimateSheet(
         primaryActionText = if (isSaving) "Creando..." else "Crear",
         onPrimaryAction = { createEstimate() },
         primaryActionEnabled = items.any { it.productName.isNotBlank() } && !isSaving,
-        primaryActionDisabledReason = if (isSaving) null else "Agrega al menos un artículo para crear el presupuesto",
+        primaryActionDisabledReason = if (isSaving) null else "Agrega al menos un producto para crear el presupuesto",
     ) {
         Column(
             modifier = Modifier
@@ -203,7 +203,7 @@ fun CreateEstimateSheet(
                             OutlinedTextField(
                                 value = item.productName,
                                 onValueChange = { items[index] = item.copy(productName = it) },
-                                label = { Text("Artículo") },
+                                label = { Text("Producto") },
                                 modifier = Modifier.fillMaxWidth(),
                                 singleLine = true,
                             )

@@ -1435,7 +1435,7 @@ class InventoryViewModel @Inject constructor(
         _showCounting.value = true
         persistirBorrador()
         enviarPendientes()
-        Log.d(TAG, "▶️ Conteo retomado: ${count.id} (${count.items.size} artículos, ${_pendientesDeEnviar.value.size} por enviar)")
+        Log.d(TAG, "▶️ Conteo retomado: ${count.id} (${count.items.size} productos, ${_pendientesDeEnviar.value.size} por enviar)")
     }
 
     fun startFullCount() {

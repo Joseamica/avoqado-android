@@ -441,7 +441,7 @@ fun TablesScreen(
         // otras, así que la decisión no puede ser implícita.
         AvoqadoDialog(
             title = "Unir ${seleccionDelDialogo.size} cuentas",
-            description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus artículos pasan a ella, en una sola cuenta.",
+            description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus productos pasan a ella, en una sola cuenta.",
             onDismiss = { showBulkUnir = false },
         ) {
             Column {
@@ -1186,7 +1186,7 @@ internal fun CortesiaDialog(
 internal val MOTIVOS_DE_RENGLON_ENVIADO = listOf(
     "Error de entrada",
     "El cliente cambió de parecer",
-    "El artículo ya no está disponible",
+    "El producto ya no está disponible",
     "Reclamo del cliente",
     "Amigos y familia",
     "Descuento de empleado",
@@ -1293,7 +1293,7 @@ internal fun AnularCuentaDialog(
 ) {
     val reasons = listOf(
         "Error de entrada",
-        "El artículo ya no está disponible",
+        "El producto ya no está disponible",
         "El cliente cambió de parecer",
     )
     var selected by remember { mutableStateOf<String?>(null) }

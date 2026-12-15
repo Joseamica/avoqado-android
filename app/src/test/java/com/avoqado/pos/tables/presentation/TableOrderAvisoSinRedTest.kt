@@ -155,7 +155,7 @@ class TableOrderAvisoSinRedTest {
         assertTrue(sinRed(s))
 
         s.clearPending() // escribe «Artículos sin enviar borrados» directo, sin pasar por showMessage
-        assertEquals("Artículos sin enviar borrados", s.actionMessage.value)
+        assertEquals("Productos sin enviar borrados", s.actionMessage.value)
         assertFalse(sinRed(s))
         assertFalse(s.actionIsError.value)
     }

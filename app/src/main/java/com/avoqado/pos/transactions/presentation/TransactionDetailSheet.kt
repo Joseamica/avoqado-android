@@ -790,7 +790,7 @@ private fun ItemsSection(transaction: Transaction) {
     val isCourtesyTransaction = transaction.amount == 0.0 && transaction.items.any { it.amount > 0 }
     Column(modifier = Modifier.padding(bottom = metrics.sectionBottomSpacing)) {
         Text(
-            text = "Artículos",
+            text = "Productos",
             fontSize = metrics.sectionTitleSize,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,

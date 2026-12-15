@@ -362,7 +362,7 @@ class OrdersViewModel @Inject constructor(
                     orderItemId = item.id,
                     productId = item.productId,
                     categoryId = item.productId?.let { categoriaPorProducto[it] },
-                    productName = item.productName.ifBlank { "Artículo" },
+                    productName = item.productName.ifBlank { "Producto" },
                     quantity = item.quantity,
                     // D40 (Codex r1 #1): reimprimir desde Pedidos conserva la nota de cada parte.
                     modifiers = item.modifiers?.map { modifier -> etiquetaEnCocina(modifier.name, modifier.notes) } ?: emptyList(),
@@ -372,7 +372,7 @@ class OrdersViewModel @Inject constructor(
             ?: emptyList()
 
         if (lineas.isEmpty()) {
-            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay artículos para reimprimir en esta cuenta")
+            _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, "No hay productos para reimprimir en esta cuenta")
             return
         }
 

@@ -201,7 +201,7 @@ class ArticlesRepository @Inject constructor(
         _listasNegadas.value = emptySet()
         productosNegados = false
         turnoNegado = -1L
-        Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Artículos")
+        Log.d(TAG, "🧹 Cambió la sesión: se vacían las listas de Productos")
         return true
     }
 
@@ -335,7 +335,7 @@ class ArticlesRepository @Inject constructor(
         if (productosNegados || !sigue(sello) || !puedeLeerElMenu()) return false
         _products.value = productos.map { it.aArticuloDeLectura() }
         _vistaSinConexion.value = true
-        Log.w(TAG, "📴 Sin red: Artículos enseña el catálogo guardado (${productos.size} productos, hace ${guardado.ageMinutes} min)")
+        Log.w(TAG, "📴 Sin red: Productos enseña el catálogo guardado (${productos.size} productos, hace ${guardado.ageMinutes} min)")
         return true
     }
 

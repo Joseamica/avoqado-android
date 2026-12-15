@@ -4392,7 +4392,7 @@ class CartViewModel @Inject constructor(
     }
 
     private fun motivoParaNoDiferir(venta: CartState, customerId: String): String? = when {
-        venta.isEmpty -> "No hay artículos en el carrito"
+        venta.isEmpty -> "No hay productos en el carrito"
         // D5 (Codex r4 #2): pagar después creaba OTRA cuenta y vaciaba la venta de vales con abono.
         vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
         // Tablero D3: la cuenta nueva se llevaba el saldo de la venta a medias y la vieja lo seguía debiendo.

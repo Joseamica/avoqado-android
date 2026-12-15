@@ -156,7 +156,7 @@ internal fun textoDeRepetida(delServidor: org.json.JSONObject, ahoraMs: Long = S
         buildString {
             append(if (minutos != null) "Hace $minutos min" else "Hace poco")
             append(if (cantidad == "1") " ya se registró 1$unidad de " else " ya se registraron $cantidad$unidad de ")
-            append(r.optString("nombre", "este artículo"))
+            append(r.optString("nombre", "este producto"))
             if (por != null) append(", por $por")
             append(".")
         }
