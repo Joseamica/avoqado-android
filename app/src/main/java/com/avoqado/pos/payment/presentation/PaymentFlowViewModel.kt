@@ -346,7 +346,7 @@ class PaymentFlowViewModel @Inject constructor(
      * el VM a mano) no hay puerta y la gaveta se lee como antes.
      */
     private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null,
-) : ViewModel() {
+) : ViewModel(), com.avoqado.pos.customerdisplay.CobroALaVista {
     // MARK: - La puerta de la caja (Task 16)
 
     private val hojaDeLaCaja = puertaDeLaCaja?.let { com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope) }
@@ -1931,6 +1931,8 @@ class PaymentFlowViewModel @Inject constructor(
         porDescartar.clear()
         if (habiaPorDescartar && apartadosDeEstaVenta.isEmpty()) barrerYa() // ronda final: también en el acto
         soltarLosApartadosDeEstaVenta()
+        // hz:7fab3d27:D1: la mesa se cerró y este cobro ya no puede mandar el ticket: el cliente conserva el QR sin un «Enviar» muerto.
+        if (customerDisplay.onWhatsAppSubmit === enviaElTicketDelCliente) customerDisplay.soltarLosToques()
         super.onCleared()
     }
 
@@ -1946,6 +1948,9 @@ class PaymentFlowViewModel @Inject constructor(
      * contenido; NO decide nada y los montos llegan ya resueltos (la propina, con la misma cuenta que el cajero).
      */
     private fun mirrorToCustomerDisplay(st: PaymentFlowState) {
+        // hz:7fab3d27:D1: escondido y con otro cobro a la vista, lo suyo se enseña al volver a él ([volverALaVista]).
+        if (customerDisplay.tapado(this)) return
+        ultimoPintado = st
         customerDisplay.show(
             when (st) {
                 is PaymentFlowState.CollectingRating ->
@@ -5161,8 +5166,8 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * hz:a5bfa5e4:D7: lo que el cliente toca en SU pantalla va al cobro que la cajera tiene A LA VISTA: lo llama la pantalla de cobro
-     * cada vez que aparece (también al volver a un cobro que ya iba). Antes se tomaba en el init y ganaba el último cobro CREADO:
+     * hz:a5bfa5e4:D7: lo que el cliente toca en SU pantalla va al cobro que la cajera tiene A LA VISTA: lo toma la pantalla de cobro
+     * cada vez que aparece ([alAparecer], también al volver a un cobro que ya iba). Antes se tomaba en el init y ganaba el último cobro CREADO:
      * «Regresar saldo» (`hiltViewModel(key = "regreso-<orden>")`, nace al abrir una cuenta abierta y nunca cobra) se quedaba con la
      * propina y las estrellas del cliente hasta reiniciar la app. Son los MISMOS métodos del cajero: dos superficies, un camino.
      */
@@ -5171,8 +5176,36 @@ class PaymentFlowViewModel @Inject constructor(
         // Codex r4/r5: si otro cobro (con otra base) repintó tarde la pantalla del cliente, sus centavos no son de éste: sólo cuenta
         // «Sin propina» o una opción de ESTE cobro. Así una propina nunca se cobra con la base de otra venta.
         customerDisplay.onTipPicked = { cents -> if (cents == 0 || opcionesDePropinaDelCliente().any { it.tipCents == cents }) submitTip(cents) }
-        customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }
+        customerDisplay.onWhatsAppSubmit = enviaElTicketDelCliente
         customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
+    }
+
+    /** La MISMA instancia siempre: con ella [onCleared] sabe si los toques del cliente siguen siendo de este cobro. */
+    private val enviaElTicketDelCliente: (String) -> Unit = { sendReceiptWhatsApp(it) }
+
+    // MARK: - hz:7fab3d27:D1 · la pantalla del cliente es del cobro que la cajera tiene a la vista
+
+    /** Lo último de ESTE cobro que se pintó en la pantalla del cliente. */
+    private var ultimoPintado: PaymentFlowState? = null
+
+    /** La pantalla de cobro se montó. */
+    fun alAparecer() {
+        customerDisplay.aparece(this)
+        tomarLosToquesDelCliente()
+    }
+
+    /** La pantalla de cobro se fue; el cobro puede seguir vivo (una terminal que todavía no contesta). */
+    fun alDesaparecer() = customerDisplay.desaparece(this)
+
+    /**
+     * Se volvió a este cobro sin que empezara de nuevo (la misma apertura), o se cerró el que estaba encima. Un «Gracias» que el cliente
+     * ya vio no se repinta: revivía el formulario del ticket ya enviado (Codex r2 #5).
+     */
+    override fun volverALaVista() {
+        if (!customerDisplay.esElDeArriba(this)) return
+        tomarLosToquesDelCliente()
+        val st = _state.value
+        if (st !is PaymentFlowState.Success || st !== ultimoPintado) mirrorToCustomerDisplay(st)
     }
 
     /** Las opciones de propina que ve el cliente, ya en centavos, con la MISMA base del cajero. */
@@ -9013,6 +9046,7 @@ class PaymentFlowViewModel @Inject constructor(
     /** El cajero salió sin cobrar sin pasar por «Cancelar»: una cuenta de vales que armó ESTE cobro se suelta (Codex r4 #6). */
     fun alSalirSinCobrar() {
         borrarLaVentaConservada() // D1: la X también es salir
+        customerDisplay.quitarBotones()
         cerrarEntradaDePagoMixto()
         if (areaTicketRepository.session.cobroQueLaArmo == cobroDeValesId) soltarApartadoDeVales()
     }

@@ -104,6 +104,8 @@ sealed interface CustomerContent {
         val offerReceipt: Boolean = true,
         /** Redondeo de efectivo (con signo); 0 = sin redondeo, la pantalla como hoy. */
         val roundingCents: Int = 0,
+        /** false = el cobro que enviaba el ticket ya no existe ([CustomerDisplayState.soltarLosToques]): queda el QR, sin el formulario. */
+        val conFormulario: Boolean = true,
     ) : CustomerContent {
         /** La venta exacta: [totalCents] − [roundingCents]. */
         val saleCents: Int get() = totalCents - roundingCents
@@ -111,6 +113,12 @@ sealed interface CustomerContent {
         /** La línea gris bajo lo cobrado: «Venta $39.92 · Redondeo +$0.08»; null sin redondeo. */
         val lineaDeRedondeo: String? get() = com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(saleCents, roundingCents)
     }
+}
+
+/** Un cobro con su pantalla montada en la caja (hz:7fab3d27:D1). Ver [CustomerDisplayState.aparece]. */
+interface CobroALaVista {
+    /** Volvió a ser el de arriba: toma los toques del cliente y enseña lo suyo. */
+    fun volverALaVista()
 }
 
 /** Dónde se dibuja la pantalla del cliente; viaja en el acuse (`surface`) con estos mismos valores que acepta el server. */
@@ -352,6 +360,49 @@ class CustomerDisplayState @Inject constructor() {
     private val _receiptSend = MutableStateFlow(ReceiptSend.Idle)
     val receiptSend: StateFlow<ReceiptSend> = _receiptSend.asStateFlow()
     fun setReceiptSend(value: ReceiptSend) { _receiptSend.value = value }
+
+    /**
+     * hz:7fab3d27:D1 · los cobros cuya pantalla está montada, el de arriba al final: uno puede abrirse ENCIMA de otro («Cobro con saldo
+     * recuperado»), y dos pantallas pueden compartir el mismo cobro (por eso es lista y no conjunto). Sólo decide una cosa: un cobro
+     * cuya pantalla ya se fue no pinta encima del que la cajera tiene a la vista. Sin otro a la vista, todo sigue como siempre.
+     */
+    private val cobrosALaVista = mutableListOf<CobroALaVista>()
+
+    /** Este cobro quedó escondido y hay OTRO a la vista. */
+    fun tapado(cobro: CobroALaVista): Boolean = cobrosALaVista.isNotEmpty() && cobro !in cobrosALaVista
+
+    fun esElDeArriba(cobro: CobroALaVista): Boolean = cobrosALaVista.lastOrNull() === cobro
+
+    /** La pantalla de [cobro] se montó. Encima de otro empieza en limpio: los botones del otro ya mandarían los toques a éste. */
+    fun aparece(cobro: CobroALaVista) {
+        val deArriba = cobrosALaVista.lastOrNull()
+        cobrosALaVista += cobro
+        if (deArriba != null && deArriba !== cobro) show(CustomerContent.Idle)
+    }
+
+    /** La pantalla de [cobro] se fue. Si estaba encima de otra que sigue montada, ésa recupera la pantalla y los toques. */
+    fun desaparece(cobro: CobroALaVista) {
+        val deArriba = cobrosALaVista.lastOrNull()
+        cobrosALaVista.remove(cobro)
+        cobrosALaVista.lastOrNull()?.takeIf { it !== deArriba }?.volverALaVista()
+    }
+
+    /** La cajera salió sin cobrar (la X): el cliente deja de ver las estrellas, la propina o el desglose de ese cobro. */
+    fun quitarBotones() {
+        val c = _content.value
+        if (c is CustomerContent.Rating || c is CustomerContent.Tip || c is CustomerContent.Total) show(CustomerContent.Idle)
+    }
+
+    /** El cobro que recibía los toques ya no existe (Mesas: volver al plano): nada queda en pantalla que ya no responda. */
+    fun soltarLosToques() {
+        onRatingPicked = null
+        onTipPicked = null
+        onWhatsAppSubmit = null
+        onEmailSubmit = null
+        quitarBotones()
+        // Sin pasar por `show`: no reinicia sus 30 s.
+        (_content.value as? CustomerContent.Done)?.let { _content.value = it.copy(conFormulario = false) }
+    }
 
     fun show(content: CustomerContent) {
         _content.value = content
