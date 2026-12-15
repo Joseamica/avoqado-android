@@ -355,6 +355,27 @@ class CashDrawerRetiroTest {
         assertTrue(cola().isEmpty())
     }
 
+    /**
+     * Codex r7 #1, con el disco sano: entre encolar y guardar la fila, el aparato se liga a la caja que abrió OTRO cajero: la provisional se
+     * borra, la cola ya apunta a la nueva y no queda alias. La entrada sale en la nueva, no en una caja que ya no existe.
+     */
+    @Test fun `una entrada sigue a su operacion si el aparato se liga a la caja de otro`() = runBlocking {
+        dao.sessions.clear()
+        dao.insertSession(sesionLocal("prov-1", openedAt = haceMinutos(60)))
+        var enDisco: String? = null
+        every { storage.pendingDrawerOpsJson(any()) } answers { enDisco }
+        every { storage.setPendingDrawerOpsJson(any(), any()) } answers {
+            enDisco = secondArg<String?>()?.replace("prov-1", "srv-otro") // en cuanto se encola, la adopción muda la cola…
+            dao.sessions.remove("prov-1") // …y borra la provisional
+            dao.sessions["srv-otro"] = sesionLocal("srv-otro", openedAt = haceMinutos(30))
+        }
+
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        assertEquals("srv-otro", dao.events.values.single().sessionId)
+        assertTrue("el envío va a la nueva", enElCable.single().body!!.let { b -> okio.Buffer().also { b.writeTo(it) }.readUtf8() }.contains("srv-otro"))
+    }
+
     /** Codex r5 #2 y r6 #2: el corte cuenta la entrada que faltaba reponer; si la base no la acepta, no se cierra con un sobrante falso. */
     @Test fun `el cierre cuenta la entrada que faltaba reponer`() = runBlocking {
         val muere = object : FakeCashDrawerDao() {
