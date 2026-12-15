@@ -325,7 +325,7 @@ class TableOrderReprintComandasTest {
         assertTrue(vm.actionIsError.value)
         assertEquals("No se reimprimió: no hay impresora para esas estaciones", vm.actionMessage.value)
         assertEquals(
-            "Configúralas en Más → Impresoras, o asígnale una impresora de cocina al local.",
+            "Configúralas en Más → Impresoras, o asígnale una impresora de cocina a la sucursal.",
             vm.actionHint.value,
         )
     }

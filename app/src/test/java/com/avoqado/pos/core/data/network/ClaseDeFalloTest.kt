@@ -33,7 +33,7 @@ class ClaseDeFalloTest {
     @Test fun `sin respuesta reintenta y sin sucursal o sesion es definitivo`() {
         assertEquals(listOf(REINTENTABLE), ClaseDeFallo.de(IOException("sin red")))
         assertEquals(listOf(REINTENTABLE), ClaseDeFallo.de(SesionSinRenovar("red:UnknownHost")))
-        assertEquals(listOf(DEFINITIVO), ClaseDeFallo.de(IllegalStateException("Sin venue activo")))
+        assertEquals(listOf(DEFINITIVO), ClaseDeFallo.de(IllegalStateException("Sin sucursal activa")))
         assertEquals(listOf(DENEGACION_PROPIA), ClaseDeFallo.de(LecturaFallida(FalloDeLectura.SERVIDOR, clases = listOf(DENEGACION_PROPIA))))
     }
 

@@ -41,7 +41,7 @@ object PermissionLabels {
         // viejo — y se vuelve mentira en cuanto ese fix se despliegue: mandaría
         // a pedir un permiso de administración a alguien que sólo quiere cobrar,
         // que es exactamente el bug que el fix eliminó.
-        "tpv:read" to "ver las terminales del local",
+        "tpv:read" to "ver las terminales de la sucursal",
         "tpv:create" to "dar de alta una terminal",
         "tpv:update" to "cambiar la configuración de una terminal",
         "tpv:delete" to "dar de baja una terminal",

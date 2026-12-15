@@ -3138,7 +3138,7 @@ class TableOrderViewModel @Inject constructor(
                 sinImpresora > 0 && ultimoError == null ->
                     showError(
                         "No se reimprimió: no hay impresora para esas estaciones",
-                        conAviso("Configúralas en Más → Impresoras, o asígnale una impresora de cocina al local."),
+                        conAviso("Configúralas en Más → Impresoras, o asígnale una impresora de cocina a la sucursal."),
                     )
                 else ->
                     showError(

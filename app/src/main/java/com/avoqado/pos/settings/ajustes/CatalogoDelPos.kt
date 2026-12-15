@@ -64,7 +64,7 @@ data class ContextoDeAjustes(
     val rolesDeImpresoras: Set<String>,
     /** «Impresoras» enseña «Otras impresoras de …»: hay guardadas que no son de recibos. */
     val hayOtrasImpresoras: Boolean,
-    /** «Impresoras» enseña «Comandas del local»: hay impresoras del panel que esta caja no tiene guardadas. */
+    /** «Impresoras» enseña «Comandas de la sucursal»: hay impresoras del panel que esta caja no tiene guardadas. */
     val hayImpresorasDelLocal: Boolean,
     /** Quien mira puede cambiarlas en el panel: ve «Editar en el panel web» (si no, «Pídele a tu gerente…»). */
     val puedeEditarImpresorasEnElPanel: Boolean,
@@ -379,7 +379,7 @@ private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
     val otras = if (ctx.hayOtrasImpresoras) listOf("Otras impresoras de $aparato") else emptyList()
     // «Editar en el panel web» sólo lo ve quien puede editarlas (Codex código r3): la cajera ve «Pídele a tu gerente…».
     val delLocal = if (!ctx.hayImpresorasDelLocal) emptyList() else listOf(
-        "Comandas del local", "Llegan a todas las cajas. Si cambian de dirección, la app las encuentra sola.",
+        "Comandas de la sucursal", "Llegan a todas las cajas. Si cambian de dirección, la app las encuentra sola.",
         if (ctx.puedeEditarImpresorasEnElPanel) "Editar en el panel web ↗" else "Pídele a tu gerente que las cambie en el panel web.",
     )
     val configurar = listOf(

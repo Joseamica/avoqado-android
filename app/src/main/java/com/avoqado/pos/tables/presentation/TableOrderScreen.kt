@@ -3692,7 +3692,7 @@ private fun MenusDialog(
 ) {
     AvoqadoDialog(
         title = "Menús",
-        description = "Cambia qué productos muestra la cuadrícula. El menú con horario se elige solo según la hora del local.",
+        description = "Cambia qué productos muestra la cuadrícula. El menú con horario se elige solo según la hora de la sucursal.",
         onDismiss = onDismiss,
         actionButton = {
             PrimaryButton(text = "Listo", onClick = onDismiss, fullWidth = true)
@@ -3808,7 +3808,7 @@ private fun ServiceChargesDialog(
                 Text("Disponibles", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (disponibles.isEmpty()) {
                     Text(
-                        "No hay más cobros configurados para este local.",
+                        "No hay más cobros configurados para esta sucursal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

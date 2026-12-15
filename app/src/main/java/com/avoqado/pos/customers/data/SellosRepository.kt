@@ -77,7 +77,7 @@ class SellosRepository @Inject constructor(
 
     /** null = no se pinta la sección (sin plan, o programa de sellos apagado). Falla con [IOException] si no hay red. */
     suspend fun obtener(customerId: String): Result<TarjetaDeSellos?> {
-        val u = url(customerId, "stamp-card") ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val u = url(customerId, "stamp-card") ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         return try {
             // Consulta que corre sola al abrir la ficha: su 403 de plan no debe sacar el modal de permisos.
             val req = Request.Builder().url(u).header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").get().build()
