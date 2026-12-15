@@ -1438,6 +1438,9 @@ fun CheckoutScreen(
         androidx.compose.ui.window.Dialog(onDismissRequest = { consultaDeTarjeta = null },
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
+            // hz:7fab3d27:D1 (Codex r1 #5): la consulta empezó un cobro sin pantalla de cobro; al cerrarla, el cliente no se queda
+            // con su propina o sus estrellas.
+            androidx.compose.runtime.DisposableEffect(Unit) { onDispose { paymentFlowViewModel.salirDeLaVista() } }
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,

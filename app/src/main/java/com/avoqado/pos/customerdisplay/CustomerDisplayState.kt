@@ -104,6 +104,8 @@ sealed interface CustomerContent {
         val offerReceipt: Boolean = true,
         /** Redondeo de efectivo (con signo); 0 = sin redondeo, la pantalla como hoy. */
         val roundingCents: Int = 0,
+        /** hz:7fab3d27:D1: `false` = el cobro que lo pintó ya no existe: queda el QR, sin el formulario que ya no puede enviar. */
+        val conFormulario: Boolean = true,
     ) : CustomerContent {
         /** La venta exacta: [totalCents] − [roundingCents]. */
         val saleCents: Int get() = totalCents - roundingCents
@@ -313,6 +315,69 @@ class CustomerDisplayState @Inject constructor() {
         _design.value = pendingDesign
         pendingDesign = null
         hasPendingDesign = false
+    }
+
+    // MARK: - hz:7fab3d27:D1 · los cobros a la vista de la cajera
+
+    /** Un cobro que puede tener esta pantalla (el `PaymentFlowViewModel`). */
+    interface CobroDeLaPantalla {
+        /** Vuelve a quedar arriba (se cerró el que tenía encima, o la cajera regresó a él): toma los toques y repinta lo suyo. */
+        fun volverALaVista()
+    }
+
+    // Los cobros cuya pantalla de cobro está montada, de abajo hacia arriba. El de arriba pinta y recibe los toques.
+    // ponytail: una pila en memoria, sólo desde el hilo principal (como el resto de este estado).
+    private val cobrosALaVista = mutableListOf<CobroDeLaPantalla>()
+
+    /** El último que estuvo arriba: sin ninguno a la vista, aún pinta lo que no pide nada al cliente (terminal, «Gracias»). */
+    private var ultimoCobro: CobroDeLaPantalla? = null
+
+    /** La pantalla de cobro de [cobro] aparece (o empieza un cobro sin ella, como «Consultar saldo»): queda arriba. */
+    fun aparece(cobro: CobroDeLaPantalla) {
+        cobrosALaVista.remove(cobro)
+        cobrosALaVista.add(cobro)
+        // Otro cobro: lo que dejó el anterior ya no lleva botones (su propina, sus estrellas, el formulario de su «Gracias»).
+        if (ultimoCobro !== cobro) {
+            quitarBotones()
+            (_content.value as? CustomerContent.Done)?.takeIf { it.conFormulario }?.let { show(it.copy(conFormulario = false)) }
+        }
+        ultimoCobro = cobro
+    }
+
+    /** La pantalla de cobro de [cobro] desaparece (la X, otra pestaña, girar). Si estaba arriba, el de abajo vuelve; si no hay, sin botones. */
+    fun desaparece(cobro: CobroDeLaPantalla) {
+        val estabaArriba = cobrosALaVista.lastOrNull() === cobro
+        cobrosALaVista.remove(cobro)
+        if (!estabaArriba) return
+        cobrosALaVista.lastOrNull()?.volverALaVista() ?: quitarBotones()
+    }
+
+    /** [cobro] se destruye: si era el último, sus toques ya no pueden hacer nada y su «Gracias» se queda sólo con el QR. */
+    fun olvidar(cobro: CobroDeLaPantalla) {
+        desaparece(cobro)
+        if (ultimoCobro !== cobro) return
+        ultimoCobro = null
+        onRatingPicked = null
+        onTipPicked = null
+        onWhatsAppSubmit = null
+        onEmailSubmit = null
+        (_content.value as? CustomerContent.Done)?.takeIf { it.conFormulario }?.let { show(it.copy(conFormulario = false)) }
+    }
+
+    /**
+     * ¿Puede [cobro] pintar [contenido]? El de arriba, todo. Sin ninguno a la vista, el último sólo lo que no pide nada al cliente
+     * («Procesando…», «Gracias»): su terminal puede terminar con la cajera en otra pantalla. Un cobro escondido nunca.
+     */
+    fun puedePintar(cobro: CobroDeLaPantalla, contenido: CustomerContent): Boolean =
+        cobrosALaVista.lastOrNull() === cobro ||
+            (cobrosALaVista.isEmpty() && ultimoCobro === cobro && (contenido is CustomerContent.Charging || contenido is CustomerContent.Done))
+
+    /** Propina, estrellas o desglose de un cobro que ya no está a la vista → la marca del negocio. */
+    private fun quitarBotones() {
+        when (_content.value) {
+            is CustomerContent.Rating, is CustomerContent.Tip, is CustomerContent.Total -> show(CustomerContent.Idle)
+            else -> Unit
+        }
     }
 
     /** Callbacks de VUELTA: lo que el cliente toca en su pantalla. */

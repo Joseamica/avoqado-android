@@ -1144,7 +1144,7 @@ private fun DonePrompt(
     // WhatsApp/correo (teclado propio). Si no es táctil (o no hay recibo), queda
     // el QR: el cliente lo hace en su teléfono. La detección de táctil es por
     // hardware (ver CustomerDisplayState.setTouchCapable).
-    if (canInteract && url != null) {
+    if (canInteract && url != null && c.conFormulario) {
         DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo)
     } else {
         DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)

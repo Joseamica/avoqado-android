@@ -459,10 +459,13 @@ fun PaymentFlowScreen(
     // arranque vuelve a correr con el mismo carrito (la venta sigue sola con el mismo importe).
     // hz:a5bfa5e4:D7: el cobro a la vista de la cajera es el que recibe los toques del cliente (también al volver a él).
     LaunchedEffect(viewModel) { viewModel.tomarLosToquesDelCliente() }
+    // hz:7fab3d27:D1: al desaparecer (la X, otra pestaña, girar), el cliente no se queda con botones de este cobro.
+    DisposableEffect(viewModel) { onDispose { viewModel.salirDeLaVista() } }
     val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
     val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
-        if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; return@LaunchedEffect }
+        // hz:7fab3d27:D1: la cajera regresa a este cobro: la pantalla del cliente vuelve a enseñar lo suyo.
+        if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; viewModel.volverALaVista(); return@LaunchedEffect }
         if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),

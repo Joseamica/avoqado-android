@@ -3831,6 +3831,101 @@ class PaymentFlowViewModelTest {
         assertEquals(10_000, (viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod)?.amount)
     }
 
+    // MARK: - hz:7fab3d27:D1 · sólo el cobro a la vista pinta la pantalla del cliente
+
+    private fun ventaDe(cents: Int) = CartState(items = listOf(CartItem(id = "l$cents", type = CartItemType.ProductItem("p$cents"), name = "Café", unitPrice = cents)))
+
+    private fun conPropina() = every { tpvSettingsRepository.getCurrentSettings() } returns
+        TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+
+    @Test
+    fun `P1 un cobro escondido no repinta la pantalla del cliente del cobro a la vista`() = runTest {
+        conPropina()
+        val pantalla = customerDisplay
+        viewModel.startPaymentFlow(ventaDe(10_000)) // A: la venta de Cobrar, en propina
+        val b = nuevoViewModel(pantalla = pantalla)
+        b.startPaymentFlow(ventaDe(15_000)) // B: la cajera abre otro cobro, ahora a la vista
+        assertEquals(15_000, (pantalla.content.value as CustomerContent.Tip).amountCents)
+
+        viewModel.submitTip(0) // A cambia escondido (como una respuesta tardía)
+        assertEquals("la pantalla sigue con lo de B", 15_000, (pantalla.content.value as? CustomerContent.Tip)?.amountCents)
+    }
+
+    @Test
+    fun `P1 al volver a un cobro la pantalla del cliente enseña lo suyo y su toque es de ese cobro`() = runTest {
+        conPropina()
+        val pantalla = customerDisplay
+        viewModel.startPaymentFlow(ventaDe(10_000))
+        val b = nuevoViewModel(pantalla = pantalla)
+        b.startPaymentFlow(ventaDe(15_000))
+
+        viewModel.volverALaVista() // la cajera regresa a la venta A (misma apertura: no vuelve a empezar)
+        val tip = pantalla.content.value as CustomerContent.Tip
+        assertEquals(10_000, tip.amountCents)
+        pantalla.onTipPicked!!.invoke(tip.options[1].tipCents)
+        assertEquals(10_000 + tip.options[1].tipCents, (viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod)?.amount)
+        assertTrue("B sigue esperando su propina", b.state.value is PaymentFlowState.CollectingTip)
+    }
+
+    @Test
+    fun `P2 al salir de un cobro a medio pedir propina el cliente ve la marca, no botones viejos`() = runTest {
+        conPropina()
+        viewModel.startPaymentFlow(ventaDe(10_000))
+        viewModel.salirDeLaVista()
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+    }
+
+    @Test
+    fun `P1 al cerrar un cobro abierto encima el de abajo vuelve a enseñar lo suyo y recibe el toque`() = runTest {
+        conPropina()
+        val pantalla = customerDisplay
+        viewModel.startPaymentFlow(ventaDe(10_000)) // A en propina
+        val b = nuevoViewModel(pantalla = pantalla)
+        b.startPaymentFlow(ventaDe(15_000)) // B se abre ENCIMA de A (A sigue montada debajo)
+        b.salirDeLaVista() // la cajera cierra B con la X
+
+        val tip = pantalla.content.value as CustomerContent.Tip
+        assertEquals("vuelve la propina de A", 10_000, tip.amountCents)
+        pantalla.onTipPicked!!.invoke(tip.options[0].tipCents)
+        assertEquals(10_000 + tip.options[0].tipCents, (viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod)?.amount)
+    }
+
+    @Test
+    fun `P2 sin ningun cobro a la vista el ultimo no le vuelve a pedir nada al cliente`() = runTest {
+        conPropina()
+        viewModel.startPaymentFlow(ventaDe(10_000))
+        viewModel.salirDeLaVista() // el MESERO salió por el aviso «Ver»: ningún cobro a la vista
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+
+        viewModel.submitTip(0) // su cobro sigue escondido (como el saldo que llega tarde): no pinta el desglose
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+    }
+
+    @Test
+    fun `P2 el resultado del envio del ticket de un cobro escondido no sale en la pantalla del cliente`() = runTest {
+        val pantalla = customerDisplay
+        viewModel.tomarLosToquesDelCliente() // A a la vista
+        nuevoViewModel(pantalla = pantalla).tomarLosToquesDelCliente() // B a la vista; A escondido
+        viewModel.sendReceiptWhatsApp("5512345678") // A sin ticket: responde al instante con un error
+        assertEquals(com.avoqado.pos.customerdisplay.CustomerDisplayState.ReceiptSend.Idle, pantalla.receiptSend.value)
+    }
+
+    @Test
+    fun `P2 al destruirse el cobro dueño el Gracias se queda con el QR pero sin formulario`() = runTest {
+        val pantalla = customerDisplay
+        val almacen = androidx.lifecycle.ViewModelStore()
+        val mesa = nuevoViewModel(pantalla = pantalla)
+        almacen.put("mesa", mesa)
+        mesa.tomarLosToquesDelCliente()
+        pantalla.show(CustomerContent.Done(totalCents = 11_500, receiptUrl = "https://recibo"))
+
+        almacen.clear() // el MESERO vuelve al plano: la pantalla de la mesa se destruye
+        val gracias = pantalla.content.value as CustomerContent.Done
+        assertEquals("el QR se queda", "https://recibo", gracias.receiptUrl)
+        assertFalse("el formulario ya no puede enviar", gracias.conFormulario)
+        assertNull(pantalla.onWhatsAppSubmit)
+    }
+
     @Test
     fun `tipCentsForPercent trunca igual que el cajero de hoy`() {
         assertEquals(862, tipCentsForPercent(8621, 10)) // 862.1 → 862

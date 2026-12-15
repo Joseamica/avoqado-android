@@ -346,7 +346,7 @@ class PaymentFlowViewModel @Inject constructor(
      * el VM a mano) no hay puerta y la gaveta se lee como antes.
      */
     private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null,
-) : ViewModel() {
+) : ViewModel(), com.avoqado.pos.customerdisplay.CustomerDisplayState.CobroDeLaPantalla {
     // MARK: - La puerta de la caja (Task 16)
 
     private val hojaDeLaCaja = puertaDeLaCaja?.let { com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope) }
@@ -1922,6 +1922,7 @@ class PaymentFlowViewModel @Inject constructor(
         desvincularRecuperacionDeFoto?.invoke()
         desvincularRecuperacionDeFoto = null
         destruido = true
+        soltarLaPantallaDelCliente()
         // 🔴 D2 v7: la pantalla se fue sin que la cajera decidiera (con o sin el POST en vuelo): los apartados se quedan
         // guardados, nunca se borran aquí, y la cola los da por cobrados con su misma llave.
         // ponytail: un borrado ya decidido que el disco no dejó escribir ([porDescartar]) también se suelta y se da por cobrado:
@@ -1932,6 +1933,17 @@ class PaymentFlowViewModel @Inject constructor(
         if (habiaPorDescartar && apartadosDeEstaVenta.isEmpty()) barrerYa() // ronda final: también en el acto
         soltarLosApartadosDeEstaVenta()
         super.onCleared()
+    }
+
+    /**
+     * hz:7fab3d27:D1: este cobro se destruye (el MESERO vuelve al plano). Si era el dueño, suelta la pantalla: sus toques ya no pueden
+     * hacer nada. Un «Gracias» suyo se queda con el QR (no necesita al cobro) y sin el formulario de WhatsApp/correo.
+     */
+    private fun soltarLaPantallaDelCliente() = customerDisplay.olvidar(this)
+
+    /** hz:7fab3d27:D1: el «¡Ticket enviado!» de este cobro sólo sale si la pantalla del cliente sigue siendo suya. */
+    private fun envioALaPantalla(estado: com.avoqado.pos.customerdisplay.CustomerDisplayState.ReceiptSend) {
+        if (customerDisplay.puedePintar(this, customerDisplay.content.value)) customerDisplay.setReceiptSend(estado)
     }
 
     /** Los mensajes de éxito de envío contienen "enviado"; los de error, no. */
@@ -1946,7 +1958,13 @@ class PaymentFlowViewModel @Inject constructor(
      * contenido; NO decide nada y los montos llegan ya resueltos (la propina, con la misma cuenta que el cajero).
      */
     private fun mirrorToCustomerDisplay(st: PaymentFlowState) {
-        customerDisplay.show(
+        // hz:7fab3d27:D1: un cobro escondido (su terminal o su saldo responden tarde, o el «Cargando» de un cobro recién creado) no
+        // le cambia la pantalla al cliente del cobro que la cajera tiene a la vista. Al volver a él, `volverALaVista` la repinta.
+        val contenido = contenidoParaElCliente(st)
+        if (customerDisplay.puedePintar(this, contenido)) customerDisplay.show(contenido)
+    }
+
+    private fun contenidoParaElCliente(st: PaymentFlowState): com.avoqado.pos.customerdisplay.CustomerContent =
             when (st) {
                 is PaymentFlowState.CollectingRating ->
                     com.avoqado.pos.customerdisplay.CustomerContent.Rating(st.amount)
@@ -2018,9 +2036,7 @@ class PaymentFlowViewModel @Inject constructor(
                 is PaymentFlowState.CancelacionPendiente,
                 ->
                     com.avoqado.pos.customerdisplay.CustomerContent.Idle
-            },
-        )
-    }
+            }
 
     /**
      * Desglose tipo recibo para la pantalla del cliente durante el cobro. Espeja
@@ -2149,16 +2165,16 @@ class PaymentFlowViewModel @Inject constructor(
     // los StateFlow de arriba, o sería null (crash de orden de init).
     init {
         viewModelScope.launch {
-            _whatsAppSending.collect { if (it) customerDisplay.setReceiptSend(com.avoqado.pos.customerdisplay.CustomerDisplayState.ReceiptSend.Sending) }
+            _whatsAppSending.collect { if (it) envioALaPantalla(com.avoqado.pos.customerdisplay.CustomerDisplayState.ReceiptSend.Sending) }
         }
         viewModelScope.launch {
-            _emailSending.collect { if (it) customerDisplay.setReceiptSend(com.avoqado.pos.customerdisplay.CustomerDisplayState.ReceiptSend.Sending) }
+            _emailSending.collect { if (it) envioALaPantalla(com.avoqado.pos.customerdisplay.CustomerDisplayState.ReceiptSend.Sending) }
         }
         viewModelScope.launch {
-            _whatsAppResult.collect { r -> r?.let { customerDisplay.setReceiptSend(receiptSendFrom(it)) } }
+            _whatsAppResult.collect { r -> r?.let { envioALaPantalla(receiptSendFrom(it)) } }
         }
         viewModelScope.launch {
-            _emailResult.collect { r -> r?.let { customerDisplay.setReceiptSend(receiptSendFrom(it)) } }
+            _emailResult.collect { r -> r?.let { envioALaPantalla(receiptSendFrom(it)) } }
         }
     }
 
@@ -5167,6 +5183,7 @@ class PaymentFlowViewModel @Inject constructor(
      * propina y las estrellas del cliente hasta reiniciar la app. Son los MISMOS métodos del cajero: dos superficies, un camino.
      */
     fun tomarLosToquesDelCliente() {
+        customerDisplay.aparece(this) // hz:7fab3d27:D1: queda arriba en la pila de cobros a la vista (y sólo él pinta)
         customerDisplay.onRatingPicked = { submitRating(it) }
         // Codex r4/r5: si otro cobro (con otra base) repintó tarde la pantalla del cliente, sus centavos no son de éste: sólo cuenta
         // «Sin propina» o una opción de ESTE cobro. Así una propina nunca se cobra con la base de otra venta.
@@ -5174,6 +5191,19 @@ class PaymentFlowViewModel @Inject constructor(
         customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }
         customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
     }
+
+    /**
+     * hz:7fab3d27:D1: la cajera regresa a este cobro (misma apertura, o se cerró el que tenía encima): la pantalla del cliente vuelve
+     * a enseñar lo suyo. Sólo si cambió: repintar el mismo «Gracias» reiniciaría su reloj y su «Enviando…» (Codex r1 #2, al girar).
+     */
+    override fun volverALaVista() {
+        tomarLosToquesDelCliente()
+        val contenido = contenidoParaElCliente(_state.value)
+        if (customerDisplay.content.value != contenido) customerDisplay.show(contenido)
+    }
+
+    /** hz:7fab3d27:D1: la pantalla de cobro desaparece (la X, otra pestaña, girar). Ver `CustomerDisplayState.desaparece`. */
+    fun salirDeLaVista() = customerDisplay.desaparece(this)
 
     /** Las opciones de propina que ve el cliente, ya en centavos, con la MISMA base del cajero. */
     private fun opcionesDePropinaDelCliente(): List<com.avoqado.pos.customerdisplay.TipOption> =
