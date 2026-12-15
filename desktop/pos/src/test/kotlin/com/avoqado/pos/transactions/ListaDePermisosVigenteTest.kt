@@ -6,6 +6,7 @@ import com.avoqado.pos.cashdrawer.domain.accesoAlRetiro
 import com.avoqado.pos.cashdrawer.domain.puedeRetirar
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
+import com.avoqado.pos.core.util.VenueTimeZone
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -146,6 +147,27 @@ class ListaDePermisosVigenteTest {
         quitarDisco()
         s.clearSession()
         assertFalse(s.entrar(venue = "venue-b", permisos = listOf("de-b")))
+    }
+
+    /**
+     * hz:b258abec:D1: un cambio de sucursal que el disco no guarda deja la caja COMPLETA en la anterior: su zona horaria, sus permisos y
+     * sus peticiones en camino. No cierra la sesión: es válida y, sin disco, nadie podría volver a entrar.
+     */
+    @Test fun `si el disco no guarda el cambio de sucursal, la caja sigue completa en la anterior`() = sinDisco { s, quitarDisco ->
+        s.entrar(permisos = listOf("de-a"), vigentes = true)
+        s.venueTimezone = "America/Tijuana"
+        val sello = s.generacion
+        quitarDisco()
+
+        assertFalse(s.switchVenue(StoredVenue(id = "venue-b", name = "B", role = "OWNER", permissions = listOf("de-b"), timezone = "America/Cancun")))
+
+        assertEquals("venue-a", s.venueId)
+        assertEquals("MANAGER", s.userRole)
+        assertEquals(listOf("de-a"), s.venuePermissions)
+        assertTrue(s.listaDePermisosVigente)
+        assertEquals("America/Tijuana", VenueTimeZone.zoneId().id, "la caja sigue en A con la hora de B")
+        assertEquals(sello, s.generacion, "no cambió nada: lo que venía en camino para A sigue valiendo")
+        assertTrue(s.isLoggedIn)
     }
 
     /** hz:66afeac5:D6 #2: un permiso quitado que el disco no guarda cierra la sesión: no sigue valiendo en esa PC. */
