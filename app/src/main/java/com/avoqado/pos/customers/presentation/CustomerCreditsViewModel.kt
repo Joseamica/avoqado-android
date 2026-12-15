@@ -29,7 +29,7 @@ class CustomerCreditsViewModel @Inject constructor(
 
     /// Role gate for selling/redeeming paid credit packs (WAITER can view a
     /// customer but must not move their money).
-    val canManageCustomers: Boolean get() = roleManager.canManageCustomers
+    val canManageCustomers: Boolean get() = roleManager.canMoverMembresias
 
     private val _balances = MutableStateFlow<List<CreditPurchaseBalance>>(emptyList())
     val balances: StateFlow<List<CreditPurchaseBalance>> = _balances.asStateFlow()

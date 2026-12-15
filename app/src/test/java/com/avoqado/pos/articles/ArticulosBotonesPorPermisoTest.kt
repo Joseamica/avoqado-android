@@ -59,6 +59,7 @@ class ArticulosBotonesPorPermisoTest {
         every { secureStorage.userRole } returns rol
         every { secureStorage.venuePermissions } returns permisos
         every { secureStorage.listaDePermisosVigente } returns vigente
+        every { secureStorage.listaConSecciones } returns true
     }
 
     private fun puede(accion: AccionDeArticulos) = roleManager.puedeEnArticulos(accion.permiso)
