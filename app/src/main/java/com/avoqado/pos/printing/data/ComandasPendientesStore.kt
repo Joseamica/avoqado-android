@@ -17,8 +17,12 @@ import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
-/** hz:d97109a2:D7: sólo la comanda de un pedido en línea lleva encabezado (cliente, hora, pago); ver `ImpresionDePedidoEnLinea`. */
-val TrabajoPendiente.esPedidoEnLinea: Boolean get() = encabezado != null && orderId != null
+/**
+ * hz:d97109a2:D7: la hoja de un pedido en línea (la única comanda con encabezado: cliente, hora, pago) para una impresora de la caja. La
+ * de una ESTACIÓN no cuenta: es el papel de respaldo de su pantalla ([ReplayDeEntregasKds]) y sale sin preguntarle al SERVIDOR, como siempre.
+ */
+val TrabajoPendiente.esPedidoEnLinea: Boolean
+    get() = encabezado != null && orderId != null && planes.all { esImpresoraDeLaCaja(it.stationId) }
 
 /**
  * La comanda que no salió, guardada en el APARATO.

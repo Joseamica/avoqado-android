@@ -185,6 +185,30 @@ class PedidoEnDosImpresorasTest {
         coVerify(exactly = 0) { repo.confirmPrint(any(), any()) }
     }
 
+    /** Con estaciones y pantalla de cocina, el papel de respaldo de un pedido en línea sí llega a la libreta (`ReplayDeEntregasKds`). */
+    @Test
+    fun `D7 la hoja de una estacion sale sin preguntarle al servidor, como hasta hoy`() = runTest {
+        faltaBarra()
+        val caja = libreta.pendiente.value!!
+        libreta.soloFaltaDelPedido("p1", null)
+        conConfig(
+            PrintConfig(
+                printers = listOf(PrinterInfo("pr", "Plancha", "NETWORK", "10.0.0.5:9100")),
+                stations = listOf(StationInfo("st", "Plancha", printerId = "pr", copies = 1, isDefault = true)),
+                defaultStationId = "st",
+            ),
+        )
+        val deEstacion = caja.trabajo!!.copy(planes = caja.trabajo!!.planes.map { it.copy(stationId = "st") }, copiasPendientes = mapOf("st" to 1))
+        libreta.guardar(caja.copy(trabajo = deEstacion))
+        libreta.soloFaltaDelPedido("p1", null)
+        assertEquals("la de una estación no se suelta aquí", 1, libreta.pendientes.value.size)
+        apagadas.clear()
+        elServidorDice(null)
+        reloj.intentarAhora()
+        assertEquals(2, papel.size)
+        assertNull(libreta.pendiente.value)
+    }
+
     // MARK: - Caso 1: «Reimprimir» con la hoja de Barra pendiente
 
     @Test
