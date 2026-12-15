@@ -2415,7 +2415,8 @@ internal fun ReadOnlyOwnershipBanner(ownerName: String?, puedeCobrar: Boolean = 
 /** Rondas enviadas SIN red: ya se imprimieron en cocina y viven en el outbox.
  *  Relojito, nunca error — offline es estado normal, no falla. */
 @Composable
-internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>, rechazada: Boolean = false) {
+internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>, rechazada: Boolean = false,
+    onCourseMenu: (String?, String) -> Unit = { _, _ -> }) {
     Column(
         modifier = Modifier
             .fillMaxWidth()

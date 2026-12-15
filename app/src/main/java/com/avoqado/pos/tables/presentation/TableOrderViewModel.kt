@@ -3313,6 +3313,8 @@ class TableOrderViewModel @Inject constructor(
         return line.copy(item = line.item.copy(categoryId = categoria))
     }
 
+    internal fun porSincronizarDelTiempo(course: String?): List<PendingLine> = emptyList()
+
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
      *  enviados de ese curso como líneas PENDIENTES (nueva ronda). */
     fun repeatCourse(course: String?) {
