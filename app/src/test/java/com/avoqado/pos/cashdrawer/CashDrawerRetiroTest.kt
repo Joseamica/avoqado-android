@@ -7,6 +7,7 @@ import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
