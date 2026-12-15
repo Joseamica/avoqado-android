@@ -353,7 +353,7 @@ private fun MainScaffold(
 ) {
     // Status bar icons: follow theme (light icons on dark, dark icons on light)
     val view = LocalView.current
-    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val isDark = com.avoqado.pos.designsystem.theme.LocalEsOscuro.current
     SideEffect {
         val window = (view.context as Activity).window
         WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !isDark

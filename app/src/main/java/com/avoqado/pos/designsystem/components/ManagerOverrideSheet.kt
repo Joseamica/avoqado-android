@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.OverrideResult
+import com.avoqado.pos.core.domain.PermissionLabels
 import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DelDedo
 import com.avoqado.pos.dactilar.EscuchaDelDedo
@@ -72,6 +73,18 @@ fun ManagerOverrideSheet(
     ManagerOverrideSheet(prompt, venueId, dactilar?.first, dactilar?.second, onSubmit, onDismiss, title, description)
 }
 
+/**
+ * Lo que dice el teclado tras un intento; `null` si autorizó. Con [OverrideResult.Insufficient] nombra la acción del [permission]
+ * (hz:a3cf9914:D28), nunca la etiqueta del teclado: en el retiro esa etiqueta es «Retiro de $… · concepto».
+ */
+internal fun textoDelRechazo(result: OverrideResult, permission: String): String? = when (result) {
+    is OverrideResult.Granted -> null
+    OverrideResult.WrongPin -> "Código incorrecto"
+    OverrideResult.Insufficient -> "Ese código no autoriza «${PermissionLabels.of(permission)}»"
+    OverrideResult.TooManyAttempts -> "Demasiados intentos. Espera 15 minutos."
+    is OverrideResult.Failed -> result.message
+}
+
 /** El mismo, con el lector y [DedoAPin] dados (las pruebas de escritorio los arman sin la app). */
 @Composable
 internal fun ManagerOverrideSheet(
@@ -107,32 +120,11 @@ internal fun ManagerOverrideSheet(
             error = null
             val result = onSubmit(confirmado, dedo)
             isLoading = false
-            when (result) {
-                // El coordinator cierra el diálogo, pero el código
-                // se borra AQUÍ igual: si otra acción venía en la
-                // fila, su teclado reusa este mismo slot de
-                // composición y el `remember` conservaba el PIN del
-                // encargado ya tecleado, con "Autorizar" habilitado
-                // — el mesero podía aprobar solo una segunda acción
-                // que el encargado nunca vio.
-                is OverrideResult.Granted -> pin = ""
-                OverrideResult.WrongPin -> {
-                    error = "Código incorrecto"
-                    pin = ""
-                }
-                OverrideResult.Insufficient -> {
-                    error = "Ese código tampoco tiene este permiso"
-                    pin = ""
-                }
-                OverrideResult.TooManyAttempts -> {
-                    error = "Demasiados intentos. Espera 15 minutos."
-                    pin = ""
-                }
-                is OverrideResult.Failed -> {
-                    error = result.message
-                    pin = ""
-                }
-            }
+            // El código se borra en TODO desenlace, también al autorizar: el coordinator cierra el diálogo, pero si otra acción
+            // venía en la fila, su teclado reusa este mismo slot de composición y el `remember` conservaba el PIN del encargado
+            // ya tecleado, con "Autorizar" habilitado — el mesero podía aprobar solo una segunda acción que el encargado nunca vio.
+            pin = ""
+            error = textoDelRechazo(result, prompt.permission)
         }
     }
     // hz:6ee38407:D3: lo mismo para el botón «Autorizar» y para Enter. Se manda el PIN que se confirmó (Codex r4 #2).

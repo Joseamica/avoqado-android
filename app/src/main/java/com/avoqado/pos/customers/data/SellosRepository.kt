@@ -2,7 +2,12 @@ package com.avoqado.pos.customers.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.conSello
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -40,6 +45,12 @@ sealed interface ResultadoDeAjuste {
     data object Apagado : ResultadoDeAjuste
     data object SinRed : ResultadoDeAjuste
     data class Error(val mensaje: String) : ResultadoDeAjuste
+
+    /** hz:a3cf9914:D28: con candado, el teclado se canceló o el PIN renovado tampoco sirvió. El diálogo sigue abierto, en gris. */
+    data object SinAutorizar : ResultadoDeAjuste
+
+    /** hz:a3cf9914:D28: el 403 renovable de `loyalty:adjust`. Sólo va del repositorio al ViewModel; la pantalla nunca lo ve. */
+    data object PinOtraVez : ResultadoDeAjuste
 }
 
 /**
@@ -88,7 +99,17 @@ class SellosRepository @Inject constructor(
         }
     }
 
-    suspend fun ajustar(customerId: String, total: Int, motivo: String, vista: TarjetaDeSellos): ResultadoDeAjuste {
+    /**
+     * @param autorizacion hz:a3cf9914:D28: la de una apertura con candado. Con ella la petición sale con el sello de la apertura,
+     *   su token y `LOCAL_ERROR` (el interceptor no abre su teclado) y el 403 se clasifica aquí. Sin ella, como siempre.
+     */
+    suspend fun ajustar(
+        customerId: String,
+        total: Int,
+        motivo: String,
+        vista: TarjetaDeSellos,
+        autorizacion: AutorizacionDeApertura? = null,
+    ): ResultadoDeAjuste {
         val u = url(customerId, "stamps/adjust") ?: return ResultadoDeAjuste.Error("Sin negocio activo")
         return try {
             val payload = buildJsonObject {
@@ -100,7 +121,12 @@ class SellosRepository @Inject constructor(
                 put("expectedStampsRequired", vista.stampsRequired)
                 put("reason", motivo.trim())
             }.toString()
-            val req = Request.Builder().url(u).post(payload.toRequestBody("application/json".toMediaType())).build()
+            val req = Request.Builder().url(u).post(payload.toRequestBody("application/json".toMediaType())).apply {
+                autorizacion?.let { a ->
+                    header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1").conSello(a.sello)
+                    a.token?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) }
+                }
+            }.build()
             val (code, body) = ejecutar(req)
             val obj = runCatching { json.parseToJsonElement(body).jsonObject }.getOrNull()
             if (code in 200..299 && obj != null) {
@@ -108,9 +134,19 @@ class SellosRepository @Inject constructor(
                     to = obj["to"]?.jsonPrimitive?.intOrNull ?: total,
                     completed = obj["completed"]?.jsonPrimitive?.contentOrNull == "true",
                 )
+            } else if (code == 403 && autorizacion != null) {
+                // Con candado el 403 no pasa por el teclado del interceptor: el renovable de ESTE permiso pide el PIN otra vez;
+                // cualquier otro (plan, que la ruta revisa antes del permiso; acceso; otro permiso) es el rojo del diálogo.
+                if (RespuestaProhibida.esRenovable(body, PERMISO)) {
+                    ResultadoDeAjuste.PinOtraVez
+                } else {
+                    ResultadoDeAjuste.Error(ServerErrorText.fromResponseBody(body, "No se pudieron ajustar los sellos"))
+                }
             } else {
                 errorDe(code, obj)
             }
+        } catch (e: SesionCambiada) {
+            ResultadoDeAjuste.SinAutorizar // con candado ya entró otra persona: no es falta de red
         } catch (e: IOException) {
             ResultadoDeAjuste.SinRed
         } catch (e: kotlin.coroutines.cancellation.CancellationException) {
@@ -118,6 +154,11 @@ class SellosRepository @Inject constructor(
         } catch (e: Exception) {
             ResultadoDeAjuste.Error("No se pudieron ajustar los sellos")
         }
+    }
+
+    companion object {
+        /** El permiso de ajustar sellos a mano (`mobile.routes.ts`, `checkPermission('loyalty:adjust')`). */
+        const val PERMISO = "loyalty:adjust"
     }
 
     private fun errorDe(code: Int, obj: JsonObject?): ResultadoDeAjuste {

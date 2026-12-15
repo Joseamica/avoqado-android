@@ -29,17 +29,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.mandaAlSoltarEnter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /**
@@ -128,15 +124,7 @@ fun BarcodeScannerView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(manualCodeFocusRequester)
-                    .onPreviewKeyEvent { event ->
-                        val isSubmitKey = event.key == Key.Enter || event.key == Key.Tab
-                        if (isSubmitKey && event.type == KeyEventType.KeyUp) {
-                            submitCode(manualCode)
-                            true
-                        } else {
-                            false
-                        }
-                    },
+                    .mandaAlSoltarEnter { submitCode(manualCode) },
                 label = { Text(manualLabel) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

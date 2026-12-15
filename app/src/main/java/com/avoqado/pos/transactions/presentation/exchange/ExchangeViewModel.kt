@@ -72,7 +72,11 @@ fun exchangeBar(difference: Long): ExchangeBar {
 class ExchangeViewModel @Inject constructor(
     private val productsRepository: ProductsRepository,
     private val connectivityMonitor: ConnectivityMonitor,
+    /** La pistola y el lector integrado entregan por aquí, no por el campo (sin él, en pruebas, nada llega). */
+    lectorHidBus: com.avoqado.pos.pos.data.LectorHidBus? = null,
 ) : ViewModel() {
+    val codigosEscaneados: kotlinx.coroutines.flow.Flow<com.avoqado.pos.pos.data.CodigoLeido> =
+        lectorHidBus?.leidos ?: kotlinx.coroutines.flow.emptyFlow()
     private val _state = MutableStateFlow(ExchangeUiState())
     val state: StateFlow<ExchangeUiState> = _state.asStateFlow()
     val products = productsRepository.products
@@ -178,6 +182,14 @@ class ExchangeViewModel @Inject constructor(
         })
         recalculate()
     }
+
+    /**
+     * Lo que enseña la búsqueda de «Cambio». La pistola sólo LLENA la búsqueda y la cajera toca el producto, así que no se adivina
+     * cuál de las dos lecturas es la buena (la del aparato y la del teclado de EE. UU.): se buscan las dos y sale lo de cada una; lo
+     * agotado y lo que se devuelve salen en gris, y lo que «Cambio» no maneja (por peso, servicios) no sale, como siempre (Codex
+     * código r2 #5, r3 #1 y r4 #1: adivinar abría esquinas).
+     */
+    fun buscarLecturas(lecturas: List<String>): List<Product> = lecturas.flatMap(::searchProducts).distinctBy { it.id }
 
     fun searchProducts(query: String): List<Product> =
         (productsRepository.searchProducts(query) + products.value.filter { query.isNotBlank() && it.barcode.equals(query, ignoreCase = true) })

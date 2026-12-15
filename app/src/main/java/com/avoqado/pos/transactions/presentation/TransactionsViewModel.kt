@@ -218,6 +218,19 @@ class TransactionsViewModel @Inject constructor(
 
     val canCreateCustomerForAssignment: Boolean
         get() = canAssignCustomer && roleManager.hasVenuePermission("customers:create")
+    /**
+     * hz:a3cf9914:D28: «Crear cliente» del selector de la venta. Sin `customers:create` y con el PIN de gerente prendido, con
+     * candado: pide el PIN al tocar. Quién asigna y a quién se puede elegir no cambia ([canAssignCustomer]).
+     */
+    val crearClienteParaAsignar: ActionVisibility
+        get() = if (!canAssignCustomer) {
+            ActionVisibility.HIDDEN
+        } else {
+            roleManager.visibilityOf(
+                roleManager.hasVenuePermission("customers:create"),
+                tpvSettingsRepository.managerPinOverrideEnabled.value,
+            )
+        }
 
     val customerConnection = connectivityMonitor.isConnected
     val customerServerReachable = connectivityMonitor.isServerReachable

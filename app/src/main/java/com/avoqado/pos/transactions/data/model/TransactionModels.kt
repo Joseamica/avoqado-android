@@ -19,6 +19,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** hz:bdaccc8f:D2: el nombre del anticipo de una reserva, el mismo del medio de sistema del SERVIDOR. */
+const val PAGADO_EN_LINEA = "Pagado en línea"
+
 /**
  * Single source of truth for turning a backend `PaymentMethod` code into a
  * Spanish label. Mirrors backend enum (avoqado-server `prisma/schema.prisma`
@@ -208,6 +211,10 @@ data class Transaction(
     val exchange: ExchangeLinks? = null,
     val refundToGiftCardBalance: Boolean? = null,
     val esSaldoDeTarjeta: Boolean? = null,
+    /** hz:bdaccc8f:D2 (aditivo): este pago es el anticipo de una reserva, hecho en línea. `null` = servidor anterior. */
+    val esPagadoEnLinea: Boolean? = null,
+    /** hz:fa9494ad:D14 (aditivo): por qué este pago NO se devuelve desde la caja (hoy, el anticipo en línea). `null` = sí se puede. */
+    val refundBlockedReason: String? = null,
     /** Saldo a favor (aditivo): ¿puede la cajera escoger «Saldo a favor» al devolver? `null` = servidor anterior. */
     @Serializable(with = StoreCreditOptionTolerante::class)
     val storeCreditOption: StoreCreditOption? = null,
@@ -273,10 +280,14 @@ data class Transaction(
             )
         }
 
+    /** Por qué «Emitir reembolso» y «Cambio» salen apagados. Nulo en el reverso (importe negativo): ahí no hay nada que devolver. */
+    val motivoSinReembolso: String? get() = refundBlockedReason?.takeIf { it.isNotBlank() && totalAmount > 0 }
+
     /** Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro». */
     val methodDescription: String
         get() = when {
             esSaldoDeTarjeta == true -> "Tarjeta de regalo"
+            esPagadoEnLinea == true -> PAGADO_EN_LINEA
             storeCredit != null -> com.avoqado.pos.transactions.presentation.exchange.TextosCambio.SALDO_A_FAVOR
             else -> PaymentMethodDisplay.label(method, cardBrand, maskedPan)
         }

@@ -52,8 +52,11 @@ sealed interface CustomerContent {
             get() = cards.filter { it.ruleId in selectedRuleIds }.sumOf { it.displayPriceCents }
     }
 
-    /** Las estrellas: el cliente califica en SU pantalla. */
-    data class Rating(val amountCents: Int) : CustomerContent
+    /**
+     * Las estrellas: el cliente califica en SU pantalla. [de] = el cobro que las pide: las de otra venta por el mismo importe NO son las
+     * mismas (se vuelven a dibujar y un toque sobre las de antes no cuenta, ver [CustomerDisplayState.sigueEnPantalla]).
+     */
+    data class Rating(val amountCents: Int, val de: CobroALaVista? = null) : CustomerContent
 
     /**
      * Propina: el cliente elige en SU pantalla.
@@ -67,6 +70,8 @@ sealed interface CustomerContent {
         val amountCents: Int,
         val options: List<TipOption>,
         val selectedTipCents: Int?,
+        /** El cobro que la pide, como en [Rating]. */
+        val de: CobroALaVista? = null,
     ) : CustomerContent
 
     /** Total final confirmado; el cobro ocurre en la terminal. */
@@ -104,6 +109,8 @@ sealed interface CustomerContent {
         val offerReceipt: Boolean = true,
         /** Redondeo de efectivo (con signo); 0 = sin redondeo, la pantalla como hoy. */
         val roundingCents: Int = 0,
+        /** false = el cobro que enviaba el ticket ya no existe ([CustomerDisplayState.olvidar]): queda el QR, sin el formulario. */
+        val conFormulario: Boolean = true,
     ) : CustomerContent {
         /** La venta exacta: [totalCents] − [roundingCents]. */
         val saleCents: Int get() = totalCents - roundingCents
@@ -111,6 +118,12 @@ sealed interface CustomerContent {
         /** La línea gris bajo lo cobrado: «Venta $39.92 · Redondeo +$0.08»; null sin redondeo. */
         val lineaDeRedondeo: String? get() = com.avoqado.pos.payment.domain.lineaDeVentaYRedondeo(saleCents, roundingCents)
     }
+}
+
+/** Un cobro con su pantalla montada en la caja (hz:7fab3d27:D1). Ver [CustomerDisplayState.aparece]. */
+interface CobroALaVista {
+    /** Volvió a ser el de arriba: enseña lo suyo (y con eso recibe los toques del cliente). */
+    fun volverALaVista()
 }
 
 /** Dónde se dibuja la pantalla del cliente; viaja en el acuse (`surface`) con estos mismos valores que acepta el server. */
@@ -353,8 +366,73 @@ class CustomerDisplayState @Inject constructor() {
     val receiptSend: StateFlow<ReceiptSend> = _receiptSend.asStateFlow()
     fun setReceiptSend(value: ReceiptSend) { _receiptSend.value = value }
 
-    fun show(content: CustomerContent) {
+    /**
+     * hz:7fab3d27:D1 · los cobros cuya pantalla está montada, el que ve la cajera al final: uno puede abrirse ENCIMA de otro («Cobro con
+     * saldo recuperado»), y dos pantallas pueden compartir el mismo cobro (por eso es lista y no conjunto).
+     */
+    private val cobrosALaVista = mutableListOf<CobroALaVista>()
+
+    /** El cobro que pintó lo que el cliente tiene enfrente; null = el carrito, la sugerencia o la marca. Sus toques son de él. */
+    private var pintor: CobroALaVista? = null
+
+    /**
+     * Pinta el cobro que la cajera tiene a la vista. Uno que ya no lo está (su terminal o su saldo contestan tarde) nunca tapa lo de OTRA
+     * venta: sólo sigue con lo suyo, o con la marca del negocio. Lo que no pudo pintar sale al volver a él.
+     */
+    fun puedePintar(cobro: CobroALaVista): Boolean {
+        val aLaVista = cobrosALaVista.lastOrNull()
+        return if (aLaVista != null) aLaVista === cobro else pintor === cobro || _content.value is CustomerContent.Idle
+    }
+
+    /** Lo que el cliente tiene enfrente lo pintó [cobro]. */
+    fun loPinto(cobro: CobroALaVista): Boolean = pintor === cobro
+
+    /** La pantalla de [cobro] se montó. */
+    fun aparece(cobro: CobroALaVista) {
+        cobrosALaVista += cobro
+    }
+
+    /** La pantalla de [cobro] se fue. Si estaba encima de otra que sigue montada, ésa vuelve a enseñar lo suyo. */
+    fun desaparece(cobro: CobroALaVista) {
+        val aLaVista = cobrosALaVista.lastOrNull()
+        cobrosALaVista.remove(cobro)
+        cobrosALaVista.lastOrNull()?.takeIf { it !== aLaVista }?.volverALaVista()
+    }
+
+    /**
+     * [cobro] ya no existe (Mesas: volver al plano). Si lo que el cliente tiene enfrente es suyo, nada queda ahí que ya no responda: el
+     * «Gracias» conserva el QR sin el formulario, y lo demás vuelve a la marca.
+     */
+    fun olvidar(cobro: CobroALaVista) {
+        cobrosALaVista.removeAll { it === cobro }
+        if (pintor !== cobro) return
+        pintor = null
+        onRatingPicked = null
+        onTipPicked = null
+        onWhatsAppSubmit = null
+        onEmailSubmit = null
+        val c = _content.value
+        // El «Gracias», sin pasar por `show`: no reinicia sus 30 s.
+        if (c is CustomerContent.Done) _content.value = c.copy(conFormulario = false) else show(CustomerContent.Idle)
+    }
+
+    /**
+     * Un toque del cliente sólo cuenta si lo que tocó SIGUE en su pantalla: el que llega cuando la caja ya cambió de paso o de venta no
+     * avanza el cobro nuevo ni manda su ticket (Codex r3 #3, r4 #1 y #2, r5 #1). Por valor y no por instancia: dos pasos iguales del
+     * mismo cobro no se vuelven a dibujar y por instancia sus botones quedarían muertos.
+     */
+    fun sigueEnPantalla(dibujado: CustomerContent): Boolean = _content.value == dibujado
+
+    /** La cajera salió sin cobrar (la X): el cliente deja de ver las estrellas, la propina o el desglose de ese cobro. */
+    fun quitarBotones() {
+        val c = _content.value
+        if (c is CustomerContent.Rating || c is CustomerContent.Tip || c is CustomerContent.Total) show(CustomerContent.Idle)
+    }
+
+    /** [de] = el cobro que lo pinta; sin él, lo pinta la caja (carrito, sugerencia, marca). */
+    fun show(content: CustomerContent, de: CobroALaVista? = null) {
         _content.value = content
+        pintor = de
         if (content is CustomerContent.Idle) promotePendingDesign()
         // Cualquier cambio cancela el timer previo. Si lo nuevo es "Gracias",
         // se programa el regreso al reposo tras un rato (suficiente para leer el
@@ -398,6 +476,7 @@ class CustomerDisplayState @Inject constructor() {
         // Una venta nueva cancela el timer del "Gracias": si no, el timer viejo
         // borraría este carrito 30 s después.
         revertJob?.cancel()
+        pintor = null
         _content.value = if (state.items.isEmpty()) {
             CustomerContent.Idle
         } else {

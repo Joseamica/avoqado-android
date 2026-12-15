@@ -192,8 +192,10 @@ fun PaymentFlowScreen(
     }
     // Salir del cobro sin cobrar (calificación, propina, elegir método): si ESTE cobro ya armó la cuenta de los vales (una
     // tarjeta rechazada, por ejemplo), se suelta, igual que con «Cancelar» (Codex r4 #6).
-    val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel() }
+    val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel(); viewModel.quitarBotonesDelCliente() }
     val state by viewModel.state.collectAsState()
+    // Ajustes › Sonidos: lo que ya sonó vive aquí arriba, antes de las hojas que reemplazan la pantalla (Codex código r2 #3).
+    val tonoSonado = rememberTonoSonado(claveDelTonoDelCobro(state))
     val pagoMixtoDisponible by viewModel.pagoMixtoDisponible.collectAsState()
     val cuentaMixta by viewModel.estadoDeLaCuenta.collectAsState()
     val preparacionActual by viewModel.preparacionDeMesa.collectAsState()
@@ -215,7 +217,11 @@ fun PaymentFlowScreen(
     // D7 v18: girar el aparato no es salir (como `CheckoutScreen`): no anula toques ni detiene la tarjeta.
     val actividad = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     androidx.compose.runtime.DisposableEffect(viewModel) {
-        onDispose { viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true) }
+        viewModel.alAparecer() // hz:7fab3d27:D1: la pantalla del cliente es del cobro a la vista
+        onDispose {
+            viewModel.alDesaparecer()
+            viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true)
+        }
     }
     // I1: el «no» de la puerta con red, neutro (nunca la pantalla roja): se lee, se cierra y se sale del cobro sin cobrar.
     val avisoDeLaPuerta by viewModel.avisoDeLaPuerta.collectAsState()
@@ -462,7 +468,7 @@ fun PaymentFlowScreen(
     val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
     val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
-        if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; return@LaunchedEffect }
+        if (viewModel.esElCobroEnCurso(aperturaDelCobro)) { aperturaIniciada = true; viewModel.volverALaVista(); return@LaunchedEffect }
         if (!viewModel.pasaLaPuertaDeLaCaja(aperturaDelCobro)) return@LaunchedEffect
         viewModel.setSplitConfig(
             type = splitConfig.type.toApiSplitType(),
@@ -582,6 +588,9 @@ fun PaymentFlowScreen(
             // «botón» para TalkBack (y las pruebas no veían sus partes). Este bloqueo no toca la accesibilidad.
             .pointerInput(Unit) { detectTapGestures { } },
     ) {
+        // Ajustes › Sonidos: el tono del aviso rojo de la terminal. Aquí (pasadas las hojas que tapan el cobro) y no dentro del
+        // aviso, para que acomodar la pantalla no lo repita (Codex código r1 #2).
+        TonoDeNoCobro(claveDelTonoDelCobro(state), tonoSonado)
         val abonoAbierto = idDelPagoAbierto?.let { id -> cuentaMixta?.pagos?.firstOrNull { it.paymentId == id } }
         val montoDeTarjeta = montoParaTerminal
         if (abonoAbierto != null && puedeEditarPreparacion(state)) {

@@ -548,7 +548,7 @@ fun TableOrderScreen(
         }
 
         if (isTablet) {
-            Row(modifier = Modifier.fillMaxSize()) {
+            com.avoqado.pos.pos.presentation.FilaConElCarrito(modifier = Modifier.fillMaxSize()) {
                 Box(modifier = Modifier.weight(0.5f).fillMaxHeight()) {
                     // hz:cc708532:D3 (12-nov): mientras se busca, el buscador ocupa TODO el panel izquierdo. Debajo de la barra de la mesa,
                     // las pestañas y el aviso de tiempos, el teclado en pantalla no dejaba espacio para los resultados (visto en la D3).

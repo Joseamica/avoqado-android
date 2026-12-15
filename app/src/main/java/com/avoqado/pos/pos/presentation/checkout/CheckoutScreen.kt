@@ -830,8 +830,8 @@ fun CheckoutScreen(
             LaunchedEffect(pestanasTablet) {
                 if (selectedTab !in pestanasTablet) selectedTab = pestanasTablet.first()
             }
-            Row(modifier = Modifier.fillMaxSize()) {
-                // Left panel - Input area
+            com.avoqado.pos.pos.presentation.FilaConElCarrito(modifier = Modifier.fillMaxSize()) {
+                // Left panel - Input area (Ajustes › Lado del carrito puede ponerlo a la derecha)
                 Box(
                     modifier = Modifier
                         .weight(0.5f)
@@ -1456,14 +1456,16 @@ fun CheckoutScreen(
     }
 
     consultaDeTarjeta?.takeIf { hojaDeTarjetas.mosaicoVisible }?.let { (venue, prueba) ->
-        androidx.compose.ui.window.Dialog(onDismissRequest = { consultaDeTarjeta = null },
+        // hz:7fab3d27:D1: la consulta arranca el cobro para leer el saldo y el cliente ve su propina; al cerrarla vuelve a ver su compra.
+        val cerrarLaConsulta = { consultaDeTarjeta = null; if (!showPaymentFlow) cartViewModel.refreshCustomerDisplay() }
+        androidx.compose.ui.window.Dialog(onDismissRequest = cerrarLaConsulta,
             properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
                 avisoSinCobrar = com.avoqado.pos.giftcards.domain.avisoDeSaldoConCombo(paymentFlowViewModel.conductaDelSaldo.collectAsState().value),
-                onCerrar = { consultaDeTarjeta = null }, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
+                onCerrar = cerrarLaConsulta, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
                     val desde = paymentFlowViewModel.toqueActual // D7 v21 (r22 #6): el toque de «Cobrar con esta», antes del refresco
@@ -3174,7 +3176,7 @@ internal fun CartItemDetailPanel(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(com.avoqado.pos.pos.presentation.ladoDelPanel())
                     .width(400.dp)
                     .fillMaxHeight()
                     .background(MaterialTheme.colorScheme.surface)

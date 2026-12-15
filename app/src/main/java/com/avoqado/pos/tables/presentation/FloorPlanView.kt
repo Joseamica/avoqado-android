@@ -1,5 +1,6 @@
 package com.avoqado.pos.tables.presentation
 
+import com.avoqado.pos.designsystem.theme.LocalEsOscuro
 import com.avoqado.pos.tables.domain.horaDeApertura
 import com.avoqado.pos.tables.domain.cuentaMasVieja
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -7,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -297,7 +297,7 @@ private fun FloorTableNode(
     val nivel = com.avoqado.pos.tables.domain.nivelDeEspera(table, ajuste, nowMs)
     val density = LocalDensity.current
     val shape = if (table.shape.uppercase(Locale.ROOT) == "ROUND") CircleShape else RoundedCornerShape(with(density) { (0.6f * cellPx).toDp() })
-    val colors = tableColors(table.isOccupied, isSystemInDarkTheme(), nivel)
+    val colors = tableColors(table.isOccupied, LocalEsOscuro.current, nivel)
     val content = colors.content
     val widthDp = with(density) { (p.w * cellPx).toFloat().toDp() }
     val heightDp = with(density) { (p.h * cellPx).toFloat().toDp() }
