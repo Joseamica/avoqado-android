@@ -215,7 +215,7 @@ class ReclamoVigenteTest {
         coEvery { configuracion.savedConfig("v1") } returns config
         val almacen = mockk<SecureStorage>()
         every { almacen.venueId } returns "v1"
-        return ImpresionDePedidoEnLinea(repo, ComandaDispatcher(configuracion, reintento, impresoras), impresoras, configuracion, almacen)
+        return ImpresionDePedidoEnLinea(repo, ComandaDispatcher(configuracion, reintento, impresoras), impresoras, configuracion, almacen, mockk(relaxed = true))
     }
 
     /** Una ticketera de red falsa en esta máquina: contesta «con papel» y guarda lo que llega en cada conexión (un trabajo = una conexión). */
