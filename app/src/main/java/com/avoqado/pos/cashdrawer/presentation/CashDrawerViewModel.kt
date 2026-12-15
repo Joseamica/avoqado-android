@@ -443,8 +443,9 @@ class CashDrawerViewModel @Inject constructor(
             try {
                 // Primero lo guardado: con el servidor colgado, la cola de abajo tarda en contestar y Caja decía «No hay caja abierta»
                 // con la caja abierta (hz:b258abec:D3, Codex r8 #3). Con la entrada que un cierre de la app dejó a medias, ya repuesta (r9 #4).
+                // Sólo la caja y sus movimientos: si la apertura va en camino, todavía no se sabe si hay que decir «sin conexión» (D9).
                 runCatching { repository.reponerEntradasEncoladas() }
-                releerLaCaja()
+                cajaGuardada()?.let { pintarLaCaja(it) }
                 // Un cierre que se quedó sin red se reintenta cada vez que se entra a Caja, no sólo al
                 // crear el ViewModel (que sobrevive entre visitas): visto en la Samsung, 27-ago.
                 runCatching { repository.reproducirCierresPendientes() }
