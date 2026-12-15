@@ -162,7 +162,17 @@ fun conDescuentosVigentes(items: List<CartItem>, vigentes: List<DescuentoVigente
  * D7 (hz:ca384958:D7): la corrección del 409 `ORDER_TOTAL_CHANGED` que el cobro le entrega al CARRITO, atada a SU venta: otra venta
  * en pantalla no la toma. Sus `cambiosDePrecio` ya vienen juntados con los de esta venta (`acumularCambiosDePrecio`).
  */
-data class TotalCambiadoDelCobro(val identidadDeVenta: String, val total: TotalCambiado)
+data class TotalCambiadoDelCobro(
+    val identidadDeVenta: String,
+    val total: TotalCambiado,
+    /** Dirección B (hz:ca384958:D3): el cliente ya había pagado por fuera de la caja; el aviso dice que ESE pago no se registró. */
+    val pagadoPorFuera: Boolean = false,
+)
+
+/** El aviso del 409 de una venta con combo que el cliente ya pagó por fuera: nada se registró y la diferencia se arregla con él. */
+fun avisoDePagoPorFueraSinRegistrar(totalAntesCents: Int): String =
+    "El total ya no es ${formatMoneyFromCents(totalAntesCents)} y el pago que ya hizo el cliente todavía no se registra. " +
+        "Toca «Cobrar» otra vez y arregla con el cliente sólo la diferencia."
 
 /**
  * Fase 2 (hz:ca384958:D3), «quitar salvo prueba» (r14 #1, r15 #1): el cobro de [identidadDeVenta] mandó un alta con un premio combo y
@@ -219,7 +229,7 @@ const val CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA =
 /**
  * 🔴 DINERO. D7: el total que vio el cliente (centavos, sin propina) que viaja con la venta de mostrador para que el SERVIDOR lo registre
  * tal cual o no cree nada; null = no viaja y la venta sale como hoy. Sólo con un premio que se descuenta ya en la caja (quien lo pide
- * decide si el dinero entra por fuera: ahí no viaja, v35), sin renglones de promoción (el SERVIDOR los
+ * decide si el dinero entra por fuera: ahí el de una parte no viaja, v35), sin renglones de promoción (el SERVIDOR los
  * reparte a su modo) y con la hora del catálogo en todo producto (sin ella no puede nombrar un precio cambiado). v27 («1 · candado»):
  * viaja en CADA «Cobrar», también en el que sigue a un 409: el 201 siempre es el total que vio la cajera.
  * Rumbo A (Codex rumbo A r1 #1): con el combo cotizado el total ya es del SERVIDOR, así que viaja también con promociones.

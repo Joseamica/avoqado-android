@@ -1093,8 +1093,6 @@ class OrderRepository @Inject constructor(
                     // D7 (hz:ca384958:D7): el total que vio el cliente. Si el SERVIDOR calcula otro, no crea nada y contesta 409
                     // `ORDER_TOTAL_CHANGED`. Nunca en la cola: esa venta ya ocurrió.
                     request.stampRewardExpectedTotal?.takeIf { it >= 0 && !isOfflineReplay }?.let { put("stampRewardExpectedTotal", it) }
-                    // Rumbo A (Codex rumbo A r1 #2): el combo cobrado por fuera de la caja. Sólo `true`; nunca en la cola.
-                    if (request.stampRewardPaidOutside && !isOfflineReplay) put("stampRewardPaidOutside", true)
                 }
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }

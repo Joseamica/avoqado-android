@@ -300,12 +300,6 @@ data class CreateOrderRequest(
      */
     val stampRewardExpectedTotal: Int? = null,
     /**
-     * Rumbo A (Codex rumbo A r1 #2, hz:ca384958:D3): el alta de mostrador con premio COMBO cuyo dinero entró por fuera de la caja («Ya pagó
-     * de otra forma» o un tipo sin cajón). El SERVIDOR no rechaza «Usar sin …» con el dinero ya recibido. Sólo lo pone
-     * `conTotalQueVioElCliente`: ni la cotización ni `pay-new-order` ni la cola lo llevan.
-     */
-    val stampRewardPaidOutside: Boolean = false,
-    /**
      * D7 (r13 #1): la venta de mostrador con premio cobrada en la caja (no «Ya pagó de otra forma» ni un tipo sin cajón) manda el
      * precio de cada extra que vio el cliente (`displayedModifierPrices`), con o sin el total. No viaja ni se guarda: sólo lo lee
      * `createOrder` al armar el cuerpo. Cobrado por fuera, el dinero ya entró: un extra corregido cambiaría lo que se registra.
@@ -628,14 +622,6 @@ fun avisoDeEfectivoCortoPorPremio(resultado: StampRewardOnOrder?, totalRealCents
     return "$queSePaso El total es ${com.avoqado.pos.core.util.formatMoney(totalRealCents / 100.0)}: " +
         "faltan ${com.avoqado.pos.core.util.formatMoney(falta / 100.0)}."
 }
-
-/**
- * Tanda 5 (hz:ca384958:D3, Codex r3 #1): «Ya pagó de otra forma» con un combo y el SERVIDOR calculó más. Lo que la clienta ya pagó quedó
- * registrado en el folio; lo que falta queda como «Saldo pendiente» de ese mismo folio.
- */
-fun avisoDeAbonoPorFueraConPremio(resultado: StampRewardOnOrder?, registradoCents: Int, faltanCents: Int): String =
-    "${queSePasoConElPremio(resultado)} Se registraron los ${com.avoqado.pos.core.util.formatMoney(registradoCents / 100.0)} que ya pagó. " +
-        "Faltan ${com.avoqado.pos.core.util.formatMoney(faltanCents / 100.0)}: cóbralos en «Saldo pendiente»."
 
 /** Lo que le pasó al premio, en una frase para la cajera: aplicado por X, recalculado por el servidor, o por qué no se aplicó. */
 private fun queSePasoConElPremio(resultado: StampRewardOnOrder?): String = when {

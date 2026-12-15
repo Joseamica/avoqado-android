@@ -401,22 +401,6 @@ class OrderRepositoryTest {
         assertFalse(payload.contains("\"unitPrice\""))
     }
 
-    /** Codex rumbo A r1 #2: `stampRewardPaidOutside` sólo `true`, con el premio y fuera de la cola; si no, el cuerpo sale como siempre. */
-    @Test
-    fun `buildCreateOrderPayload manda stampRewardPaidOutside solo true, con premio y nunca en la cola`() {
-        val pedido = CreateOrderRequest(
-            items = listOf(OrderItemRequest(productId = "burger", name = "Hamburguesa", quantity = 1, unitPrice = 15000)),
-            subtotal = 15000, tip = 0, total = 15000, paymentMethod = "CASH", stampRewardPaidOutside = true,
-        )
-        fun cuerpo(r: CreateOrderRequest, premio: String? = "rw1", cola: Boolean = false) =
-            OrderRepository.buildCreateOrderPayload(request = r, staffId = "staff_1", stampRewardId = premio, isOfflineReplay = cola)
-
-        assertTrue(cuerpo(pedido).contains("\"stampRewardPaidOutside\":true"))
-        assertFalse(cuerpo(pedido.copy(stampRewardPaidOutside = false)).contains("stampRewardPaidOutside"))
-        assertFalse("sin premio no viaja", cuerpo(pedido, premio = null).contains("stampRewardPaidOutside"))
-        assertFalse("nunca en la cola", cuerpo(pedido, cola = true).contains("stampRewardPaidOutside"))
-    }
-
     @Test
     fun `buildCreateOrderPayload omits weightQuantity for normal product lines`() {
         val request = CreateOrderRequest(

@@ -1133,6 +1133,7 @@ class CartViewModel @Inject constructor(
         premioTrasSalir: com.avoqado.pos.pos.data.model.PremioTrasSalir?,
     ) {
         val estabaAbierto = cobroAbierto
+        val totalAntesCents = _cartState.value.totalCents
         if (estabaAbierto && correccion != null) delCobro {
             // Codex rumbo A r2 #1: S4 («Usar sin …» con el combo completo ya en la cuenta) sale por el camino de hoy: el premio sale del
             // carrito (límite de la v5). Su código es el del importe (`STAMP_REWARD_AMOUNT_CHANGED`), así que se reconoce por lo único que
@@ -1140,6 +1141,11 @@ class CartViewModel @Inject constructor(
             val s = _cartState.value
             val deS4 = !correccion.total.premioAplicado && s.cotizacionVigente?.usarSinAceptado == true
             if (s.premioEsCombo && !deS4) aplicarTotalCambiadoDelCombo(correccion) else aplicarTotalCambiado(correccion)
+            // Dirección B (hz:ca384958:D3): el cliente ya pagó por fuera y el SERVIDOR no creó nada: se dice que ese pago no quedó registrado.
+            if (correccion.pagadoPorFuera && s.identidadDeVenta == correccion.identidadDeVenta) _avisoDelTotal.update { aviso ->
+                listOfNotNull(aviso?.takeIf { it != com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO },
+                    com.avoqado.pos.pos.data.model.avisoDePagoPorFueraSinRegistrar(totalAntesCents)).joinToString("\n")
+            }
         }
         cobroAbierto = false
         premioTrasSalir?.let { tras ->

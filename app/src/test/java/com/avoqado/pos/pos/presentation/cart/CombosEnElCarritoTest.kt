@@ -629,6 +629,38 @@ class CombosEnElCarritoTest {
     }
 
     /**
+     * Dirección B (hz:ca384958:D3, 15-dic, Codex r4): la clienta ya pagó por fuera y el SERVIDOR calculó otro total. El aviso dice que ESE
+     * pago no quedó registrado y qué hacer con la diferencia; el de efectivo y terminal («El total cambió…») no cambia.
+     */
+    @Test
+    fun `P1 Direccion B - el 409 de un pago hecho por fuera dice que no se registro y que arregle la diferencia`() {
+        val vm = completoEnElCarrito()
+        val antes = com.avoqado.pos.core.util.formatMoney(vm.cartState.value.totalCents / 100.0)
+        vm.abrirCobro()
+        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta).copy(pagadoPorFuera = true), premioTrasSalir = null)
+
+        assertEquals("rw1", vm.cartState.value.pendingStampReward?.id)
+        assertTrue("«Cobrar» cotiza otra vez", vm.cartState.value.comboSinCotizar)
+        assertEquals("El total ya no es $antes y el pago que ya hizo el cliente todavía no se registra. " +
+            "Toca «Cobrar» otra vez y arregla con el cliente sólo la diferencia.", vm.avisoDelTotal.value)
+    }
+
+    @Test
+    fun `P1 Direccion B - con precios nuevos el aviso los dice y agrega que el pago por fuera no se registro`() {
+        val vm = completoEnElCarrito()
+        val antes = com.avoqado.pos.core.util.formatMoney(vm.cartState.value.totalCents / 100.0)
+        val lineaDelGel = vm.cartState.value.items.first { (it.type as? CartItemType.ProductItem)?.productId == "p-gel" }.id
+        val cambio = com.avoqado.pos.pos.data.model.CambioDePrecio(
+            externalId = lineaDelGel, productId = "p-gel", productName = "Gel", displayedUnitPriceCents = 8000, unitPriceCents = 7000)
+        vm.abrirCobro()
+        vm.cerrarCobro(totalCambiado(vm.cartState.value.identidadDeVenta, listOf(cambio)).copy(pagadoPorFuera = true), premioTrasSalir = null)
+
+        assertEquals(com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio(listOf(cambio)) + "\n" +
+            "El total ya no es $antes y el pago que ya hizo el cliente todavía no se registra. " +
+            "Toca «Cobrar» otra vez y arregla con el cliente sólo la diferencia.", vm.avisoDelTotal.value)
+    }
+
+    /**
      * Codex rumbo A r1 #4: «Cobrar con esta tarjeta» en la venta A con el combo sin cotizar: el cobro no se abre y la tarjeta no se queda,
      * así el «Cobrar» de la venta B no abre «Pagar con saldo» con la tarjeta de A. La regla es la de `CheckoutScreen` (sin el combo de excepción).
      */
