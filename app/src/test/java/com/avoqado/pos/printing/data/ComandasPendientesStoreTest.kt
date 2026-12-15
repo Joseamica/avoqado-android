@@ -122,7 +122,7 @@ class ComandasPendientesStoreTest {
         store.guardar(fallo, ahora)
 
         assertNotNull("acaba de fallar: sigue pendiente", store.leer("venue-1", ahora - 60 * 60_000))
-        assertNull("un aviso de otro día no es de fiar", store.leer("venue-1", ahora - 24L * 60 * 60_000))
+        assertNull("un aviso muy 'del futuro' no es de fiar", store.leer("venue-1", ahora - 6L * 60 * 60_000))
     }
 
     @Test

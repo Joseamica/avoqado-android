@@ -409,8 +409,8 @@ class ComandasPendientesStore @Inject constructor(
         entradas.lastOrNull { it.venueId == venueIdActual && it.estado.trabajo != null }?.estado
     }
 
-    /** En valor absoluto: un aparato que corrige su hora hacia atrás no puede tirar la comanda que acaba de fallar (hz:d97109a2:D4). */
-    private fun vencida(desde: Long, ahora: Long) = kotlin.math.abs(ahora - desde) > VIGENCIA_MS
+    /** Con margen hacia atrás: un aparato que corrige su hora no puede tirar la comanda que acaba de fallar (hz:d97109a2:D4). */
+    private fun vencida(desde: Long, ahora: Long) = ahora - desde !in -MARGEN_DEL_RELOJ_MS..VIGENCIA_MS
 
     /**
      * Lo que hay en disco, de todas las sucursales, sin lo vencido a [ahora] (`null` = no se mira el reloj). Bajo [cerrojo].
@@ -559,6 +559,9 @@ class ComandasPendientesStore @Inject constructor(
         const val TAG = "ComandasPendientes"
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
+
+        /** Más adelantado que esto, el sello no es de fiar: podría ser de otro turno. */
+        const val MARGEN_DEL_RELOJ_MS = 60L * 60 * 1000
     }
 }
 
