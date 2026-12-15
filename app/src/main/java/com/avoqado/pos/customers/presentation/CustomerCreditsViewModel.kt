@@ -59,8 +59,8 @@ class CustomerCreditsViewModel @Inject constructor(
     val loadError: StateFlow<Boolean> = _loadError.asStateFlow()
 
     /** hz:e681e423:D2: los paquetes que esta clienta ya compró hasta su máximo. Null = todavía no se sabe (cargando o sin red). */
-    private val _paquetesEnSuMaximo = MutableStateFlow<Set<String>?>(null)
-    val paquetesEnSuMaximo: StateFlow<Set<String>?> = _paquetesEnSuMaximo.asStateFlow()
+    private val _paquetesEnSuMaximo = MutableStateFlow<MaximoDeLaClienta?>(null)
+    val paquetesEnSuMaximo: StateFlow<MaximoDeLaClienta?> = _paquetesEnSuMaximo.asStateFlow()
 
     /**
      * Cuántas membresías YA COBRADAS se quedaron sin entregar en el último
@@ -97,6 +97,7 @@ class CustomerCreditsViewModel @Inject constructor(
     fun load(customerId: String, background: Boolean = false) {
         // Codex r3 #5: la respuesta tardía de la clienta anterior no pinta a la que se abrió después (ni su máximo).
         cargaDelSaldo?.cancel()
+        clienteActual = customerId
         cargaDelSaldo = viewModelScope.launch {
             _isLoading.value = true
             // Lo de la clienta anterior no vale para ésta: mientras carga, no se sabe.
@@ -104,12 +105,15 @@ class CustomerCreditsViewModel @Inject constructor(
             val result = articlesRepository.fetchCustomerCredits(customerId, background = background)
             _loadError.value = result == null
             _balances.value = result?.compras ?: emptyList()
-            _paquetesEnSuMaximo.value = result?.paquetesEnSuMaximo
+            _paquetesEnSuMaximo.value = result?.let { MaximoDeLaClienta(customerId, it.paquetesEnSuMaximo) }
             _isLoading.value = false
         }
     }
 
     private var cargaDelSaldo: Job? = null
+
+    /** La última clienta abierta: lo que termina tarde de otra (un canje, una venta) no la vuelve a cargar encima (Codex r4 #3). */
+    private var clienteActual: String? = null
 
     /** Al abrir «Vender»: la lista de paquetes y, otra vez, sus compras (pudo comprar en línea desde que se abrió la ficha; Codex r3 #4). */
     fun abrirVenta(customerId: String) {
@@ -151,7 +155,7 @@ class CustomerCreditsViewModel @Inject constructor(
             when (desenlace) {
                 // null: la cola ya la entregó mientras tanto.
                 DesenlaceDeEntrega.ENTREGADA, null -> {
-                    load(customerId)
+                    if (customerId == clienteActual) load(customerId)
                     onDone()
                 }
                 // La cajera ya cobró: se queda en «Operaciones por revisar» aunque cierre esta ventana.
@@ -196,7 +200,7 @@ class CustomerCreditsViewModel @Inject constructor(
         viewModelScope.launch {
             val ok = articlesRepository.redeemCredit(balanceId)
             _busyBalanceId.value = null
-            if (ok) load(customerId)
+            if (ok && customerId == clienteActual) load(customerId)
         }
     }
 }
@@ -212,6 +216,16 @@ internal fun motivoParaNoVender(pack: CreditPack, enSuMaximo: Set<String>?, sinR
     pack.maxPerCustomer == null -> null
     enSuMaximo == null -> if (sinRespuesta) "No se pudo revisar si ya lo compró" else "Revisando sus compras…"
     else -> null
+}
+
+/** Lo que se sabe del máximo, con la clienta a la que pertenece. `paquetes` null = el servidor no pudo revisarlo. */
+data class MaximoDeLaClienta(val customerId: String, val paquetes: Set<String>?)
+
+/** El motivo de la ficha abierta para [customerId]: lo que se sabe de otra clienta no cuenta (Codex r4 #3). */
+internal fun motivoEnLaFicha(pack: CreditPack, customerId: String, maximo: MaximoDeLaClienta?, falloLaCarga: Boolean): String? {
+    val deEsta = maximo?.takeIf { it.customerId == customerId }
+    val sinRevisar = deEsta != null && deEsta.paquetes == null
+    return motivoParaNoVender(pack, deEsta?.paquetes, sinRespuesta = falloLaCarga || sinRevisar)
 }
 
 /** D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes. */

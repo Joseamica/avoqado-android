@@ -55,19 +55,25 @@ private data class CustomerBalanceEnvelope(
     val purchases: List<CreditPurchaseBalance> = emptyList(),
     /** hz:e681e423:D2: paquetes que la clienta ya compró hasta su máximo. Null = servidor viejo que no lo manda. */
     val packsAtLimit: List<String>? = null,
+    /** El servidor no pudo revisar el máximo (Codex r4 #5): no se sabe si ya lo compró. */
+    val packsAtLimitUnknown: Boolean? = null,
 )
 
-/** El saldo de la clienta y los paquetes que ya no puede comprar (su máximo). Un servidor viejo no lo dice: se vende como antes. */
+/**
+ * El saldo de la clienta y los paquetes que ya no puede comprar (su máximo). Un servidor viejo no lo dice: conjunto vacío, se vende
+ * como antes. Null = el servidor no pudo revisarlo: la ficha no vende uno con máximo.
+ */
 data class SaldoDelCliente(
     val compras: List<CreditPurchaseBalance>,
-    val paquetesEnSuMaximo: Set<String>,
+    val paquetesEnSuMaximo: Set<String>?,
 )
 
 private val jsonDelSaldo = Json { ignoreUnknownKeys = true }
 
 internal fun saldoDeRespuesta(body: String): SaldoDelCliente {
     val sobre = jsonDelSaldo.decodeFromString(CustomerBalanceEnvelope.serializer(), body)
-    return SaldoDelCliente(sobre.purchases, sobre.packsAtLimit.orEmpty().toSet())
+    val enSuMaximo = if (sobre.packsAtLimitUnknown == true) null else sobre.packsAtLimit.orEmpty().toSet()
+    return SaldoDelCliente(sobre.purchases, enSuMaximo)
 }
 
 /** Lo que contestó el servidor al entregar un paquete. `code` null = no hubo respuesta. */
@@ -1125,6 +1131,9 @@ class ArticlesRepository @Inject constructor(
                 Log.e(TAG, "❌ fetchCustomerCredits error: HTTP $code")
                 null
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Codex r4 #2: la carga cancelada (se abrió otra clienta o «Vender») no es «sin respuesta» y no debe escribir nada.
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCustomerCredits exception: ${e.message}", e)
             null

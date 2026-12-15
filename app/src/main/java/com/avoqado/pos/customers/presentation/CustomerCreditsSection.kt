@@ -237,7 +237,7 @@ private fun SellPackDialog(
                     )
                 } else {
                     packs.forEach { pack ->
-                        val motivo = motivoParaNoVender(pack, enSuMaximo, sinRespuesta = falloLaCarga && !cargando)
+                        val motivo = motivoEnLaFicha(pack, customer.id, enSuMaximo, falloLaCarga = falloLaCarga && !cargando)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()

@@ -6,20 +6,33 @@ import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.saldoDeRespuesta
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.PendingGrantQueue
+import com.avoqado.pos.core.data.local.SecureStorage
 import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Before
 import org.junit.Test
@@ -98,7 +111,7 @@ class PaqueteEnSuMaximoTest {
         vm.load("cli-1")
         advanceUntilIdle()
 
-        assertEquals(setOf("bienvenida"), vm.paquetesEnSuMaximo.value)
+        assertEquals(MaximoDeLaClienta("cli-1", setOf("bienvenida")), vm.paquetesEnSuMaximo.value)
     }
 
     @Test
@@ -123,7 +136,7 @@ class PaqueteEnSuMaximoTest {
         val vm = viewModel(repo)
         vm.load("cli-1")
         advanceUntilIdle()
-        assertEquals(emptySet<String>(), vm.paquetesEnSuMaximo.value)
+        assertEquals(MaximoDeLaClienta("cli-1", emptySet()), vm.paquetesEnSuMaximo.value)
 
         vm.load("cli-2")
         advanceUntilIdle()
@@ -146,7 +159,7 @@ class PaqueteEnSuMaximoTest {
         tardia.complete(SaldoDelCliente(emptyList(), setOf("bienvenida")))
         advanceUntilIdle()
 
-        assertEquals(emptySet<String>(), vm.paquetesEnSuMaximo.value)
+        assertEquals(MaximoDeLaClienta("beatriz", emptySet()), vm.paquetesEnSuMaximo.value)
         assertEquals(false, vm.isLoading.value)
     }
 
@@ -166,6 +179,76 @@ class PaqueteEnSuMaximoTest {
         vm.abrirVenta("cli-1")
         advanceUntilIdle()
 
-        assertEquals(setOf("bienvenida"), vm.paquetesEnSuMaximo.value)
+        assertEquals(MaximoDeLaClienta("cli-1", setOf("bienvenida")), vm.paquetesEnSuMaximo.value)
+    }
+
+    @Test
+    fun `P1 Codex r4 #2 - la lectura cancelada no se vuelve sin respuesta ni escribe nada`() = runBlocking {
+        // CAJERA abre la ficha y enseguida «Vender paquete»: la primera lectura se cancela. Antes el repositorio la convertía en
+        // null («No se pudo revisar») y esa corrutina todavía escribía encima de la respuesta buena.
+        val llamada = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val ok = Response.Builder()
+            .request(Request.Builder().url("http://localhost/").build())
+            .protocol(Protocol.HTTP_1_1).code(200).message("OK")
+            .body("""{"success":true,"purchases":[],"packsAtLimit":[]}""".toResponseBody("application/json".toMediaType()))
+            .build()
+        val lento = mockk<OkHttpClient> {
+            every { newCall(any()) } returns mockk<Call> { every { execute() } answers { llamada.countDown(); soltar.await(); ok } }
+        }
+        val storage = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" }
+        val repo = ArticlesRepository(storage, lento, mockk(relaxed = true))
+
+        var escribio = false
+        val carga = launch(Dispatchers.Default) {
+            repo.fetchCustomerCredits("ana")
+            escribio = true
+        }
+        llamada.await()
+        carga.cancel()
+        soltar.countDown()
+        carga.join()
+
+        assertFalse(escribio)
+    }
+
+    @Test
+    fun `P1 Codex r4 #3 - lo que se sabe de Ana no decide si se le vende a Beatriz`() {
+        val deAna = MaximoDeLaClienta("ana", emptySet())
+        assertEquals("Revisando sus compras…", motivoEnLaFicha(conMaximo, "beatriz", deAna, falloLaCarga = false))
+        assertNull(motivoEnLaFicha(conMaximo, "ana", deAna, falloLaCarga = false))
+        assertNull(motivoEnLaFicha(sinMaximo, "beatriz", deAna, falloLaCarga = false))
+    }
+
+    @Test
+    fun `P1 Codex r4 #3 - el canje de Ana que termina despues no vuelve a cargar a Ana encima de Beatriz`() = runTest {
+        val canje = CompletableDeferred<Boolean>()
+        val repo: ArticlesRepository = mockk()
+        coEvery { repo.redeemCredit("saldo-ana") } coAnswers { canje.await() }
+        coEvery { repo.fetchCustomerCredits("ana", false) } returns SaldoDelCliente(emptyList(), setOf("bienvenida"))
+        coEvery { repo.fetchCustomerCredits("beatriz", false) } returns SaldoDelCliente(emptyList(), emptySet())
+
+        val vm = viewModel(repo)
+        vm.load("ana")
+        advanceUntilIdle()
+        vm.redeem("saldo-ana", "ana")
+        advanceUntilIdle()
+        vm.load("beatriz")
+        advanceUntilIdle()
+        canje.complete(true)
+        advanceUntilIdle()
+
+        assertEquals(MaximoDeLaClienta("beatriz", emptySet()), vm.paquetesEnSuMaximo.value)
+        coVerify(exactly = 1) { repo.fetchCustomerCredits("ana", false) }
+    }
+
+    @Test
+    fun `P1 Codex r4 #5 - el servidor no pudo revisar el maximo - no se vende uno con maximo y lo dice`() {
+        val saldo = saldoDeRespuesta("""{"success":true,"purchases":[],"packsAtLimitUnknown":true}""")
+        assertNull(saldo.paquetesEnSuMaximo)
+
+        val sinRevisar = MaximoDeLaClienta("ana", saldo.paquetesEnSuMaximo)
+        assertEquals("No se pudo revisar si ya lo compró", motivoEnLaFicha(conMaximo, "ana", sinRevisar, falloLaCarga = false))
+        assertNull(motivoEnLaFicha(sinMaximo, "ana", sinRevisar, falloLaCarga = false))
     }
 }
