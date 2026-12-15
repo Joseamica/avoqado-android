@@ -130,6 +130,36 @@ class ComandaDeLaRondaSinRedTest {
         assertEquals(listOf("barra"), pedidos.flatten().flatMap { it.lines }.map { it.categoryId })
     }
 
+    /** hz:d97109a2:D3: sin estaciones, la ronda en cola sale en cada impresora de cocina, y antes de cada una se pregunta por su rechazo. */
+    private fun dosDeCocina() = every { printerService.getPrinters(PrinterRole.KITCHEN) } returns listOf("pr1", "pr2").map {
+        SavedPrinter(id = it, name = it, connectionType = "wifi", address = "192.168.1.50", port = 9100,
+            roles = listOf(PrinterRole.KITCHEN.value), autoPrintKitchenTickets = true)
+    }
+
+    @Test fun `D3 la ronda en cola se reimprime en las dos impresoras de cocina`() = runTest {
+        val mesa = vm(); dosDeCocina()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+
+        mesa.reprintComandas(); advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 2) { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+        assertEquals("2 comandas reimpresas", mesa.actionMessage.value)
+    }
+
+    @Test fun `D3 si el servidor rechaza la ronda tras la primera impresora ya no sale en la segunda`() = runTest {
+        val mesa = vm(); dosDeCocina()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+        coEvery { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val i = cola.indexOfFirst { it.tipo == "ADD_ITEMS" }
+            cola[i] = cola[i].copy(estado = "REJECTED")
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+        }
+
+        mesa.reprintComandas(); advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 1) { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
     /** Codex r1 (R3): una ronda que el SERVIDOR ya rechazó no se vuelve a mandar a cocina desde «Volver a imprimir». */
     @Test fun `una ronda rechazada por el servidor no se reimprime`() = runTest {
         val mesa = vm()
