@@ -117,6 +117,28 @@ class LlaveDeLaMaquinaTest {
         assertEquals("la tarjeta sigue frenada para esta mercancía", 1, dao.bloqueanLaVenta(segunda.llaveParaLaMaquina))
     }
 
+    /** Tarjeta de sellos fase 2 (hz:ca384958:D3, r5 #9): la copia guardada no trae el premio, como hoy con cualquier premio. */
+    @Test
+    fun `restaurar un carrito guardado no trae el premio, como hoy con cualquier premio`() {
+        val prefs = PrefsDeDosCapas()
+        val vm = carrito(SavedCartsRepository(prefs.context))
+        vm.addProductWithModifiers(pan, modifiers = emptyList())
+        val combo = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+            id = "rw1", etiqueta = "Pan y café", tipo = "FREE_PRODUCT", valor = null, version = "2026-12-01T10:00:00.000Z",
+            partes = listOf(
+                com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "pan", nombre = "Pan"),
+                com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "cafe", nombre = "Café"),
+            ),
+        )
+        assertTrue(vm.setPendingStampReward(combo))
+        vm.saveCurrentCart("Con premio")
+        val guardado = SavedCartsRepository(prefs.reiniciarProceso().context).savedCarts.value.single()
+
+        val restaurado = carrito(SavedCartsRepository(PrefsDeDosCapas().context)).apply { restoreSavedCart(guardado) }.cartState.value
+        org.junit.Assert.assertNull("hay que volver a leer la tarjeta", restaurado.pendingStampReward)
+        assertEquals(1, restaurado.items.size)
+    }
+
     @Test
     fun `una copia guardada por una version anterior, sin la llave, usa la de su id en cada restauracion`() {
         val viejo = Json { ignoreUnknownKeys = true }.decodeFromString<SavedCart>(

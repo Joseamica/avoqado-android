@@ -161,10 +161,29 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
     }
     private suspend fun consultado(s: SolicitudDeTarjeta, r: Respuesta<CobroConSaldo?>, entregar: ((FotoDeLaVenta) -> Boolean)?,
         destinoVigente: () -> Boolean): DesenlaceDeCobro = when (r) {
-        is Respuesta.Ok -> r.valor?.let { confirmar(s,it) } ?: enviar(s, entregar, destinoVigente = destinoVigente)
-        is Respuesta.Rechazo -> if (r.fallo.http == 404) enviar(s, entregar, destinoVigente = destinoVigente) else DesenlaceDeCobro.Incierto
+        is Respuesta.Ok -> r.valor?.let { confirmar(s,it) } ?: sinCobroEnElServidor(s, entregar, destinoVigente)
+        is Respuesta.Rechazo -> if (r.fallo.http == 404) sinCobroEnElServidor(s, entregar, destinoVigente) else DesenlaceDeCobro.Incierto
         Respuesta.SinRespuesta -> DesenlaceDeCobro.Incierto
     }
+
+    /**
+     * El SERVIDOR no tiene cobro con esta llave. Hoy se reenvía con los mismos bytes. 🔴 Con un premio combo (Codex r2 #1, hz:ca384958:D3)
+     * la recuperación sólo CONFIRMA, nunca reenvía (nadie volvió a tocar «Pagar»): el premio no se gastó y la venta vuelve al carrito con
+     * él (o queda por recuperar si no hay carrito que la reciba), como un rechazo.
+     */
+    private suspend fun sinCobroEnElServidor(s: SolicitudDeTarjeta, entregar: ((FotoDeLaVenta) -> Boolean)?,
+        destinoVigente: () -> Boolean): DesenlaceDeCobro {
+        if (!llevaCombo(s)) return enviar(s, entregar, destinoVigente = destinoVigente)
+        if (entregar == null || secureStorage.venueId != s.venueId) store.dejarPorRecuperar(s.llave)
+        else if (soltarYEntregar(s, { true }, entregar, destinoVigente) in setOf(Recuperacion.NO_SE_PUDO_SOLTAR, Recuperacion.PENDIENTE_DE_CONFIRMAR))
+            return DesenlaceDeCobro.Rechazado(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR)
+        return DesenlaceDeCobro.Rechazado(TextosDeTarjetas.COMBO_NO_SE_COBRO, false, COMBO_NO_SALIO)
+    }
+
+    /** La venta nueva lleva un premio combo: su cuerpo trae `stampRewardVersion` (sólo viaja con un combo, `versionSiEsCombo`). */
+    private fun llevaCombo(s: SolicitudDeTarjeta): Boolean = s.nuevaCuenta && s.orderId == null && runCatching {
+        (json.parseToJsonElement(s.cuerpo) as? JsonObject)?.get("stampRewardVersion")?.let { it is JsonPrimitive && it.isString }
+    }.getOrNull() == true
 
     private suspend fun enviar(s: SolicitudDeTarjeta, entregar: ((FotoDeLaVenta) -> Boolean)?, consultarReuso: Boolean = true, destinoVigente: () -> Boolean = { true }): DesenlaceDeCobro {
         repeat(3) { intento ->
@@ -181,7 +200,9 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
                     if (f.code == "IDEMPOTENCY_KEY_REUSED") {
                         if (!consultarReuso) return DesenlaceDeCobro.Incierto
                         return when (val hallado = repo.recuperarCobro(s.venueId, s.llave)) {
-                            is Respuesta.Ok -> hallado.valor?.let { confirmar(s,it) } ?: enviar(s, entregar, false, destinoVigente)
+                            // Codex r2 #1: con un combo nunca se reenvía; la llave sigue y se vuelve a consultar.
+                            is Respuesta.Ok -> hallado.valor?.let { confirmar(s,it) }
+                                ?: if (llevaCombo(s)) DesenlaceDeCobro.Incierto else enviar(s, entregar, false, destinoVigente)
                             else -> DesenlaceDeCobro.Incierto
                         }
                     }
@@ -286,6 +307,8 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
         return try { withContext(NonCancellable) { bloque() } } finally { mutex.unlock() }
     }
     companion object {
+        /** Código local (no del SERVIDOR): la venta con combo no tiene cobro en el SERVIDOR y volvió al carrito sin reenviarse. */
+        const val COMBO_NO_SALIO = "COMBO_NO_SALIO"
         /** El texto de un rechazo del SERVIDOR al mover saldo (cobrar o regresarlo). */
         internal fun texto(f: FalloDeTarjeta): String = when {
             f.http == 403 && f.code == "VENUE_SALES_DISABLED" -> ErrorNotifier.VENTAS_APAGADAS

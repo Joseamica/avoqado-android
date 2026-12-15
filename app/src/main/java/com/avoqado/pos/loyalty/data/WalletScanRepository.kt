@@ -20,7 +20,11 @@ import javax.inject.Singleton
  */
 
 @Serializable
-data class WalletScanRequest(val qrToken: String)
+data class WalletScanRequest(
+    val qrToken: String,
+    /** Fase 2 (hz:ca384958:D3): esta caja entiende el premio combo. Sin la marca (cajas viejas) el SERVIDOR no se lo enseña. */
+    val acceptsComboRewards: Boolean = true,
+)
 
 @Serializable
 data class ScannedCustomer(
@@ -49,6 +53,8 @@ data class ScannedReward(
      * el canje lo rechazaría con `STAMP_REWARD_PARTS_UNREADABLE`.
      */
     val partsUnreadable: Boolean? = null,
+    /** Fase 2, aditivo: la versión del premio (su `createdAt`). Viaja en la venta con un combo (`stampRewardVersion`). */
+    val version: String? = null,
 ) {
     /** El servidor lo marcó ilegible, o trae una parte sin `tipo` o `nombre` (ronda 1, C8): no se ofrece y los demás premios siguen. */
     val ilegible: Boolean get() = partsUnreadable == true || parts?.any { !it.legible } == true

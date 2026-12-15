@@ -134,6 +134,8 @@ data class TotalCambiado(
     val motivoDelPremio: String?,
     val descuentos: List<DescuentoVigente>,
     val cambiosDePrecio: List<CambioDePrecio>,
+    /** Fase 2 (hz:ca384958:D3): el `code` del premio rechazado (p. ej. `STAMP_REWARD_CHANGED`), para su texto fijo. */
+    val codigoDelPremio: String? = null,
 )
 
 /**
@@ -160,16 +162,85 @@ fun conDescuentosVigentes(items: List<CartItem>, vigentes: List<DescuentoVigente
  * D7 (hz:ca384958:D7): la corrección del 409 `ORDER_TOTAL_CHANGED` que el cobro le entrega al CARRITO, atada a SU venta: otra venta
  * en pantalla no la toma. Sus `cambiosDePrecio` ya vienen juntados con los de esta venta (`acumularCambiosDePrecio`).
  */
-data class TotalCambiadoDelCobro(val identidadDeVenta: String, val total: TotalCambiado)
+data class TotalCambiadoDelCobro(
+    val identidadDeVenta: String,
+    val total: TotalCambiado,
+    /**
+     * Dirección B (hz:ca384958:D3): lo que el cliente ya pagó por fuera de la caja, con su propina (null = se cobraba aquí): el aviso dice
+     * que ESE pago no se registró. Lo trae el cobro: al salir el alta, el carrito vivo ya no tiene la cotización (Codex r5 #1, r6 #1).
+     */
+    val pagadoPorFueraCents: Int? = null,
+    val propinaPorFueraCents: Int = 0,
+)
+
+/** El aviso del 409 de una venta con combo que el cliente ya pagó por fuera: nada se registró y la diferencia se arregla con él. */
+fun avisoDePagoPorFueraSinRegistrar(pagadoCents: Int, propinaCents: Int): String =
+    "El total ya no es ${formatMoneyFromCents(pagadoCents)}" +
+        (if (propinaCents > 0) " (con ${formatMoneyFromCents(propinaCents)} de propina)" else "") +
+        " y el pago que ya hizo el cliente todavía no se registra. " +
+        "Toca «Cobrar» otra vez y arregla con el cliente sólo la diferencia."
+
+/**
+ * Fase 2 (hz:ca384958:D3), «quitar salvo prueba» (r14 #1, r15 #1): el cobro de [identidadDeVenta] mandó un alta con un premio combo y
+ * no tiene prueba de que el premio no quedó en una venta viva. Al cerrar el cobro, el carrito quita el premio [premioId] y enseña
+ * [aviso]. `null` = el carrito lo conserva (sin combo enviado, o con la prueba).
+ */
+data class PremioTrasSalir(
+    val identidadDeVenta: String,
+    val premioId: String,
+    val aviso: String,
+    /** false = el SERVIDOR probó que no se creó (efectivo corto, un solo pago): el premio se queda y sólo se dice [aviso]. */
+    val quitar: Boolean = true,
+)
+
+/** El aviso de «quitar salvo prueba». */
+const val AVISO_PREMIO_QUITADO =
+    "Se quitó el premio del carrito. Si la venta no se cobró, el premio regresa a la tarjeta del cliente: escanéala otra vez para usarlo."
+
+/** «Salir» con la venta con combo sin confirmar (r8 #10). */
+const val AVISO_PREMIO_EN_LA_VENTA_SIN_CONFIRMAR =
+    "El premio quedó en la venta sin confirmar: si no se cobró, regresa solo a la tarjeta del cliente."
+
+/** 409 `STAMP_COMBO_CASH_SHORT` (S4): no hay venta y el premio sigue en el carrito (r9 #4). */
+const val AVISO_FALTO_EFECTIVO_COMBO = "Faltó efectivo. No se cobró y el premio sigue en el carrito: cobra otra vez."
+
+/** `STAMP_COMBO_ONE_PAYMENT` (S3) y las entradas de dividir o pago mixto en gris con un combo. */
+const val COMBO_UN_SOLO_PAGO = "El premio combo se cobra en un solo pago"
+
+/**
+ * Codex r9 §2: el mismo rechazo cuando un envío anterior de esa venta sigue sin respuesta y pudo quedarse con el premio: el premio
+ * sale del carrito, como en toda alta en duda, y se escanea otra vez.
+ */
+/** Codex r10 #1: al escanear sin premio mientras una venta con combo se cancela (su premio vuelve al terminar). */
+const val AVISO_PREMIO_VOLVIENDO =
+    "Se está cancelando una venta anterior con un premio. Si el premio de este cliente no aparece, espera unos segundos y escanea otra vez antes de cobrar."
+
+fun avisoDeRechazoConElAltaEnDuda(codigo: String): String =
+    (if (codigo == "STAMP_COMBO_CASH_SHORT") "Faltó efectivo. No se cobró. " else "$COMBO_UN_SOLO_PAGO. No se cobró. ") + AVISO_PREMIO_QUITADO
+
+/** La venta con combo que la limpieza del SERVIDOR canceló (`cuentaCancelada`, v19). Un solo botón: «Volver al carrito». */
+const val VENTA_CON_COMBO_CANCELADA_SOLA =
+    "Esta venta se canceló sola porque nadie la cobró. Si el premio sigue en la tarjeta del cliente, escanéala otra vez desde el carrito."
+
+/** `stampReward.cobrable = false` con la venta sin pagar ni cancelar (el cuerpo ya no es el de la venta, r9 #7). */
+const val VENTA_CAMBIO_MIENTRAS_SE_COBRABA = "La venta cambió mientras se cobraba: cancélala y vuelve a cobrar."
+
+/** Fase 2 (fix round 1 #5 y #8): la caja no pudo leer la venta o su importe; no se manda dinero sin él. */
+const val NO_SE_PUDO_LEER_LA_VENTA = "No se pudo leer la venta."
+
+/** Combo que deja la mercancía en $0 con propina por tarjeta (r12 #6). */
+const val CUENTA_EN_CERO_SIN_PROPINA_CON_TARJETA =
+    "La cuenta quedó en $0: la propina no se puede cobrar con tarjeta; cóbrala en efectivo."
 
 /**
  * 🔴 DINERO. D7: el total que vio el cliente (centavos, sin propina) que viaja con la venta de mostrador para que el SERVIDOR lo registre
  * tal cual o no cree nada; null = no viaja y la venta sale como hoy. Sólo con un premio que se descuenta ya en la caja (quien lo pide
- * decide si el dinero entra por fuera: ahí no viaja, v35), sin renglones de promoción (el SERVIDOR los
+ * decide si el dinero entra por fuera: ahí el de una parte no viaja, v35), sin renglones de promoción (el SERVIDOR los
  * reparte a su modo) y con la hora del catálogo en todo producto (sin ella no puede nombrar un precio cambiado). v27 («1 · candado»):
  * viaja en CADA «Cobrar», también en el que sigue a un 409: el 201 siempre es el total que vio la cajera.
+ * Rumbo A (Codex rumbo A r1 #1): con el combo cotizado el total ya es del SERVIDOR, así que viaja también con promociones.
  */
-fun totalQueVioElCliente(cart: CartState): Int? = cart.totalCents.takeIf {
+fun totalQueVioElCliente(cart: CartState): Int? = cart.desgloseDelCombo?.totalCents ?: cart.totalCents.takeIf {
     cart.pendingStampReward != null && cart.premioAplica && cart.stampRewardCents > 0 && renglonesCompletos(cart)
 }
 
@@ -177,6 +248,7 @@ fun totalQueVioElCliente(cart: CartState): Int? = cart.totalCents.takeIf {
  * D7 v32 (r33 #2): este SERVIDOR revisa el total (ya contestó un 201 con `totalRevisado` o un 409 `ORDER_TOTAL_CHANGED`). Hasta verlo, la
  * caja no manda el precio visto de los extras: un SERVIDOR anterior lo respetaría sin revisar el total y la caja cobraría otro número.
  * Vive lo que vive el proceso: tras reiniciar la app se vuelve a aprender con la primera venta con premio.
+ * A4 (hz:ca384958:D3): con el combo cotizado no se consulta (la cotización y su alta mandan los extras siempre).
  */
 object RevisionDelTotal {
     @Volatile var laHaceElServidor = false

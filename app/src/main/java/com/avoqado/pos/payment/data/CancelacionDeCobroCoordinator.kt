@@ -34,6 +34,9 @@ interface CancelacionDeCobroTransport {
     suspend fun consultarEstado(venueId: String, requestId: String): ConsultaDeEstado
     suspend fun cancelarOrden(venueId: String, orderId: String): ResultadoDeCancelarOrden
 
+    /** hz:ca384958:D3: cierra la llave del alta si su venta no nació, o devuelve su folio. Sin respuesta ⇒ [CierreDeLlave.NoSeSabe]. */
+    suspend fun cerrarLlaveDelAlta(venueId: String, llave: String): CierreDeLlave
+
     /** Suelta la llave durable del cobro SÓLO si es la de esta solicitud. */
     suspend fun soltarLlaveSiEs(requestId: String)
 
@@ -121,6 +124,12 @@ class CancelacionDeCobroCoordinator internal constructor(
 
     /** Lo que queda por cancelar, para el banner de Cobrar y la hoja de pendientes. */
     val pendientes: StateFlow<List<IntencionDeCancelarCobro>> = _pendientes.asStateFlow()
+
+    /**
+     * hz:ca384958:D3 (Codex r10 #1): hay una venta con premio combo cancelándose (su intención `alta:<llave>` sigue aquí). Mientras
+     * tanto su premio puede no salir al escanear: la caja lo dice en vez de dejar sólo «Listo».
+     */
+    fun hayAltaConComboPendiente(): Boolean = _pendientes.value.any { it.id.startsWith("alta:") }
 
     private val _enCurso = MutableStateFlow<Set<String>>(emptySet())
     val enCurso: StateFlow<Set<String>> = _enCurso.asStateFlow()
@@ -338,6 +347,18 @@ class CancelacionDeCobroCoordinator internal constructor(
                             }
                             delay(esperasDeSondeo[consultas - 1])
                         }
+                    }
+                }
+
+                FaseDeCancelacion.BUSCAR_POR_LLAVE -> {
+                    val llave = intencion.externalId ?: return cerrar(intencion)
+                    when (val cierre = transporte.cerrarLlaveDelAlta(intencion.venueId, llave)) {
+                        // La venta no nació y ya no puede nacer con esa llave: nada más que hacer.
+                        CierreDeLlave.Cerrada -> return cerrar(intencion)
+                        is CierreDeLlave.Existe -> intencion = guardar(
+                            intencion.copy(orderId = cierre.orderId, fase = FaseDeCancelacion.BORRAR_ORDEN.name),
+                        )
+                        CierreDeLlave.NoSeSabe -> return quedarPendiente(intencion, sinRed = !(conectado.value && servidorAlcanzable.value))
                     }
                 }
 
