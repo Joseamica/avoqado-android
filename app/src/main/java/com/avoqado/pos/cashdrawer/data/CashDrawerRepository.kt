@@ -2699,36 +2699,41 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Las entradas encoladas con [PendingDrawerOp.sinFila] (el proceso murió antes de guardar su fila, o la base no la aceptó, ver
      * [addPayIn]) vuelven a Caja, como los cierres ([cerrarEnLocalLoEncolado]), en la caja que hoy tiene el aparato: la del servidor si
-     * ya está aquí, si no la provisional. Bajo [candadoDeLaEntrada]: la que se está guardando ahora no se toca.
+     * ya está aquí, si no la provisional. Toma [candadoDeLaEntrada]: la que se está guardando ahora no se toca.
      *
      * 🔴 Una operación con la marca NUNCA se ha mandado (ni el primer POST ni el replay la mandan): el servidor no la pudo confirmar ni
      * cambiarle el id a su fila, así que buscarla por su llave local es exacto y reponerla no la cuenta dos veces (Codex r4 #1 y #2).
      */
-    private suspend fun reponerEntradasEncoladas() {
+    private suspend fun reponerEntradasEncoladas() = candadoDeLaEntrada.withLock {
         val sucursal = venueId
         for (op in pendientesDe(sucursal)) {
-            val id = op.localId
-            if (!op.sinFila || id == null) continue
-            val caja = (listOf(idDelServidor(op.sessionId, sucursal)) + idsRelacionados(op.sessionId))
-                .firstNotNullOfOrNull { dao.getSession(it) }?.id ?: op.sessionId
-            val fila = dao.getEvent(id)
-            if (fila?.sessionId != caja) {
-                Log.w(TAG, "↩️ Entrada encolada sin su fila en $caja: se repone ($id)")
-                dao.insertEvent(
-                    fila?.copy(sessionId = caja) ?: CashDrawerEventEntity(
-                        id = id,
-                        sessionId = caja,
-                        venueId = sucursal,
-                        type = op.kind,
-                        amountCents = op.amountCents,
-                        note = op.note,
-                        staffId = op.autor ?: staffId,
-                        staffName = if (op.autor == null || op.autor == staffId) staffName else "",
-                        createdAt = op.at,
-                    ),
-                )
-            }
-            marcarConFila(op, sucursal)
+            val id = op.localId?.takeIf { op.sinFila } ?: continue
+            runCatching { reponerEntrada(op, id, sucursal) }
+                .onSuccess { marcarConFila(op, sucursal) }
+                .onFailure { Log.e(TAG, "❌ No se repuso la entrada $id: ${it.message}") }
+        }
+    }
+
+    /** En UNA transacción, como la adopción ([adoptServerSession]): la caja no se muda entre elegirla y escribir la fila (Codex r5 #1). */
+    private suspend fun reponerEntrada(op: PendingDrawerOp, id: String, sucursal: String) = enTransaccion {
+        val caja = (listOf(idDelServidor(op.sessionId, sucursal)) + idsRelacionados(op.sessionId))
+            .firstNotNullOfOrNull { dao.getSession(it) }?.id ?: op.sessionId
+        val fila = dao.getEvent(id)
+        if (fila?.sessionId != caja) {
+            Log.w(TAG, "↩️ Entrada encolada sin su fila en $caja: se repone ($id)")
+            dao.insertEvent(
+                fila?.copy(sessionId = caja) ?: CashDrawerEventEntity(
+                    id = id,
+                    sessionId = caja,
+                    venueId = sucursal,
+                    type = op.kind,
+                    amountCents = op.amountCents,
+                    note = op.note,
+                    staffId = op.autor ?: staffId,
+                    staffName = if (op.autor == null || op.autor == staffId) staffName else "",
+                    createdAt = op.at,
+                ),
+            )
         }
     }
 
@@ -3121,6 +3126,7 @@ class CashDrawerRepository @Inject constructor(
     private fun marcaDelCierreSinGuardar(sessionId: String): Boolean = marcaDelCierre(sessionId) == MarcaDelCierre.SIN_GUARDAR
 
     suspend fun closeSession(sessionId: String, actualAmountCents: Int, note: String?): CierreDeLaCaja? {
+        reponerEntradasEncoladas() // la diferencia del corte suma las filas (hz:b258abec:D3, Codex r5 #2)
         // Codex t14 r2 #3: la caja pudo recibir su id del servidor (y perder su fila provisional) entre leer el alias y leer la fila:
         // si no aparece, se relee el alias una vez.
         val session = cajaContadaAbierta(sessionId) ?: cajaContadaAbierta(sessionId)
@@ -3954,7 +3960,7 @@ class CashDrawerRepository @Inject constructor(
         // así se mandan como cualquier otro movimiento en vez de descartarse en silencio (P2 #6).
         completarLlavesLegadas()
         // Antes que los cierres: el corte local suma las filas.
-        candadoDeLaEntrada.withLock { runCatching { reponerEntradasEncoladas() }.onFailure { Log.e(TAG, "❌ No se repusieron las entradas encoladas: ${it.message}") } }
+        reponerEntradasEncoladas()
         // Codex llave r3 #4: un cierre encolado cuya caja sigue abierta aquí se cierra en Room antes de mandarlo.
         cerrarEnLocalLoEncolado()
         // 🔴 `ademas` es la operación que se ACABA de encolar. Se mezcla por si el almacén no la

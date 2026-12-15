@@ -354,6 +354,20 @@ class CashDrawerRetiroTest {
         assertTrue(cola().isEmpty())
     }
 
+    /** Codex r5 #2: si la base vuelve a aceptar justo al cerrar, el corte ya cuenta la entrada: sin esto salía un sobrante falso. */
+    @Test fun `el cierre cuenta la entrada que faltaba reponer`() = runBlocking {
+        val muere = object : FakeCashDrawerDao() {
+            var viva = false
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { if (viva) super.insertEvent(event) else throw ProcesoMuerto() }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60), startingAmountCents = 50_000)) }
+        runCatching { repoCon(muere, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio") }
+        muere.viva = true
+
+        repoCon(muere, servidor { null }).closeSession("srv-1", 50_000 + PAY_IN_CENTS, null)
+
+        assertEquals(0, muere.sessions.getValue("srv-1").overShortCents)
+    }
+
     /** Codex r4 #1: si el disco no guardó que su fila ya está, no se manda todavía: confirmada y con la marca, se repondría doble. */
     @Test fun `una entrada que conserva la marca no se manda hasta quitarsela`() = runBlocking {
         var escrituras = 0
