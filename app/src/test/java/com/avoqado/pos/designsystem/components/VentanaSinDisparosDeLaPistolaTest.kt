@@ -65,11 +65,24 @@ class VentanaSinDisparosDeLaPistolaTest {
         assertEquals(0, efectivo)
     }
 
+    /** Codex r3 #1: el ritmo no basta para reconocerla. */
+    @Test fun `tampoco lo aprieta un codigo de 3 letras ni una pistola lenta`() {
+        abrir()
+        enfocarElBoton()
+        mandar(teclas("A-1", pausaMs = 3))
+        mandar(teclas("BEBIDAS-001", pausaMs = 300))
+        assertEquals(0, efectivo)
+    }
+
     @Test fun `el Enter de una persona si lo aprieta`() {
         abrir()
         enfocarElBoton()
         mandar(teclas("", pausaMs = 200))
         assertEquals(1, efectivo)
+        // Y también después de un disparo, cuando ya pasó un momento.
+        mandar(teclas("BEBIDAS-001", pausaMs = 3))
+        mandar(teclas("", pausaMs = 1_500))
+        assertEquals(2, efectivo)
     }
 
     /** Codex r3 #2: en un teclado físico, un PIN tecleado muy rápido parece una pistola; su Enter tiene que confirmar. */
