@@ -5538,11 +5538,16 @@ class PaymentFlowViewModel @Inject constructor(
                 selectedTender = null
             }
             is com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender -> {
+                // El server RECHAZA tip>0 en un tipo sin propina; no le mandamos una venta que sabemos que va a rebotar. Pero la propina
+                // sólo se quita si la cajera ya lo aceptó (D27): sin eso no se registra ni se borra nada.
+                if (cuenta == null && !choice.option.captureTip && currentTipCents > 0) {
+                    if (!choice.sinPropina) return
+                    // El total que puso el SERVIDOR (cupón, promoción, premio) ya la trae: sin restarla se registraría como venta.
+                    serverTotalOverrideCents = serverTotalOverrideCents?.let { currentBaseAmount() }
+                    currentTipCents = 0
+                }
                 manualMethod = null
                 selectedTender = choice.option
-                // El server RECHAZA tip>0 en un tipo sin propina; no le mandamos
-                // una venta que sabemos que va a rebotar.
-                if (cuenta == null && !choice.option.captureTip) currentTipCents = 0
             }
         }
         selectedMethod = PaymentMethod.CASH

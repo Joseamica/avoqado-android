@@ -233,6 +233,19 @@ fun PaymentMethodSelectionScreen(
     }
     // D57: la tarjeta elegida en «¿Cómo pagó el cliente?» que espera el «Fue otra terminal» del aviso.
     var tarjetaPorConfirmar by remember { mutableStateOf<com.avoqado.pos.payment.domain.ManualPaymentChoice?>(null) }
+    // D27: el id del tipo «sin propina» que tocó en un cobro con propina y espera su «Registrar $X sin propina». La mesa que se
+    // reparte tiene su propio aviso (`AvisoDePropina`).
+    var tipoSinPropina by remember { mutableStateOf<String?>(null) }
+    val propinaCents = if (pagoMixto == null) paymentContext.tipCents else 0
+    fun elegirOtraForma(method: com.avoqado.pos.payment.domain.ManualPaymentChoice) {
+        showManualMethodSheet = false
+        tipoSinPropina = null
+        when {
+            !metodosVigentes -> Unit
+            com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.aplica(method) -> tarjetaPorConfirmar = method
+            else -> registrarOtroMetodo(method)
+        }
+    }
 
     // Teclas del POS de Windows (founder, 19-oct): hacen lo mismo que el clic en su botón. Con cualquiera de las
     // hojas de abajo abierta no responden (la hoja es barrera).
@@ -241,6 +254,7 @@ fun PaymentMethodSelectionScreen(
             showCustomCashSheet = false
             showManualMethodSheet = false
             tarjetaPorConfirmar = null
+            tipoSinPropina = null
             montoDeOtraForma = null
         }
     }
@@ -896,21 +910,43 @@ fun PaymentMethodSelectionScreen(
 
     val permiteHojaManual = if (pagoMixto == null) onManualMethodSelected != null
     else montoDeOtraForma?.let(::puedeCobrarMonto) == true
-    if (metodosHabilitados && showManualMethodSheet && permiteHojaManual) {
+    // De la lista viva: si el dueño lo cambia con el aviso abierto, se registra la versión nueva (el SERVIDOR rechaza la vieja).
+    val tipo = tenderTypes.firstOrNull { it.id == tipoSinPropina && !it.captureTip }
+    if (metodosHabilitados && showManualMethodSheet && permiteHojaManual && tipo != null) {
+        val sinLaPropina = formatAmount(amountCents - propinaCents)
+        val elegirOtra = { tipoSinPropina = null }
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Esta forma de pago no lleva propina",
+            description = "El cliente dejó ${formatAmount(propinaCents)} de propina. Con «${tipo.name}» se registran $sinLaPropina " +
+                "y la propina no queda en la venta.",
+            onDismiss = elegirOtra,
+            actionButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                ) {
+                    com.avoqado.pos.designsystem.components.PrimaryButton(text = "Elegir otra forma", onClick = elegirOtra, fullWidth = true)
+                    TextButton(
+                        onClick = { elegirOtraForma(com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender(tipo, sinPropina = true)) },
+                        modifier = Modifier.sinTeclasDeClic(enWindows),
+                    ) { Text("Registrar $sinLaPropina sin propina", style = MaterialTheme.typography.titleSmall) }
+                }
+            },
+        ) {}
+    } else if (metodosHabilitados && showManualMethodSheet && permiteHojaManual) {
         val montoEnLaHoja = montoDeOtraForma ?: amountCents
         ManualMethodSheet(
             amountCents = montoEnLaHoja,
+            propinaCents = propinaCents,
             esPagoMixto = pagoMixto != null,
             esUltimo = pagoMixto != null && montoEnLaHoja == porPagarCents,
             preparando = preparacion != null,
             tenderTypes = if (preparacion != null) tenderTypes.filter { it.baseMethod != "CASH" } else tenderTypes,
             onSelect = { method ->
-                showManualMethodSheet = false
-                when {
-                    !metodosVigentes -> Unit
-                    com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.aplica(method) -> tarjetaPorConfirmar = method
-                    else -> registrarOtroMetodo(method)
-                }
+                if (propinaCents > 0 && method is com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender && !method.option.captureTip) {
+                    tipoSinPropina = method.option.id
+                } else elegirOtraForma(method)
             },
             onDismiss = { showManualMethodSheet = false },
             tarjetaDeRegalo = if (pagoMixto != null && conductaDeSaldo?.visible == true && onSaldoSelected != null) {
@@ -941,7 +977,8 @@ fun PaymentMethodSelectionScreen(
     val tarjeta = tarjetaPorConfirmar
     if (metodosHabilitados && tarjeta != null && permiteHojaManual) {
         AvisoDeTerminalDeAvoqadoDialog(
-            amountCents = montoDeOtraForma ?: amountCents,
+            amountCents = montoDeOtraForma
+                ?: if ((tarjeta as? com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender)?.sinPropina == true) amountCents - propinaCents else amountCents,
             revisarUltimoPago = pagoMixto != null && montoDeOtraForma == porPagarCents,
             preparando = preparacion != null,
             onRegistrar = {
@@ -1103,6 +1140,7 @@ internal fun AvisoDeTerminalDeAvoqadoDialog(
 @Composable
 private fun ManualMethodSheet(
     amountCents: Int,
+    propinaCents: Int,
     esPagoMixto: Boolean,
     esUltimo: Boolean,
     tenderTypes: List<com.avoqado.pos.payment.domain.TenderTypeOption>,
@@ -1168,7 +1206,11 @@ private fun ManualMethodSheet(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = if (tender.captureTip) "Forma de pago del negocio" else "Forma de pago del negocio · sin propina",
+                                text = when {
+                                    tender.captureTip -> "Forma de pago del negocio"
+                                    propinaCents > 0 -> "Sin propina: se registran ${formatAmount(amountCents - propinaCents)}"
+                                    else -> "Forma de pago del negocio · sin propina"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
