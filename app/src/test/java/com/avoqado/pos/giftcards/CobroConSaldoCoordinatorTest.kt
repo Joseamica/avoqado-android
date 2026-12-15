@@ -127,13 +127,32 @@ class CobroConSaldoCoordinatorTest {
     }
     @Test fun comboQueElServidorNoCerroSigueEnDudaYNoSeSuelta() = runBlocking {
         for (noCerro in listOf(respuesta(body = """{"success":true,"data":{"found":false}}"""), respuesta(body = """{"success":true,"data":{"found":false,"closed":false}}"""),
-            respuesta(404, """{"message":"Ruta no encontrada"}"""), respuesta(503, """{"message":"temporal"}"""))) {
+            respuesta(503, """{"message":"temporal"}"""))) {
             store.quitar("k")
             val otras = soloElCierre(noCerro)
             assertTrue(store.guardar(conCombo))
             assertTrue(coordinator.resolver("k") is DesenlaceDeCobro.Incierto)
             assertEquals(0, otras())
             store.delNegocio("a").single().let { assertTrue(it.mandado); assertFalse(it.porRecuperar) }
+        }
+    }
+    /** Codex r2 #6: el SERVIDOR no conoce la ruta de cierre (se revirtió): su consulta acredita el cobro hecho; sin cobro, sigue en duda. */
+    @Test fun comboSinLaRutaDeCierreConsultaYNuncaSueltaSinCobro() = runBlocking {
+        val pago = Json.parseToJsonElement(exito()).jsonObject["data"]!!
+        for ((consulta, cobrado) in listOf("""{"success":true,"data":{"found":true,"payment":$pago}}""" to true, """{"success":true,"data":{"found":false}}""" to false)) {
+            store.quitar("k")
+            val pedidos = mutableListOf<String>()
+            server.dispatcher = object : Dispatcher() {
+                override fun dispatch(request: RecordedRequest): MockResponse {
+                    pedidos += request.method!!
+                    return if (request.method == "POST") respuesta(404, """{"message":"Ruta no encontrada"}""") else respuesta(body = consulta)
+                }
+            }
+            assertTrue(store.guardar(conCombo))
+            val r = coordinator.resolver("k")
+            assertEquals("cierre y consulta, ningún reenvío", listOf("POST", "GET"), pedidos)
+            if (cobrado) assertTrue("$r", r is DesenlaceDeCobro.Cobrado)
+            else { assertTrue("$r", r is DesenlaceDeCobro.Incierto); store.delNegocio("a").single().let { assertTrue(it.mandado); assertFalse(it.porRecuperar) } }
         }
     }
     @Test fun comboYaCobradoSeConfirmaAlCerrar() = runBlocking {

@@ -7,6 +7,7 @@ data class MontoOfrecido(val montoCents: Int, val propinaCents: Int, val aviso: 
 fun montoOfrecido(faltanteCents: Int, saldoCents: Int, propinaCents: Int, unSoloPago: Boolean = false): MontoOfrecido {
     // Un solo pago: la deuda completa, o nada (la hoja dice por qué y no ofrece el abono). La propina entra entera o se avisa (D26).
     if (unSoloPago) return when {
+        faltanteCents == 0 && propinaCents > 0 -> MontoOfrecido(0, 0, TextosDeTarjetas.PREMIO_CUBRE_TODO, exacto = true) // Codex r2 #4
         faltanteCents !in 1..saldoCents -> MontoOfrecido(0, 0, com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO, exacto = true)
         propinaCents <= saldoCents - faltanteCents -> MontoOfrecido(faltanteCents, propinaCents, null, exacto = true)
         else -> MontoOfrecido(faltanteCents, 0, TextosDeTarjetas.SALDO_NO_ALCANZA_PROPINA, exacto = true)

@@ -99,6 +99,7 @@ object TextosDeTarjetas {
     const val LO_REVISO_DESPUES = "Lo reviso después"
     const val TARJETA_SIN_SALDO = "Esta tarjeta de regalo no tiene saldo."
     const val SALDO_NO_ALCANZA_PROPINA = "El saldo no alcanza para la propina; cobra la propina con otro medio."
+    const val PREMIO_CUBRE_TODO = "El premio cubre toda la cuenta: cobra la propina con otro medio."
     const val VENTA_EN_CUENTAS_ABIERTAS = "La venta quedó en Cuentas abiertas."
     const val VALES_SIN_SALDO = "Los vales por área no se pagan con tarjeta de regalo."
     const val MEMBRESIA_SIN_SALDO = "Las membresías no se pagan con tarjeta de regalo."
