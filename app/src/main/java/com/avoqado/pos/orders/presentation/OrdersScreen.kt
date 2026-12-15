@@ -1054,7 +1054,7 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
  * Ventas: verde salió, ámbar salió sin QR o sin red (estado normal), rojo no salió.
  */
 @Composable
-private fun ImprimirTicketSection(ticket: TicketDelPedido) {
+internal fun ImprimirTicketSection(ticket: TicketDelPedido) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         // Codex código r3 #2: numerados en el orden en que se cobraron (el de «PAGOS»), para distinguir dos tarjetas del mismo importe.
         // hz:d97109a2:D2: el de toda la venta primero y solo él resaltado: es el que pide el cliente. Los de cada cobro quedan debajo.
