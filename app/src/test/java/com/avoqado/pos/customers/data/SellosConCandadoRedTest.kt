@@ -51,6 +51,7 @@ class SellosConCandadoRedTest {
     @Before fun setUp() {
         server = MockWebServer().also { it.start() }
         every { storage.venueId } returns "venue-1"
+        every { storage.generacion } answers { generacion }
         every { storage.selloYAccess() } answers { generacion to "access-$generacion" }
         val cliente = OkHttpClient.Builder()
             .addInterceptor(AuthInterceptor(storage))

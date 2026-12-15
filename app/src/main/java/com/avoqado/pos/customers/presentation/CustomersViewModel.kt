@@ -10,6 +10,7 @@ import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.guardarConCandado
 import com.avoqado.pos.core.data.network.pedirAutorizacion
 import com.avoqado.pos.customers.data.AltaPinOtraVez
+import com.avoqado.pos.customers.data.AltaSinConfirmar
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.RechazoAlEditarCliente
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
@@ -177,8 +178,15 @@ class CustomersViewModel @Inject constructor(
      *
      * @param sinAutorizar hz:a3cf9914:D28: con candado, cancelaron el teclado o el PIN renovado tampoco sirvió. No es error: el
      *   formulario sigue abierto con «Se necesita autorización» en gris y «Guardar» lo vuelve a pedir.
+     * @param enDuda hz:95925cb6:D3: se mandó y no sabemos si quedó. [error] lo explica; el aviso no dice «No se pudo crear».
      */
-    data class AltaTerminada(val numero: Long, val cliente: Customer? = null, val error: String? = null, val sinAutorizar: Boolean = false)
+    data class AltaTerminada(
+        val numero: Long,
+        val cliente: Customer? = null,
+        val error: String? = null,
+        val sinAutorizar: Boolean = false,
+        val enDuda: Boolean = false,
+    )
     private var altas = 0L
     private val _altaTerminada = MutableStateFlow<AltaTerminada?>(null)
     val altaTerminada: StateFlow<AltaTerminada?> = _altaTerminada.asStateFlow()
@@ -186,8 +194,8 @@ class CustomersViewModel @Inject constructor(
     /**
      * Pide el alta y devuelve su número; el desenlace llega en [altaTerminada].
      *
-     * hz:a3cf9914:D28: con candado (el formulario se abrió con [abrirAltaConPin]) hay UNA guarda por «Guardar»: un segundo toque
-     * mientras el primero espera el PIN, viaja o se renueva devuelve el MISMO número y no hace nada más.
+     * Hay UNA guarda por formulario, con candado (hz:a3cf9914:D28) o sin él (hz:95925cb6:D3): un segundo toque mientras el primero
+     * espera el PIN, viaja o se renueva devuelve el MISMO número y no hace nada más.
      */
     fun createCustomer(
         firstName: String?,
@@ -201,17 +209,8 @@ class CustomersViewModel @Inject constructor(
             phone = phone,
             email = email,
         )
-        val conCandado = altaAbierta
-        if (conCandado == null) {
-            val numero = ++altas
-            viewModelScope.launch {
-                _isSaving.value = true
-                terminar(numero, repository.createCustomer(request))
-                _isSaving.value = false
-            }
-            return numero
-        }
         if (enCursoDe == apertura) enCurso?.let { return it }
+        val conCandado = altaAbierta
         val numero = ++altas
         val miApertura = apertura
         enCurso = numero
@@ -219,7 +218,8 @@ class CustomersViewModel @Inject constructor(
         _isSaving.value = true
         viewModelScope.launch {
             try {
-                altaConCandado(numero, request, conCandado, miApertura)
+                if (conCandado == null) terminar(numero, repository.createCustomer(request))
+                else altaConCandado(numero, request, conCandado, miApertura)
             } finally {
                 // El único lugar donde se apaga la guarda, también si cerrar el formulario cancela la espera.
                 if (enCurso == numero) {
@@ -239,7 +239,7 @@ class CustomersViewModel @Inject constructor(
                 _altaTerminada.value = AltaTerminada(numero, cliente = customer)
             },
             onFailure = {
-                _altaTerminada.value = AltaTerminada(numero, error = ServerErrorText.humanize(it.message))
+                _altaTerminada.value = AltaTerminada(numero, error = ServerErrorText.humanize(it.message), enDuda = it === AltaSinConfirmar)
             },
         )
     }
@@ -252,13 +252,13 @@ class CustomersViewModel @Inject constructor(
      */
     private var altaAbierta: AutorizacionDeApertura? = null
 
-    /** Sube con cada formulario abierto con PIN y con cada cierre: «Guardar» sabe si SU formulario sigue abierto. */
+    /** Sube con cada formulario abierto con PIN y con cada cierre (también sin candado): «Guardar» sabe si SU formulario sigue abierto. */
     private var apertura = 0L
 
     /** La ÚNICA espera del PIN (al tocar «Crear» o al renovarlo en «Guardar»). Cerrar la cancela. */
     private var espera: Job? = null
 
-    /** El número del «Guardar» con candado en curso y la apertura que lo pidió. */
+    /** El número del «Guardar» en curso y la apertura que lo pidió. */
     private var enCurso: Long? = null
     private var enCursoDe = 0L
 

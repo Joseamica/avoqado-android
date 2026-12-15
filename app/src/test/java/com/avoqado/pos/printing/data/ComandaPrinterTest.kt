@@ -587,6 +587,153 @@ class ComandaPrinterTest {
         assertEquals("reimprimió las 2 copias en vez de la que faltaba", 1, copiasImpresas)
     }
 
+    // MARK: - hz:d97109a2:D3: un negocio sin estaciones de cocina y con varias impresoras de cocina en la caja
+
+    private fun deCocina(id: String, automatica: Boolean = true) = SavedPrinter(
+        id = id, name = "Impresora $id", connectionType = "wifi", address = "10.0.0.$id", port = 9100,
+        roles = listOf(PrinterRole.KITCHEN.value), autoPrintKitchenTickets = automatica,
+    )
+
+    private fun guardadas(vararg impresoras: SavedPrinter) {
+        every { printerService.getPrinters(PrinterRole.KITCHEN) } returns impresoras.toList()
+        every { printerService.getDefaultPrinter(PrinterRole.KITCHEN) } returns impresoras.firstOrNull()
+    }
+
+    /** Las hojas que salen, por impresora; las de [truenan] no contestan. */
+    private fun papeles(vararg truenan: String): MutableList<Pair<String, KitchenTicketData>> {
+        val salieron = mutableListOf<Pair<String, KitchenTicketData>>()
+        coEvery { printerService.printKitchenTicket(any(), any()) } coAnswers {
+            val impresora = secondArg<SavedPrinter>()
+            if (impresora.id in truenan) throw RuntimeException("no contesta")
+            salieron += impresora.id to firstArg()
+        }
+        return salieron
+    }
+
+    private val sinRuta = plan(null, listOf(tacoLine))
+
+    @Test
+    fun `D3 sin estaciones la comanda sale en todas las impresoras de cocina y se titula COCINA`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf("1", "2"), salieron.map { it.first })
+        // Sin nombre de estación el papel se titula «COCINA», como el del mostrador sin tiempos.
+        assertTrue(salieron.all { it.second.stationName == null })
+        assertEquals(2, r.attempted)
+        assertEquals(2, r.printed)
+    }
+
+    @Test
+    fun `D3 con una sola impresora de cocina el plan no cambia`() = runTest {
+        guardadas(deCocina("1"))
+        papeles("1")
+
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf(sinRuta), r.failedPlans)
+        assertEquals(listOf("Cocina"), r.failedStations)
+    }
+
+    @Test
+    fun `D3 una estacion sin comanda no cuenta como cocina`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+        val soloTienda = PrintConfig(stations = listOf(StationInfo(id = "t", name = "Tienda", sendsComanda = false)))
+
+        comandaPrinter.printComandas(listOf(sinRuta), soloTienda, "1234")
+
+        assertEquals(listOf("1", "2"), salieron.map { it.first })
+    }
+
+    /** Cada hoja lleva el pedido completo, o no se reparte (Codex r2 #1). */
+    @Test
+    fun `D3 si algo va a una estacion sin comanda no se reparte, como hasta hoy`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+        val soloTienda = PrintConfig(stations = listOf(StationInfo(id = "t", name = "Tienda", sendsComanda = false)))
+
+        comandaPrinter.printComandas(listOf(plan("t", listOf(tacoLine)), sinRuta), soloTienda, "1234")
+
+        assertEquals(listOf("1", "1"), salieron.map { it.first })
+    }
+
+    @Test
+    fun `D3 con estaciones lo sin ruta sigue saliendo en una sola y marcado`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+
+        comandaPrinter.printComandas(listOf(sinRuta), config, "1234")
+
+        assertEquals(listOf("1"), salieron.map { it.first })
+        assertEquals("SIN ESTACIÓN", salieron.single().second.stationName)
+    }
+
+    @Test
+    fun `D3 la que no imprime comandas sola no se agrega, y la primera sale como siempre`() = runTest {
+        guardadas(deCocina("1", automatica = false), deCocina("2"), deCocina("3", automatica = false))
+        val salieron = papeles()
+
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf("1", "2"), salieron.map { it.first })
+    }
+
+    @Test
+    fun `D3 si una truena la otra si sale, se dice cual fallo y el reintento solo va a esa`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        papeles("2")
+
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(1, r.printed)
+        assertEquals(listOf("Impresora 2"), r.failedStations)
+
+        val segunda = papeles()
+        val r2 = comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
+
+        assertEquals("la que ya salió no se repite", listOf("2"), segunda.map { it.first })
+        assertEquals(emptyList<TicketPlan>(), r2.failedPlans)
+    }
+
+    @Test
+    fun `D3 si el panel agrega una estacion antes del reintento, la hoja sale en la que faltaba`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        papeles("2")
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        val segunda = papeles()
+        comandaPrinter.printComandas(r.failedPlans, config, "1234", copiasPendientes = r.copiasPendientes)
+
+        assertEquals(listOf("2"), segunda.map { it.first })
+    }
+
+    @Test
+    fun `D3 si la que falto ya se quito de la caja, sale una hoja en la primera de cocina`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        papeles("2")
+        val r = comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        guardadas(deCocina("1"), deCocina("3"))
+        val segunda = papeles()
+        comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
+
+        assertEquals(listOf("1"), segunda.map { it.first })
+    }
+
+    /** Guardado en la libreta por la versión anterior: sin estación y con su copia pendiente. Actualizar no lo multiplica. */
+    @Test
+    fun `D3 un pendiente de la version anterior sigue pidiendo una sola hoja`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = papeles()
+
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234", copiasPendientes = mapOf(null to 1))
+
+        assertEquals(listOf("1"), salieron.map { it.first })
+    }
+
     // MARK: - Etapa 3 del KDS (3.4): papel de RESPALDO de una estación «sólo pantalla»
 
     private val barraSoloPantalla = StationInfo(id = "st_barra_sp", name = "Barra", printerId = null, hasKitchenDisplay = true)

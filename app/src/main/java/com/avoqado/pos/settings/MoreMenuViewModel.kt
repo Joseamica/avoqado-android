@@ -356,7 +356,11 @@ class MoreMenuViewModel @Inject constructor(
             // Loader GLOBAL (sobrevive al rebuild del NavHost que detona el cambio).
             venueSwitchState.begin("Cambiando a ${venue.name}…")
             try {
-                authRepository.switchVenue(venue)
+                if (!authRepository.switchVenue(venue)) {
+                    // hz:b258abec:D1: la caja sigue completa en la anterior y la pantalla también. Lo dice el aviso de WINDOWS
+                    // (`AvisoDeFallaDeGuardado`), que sale con cualquier escritura que el disco no acepta.
+                    return@launch
+                }
 
                 _venueName.value = venue.name
                 _venueRole.value = venue.role

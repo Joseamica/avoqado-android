@@ -34,7 +34,7 @@ class CarritosGuardadosPorSucursalTest {
     private val storage = mockk<SecureStorage>(relaxed = true) {
         every { venueId } answers { venue }
         every { refreshSiSigue(any(), any()) } returns null
-        every { switchVenue(any()) } answers { venue = firstArg<StoredVenue>().id }
+        every { switchVenue(any()) } answers { venue = firstArg<StoredVenue>().id; true }
     }
 
     private fun carrito(id: String, venueId: String? = null) = SavedCart(id = id, name = "Ana", items = emptyList(), venueId = venueId)
