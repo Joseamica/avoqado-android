@@ -128,7 +128,7 @@ fun PurchaseOrderDetailView(
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
             InfoCard(
-                label = "Productos",
+                label = "Productos e insumos",
                 value = "${order.items.size}",
                 modifier = Modifier.weight(1f),
             )
@@ -180,7 +180,7 @@ fun PurchaseOrderDetailView(
                 ),
         ) {
             Text(
-                text = "Producto",
+                text = "Producto o insumo",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

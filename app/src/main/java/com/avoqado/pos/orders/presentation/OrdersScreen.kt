@@ -778,7 +778,7 @@ private fun OrderStatusSection(order: OrderDetail) {
 @Composable
 private fun OrderItemsSection(items: List<OrderDetailItem>) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        DetailSectionHeader(title = "ARTÍCULOS")
+        DetailSectionHeader(title = "PRODUCTOS")
 
         Card(
             colors = CardDefaults.cardColors(

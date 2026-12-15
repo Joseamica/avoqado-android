@@ -1186,7 +1186,7 @@ internal fun CortesiaDialog(
 internal val MOTIVOS_DE_RENGLON_ENVIADO = listOf(
     "Error de entrada",
     "El cliente cambió de parecer",
-    "El producto ya no está disponible",
+    "El artículo ya no está disponible",
     "Reclamo del cliente",
     "Amigos y familia",
     "Descuento de empleado",
@@ -1293,7 +1293,7 @@ internal fun AnularCuentaDialog(
 ) {
     val reasons = listOf(
         "Error de entrada",
-        "El producto ya no está disponible",
+        "El artículo ya no está disponible",
         "El cliente cambió de parecer",
     )
     var selected by remember { mutableStateOf<String?>(null) }

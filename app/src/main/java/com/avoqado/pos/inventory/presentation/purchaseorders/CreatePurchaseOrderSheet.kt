@@ -283,13 +283,13 @@ fun CreatePurchaseOrderSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Productos",
+                    text = "Productos e insumos",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Text(
-                    text = "+ Agregar producto",
+                    text = "+ Agregar producto o insumo",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,
@@ -302,7 +302,7 @@ fun CreatePurchaseOrderSheet(
             // Display selected items
             if (selectedItems.isEmpty()) {
                 Text(
-                    text = "Agrega al menos un producto para crear la orden",
+                    text = "Agrega al menos un renglón para crear la orden",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -72,7 +72,7 @@ fun ProductPickerSheet(
         ) {
             // MARK: - Title
             Text(
-                text = "Seleccionar producto",
+                text = "Seleccionar producto o insumo",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
@@ -95,7 +95,7 @@ fun ProductPickerSheet(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "No hay productos",
+                        text = "No hay productos ni insumos",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

@@ -168,7 +168,7 @@ fun CreateEstimateSheet(
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     Text(
-                        text = "ARTÍCULOS",
+                        text = "PRODUCTOS",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

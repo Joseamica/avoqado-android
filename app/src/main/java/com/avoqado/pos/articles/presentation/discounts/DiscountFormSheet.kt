@@ -258,7 +258,7 @@ fun DiscountFormSheet(
             if (scope == DiscountScope.ITEM && puedeLeerElMenu) {
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     Text(
-                        text = "ARTÍCULOS OBJETIVO",
+                        text = "PRODUCTOS OBJETIVO",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

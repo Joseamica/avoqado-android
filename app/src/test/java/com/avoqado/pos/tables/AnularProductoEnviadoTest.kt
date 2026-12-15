@@ -141,7 +141,7 @@ class AnularProductoEnviadoTest {
     }
 
     @Test fun losMotivosEmpiezanPorLosDeAnular() {
-        assertEquals(listOf("Error de entrada", "El cliente cambió de parecer", "El producto ya no está disponible"),
+        assertEquals(listOf("Error de entrada", "El cliente cambió de parecer", "El artículo ya no está disponible"),
             MOTIVOS_DE_RENGLON_ENVIADO.take(3))
     }
 }

@@ -313,7 +313,7 @@ fun CreditPackFormSheet(
             // MARK: - ARTICULOS INCLUIDOS
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 Text(
-                    text = "ARTÍCULOS INCLUIDOS",
+                    text = "PRODUCTOS INCLUIDOS",
                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

@@ -211,7 +211,7 @@ internal fun ReceiveStockContenido(
                 ),
         ) {
             Text(
-                text = "Producto",
+                text = "Producto o insumo",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
