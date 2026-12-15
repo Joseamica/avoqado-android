@@ -23,6 +23,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -1053,6 +1055,7 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
  * ticket»; pagada en partes, cada botón dice cuál («Imprimir ticket 1 · Efectivo $60.00»). El aviso pinta su TONO, como
  * Ventas: verde salió, ámbar salió sin QR o sin red (estado normal), rojo no salió.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 internal fun ImprimirTicketSection(ticket: TicketDelPedido) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
@@ -1086,15 +1089,25 @@ internal fun ImprimirTicketSection(ticket: TicketDelPedido) {
         }
         // Mientras imprime se dice, en vez del aviso anterior: con varios cobros los botones sólo se apagan, y con red lenta
         // la espera llega a ~8 s (medido en la SAMSUNG con 3 s ± 1 s por respuesta).
+        // hz:d97109a2:D2: va debajo de todos los botones y en la tablet quedaba bajo el borde: al tocar, la pantalla se desliza hasta él.
+        // Un aviso que ya estaba (se volvió a la misma cuenta) no mueve nada.
+        val aLaVista = remember { BringIntoViewRequester() }
+        var imprimioAqui by remember(ticket.cobros.firstOrNull()?.id) { mutableStateOf(false) }
+        LaunchedEffect(ticket.imprimiendo, ticket.aviso) {
+            if (ticket.imprimiendo) imprimioAqui = true
+            if (imprimioAqui) aLaVista.bringIntoView()
+        }
         if (ticket.imprimiendo) {
             Text(
                 text = "Imprimiendo ticket…",
+                modifier = Modifier.bringIntoViewRequester(aLaVista),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         } else ticket.aviso?.let { aviso ->
             Text(
                 text = aviso.mensaje,
+                modifier = Modifier.bringIntoViewRequester(aLaVista),
                 style = MaterialTheme.typography.bodySmall,
                 color = when (aviso.tono) {
                     com.avoqado.pos.transactions.data.model.TonoDelAviso.EXITO -> Success
