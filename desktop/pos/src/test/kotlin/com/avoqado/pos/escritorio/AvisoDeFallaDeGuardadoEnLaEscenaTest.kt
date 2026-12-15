@@ -21,7 +21,7 @@ import kotlin.test.assertEquals
 class AvisoDeFallaDeGuardadoEnLaEscenaTest {
     private val aviso = "No se pudo guardar en el disco de esta computadora. Lo último que hiciste (salir, un cobro, un retiro, " +
         "una entrada de efectivo o un cierre de caja) puede no haber quedado guardado. Si estabas entrando o cambiando de usuario, " +
-        "vuelve a iniciar sesión. No cierres Avoqado POS y avisa a soporte."
+        "vuelve a iniciar sesión. Si cambiabas de sucursal, revisa en cuál estás. No cierres Avoqado POS y avisa a soporte."
 
     @BeforeTest @AfterTest fun limpiar() = FallasDeGuardado.entendido()
 

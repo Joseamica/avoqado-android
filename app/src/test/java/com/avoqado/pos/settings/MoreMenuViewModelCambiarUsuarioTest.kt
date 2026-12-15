@@ -207,6 +207,28 @@ class MoreMenuViewModelCambiarUsuarioTest {
         }
     }
 
+    /** hz:b258abec:D1: el aparato no guardó el cambio (el aviso lo da WINDOWS): la pantalla no se repinta como si hubiera cambiado. */
+    @Test
+    fun `P1 un cambio de sucursal que no se guardo deja la pantalla en la anterior`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            coEvery { auth.switchVenue(any()) } returns false
+            val vm = construir(cola(), f.service)
+            val nombre = vm.venueName.value
+            var repintadas = 0
+
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro")) { repintadas++ }
+            assertEquals(nombre, vm.venueName.value)
+            assertEquals(0, repintadas)
+            assertEquals("se quedó el «Cambiando a…»", false, vm.isSwitching.value)
+
+            coEvery { auth.switchVenue(any()) } returns true
+            vm.switchVenue(StoredVenue(id = "otra-sucursal", name = "Sucursal Centro")) { repintadas++ }
+            assertEquals("Sucursal Centro", vm.venueName.value)
+            assertEquals(1, repintadas)
+        }
+    }
+
     /** D52: lo de ESTA sucursal (y una fila vieja sin sucursal, que sale con la que esté abierta) sí frena cambiar de sucursal. */
     @Test
     fun `P1 D52 un cobro de esta sucursal o sin sucursal sigue frenando cambiar de sucursal`() = runTest {
