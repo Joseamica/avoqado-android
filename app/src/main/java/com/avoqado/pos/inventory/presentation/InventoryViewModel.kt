@@ -534,7 +534,10 @@ class InventoryViewModel @Inject constructor(
         val venue = repository.venueIdActual()
         _correoPorMandar.value = actual.copy(enviando = true, error = null)
         viewModelScope.launch {
-            val desenlace = repository.mandarCorreo(actual.poId, actual.version, actual.correo, actual.yaEnviado, sello)
+            val desenlace = repository.mandarCorreo(actual.poId, actual.version, actual.correo, actual.yaEnviado, sello).let {
+                // Quedarse sin red en el «Reintentar» no resuelve la duda del primer intento.
+                if (actual.enDuda && it is DesenlaceDelCorreo.NoSalio && it.reintentar) DesenlaceDelCorreo.SinConfirmar else it
+            }
             if (persona != repository.personaEnSesion() || venue != repository.venueIdActual()) {
                 _correoPorMandar.value = null
                 return@launch

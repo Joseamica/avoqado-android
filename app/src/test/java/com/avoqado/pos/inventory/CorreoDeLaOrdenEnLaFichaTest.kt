@@ -430,6 +430,19 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
+    fun `P2 en duda y luego sin red - sigue en duda, nunca dice que no se mando`() = runTest(scheduler) {
+        correoResponde(DesenlaceDelCorreo.SinConfirmar, DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true))
+        val vm = viewModel()
+        enviarOrden(vm)
+
+        repeat(2) { vm.mandarCorreo() }
+
+        val c = vm.correoPorMandar.value!!
+        assertEquals(EN_DUDA_CORREO, c.error)
+        assertTrue(c.enDuda && c.reintentar)
+    }
+
+    @Test
     fun `P2 Codex r10 4 - la ficha dice como termino el ultimo y, aparte, el que ya salio`() {
         val info = correo.copy(
             ultimo = UltimoCorreo("NO_SALIO", "pedidos@proveedor.mx", "2026-12-09T18:20:00.000Z"),
