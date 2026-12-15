@@ -3839,10 +3839,10 @@ class PaymentFlowViewModelTest {
     private fun conPropina() = every { tpvSettingsRepository.getCurrentSettings() } returns
         TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
 
-    private fun laTerminalAprueba(cobro: PaymentFlowViewModel) {
+    private fun laTerminalAprueba(cobro: PaymentFlowViewModel, pago: String = "pay-1") {
         stubOrderCreation()
         coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
-            TerminalPaymentResult.Success(paymentId = "pay-1", requestId = "req-1")
+            TerminalPaymentResult.Success(paymentId = pago, requestId = "req-$pago")
         cobro.startPaymentFlow(cardCart(), apertura = "A")
         cobro.selectPaymentMethod(PaymentMethod.CARD)
         cobro.selectTerminalAndPay("t1")
@@ -3881,12 +3881,13 @@ class PaymentFlowViewModelTest {
         val b = nuevoViewModel(pantalla = pantalla) // nace con A a la vista: no le quita su pantalla
         assertEquals(10_000, propinaDe())
         b.alAparecer()
-        assertEquals("lo de A no se queda con los toques de B", CustomerContent.Idle, pantalla.content.value)
+        assertEquals("mientras B no pinte, el cliente sigue con A y sus toques", 10_000, propinaDe())
         b.startPaymentFlow(ventaDe(15_000), apertura = "B")
         viewModel.volverALaVista() // un acuse relanza el arranque de A, que sigue debajo: no le gana a B (Codex r2 #4)
         assertEquals(15_000, propinaDe())
 
         b.alSalirSinCobrar()
+        b.quitarBotonesDelCliente()
         b.alDesaparecer()
         val tip = pantalla.content.value as CustomerContent.Tip
         assertEquals(10_000, tip.amountCents)
@@ -3927,7 +3928,54 @@ class PaymentFlowViewModelTest {
         viewModel.alAparecer()
         viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
         viewModel.alSalirSinCobrar()
+        viewModel.quitarBotonesDelCliente()
         assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+    }
+
+    /** Codex r3 #2: en «Cobrar» la X vuelve al carrito; pasar por la marca estrenaba el diseño nuevo a media venta. */
+    @Test
+    fun `P1 la X de Cobrar regresa al carrito sin pasar por el reposo`() = runTest {
+        conPropina()
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
+        val nuevo = com.avoqado.pos.customerdisplay.AppliedDesign(mockk(relaxed = true), logoFile = null)
+        customerDisplay.offerDesign(nuevo)
+        viewModel.alSalirSinCobrar()
+        customerDisplay.showCart(ventaDe(10_000)) // `onCancel` de «Cobrar»
+        viewModel.quitarBotonesDelCliente()
+        assertTrue(customerDisplay.content.value is CustomerContent.Cart)
+        assertNull("el diseño nuevo espera al reposo", customerDisplay.design.value)
+    }
+
+    /** Codex r3 #3: el cliente toca justo cuando la caja cierra ese paso («Consultar saldo», la X): no lo revive. */
+    @Test
+    fun `P1 un toque que llega con el paso ya cerrado no lo revive`() = runTest {
+        conPropina()
+        viewModel.startPaymentFlow(ventaDe(10_000)) // «Consultar saldo»
+        val tip = customerDisplay.content.value as CustomerContent.Tip
+        customerDisplay.showCart(ventaDe(10_000)) // la cajera la cierra
+        customerDisplay.onTipPicked!!.invoke(tip.options[0].tipCents)
+        assertTrue(viewModel.state.value is PaymentFlowState.CollectingTip)
+        assertTrue(customerDisplay.content.value is CustomerContent.Cart)
+    }
+
+    /** Codex r3 #1: B se cobró encima del recibo de A; el cliente sigue viendo el «Gracias» de B y su «Enviar» manda el ticket de B. */
+    @Test
+    fun `P1 el ticket que pide el cliente es el de la venta que tiene enfrente`() = runTest {
+        viewModel.alAparecer()
+        laTerminalAprueba(viewModel)
+        advanceTimeBy(5_000)
+        val b = nuevoViewModel(pantalla = customerDisplay)
+        b.alAparecer()
+        laTerminalAprueba(b, pago = "pay-2")
+        advanceTimeBy(5_000)
+        b.alDesaparecer() // «Sin ticket»: debajo sigue el recibo de A
+        assertTrue(customerDisplay.content.value is CustomerContent.Done)
+        coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any()) } returns Result.success(Unit)
+        customerDisplay.onWhatsAppSubmit!!.invoke("5512345678")
+        advanceTimeBy(1_000)
+        coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-2", phone = any(), receiptAccessKey = any()) }
+        coVerify(exactly = 0) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-1", phone = any(), receiptAccessKey = any()) }
     }
 
     /** Codex r2 #5: girar la tablet con el recibo abierto y el «Gracias» ya vencido no revive el «Enviar». */
@@ -3976,7 +4024,7 @@ class PaymentFlowViewModelTest {
         // Con otro cobro ya dueño de los toques, destruir el viejo no le quita nada.
         val vieja = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
         vieja.alAparecer(); vieja.alDesaparecer()
-        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000))
         almacen.clear()
         assertNotNull(customerDisplay.onWhatsAppSubmit)
     }

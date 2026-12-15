@@ -190,7 +190,7 @@ fun PaymentFlowScreen(
     }
     // Salir del cobro sin cobrar (calificación, propina, elegir método): si ESTE cobro ya armó la cuenta de los vales (una
     // tarjeta rechazada, por ejemplo), se suelta, igual que con «Cancelar» (Codex r4 #6).
-    val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel() }
+    val salirSinCobrar: () -> Unit = { viewModel.alSalirSinCobrar(); onCancel(); viewModel.quitarBotonesDelCliente() }
     val state by viewModel.state.collectAsState()
     // Ajustes › Sonidos: lo que ya sonó vive aquí arriba, antes de las hojas que reemplazan la pantalla (Codex código r2 #3).
     val tonoSonado = rememberTonoSonado(claveDelTonoDelCobro(state))
@@ -215,10 +215,10 @@ fun PaymentFlowScreen(
     // D7 v18: girar el aparato no es salir (como `CheckoutScreen`): no anula toques ni detiene la tarjeta.
     val actividad = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
     androidx.compose.runtime.DisposableEffect(viewModel) {
-        viewModel.alAparecer() // hz:a5bfa5e4:D7 + hz:7fab3d27:D1: la pantalla del cliente es del cobro a la vista
+        viewModel.alAparecer() // hz:7fab3d27:D1: la pantalla del cliente es del cobro a la vista
         onDispose {
-            viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true)
             viewModel.alDesaparecer()
+            viewModel.alSalirDeLaPantalla(gira = actividad?.isChangingConfigurations == true)
         }
     }
     // I1: el «no» de la puerta con red, neutro (nunca la pantalla roja): se lee, se cierra y se sale del cobro sin cobrar.

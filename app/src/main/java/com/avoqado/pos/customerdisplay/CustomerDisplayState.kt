@@ -117,7 +117,7 @@ sealed interface CustomerContent {
 
 /** Un cobro con su pantalla montada en la caja (hz:7fab3d27:D1). Ver [CustomerDisplayState.aparece]. */
 interface CobroALaVista {
-    /** Volvió a ser el de arriba: toma los toques del cliente y enseña lo suyo. */
+    /** Volvió a ser el de arriba: enseña lo suyo (y con eso recibe los toques del cliente). */
     fun volverALaVista()
 }
 
@@ -373,14 +373,12 @@ class CustomerDisplayState @Inject constructor() {
 
     fun esElDeArriba(cobro: CobroALaVista): Boolean = cobrosALaVista.lastOrNull() === cobro
 
-    /** La pantalla de [cobro] se montó. Encima de otro empieza en limpio: los botones del otro ya mandarían los toques a éste. */
+    /** La pantalla de [cobro] se montó. */
     fun aparece(cobro: CobroALaVista) {
-        val deArriba = cobrosALaVista.lastOrNull()
         cobrosALaVista += cobro
-        if (deArriba != null && deArriba !== cobro) show(CustomerContent.Idle)
     }
 
-    /** La pantalla de [cobro] se fue. Si estaba encima de otra que sigue montada, ésa recupera la pantalla y los toques. */
+    /** La pantalla de [cobro] se fue. Si estaba encima de otra que sigue montada, ésa vuelve a enseñar lo suyo. */
     fun desaparece(cobro: CobroALaVista) {
         val deArriba = cobrosALaVista.lastOrNull()
         cobrosALaVista.remove(cobro)
@@ -393,7 +391,7 @@ class CustomerDisplayState @Inject constructor() {
         if (c is CustomerContent.Rating || c is CustomerContent.Tip || c is CustomerContent.Total) show(CustomerContent.Idle)
     }
 
-    /** El cobro que recibía los toques ya no existe (Mesas: volver al plano): nada queda en pantalla que ya no responda. */
+    /** El cobro que pintó la pantalla ya no existe (Mesas: volver al plano): nada queda en ella que ya no responda. */
     fun soltarLosToques() {
         onRatingPicked = null
         onTipPicked = null
