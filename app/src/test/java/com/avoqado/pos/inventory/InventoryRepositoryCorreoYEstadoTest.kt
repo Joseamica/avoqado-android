@@ -18,7 +18,6 @@ import okhttp3.mockwebserver.MockWebServer
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -65,58 +64,37 @@ class InventoryRepositoryCorreoYEstadoTest {
     }
 
     private val vista = "2026-12-09T18:05:00.000Z"
-    private var persona: String? = "staff-1"
-    private suspend fun mandar(yaEnviado: String? = null) = repo.mandarCorreo("po-1", vista, "compras@proveedor.mx", yaEnviado, sello = 5L)
+    private suspend fun mandar(revision: Int = 0) = repo.mandarCorreo("po-1", vista, "compras@proveedor.mx", revision, sello = 5L)
     private fun contesta(codigo: Int, cuerpo: String) = server.enqueue(MockResponse().setResponseCode(codigo).setBody(cuerpo))
-    private fun enviado() = contesta(200, """{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx","orden":null}}""")
-    private fun llave() = server.takeRequest(5, TimeUnit.SECONDS)!!.getHeader("Idempotency-Key")!!
 
     @Test
-    fun `P1 mandar lleva su llave, la version y el correo que se vieron, y devuelve la orden del servidor`() = runBlocking {
-        val orden = JSONObject(enviada).getJSONObject("data")
-            .put("correoAlProveedor", JSONObject("""{"correo":"a@b.mx","puedeMandar":true,"ultimo":{"estado":"ENVIADO","correo":"a@b.mx","fecha":"2026-12-09T18:06:00.000Z"}}"""))
-        contesta(200, """{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx","orden":$orden}}""")
+    fun `P1 mandar lleva lo que enseñaba la ficha y devuelve lo que enseña ahora`() = runBlocking {
+        val salio = """{"estado":"ENVIADO","correo":"a@b.mx","fecha":"2026-12-09T18:06:00.000Z"}"""
+        val info = """{"correo":"a@b.mx","puedeMandar":true,"motivo":null,"revision":4,"ultimo":$salio,"pudoLlegar":$salio}"""
+        contesta(200, """{"success":true,"data":{"estado":"ENVIADO","correo":"a@b.mx","correoAlProveedor":$info}}""")
 
-        val r = mandar() as DesenlaceDelCorreo.Enviado
+        val r = mandar(revision = 2) as DesenlaceDelCorreo.Enviado
 
         assertEquals("a@b.mx", r.correo)
-        assertEquals("ENVIADO", r.orden!!.correoAlProveedor!!.ultimo!!.estado)
-        val peticion = server.takeRequest(2, TimeUnit.SECONDS)!!
-        assertEquals(36, peticion.getHeader("Idempotency-Key")!!.length)
-        val cuerpo = JSONObject(peticion.body.readUtf8())
-        assertEquals(setOf("updatedAt", "correo"), cuerpo.keys().asSequence().toSet())
+        assertEquals(4, r.info!!.revision)
+        assertEquals("ENVIADO", r.info!!.ultimo!!.estado)
+        val cuerpo = JSONObject(server.takeRequest(2, TimeUnit.SECONDS)!!.body.readUtf8())
+        assertEquals(setOf("updatedAt", "correo", "revision"), cuerpo.keys().asSequence().toSet())
         assertEquals(vista, cuerpo.getString("updatedAt"))
         assertEquals("compras@proveedor.mx", cuerpo.getString("correo"))
+        assertEquals(2, cuerpo.getInt("revision"))
     }
 
     @Test
-    fun `P1 en duda, volver a mandarlo (otra ventana) va con la misma llave - ya enviado, o si lo manda otra persona, con otra`() = runBlocking {
-        every { secure.userId } answers { persona }
-        // El SERVIDOR falla y, en la repetición sola, tampoco sabe: en duda.
+    fun `P1 sin respuesta se repite solo una vez, con el mismo cuerpo - si el servidor tampoco sabe, queda en duda`() = runBlocking {
         contesta(500, "{}")
         contesta(200, """{"success":true,"data":{"estado":"EN_DUDA","correo":"a@b.mx","mensaje":"No sabemos."}}""")
-        assertEquals(DesenlaceDelCorreo.SinConfirmar, mandar())
-        val primera = llave()
-        assertEquals(primera, llave())
 
-        persona = "staff-2"
-        enviado()
-        mandar()
-        assertNotEquals(primera, llave())
+        assertEquals(DesenlaceDelCorreo.SinConfirmar, mandar(revision = 1))
 
-        persona = "staff-1"
-        enviado()
-        assertTrue(mandar() is DesenlaceDelCorreo.Enviado)
-        assertEquals(primera, llave())
-
-        // Terminado, el siguiente es otro envío; y también si la ficha ya lo daba por enviado aunque esta tablet siguiera en duda.
-        repeat(2) { contesta(500, "{}") }
-        mandar()
-        val enDuda = llave().also { llave() }
-        assertNotEquals(primera, enDuda)
-        enviado()
-        mandar(yaEnviado = "2026-12-09T18:06:00.000Z")
-        assertNotEquals(enDuda, llave())
+        val cuerpos = List(2) { server.takeRequest(5, TimeUnit.SECONDS)!!.body.readUtf8() }
+        assertEquals(cuerpos[0], cuerpos[1])
+        assertEquals(2, server.requestCount)
     }
 
     @Test
@@ -129,7 +107,7 @@ class InventoryRepositoryCorreoYEstadoTest {
 
     @Test
     fun `P1 Codex r14 4 - un no salio es del envio, un 403 sólo de este toque`() = runBlocking {
-        contesta(200, """{"success":true,"data":{"estado":"NO_SALIO","correo":"a@b.mx","mensaje":"El correo del proveedor no es válido.","orden":null}}""")
+        contesta(200, """{"success":true,"data":{"estado":"NO_SALIO","correo":"a@b.mx","mensaje":"El correo del proveedor no es válido."}}""")
         contesta(403, """{"success":false,"message":"No tienes permiso para esta acción."}""")
 
         assertEquals(DesenlaceDelCorreo.NoSalio("El correo del proveedor no es válido."), mandar())

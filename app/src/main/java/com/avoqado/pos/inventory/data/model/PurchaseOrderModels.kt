@@ -141,15 +141,19 @@ fun cantidadLegible(cantidad: Double): String =
 
 /**
  * hz:99a60f18:D1 (founder, «A», como Square): el correo al proveedor es un paso aparte de «Enviar orden». El SERVIDOR dice a dónde va,
- * si se puede mandar (si no, `motivo` lo explica en llano), cómo terminó el último intento (`ultimo`) y lo que pudo llegarle
- * (`pudoLlegar`: el último que salió o, si ninguno, el último en duda; Codex r10 #4 y r11 #2). Dos personas que lo mandan a la vez
- * mandan dos correos, como Square (founder, 10-dic: «B»). La ventana no avisa de un envío anterior (11-dic): lo dice esta línea.
+ * si se puede mandar (si no, `motivo` lo explica en llano), cómo terminó el último envío (`ultimo`) y lo que pudo llegarle
+ * (`pudoLlegar`: el último que salió o, si ninguno, el último en duda). Dos personas que lo mandan a la vez mandan dos correos, como
+ * Square (founder, 10-dic: «B»). La ventana no avisa de un envío anterior (11-dic): lo dice esta línea.
+ *
+ * `revision` sube con cada cambio del correo: se regresa al mandar (así el SERVIDOR sabe si es el mismo envío otra vez o uno nuevo) y
+ * dice cuál de dos lecturas es la más nueva, porque mandar un correo no cambia la versión de la orden (Codex r17 #3).
  */
 @Serializable
 data class CorreoAlProveedor(
     val correo: String? = null,
     val puedeMandar: Boolean = false,
     val motivo: String? = null,
+    val revision: Int = 0,
     val ultimo: UltimoCorreo? = null,
     val pudoLlegar: UltimoCorreo? = null,
 )
@@ -165,7 +169,7 @@ fun CorreoAlProveedor.textoDeLaFicha(): String? {
     return listOfNotNull(ultimo.textoDeLaFicha(), lineaDeAntes).joinToString("\n")
 }
 
-/** `estado`: ENVIADO, NO_SALIO o EN_DUDA (no se supo si salió). `fecha` en UTC, es cuándo EMPEZÓ ese intento. */
+/** `estado`: ENVIADO, NO_SALIO o EN_DUDA (no se supo si salió). `fecha` en UTC, es la de su último cambio. */
 @Serializable
 data class UltimoCorreo(val estado: String, val correo: String, val fecha: String)
 

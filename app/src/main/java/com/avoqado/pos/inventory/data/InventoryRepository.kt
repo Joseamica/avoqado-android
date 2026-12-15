@@ -15,6 +15,7 @@ import com.avoqado.pos.inventory.data.local.InventoryTransferDao
 import com.avoqado.pos.inventory.data.local.InventoryTransferEntity
 import com.avoqado.pos.inventory.data.local.PurchaseOrderDao
 import com.avoqado.pos.inventory.data.local.PurchaseOrderEntity
+import com.avoqado.pos.inventory.data.model.CorreoAlProveedor
 import com.avoqado.pos.inventory.data.model.InventoryTransfer
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
@@ -101,11 +102,11 @@ data class NuevaOrdenDeCompra(
 
 /** hz:99a60f18:D1: cómo terminó «Mandar por correo», según el SERVIDOR. La tablet no lo deduce. */
 sealed interface DesenlaceDelCorreo {
-    /** [orden]: como quedó, con su correo; null si el SERVIDOR no la pudo releer. */
-    data class Enviado(val correo: String, val orden: PurchaseOrder?) : DesenlaceDelCorreo
+    /** [info]: lo que la ficha enseña ahora del correo. */
+    data class Enviado(val correo: String, val info: CorreoAlProveedor?) : DesenlaceDelCorreo
 
     /** Seguro no salió: lo dijo el SERVIDOR, o la petición nunca dejó el aparato ([reintentar]). */
-    data class NoSalio(val mensaje: String, val orden: PurchaseOrder? = null, val reintentar: Boolean = false) : DesenlaceDelCorreo
+    data class NoSalio(val mensaje: String, val info: CorreoAlProveedor? = null, val reintentar: Boolean = false) : DesenlaceDelCorreo
 
     /** El SERVIDOR no dejó pasar ESTE toque (permiso, la orden cambió). De un intento anterior no dice nada, salvo [enDuda]. */
     data class Rechazado(val mensaje: String, val enDuda: Boolean = false) : DesenlaceDelCorreo
@@ -1334,23 +1335,20 @@ class InventoryRepository @Inject constructor(
         }
     }
 
-    // Sin caducidad aquí (Codex r16 #1): el SERVIDOR sabe si esa llave ya salió o ya no se puede repetir; una nueva mandaría otro correo.
-    private val envioDelCorreo by lazy { EnvioConLlave(clienteDelEnvio, vigenciaNanos = Long.MAX_VALUE) }
+    private val envioDelCorreo by lazy { EnvioConLlave(clienteDelEnvio) }
 
     /**
-     * hz:99a60f18:D1 (founder, «A» y 15-dic): «Mandar por correo». La llave la pone y la conserva [EnvioConLlave]: con un envío en duda,
-     * volver a tocar (en la misma ventana o en otra) repite ése y al proveedor no le llega dos veces. [version] y [correo] son lo que vio
-     * quien confirma: si cambiaron, no sale. [yaEnviado] es el envío que la ficha ya daba por hecho: mandarlo otra vez a propósito es otro
-     * correo. Sale con el [sello] de quien tocó.
+     * hz:99a60f18:D1 (founder, «A» y 15-dic): «Mandar por correo». Viaja lo que enseñaba la ficha de quien confirma: la [version] de la
+     * orden, el [correo] y su [revision]. Con eso el SERVIDOR decide: si cambió, no sale; si es el mismo envío otra vez (respuesta perdida,
+     * otra ventana, la app cerrada), lo termina sin mandar dos; si ya se veía enviado, es otro. Sale con el [sello] de quien tocó.
      */
-    suspend fun mandarCorreo(poId: String, version: String, correo: String, yaEnviado: String?, sello: Long): DesenlaceDelCorreo {
+    suspend fun mandarCorreo(poId: String, version: String, correo: String, revision: Int, sello: Long): DesenlaceDelCorreo {
         val base = venueBaseUrl() ?: return DesenlaceDelCorreo.NoSalio(SIN_CONEXION_CORREO, reintentar = true)
         val desenlace = try {
             envioDelCorreo.post(
                 url = "$base/purchase-orders/$poId/email",
-                json = org.json.JSONObject().put("updatedAt", version).put("correo", correo).toString(),
+                json = org.json.JSONObject().put("updatedAt", version).put("correo", correo).put("revision", revision).toString(),
                 confirma = { cuerpo -> datosDelCorreo(cuerpo)?.optString("estado") in setOf("ENVIADO", "NO_SALIO") },
-                intento = "${personaEnSesion()} $yaEnviado",
             ) { conSello(sello) }
         } catch (_: SesionCambiada) {
             return DesenlaceDelCorreo.NoSalio("Cambió la cuenta: el correo no salió.")
@@ -1367,13 +1365,13 @@ class InventoryRepository @Inject constructor(
             )
         }
         val datos = datosDelCorreo(body) ?: return DesenlaceDelCorreo.SinConfirmar
-        val orden = datos.optJSONObject("orden")?.let { o ->
-            runCatching { json.decodeFromString(PurchaseOrder.serializer(), o.toString()) }.getOrNull()
+        val info = datos.optJSONObject("correoAlProveedor")?.let { o ->
+            runCatching { json.decodeFromString(CorreoAlProveedor.serializer(), o.toString()) }.getOrNull()
         }
         return if (datos.optString("estado") == "ENVIADO") {
-            DesenlaceDelCorreo.Enviado(datos.optString("correo").ifBlank { correo }, orden)
+            DesenlaceDelCorreo.Enviado(datos.optString("correo").ifBlank { correo }, info)
         } else {
-            DesenlaceDelCorreo.NoSalio(datos.optString("mensaje").ifBlank { "No se pudo mandar el correo." }, orden)
+            DesenlaceDelCorreo.NoSalio(datos.optString("mensaje").ifBlank { "No se pudo mandar el correo." }, info)
         }
     }
 
