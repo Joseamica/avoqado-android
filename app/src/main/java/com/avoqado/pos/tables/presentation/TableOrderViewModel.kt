@@ -2839,9 +2839,9 @@ class TableOrderViewModel @Inject constructor(
             mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, refs)  }}.fold(
                 onSuccess = {
                     showMessage(if (offline) {
-                        "Cuenta separada — ${itemIds.size} producto(s); se sincroniza al volver la señal"
+                        "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)}; se sincroniza al volver la señal"
                     } else {
-                        "Cuenta separada — ${itemIds.size} producto(s) movidos"
+                        "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)} a la cuenta nueva"
                     })
                     repository.refresh(vId)
                 },

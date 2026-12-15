@@ -230,7 +230,7 @@ private fun TransferRow(
             ) {
                 StatusBadge(status = transfer.status, label = transfer.statusDisplay)
                 Text(
-                    text = Plurales.articulos(transfer.items.size),
+                    text = Plurales.renglones(transfer.items.size),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

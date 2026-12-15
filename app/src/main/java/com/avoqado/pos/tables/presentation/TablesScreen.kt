@@ -1179,12 +1179,19 @@ internal fun CortesiaDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
     }
 }
+
+/**
+ * El motivo se GUARDA con su frase histórica (el historial y las apps viejas la conocen), pero se lee
+ * con el glosario: «artículo» ya no se dice en pantalla (hz:a08efaeb:D7, Codex r2).
+ */
+internal fun etiquetaDelMotivo(motivo: String): String =
+    if (motivo == "El artículo ya no está disponible") "El producto ya no está disponible" else motivo
 
 /** Motivos de un renglón ya enviado: primero los de anular, luego los de regalar (Square: lo enviado se anula o se regala). */
 internal val MOTIVOS_DE_RENGLON_ENVIADO = listOf(
@@ -1277,7 +1284,7 @@ internal fun RenglonEnviadoDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -1333,7 +1340,7 @@ internal fun AnularCuentaDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
