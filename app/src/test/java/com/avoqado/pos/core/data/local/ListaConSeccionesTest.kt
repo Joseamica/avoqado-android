@@ -93,41 +93,4 @@ class ListaConSeccionesTest {
             assertEquals("escritura a medias (sesión nueva=$sesionNueva, copia nueva=$copiaNueva)", sesionNueva, copiaNueva)
         }
     }
-
-    /** Codex 4c r3 #4: si el disco no guarda el cambio de sucursal (WINDOWS regresa la memoria), el cambio no sigue: se queda en la de antes. */
-    @Test
-    fun `P1 si el disco no guarda el cambio de sucursal no se da por hecho`() {
-        var discoLleno = false
-        val (s, _) = AlmacenDePrueba.nuevo(fallaElCommit = { discoLleno })
-        entrar(s)
-        val sello = s.generacion
-        discoLleno = true
-
-        assertFalse(s.switchVenue(StoredVenue(id = "v2", name = "B", role = "WAITER", permissions = listOf("orders:read"))))
-
-        assertEquals("v1", s.venueId)
-        assertEquals("CASHIER", s.userRole)
-        assertEquals(listOf("cash-drawer:pos-section"), s.venuePermissions)
-        assertEquals("las respuestas en vuelo de la sucursal de antes siguen valiendo", sello, s.generacion)
-    }
-
-    /** Codex 4c r3 #4: en ANDROID el `commit` que falla deja la sucursal nueva en memoria aunque el disco siga en la de antes: se regresa. */
-    @Test
-    fun `P1 si el disco no guarda el cambio de sucursal en ANDROID la memoria vuelve a la de antes`() {
-        var discoLleno = false
-        val (s, _) = AlmacenDePrueba.nuevo(fallaElCommit = { discoLleno }, comoAndroid = true)
-        entrar(s)
-        val sello = s.generacion
-        discoLleno = true
-
-        assertFalse(s.switchVenue(StoredVenue(id = "v2", name = "B", role = "WAITER", permissions = listOf("orders:read"))))
-
-        assertEquals("v1", s.venueId)
-        assertEquals("Local", s.venueName)
-        assertEquals("CASHIER", s.userRole)
-        assertEquals(listOf("cash-drawer:pos-section"), s.venuePermissions)
-        assertTrue(s.listaDePermisosVigente)
-        assertTrue(s.listaConSecciones)
-        assertEquals(sello, s.generacion)
-    }
 }

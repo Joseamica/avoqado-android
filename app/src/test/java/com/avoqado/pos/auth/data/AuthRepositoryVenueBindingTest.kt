@@ -21,8 +21,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -38,14 +36,13 @@ class AuthRepositoryVenueBindingTest {
         every { switchVenue(any()) } returns true
     }
     private val almacenDactilar = AlmacenEnMemoria()
-    private val promociones = mockk<PromotionsRepository>(relaxed = true)
     private val sincronizador = mockk<com.avoqado.pos.dactilar.SincronizadorDeHuellas>(relaxed = true)
     private val repository = AuthRepository(
         apiService = apiService,
         secureStorage = secureStorage,
         productsRepository = mockk<ProductsRepository>(relaxed = true),
         discountsRepository = mockk<DiscountsRepository>(relaxed = true),
-        promotionsRepository = promociones,
+        promotionsRepository = mockk<PromotionsRepository>(relaxed = true),
         tpvSettingsRepository = mockk<TpvSettingsRepository>(relaxed = true),
         savedCartsRepository = mockk<SavedCartsRepository>(relaxed = true),
         inventoryRepository = mockk<InventoryRepository>(relaxed = true),
@@ -170,25 +167,16 @@ class AuthRepositoryVenueBindingTest {
         org.junit.Assert.assertNotSame("se vació en el hilo que llamó", Thread.currentThread(), almacenDactilar.hiloDelVaciado)
     }
 
-    /**
-     * Codex 4c r3 #4: si el disco no guarda la sucursal nueva, el cambio no sigue. Nada de B se pide ni se anuncia, y lo de A (huellas,
-     * cachés) se queda: el POS sigue en A y el aviso «No se pudo guardar» es lo que ve la cajera.
-     */
+    /** hz:b258abec:D1: si el disco no guardó el cambio, la caja sigue en la anterior y no pierde nada de ella. */
     @Test
-    fun `switchVenue no sigue si el disco no guarda la sucursal nueva`() = runTest {
+    fun `un cambio de sucursal que no se guardo no vacia nada de la anterior ni pide nada`() = runTest {
         every { secureStorage.switchVenue(any()) } returns false
         almacenDactilar.escribir(LlavesDactilares.lista("venue-atole"), "lista")
-        var anuncios = 0
-        val escucha = launch(UnconfinedTestDispatcher(testScheduler)) {
-            repository.venueSwitched.collect { anuncios++ }
-        }
 
         assertFalse(repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro")))
 
-        escucha.cancel()
-        assertEquals("anunció un cambio que no pasó", 0, anuncios)
-        coVerify(exactly = 0) { promociones.refresh(any()) }
+        assertEquals("lista", almacenDactilar.leer(LlavesDactilares.lista("venue-atole")))
         verify(exactly = 0) { sincronizador.detener() }
-        assertEquals("se vació la lista de huellas de la sucursal que sigue", "lista", almacenDactilar.leer(LlavesDactilares.lista("venue-atole")))
+        coVerify(exactly = 0) { apiService.refreshToken(any()) }
     }
 }

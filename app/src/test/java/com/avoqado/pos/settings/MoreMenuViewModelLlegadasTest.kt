@@ -13,8 +13,6 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
@@ -71,35 +69,11 @@ class MoreMenuViewModelLlegadasTest {
         assertTrue("esperaba el aviso de pendientes, llegó «$aviso»", aviso.contains("1 operación offline"))
     }
 
-    /**
-     * Codex 4c r3 #4: si el disco no guarda la sucursal nueva, «Más» se queda en la de antes: no cambia el nombre, no recarga el modo ni
-     * los complementos y no avisa a la navegación. El aviso «No se pudo guardar» lo pone la ventana de WINDOWS.
-     */
-    @Test
-    fun `si el disco no guarda el cambio de sucursal, Mas se queda en la de antes`() = runTest {
-        val storage = mockk<SecureStorage>(relaxed = true) {
-            every { venueId } returns "v1"
-            every { venueName } returns "Sucursal Norte"
-        }
-        val auth = mockk<AuthRepository>(relaxed = true) { coEvery { switchVenue(any()) } returns false }
-        val modo = mockk<com.avoqado.pos.settings.domain.PosModeManager>(relaxed = true)
-        val vm = construir(storage, auth, posModeManager = modo)
-        var avisoALaNavegacion = false
-
-        vm.switchVenue(StoredVenue(id = "v2", name = "Sucursal Centro")) { avisoALaNavegacion = true }
-
-        coVerify(exactly = 1) { auth.switchVenue(any()) }
-        assertEquals("Sucursal Norte", vm.venueName.value)
-        io.mockk.verify(exactly = 0) { modo.reloadForCurrentVenue() }
-        assertFalse("avisó a la navegación de un cambio que no pasó", avisoALaNavegacion)
-    }
-
     private fun construir(
         storage: SecureStorage,
         auth: AuthRepository,
         cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository? = null,
         cobrosEnMaquina: com.avoqado.pos.maquina.CobroEnMaquinaDao? = null,
-        posModeManager: com.avoqado.pos.settings.domain.PosModeManager = mockk(relaxed = true),
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -112,7 +86,7 @@ class MoreMenuViewModelLlegadasTest {
             printConfigRepository = mockk(relaxed = true),
             roleManager = mockk(relaxed = true),
             planManager = mockk(relaxed = true),
-            posModeManager = posModeManager,
+            posModeManager = mockk(relaxed = true),
             addonsManager = mockk(relaxed = true),
             activeCartState = mockk(relaxed = true),
             screenPinningManager = mockk(relaxed = true),

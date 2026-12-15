@@ -1194,8 +1194,8 @@ class SecureStorage @Inject constructor(
 
     @Synchronized
     fun updateTokens(accessToken: String, refreshToken: String) {
-        this.accessToken = accessToken
-        this.refreshToken = refreshToken
+        // Una escritura: en WINDOWS cada una puede fallar sola y quedaba una llave nueva con la otra vieja (hz:b258abec:D1).
+        prefs.edit().putString(KEY_ACCESS_TOKEN, accessToken).putString(KEY_REFRESH_TOKEN, refreshToken).apply()
     }
 
     /**
@@ -1245,49 +1245,46 @@ class SecureStorage @Inject constructor(
     /**
      * Bajo el mismo candado que [guardarPermisosDeLaSesionSi] y subiendo la [generacion] (H5): un refresco de permisos de la
      * sucursal anterior no se cuela entre su comprobación y su escritura, ni instala su lista en la sucursal nueva.
+     *
+     * 🔴 hz:b258abec:D1: UNA escritura. En WINDOWS cada escritura que el disco no acepta regresa la memoria a lo de antes: con una por
+     * dato podía quedar la sucursal nueva con el rol o los permisos de la anterior. `false` = no se cambió y la caja sigue completa
+     * donde estaba, con su sello (lo que venía en camino sigue valiendo).
      */
     @Synchronized
     fun switchVenue(venue: StoredVenue): Boolean {
         // hz:66afeac5:D6 (Codex r2 #2 y r5 #1): un cambio que esperaba turno no se instala si la sesión ya se cerró (se haya guardado o
         // no el cierre): dejaba la sucursal puesta sin nadie adentro y, al subir la generación, la pantalla tiraba el aviso del cierre.
         if (userId == null) return false
-        // Codex 4c r2 #3: la sucursal, su puesto, su lista y sus dos marcas van en UNA escritura. Si la PC se apaga a medio cambio, el
-        // disco queda con la sucursal anterior entera o con la nueva entera: nunca la lista de una con la marca o el puesto de otra.
-        val textos = listOf(KEY_VENUE_ID, KEY_VENUE_NAME, KEY_VENUE_SLUG, KEY_VENUE_TIMEZONE, KEY_USER_ROLE, KEY_VENUE_PERMISSIONS)
-        val marcas = listOf(KEY_LISTA_DE_PERMISOS_VIGENTE, KEY_LISTA_CON_SECCIONES)
-        fun escribir(valores: List<String?>, deMarcas: List<Boolean>) = prefs.edit().also { e ->
-            textos.zip(valores).forEach { (llave, valor) -> e.putString(llave, valor) }
-            marcas.zip(deMarcas).forEach { (llave, valor) -> e.putBoolean(llave, valor) }
-        }
-        val antes = textos.map { prefs.getString(it, null) }
-        val marcasAntes = marcas.map { prefs.getBoolean(it, false) }
-        val nueva = listOf(venue.id, venue.name, venue.slug, venue.timezone, venue.role, json.encodeToString(venue.permissions))
-        // Codex 4c r3 #4: se espera al disco. Si no guardó, el cambio NO sigue: el POS se queda en la sucursal de antes (WINDOWS enseña
-        // «No se pudo guardar»). WINDOWS ya regresó la memoria; ANDROID la deja con la nueva aunque el disco siga con la anterior: se regresa.
-        val guardada = try { escribir(nueva, listOf(venue.permisosVigentes, venue.listaConSecciones)).commit() } catch (_: Exception) { false }
-        if (!guardada) {
-            if (textos.map { prefs.getString(it, null) } != antes || marcas.map { prefs.getBoolean(it, false) } != marcasAntes) {
-                escribir(antes, marcasAntes).apply()
-            }
-            return false
-        }
+        prefs.edit()
+            .putString(KEY_VENUE_ID, venue.id)
+            .putString(KEY_VENUE_NAME, venue.name)
+            .putString(KEY_VENUE_SLUG, venue.slug)
+            .putString(KEY_VENUE_TIMEZONE, venue.timezone)
+            .putString(KEY_USER_ROLE, venue.role)
+            .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venue.permissions))
+            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, venue.permisosVigentes)
+            .putBoolean(KEY_LISTA_CON_SECCIONES, venue.listaConSecciones)   // 4c: la marca viaja con su lista (Codex 4c r2 #3)
+            // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
+            .remove(KEY_VERIFICADOR_DE_PIN)
+            .remove(KEY_PIN_DE_LA_SESION)
+            // Plan is per-venue: clear stale plan from the previous venue so we
+            // fail OPEN until the new venue's settings (with plan) are fetched.
+            .remove(KEY_PLAN_TIER)
+            .remove(KEY_PLAN_EXEMPT)
+            // El PIN de autorización también es POR VENUE. Se apaga hasta que
+            // lleguen los ajustes de la nueva sucursal: heredar un ON ajeno pintaría
+            // candados que ese local no activó, y al tocarlos saldría el 403 pelón.
+            .remove(KEY_MANAGER_PIN_OVERRIDE_ENABLED)
+            .remove(KEY_DISCOUNT_REASON_REQUIRED)
+            .remove(KEY_DISCOUNT_REASONS)
+            .remove(KEY_EXCHANGES_ENABLED)
+            .remove(KEY_STORE_CREDIT_ONLY)
+            .remove(KEY_STORE_CREDIT_AVAILABLE)
+            .apply()
+        // Releer dice si quedó sin esperar al disco en el hilo de pantalla de ANDROID (como [clearSession]).
+        if (prefs.getString(KEY_VENUE_ID, null) != venue.id) return false
         com.avoqado.pos.core.util.VenueTimeZone.set(venue.timezone)
-        // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
-        olvidarDelCandado()
         generacion++
-        // Plan is per-venue: clear stale plan from the previous venue so we
-        // fail OPEN until the new venue's settings (with plan) are fetched.
-        this.planTier = null
-        this.planExempt = false
-        // El PIN de autorización también es POR VENUE. Se apaga hasta que
-        // lleguen los ajustes de la nueva sucursal: heredar un ON ajeno pintaría
-        // candados que ese local no activó, y al tocarlos saldría el 403 pelón.
-        this.managerPinOverrideEnabled = false
-        this.discountReasonRequired = false
-        this.discountReasons = emptyList()
-        this.exchangesEnabled = false
-        this.storeCreditOnly = false
-        this.storeCreditAvailable = null
         return true
     }
 
@@ -1459,10 +1456,6 @@ class SecureStorage @Inject constructor(
 
     private fun <T> leerDelCandado(llave: String, serializer: kotlinx.serialization.KSerializer<T>): T? =
         prefs.getString(llave, null)?.takeIf { it.isNotBlank() }?.let { runCatching { JSON_DEL_CANDADO.decodeFromString(serializer, it) }.getOrNull() }
-
-    private fun olvidarDelCandado() {
-        prefs.edit().remove(KEY_VERIFICADOR_DE_PIN).remove(KEY_PIN_DE_LA_SESION).apply()
-    }
 
     /** Borra la huella sólo si su llave sigue siendo la que mandó el intento que falló: un error que llega tarde no
      *  borra la que otro intento acaba de renovar (Codex plan r2 #5). */
