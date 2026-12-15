@@ -56,6 +56,11 @@
   no la cancela, y tocar otra vez mientras va en camino no saca otra hoja. La hoja queda guardada antes de imprimir: si la app se cierra,
   sale al volver a abrirla. Otro toque manda sólo a la estación que falta; si hay platos nuevos en el tiempo, salen sólo ésos; si ya había
   salido todo, la hoja dice «REIMPRESIÓN»; y la que sale tarde dice «ATRASADA · se pidió a las 14:07». iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«¡MARCHAR!» ya funciona con lo que sigue «Por sincronizar» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D4).** Sin internet, la ronda salía
+  en cocina pero su tiempo no traía el «…», y no se podía marchar hasta que volviera la red. Ahora la tarjeta «Por sincronizar — enviado a
+  cocina» va por tiempo, cada uno con su «…»: «¡MARCHAR!» imprime la hoja con el folio, los platillos, las notas y la estación de su ronda, y
+  «Repetir» los copia a lo que falta por enviar. Un platillo que ya llegó a la cuenta no sale dos veces. No se marcha lo que el servidor
+  rechazó ni lo que se libera por producto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La comanda ya no sale dos veces cuando la impresora de cocina falla y la pantalla no contesta (D28).** En una estación
   con impresora Y pantalla de cocina, con la preparación por producto, la comanda que no salió la imprimía la libreta y, hasta
   un minuto después, otra vez como «RESPALDO». Ahora, cuando la libreta imprime la hoja (o la cajera toca «Ya la canté»), la

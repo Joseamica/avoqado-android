@@ -1014,8 +1014,9 @@ class TableOrderReprintComandasTest {
         var primera = true
         val hojas = hojasImpresas { planes ->
             if (!primera) ok(planes.size, planes.size) else ComandaPrinter.Result(attempted = 2, printed = 1, skippedNoPrinter = 1, lastError = null,
-                skippedStations = listOf("Barra"), skippedPlans = planes.filter { it.stationId == "st-barra" }).also { primera = false }
+                skippedStations = listOf("Barra"), skippedPlans = planes.filter { it.stationId == "st-barra" }, hojas = 1).also { primera = false }
         }
+        every { printerService.savedPrinters } returns MutableStateFlow(emptyList())
         val bebidas = listOf(Product(id = "prod-c2", name = "Limonada", categoryId = "cat-bebidas"))
         val pendientes = libreta()
         val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"), enCola("c2", "Limonada"))), provisional = true,
