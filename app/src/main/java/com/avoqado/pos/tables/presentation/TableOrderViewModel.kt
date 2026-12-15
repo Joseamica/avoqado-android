@@ -3149,52 +3149,77 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
-    /** "¡Listo!" del menú por tiempo (Square): manda a cocina la orden de
-     *  MARCHAR ese curso — imprime la comanda del curso con sello ¡MARCHAR!. */
+    /** Los tiempos que se están mandando a marchar: otro toque mientras la impresora no contesta no saca otro papel. */
+    private val marchando = mutableMapOf<String?, kotlinx.coroutines.Job>()
+
+    /**
+     * "¡MARCHAR!" del menú por tiempo (Square): imprime la comanda de ese tiempo con el sello ¡MARCHAR!. No toca el SERVIDOR.
+     *
+     * hz:d97109a2:D4: va por el despachador de las rondas (founder, 20-nov: liberar un tiempo se trata «igual que el primer
+     * envío»). Antes se imprimía aquí una sola vez, se tiraba el resultado y siempre salía «¡Marchando…!», aunque la impresora
+     * estuviera apagada; y regresar al plano cancelaba el papel.
+     */
     fun marcharCourse(course: String?) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
-        val courseItems = _check.value?.items?.filter { it.course == course && it.productId != null } ?: emptyList()
+        val courseItems = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
         if (courseItems.isEmpty()) {
             showMessage("No hay artículos en ese tiempo")
             return
         }
+        val tiempo = course ?: "Inmediato"
+        if (marchando[course]?.isActive == true) {
+            showMessage("$tiempo ya se está mandando a cocina")
+            return
+        }
+        val lineas = courseItems.map { item ->
+            RoutableItem(
+                orderItemId = item.id,
+                productId = item.productId,
+                categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
+                productName = item.productName ?: "Artículo",
+                quantity = item.quantity,
+                modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
+                notes = item.notes,
+            )
+        }
+        marchando[course] = comandaDispatcher.despacharEnFondo(
+            venueId = vId,
+            orderNumber = session.orderNumber,
+            pedidos = listOf(
+                com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido(
+                    lines = lineas,
+                    orderType = "${session.etiqueta} · ¡MARCHAR $tiempo!",
+                    omitirSinComanda = true,
+                ),
+            ),
+            orderId = session.orderId.takeUnless { session.isProvisional },
+            alCambiarEstado = { avisarMarcha(tiempo, it) },
+        )
+    }
+
+    /** «¡Marchando!» sólo cuando el papel salió. Lo que no salió se guarda y se avisa igual que la comanda de una ronda. */
+    private fun avisarMarcha(tiempo: String, estado: com.avoqado.pos.printing.data.EstadoDeComanda) {
+        if (estado is com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio && !estado.sinImpresoraDeCocina) {
+            avisarComandaDeRonda(estado)
+            return
+        }
+        // Llega en el hilo del despachador y la mesa pudo cerrarse: mismo cuidado que [avisarComandaDeRonda].
+        if (!viewModelScope.isActive) return
         viewModelScope.launch {
-            printConfigRepository.refresh(vId)
-            val config = printConfigRepository.getCurrentConfig()
-            // Sin estaciones NO se aborta: el motor de ruteo es fail-open (los
-            // items caen en un ticket "SIN ESTACIÓN") y ComandaPrinter usa la
-            // impresora KITCHEN local. Abortar aquí dejaba a un local sin
-            // estaciones configuradas sin poder reimprimir NADA.
-            if (!config.stations.any { it.active } && printerService.getDefaultPrinter(PrinterRole.KITCHEN) == null) {
-                showMessage("No hay ninguna impresora de cocina configurada")
-                return@launch
-            }
-            val routable = courseItems.map { item ->
-                RoutableItem(
-                    orderItemId = item.id,
-                    productId = item.productId,
-                    categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
-                    productName = item.productName ?: "Artículo",
-                    quantity = item.quantity,
-                    modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
-                    notes = item.notes,
+            when (estado) {
+                is com.avoqado.pos.printing.data.EstadoDeComanda.Salio -> showMessage("¡Marchando $tiempo!")
+                is com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda ->
+                    showMessage(com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
+                // Sólo al empezar a insistir: repetirlo en cada intento reabriría el aviso que el mesero ya cerró.
+                is com.avoqado.pos.printing.data.EstadoDeComanda.Insistiendo -> if (estado.intento == 2) {
+                    showError("Todavía no sale la comanda de: ${estado.estaciones.joinToString(", ")}", PISTA_COMANDA_REINTENTO)
+                }
+                is com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio -> showError(
+                    "No hay ninguna impresora de cocina configurada",
+                    "Agrega una en Más → Impresoras y asígnale el rol de Cocina.",
                 )
             }
-            // «No lleva comanda»: lo de estaciones sin comanda no se marcha. Si era TODO el tiempo, no salió nada: «¡Marchando!»
-            // mandaría al mesero a buscar un papel que no existe (Codex código r1 #3). Marchar sólo imprime; no toca el servidor.
-            val ruteo = PrintRoutingMapper.rutear(routable, config, omitirSinComanda = true)
-            if (ruteo.plans.isEmpty() && ruteo.omitidasSinComanda > 0) {
-                showMessage(com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
-                return@launch
-            }
-            if (ruteo.plans.isNotEmpty()) comandaPrinter.printComandas(
-                plans = ruteo.plans,
-                config = config,
-                orderNumber = session.orderNumber,
-                orderType = "${session.etiqueta} · ¡MARCHAR ${course ?: "Inmediato"}!",
-            )
-            showMessage("¡Marchando ${course ?: "Inmediato"}!")
         }
     }
 
