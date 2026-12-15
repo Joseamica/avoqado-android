@@ -111,10 +111,10 @@ class OrdersReimprimirComandaTest {
         every { repository.listaSinRed } returns kotlinx.coroutines.flow.MutableStateFlow(false)
     }
 
-    private fun createViewModel(): OrdersViewModel {
+    private fun createViewModel(libreta: com.avoqado.pos.printing.data.ComandasPendientesStore? = null): OrdersViewModel {
         val refreshGateFactory = mockk<RefreshGateFactory>()
         every { refreshGateFactory.create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO })
-        return OrdersViewModel(repository, refreshGateFactory, dispatcherFalso.mock, secureStorage, productsRepository)
+        return OrdersViewModel(repository, refreshGateFactory, dispatcherFalso.mock, secureStorage, productsRepository, comandasPendientes = libreta)
     }
 
     @Test
@@ -151,6 +151,20 @@ class OrdersReimprimirComandaTest {
             viewModel.reimprimirComanda("orden-1")
             assertEquals("$fuente", false, dispatcherFalso.ultimoOmitir)
         }
+    }
+
+    /** hz:d97109a2:D7, caso 1 por la otra puerta: si no, el reloj mandaba además la hoja que ya salió en la reimpresión. */
+    @Test
+    fun `P1 D7 reimprimir desde Pedidos suelta la hoja pendiente de un pedido en linea, y solo si salio`() = runTest {
+        val libreta = mockk<com.avoqado.pos.printing.data.ComandasPendientesStore>(relaxed = true)
+        val viewModel = createViewModel(libreta)
+        viewModel.selectOrder("orden-1")
+        dispatcherFalso.resultado = EstadoDeComanda.NoSalio(listOf("Barra"), "sin conexion", "ORD-0001")
+        viewModel.reimprimirComanda("orden-1")
+        io.mockk.verify(exactly = 0) { libreta.soloFaltaDelPedido(any(), any(), any()) }
+        dispatcherFalso.resultado = EstadoDeComanda.Salio
+        viewModel.reimprimirComanda("orden-1")
+        io.mockk.verify(exactly = 1) { libreta.soloFaltaDelPedido("orden-1", null, any()) }
     }
 
     @Test

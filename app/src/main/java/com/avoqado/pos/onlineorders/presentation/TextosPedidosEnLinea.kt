@@ -76,6 +76,8 @@ object TextosPedidosEnLinea {
     const val REIMPRIMIR = "Reimprimir"
     const val REIMPRESA = "Comanda enviada a la impresora"
     const val REIMPRESION_FALLO = "No se pudo imprimir la comanda"
+    /** hz:d97109a2:D7: salió en una impresora de cocina y en otra no (iOS debe copiarlo igual). */
+    fun reimpresaEnParte(faltan: List<String>) = "La comanda no salió en ${faltan.joinToString(" ni en ")}. Se manda sola cuando responda."
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
     const val COBRO_EN_EFECTIVO_POR_REVISAR =

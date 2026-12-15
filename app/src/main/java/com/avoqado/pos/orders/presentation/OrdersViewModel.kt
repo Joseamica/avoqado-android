@@ -118,6 +118,8 @@ class OrdersViewModel @Inject constructor(
     private val roleManager: RoleManager? = null,
     /** hz:d97109a2:D2: la lectura con que se arma el ticket de toda la venta, la misma del ticket final del cobro. */
     private val cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
+    /** hz:d97109a2:D7: «Reimprimir comanda» de un pedido en línea suelta la hoja que tenía pendiente. */
+    private val comandasPendientes: com.avoqado.pos.printing.data.ComandasPendientesStore? = null,
 ) : ViewModel() {
 
     // MARK: - Refresco (spec estrategia-de-refresco)
@@ -392,6 +394,7 @@ class OrdersViewModel @Inject constructor(
                     // «No lleva comanda»: SÓLO una venta del POS. Uber/Rappi, la web o una fuente desconocida, como hoy.
                     omitirSinComanda = order.source?.let { it in FUENTES_DEL_POS } == true,
                 )
+                if (estado is EstadoDeComanda.Salio) comandasPendientes?.soloFaltaDelPedido(order.id, null)
                 _mensajeDeReimpresion.value = MensajeDeReimpresion(orderId, mensajeDeEstado(estado))
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e

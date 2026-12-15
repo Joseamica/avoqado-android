@@ -564,6 +564,10 @@ class OnlineOrdersViewModelTest {
         vm.reimprimir("a1")
         runCurrent()
         assertEquals(TextosPedidosEnLinea.REIMPRESION_FALLO, vm.aviso.value)
+        resultadoReimpresion = ResultadoImpresion.Parcial(listOf("Barra"))
+        vm.reimprimir("a1")
+        runCurrent()
+        assertEquals("La comanda no salió en Barra. Se manda sola cuando responda.", vm.aviso.value)
     }
 
     @Test

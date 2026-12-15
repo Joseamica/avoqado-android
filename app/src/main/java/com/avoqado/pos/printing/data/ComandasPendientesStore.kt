@@ -17,6 +17,9 @@ import kotlinx.serialization.json.Json
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** hz:d97109a2:D7: sólo la comanda de un pedido en línea lleva encabezado (cliente, hora, pago); ver `ImpresionDePedidoEnLinea`. */
+val TrabajoPendiente.esPedidoEnLinea: Boolean get() = encabezado != null && orderId != null
+
 /**
  * La comanda que no salió, guardada en el APARATO.
  *
@@ -340,6 +343,26 @@ class ComandasPendientesStore @Inject constructor(
         persistir()
         publicar()
         true
+    }
+
+    /**
+     * hz:d97109a2:D7: de un pedido EN LÍNEA sólo queda lo que faltó la ÚLTIMA vez que se imprimió ([falto]; `null` = nada).
+     * 🔴 Por pedido y no por trabajo: cada impresión lo arma otra vez con otro encabezado («POSIBLE REPETIDA», ya pagado), y
+     * con [guardar] a secas la hoja de la misma impresora quedaba dos veces y el reloj mandaba las dos.
+     */
+    fun soloFaltaDelPedido(orderId: String, falto: EstadoDeComanda.NoSalio?, ahora: Long = System.currentTimeMillis()) {
+        synchronized(cerrojo) {
+            asegurarLeido(ahora)
+            val siguen = entradas.filterNot { it.estado.trabajo?.let { t -> t.esPedidoEnLinea && t.orderId == orderId } == true }
+            if (falto == null && siguen.size == entradas.size) return
+            entradas = siguen
+            if (falto != null) {
+                guardar(falto, ahora)
+            } else {
+                persistir(ahora)
+                publicar()
+            }
+        }
     }
 
     /**

@@ -47,6 +47,12 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Pedidos en línea, de Uber y de Rappi en todas las impresoras de cocina (hz:d97109a2:D7).** Con dos impresoras de cocina en la
+  caja y sin estaciones en el panel, la comanda sale una vez en cada una (antes, sólo en la primera). Si una no contesta, el aviso
+  dice cuál. En un pedido en línea la hoja que faltó sale sola al volver la impresora, sin repetir la otra; si el pedido se canceló
+  se tira, y sin internet espera, porque no se sabe si lo cancelaron. «Reimprimir» saca las dos y ya no deja otra pendiente. En Uber
+  y Rappi la hoja que faltó se pide con «Reimprimir lo que faltó», como siempre. Con estaciones o con una impresora no cambia nada.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **La comanda ya no sale dos veces cuando la impresora de cocina falla y la pantalla no contesta (D28).** En una estación
   con impresora Y pantalla de cocina, con la preparación por producto, la comanda que no salió la imprimía la libreta y, hasta
   un minuto después, otra vez como «RESPALDO». Ahora, cuando la libreta imprime la hoja (o la cajera toca «Ya la canté»), la

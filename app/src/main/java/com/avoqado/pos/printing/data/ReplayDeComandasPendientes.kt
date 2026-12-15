@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.data
 
 import android.util.Log
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
+import com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,7 +32,7 @@ import javax.inject.Singleton
  *
  * ## Lo que NO hace, a propósito
  *
- * - **No comprueba que haya internet.** La impresora vive en la LAN del local: exigir servidor
+ * - **No comprueba que haya internet** (salvo la hoja de un pedido en línea, que se puede cancelar fuera de esta caja). La impresora vive en la LAN del local: exigir servidor
  *   —como hace `SyncOutbox` con `isServerReachable`— impediría imprimir con la red del negocio
  *   perfectamente sana y el servidor caído.
  * - **No revive nada por su cuenta pasada la vigencia.** Si el aviso caducó (8 h), el almacén ya
@@ -44,6 +45,8 @@ import javax.inject.Singleton
 class ReplayDeComandasPendientes @Inject constructor(
     private val store: ComandasPendientesStore,
     private val comandaDispatcher: ComandaDispatcher,
+    /** hz:d97109a2:D7. Hilt SIEMPRE la inyecta. ponytail: opcional porque tres archivos de prueba arman el reloj sin pedidos en línea. */
+    private val enLinea: ImpresionDePedidoEnLinea? = null,
 ) {
     private val candado = Mutex()
     private var job: Job? = null
@@ -87,7 +90,8 @@ class ReplayDeComandasPendientes @Inject constructor(
             // `vigentes`, no `pendientes.value`: con la app abierta más de 8 h la comanda vence aquí también (Codex D11 r1 #3).
             val trabajos = store.vigentes().mapNotNull { it.trabajo }
             var ultimo: EstadoDeComanda? = null
-            for (trabajo in trabajos) {
+            // hz:d97109a2:D7: los pedidos en línea le preguntan al SERVIDOR; van al final para que, si no contesta, las ventas del POS no esperen.
+            for (trabajo in trabajos.sortedBy { it.esPedidoEnLinea }) {
                 if (!store.sigueVigente(trabajo)) continue
                 // 🔴 Antes de CADA comanda, no una vez por pasada (Codex D1 r7 #1): si a media pasada cambian de sucursal y
                 // regresan, la config en memoria puede ser la de la otra; sin refresco, la siguiente comanda salía con
@@ -96,7 +100,12 @@ class ReplayDeComandasPendientes @Inject constructor(
                 // 🔴 Otra vez, DESPUÉS del refresco y de las anteriores, que pueden tardar (Codex D1 r1 #3, #5 y #6): una
                 // persona pudo resolverla («Ya la canté»), pudo vencer, o cambiaron de sucursal y la config ya es de otra.
                 if (!store.sigueVigente(trabajo)) continue
-                ultimo = intentarUna(trabajo)
+                ultimo = if (enLinea != null && trabajo.esPedidoEnLinea) {
+                    // Preguntar tarda: se vuelve a mirar la libreta justo antes de mandar.
+                    enLinea.reenviarHoja(trabajo.orderId.orEmpty()) { if (store.sigueVigente(trabajo)) intentarUna(trabajo) else null }
+                } else {
+                    intentarUna(trabajo)
+                }
             }
             return ultimo
         } finally {
