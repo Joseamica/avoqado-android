@@ -149,6 +149,42 @@ class ListaDePermisosVigenteTest {
         assertEquals(conCaja, s.venuesList.first { it.id == "venue-b" }.permissions, "la copia de la otra sucursal no se toca")
     }
 
+    /**
+     * Codex 4c r3 #3: la lista de la sesión y la copia de la sucursal viven en el MISMO archivo y se guardan en un solo `commit` (que en
+     * WINDOWS escribe el archivo entero de una vez). Si la PC se apaga a medio refresco, al reabrir sin red las dos son viejas o las dos
+     * nuevas: «Caja» no regresa por la sesión que no alcanzó a guardarse.
+     */
+    @Test fun `refrescar los permisos guarda la sesion y la copia de la sucursal en el mismo archivo`() {
+        val folder = Files.createTempDirectory("una-escritura")
+        try {
+            val conCaja = listOf("cash-drawer:pos-section", "payments:read", "payments:create")
+            val s = SecureStorage(ContextoDeEscritorio(folder))
+            s.entrar(venue = "venue-a", permisos = conCaja, vigentes = true)
+            s.venuesList = listOf(
+                StoredVenue(id = "venue-a", name = "A", role = "CASHIER", permissions = conCaja, permisosVigentes = true, listaConSecciones = true),
+            )
+            assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", listOf("payments:read", "payments:create")))
+
+            val archivos = folder.toFile().walk().filter { it.isFile && it.readText().contains("venuePermissions") }.toList()
+            assertEquals(1, archivos.size, "la lista de la sesión está en ${archivos.map { it.name }}")
+            assertTrue(archivos.single().readText().contains("venuesList"), "la copia de la sucursal va en otro archivo que la sesión")
+            val alReabrir = SecureStorage(ContextoDeEscritorio(folder))
+            assertEquals(listOf("payments:read", "payments:create"), alReabrir.venuePermissions)
+            assertEquals(listOf("payments:read", "payments:create"), alReabrir.venuesList.single().permissions)
+        } finally { folder.toFile().deleteRecursively() }
+    }
+
+    /** Una versión anterior guardaba las sucursales en el archivo sin cifrar: al actualizar se siguen leyendo de ahí. */
+    @Test fun `las sucursales que guardo una version anterior se siguen leyendo`() {
+        val folder = Files.createTempDirectory("sucursales-viejas")
+        try {
+            val contexto = ContextoDeEscritorio(folder)
+            contexto.getSharedPreferences("avoqado_prefs", 0).edit()
+                .putString("venuesList", """[{"id":"venue-a","name":"A","permissions":["orders:read"]}]""").commit()
+            assertEquals(listOf("venue-a"), SecureStorage(ContextoDeEscritorio(folder)).venuesList.map { it.id })
+        } finally { folder.toFile().deleteRecursively() }
+    }
+
     /** Con la carpeta de las preferencias en sólo lectura: el disco de la PC ya no guarda nada (WINDOWS revierte la memoria). */
     private fun sinDisco(bloque: (SecureStorage, () -> Unit) -> Unit) {
         val folder = Files.createTempDirectory("sin-disco")
@@ -183,6 +219,21 @@ class ListaDePermisosVigenteTest {
         quitarDisco()
         assertFalse(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", emptyList()))
         assertEquals(null, s.selloYSucursal().second)
+    }
+
+    /**
+     * Codex 4c r3 #4: **CAJERA** elige B y el disco no guarda el cambio → sale «No se pudo guardar» y se queda en A, entera: la sucursal,
+     * su lista y el sello de sus respuestas en vuelo. Antes el flujo seguía como si hubiera cambiado (zona horaria y promociones de B).
+     */
+    @Test fun `si el disco no guarda el cambio de sucursal, se queda en la de antes`() = sinDisco { s, quitarDisco ->
+        s.entrar(venue = "venue-a", permisos = listOf("de-a"), vigentes = true)
+        val sello = s.generacion
+        quitarDisco()
+        assertFalse(s.switchVenue(StoredVenue(id = "venue-b", name = "B", role = "WAITER", permissions = listOf("de-b"))))
+        assertEquals("venue-a", s.venueId)
+        assertEquals(listOf("de-a"), s.venuePermissions)
+        assertEquals("MANAGER", s.userRole)
+        assertEquals(sello, s.generacion)
     }
 
     /** Codex r1 #2: la salida que el disco no guarda deja en memoria (WINDOWS) las llaves de quien salió; nadie las usa. */

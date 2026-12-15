@@ -577,11 +577,15 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    suspend fun switchVenue(venue: StoredVenue) {
+    suspend fun switchVenue(venue: StoredVenue): Boolean {
         Log.d("🔄", "Switching to venue: ${venue.name}")
 
-        // 1. Update SecureStorage with new venue
-        secureStorage.switchVenue(venue)
+        // 1. Update SecureStorage with new venue. Codex 4c r3 #4: si el disco no la guardó, el cambio no sigue. Nada de la nueva se pide
+        // ni se anuncia y lo de la anterior (huellas, cachés) se queda: el POS sigue en ella, con el aviso «No se pudo guardar» de WINDOWS.
+        if (!secureStorage.switchVenue(venue)) {
+            Log.w("🔄", "No se guardó el cambio a ${venue.name}: se queda en la sucursal de antes")
+            return false
+        }
         // Huella (hz:45c542ef:D1): la lista y los PINs eran de la sucursal anterior (la época sube: lo que venía en camino no escribe).
         // El secreto de cada caja se queda: la activación vive en el SERVIDOR. Primero se detiene el sondeo de la anterior: un tic suyo
         // después de vaciar preguntaría ya con la época nueva (Codex windows r1 #4); arranca otra vez con la nueva al rearmar la sesión.
@@ -628,6 +632,7 @@ class AuthRepository @Inject constructor(
         _venueSwitched.tryEmit(Unit)
 
         Log.d("🔄", "✅ Switched to venue: ${venue.name}")
+        return true
     }
 
     /** D66: toda sesión nueva vende a nombre de quien entró (ver [SecureStorage.venderComoQuienEntra]). */

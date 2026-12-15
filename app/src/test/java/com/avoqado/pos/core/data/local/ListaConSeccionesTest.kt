@@ -2,6 +2,7 @@ package com.avoqado.pos.core.data.local
 
 import com.avoqado.pos.bloqueo.VerificadorDePinTest.AlmacenDePrueba
 import com.avoqado.pos.bloqueo.VerificadorDePinTest.Companion.jwt
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -63,5 +64,70 @@ class ListaConSeccionesTest {
         assertFalse(s.listaConSecciones)
         assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "v1", listOf("cash-drawer:pos-section")))
         assertTrue(s.listaConSecciones)
+    }
+
+    /**
+     * Codex 4c r3 #3: refrescar los permisos escribe la lista de la sesión y la copia de la sucursal (la que instala «Cambiar de sucursal»
+     * sin red) en UNA escritura. Un apagón deja las dos viejas o las dos nuevas: nunca la sesión con «Caja» y la copia sin ella.
+     */
+    @Test
+    fun `P1 la lista de la sesion y la copia de la sucursal se guardan juntas`() {
+        val escrituras = mutableListOf<Map<String, String?>>()
+        val (s, _) = AlmacenDePrueba.nuevo(escrituras)
+        entrar(s)
+        s.venuesList = listOf(
+            StoredVenue(id = "v1", name = "Local", role = "CASHIER", permissions = listOf("cash-drawer:pos-section"), permisosVigentes = true, listaConSecciones = true),
+            StoredVenue(id = "v2", name = "Otra", role = "CASHIER", permissions = listOf("cash-drawer:pos-section"), permisosVigentes = true, listaConSecciones = true),
+        )
+        escrituras.clear()
+
+        assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "v1", listOf("payments:read")))
+
+        assertEquals(listOf("payments:read"), s.venuePermissions)
+        assertEquals(listOf("payments:read"), s.venuesList.first { it.id == "v1" }.permissions)
+        assertEquals("la copia de la otra sucursal no se toca", listOf("cash-drawer:pos-section"), s.venuesList.first { it.id == "v2" }.permissions)
+        assertTrue("no se escribió nada", escrituras.isNotEmpty())
+        for (w in escrituras) {
+            val sesionNueva = w["venuePermissions"] == """["payments:read"]"""
+            val copiaNueva = w["venuesList"]?.contains("payments:read") == true
+            assertEquals("escritura a medias (sesión nueva=$sesionNueva, copia nueva=$copiaNueva)", sesionNueva, copiaNueva)
+        }
+    }
+
+    /** Codex 4c r3 #4: si el disco no guarda el cambio de sucursal (WINDOWS regresa la memoria), el cambio no sigue: se queda en la de antes. */
+    @Test
+    fun `P1 si el disco no guarda el cambio de sucursal no se da por hecho`() {
+        var discoLleno = false
+        val (s, _) = AlmacenDePrueba.nuevo(fallaElCommit = { discoLleno })
+        entrar(s)
+        val sello = s.generacion
+        discoLleno = true
+
+        assertFalse(s.switchVenue(StoredVenue(id = "v2", name = "B", role = "WAITER", permissions = listOf("orders:read"))))
+
+        assertEquals("v1", s.venueId)
+        assertEquals("CASHIER", s.userRole)
+        assertEquals(listOf("cash-drawer:pos-section"), s.venuePermissions)
+        assertEquals("las respuestas en vuelo de la sucursal de antes siguen valiendo", sello, s.generacion)
+    }
+
+    /** Codex 4c r3 #4: en ANDROID el `commit` que falla deja la sucursal nueva en memoria aunque el disco siga en la de antes: se regresa. */
+    @Test
+    fun `P1 si el disco no guarda el cambio de sucursal en ANDROID la memoria vuelve a la de antes`() {
+        var discoLleno = false
+        val (s, _) = AlmacenDePrueba.nuevo(fallaElCommit = { discoLleno }, comoAndroid = true)
+        entrar(s)
+        val sello = s.generacion
+        discoLleno = true
+
+        assertFalse(s.switchVenue(StoredVenue(id = "v2", name = "B", role = "WAITER", permissions = listOf("orders:read"))))
+
+        assertEquals("v1", s.venueId)
+        assertEquals("Local", s.venueName)
+        assertEquals("CASHIER", s.userRole)
+        assertEquals(listOf("cash-drawer:pos-section"), s.venuePermissions)
+        assertTrue(s.listaDePermisosVigente)
+        assertTrue(s.listaConSecciones)
+        assertEquals(sello, s.generacion)
     }
 }

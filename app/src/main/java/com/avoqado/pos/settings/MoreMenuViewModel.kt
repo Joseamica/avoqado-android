@@ -360,7 +360,8 @@ class MoreMenuViewModel @Inject constructor(
             // Loader GLOBAL (sobrevive al rebuild del NavHost que detona el cambio).
             venueSwitchState.begin("Cambiando a ${venue.name}…")
             try {
-                authRepository.switchVenue(venue)
+                // Codex 4c r3 #4: si no se guardó, «Más» se queda en la sucursal de antes (el `finally` quita el «Cambiando a…»).
+                if (!authRepository.switchVenue(venue)) return@launch
 
                 _venueName.value = venue.name
                 _venueRole.value = venue.role

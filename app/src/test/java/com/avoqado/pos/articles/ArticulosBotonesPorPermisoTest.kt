@@ -105,8 +105,17 @@ class ArticulosBotonesPorPermisoTest {
     }
 
     @Test
-    fun `el permiso solo quita - un cajero con editar menu no gana botones`() {
+    fun `fase 4c - un cajero al que su puesto le da editar el menu gana justo esos botones`() {
         sesion("CASHIER", PermisosRealesDelServer.CASHIER + listOf("menu:update", "menu:delete", "tpv-products:write"))
+
+        val esperados = AccionDeArticulos.entries.filter { it.permiso in setOf("menu:update", "menu:delete", "tpv-products:write") }
+        assertEquals(esperados, AccionDeArticulos.entries.filter(::puede))
+    }
+
+    @Test
+    fun `con la lista de antes de la fase 4c el permiso solo quita - un cajero no gana botones`() {
+        sesion("CASHIER", PermisosRealesDelServer.CASHIER + listOf("menu:update", "menu:delete", "tpv-products:write"))
+        every { secureStorage.listaConSecciones } returns false
 
         assertEquals(emptyList<AccionDeArticulos>(), AccionDeArticulos.entries.filter(::puede))
     }

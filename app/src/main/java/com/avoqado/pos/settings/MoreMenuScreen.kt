@@ -759,7 +759,9 @@ fun MoreMenuScreen(
                     MenuEntry(
                         icon = Icons.AutoMirrored.Outlined.FactCheck,
                         label = "Cierre del día",
-                        onClick = { showEndOfDay = true },
+                        // Codex 4c r3 #2: se decide AL TOCAR con la regla de «Caja»: si al puesto le quitaron la caja con «Más» abierto,
+                        // sale el mismo aviso y no entra al cierre.
+                        onClick = { if (viewModel.puedeOperarCajon) showEndOfDay = true else cajaSinPermiso = true },
                     ),
                 )
             }
