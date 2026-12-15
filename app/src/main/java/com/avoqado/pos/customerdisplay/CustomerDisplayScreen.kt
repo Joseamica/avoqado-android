@@ -39,6 +39,7 @@ import com.avoqado.pos.designsystem.LocalModoLigero
 import com.avoqado.pos.designsystem.relojAPasos
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -133,12 +134,16 @@ fun CustomerDisplayScreen(
                     onConfirm = { state.onUpsellConfirmed?.invoke() },
                     onDismiss = { state.onUpsellDismissed?.invoke() },
                 )
-            is CustomerContent.Rating -> RatingPrompt(c) { alCalificar(it) }
-            is CustomerContent.Tip -> TipPrompt(c) { alDejarPropina(it) }
+            is CustomerContent.Rating -> RatingPrompt(c) { if (state.sigueEnPantalla(c)) alCalificar(it) }
+            is CustomerContent.Tip -> TipPrompt(c) { if (state.sigueEnPantalla(c)) alDejarPropina(it) }
             is CustomerContent.Total -> TotalOnly(c)
             is CustomerContent.Charging -> ChargingPrompt(c)
             is CustomerContent.Done ->
-                DonePrompt(c, canInteract, receiptSend, { alPedirWhatsApp(it) }, { alPedirCorreo(it) }) { state.keepAlive() }
+                DonePrompt(
+                    c, canInteract, receiptSend,
+                    onWhatsApp = { if (state.sigueEnPantalla(c)) alPedirWhatsApp(it) },
+                    onEmail = { if (state.sigueEnPantalla(c)) alPedirCorreo(it) },
+                ) { state.keepAlive() }
         }
     } } }
 
@@ -1145,7 +1150,8 @@ private fun DonePrompt(
     // el QR: el cliente lo hace en su teléfono. La detección de táctil es por
     // hardware (ver CustomerDisplayState.setTouchCapable).
     if (canInteract && url != null && c.conFormulario) {
-        DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo)
+        // Un formulario por ticket: el número que tecleó el cliente de una venta no se queda para el ticket de otra (hz:7fab3d27:D1).
+        key(url) { DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo) }
     } else {
         DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)
     }

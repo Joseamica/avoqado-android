@@ -1955,7 +1955,7 @@ class PaymentFlowViewModel @Inject constructor(
      * contenido; NO decide nada y los montos llegan ya resueltos (la propina, con la misma cuenta que el cajero).
      */
     private fun mirrorToCustomerDisplay(st: PaymentFlowState) {
-        // hz:7fab3d27:D1: escondido y con otro cobro a la vista, lo suyo se enseña al volver a él ([volverALaVista]).
+        // hz:7fab3d27:D1: con otro cobro a la vista, lo suyo se enseña al volver a él ([volverALaVista]).
         if (customerDisplay.tapado(this)) return
         ultimoPintado = st
         tomarLosToquesDelCliente()
@@ -5177,14 +5177,9 @@ class PaymentFlowViewModel @Inject constructor(
      * estrellas del cliente hasta reiniciar la app. Son los MISMOS métodos del cajero: dos superficies, un camino.
      */
     private fun tomarLosToquesDelCliente() {
-        // Sólo cuenta lo que el cliente TIENE enfrente: un toque que llega cuando la caja ya cerró ese paso no lo revive (Codex r3 #3).
-        customerDisplay.onRatingPicked = { if (customerDisplay.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Rating) submitRating(it) }
+        customerDisplay.onRatingPicked = { submitRating(it) }
         // D7 (Codex r4/r5): sólo «Sin propina» o una opción de ESTE cobro. Así una propina nunca se cobra con la base de otra venta.
-        customerDisplay.onTipPicked = { cents ->
-            if (customerDisplay.content.value is com.avoqado.pos.customerdisplay.CustomerContent.Tip &&
-                (cents == 0 || opcionesDePropinaDelCliente().any { it.tipCents == cents })
-            ) submitTip(cents)
-        }
+        customerDisplay.onTipPicked = { cents -> if (cents == 0 || opcionesDePropinaDelCliente().any { it.tipCents == cents }) submitTip(cents) }
         customerDisplay.onWhatsAppSubmit = enviaElTicketDelCliente
         customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
     }
@@ -5204,7 +5199,7 @@ class PaymentFlowViewModel @Inject constructor(
     override fun volverALaVista() {
         val st = _state.value
         val yaLoVio = st is PaymentFlowState.Success && st === ultimoPintado
-        if (customerDisplay.esElDeArriba(this) && !yaLoVio) mirrorToCustomerDisplay(st)
+        if (!yaLoVio) mirrorToCustomerDisplay(st)
     }
 
     /** Después de la X: en «Cobrar» el carrito ya repintó y no hay nada que quitar; en las demás nadie lo hacía. */

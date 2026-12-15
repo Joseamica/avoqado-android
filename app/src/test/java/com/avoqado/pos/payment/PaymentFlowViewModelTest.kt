@@ -3947,16 +3947,28 @@ class PaymentFlowViewModelTest {
         assertNull("el diseño nuevo espera al reposo", customerDisplay.design.value)
     }
 
-    /** Codex r3 #3: el cliente toca justo cuando la caja cierra ese paso («Consultar saldo», la X): no lo revive. */
+    /** Codex r4 #1: A se aprueba debajo de B: no le cambia el «Gracias» ni el «Enviar» a B; al cerrar B, sale el suyo. */
     @Test
-    fun `P1 un toque que llega con el paso ya cerrado no lo revive`() = runTest {
-        conPropina()
-        viewModel.startPaymentFlow(ventaDe(10_000)) // «Consultar saldo»
-        val tip = customerDisplay.content.value as CustomerContent.Tip
-        customerDisplay.showCart(ventaDe(10_000)) // la cajera la cierra
-        customerDisplay.onTipPicked!!.invoke(tip.options[0].tipCents)
-        assertTrue(viewModel.state.value is PaymentFlowState.CollectingTip)
-        assertTrue(customerDisplay.content.value is CustomerContent.Cart)
+    fun `P1 el cobro de abajo que se aprueba tarde no le cambia el ticket al cliente del de arriba`() = runTest {
+        viewModel.alAparecer()
+        val b = nuevoViewModel(pantalla = customerDisplay)
+        b.alAparecer()
+        laTerminalAprueba(b, pago = "pay-2")
+        advanceTimeBy(5_000)
+        val graciasDeB = customerDisplay.content.value
+        assertTrue(graciasDeB is CustomerContent.Done)
+
+        laTerminalAprueba(viewModel, pago = "pay-1")
+        advanceTimeBy(5_000)
+        assertTrue(customerDisplay.sigueEnPantalla(graciasDeB))
+        coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any()) } returns Result.success(Unit)
+        customerDisplay.onWhatsAppSubmit!!.invoke("5512345678")
+        advanceTimeBy(1_000)
+        coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-2", phone = any(), receiptAccessKey = any()) }
+        b.alDesaparecer()
+        customerDisplay.onWhatsAppSubmit!!.invoke("5500000000")
+        advanceTimeBy(1_000)
+        coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-1", phone = any(), receiptAccessKey = any()) }
     }
 
     /** Codex r3 #1: B se cobró encima del recibo de A; el cliente sigue viendo el «Gracias» de B y su «Enviar» manda el ticket de B. */

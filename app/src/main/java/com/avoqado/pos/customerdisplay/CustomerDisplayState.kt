@@ -363,15 +363,13 @@ class CustomerDisplayState @Inject constructor() {
 
     /**
      * hz:7fab3d27:D1 · los cobros cuya pantalla está montada, el de arriba al final: uno puede abrirse ENCIMA de otro («Cobro con saldo
-     * recuperado»), y dos pantallas pueden compartir el mismo cobro (por eso es lista y no conjunto). Sólo decide una cosa: un cobro
-     * cuya pantalla ya se fue no pinta encima del que la cajera tiene a la vista. Sin otro a la vista, todo sigue como siempre.
+     * recuperado»), y dos pantallas pueden compartir el mismo cobro (por eso es lista y no conjunto). Sólo decide una cosa: habiendo un
+     * cobro a la vista, ningún OTRO pinta encima. Sin ninguno a la vista, todo sigue como siempre.
      */
     private val cobrosALaVista = mutableListOf<CobroALaVista>()
 
-    /** Este cobro quedó escondido y hay OTRO a la vista. */
-    fun tapado(cobro: CobroALaVista): Boolean = cobrosALaVista.isNotEmpty() && cobro !in cobrosALaVista
-
-    fun esElDeArriba(cobro: CobroALaVista): Boolean = cobrosALaVista.lastOrNull() === cobro
+    /** Hay OTRO cobro a la vista: éste quedó escondido o debajo. */
+    fun tapado(cobro: CobroALaVista): Boolean = cobrosALaVista.lastOrNull().let { it != null && it !== cobro }
 
     /** La pantalla de [cobro] se montó. */
     fun aparece(cobro: CobroALaVista) {
@@ -384,6 +382,13 @@ class CustomerDisplayState @Inject constructor() {
         cobrosALaVista.remove(cobro)
         cobrosALaVista.lastOrNull()?.takeIf { it !== deArriba }?.volverALaVista()
     }
+
+    /**
+     * Un toque del cliente sólo cuenta si lo que tocó SIGUE en su pantalla: el que llega cuando la caja ya cambió de paso o de venta no
+     * avanza el cobro nuevo ni manda su ticket (Codex r3 #3, r4 #1 y #2). Por valor y no por instancia: dos pasos iguales no se
+     * vuelven a dibujar y por instancia sus botones quedarían muertos.
+     */
+    fun sigueEnPantalla(dibujado: CustomerContent): Boolean = _content.value == dibujado
 
     /** La cajera salió sin cobrar (la X): el cliente deja de ver las estrellas, la propina o el desglose de ese cobro. */
     fun quitarBotones() {
