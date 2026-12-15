@@ -39,7 +39,8 @@ class AvisoDeComandaEnElPlanoTest {
         override fun borrar() { texto = null }
     })
     private val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-    private val vm = AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher))
+    /** Al primer uso, no al construir la prueba: `viewModelScope` necesita el Main que pone la regla. */
+    private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)) }
 
     /** La que se pinta. */
     private fun vista() = vm.avisos.value.firstOrNull()
