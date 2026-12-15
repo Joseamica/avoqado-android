@@ -114,9 +114,9 @@ class VigilanteDeReparto internal constructor(
     private var ciclo: Job? = null
     private var sonido: Job? = null
 
-    /** Calla y descarta todos los avisos, también lo que faltó: lo decidió una persona. */
-    fun entendido() {
-        pizarra.descartar()
+    /** Calla y descarta los avisos, también lo que faltó: lo decidió una persona. Con [kdsId], sólo el de ese pedido. */
+    fun entendido(kdsId: String? = null) {
+        pizarra.descartar(kdsId)
     }
 
     /**

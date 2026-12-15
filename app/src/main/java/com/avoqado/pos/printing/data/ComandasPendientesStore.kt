@@ -18,13 +18,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 /**
- * hz:d97109a2:D7: la hoja de un pedido en línea (la única comanda con encabezado: cliente, hora, pago) para una impresora de la caja. La
- * de una ESTACIÓN no cuenta: es el papel de respaldo de su pantalla ([ReplayDeEntregasKds]) y sale sin preguntarle al SERVIDOR, como siempre.
- */
-val TrabajoPendiente.esPedidoEnLinea: Boolean
-    get() = encabezado != null && orderId != null && planes.all { esImpresoraDeLaCaja(it.stationId) }
-
-/**
  * La comanda que no salió, guardada en el APARATO.
  *
  * 🔴 Existe por el P1 #7 de la auditoría de Codex (2026-09-07): el reintento vivía SÓLO en
@@ -347,26 +340,6 @@ class ComandasPendientesStore @Inject constructor(
         persistir()
         publicar()
         true
-    }
-
-    /**
-     * hz:d97109a2:D7: de un pedido EN LÍNEA sólo queda lo que faltó la ÚLTIMA vez que se imprimió ([falto]; `null` = nada).
-     * 🔴 Por pedido y no por trabajo: cada impresión lo arma otra vez con otro encabezado («POSIBLE REPETIDA», ya pagado), y
-     * con [guardar] a secas la hoja de la misma impresora quedaba dos veces y el reloj mandaba las dos.
-     */
-    fun soloFaltaDelPedido(orderId: String, falto: EstadoDeComanda.NoSalio?, ahora: Long = System.currentTimeMillis()) {
-        synchronized(cerrojo) {
-            asegurarLeido(ahora)
-            val siguen = entradas.filterNot { it.estado.trabajo?.let { t -> t.esPedidoEnLinea && t.orderId == orderId } == true }
-            if (falto == null && siguen.size == entradas.size) return
-            entradas = siguen
-            if (falto != null) {
-                guardar(falto, ahora)
-            } else {
-                persistir(ahora)
-                publicar()
-            }
-        }
     }
 
     /**

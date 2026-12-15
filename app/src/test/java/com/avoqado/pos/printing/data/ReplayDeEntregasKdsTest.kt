@@ -182,7 +182,7 @@ class ReplayDeEntregasKdsTest {
     /** M4: la libreta es de UNA ranura; si ya guarda otra comanda no se pisa (perdería su reintento). La fila espera. */
     @Test
     fun `con la libreta ocupada por otra comanda no se pisa - la fila se queda para la proxima apertura`() = runTest {
-        every { pendientes.pendientes } returns MutableStateFlow(listOf(EstadoDeComanda.NoSalio(listOf("Cocina"), "offline", "7777", trabajo.copy(orderNumber = "7777"))))
+        every { pendientes.pendiente } returns MutableStateFlow(EstadoDeComanda.NoSalio(listOf("Cocina"), "offline", "7777", trabajo.copy(orderNumber = "7777")))
         coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:vieja:st_barra", 0))
         coEvery { despachador.reintentar(any(), any(), false) } returns EstadoDeComanda.NoSalio(listOf("Barra"), "offline", "1234", trabajo)
 
@@ -190,22 +190,6 @@ class ReplayDeEntregasKdsTest {
 
         coVerify(exactly = 0) { pendientes.guardar(any(), any()) }
         coVerify(exactly = 0) { dao.borrar(any()) }
-    }
-
-    /** hz:d97109a2:D7 (Codex r1 #11): el aviso de un pedido en línea espera a una persona; no puede esconder el de la cocina. */
-    @Test
-    fun `P1 D7 con solo un aviso de pedido en linea en la libreta, el respaldo de cocina si avisa`() = runTest {
-        val enLinea = trabajo.copy(orderNumber = "W-17", orderId = "p1", encabezado = listOf("Ana"), planes = trabajo.planes.map { it.copy(stationId = "impresora:barra") })
-        val aviso = EstadoDeComanda.NoSalio(listOf("Barra"), "offline", "W-17", enLinea)
-        every { pendientes.pendiente } returns MutableStateFlow<EstadoDeComanda.NoSalio?>(aviso)
-        every { pendientes.pendientes } returns MutableStateFlow(listOf(aviso))
-        coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:vieja:st_barra", 0))
-        val noSalio = EstadoDeComanda.NoSalio(listOf("Cocina"), "offline", "1234", trabajo)
-        coEvery { despachador.reintentar(any(), any(), false) } returns noSalio
-
-        replay.reproducirAlAbrir("venue-1", ahora = 20 * 60_000)
-
-        coVerify(exactly = 1) { pendientes.guardar(noSalio, any()) }
     }
 
     /** Sin ninguna impresora no hay papel que reintentar: decidida, igual que en el despacho. */
@@ -296,7 +280,7 @@ class ReplayDeEntregasKdsTest {
     @Test
     fun `P1 impresora caida y de vuelta en el mismo proceso - el papel sale en el siguiente tic sin reabrir`() = runTest {
         val ahora = System.currentTimeMillis()
-        every { pendientes.pendientes } returns MutableStateFlow(listOf(EstadoDeComanda.NoSalio(listOf("Cocina"), "offline", "7777", trabajo.copy(orderNumber = "7777"))))
+        every { pendientes.pendiente } returns MutableStateFlow(EstadoDeComanda.NoSalio(listOf("Cocina"), "offline", "7777", trabajo.copy(orderNumber = "7777")))
         coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:suelta:st_barra", ahora, soltada = ahora))
         coEvery { entregaPorWifi.empujar(any(), any()) } returns false
         coEvery { despachador.reintentar(any(), any(), false) } returnsMany listOf(

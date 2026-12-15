@@ -117,6 +117,8 @@ class VigilanteDePedidosEnLinea internal constructor(
     private val puedeImprimirComanda: suspend (orderId: String) -> Boolean = { true },
     /** R2-6: no se pudo leer ese pedido: el mismo descanso que una comanda que no salió (`ImpresionDePedidoEnLinea.descansar`). */
     private val descansarComanda: (orderId: String) -> Unit = {},
+    /** hz:d97109a2:D7: al cambiar de sucursal, los avisos de comandas incompletas de las demás se van. */
+    private val retirarAvisosDeOtrasSucursales: (venueId: String?) -> Unit = {},
     /**
      * D661 · Ruling 48: ¿una ventana de la caja es la ACTIVA del sistema? WINDOWS lo publica desde `Main.kt`; ANDROID nunca lo cambia (true).
      * Sólo decide el encabezado que ofrece la tarjeta: el sondeo, el timbre y la banda no cambian.
@@ -163,6 +165,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         },
         puedeImprimirComanda = impresion::puedeIntentar,
         descansarComanda = impresion::descansar,
+        retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales,
     )
 
     private val _pendientes = MutableStateFlow<List<OnlineOrder>>(emptyList())
@@ -312,6 +315,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         _foliosPorPagar.value = 0
         olvidarAlLlegar()
         olvidarTarjetas()
+        retirarAvisosDeOtrasSucursales(venueActual())
         actualizarAbiertos()
         _sinConexion.value = false
         _pausadaSola.value = false

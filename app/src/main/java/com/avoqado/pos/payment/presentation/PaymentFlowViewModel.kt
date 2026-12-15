@@ -9576,7 +9576,7 @@ class PaymentFlowViewModel @Inject constructor(
             try {
                 // 🔴 Por el ejecutor compartido — ver el KDoc de [replayDeComandas]. Él limpia el
                 // pendiente si sale, así que la pantalla se actualiza sola al observarlo.
-                replayDeComandas.intentarAhora(loPidioUnaPersona = true)
+                replayDeComandas.intentarAhora()
             } finally {
                 _reintentandoComandaManualmente.value = false
             }

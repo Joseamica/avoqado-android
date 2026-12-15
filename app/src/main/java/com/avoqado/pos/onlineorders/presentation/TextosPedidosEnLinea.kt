@@ -74,10 +74,11 @@ object TextosPedidosEnLinea {
     fun listoALas(hora: String) = "Listo a las $hora"
     fun notaDelPedido(nota: String) = "Nota: $nota"
     const val REIMPRIMIR = "Reimprimir"
+    const val REIMPRIMIENDO = "Reimprimiendo…"
     const val REIMPRESA = "Comanda enviada a la impresora"
     const val REIMPRESION_FALLO = "No se pudo imprimir la comanda"
     /** hz:d97109a2:D7: salió en una impresora de cocina y en otra no (iOS debe copiarlo igual). */
-    fun noSalioEn(faltan: List<String>) = "La comanda no salió en ${faltan.joinToString(" ni en ")}. Revisa la impresora y toca «$REIMPRIMIR»."
+    fun noSalioEn(folio: String, faltan: List<String>) = "El pedido #$folio no salió en ${faltan.joinToString(" ni en ")}. Revisa la impresora."
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
     const val COBRO_EN_EFECTIVO_POR_REVISAR =
@@ -212,6 +213,8 @@ object TextosPedidosEnLinea {
     const val ABRIR_SIN_CONEXION = "Sin conexión: no se pudo confirmar. Al volver la conexión la lista dice dónde quedó; nunca se cobra dos veces."
     /** Ruling 9: arriba de una comanda cuyo reclamo anterior venció sin confirmarse. */
     const val POSIBLE_REPETIDA = "POSIBLE REPETIDA: revisa si ya salió"
+    /** hz:d97109a2:D7: arriba de lo que sale con «Reimprimir»: la impresora que no falló ya lo tiene. */
+    const val REIMPRESION = "REIMPRESIÓN: revisa si ya salió"
     // Revisión del PR #308 (Ruling 19): la banda del timbre de los pagados en línea, en cualquier pantalla. iOS los copia igual.
     const val PAGADO_EN_LINEA_POR_ABRIR = "Pedido pagado en línea · ábrelo para cobrar"
     /** La banda: el texto oficial y, con más de uno, cuántos hay por abrir. */

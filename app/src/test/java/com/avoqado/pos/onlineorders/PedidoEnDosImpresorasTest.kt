@@ -16,13 +16,9 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderItem
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.ReclamoDeImpresion
-import com.avoqado.pos.printing.data.AlmacenDeTexto
 import com.avoqado.pos.printing.data.ComandaPrinter
-import com.avoqado.pos.printing.data.ComandasPendientesStore
-import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.ReintentoDeComanda
-import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.model.KitchenTicketData
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
@@ -40,7 +36,6 @@ import javax.inject.Provider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -55,21 +50,12 @@ class PedidoEnDosImpresorasTest {
     private val impresoras = mockk<PrinterService>(relaxed = true)
     private val configuracion = mockk<PrintConfigRepository>(relaxed = true)
     private val sesion = mockk<SecureStorage>()
-    private val disco = object : AlmacenDeTexto {
-        var texto: String? = null
-        override fun leer() = texto
-        override fun escribir(texto: String): Boolean { this.texto = texto; return true }
-        override fun borrar() { texto = null }
-    }
-    private val libreta = ComandasPendientesStore(disco).also { it.cargar("v1") }
-
     private val papel = mutableListOf<String>()
     private val apagadas = mutableSetOf<String>()
     private var alImprimir: suspend (String) -> Unit = {}
 
     private lateinit var despachador: ComandaDispatcher
     private lateinit var enLinea: ImpresionDePedidoEnLinea
-    private lateinit var reloj: ReplayDeComandasPendientes
 
     private fun impresora(nombre: String) = SavedPrinter(
         id = nombre, name = nombre, connectionType = "wifi", address = "10.0.0.9", port = 9100,
@@ -97,68 +83,116 @@ class PedidoEnDosImpresorasTest {
             val nombre = secondArg<SavedPrinter>().name
             alImprimir(nombre)
             if (nombre in apagadas) throw IOException("no contesta")
-            papel += nombre + if (firstArg<KitchenTicketData>().encabezado.orEmpty().any { "POSIBLE REPETIDA" in it }) " (repetida)" else ""
+            val arriba = firstArg<KitchenTicketData>().encabezado.orEmpty()
+            papel += nombre + (if (arriba.any { "POSIBLE REPETIDA" in it }) " (repetida)" else "") + if (arriba.any { "REIMPRESIÓN" in it }) " (reimpresión)" else ""
         }
         coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true)
         coEvery { repo.confirmPrint(any(), any()) } returns true
-        elServidorDice(pedido())
         despachador = ComandaDispatcher(
             configuracion, ReintentoDeComanda(ComandaPrinter(impresoras), esperar = {}, reporteDeComandas = mockk(relaxed = true)), impresoras,
         )
-        enLinea = ImpresionDePedidoEnLinea(repo, despachador, impresoras, configuracion, sesion, libreta)
-        reloj = ReplayDeComandasPendientes(libreta, despachador, enLinea)
+        enLinea = ImpresionDePedidoEnLinea(repo, despachador, impresoras, configuracion, sesion)
     }
 
-    private fun elServidorDice(pedido: OnlineOrder?) {
-        coEvery { repo.pedidoEnLinea(any(), any()) } returns
-            (pedido?.let { Result.success(it) } ?: Result.failure(IOException("sin red")))
-    }
-
-    private fun pedido(estado: OnlineOrderStatus = OnlineOrderStatus.ACCEPTED, pideComanda: Boolean = false) = OnlineOrder(
-        orderId = "p1", onlineOrderId = "o-p1", orderNumber = "W-17", status = estado,
+    private fun pedido(id: String = "p1", folio: String = "W-17") = OnlineOrder(
+        orderId = id, onlineOrderId = "o-$id", orderNumber = folio, status = OnlineOrderStatus.ACCEPTED,
         paymentMode = "PAY_AT_PICKUP", paymentStatus = "PENDING", customerName = "Ana", customerPhone = null, note = null,
         createdAt = Instant.parse("2026-12-15T10:00:00Z"), acceptDeadlineAt = null, estimatedReadyAt = null,
-        totalCents = 20000, remainingCents = 20000, needsPrint = pideComanda,
+        totalCents = 20000, remainingCents = 20000, needsPrint = true,
         items = listOf(OnlineOrderItem("prod-1", "cat-1", "Taco", 2, null, emptyList())),
     )
 
     /** Cocina imprime y Barra no contesta; el pedido queda confirmado. */
-    private suspend fun faltaBarra() {
+    private suspend fun faltaBarra(pedido: OnlineOrder = pedido()) {
         apagadas += "Barra"
-        assertEquals(ResultadoImpresion.Parcial(listOf("Barra")), enLinea.imprimirSiToca(pedido(pideComanda = true), "dev-1"))
-        assertEquals(listOf("Cocina"), papel)
-        assertEquals(listOf("Barra"), libreta.pendiente.value?.estaciones)
+        assertEquals(ResultadoImpresion.Parcial(listOf("Barra")), enLinea.imprimirSiToca(pedido, "dev-1"))
     }
 
-    // MARK: - Lo que se busca
+    /** Lo que dice la franja: folio -> impresoras. */
+    private fun avisos() = enLinea.incompletas.value.map { it.pedido.orderNumber to it.faltan }
 
     @Test
     fun `D7 el pedido en linea sale una vez en cada impresora de cocina y se confirma`() = runTest {
         assertEquals(ResultadoImpresion.Impresa, enLinea.imprimirSiToca(pedido(), "dev-1"))
         assertEquals(listOf("Cocina", "Barra"), papel)
-        assertNull(libreta.pendiente.value)
+        assertTrue(avisos().isEmpty())
         coVerify(exactly = 1) { repo.confirmPrint("p1", "dev-1") }
     }
 
     @Test
-    fun `D7 si falla Barra se confirma, se avisa cual fue y Volver a imprimir la manda sin repetir Cocina`() = runTest {
+    fun `D7 si falla Barra se confirma y el aviso dice folio e impresora, y Reimprimir saca el pedido marcado en las dos`() = runTest {
         faltaBarra()
+        assertEquals(listOf("Cocina"), papel)
         coVerify(exactly = 1) { repo.confirmPrint("p1", "dev-1") }
-        volverAImprimir()
-        assertEquals("sigue apagada", listOf("Cocina"), papel)
-        assertEquals("y el aviso sigue", listOf("Barra"), libreta.pendiente.value?.estaciones)
+        assertEquals(listOf("W-17" to listOf("Barra")), avisos())
+
+        enLinea.reimprimir(enLinea.incompletas.value.single())
+        assertEquals("sigue apagada: el aviso se queda", listOf("W-17" to listOf("Barra")), avisos())
+
+        papel.clear()
         apagadas.clear()
-        volverAImprimir()
-        volverAImprimir()
-        assertEquals(listOf("Cocina", "Barra"), papel)
-        assertNull(libreta.pendiente.value)
+        assertEquals(ResultadoImpresion.Impresa, enLinea.reimprimir(enLinea.incompletas.value.single()))
+        assertEquals(listOf("Cocina (reimpresión)", "Barra (reimpresión)"), papel)
+        assertTrue(avisos().isEmpty())
+        coVerify(exactly = 1) { repo.confirmPrint(any(), any()) }
     }
 
     @Test
-    fun `D7 si no contesta ninguna no se confirma ni queda nada en la libreta, como hasta hoy`() = runTest {
+    fun `P1 D7 si al reimprimir sale Barra y ahora falla Cocina, las dos ya lo tienen y el aviso se va`() = runTest {
+        faltaBarra()
+        apagadas.clear()
+        apagadas += "Cocina"
+        enLinea.reimprimir(pedido())
+        assertEquals(listOf("Cocina", "Barra (reimpresión)"), papel)
+        assertTrue(avisos().isEmpty())
+    }
+
+    @Test
+    fun `P1 D7 si la confirmacion se pierde y el pedido se repite hay UN aviso, y se quita al salir completo`() = runTest {
+        coEvery { repo.confirmPrint(any(), any()) } returns false
+        faltaBarra()
+        coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true, posibleRepetida = true)
+        enLinea.imprimirSiToca(pedido(), "dev-1")
+        assertEquals(listOf("W-17" to listOf("Barra")), avisos())
+        apagadas.clear()
+        enLinea.imprimirSiToca(pedido(), "dev-1")
+        assertTrue(avisos().isEmpty())
+        assertEquals(listOf("Cocina", "Cocina (repetida)", "Cocina (repetida)", "Barra (repetida)"), papel)
+    }
+
+    @Test
+    fun `P1 D7 con dos pedidos, Reimprimir y Entendido solo tocan el suyo`() = runTest {
+        faltaBarra()
+        faltaBarra(pedido("p2", "W-18"))
+        assertEquals(listOf("W-17", "W-18"), avisos().map { it.first })
+        enLinea.entendido("p1")
+        assertEquals(listOf("W-18"), avisos().map { it.first })
+        faltaBarra()
+        apagadas.clear()
+        enLinea.reimprimir(enLinea.incompletas.value.first { it.pedido.orderId == "p2" })
+        assertEquals(listOf("W-17"), avisos().map { it.first })
+    }
+
+    @Test
+    fun `P1 D7 el aviso de otra sucursal no imprime aqui y se va al cambiar`() = runTest {
+        faltaBarra()
+        val aviso = enLinea.incompletas.value.single()
+        apagadas.clear()
+        papel.clear()
+        every { sesion.venueId } returns "v2"
+        assertEquals(ResultadoImpresion.NoSalio, enLinea.reimprimir(aviso))
+        assertTrue(papel.isEmpty())
+        enLinea.retirarAvisosDeOtrasSucursales("v1")
+        assertEquals(1, avisos().size)
+        enLinea.retirarAvisosDeOtrasSucursales("v2")
+        assertTrue(avisos().isEmpty())
+    }
+
+    @Test
+    fun `D7 si no contesta ninguna no se confirma ni hay aviso de impresora, como hasta hoy`() = runTest {
         apagadas += listOf("Cocina", "Barra")
         assertEquals(ResultadoImpresion.NoSalio, enLinea.imprimirSiToca(pedido(), "dev-1"))
-        assertNull(libreta.pendiente.value)
+        assertTrue(avisos().isEmpty())
         coVerify(exactly = 0) { repo.confirmPrint(any(), any()) }
     }
 
@@ -170,7 +204,7 @@ class PedidoEnDosImpresorasTest {
     }
 
     @Test
-    fun `D7 con estaciones no cambia nada, lo parcial no se confirma ni va a la libreta`() = runTest {
+    fun `D7 con estaciones no cambia nada, lo parcial no se confirma ni avisa`() = runTest {
         conConfig(
             PrintConfig(
                 printers = listOf(PrinterInfo("pr", "Plancha", "NETWORK", "10.0.0.5:9100")),
@@ -182,166 +216,8 @@ class PedidoEnDosImpresorasTest {
         alImprimir = { if (++hojas == 2) throw IOException("sin papel en la segunda copia") }
         assertEquals(ResultadoImpresion.NoSalio, enLinea.imprimirSiToca(pedido(), "dev-1"))
         assertEquals("sólo en la de su estación", 1, papel.size)
-        assertNull(libreta.pendiente.value)
+        assertTrue(avisos().isEmpty())
         coVerify(exactly = 0) { repo.confirmPrint(any(), any()) }
-    }
-
-    /** Con estaciones y pantalla de cocina, el papel de respaldo de un pedido en línea sí llega a la libreta (`ReplayDeEntregasKds`). */
-    @Test
-    fun `D7 la hoja de una estacion sale sin preguntarle al servidor, como hasta hoy`() = runTest {
-        faltaBarra()
-        val caja = libreta.pendiente.value!!
-        libreta.soloFaltaDelPedido("p1", null)
-        conConfig(
-            PrintConfig(
-                printers = listOf(PrinterInfo("pr", "Plancha", "NETWORK", "10.0.0.5:9100")),
-                stations = listOf(StationInfo("st", "Plancha", printerId = "pr", copies = 1, isDefault = true)),
-                defaultStationId = "st",
-            ),
-        )
-        val deEstacion = caja.trabajo!!.copy(planes = caja.trabajo!!.planes.map { it.copy(stationId = "st") }, copiasPendientes = mapOf("st" to 1))
-        libreta.guardar(caja.copy(trabajo = deEstacion))
-        libreta.soloFaltaDelPedido("p1", null)
-        assertEquals("la de una estación no se suelta aquí", 1, libreta.pendientes.value.size)
-        apagadas.clear()
-        elServidorDice(null)
-        reloj.intentarAhora()
-        assertEquals(2, papel.size)
-        assertNull(libreta.pendiente.value)
-    }
-
-    // MARK: - La hoja que faltó la manda una PERSONA
-
-    /** Lo que hace «Volver a imprimir» en el aviso de Cobrar. */
-    private suspend fun volverAImprimir() = reloj.intentarAhora(loPidioUnaPersona = true)
-
-    @Test
-    fun `P1 D7 el reloj no manda la hoja de un pedido en linea ni le pregunta al servidor`() = runTest {
-        faltaBarra()
-        apagadas.clear()
-        reloj.intentarAhora()
-        assertEquals(listOf("Cocina"), papel)
-        assertEquals("el aviso se queda hasta que alguien lo resuelva", listOf("Barra"), libreta.pendiente.value?.estaciones)
-        coVerify(exactly = 0) { repo.pedidoEnLinea(any(), any()) }
-    }
-
-    @Test
-    fun `P1 D7 sin internet Volver a imprimir si la manda, porque la pidio una persona`() = runTest {
-        faltaBarra()
-        apagadas.clear()
-        elServidorDice(null)
-        volverAImprimir()
-        assertEquals(listOf("Cocina", "Barra"), papel)
-        assertNull(libreta.pendiente.value)
-    }
-
-    @Test
-    fun `P1 D7 Volver a imprimir saca primero las ventas del POS, que no esperan al servidor`() = runTest {
-        faltaBarra()
-        val delPedido = libreta.pendiente.value!!
-        libreta.guardar(delPedido.copy(orderNumber = "POS-1", trabajo = delPedido.trabajo!!.copy(orderNumber = "POS-1", orderId = "venta", encabezado = null)))
-        apagadas.clear()
-        coEvery { repo.pedidoEnLinea(any(), any()) } coAnswers {
-            assertEquals("la venta del POS no espera al servidor", listOf("Cocina", "Barra"), papel)
-            Result.failure(IOException("sin red"))
-        }
-        volverAImprimir()
-        assertEquals(listOf("Cocina", "Barra", "Barra"), papel)
-        assertTrue(libreta.pendientes.value.isEmpty())
-    }
-
-    // MARK: - Caso 1: «Reimprimir» con la hoja de Barra pendiente
-
-    @Test
-    fun `P1 D7 caso 1 Reimprimir suelta lo pendiente y nadie manda otra a Barra`() = runTest {
-        faltaBarra()
-        apagadas.clear()
-        assertEquals(ResultadoImpresion.Impresa, enLinea.reimprimir(pedido()))
-        reloj.intentarAhora()
-        volverAImprimir()
-        assertEquals("la que pidió la cajera, en las dos, y ni una más", listOf("Cocina", "Cocina", "Barra"), papel)
-    }
-
-    @Test
-    fun `P1 D7 caso 1 si Reimprimir no saca nada, lo pendiente no se pierde`() = runTest {
-        faltaBarra()
-        apagadas += "Cocina"
-        assertEquals(ResultadoImpresion.NoSalio, enLinea.reimprimir(pedido()))
-        assertEquals(listOf("Barra"), libreta.pendiente.value?.estaciones)
-    }
-
-    @Test
-    fun `P1 D7 caso 1 los dos botones a la vez no mandan la misma hoja`() = runTest {
-        faltaBarra()
-        apagadas.clear()
-        var una = true
-        alImprimir = { if (una) { una = false; volverAImprimir() } }
-        enLinea.reimprimir(pedido())
-        assertEquals(listOf("Cocina", "Cocina", "Barra"), papel)
-
-        papel.clear()
-        apagadas += "Barra"
-        enLinea.reimprimir(pedido())
-        apagadas.clear()
-        una = true
-        alImprimir = { if (una) { una = false; assertEquals(ResultadoImpresion.YaEnCurso, enLinea.reimprimir(pedido())) } }
-        volverAImprimir()
-        assertEquals(listOf("Cocina", "Barra"), papel)
-    }
-
-    // MARK: - Caso 2: la confirmación no llega
-
-    @Test
-    fun `P1 D7 caso 2 el pedido que se repite deja UN aviso para Barra, no dos`() = runTest {
-        coEvery { repo.confirmPrint(any(), any()) } returns false
-        faltaBarra()
-        coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true, posibleRepetida = true)
-        enLinea.imprimirSiToca(pedido(pideComanda = true), "dev-1")
-        assertEquals(1, libreta.pendientes.value.size)
-        apagadas.clear()
-        volverAImprimir()
-        assertEquals(listOf("Cocina", "Cocina (repetida)", "Barra (repetida)"), papel)
-    }
-
-    @Test
-    fun `P1 D7 caso 2 si el pedido vuelve a salir completo, el aviso se quita`() = runTest {
-        coEvery { repo.confirmPrint(any(), any()) } returns false
-        faltaBarra()
-        apagadas.clear()
-        coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true, posibleRepetida = true)
-        enLinea.imprimirSiToca(pedido(pideComanda = true), "dev-1")
-        assertNull(libreta.pendiente.value)
-        assertEquals(listOf("Cocina", "Cocina (repetida)", "Barra (repetida)"), papel)
-    }
-
-    // MARK: - Caso 3: se cancela con la hoja de Barra pendiente
-
-    @Test
-    fun `P1 D7 caso 3 un pedido cancelado o devuelto en cualquier lado no se imprime aunque toquen Volver a imprimir`() = runTest {
-        val muertos = listOf(
-            OnlineOrderStatus.CANCELLED_BY_STAFF, OnlineOrderStatus.CANCELLED_BY_CUSTOMER, OnlineOrderStatus.REJECTED, OnlineOrderStatus.EXPIRED,
-        ).map { pedido(it) } +
-            pedido(OnlineOrderStatus.COMPLETED).copy(refundedAt = Instant.EPOCH) +
-            pedido(OnlineOrderStatus.COMPLETED).copy(refundRequestedAt = Instant.EPOCH)
-        for (muerto in muertos) {
-            papel.clear()
-            faltaBarra()
-            apagadas.clear()
-            elServidorDice(muerto)
-            volverAImprimir()
-            assertEquals("$muerto", listOf("Cocina"), papel)
-            assertNull("$muerto: se suelta, no se queda avisando", libreta.pendiente.value)
-        }
-    }
-
-    @Test
-    fun `D7 el aviso sobrevive a que la app muera`() = runTest {
-        faltaBarra()
-        apagadas.clear()
-        val otraVida = ComandasPendientesStore(disco).also { it.cargar("v1") }
-        val impresion = ImpresionDePedidoEnLinea(repo, despachador, impresoras, configuracion, sesion, otraVida)
-        ReplayDeComandasPendientes(otraVida, despachador, impresion).intentarAhora(loPidioUnaPersona = true)
-        assertEquals(listOf("Cocina", "Barra"), papel)
     }
 
     // MARK: - Uber y Rappi
@@ -373,9 +249,7 @@ class PedidoEnDosImpresorasTest {
         assertEquals(listOf("Cocina"), papel)
         coVerify(exactly = 1) { kds.marcarImpresion("k2", "dev-1", "confirm-print") }
         apagadas.clear()
-        // Nada sale solo: ni el reloj de la libreta ni otro sondeo. Sólo la persona, y sólo lo que faltó.
-        reloj.intentarAhora()
-        assertEquals(listOf("Cocina"), papel)
+        // Sólo la persona, y sólo lo que faltó.
         val quedo = reparto.reimprimirLoQueFalto("k2")
         assertEquals(listOf("Cocina", "Barra"), papel)
         assertTrue(quedo!!.faltaron.isEmpty())

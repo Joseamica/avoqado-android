@@ -2,7 +2,6 @@ package com.avoqado.pos.printing.data
 
 import android.util.Log
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
-import com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -32,13 +31,11 @@ import javax.inject.Singleton
  *
  * ## Lo que NO hace, a propósito
  *
- * - **No comprueba que haya internet**. La impresora vive en la LAN del local: exigir servidor
+ * - **No comprueba que haya internet.** La impresora vive en la LAN del local: exigir servidor
  *   —como hace `SyncOutbox` con `isServerReachable`— impediría imprimir con la red del negocio
  *   perfectamente sana y el servidor caído.
  * - **No revive nada por su cuenta pasada la vigencia.** Si el aviso caducó (8 h), el almacén ya
  *   devolvió `null` y aquí no hay nada que reintentar: una comanda de ayer no se imprime sola.
- * - **No manda solo la hoja de un pedido en línea** (hz:d97109a2:D7): ése se cancela o se reimprime desde cualquier caja, y esta libreta
- *   no se entera. Sale cuando una persona toca «Volver a imprimir», que sí le pregunta al servidor.
  * - **No corre con la app cerrada.** Eso pediría trabajo en segundo plano del sistema, y el
  *   mínimo de Android para tareas periódicas es de 15 minutos — no sirve para esto. Mientras la
  *   app esté abierta (que es como vive un POS de mostrador) el reintento es cada minuto.
@@ -47,8 +44,6 @@ import javax.inject.Singleton
 class ReplayDeComandasPendientes @Inject constructor(
     private val store: ComandasPendientesStore,
     private val comandaDispatcher: ComandaDispatcher,
-    /** hz:d97109a2:D7. Hilt SIEMPRE la inyecta. ponytail: opcional porque tres archivos de prueba arman el reloj sin pedidos en línea. */
-    private val enLinea: ImpresionDePedidoEnLinea? = null,
 ) {
     private val candado = Mutex()
     private var job: Job? = null
@@ -79,22 +74,20 @@ class ReplayDeComandasPendientes @Inject constructor(
      * esperan, y el siguiente tic la vuelve a intentar. Las comandas que entran a la libreta mientras corre la pasada
      * esperan al siguiente tic.
      *
-     * @param loPidioUnaPersona «Volver a imprimir». Sólo así salen las hojas de pedidos en línea, y al final: preguntan al servidor y las
-     *   ventas del POS no esperan por eso.
      * @return el estado del intento de la MÁS RECIENTE (la que el aviso enseña), o `null` si no había nada que mandar
      *   (o si otro intento estaba en curso — el candado no espera: si el reloj ya está adentro, el toque del cajero no
      *   encola un segundo envío).
      */
-    suspend fun intentarAhora(loPidioUnaPersona: Boolean = false): EstadoDeComanda? {
+    suspend fun intentarAhora(): EstadoDeComanda? {
         if (!candado.tryLock()) {
             Log.d(TAG, "Ya hay un intento en curso — este se omite en vez de duplicar")
             return null
         }
         try {
             // `vigentes`, no `pendientes.value`: con la app abierta más de 8 h la comanda vence aquí también (Codex D11 r1 #3).
-            val (deEnLinea, delPos) = store.vigentes().mapNotNull { it.trabajo }.partition { it.esPedidoEnLinea }
+            val trabajos = store.vigentes().mapNotNull { it.trabajo }
             var ultimo: EstadoDeComanda? = null
-            for (trabajo in if (loPidioUnaPersona) delPos + deEnLinea else delPos) {
+            for (trabajo in trabajos) {
                 if (!store.sigueVigente(trabajo)) continue
                 // 🔴 Antes de CADA comanda, no una vez por pasada (Codex D1 r7 #1): si a media pasada cambian de sucursal y
                 // regresan, la config en memoria puede ser la de la otra; sin refresco, la siguiente comanda salía con
@@ -103,12 +96,7 @@ class ReplayDeComandasPendientes @Inject constructor(
                 // 🔴 Otra vez, DESPUÉS del refresco y de las anteriores, que pueden tardar (Codex D1 r1 #3, #5 y #6): una
                 // persona pudo resolverla («Ya la canté»), pudo vencer, o cambiaron de sucursal y la config ya es de otra.
                 if (!store.sigueVigente(trabajo)) continue
-                ultimo = if (enLinea != null && trabajo.esPedidoEnLinea) {
-                    // Preguntar tarda: se vuelve a mirar la libreta justo antes de mandar.
-                    enLinea.reenviarHoja(trabajo.orderId.orEmpty()) { if (store.sigueVigente(trabajo)) intentarUna(trabajo) else null }
-                } else {
-                    intentarUna(trabajo)
-                }
+                ultimo = intentarUna(trabajo)
             }
             return ultimo
         } finally {

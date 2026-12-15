@@ -23,23 +23,28 @@ import com.avoqado.pos.kds.data.VigilanteDeReparto
 import com.avoqado.pos.kds.data.nombreDeProveedor
 
 /**
- * Texto de la franja: el pedido más reciente (con SU proveedor; sin él, [proveedor], el de los canales conectados),
- * cuántos van y si alguno no salió completo en papel. Si salió una parte, en qué impresora faltó (hz:d97109a2:D7). PURA.
+ * El pedido que no salió completo en papel del que habla la franja: el que se puede reimprimir o, si no hay, el más reciente. El texto,
+ * «Reimprimir» y «Entendido» son de ÉSE (hz:d97109a2:D7: el folio de uno salía con la impresora de otro). PURA.
+ */
+internal fun avisoConFalla(avisos: List<ComandaImpresa>): ComandaImpresa? =
+    avisos.firstOrNull { it.porReimprimir.isNotEmpty() } ?: avisos.filter { !it.salioEnPapel }.maxByOrNull { it.createdAt }
+
+/**
+ * Texto de la franja: el pedido que falló o, sin fallas, el más reciente (con SU proveedor; sin él, [proveedor], el de los canales
+ * conectados), cuántos van y, si salió una parte, en qué impresora faltó. PURA.
  */
 internal fun textoDeLaFranjaDeReparto(avisos: List<ComandaImpresa>, proveedor: String): String {
-    val ultimo = avisos.maxByOrNull { it.createdAt } ?: return ""
-    val nombre = ultimo.proveedor?.let(::nombreDeProveedor) ?: proveedor
+    val falla = avisoConFalla(avisos)
+    val aviso = falla ?: avisos.maxByOrNull { it.createdAt } ?: return ""
+    val nombre = aviso.proveedor?.let(::nombreDeProveedor) ?: proveedor
     val base = if (avisos.size == 1) {
-        "Nuevo pedido de $nombre #${ultimo.orderNumber}"
+        "Nuevo pedido de $nombre #${aviso.orderNumber}"
     } else {
-        "Nuevo pedido de $nombre #${ultimo.orderNumber} (${avisos.size} nuevos)"
+        "Nuevo pedido de $nombre #${aviso.orderNumber} (${avisos.size} nuevos)"
     }
-    val (enParte, enNada) = avisos.filter { !it.salioEnPapel }.partition { it.porReimprimir.isNotEmpty() || it.sinReimprimir.isNotEmpty() }
-    return when {
-        enNada.isNotEmpty() -> "$base · no salió en papel, revisa la impresora"
-        enParte.isNotEmpty() -> "$base · no salió en ${enParte.flatMap { it.faltaron }.distinct().joinToString(" ni en ")}, revisa la impresora"
-        else -> base
-    }
+    if (falla == null) return base
+    val enParte = falla.porReimprimir.isNotEmpty() || falla.sinReimprimir.isNotEmpty()
+    return "$base · no salió en ${if (enParte) falla.faltaron.joinToString(" ni en ") else "papel"}, revisa la impresora"
 }
 
 /**
@@ -72,10 +77,11 @@ fun BannerDeReparto(vigilante: VigilanteDeReparto, modifier: Modifier = Modifier
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
-            avisos.firstOrNull { it.porReimprimir.isNotEmpty() }?.let { aviso ->
+            val falla = avisoConFalla(avisos)
+            falla?.takeIf { it.porReimprimir.isNotEmpty() }?.let { aviso ->
                 TextButton(onClick = { vigilante.reimprimir(aviso.kdsId) }) { Text("Reimprimir") }
             }
-            TextButton(onClick = { vigilante.entendido() }) { Text("Entendido") }
+            TextButton(onClick = { vigilante.entendido(falla?.kdsId) }) { Text("Entendido") }
         }
     }
 }

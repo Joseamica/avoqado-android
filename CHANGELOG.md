@@ -54,10 +54,10 @@
 
 ### Fixed
 - **Pedidos en línea, de Uber y de Rappi en todas las impresoras de cocina (hz:d97109a2:D7).** Con dos impresoras de cocina en la
-  caja y sin estaciones en el panel, la comanda sale una vez en cada una (antes, sólo en la primera). Si una no contesta, el aviso
-  dice cuál («La comanda no salió en Barra…») y la hoja la manda una persona: «Reimprimir» en el pedido (sale en las dos) o «Volver a
-  imprimir» en Cobrar (sólo la que faltó, también sin internet; si el pedido se canceló, se tira). En Uber y Rappi la franja también dice
-  en cuál faltó. Con estaciones o con una impresora no cambia nada.
+  caja y sin estaciones en el panel, la comanda sale una vez en cada una (antes, sólo en la primera). Si en una no sale el pedido en línea,
+  en cualquier pantalla se ve «El pedido #17 no salió en Barra. Revisa la impresora.» con «Reimprimir» y «Entendido». «Reimprimir», también
+  el de la bandeja, saca el pedido completo con «REIMPRESIÓN: revisa si ya salió» arriba. En Uber y Rappi la franja dice en qué impresora
+  faltó, siempre del mismo pedido que reimprime, y «Entendido» ya no borra lo pendiente de los demás.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una impresora de cocina apagada ya no retrasa el segundo tiempo de las demás (hz:d97109a2:D6).** Al mandar una ronda con varios
   tiempos, el POS insistía cerca de un minuto con la impresora que no contesta antes de mandar el siguiente tiempo, y las que sí sirven lo

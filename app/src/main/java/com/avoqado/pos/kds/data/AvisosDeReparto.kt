@@ -45,13 +45,16 @@ class AvisosDeReparto @Inject constructor() {
         _avisos.value = _avisos.value.filterNot { it.kdsId == c.kdsId } + c
     }
 
-    /** «Entendido»: borra todo y cierra la puerta a lo que siga en vuelo para ESOS pedidos. */
+    /**
+     * «Entendido»: borra todo, o sólo el aviso de [kdsId] (la franja enseña lo que faltó de UNO: lo de los demás no se pierde,
+     * hz:d97109a2:D7), y cierra la puerta a lo que siga en vuelo para ESOS pedidos.
+     */
     @Synchronized
-    fun descartar() {
+    fun descartar(kdsId: String? = null) {
         epoca++
-        for (id in _avisos.value.map { it.kdsId } + reimprimiendo) descartadoEn[id] = epoca
+        for (id in kdsId?.let(::listOf) ?: (_avisos.value.map { it.kdsId } + reimprimiendo)) descartadoEn[id] = epoca
         while (descartadoEn.size > MAX_DESCARTADOS) descartadoEn.remove(descartadoEn.keys.first())
-        _avisos.value = emptyList()
+        _avisos.value = if (kdsId == null) emptyList() else _avisos.value.filterNot { it.kdsId == kdsId }
     }
 
     /**

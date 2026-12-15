@@ -568,22 +568,7 @@ class OnlineOrdersViewModelTest {
         resultadoReimpresion = ResultadoImpresion.Parcial(listOf("Barra"))
         vm.reimprimir("a1")
         runCurrent()
-        assertEquals("La comanda no salió en Barra. Revisa la impresora y toca «Reimprimir».", vm.aviso.value)
-    }
-
-    /** hz:d97109a2:D7 (Codex r1 #9): antes se descartaba, y quien atendía la bandeja no se enteraba. */
-    @Test
-    fun `P1 D7 si la comanda automatica no salio en una impresora la bandeja dice en cual, y si salio no dice nada`() = runTest(dispatcher) {
-        coEvery { repo.inbox("all", any(), any()) } returns Result.success(bandeja(pedido("a1", OnlineOrderStatus.ACCEPTED).copy(needsPrint = true)))
-        val vm = armar()
-        vm.refrescar()
-        runCurrent()
-        assertEquals(listOf("a1"), impresiones)
-        assertNull(vm.aviso.value)
-        resultadoImpresion = ResultadoImpresion.Parcial(listOf("Barra"))
-        vm.refrescar()
-        runCurrent()
-        assertEquals("La comanda no salió en Barra. Revisa la impresora y toca «Reimprimir».", vm.aviso.value)
+        assertEquals(TextosPedidosEnLinea.noSalioEn(pedido("a1", OnlineOrderStatus.ACCEPTED).orderNumber, listOf("Barra")), vm.aviso.value)
     }
 
     @Test
