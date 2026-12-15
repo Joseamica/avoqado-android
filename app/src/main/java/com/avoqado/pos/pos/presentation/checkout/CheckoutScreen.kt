@@ -1801,6 +1801,8 @@ fun CheckoutScreen(
                     // cartilla, que es justo lo que el cliente vino a buscar.
                     val c = result.card.customer
                     if (c != null) {
+                        // hz:a029cb6b:D26 (Codex r4 #1): con «Falta el motivo…» abierta, otra clienta no hereda la tarjeta de regalo elegida.
+                        if (!showPaymentFlow && clienteAlEscanear != null && c.id != clienteAlEscanear) tarjetaPreseleccionada = null
                         val nombre = listOfNotNull(c.firstName, c.lastName)
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
