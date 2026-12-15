@@ -15,10 +15,19 @@ class MontoConSaldoTest {
         }
     }
 
-    // Fase 2 (hz:ca384958:D3): con un premio combo, sólo la deuda completa sin propina.
-    @Test fun conComboYSaldoSuficientePagaTodoSinPropina() {
-        val r = montoOfrecido(10000, 12000, 1500, unSoloPago = true)
-        assertEquals(10000, r.montoCents); assertEquals(0, r.propinaCents); assertNull(r.aviso); assertTrue(r.exacto)
+    // Fase 2 (hz:ca384958:D3): con un premio combo, sólo la deuda completa. hz:a029cb6b:D26: la propina elegida entra si el saldo alcanza.
+    @Test fun conComboYSaldoSuficientePagaTodoConSuPropina() {
+        for (saldo in listOf(12000, 11500)) {
+            val r = montoOfrecido(10000, saldo, 1500, unSoloPago = true)
+            assertEquals(10000, r.montoCents); assertEquals(1500, r.propinaCents); assertNull(r.aviso); assertTrue(r.exacto)
+        }
+    }
+    @Test fun conComboYSaldoQueNoCubreLaPropinaPagaLaVentaYLoDice() {
+        for (saldo in listOf(11499, 10000)) {
+            val r = montoOfrecido(10000, saldo, 1500, unSoloPago = true)
+            assertEquals(10000, r.montoCents); assertEquals(0, r.propinaCents)
+            assertEquals(TextosDeTarjetas.SALDO_NO_ALCANZA_PROPINA, r.aviso); assertTrue(r.exacto)
+        }
     }
     @Test fun conComboYSaldoQueNoAlcanzaNoOfreceElAbono() {
         val r = montoOfrecido(10000, 9000, 0, unSoloPago = true)

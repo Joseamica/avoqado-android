@@ -153,7 +153,9 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
     private suspend fun consultar(s: SolicitudDeTarjeta, entregar: ((FotoDeLaVenta) -> Boolean)?,
         destinoVigente: () -> Boolean): DesenlaceDeCobro {
         val quienPregunta = secureStorage.userId // auditor r1 #3: la marca es de quien preguntó, aunque a media petición entre otra
-        val r = repo.recuperarCobro(s.venueId, s.llave)
+        // 🔴 hz:a029cb6b:D26 (Codex r1 #1): un combo no se reenvía, así que «no encontré el cobro» no basta para soltar la venta (el primer
+        // envío puede seguir en camino). Se CIERRA la llave: o contesta el cobro, o garantiza que ya no se hará.
+        val r = if (llevaCombo(s)) repo.cerrarCobro(s.venueId, s.llave) else repo.recuperarCobro(s.venueId, s.llave)
         // Auditor r1 #2: sólo el 403 de permisos (sin código o PERMISSION_DENIED, como `texto`); otro 403 trae su propio motivo.
         val faltaPermiso = r is Respuesta.Rechazo && r.fallo.http == 403 && (r.fallo.code == null || r.fallo.code == "PERMISSION_DENIED")
         sinPermiso.value = if (faltaPermiso) sinPermiso.value + (s.llave to (s.venueId to quienPregunta)) else sinPermiso.value - s.llave
@@ -162,12 +164,14 @@ enum class Recuperacion { RECUPERADA, CARRITO_OCUPADO, NO_SE_PUDO_SOLTAR, PENDIE
     private suspend fun consultado(s: SolicitudDeTarjeta, r: Respuesta<CobroConSaldo?>, entregar: ((FotoDeLaVenta) -> Boolean)?,
         destinoVigente: () -> Boolean): DesenlaceDeCobro = when (r) {
         is Respuesta.Ok -> r.valor?.let { confirmar(s,it) } ?: sinCobroEnElServidor(s, entregar, destinoVigente)
-        is Respuesta.Rechazo -> if (r.fallo.http == 404) sinCobroEnElServidor(s, entregar, destinoVigente) else DesenlaceDeCobro.Incierto
+        // Un 404 del cierre (SERVIDOR sin esa ruta) no cerró nada: con un combo sigue en duda.
+        is Respuesta.Rechazo -> if (r.fallo.http == 404 && !llevaCombo(s)) sinCobroEnElServidor(s, entregar, destinoVigente) else DesenlaceDeCobro.Incierto
         Respuesta.SinRespuesta -> DesenlaceDeCobro.Incierto
     }
 
     /**
-     * El SERVIDOR no tiene cobro con esta llave. Hoy se reenvía con los mismos bytes. 🔴 Con un premio combo (Codex r2 #1, hz:ca384958:D3)
+     * El SERVIDOR no tiene cobro con esta llave. Hoy se reenvía con los mismos bytes. 🔴 Con un premio combo la llave ya quedó CERRADA
+     * (D26, [consultar]) y (Codex r2 #1, hz:ca384958:D3)
      * la recuperación sólo CONFIRMA, nunca reenvía (nadie volvió a tocar «Pagar»): el premio no se gastó y la venta vuelve al carrito con
      * él (o queda por recuperar si no hay carrito que la reciba), como un rechazo.
      */
