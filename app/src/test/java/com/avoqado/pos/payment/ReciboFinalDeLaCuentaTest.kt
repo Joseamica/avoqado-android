@@ -1,0 +1,92 @@
+package com.avoqado.pos.payment
+
+import com.avoqado.pos.payment.presentation.reciboFinalDeLaCuenta
+import com.avoqado.pos.printing.data.model.ReceiptData
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.OrderDetailPayment
+import com.avoqado.pos.tables.data.PreBillBalance
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+/** hz:d97109a2:D2 (Codex r1): el ticket final de una cuenta de Más › Cuentas sale de la lectura del SERVIDOR de DESPUÉS del cobro. */
+class ReciboFinalDeLaCuentaTest {
+    /** El ticket de este cobro: $80 en efectivo, recibió $100, cambio $20. */
+    private val base = ReceiptData(orderNumber = "ORD", orderType = "En tienda", items = emptyList(), subtotal = 8000, taxAmount = 0,
+        total = 8000, paymentMethod = "Efectivo", venueName = "Negocio", cashTendered = 10000, changeAmount = 2000)
+    private val pagoDe20 = OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "CASH")
+
+    private fun cuenta(pagos: List<OrderDetailPayment>, total: Int = 10000, propina: Int = 0, status: String = "PAID") = OrderDetail("o",
+        orderNumber = "ORD-7", paymentStatus = status, esDeMesa = false, subtotal = 100.0, total = total / 100.0,
+        preBillBalance = PreBillBalance(total, pagos.filter { it.amount > 0 }.sumOf { (it.amount + it.tipAmount) * 100 }.toInt(),
+            if (status == "PAID") 0 else 1000, propina),
+        payments = pagos,
+        items = listOf(OrderDetailItem(id = "i1", productId = "p", productName = "Café", quantity = 1, unitPrice = 100.0, total = 100.0)))
+
+    @Test fun traeLosProductosYCadaPagoTambienElDeOtraCaja() {
+        // Al abrir: $20 en efectivo. Mientras, otra caja abonó $30 con tarjeta. Este cobro: $50 en efectivo, recibió $100, cambio $50.
+        val t = reciboFinalDeLaCuenta(base.copy(total = 5000, subtotal = 5000, changeAmount = 5000), cuenta(listOf(
+            OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "CASH"),
+            OrderDetailPayment("p1", 30.0, 0.0, "COMPLETED", "CREDIT_CARD"),
+            OrderDetailPayment("p2", 50.0, 0.0, "COMPLETED", "CASH"))), "p2")!!
+        assertEquals(listOf("Café"), t.items.map { it.name })
+        assertEquals("el folio de la cuenta", "ORD-7", t.orderNumber)
+        assertEquals(listOf("Efectivo", "Tarjeta", "Efectivo"), t.pagos?.map { it.etiqueta })
+        assertEquals("la suma de los pagos es el total", listOf(2000, 3000, 5000), t.pagos?.map { it.montoCents })
+        assertEquals(10000, t.total)
+        assertEquals("recibido y cambio, sólo de este pago", listOf(null, null, 10000), t.pagos?.map { it.recibidoCents })
+        assertEquals(listOf(null, null, 5000), t.pagos?.map { it.cambioCents })
+    }
+
+    @Test fun laPropinaDeEsteCobroEntraEnElTotalDelServidor() {
+        // Cuenta de $100 con $20 abonados; al liquidar los $80 el cliente deja $10 de propina: el SERVIDOR dice total $110.
+        val t = reciboFinalDeLaCuenta(base.copy(total = 9000, tipAmount = 1000, changeAmount = 1000), cuenta(listOf(
+            OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "CASH"),
+            OrderDetailPayment("p2", 80.0, 10.0, "COMPLETED", "CASH")), total = 11000, propina = 1000), "p2")!!
+        assertEquals(listOf(2000, 9000), t.pagos?.map { it.montoCents })
+        assertEquals(1000, t.tipAmount)
+        assertEquals(11000, t.total)
+        assertEquals("los pagos suman el total", t.total, t.pagos!!.sumOf { it.montoCents })
+    }
+
+    @Test fun laEtiquetaDeEstePagoEsLaQueEligioLaCajera() {
+        val t = reciboFinalDeLaCuenta(base.copy(paymentMethod = "Tarjeta (otra terminal)", cashTendered = null, changeAmount = null),
+            cuenta(listOf(OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "CASH"), OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "OTHER"))),
+            "p2")!!
+        assertEquals(listOf("Efectivo", "Tarjeta (otra terminal)"), t.pagos?.map { it.etiqueta })
+    }
+
+    @Test fun conUnReembolsoSaleElTicketDeSiempre() {
+        assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(
+            OrderDetailPayment("p0", 50.0, 0.0, "COMPLETED", "CASH"),
+            OrderDetailPayment("r0", -50.0, 0.0, "COMPLETED", "CASH"),
+            OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "CASH"))), "p2"))
+    }
+
+    @Test fun siLaLecturaNoDicePagadaONoTraeEstePagoSaleElDeSiempre() {
+        val pagos = listOf(OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "CASH"), OrderDetailPayment("p2", 70.0, 0.0, "COMPLETED", "CASH"))
+        assertNull("sigue debiendo", reciboFinalDeLaCuenta(base, cuenta(pagos, status = "PARTIAL"), "p2"))
+        assertNull("la lectura todavía no trae este pago", reciboFinalDeLaCuenta(base, cuenta(pagos), "p9"))
+        assertNull("sin id del pago", reciboFinalDeLaCuenta(base, cuenta(pagos), null))
+    }
+
+    @Test fun unaCuentaSinAbonosQueSePagaDeUnaVezConservaSuTicket() {
+        assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "CASH"))), "p2"))
+    }
+
+    @Test fun conUnaPropinaDevueltaSaleElDeSiempre() {
+        // Codex r2 #4: el SERVIDOR guarda la devolución de sólo la propina con amount=0 y tipAmount negativo.
+        assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(
+            OrderDetailPayment("p0", 20.0, 10.0, "COMPLETED", "CASH"),
+            OrderDetailPayment("r0", 0.0, -10.0, "COMPLETED", "CASH"),
+            OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH"))), "p2"))
+    }
+
+    @Test fun siLosPagosNoSumanElTotalSaleElDeSiempre() {
+        // Codex r2 #5: una tarjeta tardía cobró otros $80 sobre una cuenta ya pagada (sobrepago real).
+        assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(pagoDe20,
+            OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH"),
+            OrderDetailPayment("p3", 80.0, 0.0, "COMPLETED", "CREDIT_CARD"))), "p2"))
+    }
+}

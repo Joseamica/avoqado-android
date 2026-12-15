@@ -2168,6 +2168,11 @@ class PaymentFlowViewModel @Inject constructor(
 
     // Manual receipt reprint state
     private var lastReceipt: ReceiptData? = null
+    /**
+     * hz:d97109a2:D2 (Codex r2 #1): el ticket de toda la cuenta que reemplazó a [lastReceipt], con el de este cobro. La terminal no imprime
+     * tickets con varias formas de pago: «Imprimir en la terminal» manda el de este cobro, como antes.
+     */
+    private var reciboFinalYElDeEsteCobro: Pair<ReceiptData, ReceiptData>? = null
 
     private val _printSending = MutableStateFlow(false)
     val printSending: StateFlow<Boolean> = _printSending.asStateFlow()
@@ -2717,7 +2722,8 @@ class PaymentFlowViewModel @Inject constructor(
 
     fun printReceiptOnTerminal() {
         if (_printSending.value && estadoDeImpresionEsMixto) return
-        val receipt = lastReceipt ?: buildReceiptSnapshot()?.also { lastReceipt = it }
+        val receipt = reciboFinalYElDeEsteCobro?.takeIf { it.first === lastReceipt }?.second
+            ?: lastReceipt ?: buildReceiptSnapshot()?.also { lastReceipt = it }
         if (receipt?.pagos != null) return
         val terminalId = selectedTerminalId
         if (receipt == null) {
@@ -4222,6 +4228,8 @@ class PaymentFlowViewModel @Inject constructor(
     var cobroParcialConSaldo: CobroConSaldo? = null
         private set
     private var cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null
+    /** hz:d97109a2:D2: la cuenta de Más › Cuentas que este cobro puede dejar pagada; su ticket final lleva productos y todos los pagos. */
+    private var cuentaQueSeTermina: com.avoqado.pos.tables.data.OrderDetail? = null
     val cuentaDelResultadoDeSaldo: String? get() = ultimoCobroConSaldo?.orderId
     val llaveDeLaSolicitudDeSaldo: String? get() = llaveDelSaldo
     /** D2: el saldo frenó por el descuento del cliente; el carrito relee su aviso (ofrece «Pedir autorización»). */
@@ -4688,6 +4696,12 @@ class PaymentFlowViewModel @Inject constructor(
          */
         cuentaNacidaDeSaldo: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo? = null,
         /**
+         * hz:d97109a2:D2: [resumeOrderId] es una cuenta guardada que se cobra desde Más › Cuentas (la lectura con que se abrió este cobro).
+         * Si este cobro la deja pagada, su ticket lleva los productos de la cuenta y todas las formas de pago. Sólo el ticket: la comanda
+         * la decide [cuentaNacidaDeSaldo] (una cuenta de «Pagar después» ya mandó la suya). null = como siempre.
+         */
+        cuentaQueSeTermina: com.avoqado.pos.tables.data.OrderDetail? = null,
+        /**
          * D39 r10 (Codex r9 #1, founder «Sí, como Toast»): una cuenta en la que esta caja canjeó (o intentó canjear) puntos se cobra sólo
          * con conexión desde esta caja: si la red se cae a media petición, el efectivo NO se guarda en el aparato (su importe pudo ser el
          * de antes del canje). La venta con la respuesta comprobada (2xx) sigue como siempre.
@@ -4884,6 +4898,7 @@ class PaymentFlowViewModel @Inject constructor(
         mesaDelCobro?.let { createdOrderId = it.orderId }
         continuaVentaPartida = mesaDelCobro == null && !resumeOrderId.isNullOrBlank()
         this.cuentaNacidaDeSaldo = cuentaNacidaDeSaldo?.takeIf { mesaDelCobro == null && it.detalle.id == resumeOrderId }
+        this.cuentaQueSeTermina = cuentaQueSeTermina?.takeIf { mesaDelCobro == null && it.id == resumeOrderId }
         // hz:bdd815fd:D5: sólo si la orden que se cobra ES la que leyó la pantalla (una mesa en PAYING la reemplaza arriba).
         saldoQueVioLaPantalla = saldoLeidoDeLaCuenta?.takeIf { it >= 0 && mesaDelCobro == null }?.let { saldo ->
             resumeOrderId?.takeIf { it.isNotBlank() && it == createdOrderId }?.let { SaldoQueVioLaPantalla(it, saldo) }
@@ -9278,10 +9293,13 @@ class PaymentFlowViewModel @Inject constructor(
         // 🔴 Codex r10 #3 (familia B): la FOTO de esta venta antes de lanzar el trabajo. La impresión y la comanda esperan
         // (hasta ~1 min con reintentos); si mientras tanto empieza otra venta, siguen con SU recibo, SU orden y SU negocio, nunca
         // con los de la venta nueva, y sus avisos no la pisan.
-        val recibo = (reciboDeMesa ?: buildReceiptSnapshot(method, changeCents)?.let { base ->
-            cuentaQueSeLiquida?.let { reciboDeCuentaLiquidada(base, it.detalle, pagoDeEsteCobro, method, manualMethodLabel) } ?: base
-        })?.also { lastReceipt = it }
+        val recibo = (reciboDeMesa ?: buildReceiptSnapshot(method, changeCents))?.also { lastReceipt = it }
         val maquinaDelTicket = cierreDeLaMaquina
+        // hz:d97109a2:D2 (Codex r1): una cuenta de Más › Cuentas que este cobro deja pagada imprime el ticket de TODA la cuenta, armado
+        // con la lectura del SERVIDOR de después de este cobro (no con la de al abrirlo: otra caja pudo abonar, y la propina y los
+        // reembolsos los sabe él). Sin esa lectura, o si no cuadra, sale el ticket de este cobro como siempre. Un cobro encolado no se
+        // relee. Vale también para la cuenta nacida de un saldo (D6), cuya comanda sigue aparte; una de «Pagar después» ya mandó la suya.
+        val cuentaPorReleer = (cuentaQueSeLiquida?.detalle?.id ?: cuentaQueSeTermina?.id)?.takeIf { reciboDeMesa == null && !esAbono && servidorLaTiene }
         val ordenDeLaComanda = createdOrderId
         val negocioDeLaComanda = secureStorage.venueId
         val venta = ventaEnCurso
@@ -9293,12 +9311,24 @@ class PaymentFlowViewModel @Inject constructor(
                 // la fila dice al imprimir). Sin comanda a cocina ni cajón: la venta de la máquina no lleva comanda en la 1a (recorte R3).
                 maquinaDeEfectivo?.imprimirPapelDelFolio(maquinaDelTicket.referenceCC, recibo)
                 return@launch
+            } else if (cuentaPorReleer != null && recibo != null) {
+                // El cajón no espera a la relectura (como la mesa, que lo abre antes de releer), ni la comanda (Codex r2 #2): el ticket
+                // va en su propio trabajo.
+                if (abrirCajon) abrirCajonDeDinero()
+                launch {
+                    val final = releerReciboFinal(recibo, cuentaPorReleer, negocioDeLaComanda, pagoDeEsteCobro) ?: recibo
+                    if (final !== recibo && lastReceipt === recibo) {
+                        lastReceipt = final
+                        reciboFinalYElDeEsteCobro = final to recibo
+                    }
+                    printerService.autoPrintReceipt(final)
+                }
             } else {
                 recibo?.let { printerService.autoPrintReceipt(it) }
             }
 
             // El cajón va DESPUÉS del ticket: los dos salen por la misma impresora.
-            if (abrirCajon) abrirCajonDeDinero()
+            if (abrirCajon && (cuentaPorReleer == null || recibo == null)) abrirCajonDeDinero()
 
             // 🔴 Sigue dentro de ESTE `viewModelScope.launch` — desligado del camino del cobro,
             // que a esta altura ya resolvió `_state` (ver `autoPrintAfterPayment`, llamado
@@ -9309,6 +9339,14 @@ class PaymentFlowViewModel @Inject constructor(
             if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta)
             else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, negocioDeLaComanda, venta, esAbono)
         }
+    }
+
+    /** hz:d97109a2:D2: el ticket de toda la cuenta con la lectura del SERVIDOR de después del cobro (5 s como máximo); null = el de siempre. */
+    private suspend fun releerReciboFinal(base: ReceiptData, orderId: String, venueId: String?, pagoDeEsteCobro: String?): ReceiptData? {
+        val venue = venueId ?: return null
+        // En segundo plano (Codex r2 #3): nadie la pidió, así que un 403 no abre el PIN de gerente; sin respuesta, null.
+        val fresca = kotlinx.coroutines.withTimeoutOrNull(5_000) { tableServiceRepository?.cuentaEnSegundoPlano(venue, orderId) }
+        return fresca?.let { reciboFinalDeLaCuenta(base, it, pagoDeEsteCobro) }
     }
 
     /**
