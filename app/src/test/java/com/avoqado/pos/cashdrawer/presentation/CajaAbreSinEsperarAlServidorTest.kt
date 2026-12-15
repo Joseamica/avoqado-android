@@ -209,6 +209,9 @@ class CajaAbreSinEsperarAlServidorTest {
         val dao = conCajaAbierta()
         val disco = almacen()
         runBlocking { repositorio("/pay-in", dao, disco) { throw UnknownHostException("sin red") }.addPayIn(4_200, "Cambio") }
+        // Codex r9 #4: y la app murió antes de guardar su fila: sale ya repuesta, o la cajera la registraría otra vez.
+        dao.events.clear()
+        disco.setPendingDrawerOpsJson("venue-1", disco.pendingDrawerOpsJson("venue-1")!!.replace("\"localId\"", "\"sinFila\":true,\"localId\""))
 
         val vm = pantalla(repositorio("/pay-in", dao, disco) { contesta.await(8, TimeUnit.SECONDS); throw IOException("colgado") })
 
