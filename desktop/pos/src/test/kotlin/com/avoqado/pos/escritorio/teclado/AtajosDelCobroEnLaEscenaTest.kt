@@ -321,8 +321,7 @@ class AtajosDelCobroEnLaEscenaTest {
         val cobro = Cobro()
         setContent { EnWindowsConPantalla { SelectorConPropina(cobro) } }
         onNodeWithText("Ya pagó de otra forma").performClick()
-        assertEquals("cada renglón «sin propina» dice lo que se registraría", 2,
-            onAllNodesWithText("Sin propina: se registran \$100.00").fetchSemanticsNodes().size)
+        assertEquals(2, onAllNodesWithText("Sin propina: se registran \$100.00").fetchSemanticsNodes().size)
         onNodeWithText("Vale").performClick()
         onNodeWithText(sinPropinaTitulo).assertExists()
         onNodeWithText("El cliente dejó \$10.00 de propina. Con «Vale» se registran \$100.00 y la propina no queda en la venta.").assertExists()
