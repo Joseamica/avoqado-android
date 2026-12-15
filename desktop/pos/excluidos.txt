@@ -24,7 +24,7 @@ com/avoqado/pos/printing/data/SunmiInnerPrinter.kt              # reemplazo: imp
 com/avoqado/pos/printing/data/UsbPrinterManager.kt              # reemplazo: USB host de Android | huella: 940752b42e8fc20a9363fe4c04c6b8ee2e6f8605e66edc1f2cf8ae95a3e99730
 com/avoqado/pos/printing/data/AreaTicketPdfGenerator.kt         # reemplazo: android.graphics.pdf | huella: 568ac1dc894b10ba5ff166b9fee1561f2f53c1474bc41c6218d168c23793900d
 com/avoqado/pos/scale/UsbSerialScaleManager.kt                  # reemplazo: báscula por un puerto COM de Windows (escritorio/bascula/), misma lógica de tramas | huella: 71997fa94f2cfa6a6d94f3b90298c8cd20aa8924f416407d79d5c6c7f27ed315
-com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: f2bc8f89e4ec87ef3a71b1ce53839258b02262e0f29a1f2d80eb37e592e87295
+com/avoqado/pos/pos/presentation/scanner/BarcodeScannerView.kt  # reemplazo: CameraX + ML Kit | huella: a437ed18065301c31513391febb24abce239abde809c0dac65e42ab546903e22
 com/avoqado/pos/settings/domain/ScreenPinningManager.kt         # reemplazo: fijar pantalla (modo kiosco) de Android | huella: d23efb3da30e0a9846ac6f9183d9b6504d24ed380120d25a604d577a8e240228
 com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: CameraX (selfie de entrada); en la PC la entrada queda «Sin foto» | huella: 100b7b87012b167df527ac2fd0b293a347cf3590e7ee9c6eb0bb28eb5494969d
 #
@@ -34,7 +34,7 @@ com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: Came
 
 com/avoqado/pos/giftcards/presentation/CompartirLiga.kt # reemplazo: portapapeles de Windows | huella: 4777ca9b23e97480c02d8d9bf906dbbe776da54c2b57a4d9ec97d9344cda0e25
 
-com/avoqado/pos/giftcards/presentation/LectorHidDeLaVentana.kt # RULING-r3: ventana Android; Windows conserva PistolaDeLaVentana | huella: d7dd26d9a6408dfcdade8b92ef1d193901a82ca64d6bddb2e8f75aebbc5e762e
+com/avoqado/pos/giftcards/presentation/LectorHidDeLaVentana.kt # RULING-r3: ventana Android; Windows conserva PistolaDeLaVentana | huella: a44f307326b5633c575299878849613aeb6f52c5bb43830841a115a784ff1874
 
 com/avoqado/pos/announcements/presentation/VisorDeFoto.kt # reemplazo: ComponentDialog y AbstractComposeView no existen en escritorio; allá es un Dialog de Compose a toda la ventana | huella: d4d14c1a22e98fd84c5f7a9c497c61270d633ddcdb09445d7a1111f1a5310f85
 
