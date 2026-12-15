@@ -3233,8 +3233,9 @@ class TableOrderViewModel @Inject constructor(
                     // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir sigue pendiente lo que falta.
                     alFaltar = { t ->
                         val hoja = t.copy(encabezado = atrasada)
+                        // Primero la marca: si la app muere entre las dos, otro toque saca todo con «REIMPRESIÓN», nunca dos hojas sin decirlo.
+                        if (apartado.get() == null) comandasPendientesStore.marcarMarchados(marcas)
                         comandasPendientesStore.apartar(hoja, reemplaza = apartado.getAndSet(hoja))
-                        comandasPendientesStore.marcarMarchados(marcas)
                     },
                 ),
             ),
@@ -3243,10 +3244,17 @@ class TableOrderViewModel @Inject constructor(
                 var visto = estado
                 if (estado !is com.avoqado.pos.printing.data.EstadoDeComanda.Insistiendo) {
                     visto = cerrarMarcha(apartado.get(), estado, atrasada)
+                    // Lo que no salió ni va a salir (su estación no tiene impresora) no cuenta como marchado: el siguiente toque lo manda.
                     // Si es reimpresión, la primera sí salió: se sigue sabiendo.
-                    if (!repetida && visto !is com.avoqado.pos.printing.data.EstadoDeComanda.Salio &&
-                        (visto as? com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio)?.let { it.trabajo != null || it.algoSalio } != true
-                    ) comandasPendientesStore.desmarcarMarchados(marcas) // no salió ni va a salir nada: el siguiente toque es el primero
+                    val noSalio = visto as? com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio
+                    val sinHoja = when {
+                        repetida || visto is com.avoqado.pos.printing.data.EstadoDeComanda.Salio -> emptySet()
+                        noSalio != null && (noSalio.trabajo != null || noSalio.algoSalio) ->
+                            (estado as com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio).saltados
+                                .flatMap { p -> p.lines.flatMap { it.orderItemIds } }.map { "$it|$tiempo" }.toSet()
+                        else -> marcas
+                    }
+                    comandasPendientesStore.desmarcarMarchados(sinHoja)
                     // Ya hay respuesta: otro toque vuelve a servir aunque el reporte al SERVIDOR siga en camino (hasta 5 s sin internet).
                     enVuelo.remove(clave)
                 }

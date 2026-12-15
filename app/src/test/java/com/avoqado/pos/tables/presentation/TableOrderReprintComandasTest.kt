@@ -706,6 +706,45 @@ class TableOrderReprintComandasTest {
         assertEquals("Mesa 5 · ¡MARCHAR Plato fuerte! · REIMPRESIÓN", tipos.last())
     }
 
+    /** Barra se quedó sin impresora: su bebida no salió, así que otro toque la manda junto con la nueva, sin repetirle a Cocina. */
+    @Test
+    fun `lo que se salto por no tener impresora sale con el siguiente toque`() = runTest {
+        val hojas = java.util.concurrent.CopyOnWriteArrayList<List<String>>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val planes = firstArg<List<TicketPlan>>()
+            hojas += planes.flatMap { p -> p.lines.flatMap { it.orderItemIds } }
+            val barra = planes.filter { it.stationId == "st-barra" }
+            if (hojas.size == 1) ComandaPrinter.Result(attempted = 2, printed = 1, skippedNoPrinter = 1, lastError = null, skippedStations = listOf("Barra"), skippedPlans = barra)
+            else ok(attempted = planes.size, printed = planes.size)
+        }
+        val bebidas = listOf("i2" to "Limonada", "i3" to "Agua").map { (id, n) -> Product(id = "prod-$id", name = n, categoryId = "cat-bebidas") }
+        var cuenta = listOf(linea("i1", "Arrachera", "Plato fuerte"), linea("i2", "Limonada", "Plato fuerte"))
+        val vm = buildVm(config = cocinaYBarra, catalogo = bebidas, readOrder = { Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = cuenta)) })
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "No salió la comanda de: Barra")
+
+        cuenta = cuenta + linea("i3", "Agua", "Plato fuerte")
+        vm.loadCheck()
+        vm.consumeActionMessage()
+        esperarQueTermine(vm, "Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+
+        assertEquals(listOf("i2", "i3"), hojas.last().sorted())
+    }
+
+    @Test
+    fun `un ajuste de hora hacia atras no borra la hoja que se esta imprimiendo`() = runTest {
+        val disco = discoEnMemoria()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val pendientes = libreta(disco)
+        buildVm(items = platoFuerte, comandasPendientes = pendientes).marcharCourse("Plato fuerte")
+        coVerify(timeout = 5_000, exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+
+        pendientes.vigentes(System.currentTimeMillis() - 60 * 60_000)
+
+        assertEquals("sigue en disco", 1, libreta(disco).vigentes().size)
+    }
+
     /** La app se cierra mientras insiste: la hoja ya estaba en disco y al reabrir el reloj la saca. */
     @Test
     fun `la hoja se apunta antes de imprimir y sobrevive a que la app muera, sin que el reloj la tome mientras`() = runTest {
