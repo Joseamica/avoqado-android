@@ -465,6 +465,8 @@ fun PaymentFlowScreen(
     // Task 16 (hz:de3ca3e4:D1): la puerta de la caja del aparato, ANTES de empezar el cobro (antes de crear orden o pago). Si la caja
     // está cerrada, se pinta «Abrir caja «X»» o el aviso y el cobro no empieza; al abrir, `cajaAbiertaDesdeElCobro` sube y este
     // arranque vuelve a correr con el mismo carrito (la venta sigue sola con el mismo importe).
+    // hz:a5bfa5e4:D7: el cobro a la vista de la cajera es el que recibe los toques del cliente (también al volver a él).
+    LaunchedEffect(viewModel) { viewModel.tomarLosToquesDelCliente() }
     val puertaDeLaCaja by viewModel.puertaDeLaCajaEnPantalla.collectAsState()
     val cajaAbiertaDesdeElCobro by viewModel.cajaAbiertaDesdeElCobro.collectAsState()
     LaunchedEffect(aperturaDelCobro, cartState, splitConfig, preselectedCustomerId, preselectedCustomerName, resumeOrderId, cuentaDeTarjetas, cajaAbiertaDesdeElCobro) {
