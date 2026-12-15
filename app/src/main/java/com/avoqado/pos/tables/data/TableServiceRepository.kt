@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.data
 
 import android.util.Log
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
@@ -80,7 +81,9 @@ class TableServiceRepository @Inject constructor(
         id: String = java.util.UUID.randomUUID().toString(),
         payload: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
-        if (!isNetworkError(e)) throw e
+        // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
+        // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
+        if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar()) throw e
         syncOutbox.enqueue(venueId, type, kotlinx.serialization.json.buildJsonObject(payload), id = id)
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
         offlineValue

@@ -7,7 +7,11 @@ import com.avoqado.pos.dactilar.HuellaDelPin
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -15,6 +19,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Provider
 import kotlin.concurrent.thread
 
@@ -421,6 +426,106 @@ class ManagerOverrideCoordinatorTest {
             OverrideResult.Failed("La acción ya no está esperando autorización."),
             result,
         )
+    }
+
+    // MARK: - La autorización de una apertura (hz:a3cf9914:D28)
+    //
+    // El formulario con candado pide el PIN al tocar y el token es SUYO: no pasa por el almacén global, y el PIN sale con el
+    // sello de la sesión de esa apertura.
+
+    /** Como [repoReturning], pero casa también con la huella y el sello (los stubs viejos sólo casan con `null`). */
+    private fun repoDeApertura(vararg results: OverrideResult): PermissionOverrideRepository {
+        val repo = mockk<PermissionOverrideRepository>()
+        var i = 0
+        coEvery { repo.requestToken(any(), any(), any(), any(), any(), any()) } answers {
+            results[minOf(i++, results.size - 1)]
+        }
+        return repo
+    }
+
+    /** Lanza [autorizarApertura] en su hilo; el resultado queda en [Apertura.token] al soltarse [Apertura.listo]. */
+    private class Apertura {
+        @Volatile var token: String? = "sin-resolver"
+        val listo = CountDownLatch(1)
+    }
+
+    private fun abrir(
+        coordinator: ManagerOverrideCoordinator,
+        permiso: String = "customers:create",
+        sello: Long = 7L,
+        sigue: () -> Boolean = { true },
+    ): Apertura = Apertura().also { a ->
+        thread {
+            a.token = runBlocking { coordinator.autorizarApertura(permiso, sello = sello, sigue = sigue) }
+            a.listo.countDown()
+        }
+    }
+
+    @Test
+    fun `autorizarApertura entrega el token a quien lo pidio y no lo guarda`() {
+        val coordinator = TestCoordinator(repoDeApertura(OverrideResult.Granted("tok", "Laura")))
+
+        val apertura = abrir(coordinator)
+        coordinator.esperarTeclado()
+        runBlocking { coordinator.submitPin("venue_1", "1234") }
+
+        assertTrue(apertura.listo.await(3, TimeUnit.SECONDS))
+        assertEquals("tok", apertura.token)
+        assertNull("el teclado se cierra al entregar", coordinator.prompt.value)
+        assertNull("no queda en el almacén global", coordinator.tomarPreautorizado("customers:create"))
+    }
+
+    @Test
+    fun `autorizarApertura se retira si la sesion cambia con el teclado abierto`() {
+        val repo = repoDeApertura(OverrideResult.Granted("tok", "Laura"))
+        val coordinator = TestCoordinator(repo)
+        val sigue = AtomicBoolean(true)
+
+        val apertura = abrir(coordinator, sigue = { sigue.get() })
+        coordinator.esperarTeclado()
+        sigue.set(false)
+
+        assertTrue("se retira en menos de 1 s", apertura.listo.await(1, TimeUnit.SECONDS))
+        assertNull(apertura.token)
+        assertNull(coordinator.prompt.value)
+        assertEquals(
+            "un PIN tardío no autoriza a nadie",
+            OverrideResult.Failed("La acción ya no está esperando autorización."),
+            runBlocking { coordinator.submitPin("venue_1", "1234") },
+        )
+        coVerify(exactly = 0) { repo.requestToken(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `autorizarApertura cancelada por la pantalla retira el teclado`() {
+        val repo = repoDeApertura(OverrideResult.Granted("tok", "Laura"))
+        val coordinator = TestCoordinator(repo)
+        val alcance = CoroutineScope(Dispatchers.Default)
+
+        val espera = alcance.launch { coordinator.autorizarApertura("customers:create", sello = 7L, sigue = { true }) }
+        coordinator.esperarTeclado()
+        espera.cancel()
+        runBlocking { withTimeout(1_000) { espera.join() } }
+
+        assertNull(coordinator.prompt.value)
+        assertEquals(
+            OverrideResult.Failed("La acción ya no está esperando autorización."),
+            runBlocking { coordinator.submitPin("venue_1", "1234") },
+        )
+        coVerify(exactly = 0) { repo.requestToken(any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `autorizarApertura manda el PIN con el sello de la apertura`() {
+        val repo = repoDeApertura(OverrideResult.Granted("tok", "Laura"))
+        val coordinator = TestCoordinator(repo)
+
+        val apertura = abrir(coordinator, sello = 7L)
+        coordinator.esperarTeclado()
+        runBlocking { coordinator.submitPin("venue_1", "1234") }
+
+        assertTrue(apertura.listo.await(3, TimeUnit.SECONDS))
+        coVerify(exactly = 1) { repo.requestToken(any(), any(), "customers:create", any(), any(), selloEsperado = 7L) }
     }
 
     // MARK: - El dedo en la autorización (hz:45c542ef:D1)

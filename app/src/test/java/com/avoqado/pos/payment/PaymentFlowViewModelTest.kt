@@ -274,7 +274,11 @@ class PaymentFlowViewModelTest {
     }
 
     /** D12 · arreglo final: el MISMO ViewModel, con otra puerta de cuentas (la REAL, en las pruebas de dos cajas). */
-    private fun nuevoViewModel(cuentas: com.avoqado.pos.core.data.lan.CuentasEntreCajas = cuentasEntreCajas) =
+    private fun nuevoViewModel(
+        cuentas: com.avoqado.pos.core.data.lan.CuentasEntreCajas = cuentasEntreCajas,
+        /** hz:a5bfa5e4:D7: la MISMA pantalla del cliente para un segundo cobro, como en la app (es un singleton). */
+        pantalla: com.avoqado.pos.customerdisplay.CustomerDisplayState? = null,
+    ) =
         PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
@@ -308,7 +312,7 @@ class PaymentFlowViewModelTest {
             comandaDispatcher = comandaDispatcherReal,
             tableSession = sesionDeMesa,
             syncOutbox = mockk(relaxed = true),
-            customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState().also { customerDisplay = it },
+            customerDisplay = pantalla ?: com.avoqado.pos.customerdisplay.CustomerDisplayState().also { customerDisplay = it },
             areaTicketRepository = areaTicketRepository,
             cancelacionDeCobro = cancelacionDeCobro,
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
@@ -3790,6 +3794,43 @@ class PaymentFlowViewModelTest {
         assertEquals(tip.amountCents + tipCentsForPercent(base, 10), next.amount)
     }
 
+    /**
+     * hz:a5bfa5e4:D7 (un café, 14-dic): al abrir una cuenta en «Cuentas abiertas», «Regresar saldo» crea su propio cobro
+     * (`hiltViewModel(key = "regreso-<orden>")`). Ese cobro nuevo se quedaba con los toques de la pantalla del cliente y,
+     * como nunca pide propina, el toque del cliente no hacía nada hasta reiniciar la app. Los toques son del cobro a la vista.
+     */
+    @Test
+    fun `P1 la propina del cliente llega al cobro aunque otra pantalla haya creado su propio cobro`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns
+            TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+        val pantalla = customerDisplay
+        viewModel.tomarLosToquesDelCliente() // la pantalla de cobro de la caja está a la vista
+        nuevoViewModel(pantalla = pantalla) // el cobro de «Regresar saldo», creado DESPUÉS del de la caja, nunca a la vista
+        val cart = CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000)))
+        viewModel.startPaymentFlow(cart)
+
+        val tip = pantalla.content.value as CustomerContent.Tip
+        pantalla.onTipPicked!!.invoke(tip.options[0].tipCents)
+
+        val next = viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod
+        assertEquals("el toque del cliente pone la propina en ESTE cobro", 10_000 + tip.options[0].tipCents, next?.amount)
+    }
+
+    /** hz:a5bfa5e4:D7 (Codex r4): unos centavos calculados para OTRA venta (otro cobro repintó tarde la pantalla) no se cobran aquí. */
+    @Test
+    fun `P1 la propina del cliente con centavos de otra venta no se aplica a este cobro`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns
+            TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+        // Sin pantalla de cobro, como «Consultar saldo» (Codex r6): empezar el cobro ya toma los toques del cliente.
+        viewModel.startPaymentFlow(CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000))))
+
+        customerDisplay.onTipPicked!!.invoke(1_850) // el 15 % de una venta de $123.33: no es opción de ésta ($10.00 / $15.00)
+        assertTrue("una propina ajena no avanza el cobro", viewModel.state.value is PaymentFlowState.CollectingTip)
+
+        customerDisplay.onTipPicked!!.invoke(0) // «Sin propina» siempre vale
+        assertEquals(10_000, (viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod)?.amount)
+    }
+
     @Test
     fun `tipCentsForPercent trunca igual que el cajero de hoy`() {
         assertEquals(862, tipCentsForPercent(8621, 10)) // 862.1 → 862
@@ -4922,7 +4963,7 @@ class PaymentFlowViewModelTest {
         val peticion = viewModel.pidiendoPinDeGerente.value
         assertNotNull("montaje: el teclado está abierto", peticion)
 
-        // «Ese código tampoco tiene este permiso» cubre los dos casos sin mentir; el tope tiene su texto.
+        // «Ese código no autoriza «confirmar que un cobro no se realizó»» cubre los dos casos sin mentir; el tope tiene su texto.
         assertEquals(com.avoqado.pos.core.data.network.OverrideResult.Insufficient, viewModel.enviarPinDeGerente("0000"))
         assertEquals(com.avoqado.pos.core.data.network.OverrideResult.TooManyAttempts, viewModel.enviarPinDeGerente("1111"))
         advanceUntilIdle()

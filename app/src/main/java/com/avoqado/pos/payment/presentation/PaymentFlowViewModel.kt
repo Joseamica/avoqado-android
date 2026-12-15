@@ -1882,16 +1882,7 @@ class PaymentFlowViewModel @Inject constructor(
         // cache-first: si falla, conserva la última lista buena — nunca deja al
         // cajero sin poder registrar la venta que acaba de entregar.
         viewModelScope.launch { tenderTypeRepository.refresh() }
-        // La pantalla del cliente llama a los MISMOS métodos que el cajero
-        // (submitRating/submitTip): la calificación y la propina no tienen dos
-        // caminos, solo dos superficies de entrada.
-        customerDisplay.onRatingPicked = { submitRating(it) }
-        customerDisplay.onTipPicked = { submitTip(it) }
-        // El cliente teclea su WhatsApp/correo en SU pantalla (teclado propio) y
-        // dispara los MISMOS envíos que el cajero. Solo aplica en pantallas táctiles
-        // (la detección de hardware ya apaga la interacción donde el dedo no llega).
-        customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }
-        customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
+        // Los toques de la pantalla del cliente NO se toman aquí: ver tomarLosToquesDelCliente (hz:a5bfa5e4:D7).
         // OJO: el espejo del estado de envío (enviando/enviado/error) vive en un
         // init MÁS ABAJO, después de declarar los StateFlow que colecta. Aquí
         // arriba crashea: viewModelScope usa Main.immediate y correría el collect
@@ -1964,11 +1955,7 @@ class PaymentFlowViewModel @Inject constructor(
                     com.avoqado.pos.customerdisplay.CustomerContent.Tip(
                         amountCents = st.amount,
                         // Montos ya calculados sobre la MISMA base que ve el cajero (sin IVA): ver tipCentsForPercent.
-                        options = currentTipPercentageBaseCents().let { base ->
-                            settings.tipSuggestions.map {
-                                com.avoqado.pos.customerdisplay.TipOption(it, tipCentsForPercent(base, it))
-                            }
-                        },
+                        options = opcionesDePropinaDelCliente(),
                         selectedTipCents = null,
                     )
 
@@ -4679,6 +4666,9 @@ class PaymentFlowViewModel @Inject constructor(
         prepararMediosDeMesa: Boolean = false,
     ) {
         if (bloquearSinVentas()) return
+        // hz:a5bfa5e4:D7 (Codex r6): «Consultar saldo» arranca el cobro sin pasar por la pantalla de cobro; quien EMPIEZA un cobro
+        // también se queda con los toques del cliente (la pantalla de cobro los vuelve a tomar al aparecer).
+        tomarLosToquesDelCliente()
         // 🔴 La MISMA apertura (un toque de «Cobrar») no reinicia el cobro. La pantalla vuelve a
         // componerse al cambiar de pestaña o girar la tablet y relanza este arranque con lo que
         // haya en el carrito: tras cobrar, vacío. En la D3 (29-sep) eso volvía a pedir la
@@ -5169,6 +5159,27 @@ class PaymentFlowViewModel @Inject constructor(
 
         _state.value = PaymentFlowState.SelectingPaymentMethod(amount + tipCents)
     }
+
+    /**
+     * hz:a5bfa5e4:D7: lo que el cliente toca en SU pantalla va al cobro que la cajera tiene A LA VISTA: lo llama la pantalla de cobro
+     * cada vez que aparece (también al volver a un cobro que ya iba). Antes se tomaba en el init y ganaba el último cobro CREADO:
+     * «Regresar saldo» (`hiltViewModel(key = "regreso-<orden>")`, nace al abrir una cuenta abierta y nunca cobra) se quedaba con la
+     * propina y las estrellas del cliente hasta reiniciar la app. Son los MISMOS métodos del cajero: dos superficies, un camino.
+     */
+    fun tomarLosToquesDelCliente() {
+        customerDisplay.onRatingPicked = { submitRating(it) }
+        // Codex r4/r5: si otro cobro (con otra base) repintó tarde la pantalla del cliente, sus centavos no son de éste: sólo cuenta
+        // «Sin propina» o una opción de ESTE cobro. Así una propina nunca se cobra con la base de otra venta.
+        customerDisplay.onTipPicked = { cents -> if (cents == 0 || opcionesDePropinaDelCliente().any { it.tipCents == cents }) submitTip(cents) }
+        customerDisplay.onWhatsAppSubmit = { sendReceiptWhatsApp(it) }
+        customerDisplay.onEmailSubmit = { sendReceiptEmail(it) }
+    }
+
+    /** Las opciones de propina que ve el cliente, ya en centavos, con la MISMA base del cajero. */
+    private fun opcionesDePropinaDelCliente(): List<com.avoqado.pos.customerdisplay.TipOption> =
+        currentTipPercentageBaseCents().let { base ->
+            settings.tipSuggestions.map { com.avoqado.pos.customerdisplay.TipOption(it, tipCentsForPercent(base, it)) }
+        }
 
     fun currentTipPercentageBaseCents(): Int {
         return estadoDeLaCuenta.value?.takeIf { it.esRepartible() }?.baseDeLaCuentaCents
@@ -8315,8 +8326,8 @@ class PaymentFlowViewModel @Inject constructor(
      * C4: el gerente tecleó su PIN. Se repite la MISMA declaración con el PIN en el cuerpo, y la respuesta se aplica por el
      * camino único de su origen. Devuelve lo que muestra el teclado:
      * - el PIN no sirvió (otra vez `SUPERVISOR_AUTHORIZATION_REQUIRED`: el servidor contesta igual a un PIN equivocado y al
-     *   de alguien sin el permiso) ⇒ [OverrideResult.Insufficient], «Ese código tampoco tiene este permiso», que es cierto en
-     *   los dos casos. El teclado se queda;
+     *   de alguien sin el permiso) ⇒ [OverrideResult.Insufficient], «Ese código no autoriza «confirmar que un cobro no se
+     *   realizó»», que es cierto en los dos casos. El teclado se queda;
      * - demasiados intentos (429) ⇒ [OverrideResult.TooManyAttempts]. El teclado se queda;
      * - cualquier otra respuesta (liberada, otro rechazo, sesión renovada, sin red) cierra el teclado y la dice la pantalla.
      *   Sin red se usa el texto de siempre según de quién es la duda (C1), y nada se encola.
