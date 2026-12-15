@@ -25,7 +25,9 @@ class ArticulosPorPermisoTest {
     private val secureStorage = mockk<SecureStorage>()
     private val roleManager = RoleManager(secureStorage)
 
-    private fun sesion(rol: String, permisos: List<String>, vigente: Boolean = permisos.isNotEmpty()) {
+    /** [conSecciones]: la lista ya viene del SERVIDOR de 4c (Artículos decide por permiso); en false, la de antes (piso de gerente). */
+    private fun sesion(rol: String, permisos: List<String>, vigente: Boolean = permisos.isNotEmpty(), conSecciones: Boolean = true) {
+        every { secureStorage.listaConSecciones } returns conSecciones
         every { secureStorage.userRole } returns rol
         every { secureStorage.venuePermissions } returns permisos
         every { secureStorage.listaDePermisosVigente } returns vigente

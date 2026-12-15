@@ -121,29 +121,42 @@ class RoleManager internal constructor(
      * hz:5fad4f26:D3 (1-dic-2026): decidía sólo por PUESTO, así que un gerente al que el dueño le apagó el permiso en
      * «Roles y permisos» seguía viendo el mosaico. El permiso sólo QUITA: el piso por puesto se conserva a propósito
      * (Codex r1): abrirle esto a un cajero con un conjunto a la medida lo deja ante un formulario que pide categorías
-     * (`menu:read`) y ante listas que dejó en memoria quien salió con «Cambiar usuario». Con la lista de fábrica la
-     * tabla por puesto queda igual (`ArticulosPorPermisoTest`).
+     * (`menu:read`) y ante listas que dejó en memoria quien salió con «Cambiar usuario». Desde 4c ese piso sólo queda con
+     * la lista de antes ([articulos]). Con la lista de fábrica la tabla por puesto queda igual (`ArticulosPorPermisoTest`).
      */
     val canCreateProducts: Boolean
-        get() = porLista(listOf("tpv-products:write"), antes = MANAGER_UP)
+        get() = articulos(listOf("tpv-products:write"))
 
     /**
      * La fila «Artículos» de «Más»: piso gerencial (MANAGER+) Y poder cambiar ALGO de lo que vive ahí dentro — los
      * mismos permisos que el SERVIDOR pide en `/mobile/venues/:venueId/…` para productos, categorías, modificadores,
      * descuentos, cupones y paquetes de créditos ([PERMISOS_DE_ARTICULOS]). Leer no basta: es una pantalla de edición.
      *
-     * Antes colgaba de `canCreateProducts` (sólo por puesto). El permiso sólo QUITA; no le abre la fila a nadie nuevo.
+     * Antes colgaba de `canCreateProducts` (sólo por puesto). Desde 4c decide el permiso, sin piso ([articulos]).
      */
     val canAccessArticles: Boolean
-        get() = porLista(PERMISOS_DE_ARTICULOS, antes = MANAGER_UP)
+        get() = articulos(PERMISOS_DE_ARTICULOS)
 
     /**
      * Un botón de DENTRO de «Artículos» («+», «Editar», «Eliminar»…): el mismo piso gerencial que la fila Y el permiso
      * exacto que el SERVIDOR pide en esa llamada (`AccionDeArticulos`). hz:5fad4f26:D4: la pantalla los ofrecía todos y
-     * el 403 llegaba al confirmar. El permiso sólo QUITA.
+     * el 403 llegaba al confirmar. Desde 4c decide el permiso, sin piso ([articulos]).
      */
     fun puedeEnArticulos(permiso: String): Boolean =
-        porLista(listOf(permiso), antes = MANAGER_UP)
+        articulos(listOf(permiso))
+
+    /**
+     * Artículos (hz:a3cf9914:D28, 4c, Codex r1 #6): con la lista del SERVIDOR de 4c decide el permiso, sin el piso de gerente.
+     * Con una lista de antes ([SecureStorage.listaConSecciones] en false: el SERVIDOR todavía no se publica, o la app arrancó
+     * sin red con la lista vieja) decide como antes de 4c, piso de gerente Y el permiso, para que nadie gane un botón al
+     * actualizar la app antes que el SERVIDOR (lo mismo que hacen las secciones con [seccion]).
+     */
+    private fun articulos(permisos: List<String>): Boolean =
+        if (!secureStorage.listaConSecciones) {
+            role in MANAGER_UP && tieneAlgunoVigente(permisos)
+        } else {
+            porLista(permisos, antes = MANAGER_UP)
+        }
 
     /**
      * ¿Trae alguno de [permisos]? Sin lista (sesión anterior al campo) devuelve `true`: quien llama ya aplicó su piso
