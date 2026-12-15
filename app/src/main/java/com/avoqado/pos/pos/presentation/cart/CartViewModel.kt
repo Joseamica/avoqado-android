@@ -1133,18 +1133,15 @@ class CartViewModel @Inject constructor(
         premioTrasSalir: com.avoqado.pos.pos.data.model.PremioTrasSalir?,
     ) {
         val estabaAbierto = cobroAbierto
-        val totalAntesCents = _cartState.value.totalCents
         if (estabaAbierto && correccion != null) delCobro {
-            // Codex rumbo A r2 #1: S4 («Usar sin …» con el combo completo ya en la cuenta) sale por el camino de hoy: el premio sale del
-            // carrito (límite de la v5). Su código es el del importe (`STAMP_REWARD_AMOUNT_CHANGED`), así que se reconoce por lo único que
-            // S4 necesita: el «no» del canje con «Usar sin …» aceptado. Cualquier otro 409 del combo deja el premio y «Cobrar» cotiza otra vez.
+            // Todo 409 del combo (también el «no» de S4 a un «Usar sin …» que ya no hace falta) deja el premio y «Cobrar» cotiza otra vez.
             val s = _cartState.value
-            val deS4 = !correccion.total.premioAplicado && s.cotizacionVigente?.usarSinAceptado == true
-            if (s.premioEsCombo && !deS4) aplicarTotalCambiadoDelCombo(correccion) else aplicarTotalCambiado(correccion)
+            if (s.premioEsCombo) aplicarTotalCambiadoDelCombo(correccion) else aplicarTotalCambiado(correccion)
             // Dirección B (hz:ca384958:D3): el cliente ya pagó por fuera y el SERVIDOR no creó nada: se dice que ese pago no quedó registrado.
-            if (correccion.pagadoPorFuera && s.identidadDeVenta == correccion.identidadDeVenta) _avisoDelTotal.update { aviso ->
+            val pagado = correccion.pagadoPorFueraCents
+            if (pagado != null && s.identidadDeVenta == correccion.identidadDeVenta) _avisoDelTotal.update { aviso ->
                 listOfNotNull(aviso?.takeIf { it != com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO },
-                    com.avoqado.pos.pos.data.model.avisoDePagoPorFueraSinRegistrar(totalAntesCents)).joinToString("\n")
+                    com.avoqado.pos.pos.data.model.avisoDePagoPorFueraSinRegistrar(pagado, correccion.propinaPorFueraCents)).joinToString("\n")
             }
         }
         cobroAbierto = false

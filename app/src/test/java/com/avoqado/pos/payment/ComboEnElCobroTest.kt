@@ -1610,7 +1610,7 @@ class ComboEnElCobroTest {
         assertTrue("el cobro se cierra solo", paymentViewModel.debeSalir.value)
         val corregido = paymentViewModel.tomarTotalCambiado()
         assertEquals(carritoConCombo.identidadDeVenta, corregido?.identidadDeVenta)
-        assertEquals("el aviso dirá que ese pago no se registró", true, corregido?.pagadoPorFuera)
+        assertEquals("el aviso dirá que ESE pago (\$100, lo que vio la clienta) no se registró", 10000, corregido?.pagadoPorFueraCents)
         assertNull("el SERVIDOR no creó nada: el premio se queda en el carrito", paymentViewModel.tomarPremioTrasSalir())
 
         // La cajera toca «Cobrar» otra vez: el carrito ya cotizó el total nuevo ($120) y se registra una sola vez, completo.
@@ -1623,6 +1623,25 @@ class ComboEnElCobroTest {
         assertEquals(listOf<Int?>(10000, 12000), a.pedidos.map { it.stampRewardExpectedTotal })
         assertEquals("un solo cobro, por el total nuevo", listOf("order-1" to 12000), a.ordenes.zip(a.importes))
         assertEquals("sin saldo pendiente", 0, paymentViewModel.consumeCompletion()!!.remainingBalanceCents)
+    }
+
+    /** Codex r6 #1: la hoja dijo «Se registra $110.00» (con $10 de propina) y eso transfirió la clienta: es lo que cita el aviso. */
+    @Test
+    fun `P1 Direccion B - por fuera con propina el aviso lleva lo que pago la clienta con todo y propina`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        val a = pagosPorFuera(altas = listOf(otroTotal()))
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        assertTrue("montaje: pide propina", paymentViewModel.state.value is PaymentFlowState.CollectingTip)
+        paymentViewModel.submitTip(1000)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        yaPagoDeOtraForma()
+        advanceUntilIdle()
+
+        assertEquals("el total de D7 sigue sin propina", listOf<Int?>(10000), a.pedidos.map { it.stampRewardExpectedTotal })
+        val corregido = requireNotNull(paymentViewModel.tomarTotalCambiado())
+        assertEquals(11000 to 1000, corregido.pagadoPorFueraCents to corregido.propinaPorFueraCents)
     }
 
     /** Dirección B: el 409 de PRECIO por fuera con combo también cierra el cobro y va al carrito, que cotiza otra vez (como en efectivo). */
@@ -1640,7 +1659,7 @@ class ComboEnElCobroTest {
         assertTrue(a.pasos.isEmpty())
         val corregido = paymentViewModel.tomarTotalCambiado()
         assertEquals(7000, corregido?.total?.cambiosDePrecio?.single()?.unitPriceCents)
-        assertEquals(true, corregido?.pagadoPorFuera)
+        assertEquals(10000, corregido?.pagadoPorFueraCents)
     }
 
     /** En la caja (efectivo y terminal) la corrección no habla de un pago hecho por fuera: no lo hubo. */
@@ -1651,7 +1670,8 @@ class ComboEnElCobroTest {
         cobrarEnEfectivo(carritoConCombo)
         advanceUntilIdle()
 
-        assertEquals(false, paymentViewModel.tomarTotalCambiado()?.pagadoPorFuera)
+        val corregido = requireNotNull(paymentViewModel.tomarTotalCambiado())
+        assertNull(corregido.pagadoPorFueraCents)
     }
 
     /** Lo normal: el total coincide. El cobro se aparta en disco ANTES del `/pay`, con su folio, su importe y su llave. */
