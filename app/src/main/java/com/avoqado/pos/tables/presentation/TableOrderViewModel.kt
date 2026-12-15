@@ -3222,7 +3222,7 @@ class TableOrderViewModel @Inject constructor(
         } catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         pendingLines = _pending.value + copies
         _selectedCourse.value = course
-        showMessage("${copies.sumOf { it.item.quantity }} producto(s) repetidos en ${course ?: "Inmediato"}")
+        showMessage(copies.sumOf { it.item.quantity }.let { n -> "${com.avoqado.pos.core.util.Plurales.articulos(n)} ${if (n == 1) "repetido" else "repetidos"} en ${course ?: "Inmediato"}" })
     }
 
     /** GET sólo para el documento: no acredita el cheque, el draft ni el saldo de cobro. */

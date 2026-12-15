@@ -343,7 +343,7 @@ private fun reasonHeadline(reason: ValidationResult.Reason): String = when (reas
 }
 
 private fun reasonExplanation(reason: ValidationResult.Reason): String = when (reason) {
-    ValidationResult.Reason.PROGRAM_INACTIVE -> "Este venue no tiene el programa de referidos activo."
+    ValidationResult.Reason.PROGRAM_INACTIVE -> "Esta sucursal no tiene el programa de referidos activo."
     ValidationResult.Reason.CODE_NOT_FOUND -> "No encontramos a quién pertenece este código."
     ValidationResult.Reason.SELF_REFERRAL -> "El código pertenece al mismo cliente seleccionado."
     ValidationResult.Reason.EXISTING_CUSTOMER -> "Este cliente ya compró aquí antes. Necesitas a un manager para forzar la atribución."

@@ -1036,7 +1036,7 @@ fun TableOrderScreen(
         val perProduct = check?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true
         AvoqadoDialog(
             title = label,
-            description = "$count producto(s) en este tiempo.",
+            description = "${com.avoqado.pos.core.util.Plurales.articulos(count)} en este tiempo.",
             onDismiss = { courseMenuTarget = null },
             actionButton = {
                 PrimaryButton(
@@ -1168,7 +1168,7 @@ fun TableOrderScreen(
                                     fontWeight = if (esActual) FontWeight.Bold else FontWeight.Normal,
                                 )
                                 Text(
-                                    text = "${cuenta.itemCount} producto(s)" + (cuenta.waiterName?.let { " · $it" } ?: ""),
+                                    text = com.avoqado.pos.core.util.Plurales.articulos(cuenta.itemCount) + (cuenta.waiterName?.let { " · $it" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1571,7 +1571,7 @@ fun TableOrderScreen(
     if (showDiscardDialog) {
         AvoqadoDialog(
             title = "Productos sin enviar",
-            description = "Tienes ${viewModel.pendingCount} producto(s) sin enviar a cocina. Si sales ahora se descartan.",
+            description = "Tienes ${com.avoqado.pos.core.util.Plurales.articulos(viewModel.pendingCount)} sin enviar a cocina. Si sales ahora se descartan.",
             onDismiss = { showDiscardDialog = false },
             dismissOnClickOutside = false,
             actionButton = {
@@ -2158,7 +2158,7 @@ private fun PendingCard(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = if (lines.isEmpty()) "No enviado" else "${lines.sumOf { it.item.quantity }} producto(s)",
+                        text = if (lines.isEmpty()) "No enviado" else com.avoqado.pos.core.util.Plurales.articulos(lines.sumOf { it.item.quantity }),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3603,7 +3603,7 @@ private fun MergeOrdersDialog(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = (if (mesa.isTabSlot) mesa.number else etiquetaDeMesa(mesa.number)) + " · ${cuenta.itemCount} producto(s)",
+                                text = (if (mesa.isTabSlot) mesa.number else etiquetaDeMesa(mesa.number)) + " · ${com.avoqado.pos.core.util.Plurales.articulos(cuenta.itemCount)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
