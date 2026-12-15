@@ -121,6 +121,26 @@ class ReciboFinalDeLaCuentaTest {
             OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH"))), "p2"))
     }
 
+    @Test fun unaPropinaCobradaSolaVaComoUnPagoMas() {
+        // Codex r7 #3: la integración de caja registra la propina aparte ($0 + $10); la venta cuadra en $110.
+        val t = reciboFinalDeLaCuenta(base, cuenta(listOf(pagoDe20, OrderDetailPayment("pr", 0.0, 10.0, "COMPLETED", "CREDIT_CARD"),
+            OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH")), total = 11000, propina = 1000), "p2")!!
+        assertEquals(listOf("Efectivo" to 2000, "Efectivo" to 8000, "Tarjeta" to 1000), t.pagos?.map { it.etiqueta to it.montoCents })
+        assertEquals(11000, t.total)
+    }
+
+    @Test fun enUnaMesaAtendioSuMeseroSegunElServidor() {
+        // Codex r7 #4: reasignaron la mesa a Luis mientras Ana cobraba: el ticket y su copia salen de la misma lectura.
+        val pagos = cuenta(listOf(pagoDe20, OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH")))
+        val luis = com.avoqado.pos.tables.data.TableWaiter("w", "Luis")
+        fun atendio(deMesa: Boolean?, mesero: com.avoqado.pos.tables.data.TableWaiter?) =
+            reciboFinalDeLaCuenta(base.copy(cashierName = "Ana"), pagos.copy(esDeMesa = deMesa, waiter = mesero), "p2")!!.cashierName
+        assertEquals("Luis", atendio(true, luis))
+        assertEquals("sin mesero asignado", "Ana", atendio(true, null))
+        assertEquals("mostrador", "Ana", atendio(false, luis))
+        assertEquals("SERVIDOR viejo", "Ana", atendio(null, luis))
+    }
+
     @Test fun siLosPagosNoSumanElTotalSaleElDeSiempre() {
         // Codex r2 #5: una tarjeta tardía cobró otros $80 sobre una cuenta ya pagada (sobrepago real).
         assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(pagoDe20,

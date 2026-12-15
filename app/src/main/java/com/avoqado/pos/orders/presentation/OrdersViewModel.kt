@@ -491,7 +491,7 @@ class OrdersViewModel @Inject constructor(
         if (cuentas == null || order.paymentStatus != "PAID" || order.refundState != "NONE" || order.esCuentaDeTarjetas ||
             order.source in com.avoqado.pos.payment.data.fuentesDePlataforma
         ) return false
-        val cobros = cobrosConTicket(order).filter { it.amount > 0 }
+        val cobros = cobrosConTicket(order).filter { it.amount > 0 || it.tipAmount > 0 }
         val enLinea = (order.pagadoEnLineaCents ?: 0).coerceAtLeast(0)
         if (cobros.isEmpty() || cobros.size + (if (enLinea > 0) 1 else 0) < 2) return false
         // Codex r6 #3: si los pagos no suman la venta (un cobro de más) el papel no se arma: no se ofrece un botón que dirá que no.
@@ -538,9 +538,7 @@ class OrdersViewModel @Inject constructor(
                             // Sin el nombre del cobro: el de cada forma de pago lo da la cuenta («Vales», no «Otro»).
                             if (venta == null) base
                             else com.avoqado.pos.payment.presentation.reciboFinalDeLaCuenta(
-                                // Codex r6 #4: en una mesa «Atendió» es su mesero, como en el original, no quien cobró el último pago.
-                                base.copy(paymentMethod = null, cashierName = order.staffName?.takeIf { order.esDeMesa == true && it.isNotBlank() } ?: base.cashierName),
-                                venta, cobro.id,
+                                base.copy(paymentMethod = null), venta, cobro.id,
                             )
                         }
                         lectura.sinRespuesta -> ResultadoDeReimpresion(TICKET_SIN_RED, TonoDelAviso.AVISO)

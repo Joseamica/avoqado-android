@@ -2,6 +2,7 @@ package com.avoqado.pos.payment.presentation
 
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
+import com.avoqado.pos.payment.data.etiquetaEnElPapel
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.printing.data.model.PagoDelTicket
 import com.avoqado.pos.printing.data.model.ReceiptData
@@ -17,6 +18,8 @@ internal fun ReceiptData.conDatosDeLaMesa(
     val bruto = detalle.subtotal.aCentavos().coerceAtLeast(0)
     return copy(
         orderNumber = detalle.orderNumber.takeIf { it.isNotBlank() } ?: orderNumber,
+        // Codex r7 #4: en una mesa «Atendió» es su mesero según esta misma lectura; así el ticket y su copia dicen el mismo nombre.
+        cashierName = detalle.waiter?.name?.takeIf { detalle.esDeMesa == true && it.isNotBlank() } ?: cashierName,
         items = renglonesDePreCuenta(detalle.items),
         subtotal = bruto,
         taxAmount = detalle.addedTaxAmount.aCentavos(),
@@ -86,7 +89,9 @@ internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoD
             ultimos4 = base.cardLastFour,
             redondeoCents = base.cashRoundingCents,
         )
-    }
+    // Codex r7 #3: una propina cobrada sola ($0 + $10) también es parte de lo pagado; `comoEstadoDeLaCuenta` no la trae porque no baja la deuda.
+    } + fresca.payments.filter { it.status == "COMPLETED" && it.amount == 0.0 && it.tipAmount > 0 }
+        .map { PagoDelTicket(it.etiquetaEnElPapel(), it.tipAmount.aCentavos()) }
     if (pagos.size < 2) return null
     // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar. Un centavo
     // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`).

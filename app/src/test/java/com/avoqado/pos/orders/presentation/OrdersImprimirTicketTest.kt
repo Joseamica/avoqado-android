@@ -177,6 +177,8 @@ class OrdersImprimirTicketTest {
         val vm = vm()
         assertTrue(vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo)))
         assertTrue("anticipo en línea + un cobro", vm.ofreceTicketDeLaVenta(pagadaEnPartes(efectivo).copy(pagadoEnLineaCents = 4500)))
+        assertTrue("una propina cobrada sola también cuenta (Codex r7 #3)", vm.ofreceTicketDeLaVenta(
+            pagadaEnPartes(vales, efectivo.copy(amount = 90.0), cobro("propina", 0.0, propina = 10.0))))
         assertFalse("un solo cobro", vm.ofreceTicketDeLaVenta(pagadaEnPartes(efectivo)))
         assertFalse("un cobro de más: no cuadra", vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo, cobro("tardio", 100.0))))
         assertFalse("SERVIDOR viejo, sin el total de la cuenta", vm.ofreceTicketDeLaVenta(pagadaEnPartes(vales, efectivo).copy(preBillBalance = null)))
@@ -192,8 +194,7 @@ class OrdersImprimirTicketTest {
 
     @Test
     fun `D2 la copia de una mesa dice que atendio su mesero y no quien cobro el ultimo pago`() = runTest {
-        // Codex r6 #4: como el ticket original de la mesa.
-        coEvery { cuentas.cuentaEnSegundoPlano(any(), any()) } returns cuentaLeida(pagosLeidos)
+        // Codex r6 #4 y r7 #4: como el ticket original de la mesa, de la misma lectura del SERVIDOR.
         coEvery { transactions.leerDetalle(any(), any(), any()) } answers {
             LecturaDeDetalle(Transaction(id = firstArg(), orderNumber = "ORD-1", method = "CASH", amount = 100.0, staffName = "Cajera"))
         }
@@ -201,7 +202,9 @@ class OrdersImprimirTicketTest {
         coEvery { printer.manualPrintReceipt(capture(papel)) } returns PrinterService.PrintOutcome.Printed(1)
         val vm = vm()
         listOf(true, false).forEach { deMesa ->
-            vm.elegir(pagadaEnPartes(vales, efectivo).copy(staffName = "Mesero", esDeMesa = deMesa))
+            coEvery { cuentas.cuentaEnSegundoPlano(any(), any()) } returns
+                cuentaLeida(pagosLeidos).copy(esDeMesa = deMesa, waiter = com.avoqado.pos.tables.data.TableWaiter("w", "Mesero"))
+            vm.elegir(pagadaEnPartes(vales, efectivo))
             vm.imprimirTicketDeLaVenta("orden-1")
             advanceUntilIdle()
         }

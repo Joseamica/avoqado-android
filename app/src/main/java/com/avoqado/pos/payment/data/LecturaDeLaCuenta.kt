@@ -7,6 +7,7 @@ import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.nombrePropioDelPago
 import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailPayment
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.presentation.renglonesDePreCuenta
 import kotlinx.coroutines.CancellationException
@@ -21,6 +22,16 @@ internal suspend fun TableServiceRepository.leerDetalleDeCuenta(venueId: String,
 }
 
 internal val fuentesDePlataforma = setOf("RAPPI", "UBER_EATS", "DIDI_FOOD", "DELIVERY_PLATFORM")
+
+/** hz:a5bfa5e4:D6: un pago con saldo de tarjeta de regalo se llama así en el ticket, no «Otra forma de pago». */
+internal fun OrderDetailPayment.etiquetaEnElPapel(): String =
+    if (esSaldoDeTarjeta) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO
+    else nombrePropioDelPago(method, tenderLabel) ?: when (method) {
+        "CASH" -> "Efectivo"
+        "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
+        "BANK_TRANSFER" -> "Transferencia"
+        else -> "Otra forma de pago"
+    }
 
 internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
     val saldo = preBillBalance ?: return null
@@ -46,14 +57,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
             ) return@mapNotNull null
             PagoDeLaCuenta(
                 paymentId = pago.id,
-                // hz:a5bfa5e4:D6: un pago con saldo de tarjeta de regalo se llama así en el ticket, no «Otra forma de pago».
-                etiqueta = if (pago.esSaldoDeTarjeta) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.FILA_COBRO
-                else nombrePropioDelPago(pago.method, pago.tenderLabel) ?: when (pago.method) {
-                    "CASH" -> "Efectivo"
-                    "CREDIT_CARD", "DEBIT_CARD" -> "Tarjeta"
-                    "BANK_TRANSFER" -> "Transferencia"
-                    else -> "Otra forma de pago"
-                },
+                etiqueta = pago.etiquetaEnElPapel(),
                 montoCents = pago.amount.aCentavos() + pago.tipAmount.aCentavos(),
                 propinaCents = pago.tipAmount.aCentavos(),
                 esEfectivo = pago.method == "CASH" && !pago.esSaldoDeTarjeta,
