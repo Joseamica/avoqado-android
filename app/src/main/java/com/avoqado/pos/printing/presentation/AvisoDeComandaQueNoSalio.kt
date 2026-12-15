@@ -1,0 +1,97 @@
+package com.avoqado.pos.printing.presentation
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.bloqueo.PantallaDelPos
+import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
+import com.avoqado.pos.printing.data.ComandasPendientesStore
+import com.avoqado.pos.printing.data.EstadoDeComanda
+import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
+import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import javax.inject.Inject
+
+/**
+ * hz:ffa5d034:D1. La comanda que no salió, para una pantalla que no es Cobrar (hoy, el plano de mesas). No guarda nada suyo:
+ * observa la misma libreta ([ComandasPendientesStore]) y reimprime con el mismo ejecutor que el reloj y Cobrar.
+ */
+@HiltViewModel
+class AvisoDeComandaViewModel @Inject constructor(
+    private val store: ComandasPendientesStore,
+    private val replay: ReplayDeComandasPendientes,
+) : ViewModel() {
+    private val oculto = MutableStateFlow<EstadoDeComanda.NoSalio?>(null)
+    private val _reintentando = MutableStateFlow(false)
+    val reintentando: StateFlow<Boolean> = _reintentando.asStateFlow()
+
+    val aviso: StateFlow<EstadoDeComanda.NoSalio?> = combine(store.pendiente, oculto) { pendiente, escondido ->
+        pendiente?.takeIf { escondido == null || !store.mismaComanda(it, escondido) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    /** Tocar fuera o Atrás: la quita de la vista sin resolverla; la caja la sigue intentando. */
+    fun ocultar(visto: EstadoDeComanda.NoSalio) { oculto.value = visto }
+
+    /** Con el aviso que se PINTÓ: otra comanda pudo llegar entre que se vio y el toque. */
+    fun yaLaCante(visto: EstadoDeComanda.NoSalio) { store.yaLaCante(visto) }
+
+    fun volverAImprimir() {
+        if (_reintentando.value) return
+        _reintentando.value = true
+        viewModelScope.launch {
+            try { replay.intentarAhora() } finally { _reintentando.value = false }
+        }
+    }
+}
+
+/** El aviso del plano de mesas, con su propio ViewModel (vive lo que viva el plano en la navegación). */
+@Composable
+fun AvisoDeComandaEnElPlano(viewModel: AvisoDeComandaViewModel = hiltViewModel()) {
+    val aviso by viewModel.aviso.collectAsState()
+    val reintentando by viewModel.reintentando.collectAsState()
+    aviso?.let {
+        AvisoDeComandaQueNoSalio(
+            aviso = it,
+            reintentando = reintentando,
+            onVolverAImprimir = viewModel::volverAImprimir,
+            onYaLaCante = { viewModel.yaLaCante(it) },
+            onOcultar = { viewModel.ocultar(it) },
+        )
+    }
+}
+
+/** El ÚNICO «No salió la comanda»: dentro del cobro, en Cobrar y en el plano de mesas. */
+@Composable
+fun AvisoDeComandaQueNoSalio(
+    aviso: EstadoDeComanda.NoSalio,
+    reintentando: Boolean,
+    onVolverAImprimir: () -> Unit,
+    onYaLaCante: () -> Unit,
+    onOcultar: () -> Unit,
+) {
+    // Se abre solo: con la pantalla bloqueada, o mientras el arranque decide, espera (si no, la caja arrancaría sin PIN).
+    val avisosEsperan by PantallaDelPos.avisosEsperan.collectAsState()
+    if (avisosEsperan) return
+    AvoqadoWarningToast(
+        message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
+        subtitle = aviso.causa ?: "La impresora no respondió.",
+        // Sin trabajo pendiente (camino legado, o estaciones sin impresora) no hay nada que reenviar: el botón quedaría muerto.
+        primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
+        onPrimary = onVolverAImprimir.takeIf { aviso.trabajo != null },
+        // Un doble toque no puede disparar DOS reintentos en paralelo: duplicaría el ticket de cocina.
+        primaryLoading = reintentando,
+        secondaryLabel = "Ya la canté",
+        onDismiss = onYaLaCante,
+        // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
+        onCerrarSinResolver = onOcultar,
+    )
+}

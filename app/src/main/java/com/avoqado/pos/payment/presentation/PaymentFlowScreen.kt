@@ -1298,22 +1298,13 @@ fun PaymentFlowScreen(
             // sólo oculta. Si resolviera, soltaría la libreta de OTRA comanda y cerraría sus entregas (KDS 3.5, N-I1).
             onDismiss = { viewModel.ocultarAvisoDeComanda() },
         )
-        is EstadoDeComanda.NoSalio -> AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
-            subtitle = aviso.causa ?: "La impresora no respondió.",
-            // 🔴 Sin trabajo pendiente no hay nada que reenviar (camino legado, o todas las
-            // estaciones SALTADAS por no tener impresora): ofrecer el botón lo dejaría MUERTO
-            // — el cajero lo toca delante del cliente y no pasa nada.
-            primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
-            onPrimary = { viewModel.reintentarComanda() }.takeIf { aviso.trabajo != null },
-            // Un doble toque no puede disparar DOS ciclos de reintento en paralelo — duplicaría
-            // el ticket de cocina, justo lo que este trabajo existe para evitar.
-            primaryLoading = reintentandoComandaManualmente,
-            secondaryLabel = "Ya la canté",
+        is EstadoDeComanda.NoSalio -> com.avoqado.pos.printing.presentation.AvisoDeComandaQueNoSalio(
+            aviso = aviso,
+            reintentando = reintentandoComandaManualmente,
+            onVolverAImprimir = { viewModel.reintentarComanda() },
             // D1: con el aviso que se PINTÓ, no el que haya en la libreta al tocar (pudo llegar otra comanda).
-            onDismiss = { viewModel.clearComandaWarning(aviso) },
-            // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
-            onCerrarSinResolver = { viewModel.ocultarAvisoDeComanda(aviso) },
+            onYaLaCante = { viewModel.clearComandaWarning(aviso) },
+            onOcultar = { viewModel.ocultarAvisoDeComanda(aviso) },
         )
         else -> Unit
     }
