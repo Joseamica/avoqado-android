@@ -1014,6 +1014,7 @@ class TableOrderViewModel @Inject constructor(
             val firmaAlLeer = cobrosEnColaDeCobros(session)?.second
             // D5 · B2b: con el piloto, la lectura se registra antes del GET (sin cobro abierto) y puede volverse foto limpia.
             val pedido = if (pilotoSinRed && session.mode == TableSession.Mode.ORDERING) pedirFoto(vId, session) else null
+            val confirmadasAlPedir = rondasConfirmadas // las que se confirmen con esta lectura en camino no las acredita ella
             try { repository.getOrderDetail(vId, session.orderId).fold(
                 onSuccess = { detail ->
                     if (tableSession.contextoActual() != contextoDeSesion || generation != checkLoadGeneration || generacionAlSalir != generacion || hayMutacionEnVuelo || venueId != vId || tableSession.current()?.orderId != session.orderId || detail.id != session.orderId) return@fold
@@ -1027,7 +1028,7 @@ class TableOrderViewModel @Inject constructor(
                     chequeLeidoEn = vId to detail.id
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
-                    tableSession.rondasYaLeidas += rondasConfirmadas
+                    tableSession.rondasYaLeidas += confirmadasAlPedir
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
                     reconcileDraftRounds(detail)

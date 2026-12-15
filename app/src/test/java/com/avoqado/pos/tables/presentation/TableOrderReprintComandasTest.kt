@@ -768,11 +768,10 @@ class TableOrderReprintComandasTest {
         // El producto pasó de Cocina a Barra: la nueva no le lleva nada a Cocina, y Barra podría no tener impresora.
         val deCocina = hojaDeMarcha("i2").let { it.copy(planes = it.planes.map { p -> p.copy(stationId = "st-cocina") }) }
         listOf(movida, postre, ronda, deCocina).forEach { pendientes.guardar(noSalio(it)) }
-        val loQueResta = movida.copy(planes = movida.planes.map { p -> p.copy(lines = p.lines.filter { it.orderItemIds == listOf("i9") }) })
 
         pendientes.apartar(hojaDeMarcha("i1", "i2"))
 
-        assertEquals("a Barra no se le repite i2", listOf(loQueResta, postre, ronda, deCocina), pendientes.vigentes().map { it.trabajo })
+        assertEquals(listOf(movida, postre, ronda, deCocina), pendientes.vigentes().map { it.trabajo })
     }
 
     /** Cambiaron de sucursal mientras cargaba la configuración: la hoja no se guarda con las estaciones de la otra. */

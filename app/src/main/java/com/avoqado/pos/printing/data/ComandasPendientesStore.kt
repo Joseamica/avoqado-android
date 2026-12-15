@@ -2,7 +2,6 @@ package com.avoqado.pos.printing.data
 
 import android.content.Context
 import android.util.Log
-import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -295,29 +294,28 @@ class ComandasPendientesStore @Inject constructor(
      * terminar, quien lo apartó llama a [soltarSi] (ya no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se
      * enseña ni lo toma el reloj.
      *
-     * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva le quita a la que seguía pendiente, en la MISMA escritura, los renglones que ella
-     * también lleva a esa MISMA estación. Si no le queda ninguno, ocupa su lugar; lo que la nueva no trae (lo movieron a otra cuenta, o el
-     * producto cambió de estación) sigue pendiente con su aviso: ni dos veces a la misma estación, ni perdido.
+     * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva ocupa el lugar de la que seguía pendiente, en la MISMA escritura, sólo si lleva
+     * todos sus renglones a las MISMAS estaciones. Si no (movieron un platillo a otra cuenta, o cambió de estación), la vieja se queda
+     * ENTERA: puede repetir un platillo, con su «ATRASADA» y su hora, como si las dos hubieran salido a tiempo. No la recortes: los
+     * platillos iguales van sumados en un renglón y el aviso hablaría sólo de una parte (Codex r10).
      */
     fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
         synchronized(cerrojo) {
             asegurarLeido(ahora)
             if (reemplaza == null) {
-                entradas = entradas.mapNotNull { e ->
+                val nuevas = renglonesPorEstacion(trabajo)
+                entradas = entradas.filterNot { e ->
                     val suya = e.estado.trabajo
-                    if (suya?.marcha == null || suya.marcha != trabajo.marcha || e.venueId != trabajo.venueId) return@mapNotNull e
-                    val resta = sinLoQueTrae(suya, trabajo)
-                    when (resta.planes) {
-                        suya.planes -> e
-                        emptyList<TicketPlan>() -> null
-                        else -> e.copy(estado = e.publicado(e.estado.copy(estaciones = estacionesDe(resta), trabajo = resta)))
-                    }
+                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya))
                 }
             }
             if (entradas.any { it.estado.trabajo == trabajo }) return
             val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
             if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
-            val aviso = EstadoDeComanda.NoSalio(estacionesDe(trabajo), causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
+            val estaciones = trabajo.planes.map { plan ->
+                trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+            }.distinct()
+            val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
             entradas = if (previa != null) {
                 entradas.map { if (it === previa) it.copy(estado = it.publicado(aviso)) else it }
             } else {
@@ -328,18 +326,8 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
-    private fun estacionesDe(trabajo: TrabajoPendiente): List<String> = trabajo.planes.map { plan ->
-        trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
-    }.distinct()
-
-    /** [vieja] sin los renglones que [nueva] le lleva a la misma estación. */
-    private fun sinLoQueTrae(vieja: TrabajoPendiente, nueva: TrabajoPendiente): TrabajoPendiente {
-        val lleva = nueva.planes.flatMap { plan -> plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it } }.toSet()
-        return vieja.copy(planes = vieja.planes.mapNotNull { plan ->
-            val lineas = plan.lines.filterNot { l -> l.orderItemIds.isNotEmpty() && l.orderItemIds.all { (plan.stationId to it) in lleva } }
-            if (lineas.isEmpty()) null else plan.copy(lines = lineas)
-        })
-    }
+    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> =
+        trabajo.planes.flatMap { plan -> plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it } }.toSet()
 
     /**
      * Lo que dejó un reintento de [anterior] — el reloj o «Volver a imprimir» (D11, 16-nov-2026).
