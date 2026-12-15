@@ -21,11 +21,17 @@ import com.avoqado.escritorio.Escritorio
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.TrabajoPendiente
+import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.TicketPlan
+import com.avoqado.pos.tables.data.DiningTable
+import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.presentation.TablesScreen
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -47,10 +53,10 @@ class AvisoDeComandaEnElPlanoRealTest {
         banco.soltar()
     }
 
-    private fun noSalio(tipo: String) = EstadoDeComanda.NoSalio(
+    private fun noSalio(tipo: String, producto: String = "Taco") = EstadoDeComanda.NoSalio(
         listOf("Cocina"), null, "A1",
         TrabajoPendiente(
-            planes = emptyList(), copiasPendientes = emptyMap(), saltadas = emptyList(), config = PrintConfig(), orderNumber = "A1",
+            planes = listOf(TicketPlan("cocina", false, listOf(ConsolidatedLine(producto, 2, emptyList(), null, listOf(producto))))), copiasPendientes = emptyMap(), saltadas = emptyList(), config = PrintConfig(), orderNumber = "A1",
             orderType = tipo, serverName = null, comboNames = emptyMap(), venueId = "v1", orderId = "o1",
         ),
     )
@@ -60,6 +66,11 @@ class AvisoDeComandaEnElPlanoRealTest {
         PantallaDelPos.marcarArranqueDecidido()
         val libreta = Escritorio.inyector.getInstance(ComandasPendientesStore::class.java)
         libreta.cargar("v1")
+        // El plano DIBUJADO (una mesa con lugar), no la lista.
+        val mesas = TableServiceRepository::class.java.getDeclaredField("_tables").apply { isAccessible = true }
+            .get(Escritorio.inyector.getInstance(TableServiceRepository::class.java))
+        @Suppress("UNCHECKED_CAST")
+        (mesas as MutableStateFlow<List<DiningTable>>).value = listOf(DiningTable("t5", "5", positionX = 0.3f, positionY = 0.3f))
         setContent {
             CompositionLocalProvider(LocalViewModelStoreOwner provides RaizDeEscritorio, LocalLifecycleOwner provides pantalla) {
                 ConfiguracionDeAndroid(1280.dp, 800.dp) {
@@ -81,13 +92,15 @@ class AvisoDeComandaEnElPlanoRealTest {
         avisos(0)
         runOnIdle { libreta.guardar(noSalio("Mesa 5")) }
         avisos(1)
-        runOnIdle { libreta.guardar(noSalio("Mesa 5 · Postres")) }
+        runOnIdle { libreta.guardar(noSalio("Mesa 5 · Postres", "Flan")) }
         avisos(1)
+        onNode(hasText("2× Taco", substring = true)).assertExists()
         onNode(hasText("Hay otra comanda sin salir", substring = true)).assertExists()
         onNodeWithText("Ya la canté").performClick()
         waitForIdle()
         assertEquals(listOf("Mesa 5 · Postres"), libreta.pendientes.value.map { it.trabajo?.orderType })
         avisos(1)
+        onNode(hasText("2× Flan", substring = true)).assertExists()
         onNode(hasText("Hay otra comanda sin salir", substring = true)).assertDoesNotExist()
     }
 
@@ -97,6 +110,15 @@ class AvisoDeComandaEnElPlanoRealTest {
         runOnIdle { libreta.guardar(noSalio("Mesa 5")) }
         avisos(0)
         runOnIdle { dialogo.value = false }
+        avisos(1)
+    }
+
+    @Test fun `espera a que termine el cobro que se abrio encima`() = runComposeUiTest {
+        val libreta = plano()
+        runOnIdle { PaymentOverlayState.setPaying(true) }
+        runOnIdle { libreta.guardar(noSalio("Mesa 5")) }
+        avisos(0)
+        runOnIdle { PaymentOverlayState.setPaying(false) }
         avisos(1)
     }
 

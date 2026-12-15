@@ -17,7 +17,7 @@
 ### Added
 - **Mesas · el plano avisa «No salió la comanda» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D1).** Si el mesero manda la ronda (o marcha un
   tiempo), regresa al plano y la impresora de cocina no contesta, el aviso le sale ahí mismo, con «Volver a imprimir» y «Ya la canté».
-  Antes sólo se veía en Cobrar. Tocar afuera sólo lo esconde: la caja sigue intentando. Con la pantalla bloqueada, este aviso (también
+  Dice también qué trae la comanda («2× Taco, 1× Agua»), aquí y en Cobrar. Antes sólo se veía en Cobrar. Tocar afuera sólo lo esconde: la caja sigue intentando. Con la pantalla bloqueada, este aviso (también
   el de Cobrar) espera a que alguien entre. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Entrar con Google en el POS (ANDROID y WINDOWS, tarjeta hz:6bfcd3a1:D1).** En la pantalla «Iniciar sesión», debajo de «Siguiente», hay una «o»
   y el botón «Continuar con Google». En ANDROID se abre Google en una pestaña de incógnito de Chrome

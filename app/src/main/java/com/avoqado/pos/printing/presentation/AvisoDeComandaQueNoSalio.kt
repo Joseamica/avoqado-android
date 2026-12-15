@@ -11,6 +11,7 @@ import androidx.lifecycle.compose.currentStateAsState
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
+import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
@@ -61,17 +62,30 @@ class AvisoDeComandaViewModel @Inject constructor(
 }
 
 /**
+ * Lo que trae la comanda, para saber cuál cantar: dos rondas de una mesa comparten folio y estación, y sin esto el aviso de una pasaba a
+ * ser el de la otra sin que se notara (Codex r3 #1). Con los mismos productos da igual cuál se canta.
+ */
+internal fun loQueTrae(aviso: EstadoDeComanda.NoSalio): String? {
+    val productos = aviso.trabajo?.planes.orEmpty().flatMap { it.lines }
+        .map { (listOf("${it.quantity}× ${it.productName}") + it.modifiers + listOfNotNull(it.notes)).joinToString(" ") }
+        .distinct()
+    if (productos.isEmpty()) return null
+    return productos.take(4).joinToString(", ") + if (productos.size > 4) " y ${productos.size - 4} más" else ""
+}
+
+/**
  * El aviso del plano de mesas, con su propio ViewModel (vive lo que viva el plano en la navegación). No se le encima a nadie: espera a
- * que no haya ninguna hoja ni diálogo en la app (todos se cuentan en `ventanasAbiertas`; éste no) y a que el plano sea la pantalla
- * activa: al cambiar de pestaña, la que sale y la que entra conviven un momento y saldrían dos.
+ * que no haya ninguna hoja ni diálogo en la app (todos se cuentan en `ventanasAbiertas`; éste no) ni un cobro abierto, que enseña el
+ * suyo, y a que el plano sea la pantalla activa: al cambiar de pestaña, la que sale y la que entra conviven un momento y saldrían dos.
  */
 @Composable
 fun AvisoDeComandaEnElPlano(viewModel: AvisoDeComandaViewModel = hiltViewModel()) {
     val avisos by viewModel.avisos.collectAsState()
     val reintentando by viewModel.reintentando.collectAsState()
     val ventanas by PantallaDelPos.ventanasAbiertas.collectAsState()
+    val cobrando by PaymentOverlayState.isPaying.collectAsState()
     val ciclo by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    if (ventanas > 0 || !ciclo.isAtLeast(Lifecycle.State.RESUMED)) return
+    if (ventanas > 0 || cobrando || !ciclo.isAtLeast(Lifecycle.State.RESUMED)) return
     avisos.firstOrNull()?.let {
         AvisoDeComandaQueNoSalio(
             aviso = it,
@@ -100,11 +114,15 @@ fun AvisoDeComandaQueNoSalio(
     if (avisosEsperan) return
     AvoqadoWarningToast(
         message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
-        subtitle = (aviso.causa ?: "La impresora no respondió.") + when (otras) {
-            0 -> ""
-            1 -> " Hay otra comanda sin salir."
-            else -> " Hay otras $otras comandas sin salir."
-        },
+        subtitle = listOfNotNull(
+            loQueTrae(aviso),
+            aviso.causa ?: "La impresora no respondió.",
+            when (otras) {
+                0 -> null
+                1 -> "Hay otra comanda sin salir."
+                else -> "Hay otras $otras comandas sin salir."
+            },
+        ).joinToString("\n"),
         // Sin trabajo pendiente (camino legado, o estaciones sin impresora) no hay nada que reenviar: el botón quedaría muerto.
         primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
         onPrimary = onVolverAImprimir.takeIf { aviso.trabajo != null },

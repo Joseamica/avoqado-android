@@ -132,4 +132,13 @@ class AvisoDeComandaEnElPlanoTest {
         assertTrue(vm.avisos.value.isEmpty())
         assertEquals("esconder no resolvió la A", listOf("A"), store.pendientes.value.map { it.orderNumber })
     }
+
+    @Test
+    fun `dice lo que trae la comanda, con sus cambios, y no se alarga`() {
+        fun con(vararg lineas: ConsolidatedLine) = noSalio("A").let { it.copy(trabajo = it.trabajo!!.copy(planes = listOf(TicketPlan("cocina", false, lineas.toList())))) }
+        fun linea(nombre: String, n: Int = 1, cambios: List<String> = emptyList(), nota: String? = null) = ConsolidatedLine(nombre, n, cambios, nota, listOf(nombre))
+        assertEquals("2× Taco Sin cebolla bien dorado, 1× Agua", loQueTrae(con(linea("Taco", 2, listOf("Sin cebolla"), "bien dorado"), linea("Agua"))))
+        assertEquals("1× A, 1× B, 1× C, 1× D y 2 más", loQueTrae(con(*listOf("A", "B", "C", "D", "E", "F").map { linea(it) }.toTypedArray())))
+        assertNull(loQueTrae(con()))
+    }
 }
