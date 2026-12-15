@@ -3,15 +3,23 @@ package com.avoqado.pos.payment
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.loyalty.cotizado
+import com.avoqado.pos.loyalty.data.ParteDelPremio
+import com.avoqado.pos.loyalty.data.PremioPorAplicar
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.CashPaymentResult
+import com.avoqado.pos.payment.data.OnlineTerminal
 import com.avoqado.pos.payment.data.OrderRepository
+import com.avoqado.pos.payment.data.TerminalListResult
+import com.avoqado.pos.payment.data.TerminalPaymentResult
+import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.data.TenderTypeRepository
 import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.CreateOrderResponse
 import com.avoqado.pos.payment.data.model.OrderData
 import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
+import com.avoqado.pos.payment.data.model.StampRewardOnOrder
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
 import com.avoqado.pos.payment.domain.ManualPaymentMethod
 import com.avoqado.pos.payment.domain.TenderTypeOption
@@ -60,6 +68,7 @@ class PropinaConTipoSinPropinaTest {
 
     /** Lo que sale hacia el SERVIDOR: cada venta creada y cada cobro (importe sin propina, propina, tipo). */
     private val pedidos = mutableListOf<CreateOrderRequest>()
+    private val ordenes = mutableListOf<String>()
     private val importes = mutableListOf<Int>()
     private val propinas = mutableListOf<Int>()
     private val tipos = mutableListOf<TenderTypeOption?>()
@@ -68,7 +77,8 @@ class PropinaConTipoSinPropinaTest {
 
     private fun crea(respuesta: Result<CreateOrderResponse>) {
         coEvery {
-            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any())
+            orderRepository.createOrder(capture(pedidos), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = any(), stampRewardCash = any(), stampRewardSkipParts = any())
         } returns respuesta
     }
 
@@ -207,6 +217,121 @@ class PropinaConTipoSinPropinaTest {
         assertEquals(true, (vm.state.value as? PaymentFlowState.Success)?.isQueued)
     }
 
+    // MARK: - Con premio COMBO (hz:ca384958:D3): el total lo pone el SERVIDOR y la propina va aparte
+
+    /** Gel $80 + Limonada $35 de regalo, y [otro]: la clienta paga sólo lo otro. */
+    private fun ventaConCombo(otro: Int = 3_000): CartState = CartState(
+        items = listOf("gel" to 8_000, "limonada" to 3_500, "pan" to otro).filter { it.second > 0 }.map { (id, precio) ->
+            CartItem(id = "l-$id", type = CartItemType.ProductItem("p-$id"), name = id, unitPrice = precio)
+        },
+        pendingStampReward = PremioPorAplicar(
+            id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, version = "2026-12-01T10:00:00.000Z",
+            partes = listOf(ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel"), ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada")),
+        ),
+    ).cotizado(11_500)
+
+    private fun creaConCombo(debe: Int) = crea(Result.success(CreateOrderResponse(success = true, data = OrderData(
+        id = "order-1", total = 1.0, stampReward = StampRewardOnOrder(applied = true, discountAmount = 115.0, combo = true, amountDueCents = debe),
+    ))))
+
+    @Test
+    fun `P1 combo - venta nueva, no nace nada hasta confirmar y el alta manda el total sin la propina`() = runTest {
+        creaConCombo(debe = 3_000)
+        ventaConPropina(ventaConCombo())
+        toca(vale)
+
+        assertTrue("no nace la venta: $pedidos", pedidos.isEmpty())
+        assertTrue("no cobra: ${cobros()}", importes.isEmpty())
+        nadaGuardadoEnElAparato()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(4_000), vm.state.value)
+
+        toca(vale, sinPropina = true)
+
+        assertEquals(3_000, pedidos.single().stampRewardExpectedTotal)
+        assertEquals(0, pedidos.single().tip)
+        assertEquals(listOf(Triple(3_000, 0, "Vale")), cobros())
+    }
+
+    /** La venta ya existe y el SERVIDOR puso el total: `serverTotalOverrideCents` = $30 + $10 de propina. */
+    private fun TestScope.confirmaSobreLaMismaVenta() {
+        assertTrue("todavía no hay cobro: ${cobros()}", importes.isEmpty())
+        toca(vale)
+        assertTrue("no cobra: ${cobros()}", importes.isEmpty())
+        assertEquals("la propina sigue", 1_000, vm.buildPaymentContext().tipCents)
+
+        toca(vale, sinPropina = true)
+
+        assertEquals("ni $40 ni otra venta", listOf(Triple(3_000, 0, "Vale")), cobros())
+        assertEquals(listOf("order-1"), ordenes)
+        assertEquals(1, pedidos.size)
+    }
+
+    @Test
+    fun `P1 combo - con la venta ya creada y la tarjeta rechazada registra el total sin la propina sobre la misma venta`() = runTest {
+        creaConCombo(debe = 3_000)
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns TerminalPaymentResult.Error("Tarjeta rechazada")
+        ventaConPropina(ventaConCombo())
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("montaje: ${vm.state.value}", vm.state.value is PaymentFlowState.Error)
+
+        confirmaSobreLaMismaVenta()
+    }
+
+    /** El camino que sí regresa al selector con la venta creada: el SERVIDOR pide más de lo que calculó la caja y el efectivo no alcanza. */
+    @Test
+    fun `P1 combo - con la venta ya creada y el efectivo corto registra el total del SERVIDOR sin la propina`() = runTest {
+        creaConCombo(debe = 3_000)
+        ventaConPropina(ventaConCombo(otro = 2_500))
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(3_500)
+        advanceUntilIdle()
+        assertEquals("montaje", PaymentFlowState.SelectingPaymentMethod(4_000), vm.state.value)
+
+        confirmaSobreLaMismaVenta()
+    }
+
+    @Test
+    fun `P1 combo que deja la mercancia en cero - al confirmar registra 0, ni negativo ni la propina`() = runTest {
+        creaConCombo(debe = 0)
+        ventaConPropina(ventaConCombo(otro = 0))
+        toca(vale)
+        assertTrue("no nace nada: $pedidos ${cobros()}", pedidos.isEmpty() && importes.isEmpty())
+
+        toca(vale, sinPropina = true)
+
+        assertEquals(0, pedidos.single().tip)
+        assertEquals(listOf(Triple(0, 0, "Vale")), cobros())
+    }
+
+    /** `mercanciaEnCeroPorCombo`: la tarjeta cerró en $0 (ahí la propina ya se quitó y se dijo), ese registro falló y se elige otra forma. */
+    @Test
+    fun `P1 combo en cero tras fallar el cierre con tarjeta - otra forma registra 0 sobre la misma venta`() = runTest {
+        creaConCombo(debe = 0)
+        coEvery {
+            orderRepository.recordCashPayment(
+                capture(ordenes), capture(importes), any(), capture(propinas), any(), any(), any(), captureNullable(tipos), capturedVenueId = any(),
+                importeAceptadoCents = any(), capturaPrevia = any(), lineasDelTicket = any(), cashDrawerSessionId = any(),
+                cashRoundingCents = any(), cashRoundingMode = any(), expectedRemainingCents = any(), cajaDelCobro = any(),
+            )
+        } returnsMany listOf(
+            Result.failure(OrderRepository.ServerException(403, "Sin permiso")),
+            Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null)),
+        )
+        ventaConPropina(ventaConCombo(otro = 0))
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("montaje: ${vm.state.value}", vm.state.value is PaymentFlowState.Error)
+
+        toca(vale)
+
+        assertEquals(listOf(0 to 0, 0 to 0), importes.zip(propinas))
+        assertEquals(listOf("order-1", "order-1"), ordenes)
+        assertEquals(1, pedidos.size)
+    }
+
     // MARK: - Andamiaje
 
     private val orderRepository = mockk<OrderRepository>(relaxed = true)
@@ -215,6 +340,7 @@ class PropinaConTipoSinPropinaTest {
     private val secureStorage = mockk<SecureStorage>(relaxed = true)
     private val areaTicketRepository = mockk<AreaTicketRepository>(relaxed = true)
     private val tenderTypeRepository = mockk<TenderTypeRepository>(relaxed = true)
+    private val terminalPaymentService = mockk<TerminalPaymentService>(relaxed = true)
     private lateinit var vm: PaymentFlowViewModel
 
     @Before
@@ -231,10 +357,12 @@ class PropinaConTipoSinPropinaTest {
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-99"
         every { areaTicketRepository.session.current() } returns null
+        coEvery { terminalPaymentService.fetchOnlineTerminals(any()) } returns
+            TerminalListResult.Success(listOf(OnlineTerminal(terminalId = "t1", name = "Terminal 1", isOnline = true, hasSocket = true)))
         crea(Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1", total = 100.0))))
         coEvery {
             orderRepository.recordCashPayment(
-                any(), capture(importes), any(), capture(propinas), any(), any(), any(), captureNullable(tipos), capturedVenueId = any(),
+                capture(ordenes), capture(importes), any(), capture(propinas), any(), any(), any(), captureNullable(tipos), capturedVenueId = any(),
                 importeAceptadoCents = any(), capturaPrevia = any(), lineasDelTicket = any(), cashDrawerSessionId = any(),
                 cashRoundingCents = any(), cashRoundingMode = any(), expectedRemainingCents = any(), cajaDelCobro = any(),
             )
@@ -243,7 +371,7 @@ class PropinaConTipoSinPropinaTest {
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
             tenderTypeRepository = tenderTypeRepository,
-            terminalPaymentService = mockk(relaxed = true),
+            terminalPaymentService = terminalPaymentService,
             tpvSettingsRepository = tpvSettingsRepository,
             paymentSyncService = mockk(relaxed = true),
             cashDrawerRepository = mockk(relaxed = true),
