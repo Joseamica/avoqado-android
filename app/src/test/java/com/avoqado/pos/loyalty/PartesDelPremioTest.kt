@@ -6,6 +6,8 @@ import com.avoqado.pos.loyalty.data.ReglaDeSello
 import com.avoqado.pos.loyalty.data.WalletScanResponse
 import com.avoqado.pos.loyalty.data.elegirPiezas
 import com.avoqado.pos.loyalty.data.esCombo
+import com.avoqado.pos.loyalty.data.estaCompraAlEscanear
+import com.avoqado.pos.loyalty.domain.TextosDelSello
 import com.avoqado.pos.loyalty.data.unirNombres
 import com.avoqado.pos.loyalty.data.textoDeFaltantes
 import com.avoqado.pos.loyalty.data.noCobraNada
@@ -348,6 +350,56 @@ class PartesDelPremioTest {
         assertFalse(noCobraNada(emptyList(), totalCents = 0))
         assertTrue(puedeDejarSinSello(null, cortesia, null, null, 0))
         assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cortesia, null, null, 0))
+    }
+
+    // MARK: - hz:797e1cc9:D4 · Codex r1: la frase del aviso del escaneo
+
+    private val premioCombo = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+        id = "rw2", etiqueta = "Café y pan", tipo = "FREE_PRODUCT", valor = null,
+        partes = listOf(cafe, ParteDelPremio(tipo = "PRODUCTO", productId = "p-pan", nombre = "Pan")),
+    )
+    private val premioDe50 = com.avoqado.pos.loyalty.data.PremioPorAplicar(
+        id = "rw3", etiqueta = "$50 de descuento", tipo = "FIXED_AMOUNT", valor = 50.0, partes = emptyList(),
+    )
+    private val elDeLaClienta = com.avoqado.pos.pos.data.model.Discount(
+        id = "d-cli", name = "Clienta frecuente", value = 50.0, type = "FIXED",
+        source = com.avoqado.pos.pos.presentation.cart.DESCUENTO_DEL_CLIENTE_SOURCE,
+    )
+
+    private fun carrito(vararg items: CartItem, descuento: com.avoqado.pos.pos.data.model.Discount? = null) =
+        com.avoqado.pos.pos.presentation.cart.CartState(items = items.toList(), orderDiscount = descuento)
+
+    @Test
+    fun `D4 r1 1 con un combo la cuenta que ya esta en 0 dice que no suma sello`() {
+        val enCero = carrito(renglon("r1", "p-flan", precio = 7000), descuento = todaLaCuenta)
+        assertEquals(0, enCero.totalCents)
+        assertEquals(TextosDelSello.ESTA_COMPRA_NO_SUMA, estaCompraAlEscanear(null, null, enCero, premioCombo, conCombo = true))
+        // Un combo que no la deja en $0: lo sabe el SERVIDOR al cobrar, no se dice nada.
+        assertNull(estaCompraAlEscanear(null, null, carrito(renglon("r1", "p-flan", precio = 7000)), premioCombo, conCombo = true))
+    }
+
+    @Test
+    fun `D4 r1 2 el premio quita el descuento de la clienta - la venta sigue cobrando y se promete el sello`() {
+        val cuenta = carrito(renglon("r1", "p-flan", precio = 10000), descuento = elDeLaClienta)
+        assertEquals("premisa: el descuento de la clienta es de $50", 5000, cuenta.orderDiscountCents)
+        assertEquals(TextosDelSello.ESTA_COMPRA_SUMA, estaCompraAlEscanear(null, null, cuenta, premioDe50, conCombo = false))
+        // Un descuento de la cuenta que NO es de la clienta sí se suma con el premio: $50 + $50 dejan en $0.
+        val otro = carrito(renglon("r1", "p-flan", precio = 10000), descuento = elDeLaClienta.copy(source = null))
+        assertNull(estaCompraAlEscanear(null, null, otro, premioDe50, conCombo = false))
+    }
+
+    @Test
+    fun `D4 r1 2 un premio no rebaja Otro importe - se promete el sello`() {
+        val importe = carrito(renglon("r1", precio = 5000))
+        assertEquals(TextosDelSello.ESTA_COMPRA_SUMA, estaCompraAlEscanear(null, null, importe, premioDe50, conCombo = false))
+    }
+
+    @Test
+    fun `D4 el cafe gratis que deja la cuenta en 0 sin regla no promete el sello`() {
+        val soloCafe = carrito(renglon("r1", "p-cafe", precio = 4500))
+        assertNull(estaCompraAlEscanear(null, null, soloCafe, premioCafeGratis, conCombo = false))
+        val conPan = carrito(renglon("r1", "p-cafe", precio = 4500), renglon("r2", "p-pan", precio = 2000))
+        assertEquals(TextosDelSello.ESTA_COMPRA_SUMA, estaCompraAlEscanear(null, null, conPan, premioCafeGratis, conCombo = false))
     }
 
     // MARK: - El contrato del escaneo

@@ -210,6 +210,32 @@ fun ventaCalifica(regla: ReglaDeSello?, items: List<CartItem>): Boolean {
 fun noCobraNada(items: List<CartItem>, totalCents: Int): Boolean = items.isNotEmpty() && totalCents <= 0
 
 /**
+ * hz:797e1cc9:D4: la frase «esta compra …» del aviso del escaneo y del «Ver» del premio; `null` = no se dice nada del sello.
+ * [premio] es el que se ofrece «Aplicar» (o null); el ya aplicado lo trae [cart].
+ * - Una cuenta que ya no cobra nada no suma sello (SERVIDOR, D3), también con un combo (Codex r1 #1).
+ * - Con un combo que no la deja en $0, lo que regala lo sabe el SERVIDOR al cobrar: no se dice nada (rumbo A).
+ * - «Aplicar» quita el descuento de la clienta (D2: nunca suman): con un premio que se ofrece, ese descuento no cuenta (Codex r1 #2).
+ */
+fun estaCompraAlEscanear(
+    pronostico: StampThisSale?,
+    regla: ReglaDeSello?,
+    cart: com.avoqado.pos.pos.presentation.cart.CartState,
+    premio: PremioPorAplicar?,
+    conCombo: Boolean,
+): String? {
+    val enCero = noCobraNada(cart.items, cart.totalCents)
+    if (conCombo && !enCero) return null
+    val sinElDeLaClienta = premio != null && cart.descuentoEsDelCliente
+    val sinSello = !conCombo && puedeDejarSinSello(
+        regla, cart.items, premio ?: cart.pendingStampReward,
+        cart.orderDiscount.takeUnless { sinElDeLaClienta }, if (sinElDeLaClienta) 0 else cart.orderDiscountCents,
+    )
+    return com.avoqado.pos.loyalty.domain.TextosDelSello.estaCompra(
+        pronostico, califica = ventaCalifica(regla, cart.items) && !enCero, puedeQuedarSinSello = sinSello,
+    )
+}
+
+/**
  * Ronda 1, C7: ¿el premio (o un descuento de la cuenta) puede dejar en $0 TODOS los renglones que dan sello? Entonces el SERVIDOR dirá
  * «Esta compra no suma sello» al cerrar y el escaneo no debe prometer «le suma otro». La caja sólo avisa por lo que SABE que puede pasar
  * (cota conservadora: avisar de más sólo calla una promesa; callarla de menos promete un sello que no llega):
@@ -223,7 +249,7 @@ fun noCobraNada(items: List<CartItem>, totalCents: Int): Boolean = items.isNotEm
 fun puedeDejarSinSello(
     regla: ReglaDeSello?,
     items: List<CartItem>,
-    premio: PremioPorAplicar?,
+    premioOfrecido: PremioPorAplicar?,
     descuento: com.avoqado.pos.pos.data.model.Discount?,
     descuentoCents: Int,
 ): Boolean {
@@ -238,6 +264,8 @@ fun puedeDejarSinSello(
             )
     }
     if (califican.isEmpty()) return false
+    // Codex D4 r1 #2: el carrito sólo resta el premio si lleva un producto (`CartState.premioAplica`); «Otro importe» o un vale no.
+    val premio = premioOfrecido?.takeIf { items.any { it.type is CartItemType.ProductItem } }
 
     if (premio?.tipo == "FREE_PRODUCT") {
         val escenarios = regaloDelPremio(premio, items)
