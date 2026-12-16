@@ -2033,6 +2033,21 @@ class PaymentFlowConSaldoTest {
         assertNull(ticket.captured.pagos)
     }
 
+    /** Codex r1 #4: pedir el papel mientras la relectura va en camino espera el ticket completo; no manda el de «Saldo pendiente». */
+    @Test fun imprimirAManoMientrasSeReleeEsperaElTicketCompleto()=runTest {
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } coAnswers { kotlinx.coroutines.delay(3_000); cuentaDeUnAbono.copy(orderNumber="ORD-160",
+            paymentStatus="PAID",preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
+            payments=listOf(com.avoqado.pos.tables.data.OrderDetailPayment("p",100.0,0.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true))) }
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=10000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0).replace("\"amount\":80","\"amount\":100")))
+        assertTrue(subject.cobrarConSaldo(identified,10000) is DesenlaceDeCobro.Cobrado)
+        subject.reprintReceipt()
+        advanceUntilIdle()
+        val aMano=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coVerify(exactly=1) { impresora.manualPrintReceipt(capture(aMano)) }
+        assertEquals(listOf("Servicio"),aMano.captured.items.map { it.name })
+    }
+
     /** hz:d97109a2:D2: si la relectura falla (sin red, SERVIDOR colgado), sale el ticket de este cobro como siempre, no uno inventado. */
     @Test fun sinLaRelecturaSaleElTicketDeEsteCobro()=runTest {
         coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns null
