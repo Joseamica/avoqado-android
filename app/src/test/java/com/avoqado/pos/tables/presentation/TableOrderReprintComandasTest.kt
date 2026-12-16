@@ -760,12 +760,15 @@ class TableOrderReprintComandasTest {
     }
 
     /** Negocio sin estaciones: a Barra le falta su hoja de «Plato fuerte» y el mesero vuelve a marchar. @return las hojas que quedan pendientes. */
-    private fun marcharOtraVezSinEstaciones(barraSigueImprimiendo: Boolean): List<List<String?>> {
+    private fun marcharOtraVezSinEstaciones(barraSigueImprimiendo: Boolean, alImprimir: (List<String?>) -> Unit = {}): List<List<String?>> {
         fun cocina(id: String, auto: Boolean) = com.avoqado.pos.printing.data.model.SavedPrinter(
             id = id, name = id, connectionType = "wifi", address = "192.168.1.5", roles = listOf("kitchen"), autoPrintKitchenTickets = auto,
         )
         every { printerService.getPrinters(PrinterRole.KITCHEN) } returns listOf(cocina("p1", true), cocina("p2", barraSigueImprimiendo))
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            alImprimir(firstArg<List<TicketPlan>>().map { it.stationId })
+            ok(attempted = 1, printed = 1)
+        }
         val pendientes = libreta()
         val deBarra = hojaDeMarcha("i1").let { h -> h.copy(config = PrintConfig(), planes = h.planes.map { it.copy(stationId = "impresora:p2") }) }
         pendientes.guardar(noSalio(deBarra))
@@ -784,6 +787,14 @@ class TableOrderReprintComandasTest {
     @Test
     fun `sin estaciones, la hoja nueva no borra la de una impresora a la que ya no va`() = runTest {
         assertEquals(listOf(listOf<String?>("impresora:p2")), marcharOtraVezSinEstaciones(barraSigueImprimiendo = false))
+    }
+
+    /** Codex r13 #2: se decide a qué impresoras va UNA vez; un ajuste entre guardar e imprimir no puede dejar a Barra sin hoja. */
+    @Test
+    fun `sin estaciones, se imprime en las mismas impresoras que se guardaron`() = runTest {
+        val impresos = java.util.concurrent.CopyOnWriteArrayList<List<String?>>()
+        marcharOtraVezSinEstaciones(barraSigueImprimiendo = true) { impresos += it }
+        assertEquals(listOf(listOf<String?>("impresora:p1", "impresora:p2")), impresos)
     }
 
     @Test

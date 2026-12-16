@@ -38,6 +38,7 @@ import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.data.TurnoDeTiempo
 import com.avoqado.pos.printing.data.UNA_HOJA_SIN_RUTA
+import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
 import com.avoqado.pos.printing.data.model.KitchenItem
 import com.avoqado.pos.printing.data.model.KitchenTicketData
 import com.avoqado.pos.printing.data.sinEstacionesDeCocina
@@ -476,7 +477,8 @@ class ComandaDispatcher @Inject constructor(
             // (todas las líneas con `quantity <= 0`) y regresa `null` sin avisar — cambio aceptado, iOS trae la misma guarda.
             if (decidido.aImprimir.isEmpty()) return null
             decidido to reintentoDeComanda.insistir(
-                plans = decidido.aImprimir,
+                // A qué impresoras va se decide UNA vez, aquí: lo que se guarda como pendiente es lo mismo que se imprime (Codex r13 #2).
+                plans = if (ventaDelPos) enCadaImpresoraDeCocina(decidido.aImprimir, config, printerService) else decidido.aImprimir,
                 // La config CONGELADA del trabajo lleva marcadas las estaciones de respaldo: `ComandaPrinter` les pone su
                 // encabezado y su impresora, y `TrabajoPendiente` lo conserva para cualquier reintento.
                 config = KitchenDeliveryPolicy.conRespaldo(config, decidido.respaldo),

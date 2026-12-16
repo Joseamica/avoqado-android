@@ -3220,10 +3220,7 @@ class TableOrderViewModel @Inject constructor(
                     // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir sigue pendiente lo que falta.
                     alFaltar = { t ->
                         val hoja = t.copy(encabezado = atrasada, marcha = tiempo)
-                        comandasPendientesStore.apartar(
-                            hoja, reemplaza = apartado.getAndSet(hoja),
-                            destinos = com.avoqado.pos.printing.data.enCadaImpresoraDeCocina(hoja.planes, hoja.config, printerService),
-                        )
+                        comandasPendientesStore.apartar(hoja, reemplaza = apartado.getAndSet(hoja))
                     },
                 ),
             ),
