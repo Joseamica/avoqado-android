@@ -169,28 +169,21 @@ object KitchenDeliveryPolicy {
     data class MarcaDePapel(val sourceKey: String, val stationId: String, val label: String)
 
     /**
-     * Las marcas `FALLBACK_PRINTED` de las estaciones de respaldo que SÍ salieron en papel.
+     * Las marcas `FALLBACK_PRINTED` de [respaldo]: las estaciones que SÍ salieron en papel.
      *
      * 🔴 La que NO salió no se marca: al volver la red, la pantalla la muestra (tarde, pero la cocina se entera). Marcar
      * antes de imprimir y que el papel no salga escondería una comanda que nadie vio.
      *
-     * @param sinPapel nombres de las estaciones que se quedaron sin comanda (`EstadoDeComanda.NoSalio.estaciones`).
      * @param origen `sale:<externalId>` o `round:<roundKey>`; `null` = no se sabe el folio ⇒ no se marca nada.
      */
     fun marcasDeRespaldo(
         respaldo: List<String>,
         config: PrintConfig,
-        sinPapel: List<String>,
         origen: String?,
         label: String,
     ): List<MarcaDePapel> {
         if (origen == null) return emptyList()
-        return respaldo.mapNotNull { id ->
-            val nombre = config.stations.firstOrNull { it.id == id }?.name ?: return@mapNotNull null
-            // ponytail: se compara por NOMBRE porque `EstadoDeComanda` sólo trae nombres; dos estaciones con el mismo
-            // nombre compartirían el veredicto. Si eso llega a pasar, que `NoSalio` traiga los ids.
-            if (nombre in sinPapel) null else MarcaDePapel(folio(origen, id), id, label)
-        }
+        return respaldo.filter { id -> config.stations.any { it.id == id } }.map { id -> MarcaDePapel(folio(origen, id), id, label) }
     }
 
     /**

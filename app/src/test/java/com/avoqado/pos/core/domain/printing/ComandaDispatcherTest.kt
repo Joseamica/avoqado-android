@@ -2178,7 +2178,10 @@ class ComandaDispatcherTest {
         assertEquals("UNA hoja de respaldo de Barra", listOf("st_barra" to true), despues.hojas)
     }
 
-    /** La marca que esconde la tarjeta de la pantalla va con la hoja: si esperara a Postres, el reinicio la dejaría en papel Y en pantalla. */
+    /**
+     * La marca que esconde la tarjeta de la pantalla va con la hoja: si esperara a Postres, el reinicio la dejaría en papel Y en pantalla.
+     * Primero se cierra la fila: si la app muere mientras la cola guarda la marca, la hoja no se repite (Codex r2 #2).
+     */
     @Test
     fun `P1 D7 la marca de papel de Barra se encola antes de insistir con Postres y una sola vez`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns barraDePantallaYPostres
@@ -2206,7 +2209,7 @@ class ComandaDispatcherTest {
             maxIntentos = 2, servidorLaTiene = true, origenDelFolio = "sale:ext-1",
         )
 
-        assertEquals(listOf("imprime st_barra", "marca st_barra", "cierra st_barra", "espera"), pasos.take(4))
+        assertEquals(listOf("imprime st_barra", "cierra st_barra", "marca st_barra", "espera"), pasos.take(4))
         assertEquals("una sola marca", 1, pasos.count { it.startsWith("marca") })
     }
 

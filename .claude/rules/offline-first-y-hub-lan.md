@@ -231,7 +231,8 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   se ve en papel Y en la pantalla (duplicado, nunca pérdida). Mostrador (`sale:`) y ronda de un tiempo marcan como siempre.
 - **Se guarda ANTES de tocar la red:** cada entrega «sólo pantalla» va a `entregas_kds_pendientes` (una fila por plan:
   `<folio>|<orderItemIds>`). Una fila se borra sólo cuando su papel se DECIDIÓ (acusó, salió, o la estación no tiene
-  impresora). Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo
+  impresora), y en cuanto sale, no al terminar de insistir con las demás impresoras (hz:ffa5d034:D7: un reinicio en ese minuto repetía la
+  hoja). Si la estación tiene impresora Y pantalla, ahí sólo pierde su papel: la tarjeta sigue esperando a la pantalla. Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo
   `NonCancellable`).
 - **Replay** (`ReplayDeEntregasKds`, al abrir y cada 60 s): toma filas de un proceso muerto o ya soltadas; una fila de
   este proceso sin soltar es de un despacho vivo y no se toca. < 10 min ⇒ se reempuja (espera ≤ 3 s a que aparezca la

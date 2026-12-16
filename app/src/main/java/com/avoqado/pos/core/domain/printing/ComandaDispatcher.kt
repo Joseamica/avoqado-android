@@ -560,8 +560,8 @@ class ComandaDispatcher @Inject constructor(
                 alFaltar = apuntar,
                 alSalir = { salieron ->
                     val deRespaldo = decidido.respaldo.filter { id -> salieron.any { it.stationId == id } }
+                    cerrarLasQueSalieron(entregas, salieron, deRespaldo, orderNumber) // antes que la marca: la fila es la que repite la hoja
                     if (deRespaldo.isNotEmpty()) marcarPapelDeRespaldo(venueId, deRespaldo, config, origenDelFolio, orderNumber, noMarcar)
-                    cerrarLasQueSalieron(entregas, salieron, deRespaldo, orderNumber)
                 },
                 seDebia = seDebia,
             )
@@ -626,9 +626,8 @@ class ComandaDispatcher @Inject constructor(
             .filter { e -> e.trabajoDeRespaldo?.planes?.let { it.isNotEmpty() && salieron.containsAll(it) } == true }
             .partition { it.mensaje.stationId in deRespaldo }
         if (respaldo.isNotEmpty()) entregaPorWifi?.cerrar(respaldo)
-        for ((venueId, suyas) in propias.groupBy { it.mensaje.venueId }) {
-            entregaPorWifi?.quitarPapel(venueId, orderNumber, suyas.flatMap { it.trabajoDeRespaldo!!.planes })
-        }
+        val venueId = propias.firstOrNull()?.mensaje?.venueId ?: return
+        entregaPorWifi?.quitarPapel(venueId, orderNumber, propias.flatMap { it.trabajoDeRespaldo!!.planes })
     }
 
     /**
@@ -710,7 +709,7 @@ class ComandaDispatcher @Inject constructor(
     ) {
         val vId = venueId ?: return
         val cola = syncOutbox ?: return
-        val (compartidas, marcas) = KitchenDeliveryPolicy.marcasDeRespaldo(respaldo, config, sinPapel = emptyList(), origen, label)
+        val (compartidas, marcas) = KitchenDeliveryPolicy.marcasDeRespaldo(respaldo, config, origen, label)
             .partition { noMarcar(it.sourceKey) }
         if (compartidas.isNotEmpty()) Log.i(TAG, "🧾 Papel de un tiempo sin marca: ${compartidas.map { it.sourceKey }} va en otros tiempos")
         if (marcas.isEmpty()) Log.w(TAG, "🧾 Respaldo sin marca (origen=$origen)")
