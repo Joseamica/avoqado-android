@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
@@ -182,6 +183,13 @@ internal fun renglonesDeLaMesaParaVer(cuenta: List<OrderDetailItem>, enCola: Lis
 internal fun renglonesDelPapelSinRed(provisional: Boolean, enCola: List<com.avoqado.pos.pos.data.model.CartItem>,
     subtotalCents: Int): List<com.avoqado.pos.pos.data.model.CartItem> =
     if (provisional && enCola.isNotEmpty() && enCola.sumOf { it.grossPrice } == subtotalCents) enCola else emptyList()
+
+/**
+ * hz:01dc5c72:D1: si un disparo de la pistola entra a la cuenta de la mesa. Con el cobro preparándose o abierto, no (el importe ya se
+ * está congelando), ni por debajo de una ventana o un panel que tape la cuenta: el mesero no vería qué agregó. PURA.
+ */
+internal fun disparoEntraALaCuenta(escanerAbierto: Boolean, cobroAbierto: Boolean, panelEncima: Boolean, ventanasAbiertas: Int): Boolean =
+    !cobroAbierto && (escanerAbierto || !panelEncima && ventanasAbiertas == 0)
 
 @Composable
 fun TableOrderScreen(
@@ -1063,53 +1071,70 @@ fun TableOrderScreen(
         }
     }
 
-    // "Escanear" (Acciones): mismo escáner que la venta rápida — el código se
-    // busca contra el catálogo YA cacheado (sku/gtin viajan en /products).
+    // Lo leído por la cámara de «Escanear» y por la pistola entra por el MISMO camino: el código se busca contra el catálogo YA
+    // cacheado (sku/gtin viajan en /products).
+    val alEscanearLectura: (String, String?) -> Unit = { barcode, lecturaUs ->
+        showBarcodeScanner = false
+        fun buscar(codigo: String) = catalogViewModel.products.value.find { product ->
+            product.sku == codigo || product.barcode == codigo || product.gtin == codigo
+        } ?: catalogViewModel.products.value.parecidoACodigo(codigo)
+        // D14 (rediseño tras Codex r6): primero la lectura del aparato, como antes; la de EE. UU. sólo para productos.
+        // Las dos son las MISMAS teclas: si cada una es un producto distinto, no se adivina.
+        val delAparato = buscar(barcode)
+        val enIngles = lecturaUs?.let { catalogViewModel.products.value.coincidenciasDeLaLectura(it) }.orEmpty()
+        // Codex r8 #2: si la del aparato empató entre productos, no se elige uno de la otra lectura (como en develop).
+        val empateDelAparato = delAparato == null && lecturaUs != null &&
+            catalogViewModel.products.value.coincidenciasDeLaLectura(barcode).isNotEmpty()
+        val matched = delAparato ?: enIngles.singleOrNull()?.takeUnless { empateDelAparato }
+        val doble = if (delAparato != null) enIngles.any { it.id != delAparato.id } else !empateDelAparato && enIngles.size > 1
+        if (lecturaUs != null && doble) {
+            codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
+        } else if (matched != null) {
+            handleProductTap(matched)
+            panelTab = PanelTab.CUENTA
+        } else {
+            unknownBarcode = barcode
+        }
+    }
+    // Cámara y pistola pueden leer la misma etiqueta casi a la vez: la primera cierra el escáner y la otra no agrega (Codex d2 #3).
+    // Si la primera es la cámara, la pistola ya no ve el escáner abierto: se recuerda qué código leyó y cuándo.
+    var leidoPorLaCamara by remember { mutableStateOf<Pair<String, Long>?>(null) }
+    // La pistola (USB/Bluetooth) y el lector integrado de Sunmi entregan por `LectorHidBus`, con «Escanear» abierto o cerrado
+    // (hz:01dc5c72:D1), como en Cobrar. Sólo con esta pantalla RESUMED: al cambiar de pestaña la saliente y Cobrar conviven ~700 ms y
+    // el código entraba a las dos (Codex d2 #1).
+    val alDisparar by rememberUpdatedState<(com.avoqado.pos.pos.data.CodigoLeido) -> Unit> { leido ->
+        val yaLoLeyoLaCamara = leidoPorLaCamara?.let { (codigo, cuando) ->
+            codigo.trim() == leido.texto.trim() && android.os.SystemClock.uptimeMillis() - cuando < 1_000
+        } == true
+        if (!yaLoLeyoLaCamara && disparoEntraALaCuenta(
+                escanerAbierto = showBarcodeScanner,
+                cobroAbierto = preparandoPago || showPayment || showSplitImporte,
+                panelEncima = showPreparation || showUrgentPreparation,
+                ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value,
+            )
+        ) alEscanearLectura(leido.texto, leido.lecturaUs)
+    }
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(ciclo) {
+        ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            catalogViewModel.codigosEscaneados.collect { alDisparar(it) }
+        }
+    }
+
+    // "Escanear" (Acciones): mismo escáner que la venta rápida.
     if (showBarcodeScanner) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black),
         ) {
-            val alEscanearLectura: (String, String?) -> Unit = escanear@{ barcode, lecturaUs ->
-                // Cámara y pistola pueden leer la misma etiqueta casi a la vez: la primera cierra el
-                // escáner y la otra ya no agrega (Codex d2 #3).
-                if (!showBarcodeScanner) return@escanear
-                showBarcodeScanner = false
-                fun buscar(codigo: String) = catalogViewModel.products.value.find { product ->
-                    product.sku == codigo || product.barcode == codigo || product.gtin == codigo
-                } ?: catalogViewModel.products.value.parecidoACodigo(codigo)
-                // D14 (rediseño tras Codex r6): primero la lectura del aparato, como antes; la de EE. UU. sólo para productos.
-                // Las dos son las MISMAS teclas: si cada una es un producto distinto, no se adivina.
-                val delAparato = buscar(barcode)
-                val enIngles = lecturaUs?.let { catalogViewModel.products.value.coincidenciasDeLaLectura(it) }.orEmpty()
-                // Codex r8 #2: si la del aparato empató entre productos, no se elige uno de la otra lectura (como en develop).
-                val empateDelAparato = delAparato == null && lecturaUs != null &&
-                    catalogViewModel.products.value.coincidenciasDeLaLectura(barcode).isNotEmpty()
-                val matched = delAparato ?: enIngles.singleOrNull()?.takeUnless { empateDelAparato }
-                val doble = if (delAparato != null) enIngles.any { it.id != delAparato.id } else !empateDelAparato && enIngles.size > 1
-                if (lecturaUs != null && doble) {
-                    codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
-                } else if (matched != null) {
-                    handleProductTap(matched)
-                    panelTab = PanelTab.CUENTA
-                } else {
-                    unknownBarcode = barcode
-                }
-            }
-            val alEscanear: (String) -> Unit = { alEscanearLectura(it, null) }
-            // La pistola (USB/Bluetooth) y el lector integrado de Sunmi entregan por `LectorHidBus`, no
-            // por el campo: sin escucharlo aquí su código se perdía (sólo Cobrar escuchaba). Sólo con
-            // esta pantalla RESUMED: al cambiar de pestaña la saliente y Cobrar conviven ~700 ms y el
-            // código entraba a las dos (Codex d2 #1).
-            val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
-            LaunchedEffect(ciclo) {
-                ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                    catalogViewModel.codigosEscaneados.collect { alEscanearLectura(it.texto, it.lecturaUs) }
-                }
-            }
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
-                onBarcodeScanned = alEscanear,
+                onBarcodeScanned = { codigo ->
+                    if (showBarcodeScanner) {
+                        leidoPorLaCamara = codigo to android.os.SystemClock.uptimeMillis()
+                        alEscanearLectura(codigo, null)
+                    }
+                },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() },
                 onDismiss = { showBarcodeScanner = false },
             )

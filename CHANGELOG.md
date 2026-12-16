@@ -15,6 +15,10 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Mesas · la pistola de códigos agrega en la cuenta (ANDROID y WINDOWS, tarjeta hz:01dc5c72:D1).** Con la cuenta de una mesa abierta,
+  disparar la pistola (o el lector de la Sunmi) agrega el producto a lo que falta por mandar, igual que tocarlo: con opciones, abre su
+  ficha; con un código que no existe, dice «Producto no encontrado». Antes no pasaba nada, salvo en Acciones › Escanear. Con el cobro o
+  una ventana encima no agrega. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas · el plano avisa «No salió la comanda» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D1).** Si el mesero manda la ronda (o marcha un
   tiempo), regresa al plano y la impresora de cocina no contesta, el aviso le sale ahí mismo, con «Volver a imprimir» y «Ya la canté».
   Antes sólo se veía en Cobrar. En los dos lados dice también qué trae la comanda («2× Taco, 1× Agua») y si falta lo de otra estación.

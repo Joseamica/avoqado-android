@@ -128,7 +128,7 @@ fun ProductDetailPanel(
     /**
      * Las teclas de la hoja del teléfono, que es otra ventana y no pasa por `MainActivity.dispatchKeyEvent`. El cobro pasa
      * el lector de la pistola (`CartViewModel.procesarTecla`): sin él, un código leído con la hoja abierta se perdía en
-     * silencio (pizarrón D5, 17-nov). El default sólo protege la casilla de cantidad (Mesas lee en «Escanear»).
+     * silencio (pizarrón D5, 17-nov). El default sólo protege la casilla de cantidad (Mesas no lee con una hoja encima).
      */
     teclasDeLaHoja: (android.view.KeyEvent) -> Boolean = { evento ->
         com.avoqado.pos.designsystem.components.CasillaDeCantidad.activa &&
