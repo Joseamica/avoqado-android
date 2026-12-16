@@ -129,7 +129,7 @@ fun CouponListView(viewModel: ArticlesViewModel) {
             ) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = "Nuevo cupon",
+                    contentDescription = "Nuevo cupón",
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(if (denseListMode) 18.dp else 20.dp),
                 )
@@ -167,7 +167,7 @@ fun CouponListView(viewModel: ArticlesViewModel) {
                     )
                     // Invita a crear sólo a quien puede (D4).
                     if (puedeCrear && !negada) Text(
-                        text = "Crea tu primer cupon",
+                        text = "Crea tu primer cupón",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -196,7 +196,7 @@ fun CouponListView(viewModel: ArticlesViewModel) {
         AlertDialog(
             onDismissRequest = { deletingCoupon = null },
             title = {
-                Text(text = "Eliminar cupon")
+                Text(text = "Eliminar cupón")
             },
             text = {
                 Text(text = "Esta acción no se puede deshacer")

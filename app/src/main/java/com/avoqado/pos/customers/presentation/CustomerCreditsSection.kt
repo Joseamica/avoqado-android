@@ -204,12 +204,13 @@ private fun SellPackDialog(
     val packs by viewModel.packs.collectAsStateWithLifecycle()
     val sellingId by viewModel.sellingPackId.collectAsStateWithLifecycle()
     val avisoDeVenta by viewModel.avisoDeVenta.collectAsStateWithLifecycle()
+    // hz:e681e423:D2: el que ya compró su máximo sale en gris, antes de que la cajera cobre.
+    val enSuMaximo by viewModel.paquetesEnSuMaximo.collectAsStateWithLifecycle()
+    val cargando by viewModel.isLoading.collectAsStateWithLifecycle()
+    val falloLaCarga by viewModel.loadError.collectAsStateWithLifecycle()
     var pendingPack by remember { mutableStateOf<CreditPack?>(null) }
 
-    LaunchedEffect(Unit) {
-        viewModel.limpiarAvisoDeVenta()
-        viewModel.loadPacks()
-    }
+    LaunchedEffect(Unit) { viewModel.abrirVenta(customer.id) }
     // Una venta ya quedó guardada o rechazada en esta ventana: volver a tocar vendería OTRA (con otra llave). Para otra venta, se
     // cierra y se vuelve a abrir.
     val puedeVender = sellingId == null && avisoDeVenta == null
@@ -236,10 +237,11 @@ private fun SellPackDialog(
                     )
                 } else {
                     packs.forEach { pack ->
+                        val motivo = motivoEnLaFicha(pack, customer.id, enSuMaximo, falloLaCarga = falloLaCarga && !cargando)
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable(enabled = puedeVender) { pendingPack = pack }
+                                .clickable(enabled = puedeVender && motivo == null) { pendingPack = pack }
                                 .padding(vertical = AvoqadoTheme.spacing.sm),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
@@ -248,10 +250,11 @@ private fun SellPackDialog(
                                     text = pack.name,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.Medium,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (motivo == null) MaterialTheme.colorScheme.onSurface
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                                 Text(
-                                    text = "${pack.creditsLabel} · ${pack.displayPrice}",
+                                    text = motivo ?: "${pack.creditsLabel} · ${pack.displayPrice}",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -266,7 +269,8 @@ private fun SellPackDialog(
                                     text = pack.displayPrice,
                                     style = MaterialTheme.typography.bodyMedium,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = if (motivo == null) MaterialTheme.colorScheme.primary
+                                    else MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
                         }
@@ -284,25 +288,49 @@ private fun SellPackDialog(
     // «Cobrar $X y vender», que contradecía el aviso. Los dos textos dicen ahora lo mismo.
     pendingPack?.let { pack ->
         BarreraDeAtajos()
-        AlertDialog(
-            onDismissRequest = { pendingPack = null },
-            title = { Text("Vender paquete") },
-            text = {
-                val queSeLleva =
-                    if (pack.isUnlimited) "Se otorgará un paquete Ilimitado a ${customer.fullName}."
-                    else "Se otorgarán ${pack.creditCount} créditos a ${customer.fullName}."
-                Text(
-                    "$queSeLleva Este botón no cobra: cobra primero los ${pack.displayPrice} (efectivo, terminal u otro " +
-                        "método) y luego confirma.",
-                )
+        // Codex r6/r7: lo que llega con la confirmación ya abierta (su máximo, o que no se pudo revisar) se avisa ahí mismo.
+        ConfirmarVentaDePaqueteDialog(
+            pack = pack,
+            customerName = customer.fullName,
+            motivo = motivoDeLaConfirmacion(pack, packs, customer.id, enSuMaximo, falloLaCarga = falloLaCarga && !cargando),
+            onDismiss = { pendingPack = null },
+            onConfirm = {
+                pendingPack = null
+                viewModel.sell(pack, customer.id, customer.fullName, onDone = onDismiss)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingPack = null
-                    viewModel.sell(pack, customer.id, customer.fullName, onDone = onDismiss)
-                }) { Text("Ya cobré ${pack.displayPrice}: vender") }
-            },
-            dismissButton = { TextButton(onClick = { pendingPack = null }) { Text("Cancelar") } },
         )
     }
+}
+
+/**
+ * La confirmación antes de vender. Con [motivo] avisa que no lo cobre, pero «Ya cobré» NO se apaga: la cajera pudo cobrar ya, y al
+ * confirmarlo la venta queda guardada (y, si el servidor la rechaza, en «Operaciones por revisar»). Apagarlo dejaba efectivo sin
+ * registro (Codex r7 #2).
+ */
+@Composable
+internal fun ConfirmarVentaDePaqueteDialog(
+    pack: CreditPack,
+    customerName: String,
+    motivo: String?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Vender paquete") },
+        text = {
+            val queSeLleva =
+                if (pack.isUnlimited) "Se otorgará un paquete Ilimitado a $customerName."
+                else "Se otorgarán ${pack.creditCount} créditos a $customerName."
+            Text(
+                if (motivo != null) "$motivo\nNo lo cobres. Si ya lo cobraste, confírmalo y quedará registrado."
+                else "$queSeLleva Este botón no cobra: cobra primero los ${pack.displayPrice} (efectivo, terminal u otro " +
+                    "método) y luego confirma.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) { Text("Ya cobré ${pack.displayPrice}: vender") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }

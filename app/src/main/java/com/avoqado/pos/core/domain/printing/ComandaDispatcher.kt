@@ -37,6 +37,7 @@ import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.data.TurnoDeTiempo
+import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
 import com.avoqado.pos.printing.data.model.KitchenItem
 import com.avoqado.pos.printing.data.model.KitchenTicketData
 import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
@@ -139,6 +140,10 @@ class ComandaDispatcher @Inject constructor(
         val configCongelada: PrintConfig? = null,
         /** «No lleva comanda»: lo prenden SÓLO las ventas del POS (mostrador por tiempos, rondas de mesa). Ver [dispatch]. */
         val omitirSinComanda: Boolean = false,
+        /** Lo que falta de esta hoja, antes de cada intento. Ver [ReintentoDeComanda.insistir]. */
+        val alFaltar: ((TrabajoPendiente) -> Unit)? = null,
+        /** Líneas extra de la hoja. Ver [dispatch]. */
+        val encabezado: List<String>? = null,
     )
 
     /**
@@ -173,7 +178,10 @@ class ComandaDispatcher @Inject constructor(
         // un tiempo «sólo impresora» no tiene fila en disco, detenerlo sería perderlo.
         val configDeLaRonda = guardada?.config ?: configCongelada ?: run {
             venueId?.let { printConfigRepository.refreshConTope(it) }
-            printConfigRepository.getCurrentConfig()
+            // hz:d97109a2:D4 (Codex r7 #6): la hoja que se guarda en disco lleva las estaciones de SU sucursal, aunque la caja ya esté en otra.
+            venueId?.takeIf { pedidos.any { p -> p.alFaltar != null } }?.let { v ->
+                try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+            } ?: printConfigRepository.getCurrentConfig()
         }
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
@@ -206,6 +214,8 @@ class ComandaDispatcher @Inject constructor(
                     curso = pedido.curso,
                     noMarcar = noMarcar,
                     omitirSinComanda = pedido.omitirSinComanda,
+                    alFaltar = pedido.alFaltar,
+                    encabezado = pedido.encabezado,
                 )
             } catch (e: CancellationException) {
                 throw e
@@ -376,6 +386,7 @@ class ComandaDispatcher @Inject constructor(
          * callarSinCocina = false`: quita lo de «Sin comanda» pero no esconde un fallo). Default `null` = [omitirSinComanda], lo de siempre (no un default derivado: MockK lo registra como `eq(<azar>)` y vuelve flaky los stubs con `any()`).
          */
         callarSinCocina: Boolean? = null,
+        alFaltar: ((TrabajoPendiente) -> Unit)? = null,
         /** El lugar de este tiempo en su ronda ([despacharEnFondo], hz:d97109a2:D6). `null` = insiste de corrido, como siempre. */
         turno: TurnoDeTiempo? = null,
     ): EstadoDeComanda? {
@@ -463,7 +474,8 @@ class ComandaDispatcher @Inject constructor(
             // (todas las líneas con `quantity <= 0`) y regresa `null` sin avisar — cambio aceptado, iOS trae la misma guarda.
             if (decidido.aImprimir.isEmpty()) return null
             decidido to reintentoDeComanda.insistir(
-                plans = decidido.aImprimir,
+                // A qué impresoras va se decide UNA vez, aquí: lo que se guarda como pendiente es lo mismo que se imprime (Codex r13 #2).
+                plans = enCadaImpresoraDeCocina(decidido.aImprimir, config, printerService),
                 // La config CONGELADA del trabajo lleva marcadas las estaciones de respaldo: `ComandaPrinter` les pone su
                 // encabezado y su impresora, y `TrabajoPendiente` lo conserva para cualquier reintento.
                 config = KitchenDeliveryPolicy.conRespaldo(config, decidido.respaldo),
@@ -486,6 +498,7 @@ class ComandaDispatcher @Inject constructor(
                 pantallaLaRecibe = { saltados -> pantallaLaTomaDelServidor(servidorLaTiene, decidido.respaldo, saltados) },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
+                alFaltar = alFaltar,
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { soltarSinPapel(entregas, acusadas) }
