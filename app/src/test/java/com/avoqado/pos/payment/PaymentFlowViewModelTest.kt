@@ -2688,7 +2688,7 @@ class PaymentFlowViewModelTest {
 
         assertEquals(sinImpresora, avisoEnPantalla())
         assertEquals("el otro sigue en la libreta", comandaX, storeDePendientes.pendiente.value)
-        yaLaCante(sinImpresora)
+        yaLaCante() // el que se pintó
         advanceUntilIdle()
         assertEquals("al atenderlo se ve el que faltaba", comandaX, avisoEnPantalla())
     }
@@ -6891,12 +6891,12 @@ class PaymentFlowViewModelTest {
         )
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        val visto = avisoEnPantalla() as EstadoDeComanda.NoSalio
-        assertNull("el aviso de S no trae trabajo", visto.trabajo)
+        assertEquals("la más vieja va primero", comandaX, avisoEnPantalla())
+        val deOtraVenta = viewModel.avisosDeComanda.avisos.value.single { it.trabajo == null }
 
-        yaLaCante()
+        yaLaCante(deOtraVenta)
 
-        assertEquals(comandaX, storeDePendientes.pendiente.value)
+        assertEquals(listOf(comandaX), storeDePendientes.pendientes.value)
         coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
     }
 
