@@ -118,14 +118,16 @@ class OrdersFiltroSinRedTest {
         contesta = { _, _, status -> if (status == null) todos.await() else sinRed }
         val pedidos = vm()
         pedidos.autoRefresh() // «Todos» en vuelo
-        pedidos.setStatusFilter("COMPLETED") // la compuerta la une a la de «Todos»
+        pedidos.setStatusFilter("COMPLETED") // espera a la de «Todos» y luego pide la suya (hz:6745134d:D3)
 
         todos.complete(sinRed)
         runCurrent()
 
         assertEquals(tapada, pedidos.lista.value)
-        assertEquals("el repositorio sigue como en develop", listOf("A1"), repository.orders.value.map { it.id })
         assertEquals("la copia, igual", listOf("A1"), enLaCopia())
+        pedidos.setStatusFilter(null)
+        runCurrent()
+        assertEquals("de regreso a «Todos», las guardadas", listOf("A1"), pedidos.pintadas())
     }
 
     // b
@@ -198,9 +200,9 @@ class OrdersFiltroSinRedTest {
     }
 
     // g
-    @Test fun `con red, la respuesta de Todos con Completados elegido se pinta como hoy`() = runTest {
+    @Test fun `con red, Todos en camino y toca Completados - al final se ve lo de Completados`() = runTest {
         val todos = CompletableDeferred<Result<OrderPage>>()
-        contesta = { _, _, status -> if (status == null) todos.await() else pagina() }
+        contesta = { _, _, status -> if (status == null) todos.await() else pagina(cuenta("C1", "COMPLETED", "PAID")) }
         val pedidos = vm()
         pedidos.autoRefresh()
         pedidos.setStatusFilter("COMPLETED")
@@ -209,7 +211,7 @@ class OrdersFiltroSinRedTest {
         runCurrent()
 
         assertEquals(ListaDePedidos(repository.orders.value, repository.avisoDeLaLista.value), pedidos.lista.value)
-        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertEquals(listOf("C1"), pedidos.pintadas())
     }
 
     // h
@@ -249,7 +251,7 @@ class OrdersFiltroSinRedTest {
     // j
     @Test fun `Todos contesta 500 con Completados elegido y sin filas - No se pudieron cargar y sin circulo`() = runTest {
         val todos = CompletableDeferred<Result<OrderPage>>()
-        contesta = { _, _, status -> if (status == null) todos.await() else pagina() }
+        contesta = { _, _, status -> if (status == null) todos.await() else Result.failure(Exception("Orders HTTP 500")) }
         val pedidos = vm()
         pedidos.autoRefresh()
         pedidos.setStatusFilter("COMPLETED")
@@ -282,6 +284,27 @@ class OrdersFiltroSinRedTest {
 
         assertFalse("la copia ya no ofrece X", "X" in enLaCopia())
         coVerify(exactly = 1) { dueno.alSaberCerradas("v1", match { "X" in it }, any(), any(), any()) }
+    }
+
+    // hz:6745134d:D3 (Codex r1 #1): también con la primera página ya quieta; antes el cambio de filtro cortaba la segunda y X seguía abierta.
+    @Test fun `cambiar de filtro con solo Cargar mas en vuelo - la pagina no se pinta pero si retira la cuenta pagada`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("X"), pageCount = 2) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 2) segunda.await() else pagina(cuenta("C1", "CANCELLED")) }
+        pedidos.loadMore()
+        runCurrent()
+        pedidos.setStatusFilter("CANCELLED")
+        runCurrent()
+
+        segunda.complete(pagina(cuenta("X", "COMPLETED", "PAID"), page = 2, pageCount = 2))
+        runCurrent()
+
+        assertEquals(listOf("C1"), pedidos.pintadas())
+        assertFalse("la copia ya no ofrece X", "X" in enLaCopia())
+        assertFalse(pedidos.isLoadingMore.value)
     }
 
     // Codex código r8 #2: una segunda página que ya viajaba no se pega a las guardadas.
