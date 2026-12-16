@@ -96,6 +96,7 @@ import com.avoqado.pos.pos.domain.ajusteAGuardar
 import com.avoqado.pos.pos.domain.AccesoAlAjuste
 import com.avoqado.pos.pos.domain.ajusteDePrecioPermitido
 import com.avoqado.pos.pos.domain.avisoDeLaFilaDeAjuste
+import kotlinx.coroutines.flow.update
 
 /**
  * Product detail panel matching iOS.
@@ -128,7 +129,7 @@ fun ProductDetailPanel(
     /**
      * Las teclas de la hoja del teléfono, que es otra ventana y no pasa por `MainActivity.dispatchKeyEvent`. El cobro pasa
      * el lector de la pistola (`CartViewModel.procesarTecla`): sin él, un código leído con la hoja abierta se perdía en
-     * silencio (pizarrón D5, 17-nov). El default sólo protege la casilla de cantidad (Mesas lee en «Escanear»).
+     * silencio (pizarrón D5, 17-nov). La cuenta de la mesa hace lo mismo (16-dic). El default sólo protege la casilla de cantidad.
      */
     teclasDeLaHoja: (android.view.KeyEvent) -> Boolean = { evento ->
         com.avoqado.pos.designsystem.components.CasillaDeCantidad.activa &&
@@ -256,6 +257,14 @@ private fun ProductDetailContent(
     if (currentSubView != DetailSubView.NOTE && currentSubView != DetailSubView.NOTA_DE_PARTE) {
         HojaConAtajo(Key.Escape, activo = true) {
             if (currentSubView == DetailSubView.MAIN) onDismiss() else currentSubView = DetailSubView.MAIN
+        }
+    }
+    // Nota, cortesía o motivo a medio escribir: cuentan como otra ventana, para que un disparo en la cuenta de la mesa no cierre la ficha y
+    // los borre (hz:01dc5c72:D1, Codex r1 #2). No es `BarreraDeAtajos`: con dos barreras, Esc dejaría de atender a la nota.
+    if (currentSubView != DetailSubView.MAIN) {
+        androidx.compose.runtime.DisposableEffect(Unit) {
+            com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it + 1 }
+            onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it - 1 } }
         }
     }
 

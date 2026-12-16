@@ -688,7 +688,7 @@ class TransactionsViewModel @Inject constructor(
                     necesidad.update { it.alVolverAVerse() } // la escalera de reintentos vuelve a 5 s al volver a verse
                     RecargaSola.atender(
                         necesidad = necesidad,
-                        avisos = avisosDeVentas,
+                        avisos = avisosDeVentas.porSucursal,
                         conRed = connectivityMonitor.isConnected,
                         otras = combine(
                             repository.isLoading, repository.isLoadingMore, repository.paginasCargadas, _searchText, _consultaVigente,

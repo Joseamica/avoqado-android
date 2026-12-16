@@ -138,6 +138,38 @@ class ReintentoDeComandaTest {
         job.cancel()
     }
 
+    /**
+     * hz:ffa5d034:D7: cada hoja se avisa UNA vez, antes de esperar. Lo que tronó o se saltó no se avisa. La libreta va primero: lleva
+     * las hojas de todas las estaciones y no espera a la base (Codex r1 #2).
+     */
+    @Test
+    fun `P1 alSalir dice solo lo que salio, despues de la libreta y antes de cada espera`() = runTest {
+        val planPostres = TicketPlan(stationId = "st_postres", unrouted = false, lines = listOf(ConsolidatedLine("Pastel", 1, emptyList(), null, listOf("oi_3"))))
+        val primero = ComandaPrinter.Result(
+            attempted = 3, printed = 1, hojas = 1, skippedNoPrinter = 1, lastError = "apagada",
+            failedStations = listOf("Barra"), failedPlans = listOf(planBarra),
+            skippedStations = listOf("Postres"), skippedPlans = listOf(planPostres),
+        )
+        val printer = ComandaPrinterFalso(resultados = listOf(primero, fallo("Barra", planesQueFallaron = listOf(planBarra)), exito()))
+        val pasos = mutableListOf<String>()
+        val sut = ReintentoDeComanda(printer.comandaPrinter, esperar = { pasos += "espera" }, reporteDeComandas = reporteDeComandasFalso())
+
+        sut.insistir(
+            planes + planPostres, config, "ORD-1", "En tienda", null, emptyMap(),
+            alFaltar = { t -> pasos += "falta " + t.planes.joinToString { it.stationId!! } },
+            alCambiarEstado = { if (it == EstadoDeComanda.Salio || it is EstadoDeComanda.NoSalio) pasos += "termina" },
+            alSalir = { salieron -> pasos += "salió " + salieron.joinToString { it.stationId!! } },
+        )
+
+        assertEquals(
+            listOf(
+                "falta st_cocina, st_barra, st_postres", "falta st_barra", "salió st_cocina", "espera", "falta st_barra", "espera",
+                "termina", "salió st_barra",
+            ),
+            pasos,
+        )
+    }
+
     @Test
     fun `algoSalio con una copia de dos`() = runTest {
         // Cocina sale en el primer intento; Barra truena las seis veces. El último resultado sólo lleva Barra (printed=0),

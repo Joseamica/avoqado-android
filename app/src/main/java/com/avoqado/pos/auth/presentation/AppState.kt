@@ -294,6 +294,9 @@ class AppState @Inject constructor(
     /** D17: con qué se montó la pantalla: al crearse y en cada reconstrucción de verdad ([refreshTabs]). */
     private var fotoDeLaPantalla: List<Any?> = loQueLaPantallaNoEscucha()
 
+    /** hz:1f4cd856:D1: para quién se montó la pantalla, con su venta a medias. Si entra otra persona, se rehace (ver el `init`). */
+    private var personaDeLaPantalla: String? = secureStorage.userId
+
     /**
      * D3: los momentos en que la compuerta del papel del aparato vuelve a preguntar, y sólo ésos: arranque con sesión,
      * login, red recuperada y volver a primer plano (los tres pasan por [refreshPlanAndSettings]) y cambio de sucursal
@@ -623,6 +626,14 @@ class AppState @Inject constructor(
                 }
             }
         }
+        // hz:83064746:D3, hz:1f4cd856:D1: quien rehace la pantalla al entrar otra persona es la sesión instalada, no la ventana que pidió el
+        // cambio: con la «×», un cambio de tamaño o el candado quitándose a medias, esa ventana moría antes de avisar y quien entraba
+        // seguía con la venta de la anterior. `Main` y no `immediate`: la generación sube dentro del candado de `SecureStorage`.
+        viewModelScope.launch(Dispatchers.Main) {
+            secureStorage.generacionDeSesion.collect {
+                if (_isLoggedIn.value && secureStorage.isLoggedIn && secureStorage.userId != personaDeLaPantalla) refreshTabs()
+            }
+        }
         if (secureStorage.isLoggedIn) {
             viewModelScope.launch {
                 // Versiones anteriores podían persistir el venue nuevo junto a
@@ -675,6 +686,7 @@ class AppState @Inject constructor(
         subidaDeLaMaquina?.disparar()
         if (rehacerLaPantalla) {
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
+            personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1
         } else {
             _accessVersion.value += 1

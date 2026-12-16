@@ -3,7 +3,9 @@ package com.avoqado.pos.orders.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ClaseDeFallo
 import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.LecturaFallida
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPage
@@ -167,6 +169,7 @@ class OrdersRepository(
         pageSize: Int = 20,
         search: String? = null,
         status: String? = null,
+        enFondo: Boolean = false,
     ): Result<OrderPage> {
         val base = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
 
@@ -183,6 +186,7 @@ class OrdersRepository(
             val request = Request.Builder()
                 .url(urlBuilder.toString())
                 .get()
+                .apply { if (enFondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -217,7 +221,7 @@ class OrdersRepository(
                 // (spec estrategia-de-refresco §4.1 — era el bug rojo de la
                 // auditoría: entrar sin red borraba visualmente los pedidos).
                 Log.e(TAG, "❌ fetchOrders error: HTTP $code")
-                Result.failure(Exception("Orders HTTP $code"))
+                Result.failure(LecturaFallida(FalloDeLectura.SERVIDOR, Exception("Orders HTTP $code"), listOf(ClaseDeFallo.deRespuesta(code, body))))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchOrders exception: ${e.message}", e)
@@ -277,6 +281,8 @@ class OrdersRepository(
         search: String?,
         status: String?,
         append: Boolean = false,
+        /** La pidió la recarga automática (D22, hz:6745134d:D2): un 403 no abre el PIN de gerente ni el aviso de permisos. */
+        enFondo: Boolean = false,
     ): Result<Unit> {
         val consulta = if (append) consultaVigente else ++consultaVigente
         if (append) {
@@ -294,7 +300,7 @@ class OrdersRepository(
         val turno = copia?.abrirLectura()
         // Revisión r1: la copia sólo sin búsqueda ni otro filtro (no es el resultado de lo que se buscó).
         val conBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
-        val result = fetchOrders(page = page, search = search, status = status)
+        val result = fetchOrders(page = page, search = search, status = status, enFondo = enFondo)
         // Codex r6 #2: la lectura lleva la hora en que LLEGÓ la respuesta, no la de después de guardar la copia (su candado y su disco): un
         // «cobrada» que la dueña supo mientras tanto es más nuevo que esta lista.
         val llegoEn = ahora()

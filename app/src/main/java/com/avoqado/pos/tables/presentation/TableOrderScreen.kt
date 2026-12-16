@@ -68,6 +68,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.tables.domain.FloorLayoutBuilder
@@ -182,6 +183,22 @@ internal fun renglonesDeLaMesaParaVer(cuenta: List<OrderDetailItem>, enCola: Lis
 internal fun renglonesDelPapelSinRed(provisional: Boolean, enCola: List<com.avoqado.pos.pos.data.model.CartItem>,
     subtotalCents: Int): List<com.avoqado.pos.pos.data.model.CartItem> =
     if (provisional && enCola.isNotEmpty() && enCola.sumOf { it.grossPrice } == subtotalCents) enCola else emptyList()
+
+/**
+ * hz:01dc5c72:D1: si un disparo de la pistola entra a la cuenta de la mesa. Con el cobro preparándose o abierto, no (el importe ya se
+ * está congelando), ni por debajo de una ventana o un panel que tape la cuenta: el mesero no vería qué agregó. «Escanear» no es
+ * ventana ni excepción: con el reloj checador encima de él tampoco entra (Codex r1 #1). PURA.
+ */
+internal fun disparoEntraALaCuenta(cobroAbierto: Boolean, panelEncima: Boolean, ventanasAbiertas: Int): Boolean =
+    !cobroAbierto && !panelEncima && ventanasAbiertas == 0
+
+/**
+ * Cuántas de las ventanas contadas no frenan el disparo, como en Cobrar: la ficha de opciones (en tableta cuenta una; en teléfono, la
+ * hoja y su contenido) y el aviso que se quita solo («marcaba 0», «enviado»), que no deja nada por decidir. Con su nota abierta la ficha
+ * cuenta una más y sí frena. PURA.
+ */
+internal fun ventanasQueNoFrenan(fichaAbierta: Boolean, isTablet: Boolean, avisoPasajero: Boolean): Int =
+    (if (!fichaAbierta) 0 else if (isTablet) 1 else 2) + (if (avisoPasajero) 1 else 0)
 
 @Composable
 fun TableOrderScreen(
@@ -991,6 +1008,8 @@ fun TableOrderScreen(
                 selectedProduct = null
             },
             onDismiss = { selectedProduct = null },
+            // La ficha del teléfono es otra ventana: sin esto, un disparo con ella abierta se perdía en silencio (como en Cobrar).
+            teclasDeLaHoja = catalogViewModel::procesarTecla,
             // Encargo 1afe04: la cuenta de la mesa no guarda ajustes de precio (se tiraban en silencio): la fila no sale.
             ajusteDePrecio = com.avoqado.pos.pos.domain.AccesoAlAjuste.NO_APLICA,
         )
@@ -1063,53 +1082,63 @@ fun TableOrderScreen(
         }
     }
 
-    // "Escanear" (Acciones): mismo escáner que la venta rápida — el código se
-    // busca contra el catálogo YA cacheado (sku/gtin viajan en /products).
+    // Lo leído por la cámara de «Escanear» y por la pistola entra por el MISMO camino: el código se busca contra el catálogo YA
+    // cacheado (sku/gtin viajan en /products).
+    val alEscanearLectura: (String, String?) -> Unit = { barcode, lecturaUs ->
+        showBarcodeScanner = false
+        fun buscar(codigo: String) = catalogViewModel.products.value.find { product ->
+            product.sku == codigo || product.barcode == codigo || product.gtin == codigo
+        } ?: catalogViewModel.products.value.parecidoACodigo(codigo)
+        // D14 (rediseño tras Codex r6): primero la lectura del aparato, como antes; la de EE. UU. sólo para productos.
+        // Las dos son las MISMAS teclas: si cada una es un producto distinto, no se adivina.
+        val delAparato = buscar(barcode)
+        val enIngles = lecturaUs?.let { catalogViewModel.products.value.coincidenciasDeLaLectura(it) }.orEmpty()
+        // Codex r8 #2: si la del aparato empató entre productos, no se elige uno de la otra lectura (como en develop).
+        val empateDelAparato = delAparato == null && lecturaUs != null &&
+            catalogViewModel.products.value.coincidenciasDeLaLectura(barcode).isNotEmpty()
+        val matched = delAparato ?: enIngles.singleOrNull()?.takeUnless { empateDelAparato }
+        val doble = if (delAparato != null) enIngles.any { it.id != delAparato.id } else !empateDelAparato && enIngles.size > 1
+        if (lecturaUs != null && doble) {
+            codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
+        } else if (matched != null) {
+            // Como en Cobrar: en el teléfono la ficha tapa la cuenta, y lo que entró sin opciones quedaría detrás.
+            if (!isTablet && !matched.hasModifiers) selectedProduct = null
+            handleProductTap(matched)
+            panelTab = PanelTab.CUENTA
+        } else {
+            unknownBarcode = barcode
+        }
+    }
+    // La pistola (USB/Bluetooth) y el lector integrado de Sunmi entregan por `LectorHidBus`, con «Escanear» abierto o cerrado
+    // (hz:01dc5c72:D1), como en Cobrar. Sólo con esta pantalla RESUMED: al cambiar de pestaña la saliente y Cobrar conviven ~700 ms y
+    // el código entraba a las dos (Codex d2 #1).
+    val alDisparar by rememberUpdatedState<(com.avoqado.pos.pos.data.CodigoLeido) -> Unit> { leido ->
+        if (disparoEntraALaCuenta(
+                cobroAbierto = preparandoPago || showPayment || showSplitImporte,
+                // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
+                panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
+                ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
+                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet, avisoPasajero = actionMessage != null),
+            )
+        ) alEscanearLectura(leido.texto, leido.lecturaUs)
+    }
+    val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(ciclo) {
+        ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            catalogViewModel.codigosEscaneados.collect { alDisparar(it) }
+        }
+    }
+
+    // "Escanear" (Acciones): mismo escáner que la venta rápida.
     if (showBarcodeScanner) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black),
         ) {
-            val alEscanearLectura: (String, String?) -> Unit = escanear@{ barcode, lecturaUs ->
-                // Cámara y pistola pueden leer la misma etiqueta casi a la vez: la primera cierra el
-                // escáner y la otra ya no agrega (Codex d2 #3).
-                if (!showBarcodeScanner) return@escanear
-                showBarcodeScanner = false
-                fun buscar(codigo: String) = catalogViewModel.products.value.find { product ->
-                    product.sku == codigo || product.barcode == codigo || product.gtin == codigo
-                } ?: catalogViewModel.products.value.parecidoACodigo(codigo)
-                // D14 (rediseño tras Codex r6): primero la lectura del aparato, como antes; la de EE. UU. sólo para productos.
-                // Las dos son las MISMAS teclas: si cada una es un producto distinto, no se adivina.
-                val delAparato = buscar(barcode)
-                val enIngles = lecturaUs?.let { catalogViewModel.products.value.coincidenciasDeLaLectura(it) }.orEmpty()
-                // Codex r8 #2: si la del aparato empató entre productos, no se elige uno de la otra lectura (como en develop).
-                val empateDelAparato = delAparato == null && lecturaUs != null &&
-                    catalogViewModel.products.value.coincidenciasDeLaLectura(barcode).isNotEmpty()
-                val matched = delAparato ?: enIngles.singleOrNull()?.takeUnless { empateDelAparato }
-                val doble = if (delAparato != null) enIngles.any { it.id != delAparato.id } else !empateDelAparato && enIngles.size > 1
-                if (lecturaUs != null && doble) {
-                    codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
-                } else if (matched != null) {
-                    handleProductTap(matched)
-                    panelTab = PanelTab.CUENTA
-                } else {
-                    unknownBarcode = barcode
-                }
-            }
-            val alEscanear: (String) -> Unit = { alEscanearLectura(it, null) }
-            // La pistola (USB/Bluetooth) y el lector integrado de Sunmi entregan por `LectorHidBus`, no
-            // por el campo: sin escucharlo aquí su código se perdía (sólo Cobrar escuchaba). Sólo con
-            // esta pantalla RESUMED: al cambiar de pestaña la saliente y Cobrar conviven ~700 ms y el
-            // código entraba a las dos (Codex d2 #1).
-            val ciclo = androidx.lifecycle.compose.LocalLifecycleOwner.current
-            LaunchedEffect(ciclo) {
-                ciclo.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
-                    catalogViewModel.codigosEscaneados.collect { alEscanearLectura(it.texto, it.lecturaUs) }
-                }
-            }
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
-                onBarcodeScanned = alEscanear,
+                // Si la pistola ya cerró el recuadro, lo que la cámara traía en camino no agrega (Codex d2 #3).
+                onBarcodeScanned = { codigo -> if (showBarcodeScanner) alEscanearLectura(codigo, null) },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() },
                 onDismiss = { showBarcodeScanner = false },
             )
