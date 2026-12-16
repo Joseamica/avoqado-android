@@ -2724,7 +2724,7 @@ fun CheckoutScreen(
             // siquiera — corregido el mismo día.
             allowByProduct = cartState.items.none { it.locked } && cartState.items.size > 1,
             porProductoApagado = cartState.razonSinPorProducto,
-            personasQueFaltan = cartState.personasPorPagar,
+            personasQueFaltan = cartState.personasQueFaltan,
             onDismiss = { showSplitPayment = false },
             onConfirm = { splitConfig ->
                 showSplitPayment = false

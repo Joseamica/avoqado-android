@@ -3041,7 +3041,6 @@ class PaymentFlowViewModel @Inject constructor(
         numberOfParts: Int? = null,
         customAmountCents: Int? = null,
     ) {
-        if (type != "FULLPAYMENT" && impideEntradasLegadasDePreparacion && preparacionDeMesa.value.pagos.isNotEmpty()) return
         _splitType.value = type
         splitSelectedItemIds = selectedItemIds.toSet()
         splitNumberOfParts = numberOfParts

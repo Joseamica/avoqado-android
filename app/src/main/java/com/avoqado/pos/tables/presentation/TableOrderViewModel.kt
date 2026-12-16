@@ -1029,6 +1029,7 @@ class TableOrderViewModel @Inject constructor(
                         return@fold
                     }
                     _check.value = detail
+                    detail.preBillBalance?.let { cobroDeLaMesa.alLeerLaCuenta(detail.id, it.remainingBalanceCents) }
                     chequeLeidoEn = vId to detail.id
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true

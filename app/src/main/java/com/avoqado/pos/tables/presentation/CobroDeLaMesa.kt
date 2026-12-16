@@ -49,7 +49,13 @@ internal class CobroDeLaMesa {
 
     fun anotarPago(completion: PaymentCompletion) {
         ultimoPago = completion
-        ultimoCobrado = completion
+        // Salir con una tarjeta sin confirmar entrega un saldo, no un cobro (Codex r1 #3).
+        if (completion.saldoConfirmado != false) ultimoCobrado = completion
+    }
+
+    /** Se debe menos que tras el último cobro de esta cuenta: otra caja cobró y las personas se olvidan para siempre (Codex r1 #4). */
+    fun alLeerLaCuenta(orderId: String, saldoCents: Int) {
+        if (ultimoCobrado?.let { it.orderId == orderId && saldoCents < it.remainingBalanceCents } == true) ultimoCobrado = null
     }
 
     /**

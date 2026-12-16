@@ -41,6 +41,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -87,7 +88,7 @@ fun SplitPaymentSheet(
     onDismiss: () -> Unit,
     onConfirm: (SplitConfig) -> Unit,
 ) {
-    var selectedOption by remember { mutableStateOf(personasQueFaltan?.let { SplitType.EQUAL_PARTS }) }
+    var selectedOption by rememberSaveable { mutableStateOf(personasQueFaltan?.let { SplitType.EQUAL_PARTS }) }
 
     AvoqadoModalBottomSheet(
         conXPropia = true,
@@ -346,7 +347,7 @@ private fun EqualPartsContent(
     onBack: () -> Unit,
     onConfirm: (Int) -> Unit,
 ) {
-    var parts by remember { mutableIntStateOf(personasQueFaltan ?: 2) }
+    var parts by rememberSaveable { mutableIntStateOf(personasQueFaltan ?: 2) }
     // A media división puede faltar una sola persona: paga todo lo que queda.
     val minimo = if (personasQueFaltan == null) 2 else 1
     val perPersonCents = (totalCents + parts - 1) / parts

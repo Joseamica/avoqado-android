@@ -222,12 +222,12 @@ data class CartState(
      * se queda sin productos). El PIN que llega con otra generación ya no es de esta venta: no se pone.
      */
     val generacionDelPinDeCuenta: Int = 0,
-    /** hz:08ce1314:D1: si el último cobro de esta venta fue una de «Partes iguales», cuántas personas faltan. Muere con la venta. */
+    /**
+     * hz:08ce1314:D1: si el último cobro de esta venta fue una de «Partes iguales», cuántas personas faltan. Muere con la venta, o si
+     * quitan su «Saldo pendiente» ([conRenglones]).
+     */
     val personasQueFaltan: Int? = null,
 ) {
-    /** Las de la hoja «Dividir»: sólo mientras el carrito sigue debiendo el saldo de esa división (si lo quitan a mano, es otra venta). */
-    val personasPorPagar: Int? get() = personasQueFaltan?.takeIf { items.any { it.name == "Saldo pendiente" } }
-
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
 
@@ -319,6 +319,7 @@ data class CartState(
     fun conRenglones(restantes: List<CartItem>): CartState = copy(
         items = restantes,
         reservationId = if (restantes.isEmpty()) null else reservationId,
+        personasQueFaltan = personasQueFaltan.takeIf { restantes.any { it.name == "Saldo pendiente" } },
         autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
         generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
     )
