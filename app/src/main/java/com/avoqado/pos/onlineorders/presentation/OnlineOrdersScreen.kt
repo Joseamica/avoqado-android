@@ -397,6 +397,8 @@ private fun CobroDelPedido(cobro: CobroDePedido, onTerminado: () -> Unit, onCobr
                 onCobroAnteriorResuelto(mensaje)
             },
             resumeOrderId = cobro.orderId,
+            preselectedCustomerId = cobro.cliente?.id,
+            preselectedCustomerName = cobro.cliente?.nombre,
             origen = cobro.origen,
             apertura = cobro.apertura,
             // m1: se decide al fallar (venció o lo canceló otra caja), no al abrir.

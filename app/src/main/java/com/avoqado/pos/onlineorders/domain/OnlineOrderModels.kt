@@ -86,6 +86,8 @@ data class SaldoDelPedido(
     val pagadoA: Instant? = null,
     /** D13: los ids de los pagos COMPLETADOS que trajo esta MISMA respuesta (lo que [saldoCents] ya cuenta). null = no vino la lista. */
     val pagos: Set<String>? = null,
+    /** hz:86fd7984:D2: la clienta ligada a la cuenta (null = ninguna): el recibo del cobro la enseña en vez de «Agregar cliente». */
+    val cliente: ClienteDelFolio? = null,
 )
 
 /**

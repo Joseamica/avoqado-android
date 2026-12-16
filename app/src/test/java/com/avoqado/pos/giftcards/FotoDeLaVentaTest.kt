@@ -81,6 +81,9 @@ class FotoDeLaVentaTest {
             // D14: sólo el ticket del cobro de una cuenta de Mesas abierta sin red, que la mesa siembra al abrir el cobro: como
             // `renglonesParaVer`, una venta restaurada de la foto no es esa cuenta y no lo lleva.
             "renglonesDelPapel" -
+            // hz:a029cb6b:D28: igual que `renglonesDelPapel`: los nombres de los descuentos de una cuenta de Mesas, que la mesa siembra al
+            // abrir el cobro. En el carrito de mostrador, el único que se fotografía, siempre es `null`.
+            "descuentosDelPapel" -
             // Máquina de efectivo (Codex código r1 #2): la identidad de la venta para la máquina, como `identidadDeVenta`: lo que se
             // restaura de la foto es otra venta (y con la máquina activa el saldo no se ofrece: sólo la máquina o la tarjeta).
             "llaveDeLaMaquina" -
