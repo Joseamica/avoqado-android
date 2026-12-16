@@ -909,6 +909,7 @@ class PaymentSyncService @Inject constructor(
                     var pausa: Long? = null // D6: la de la venta en que se cortó el drenado
                     for (vuelta in 1..MAX_VUELTAS) {
                         val vivasAntes = cajon.operacionesVivasDelCajon()
+                        despertarPorVencimiento.tryReceive() // Codex r11: esta vuelta ya revisa la apertura; no despierta la pausa siguiente
                         val sinCajaPuedenSalir = cajon.sincronizarCajonPrimero()
                         cajon.cierreQueEspera()?.let { retenidos += it }
                         val cajasEsperando = cajon.cajasQueEsperanSuApertura()
