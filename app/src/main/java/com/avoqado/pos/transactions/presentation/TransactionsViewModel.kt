@@ -1143,6 +1143,7 @@ internal fun Transaction.toReceiptData(
                 // D41 «C»: con la cortesía sumada, lo que el SERVIDOR dice que pinta el renglón (la de Mesas a su bruto); si no, su total.
                 totalPrice = cents(if (cortesia > 0) item.totalEnElTicket ?: item.amount else item.amount),
                 modifiers = item.modifiers.mapNotNull { it.name }.filter { it.isNotEmpty() }.ifEmpty { null },
+                isCortesia = item.isCortesia == true,
                 weightSummary = item.weightQuantity?.let { com.avoqado.pos.pos.data.model.resumenDelPeso(it, item.unitPrice) },
             )
         })

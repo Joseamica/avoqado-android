@@ -66,6 +66,8 @@ class TransactionReprintReceiptTest {
         assertEquals(listOf(true, false, false, false), papel.map { it.isComboHeader })
         assertEquals(listOf(false, true, true, false), papel.map { it.isComboComponent })
         assertEquals("0.350 kg × \$420.00/kg", papel.last().weightSummary)
+        val regalada = renglones("""{"id":"p1","amount":80,"items":[${pieza("Café", nombrado)},${pieza("Pan", "$nombrado,\"isCortesia\":true")}]}""")
+        assertEquals(listOf("Combo Desayuno", "Café", "Pan (Cortesía)"), regalada.map { it.name })
         val viejo = renglones("""{"id":"p1","amount":40,"items":[${pieza("Café", "")}]}""")
         assertEquals(listOf("Café" to 4000), viejo.map { it.name to it.totalPrice })
     }
