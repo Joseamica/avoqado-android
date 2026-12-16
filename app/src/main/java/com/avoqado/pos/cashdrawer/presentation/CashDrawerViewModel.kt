@@ -342,6 +342,8 @@ class CashDrawerViewModel @Inject constructor(
         mostrarElSiguienteAvisoDeCajaYaCerrada()
         // Codex D9 r3 #2: «ya estaba abierta» se guarda justo después de la caja; si la pantalla releyó en medio, llega aquí.
         runCatching { repository.cajasAdoptadas() }.onSuccess { _cajasAdoptadas.value = it }
+        // hz:133bb4b6:D3: el rechazo que la cola marca con Caja abierta sale ya en «Un movimiento no se registró», sin salir y volver.
+        runCatching { repository.operacionesRechazadas() }.onSuccess { _rechazadas.value = it }
         // hz:bac4f430:D9: «Caja abierta sin conexión» se quedaba puesto después de sincronizar. Sólo lee lo guardado (sin red).
         if (_estadoDeLaApertura.value != EstadoDeLaApertura.PENDIENTE) return
         viewModelScope.launch {
