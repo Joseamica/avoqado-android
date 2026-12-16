@@ -143,11 +143,11 @@ private fun TabletCustomersLayout(
     val estado = estadoDeLaListaDeClientes(cargando = isLoading, hayClientes = customers.isNotEmpty(), texto = searchText)
     var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
     var showMenu by remember { mutableStateOf(false) }
-    var showCreateCustomer by rememberSaveable { mutableStateOf(false) }
+    var showCreateCustomer by viewModel::formularioAbierto
     // El alta que pidió el formulario abierto: misma persistencia que su bandera, y se borra al abrir otro (Codex apps r5).
-    var altaDelFormulario by rememberSaveable { mutableStateOf<Long?>(null) }
+    var altaDelFormulario by viewModel::altaDelFormulario
     val clienteEnEdicion by viewModel.clienteEnEdicion.collectAsState()
-    var clienteActualizado by rememberSaveable { mutableStateOf(false) }
+    var clienteActualizado by viewModel::clienteActualizado
 
     // Edit Customer overlay
     clienteEnEdicion?.let { cliente ->
@@ -171,10 +171,11 @@ private fun TabletCustomersLayout(
             initialPhone = null,
             initialName = null,
             onCustomerCreated = { customer ->
-                showCreateCustomer = false
+                viewModel.cerrarFormulario()
                 selectedCustomer = customer
             },
-            onBack = { showCreateCustomer = false },
+            onBack = { viewModel.cerrarFormulario() },
+            borrador = viewModel.borrador,
             alta = altaDelFormulario,
             onAlta = { altaDelFormulario = it },
         )
@@ -401,11 +402,11 @@ private fun PhoneCustomersLayout(
     val estado = estadoDeLaListaDeClientes(cargando = isLoading, hayClientes = customers.isNotEmpty(), texto = searchText)
     var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
     var showMenu by remember { mutableStateOf(false) }
-    var showCreateCustomer by rememberSaveable { mutableStateOf(false) }
+    var showCreateCustomer by viewModel::formularioAbierto
     // El alta que pidió el formulario abierto: misma persistencia que su bandera, y se borra al abrir otro (Codex apps r5).
-    var altaDelFormulario by rememberSaveable { mutableStateOf<Long?>(null) }
+    var altaDelFormulario by viewModel::altaDelFormulario
     val clienteEnEdicion by viewModel.clienteEnEdicion.collectAsState()
-    var clienteActualizado by rememberSaveable { mutableStateOf(false) }
+    var clienteActualizado by viewModel::clienteActualizado
 
     // Edit Customer overlay
     clienteEnEdicion?.let { cliente ->
@@ -429,10 +430,11 @@ private fun PhoneCustomersLayout(
             initialPhone = null,
             initialName = null,
             onCustomerCreated = { customer ->
-                showCreateCustomer = false
+                viewModel.cerrarFormulario()
                 selectedCustomer = customer
             },
-            onBack = { showCreateCustomer = false },
+            onBack = { viewModel.cerrarFormulario() },
+            borrador = viewModel.borrador,
             alta = altaDelFormulario,
             onAlta = { altaDelFormulario = it },
         )
