@@ -65,6 +65,7 @@ fun AnnouncementDialog(
         },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Box(
             modifier = Modifier
                 .width(anchoDeVentana(LocalConfiguration.current.screenWidthDp.toFloat()).dp)

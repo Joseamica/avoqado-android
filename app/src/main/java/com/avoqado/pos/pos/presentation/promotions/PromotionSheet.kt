@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.promotions
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -491,7 +492,7 @@ private fun CourseForComponent(
             androidx.compose.material3.OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
                 Text("Tiempo: ${selected?.label ?: "Elegir tiempo"}")
             }
-            androidx.compose.material3.DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            AvoqadoDropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
                 courses.forEach { course ->
                     androidx.compose.material3.DropdownMenuItem(text = { Text(course.label) }, onClick = { onSelect(course); expanded = false })
                 }

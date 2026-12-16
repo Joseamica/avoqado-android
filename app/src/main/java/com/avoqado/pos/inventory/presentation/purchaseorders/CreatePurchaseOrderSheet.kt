@@ -1,5 +1,6 @@
 package com.avoqado.pos.inventory.presentation.purchaseorders
 
+import com.avoqado.pos.designsystem.components.AvoqadoDatePickerDialog
 import android.os.SystemClock
 import androidx.compose.foundation.background
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -23,7 +24,6 @@ import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -568,7 +568,7 @@ fun CreatePurchaseOrderSheet(
     // MARK: - Date picker dialog
     if (showDatePicker) {
         val datePickerState = rememberDatePickerState()
-        DatePickerDialog(
+        AvoqadoDatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(

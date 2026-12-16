@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.products
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -23,8 +24,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -284,7 +284,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingProduct?.let { product ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingProduct = null },
             title = {
                 Text(text = "Eliminar producto")
@@ -505,7 +505,7 @@ private fun ProductRow(
                 textAlign = TextAlign.End,
             )
 
-            DropdownMenu(
+            AvoqadoDropdownMenu(
                 expanded = showMenu,
                 onDismissRequest = { showMenu = false },
             ) {

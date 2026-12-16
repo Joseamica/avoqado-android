@@ -57,12 +57,9 @@ internal fun confirmaConTecla(key: Key, pin: String, minLength: Int, maxLength: 
     else -> null
 }
 
-/**
- * Hay un teclado de PIN en pantalla: su Enter confirma, aunque las cifras entren tan rápido como una pistola (lo mira
- * `SinDisparosDeLaPistola`, que en las demás ventanas ignora el Enter de un código leído).
- */
+/** Las ventanas con un teclado de PIN: ahí Enter confirma (lo mira `SinDisparosDeLaPistola`, que en las demás no deja pasar ninguno). */
 internal object PinEnPantalla {
-    var cuantos = 0
+    val ventanas = mutableListOf<android.view.View>()
 }
 
 @Composable
@@ -98,9 +95,10 @@ fun PinPadView(
     // en el botón, el foco se quedaba allá y los dígitos ya no entraban (Codex, 4-oct).
     val foco = remember { FocusRequester() }
     LaunchedEffect(pin.isEmpty()) { if (pin.isEmpty()) foco.requestFocus() }
-    DisposableEffect(Unit) {
-        PinEnPantalla.cuantos++
-        onDispose { PinEnPantalla.cuantos-- }
+    val ventana = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(ventana) {
+        PinEnPantalla.ventanas += ventana
+        onDispose { PinEnPantalla.ventanas -= ventana }
     }
 
     fun cambiar(nuevo: String) {

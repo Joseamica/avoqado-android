@@ -34,6 +34,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.giftcards.presentation.enterParaUnBoton
 import com.avoqado.pos.navigation.AvoqadoNavGraph
 import dagger.hilt.android.AndroidEntryPoint
 import com.avoqado.pos.customerdisplay.CustomerDisplayManager
@@ -155,6 +156,8 @@ class MainActivity : FragmentActivity() {
      * TODAS las teclas antes de llegar a un campo. Si el bus reconoce una ráfaga de lector,
      * la tecla se corta aquí para que no ensucie lo que el cajero tenía con foco; si no,
      * sigue su camino normal. Sin lector conectado nunca toma nada.
+     *
+     * Un Enter suelto (un código muy corto, o el que llega tarde) tampoco aprieta el botón con el foco (hz:f28a005c:D9).
      */
     // dispatchKeyEvent es un callback público de Activity. Lint hereda el @RestrictTo de
     // androidx.core.app.ComponentActivity a través de FragmentActivity; la excepción queda
@@ -162,7 +165,7 @@ class MainActivity : FragmentActivity() {
     // https://developer.android.com/reference/android/app/Activity#dispatchKeyEvent(android.view.KeyEvent)
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (lectorHid.procesar(event)) return true
+        if (lectorHid.procesar(event) || enterParaUnBoton(event, currentFocus)) return true
         return super.dispatchKeyEvent(event)
     }
 

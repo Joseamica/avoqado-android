@@ -1,5 +1,6 @@
 package com.avoqado.pos.transactions.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,7 +85,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeEntry
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 
 // MARK: - Responsive metrics
@@ -397,7 +397,7 @@ private fun LoadedDetailView(
                     IconButton(onClick = { showMoreActions = true }) {
                         Icon(Icons.Filled.MoreHoriz, contentDescription = TextosCambio.MAS_OPCIONES)
                     }
-                    DropdownMenu(expanded = showMoreActions, onDismissRequest = { showMoreActions = false }) {
+                    AvoqadoDropdownMenu(expanded = showMoreActions, onDismissRequest = { showMoreActions = false }) {
                         DropdownMenuItem(text = { Text(TextosCambio.IMPRIMIR) }, enabled = !isPrintingReceipt,
                             onClick = { showMoreActions = false; viewModel.printTransactionReceipt(transaction) })
                         DropdownMenuItem(text = { Text(TextosCambio.RECIBO_NUEVO) }, onClick = {

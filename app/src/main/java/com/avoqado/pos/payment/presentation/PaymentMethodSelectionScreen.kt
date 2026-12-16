@@ -388,7 +388,7 @@ fun PaymentMethodSelectionScreen(
             Modifier.fillMaxSize()
                 .focusRequester(foco)
                 .onPreviewKeyEvent { e ->
-                    !hayHojaMixta && ultimoPago == null &&
+                    enWindows && !hayHojaMixta && ultimoPago == null &&
                         e.type == KeyEventType.KeyDown && !e.isCtrlPressed && !e.isAltPressed &&
                         !e.isMetaPressed && !e.isShiftPressed &&
                         if (e.key == Key.C) limpiarMonto()
@@ -1272,6 +1272,9 @@ private fun ManualMethodSheet(
 /**
  * Una tecla sobre «Monto recibido». Mismo criterio que el teclado de la pantalla: el dígito entra
  * como centavos (1→5→0→0→0 = $150.00) y retroceso quita el último. null = la tecla no es de aquí.
+ *
+ * 🔴 Las teclas físicas sólo cuentan en WINDOWS. En ANDROID no hay teclado (founder, 17-nov) y lo único que teclea es la pistola: un
+ * código con «Monto recibido» abierto entraba como efectivo y su Enter cobraba (hz:f28a005c:D9).
  * Prueba: `MontoConTeclaTest`.
  */
 internal fun montoConTecla(cents: Int, caracter: Char?, borrar: Boolean): Int? = when {
@@ -1282,7 +1285,7 @@ internal fun montoConTecla(cents: Int, caracter: Char?, borrar: Boolean): Int? =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomCashSheet(
+internal fun CustomCashSheet(
     totalCents: Int,
     /**
      * F5 en Windows: abre con el total ya puesto, F5 otra vez cobra exacto y la primera tecla lo reemplaza. En Windows
@@ -1304,7 +1307,7 @@ private fun CustomCashSheet(
     val isValid = inputCents >= totalCents
     val changeCents = if (isValid) inputCents - totalCents else 0
 
-    // Teclado físico (POS de Windows, tableta con teclado): sin esto el monto sólo entraba con el
+    // Teclado físico (POS de Windows): sin esto el monto sólo entraba con el
     // mouse. Mismo patrón que `PinPadView`. La hoja abre su propia ventana: se pide el foco al abrir.
     // Un clic en un botón de la pantalla se lleva el foco, pero sigue DENTRO de esta columna, así que
     // `onPreviewKeyEvent` (de padre a hijo) sigue viendo las teclas.
@@ -1324,19 +1327,13 @@ private fun CustomCashSheet(
                 .focusable()
                 .sinTeclasDeClic(enWindows)
                 .onPreviewKeyEvent { e ->
-                    // Enter es SÓLO de esta hoja, también al soltarlo: si no, el botón del teclado que quedó con el
-                    // foco tras un clic se «pica» con el Enter y teclea un dígito de más (prueba de escena, 19-oct).
+                    if (!enWindows) return@onPreviewKeyEvent false   // ver `montoConTecla`
                     // El monto se mide al momento, no con `isValid`: una cifra y la tecla que cobra pueden llegar en el
                     // mismo despacho, antes de recomponer (Codex r4 #3).
                     val alcanza = inputCents >= totalCents
                     val conModificador = e.isCtrlPressed || e.isAltPressed || e.isMetaPressed || e.isShiftPressed
-                    // Fuera de Windows (tableta con teclado); en Windows Enter ni llega aquí.
-                    if (e.key == Key.Enter || e.key == Key.NumPadEnter) {
-                        if (e.type == KeyEventType.KeyDown && alcanza && !totalSugerido) onConfirm(inputCents)
-                        return@onPreviewKeyEvent true
-                    }
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    if (enWindows && e.key == Key.F5 && !conModificador) {
+                    if (e.key == Key.F5 && !conModificador) {
                         if (totalSugerido) onConfirm(totalCents)
                         else if (alcanza) onConfirm(inputCents)
                         return@onPreviewKeyEvent true

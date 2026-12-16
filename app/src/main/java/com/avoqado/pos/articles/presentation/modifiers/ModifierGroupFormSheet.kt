@@ -16,7 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -91,7 +91,7 @@ fun ModifierGroupFormSheet(
     // MARK: - Delete modifier confirmation dialog
     if (showDeleteModifierDialog != null) {
         val index = showDeleteModifierDialog!!
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { showDeleteModifierDialog = null },
             title = { Text("Eliminar modificador") },
             text = { Text("Ya no se ofrecerá al vender. Las ventas y los reportes anteriores no cambian. Puedes volver a activarlo desde la lista de modificadores.") },
