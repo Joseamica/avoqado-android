@@ -25,7 +25,10 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.domain.PaymentOverlayState
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
+import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.TrabajoPendiente
+import com.avoqado.pos.printing.presentation.AvisoDeComandaPendiente
+import com.avoqado.pos.printing.presentation.AvisosDeComanda
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.TicketPlan
@@ -152,7 +155,7 @@ class AvisoDeComandaEnElPlanoRealTest {
         avisos(1)
         runOnIdle { libreta.soltarSi(libreta.pendientes.value.first().trabajo!!) }
         avisos(0)
-        onNodeWithText("Ya no está pendiente la comanda de: Mesa 5").assertExists()
+        onNodeWithText("Ya no está pendiente la comanda de: Mesa 5 · folio A1").assertExists()
         onNodeWithText("Hay otra comanda sin salir.").assertExists()
         onAllNodesWithText("Ya la canté").assertCountEquals(0)
         onNodeWithText("Ver la que falta").performClick()
@@ -161,6 +164,32 @@ class AvisoDeComandaEnElPlanoRealTest {
         cantarla()
         avisos(0)
         assertEquals(emptyList(), libreta.pendientes.value)
+    }
+
+    /**
+     * hz:4268d38a:D2. En Cobrar, la que no está en la libreta puede esperar turno detrás de otra: aunque no se vea, sigue deteniendo el
+     * bloqueo, porque el relevo tras él borraría su único rastro.
+     */
+    @Test fun `la que espera turno fuera de la libreta tambien detiene el bloqueo`() = runComposeUiTest {
+        banco.preparar()
+        PantallaDelPos.marcarArranqueDecidido()
+        val libreta = Escritorio.inyector.getInstance(ComandasPendientesStore::class.java)
+        libreta.cargar("v1")
+        val replay = Escritorio.inyector.getInstance(ReplayDeComandasPendientes::class.java)
+        val deComanda = AvisosDeComanda(libreta, replay, CoroutineScope(Dispatchers.Unconfined))
+        val antes = PantallaDelPos.ventanasAbiertas.value
+        setContent {
+            ConfiguracionDeAndroid(1280.dp, 800.dp) { AvoqadoTheme(darkTheme = false) { AvisoDeComandaPendiente(deComanda) } }
+        }
+        runOnIdle { libreta.guardar(noSalio("En tienda")) }
+        avisos(1)
+        assertEquals(antes, PantallaDelPos.ventanasAbiertas.value)
+
+        runOnIdle { deComanda.avisarSinTrabajo(EstadoDeComanda.NoSalio(listOf("Postres"), "sin impresora", "B2")) }
+        avisos(1) // la que se lee no cambió
+        assertEquals(antes + 1, PantallaDelPos.ventanasAbiertas.value)
+        cantarla()
+        onNodeWithText("No salió la comanda de: Postres · folio B2").assertExists()
     }
 
     @Test fun `espera mientras el plano entra o sale de la pantalla`() = runComposeUiTest {

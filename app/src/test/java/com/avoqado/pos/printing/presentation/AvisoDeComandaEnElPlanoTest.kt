@@ -41,7 +41,7 @@ class AvisoDeComandaEnElPlanoTest {
     })
     private val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
     /** Al primer uso, no al construir la prueba: `viewModelScope` necesita el Main que pone la regla. */
-    private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).also { it.reloj = { hora } } }
+    private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).avisosDeComanda.also { it.reloj = { hora } } }
     private var hora = 10_000L
 
     /** Se pinta y el mesero la lee. */
