@@ -108,6 +108,14 @@ interface ApiService {
         @Body request: com.avoqado.pos.loyalty.data.WalletScanRequest,
     ): com.avoqado.pos.loyalty.data.WalletScanResponse
 
+    /** hz:797e1cc9:D2: lo mismo que el escaneo, de una clienta que la caja ya eligió por nombre (sin su nombre: la caja lo tiene). */
+    @GET("mobile/venues/{venueId}/customers/{customerId}/stamp-card/checkout")
+    suspend fun tarjetaParaCobrar(
+        @Path("venueId") venueId: String,
+        @Path("customerId") customerId: String,
+        @Query("acceptsComboRewards") acceptsComboRewards: Boolean,
+    ): com.avoqado.pos.loyalty.data.WalletScanResponse
+
     // MARK: - Products
 
     @GET("dashboard/venues/{venueId}/products")

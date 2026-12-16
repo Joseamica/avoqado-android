@@ -241,4 +241,31 @@ class CajaAbreSinEsperarAlServidorTest {
         esperar("no avisó") { vm.errorMessage.value != null }
         assertEquals("No se registró la entrada: no hay una caja abierta.", vm.errorMessage.value)
     }
+    /**
+     * hz:133bb4b6:D3 (visto en la SAMSUNG, 15-dic): la entrada hecha sin red vuelve con 403 mientras Caja está abierta. La tarjeta
+     * «Un movimiento no se registró» sólo salía al salir y volver a entrar; la cajera podía cerrar sin anotar ese movimiento.
+     */
+    @Test
+    fun `P1 la entrada que el servidor rechaza con Caja abierta sale en la tarjeta sin volver a entrar`() {
+        val dao = conCajaAbierta()
+        var hayRed = false
+        val repo = repositorio("/pay-in", dao) {
+            if (!hayRed) throw UnknownHostException("sin red")
+            403 to """{"success":false,"message":"No tienes permiso para registrar entradas."}"""
+        }
+        val vm = pantalla(repo)
+        vm.esperarSuTrabajo()
+        vm.addPayIn(1_000, "Cambio")
+        vm.esperarSuTrabajo() // la entrada y su relectura terminaron: nada más relee la caja por su cuenta
+        assertEquals(51_000, vm.expectedAmountCents.value)
+        assertEquals(emptyList<Any>(), vm.rechazadas.value)
+
+        hayRed = true
+        runBlocking { repo.reproducirPendientes() } // el sincronizador, con la pantalla abierta
+        assertEquals("el aparato no la marcó rechazada", listOf("PAY_IN"), repo.operacionesRechazadas().map { it.kind })
+        vm.alCambiarLasMarcas() // lo que hace la pantalla cuando cambia el cajón
+        vm.esperarSuTrabajo()
+
+        assertEquals("la tarjeta del rechazo no salió con Caja abierta", listOf("PAY_IN"), vm.rechazadas.value.map { it.kind })
+    }
 }

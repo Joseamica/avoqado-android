@@ -33,6 +33,12 @@ class TableSession @Inject constructor() {
      */
     val botonesQuitados = MutableStateFlow(emptySet<String>())
 
+    /**
+     * hz:ffa5d034:D4: rondas confirmadas que una lectura buena de su cuenta ya reflejó: lo que esa cuenta no trajo, otra caja lo anuló. Aquí
+     * y no en la pantalla por lo mismo de arriba: al reabrir la mesa, el borrador todavía lo trae.
+     */
+    var rondasYaLeidas = emptySet<String>()
+
     enum class Mode { ORDERING, PAYING }
 
     data class Active(

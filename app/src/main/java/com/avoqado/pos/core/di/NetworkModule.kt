@@ -66,6 +66,7 @@ object NetworkModule {
         fotosDeMesas: com.avoqado.pos.core.data.sync.FotosDeMesas,
     ): OkHttpClient {
         val logging = registroDeRed(BuildConfig.DEBUG)
+        tokenRefreshAuthenticator.encabezadosDelAparato = deviceHeadersInterceptor // la liga a otra sucursal registra el aparato
 
         // Nace del cliente base compartido (ver ConexionesCompartidas): el refresco de sesión reusa estas conexiones.
         return com.avoqado.pos.core.data.network.ConexionesCompartidas.base.newBuilder()
@@ -79,7 +80,7 @@ object NetworkModule {
             // los headers X-Device-* para que el server registre este aparato en el
             // venue. Si falla, el request sigue sin ellos — nunca bloquea un cobro.
             .addInterceptor(deviceHeadersInterceptor)
-            .addInterceptor(ForbiddenInterceptor(errorNotifier, managerOverrideCoordinator) { secureStorage.siSigueLaGeneracion(it) })
+            .addInterceptor(ForbiddenInterceptor(errorNotifier, managerOverrideCoordinator, secureStorage::sucursalPorLigar) { secureStorage.siSigueLaGeneracion(it) })
             .addInterceptor(ConnectivityInterceptor(connectivityMonitor))
             .addInterceptor(logging)
             .addNetworkInterceptor(com.avoqado.pos.core.data.sync.InterceptorDePrecioQ16)

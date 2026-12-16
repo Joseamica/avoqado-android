@@ -1052,6 +1052,7 @@ class SecureStorage @Inject constructor(
             .putString(KEY_USER_FIRST_NAME, firstName)
             .putString(KEY_USER_LAST_NAME, lastName)
             .putString(KEY_VENUE_ID, venueId)
+            .remove(KEY_SUCURSAL_POR_LIGAR) // el login ya da un token de esta sucursal
             .putString(KEY_VENUE_NAME, venueName)
             .putString(KEY_VENUE_SLUG, venueSlug)
             .putString(KEY_VENUE_TIMEZONE, venueTimezone)
@@ -1257,6 +1258,8 @@ class SecureStorage @Inject constructor(
         if (userId == null) return false
         prefs.edit()
             .putString(KEY_VENUE_ID, venue.id)
+            // hz:fa9f0001:D3: el token sigue en la anterior hasta que la liga salga (Codex r3 #7: en disco, sobrevive a un reinicio).
+            .putString(KEY_SUCURSAL_POR_LIGAR, venue.id)
             .putString(KEY_VENUE_NAME, venue.name)
             .putString(KEY_VENUE_SLUG, venue.slug)
             .putString(KEY_VENUE_TIMEZONE, venue.timezone)
@@ -1286,6 +1289,20 @@ class SecureStorage @Inject constructor(
         com.avoqado.pos.core.util.VenueTimeZone.set(venue.timezone)
         generacion++
         return true
+    }
+
+    /**
+     * hz:fa9f0001:D3 (dirección A): tras un cambio de sucursal el token sigue ligado a la anterior. `sync/intents` compara la sucursal de la
+     * URL con la del token: la cola de Mesas no manda hasta que la liga salga bien ([marcarLigada]). En disco (Codex r3 #7): si la app se
+     * reinicia sin internet, al volver la red se liga antes de mandar. Lo borran el login y la salida (su token ya es de su sucursal).
+     */
+    @Synchronized
+    fun sucursalPorLigar(): Boolean = prefs.getString(KEY_SUCURSAL_POR_LIGAR, null).let { it != null && it == venueId }
+
+    /** La liga de la sesión [sello] salió bien (el SERVIDOR devolvió y aquí se guardó el token de la sucursal vigente). */
+    @Synchronized
+    fun marcarLigada(sello: Long) {
+        if (generacion == sello && sucursalPorLigar()) prefs.edit().remove(KEY_SUCURSAL_POR_LIGAR).apply()
     }
 
     fun saveBiometricCredentials(
@@ -1341,6 +1358,7 @@ class SecureStorage @Inject constructor(
             .remove(KEY_USER_LAST_NAME)
             .remove(KEY_USER_ROLE)
             .remove(KEY_VENUE_ID)
+            .remove(KEY_SUCURSAL_POR_LIGAR)
             .remove(KEY_VENUE_NAME)
             .remove(KEY_VENUE_SLUG)
             .remove(KEY_VENUE_TIMEZONE)
@@ -1509,6 +1527,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_USER_LAST_NAME = "userLastName"
         private const val KEY_USER_ROLE = "userRole"
         private const val KEY_VENUE_ID = "venueId"
+        private const val KEY_SUCURSAL_POR_LIGAR = "sucursalPorLigar"
         private const val KEY_VENUE_NAME = "venueName"
         private const val KEY_VENUE_SLUG = "venueSlug"
         private const val KEY_VENUE_TIMEZONE = "venueTimezone"

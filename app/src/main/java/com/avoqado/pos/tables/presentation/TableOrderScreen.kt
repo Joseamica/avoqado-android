@@ -1032,7 +1032,8 @@ fun TableOrderScreen(
 
 
     courseMenuTarget?.let { (course, label) ->
-        val count = check?.items?.filter { it.course == course }?.sumOf { it.quantity } ?: 0
+        val count = (check?.items?.filter { it.course == course }?.sumOf { it.quantity } ?: 0) +
+            viewModel.porSincronizarDelTiempo(course).sumOf { it.item.quantity }
         val perProduct = check?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true
         AvoqadoDialog(
             title = label,
@@ -1239,6 +1240,7 @@ fun TableOrderScreen(
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id == session?.orderId }?.items.orEmpty(),
                     queuedLines.map { it.item }, subtotal),
                 renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item }, subtotal),
+                descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),
                 orderDiscount = if (desglosable) {
                     com.avoqado.pos.pos.data.model.Discount(
                         id = "order-discount",
@@ -1811,7 +1813,7 @@ internal fun TableCheckPanel(
                 rondasRechazadas.any { linea.externalId?.startsWith("sync:$it:") == true }
             }
             if (porSincronizar.isNotEmpty()) {
-                QueuedRoundsCard(queuedLines = porSincronizar)
+                QueuedRoundsCard(queuedLines = porSincronizar, onCourseMenu = onCourseMenu)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
             }
             if (lineasRechazadas.isNotEmpty()) {
@@ -1995,6 +1997,28 @@ internal fun TableCheckPanel(
 internal fun cuentaSinNadaALaVista(cuentaCompletaAqui: Boolean, renglonesALaVista: Int, cargando: Boolean): Boolean =
     !cuentaCompletaAqui && renglonesALaVista == 0 && !cargando
 
+@Composable
+private fun EncabezadoDelTiempo(label: String, onMenu: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        // Menú por tiempo de Square: ¡Listo! / Repetir.
+        Icon(
+            Icons.Filled.MoreHoriz,
+            contentDescription = "Acciones del tiempo",
+            modifier = Modifier
+                .size(20.dp)
+                .clickable(onClick = onMenu),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
 /** Sent blocks: agrupados por RONDA (course + hora de envío), divisor negro entre grupos. */
 @Composable
 private fun SentCard(
@@ -2030,24 +2054,7 @@ private fun SentCard(
             Column(modifier = Modifier.padding(AvoqadoTheme.spacing.md)) {
                 val sentAt = key.second
                 val label = items.firstOrNull()?.serviceCourse?.label ?: course ?: "Inmediato"
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    // Menú por tiempo de Square: ¡Listo! / Repetir.
-                    Icon(
-                        Icons.Filled.MoreHoriz,
-                        contentDescription = "Acciones del tiempo",
-                        modifier = Modifier
-                            .size(20.dp)
-                            .clickable { onCourseMenu(course, label) },
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+                EncabezadoDelTiempo(label) { onCourseMenu(course, label) }
                 sentAt?.let {
                     Text(
                         text = if (items.any { item -> item.serviceCourse?.preparationVersion == 1 })
@@ -2415,7 +2422,8 @@ internal fun ReadOnlyOwnershipBanner(ownerName: String?, puedeCobrar: Boolean = 
 /** Rondas enviadas SIN red: ya se imprimieron en cocina y viven en el outbox.
  *  Relojito, nunca error — offline es estado normal, no falla. */
 @Composable
-internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>, rechazada: Boolean = false) {
+internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>, rechazada: Boolean = false,
+    onCourseMenu: (String?, String) -> Unit = { _, _ -> }) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2445,43 +2453,54 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
                 color = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        queuedLines.forEach { line ->
-            Row(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "${line.item.quantity}× ${line.item.name}" + (com.avoqado.pos.tables.data.kitchenCourseLabel(line.item.serviceCourse, line.course)?.let { " · $it" } ?: ""),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    line.item.modifiersSummaryEnCaja?.let {
-                        Text(
-                            text = it,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    // La nota («sin aceite») también se ve mientras la ronda espera la red, igual que antes y después de enviarla.
-                    line.item.itemNote?.takeIf { it.isNotBlank() }?.let {
-                        Text(
-                            text = "Nota: $it",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color(0xFFFF9500),
-                        )
-                    }
-                    if (line.item.isCortesia) {
-                        Text(
-                            text = "Cortesía" + (line.item.cortesiaReason?.let { " · $it" } ?: ""),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
+        // hz:ffa5d034:D4: cada tiempo trae el mismo «…» que lo ya enviado. Sin él, lo rechazado y lo que se libera por producto.
+        val (conMenu, sinMenu) = queuedLines.partition { !rechazada && it.item.serviceCourse?.preparationVersion != 1 }
+        conMenu.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
+            val label = lines.first().item.serviceCourse?.label ?: course ?: "Inmediato"
+            EncabezadoDelTiempo(label) { onCourseMenu(course, label) }
+            lines.forEach { QueuedLineRow(it, conTiempo = false) }
+        }
+        sinMenu.forEach { QueuedLineRow(it) }
+    }
+}
+
+@Composable
+private fun QueuedLineRow(line: TableOrderViewModel.PendingLine, conTiempo: Boolean = true) {
+    Row(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "${line.item.quantity}× ${line.item.name}" +
+                    (com.avoqado.pos.tables.data.kitchenCourseLabel(line.item.serviceCourse, line.course)?.takeIf { conTiempo }?.let { " · $it" } ?: ""),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            line.item.modifiersSummaryEnCaja?.let {
                 Text(
-                    text = centsDisplay(line.item.totalPrice),
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            // La nota («sin aceite») también se ve mientras la ronda espera la red, igual que antes y después de enviarla.
+            line.item.itemNote?.takeIf { it.isNotBlank() }?.let {
+                Text(
+                    text = "Nota: $it",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color(0xFFFF9500),
+                )
+            }
+            if (line.item.isCortesia) {
+                Text(
+                    text = "Cortesía" + (line.item.cortesiaReason?.let { " · $it" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+        Text(
+            text = centsDisplay(line.item.totalPrice),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

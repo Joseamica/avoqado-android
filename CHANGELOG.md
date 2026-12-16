@@ -15,6 +15,12 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Mesas · el plano avisa «No salió la comanda» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D1).** Si el mesero manda la ronda (o marcha un
+  tiempo), regresa al plano y la impresora de cocina no contesta, el aviso le sale ahí mismo, con «Volver a imprimir» y «Ya la canté».
+  Antes sólo se veía en Cobrar. En los dos lados dice también qué trae la comanda («2× Taco, 1× Agua») y si falta lo de otra estación.
+  Con varias, la que se lee no cambia sola: si deja de estar pendiente, dice «Ya no está pendiente la comanda de: Mesa 5» y la siguiente
+  se ve al tocar «Ver la que falta». Tocar afuera sólo lo esconde: la caja sigue intentando. Con la pantalla bloqueada, espera a que
+  alguien entre. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Corte que cuadra con el banco (ANDROID y WINDOWS, tarjeta hz:80ad6cb1:D1).** Si la sucursal lo prende en el panel (viene apagado), el
   corte de caja y el «Corte parcial», en pantalla, papel y reimpresión, salen en tres partes: «Efectivo», «Lo deposita Avoqado» (lo que
   cobraron las terminales de Avoqado y lo cobrado en línea, antes de comisiones) y «Otras formas de pago», cada una con su nombre. Así la
@@ -53,6 +59,21 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Una comanda con nombre largo ya sale en rollos de 58 y 80 mm (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Si «Mesa 10 · ¡MARCHAR
+  Plato fuerte!» (o el nombre de una cuenta) no cabía en un renglón, la hoja completa fallaba en cada intento. Ahora baja al siguiente.
+- **«¡Marchando…!» ya no sale si la cocina no imprimió (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Al tocar «¡MARCHAR!» en un
+  tiempo de la mesa, la app imprimía una vez, no miraba si la hoja había salido y siempre decía «¡Marchando…!». Ahora lo dice sólo
+  cuando salió. Si la impresora no contesta, avisa «Todavía no sale la comanda de: Cocina» y sigue insistiendo un par de minutos; si no salió,
+  dice «No salió la comanda de: Cocina» y la guarda para imprimirla cuando la impresora vuelva, igual que una ronda. Regresar al plano
+  no la cancela, y tocar otra vez mientras va en camino no saca otra hoja. La hoja queda guardada antes de imprimir: si la app se cierra,
+  sale al volver a abrirla. Cada toque manda el tiempo completo, como siempre, y ahora la hoja lo dice: «TIEMPO COMPLETO · 14:07». La que sale
+  tarde dice «ATRASADA · se pidió a las 14:07», y un toque nuevo ocupa el lugar de la pendiente: la caja no repite las dos. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **«¡MARCHAR!» ya funciona con lo que sigue «Por sincronizar» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D4).** Sin internet, la ronda salía
+  en cocina pero su tiempo no traía el «…», y no se podía marchar hasta que volviera la red. Ahora la tarjeta «Por sincronizar — enviado a
+  cocina» va por tiempo, cada uno con su «…»: «¡MARCHAR!» imprime la hoja con el folio, los platillos, las notas y la estación de su ronda, y
+  «Repetir» los copia a lo que falta por enviar. Un platillo que ya llegó a la cuenta no sale dos veces. No se marcha lo que el servidor
+  rechazó ni lo que se libera por producto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea, de Uber y de Rappi en todas las impresoras de cocina (hz:d97109a2:D7).** Con dos impresoras de cocina en la
   caja y sin estaciones en el panel, la comanda sale una vez en cada una (antes, sólo en la primera). Si en una no sale el pedido en línea,
   en cualquier pantalla se ve «El pedido #17 no salió en Barra. Revisa la impresora.» con «Reimprimir» y «Entendido». «Reimprimir», también

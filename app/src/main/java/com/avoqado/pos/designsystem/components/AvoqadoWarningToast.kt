@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -92,6 +94,11 @@ fun AvoqadoWarningToast(
      * Mismo aviso, en gris y con el wifi tachado, como el «Sin conexión» de la pantalla de cobro.
      */
     sinRed: Boolean = false,
+    /**
+     * hz:ffa5d034:D1: `true` = salió solo y puede quedarse horas sin que nadie lo toque: no impide que la pantalla se bloquee. Sólo
+     * para quien se quita con `PantallaDelPos.avisosEsperan`; si no, quedaría encima del candado.
+     */
+    dejaBloquear: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
     val esAccionable = (primaryLabel != null && onPrimary != null) || secondaryLabel != null
@@ -118,7 +125,7 @@ fun AvoqadoWarningToast(
     )
 
     // Un aviso ámbar se lee antes de seguir: con él encima, las teclas de la pantalla esperan (Windows).
-    BarreraDeAtajos()
+    BarreraDeAtajos(cuentaComoVentana = !dejaBloquear)
     Dialog(
         onDismissRequest = { (onCerrarSinResolver ?: onDismiss)() },
         properties = DialogProperties(
@@ -176,7 +183,8 @@ fun AvoqadoWarningToast(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
+                        // Un texto largo se desplaza: los botones de abajo nunca se quedan fuera de la pantalla.
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     )
                 }
 

@@ -63,9 +63,11 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.printing.data.EstadoDeComanda
+import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
+import com.avoqado.pos.loyalty.data.tituloDelPremio
 import com.avoqado.pos.loyalty.data.ventaCalifica
 import com.avoqado.pos.loyalty.domain.TextosDelSello
 import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsViewModel
@@ -448,11 +450,8 @@ fun CheckoutScreen(
     val sellosViewModel: com.avoqado.pos.customers.presentation.CustomerStampsViewModel =
         hiltViewModel(key = "sellos-del-carrito")
     val estadoDeSellos by sellosViewModel.estado.collectAsState()
+    val premiosDelCliente by sellosViewModel.premiosPorCobrar.collectAsState()
     val conexionParaSellos by cartViewModel.conexionConAvoqado.collectAsState(initial = true)
-    // También con la conexión: al volver la red, «Sellos: sin conexión» no se queda pegado hasta cambiar de cliente.
-    LaunchedEffect(selectedCustomer?.id, conexionParaSellos) {
-        selectedCustomer?.id?.let(sellosViewModel::cargar) ?: sellosViewModel.olvidarCliente()
-    }
     val sellosDelCliente = com.avoqado.pos.customers.presentation.sellosEnElCarrito(estadoDeSellos)
     // Membresías: a credit-pack sale needs a customer; grant captured at charge time.
     var showPackCustomerRequired by remember { mutableStateOf(false) }
@@ -497,6 +496,18 @@ fun CheckoutScreen(
     var areaTicketAddedCount by remember { mutableStateOf<Int?>(null) }
     // La tarjeta digital que el cajero acaba de escanear, si escaneó una.
     var scannedCustomerCard by remember { mutableStateOf<com.avoqado.pos.loyalty.data.WalletScanResponse?>(null) }
+    // hz:797e1cc9:D2: el premio que la cajera tocó con la clienta elegida por nombre. Se lee ahora, para ESA clienta y ESA venta.
+    var premioTocado by remember { mutableStateOf<PremioTocado?>(null) }
+    val cancelacionesPendientes by paymentFlowViewModel.cancelacionesPendientes.collectAsState()
+    // También con la conexión: al volver la red, «Sellos: sin conexión» no se queda pegado hasta cambiar de cliente.
+    // D2: y con otra venta, al cerrar «Clientes» (pudo re-elegir a la misma), al salir del cobro y al terminar una cancelación de fondo:
+    // un premio pudo ganarse, gastarse o volver. Con «Clientes» o el cobro encima no se lee: se lee al cerrarlos.
+    LaunchedEffect(
+        selectedCustomer?.id, conexionParaSellos, cartState.identidadDeVenta, showCustomersSheet, showPaymentFlow, cancelacionesPendientes.size,
+    ) {
+        if (showCustomersSheet || showPaymentFlow) return@LaunchedEffect
+        selectedCustomer?.id?.let { sellosViewModel.cargar(it, enElCarrito = true) } ?: sellosViewModel.olvidarCliente()
+    }
     var showSplitPayment by remember { mutableStateOf(false) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).
@@ -769,6 +780,15 @@ fun CheckoutScreen(
         areaOperationsState.issuing -> "Emitiendo vale…"
         areaOperationsState.issueWorkspace -> "Emitir vale ${cartState.totalDisplay}"
         else -> null
+    }
+
+    val admitePremio = com.avoqado.pos.customers.presentation.ventaAdmitePremio(
+        cartState, yaTieneOrden = isTablePaying || cartViewModel.hayVentaAMedias(), emiteVale = etiquetaDelVale != null,
+    )
+    val premioPorVer = com.avoqado.pos.customers.presentation.textoDePremiosPorCobrar(premiosDelCliente)?.takeIf { admitePremio }?.let { texto ->
+        com.avoqado.pos.pos.presentation.cart.PremioPorVer(texto) {
+            cartViewModel.selectedCustomer.value?.let { premioTocado = PremioTocado(it.id, cartViewModel.cartState.value.identidadDeVenta) }
+        }
     }
 
     fun runPrimaryAction(closePhoneCart: Boolean = false) {
@@ -1050,6 +1070,7 @@ fun CheckoutScreen(
                         onCustomerRemove = { cartViewModel.setSelectedCustomer(null) },
                         clienteQuitable = !cartViewModel.hayVentaAMedias(),
                         sellosDelCliente = sellosDelCliente,
+                        premioPorVer = premioPorVer,
                         staffName = cartState.selectedStaffName,
                         onStaffTap = {
                             cartViewModel.fetchStaff()
@@ -1680,6 +1701,7 @@ fun CheckoutScreen(
             onCustomerRemove = { cartViewModel.setSelectedCustomer(null) },
             clienteQuitable = !cartViewModel.hayVentaAMedias(),
             sellosDelCliente = sellosDelCliente,
+            premioPorVer = premioPorVer,
             referralCode = referralCodeState,
             referralUiState = referralUiState,
             customerSelectedForReferral = selectedCustomer != null,
@@ -1761,6 +1783,7 @@ fun CheckoutScreen(
             // La tarjeta de un cliente leída antes de que el cajero eligiera otro no se aplica (abajo): no cierra nada (Codex r3 #1).
             val seAplica = result !is ScannedBarcodeResult.CustomerCardFound || tarjetaSigueVigente()
             if (seAplica) {
+                premioTocado = null // D2 (Codex código r2 #1): lo leído manda; el aviso del premio no se queda encima ni debajo
                 cartViewModel.cerrarHojas()
                 if (!isTablet && !abreLaFicha) selectedProduct = null
             }
@@ -1923,13 +1946,34 @@ fun CheckoutScreen(
         }
     }
 
+    // hz:797e1cc9:D2: el aviso del premio se abre AL TOCAR y se llena con la respuesta: mientras lee no se puede abrir otra cosa encima ni
+    // cambiar la venta (Codex código r1 #1 y #2); con la X se sigue cobrando. Vive sólo mientras sea de ESA clienta, ESA venta y la venta
+    // admita un premio; si no (o si se escaneó una tarjeta), se suelta.
+    val premioAbierto = premioTocado?.takeIf {
+        scannedCustomerCard == null && !showPaymentFlow && admitePremio &&
+            tarjetaLeidaSeAplica(it.clienteId, it.venta, selectedCustomer?.id, cartState.identidadDeVenta)
+    }
+    LaunchedEffect(premioTocado?.clienteId, premioTocado?.venta, premioAbierto != null) {
+        if (premioAbierto == null) { premioTocado = null; return@LaunchedEffect }
+        val leida = cartViewModel.leerTarjetaDe(premioAbierto.clienteId)
+        premioTocado = premioTocado.conLectura(premioAbierto, leida)
+        // El renglón se pone al día con lo que se acaba de leer (otra caja pudo usar uno; r1 #4, r2 #2).
+        if (leida is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.Leida) {
+            sellosViewModel.premiosLeidos(premioAbierto.clienteId, leida.tarjeta.pendingRewardsTotal ?: leida.tarjeta.rewardsToClaim.size)
+        }
+    }
+
     // Unknown barcode confirmation dialog
-    // La tarjeta digital de un cliente, recién escaneada.
+    // La tarjeta digital de un cliente, recién escaneada (o la que se abre al tocar su premio, D2: [premioAbierto]).
     //
     // 🔴 Se usa el MISMO `AvoqadoDialog` que los otros avisos del escáner, a propósito:
     // un componente propio para esto haría que el cajero tenga que aprender otra cosa
     // en el momento de más prisa del mostrador.
-    scannedCustomerCard?.let { tarjeta ->
+    (scannedCustomerCard ?: premioAbierto?.tarjeta(selectedCustomer?.name))?.let { tarjeta ->
+        val cerrar = { scannedCustomerCard = null; premioTocado = null }
+        // D2: todavía sin respuesta, o con el motivo por el que no se pudo leer.
+        val leyendo = premioAbierto != null && premioAbierto.lectura == null
+        val sinLeer = (premioAbierto?.lectura as? com.avoqado.pos.loyalty.data.LecturaDeTarjeta.SinLeer)?.motivo
         val cliente = tarjeta.customer
         val nombre = listOfNotNull(cliente?.firstName, cliente?.lastName)
             .filter { it.isNotBlank() }
@@ -1971,7 +2015,11 @@ fun CheckoutScreen(
                 tarjeta.stampThisSale, califica = ventaCalifica(tarjeta.earnRule, cartState.items), puedeQuedarSinSello = sinSello,
             )?.let { " · $it" } ?: ""
         }
-        val detalle = if (premio != null) {
+        val detalle = if (leyendo) {
+            "Leyendo su premio…"
+        } else if (sinLeer != null) {
+            sinLeer.avisoDelPremio
+        } else if (premio != null) {
             // El premio se dice PRIMERO: es lo único que el cajero tiene que accionar,
             // y si va después del avance se lo salta.
             (if (premios.size > 1) "🎁 Tiene premios por cobrar: " + com.avoqado.pos.loyalty.data.unirNombres(premios.map { it.rewardLabel })
@@ -1988,10 +2036,12 @@ fun CheckoutScreen(
         }
 
         AvoqadoDialog(
-            title = nombre,
+            title = sinLeer?.tituloDelPremio ?: nombre,
             description = detalle,
-            onDismiss = { scannedCustomerCard = null },
-            actionButton = {
+            onDismiss = cerrar,
+            // D2 (visto en la D3): mientras lee no hay botón, se cierra con la X. Un «Cancelar» quedaba donde después sale «Aplicar …», y el
+            // toque que llegaba junto con la respuesta aplicaba el premio.
+            actionButton = if (leyendo) null else ({
                 // 🔴 Con premio, el botón principal es APLICARLO. El cajero tiene al
                 // cliente enfrente y una fila detrás: si la acción que importa está
                 // escondida detrás de un "Listo", no ocurre.
@@ -2006,7 +2056,7 @@ fun CheckoutScreen(
                                 text = com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(p, premios),
                                 onClick = {
                                     cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
-                                    scannedCustomerCard = null
+                                    cerrar()
                                 },
                                 fullWidth = true,
                             )
@@ -2014,12 +2064,12 @@ fun CheckoutScreen(
                     }
                 } else {
                     PrimaryButton(
-                        text = "Listo",
-                        onClick = { scannedCustomerCard = null },
+                        text = if (sinLeer != null) "Entendido" else "Listo",
+                        onClick = cerrar,
                         fullWidth = true,
                     )
                 }
-            },
+            }),
         ) {}
     }
 
@@ -2224,18 +2274,13 @@ fun CheckoutScreen(
     val avisoDeComandaFueraDelCobro by paymentFlowViewModel.comandaWarning.collectAsState()
     val reintentandoFueraDelCobro by paymentFlowViewModel.reintentandoComandaManualmente.collectAsState()
     (avisoDeComandaFueraDelCobro as? EstadoDeComanda.NoSalio)?.takeIf { !showPaymentFlow }?.let { aviso ->
-        AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
-            subtitle = aviso.causa ?: "La impresora no respondió.",
-            // Sin trabajo pendiente no hay nada que reenviar: el botón quedaría muerto.
-            primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
-            onPrimary = { paymentFlowViewModel.reintentarComanda() }.takeIf { aviso.trabajo != null },
-            primaryLoading = reintentandoFueraDelCobro,
-            secondaryLabel = "Ya la canté",
+        com.avoqado.pos.printing.presentation.AvisoDeComandaQueNoSalio(
+            aviso = aviso,
+            reintentando = reintentandoFueraDelCobro,
+            onVolverAImprimir = { paymentFlowViewModel.reintentarComanda() },
             // D1: con el aviso que se PINTÓ, no el que haya en la libreta al tocar (pudo llegar otra comanda).
-            onDismiss = { paymentFlowViewModel.clearComandaWarning(aviso) },
-            // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
-            onCerrarSinResolver = { paymentFlowViewModel.ocultarAvisoDeComanda(aviso) },
+            onYaLaCante = { paymentFlowViewModel.clearComandaWarning(aviso) },
+            onOcultar = { paymentFlowViewModel.ocultarAvisoDeComanda(aviso) },
         )
     }
 
@@ -2448,6 +2493,8 @@ fun CheckoutScreen(
                 onPaymentCommitted = { completion ->
                     if (completion.conSaldo) {
                         cuentaConSaldoPendiente = completion.orderId?.takeIf { completion.remainingBalanceCents > 0 }
+                        // hz:86fd7984:D1: pagada completa con saldo, la venta sugerida también cuenta; un abono todavía no.
+                        if (completion.remainingBalanceCents == 0) completion.orderId?.let { upsellViewModel.onOrderPaid(it) }
                         return@PaymentFlowScreen
                     }
                     // 🔴 DINERO. Quedó saldo ⇒ la venta SIGUE VIVA contra la MISMA
@@ -3082,6 +3129,7 @@ private fun IPhoneCartSheet(
     onCustomerRemove: () -> Unit,
     clienteQuitable: Boolean,
     sellosDelCliente: String? = null,
+    premioPorVer: com.avoqado.pos.pos.presentation.cart.PremioPorVer?,
     referralCode: String = "",
     referralUiState: com.avoqado.pos.referrals.presentation.ReferralCaptureUiState =
         com.avoqado.pos.referrals.presentation.ReferralCaptureUiState.Idle,
@@ -3160,6 +3208,7 @@ private fun IPhoneCartSheet(
                 onCustomerRemove = onCustomerRemove,
                 clienteQuitable = clienteQuitable,
                 sellosDelCliente = sellosDelCliente,
+                premioPorVer = premioPorVer,
                 staffName = staffName,
                 onStaffTap = onStaffTap,
                 onSplitPayment = onSplitPayment,
@@ -3762,6 +3811,20 @@ private fun AvisoBuscandoCliente() {
 }
 
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
+
+/** hz:797e1cc9:D2: de quién es el premio que la cajera tocó, en qué venta estaba y qué contestó el SERVIDOR (null = leyendo). */
+internal data class PremioTocado(
+    val clienteId: String, val venta: String, val lectura: com.avoqado.pos.loyalty.data.LecturaDeTarjeta? = null,
+) {
+    /** Lo que enseña el aviso del escaneo; vacía mientras se lee o si no se pudo. El SERVIDOR no manda el nombre: lo pone la caja. */
+    fun tarjeta(nombre: String?) = ((lectura as? com.avoqado.pos.loyalty.data.LecturaDeTarjeta.Leida)?.tarjeta
+        ?: com.avoqado.pos.loyalty.data.WalletScanResponse(found = true))
+        .copy(customer = com.avoqado.pos.loyalty.data.ScannedCustomer(clienteId, nombre))
+}
+
+/** La respuesta llena SÓLO el aviso que la pidió: uno que ya se cerró no revive con ella (Codex código r3 #1). PURA. */
+internal fun PremioTocado?.conLectura(pedido: PremioTocado, leida: com.avoqado.pos.loyalty.data.LecturaDeTarjeta): PremioTocado? =
+    if (this == pedido) pedido.copy(lectura = leida) else this
 
 /**
  * La tarjeta digital leída se liga a la venta sólo si la venta y su cliente siguen siendo los de cuando se escaneó (Codex, cliente en

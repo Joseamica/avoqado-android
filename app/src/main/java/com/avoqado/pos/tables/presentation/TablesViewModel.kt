@@ -159,6 +159,8 @@ class TablesViewModel @Inject constructor(
 
     val tables: StateFlow<List<DiningTable>> = repository.tables
     val isLoading: StateFlow<Boolean> = repository.isLoading
+    /** hz:133bb4b6:D2: la carga falló y no hay nada guardado de esta sucursal (null = cargó). Getter: los repositorios simulados no lo piden. */
+    val falloSinMesas: StateFlow<com.avoqado.pos.core.data.network.FalloDeLectura?> get() = repository.falloSinMesas
     /** Colores de mesa por tiempo de la sucursal (null = sin colores). Getter: las pruebas con el repositorio simulado no lo piden. */
     val tableTimeColors: StateFlow<com.avoqado.pos.tables.data.TableTimeColors?> get() = repository.tableTimeColors
 
@@ -1097,24 +1099,26 @@ class TablesViewModel @Inject constructor(
         }
     }
 
-    /** Cortesía de la cuenta COMPLETA de cada mesa seleccionada. */
-    fun bulkCortesia(tables: List<DiningTable>, reason: String,
+    /** Cortesía de la cuenta COMPLETA de cada mesa seleccionada. hz:95925cb6:D2: [alEncolar] como en [bulkAsignar]. */
+    fun bulkCortesia(tables: List<DiningTable>, reason: String, alEncolar: (Int) -> Unit = {},
         /** hz:a3cf9914:D28: como en [bulkAnular]. */
         alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
         val vId = venueId ?: return
         viewModelScope.launch {
             var ok = 0
             var fail = 0
+            var enCola = 0
             var sinConfirmar: Throwable? = null
             tables.forEach { table ->
                 val order = table.primaryCheck ?: return@forEach
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { fail++; return@forEach }
                 mutarCuenta(vId, setOf(order.id)) { repository.compWholeOrder(vId, order.id, reason) }.fold(
-                    onSuccess = { ok++ },
+                    onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
                     onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
                 )
             }
             repository.refresh(vId)
+            alEncolar(enCola)
             sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail)
         }
@@ -1315,6 +1319,7 @@ class TablesViewModel @Inject constructor(
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
                     discountAmount = cents(order.discountAmount).coerceIn(0, subtotal.coerceAtLeast(0)).takeIf { it > 0 },
+                    discounts = com.avoqado.pos.printing.data.model.descuentosDelTicket(order),
                     total = balance?.orderTotalCents ?: cents(order.total),
                     tipAmount = balance?.tipAmountCents?.takeIf { it > 0 },
                     serviceChargeAmount = cents(order.serviceChargeAmount).takeIf { it > 0 },

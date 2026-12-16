@@ -573,6 +573,12 @@ class SyncOutbox @Inject constructor(
     }
 
     /** @return cuántos intents resolvió el servidor en esta corrida (lo usan las vueltas de `PaymentSyncService.syncNow`). */
+    /**
+     * hz:fa9f0001:D3 (dirección A): liga la sesión a la sucursal si el cambio de sucursal no lo logró (`AuthRepository.ligarSiFalta`).
+     * Lo pone [com.avoqado.pos.auth.presentation.AppState]; sin él (pruebas) no se detiene nada.
+     */
+    @Volatile var ligarLaSucursal: (suspend () -> Boolean)? = null
+
     suspend fun replayNow(venueId: String): Int {
         var resueltos = 0
         var huboReintenta = false // na31f0d7: alguna corrida del carril cortó por un RETRY (o un tropiezo local)
@@ -600,6 +606,15 @@ class SyncOutbox @Inject constructor(
         // 🔴 La barrera de la apertura POR CAJA (efectivo sin red en el turno correcto): un intent con caja espera a la apertura de
         // SU caja, no a la de cualquiera. Barrera de datos, no de errores: si no se pudo leer, no detiene nada (como arriba).
         val cajasEsperando = runCatching { cajon.cajasQueEsperanSuApertura() }.getOrDefault(emptySet())
+        // hz:fa9f0001:D3 (dirección A): `sync/intents` compara la sucursal con la del token. Tras un cambio de sucursal cuya liga no ha
+        // salido bien, aquí se intenta; si no sale, los intents se quedan pendientes y el reintento corto (o la reconexión) vuelve.
+        ligarLaSucursal?.takeIf { secureStorage.sucursalPorLigar() }?.let { ligar ->
+            if (!runCatching { ligar() }.getOrDefault(false)) {
+                Log.w(TAG, "⏸️ El token sigue en la sucursal anterior: Mesas espera a ligarlo")
+                programarReintentoCorto(venueId)
+                return 0
+            }
+        }
         replayMutex.withLock {
             val soltadasEnEsteCiclo = mutableSetOf<String>()
             val lanes: List<Boolean?> = if (preparationLanesNegotiated(venueId)) listOf(false, true) else listOf(null)
