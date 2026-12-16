@@ -31,6 +31,19 @@ class MoreMenuCajaTest {
         every { venuePermissions } returns emptyList()
     }
 
+    /**
+     * hz:a3cf9914:D28 (Codex 4c r3 #2): «Cierre del día» se vuelve a decidir AL TOCAR, como «Caja». Si al puesto le quitaron la caja
+     * mientras «Más» estaba abierto, el toque enseña el aviso de «Caja» y no abre el cierre.
+     */
+    @Test
+    fun `P1 Cierre del dia se decide al tocar con la misma regla que Caja`() {
+        val pantalla = java.io.File("src/main/java/com/avoqado/pos/settings/MoreMenuScreen.kt").readText()
+        val abren = Regex("""showEndOfDay = true""").findAll(pantalla).count()
+        val conRegla = Regex("""if \(viewModel\.puedeOperarCajon\) showEndOfDay = true else cajaSinPermiso = true""").findAll(pantalla).count()
+        assertTrue("«Cierre del día» tiene que abrirse en algún lado", abren > 0)
+        assertEquals("todo lo que abre «Cierre del día» pasa por la regla de «Caja» al tocar", abren, conRegla)
+    }
+
     // MARK: - Las entradas de «Más»
 
     @Test

@@ -130,6 +130,62 @@ class ListaDePermisosVigenteTest {
         assertEquals(alSalir, s.generacion, "el aviso del cierre se descartaría por viejo y la pantalla seguiría abierta")
     }
 
+    /**
+     * Codex 4c r2 #2: el DUEÑO le quita «Caja» a la CAJERA en A; ella pasa a B y vuelve a A sin red. Lo que instala el cambio de sucursal
+     * sin red es la copia guardada de A: debe traer la lista que llegó después del login, no la del login.
+     */
+    @Test fun `volver sin red a una sucursal no regresa un permiso ya quitado`() = conStorage { s ->
+        val conCaja = listOf("cash-drawer:pos-section", "payments:read", "payments:create")
+        s.entrar(venue = "venue-a", permisos = conCaja, vigentes = true)
+        s.venuesList = listOf(
+            StoredVenue(id = "venue-a", name = "A", role = "CASHIER", permissions = conCaja, permisosVigentes = true, listaConSecciones = true),
+            StoredVenue(id = "venue-b", name = "B", role = "CASHIER", permissions = conCaja, permisosVigentes = true, listaConSecciones = true),
+        )
+        assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", listOf("payments:read", "payments:create")))
+        s.switchVenue(s.venuesList.first { it.id == "venue-b" })
+        s.switchVenue(s.venuesList.first { it.id == "venue-a" })
+        assertEquals(listOf("payments:read", "payments:create"), s.venuePermissions)
+        assertTrue(s.listaConSecciones)
+        assertTrue(s.listaDePermisosVigente)
+        assertEquals(conCaja, s.venuesList.first { it.id == "venue-b" }.permissions, "la copia de la otra sucursal no se toca")
+    }
+
+    /**
+     * Codex 4c r3 #3: la lista de la sesión y la copia de la sucursal viven en el MISMO archivo y se guardan en un solo `commit` (que en
+     * WINDOWS escribe el archivo entero de una vez). Si la PC se apaga a medio refresco, al reabrir sin red las dos son viejas o las dos
+     * nuevas: «Caja» no regresa por la sesión que no alcanzó a guardarse.
+     */
+    @Test fun `refrescar los permisos guarda la sesion y la copia de la sucursal en el mismo archivo`() {
+        val folder = Files.createTempDirectory("una-escritura")
+        try {
+            val conCaja = listOf("cash-drawer:pos-section", "payments:read", "payments:create")
+            val s = SecureStorage(ContextoDeEscritorio(folder))
+            s.entrar(venue = "venue-a", permisos = conCaja, vigentes = true)
+            s.venuesList = listOf(
+                StoredVenue(id = "venue-a", name = "A", role = "CASHIER", permissions = conCaja, permisosVigentes = true, listaConSecciones = true),
+            )
+            assertTrue(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", listOf("payments:read", "payments:create")))
+
+            val archivos = folder.toFile().walk().filter { it.isFile && it.readText().contains("venuePermissions") }.toList()
+            assertEquals(1, archivos.size, "la lista de la sesión está en ${archivos.map { it.name }}")
+            assertTrue(archivos.single().readText().contains("venuesList"), "la copia de la sucursal va en otro archivo que la sesión")
+            val alReabrir = SecureStorage(ContextoDeEscritorio(folder))
+            assertEquals(listOf("payments:read", "payments:create"), alReabrir.venuePermissions)
+            assertEquals(listOf("payments:read", "payments:create"), alReabrir.venuesList.single().permissions)
+        } finally { folder.toFile().deleteRecursively() }
+    }
+
+    /** Una versión anterior guardaba las sucursales en el archivo sin cifrar: al actualizar se siguen leyendo de ahí. */
+    @Test fun `las sucursales que guardo una version anterior se siguen leyendo`() {
+        val folder = Files.createTempDirectory("sucursales-viejas")
+        try {
+            val contexto = ContextoDeEscritorio(folder)
+            contexto.getSharedPreferences("avoqado_prefs", 0).edit()
+                .putString("venuesList", """[{"id":"venue-a","name":"A","permissions":["orders:read"]}]""").commit()
+            assertEquals(listOf("venue-a"), SecureStorage(ContextoDeEscritorio(folder)).venuesList.map { it.id })
+        } finally { folder.toFile().deleteRecursively() }
+    }
+
     /** Con la carpeta de las preferencias en sólo lectura: el disco de la PC ya no guarda nada (WINDOWS revierte la memoria). */
     private fun sinDisco(bloque: (SecureStorage, () -> Unit) -> Unit) {
         val folder = Files.createTempDirectory("sin-disco")
@@ -176,6 +232,15 @@ class ListaDePermisosVigenteTest {
         quitarDisco()
         assertFalse(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", emptyList()))
         assertEquals(null, s.selloYSucursal().second, "la caja sigue abierta con el permiso quitado")
+    }
+
+    /** Codex 4c r2 #2: si el disco no guarda la copia de la sucursal, la lista quitada no se queda esperando a volver: se cierra. */
+    @Test fun `si el disco no guarda la copia de la sucursal, la sesion se cierra`() = sinDisco { s, quitarDisco ->
+        s.entrar(permisos = listOf("cash-drawer:pos-section"), vigentes = true)
+        s.venuesList = listOf(StoredVenue(id = "venue-a", name = "A", permissions = listOf("cash-drawer:pos-section"), permisosVigentes = true))
+        quitarDisco()
+        assertFalse(s.guardarPermisosDeLaSesionSi(s.generacion, "venue-a", emptyList()))
+        assertEquals(null, s.selloYSucursal().second)
     }
 
     /** Codex r1 #2: la salida que el disco no guarda deja en memoria (WINDOWS) las llaves de quien salió; nadie las usa. */

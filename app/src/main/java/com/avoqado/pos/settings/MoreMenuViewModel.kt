@@ -235,6 +235,10 @@ class MoreMenuViewModel @Inject constructor(
         cajaDelAparatoStore?.cajaDelAparato ?: MutableStateFlow(null)
 
     /** Qué entradas de dinero enseña «Más» ([EntradasDeCaja]); [cajaQueQuedoAbierta] sale de [hayCajaQueQuedoAbierta]. */
+    /** ¿Puede operar el cajón AHORA? Se lee al tocar «Caja»: la lista pudo cambiar con la pantalla abierta (Codex 4c r2 #4). */
+    val puedeOperarCajon: Boolean
+        get() = roleManager.puedeOperarCajon
+
     fun entradasDeCaja(cajaQueQuedoAbierta: Boolean): EntradasDeCaja =
         EntradasDeCaja.de(roleManager.puedeOperarCajon, roleManager.aparatoEnNinguna, cajaQueQuedoAbierta)
 

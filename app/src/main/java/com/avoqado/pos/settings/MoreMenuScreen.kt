@@ -214,6 +214,17 @@ fun MoreMenuScreen(
     var cajaQueQuedoAbierta by remember { mutableStateOf(false) }
     LaunchedEffect(cajaDelAparato, showCashDrawer, venueName) { cajaQueQuedoAbierta = viewModel.hayCajaQueQuedoAbierta() }
     val entradasDeCaja = viewModel.entradasDeCaja(cajaQueQuedoAbierta)
+    // hz:a3cf9914:D28 (Codex 4c r2 #4): «Caja» se vuelve a decidir AL TOCAR. «Más» y «Cierre del día» se pintaron con la lista de antes,
+    // y el dueño pudo quitar la casilla mientras seguían abiertas; con la lista nueva ya en el aparato, no se entra.
+    var cajaSinPermiso by remember { mutableStateOf(false) }
+    val abrirCaja: (cerrarAntes: () -> Unit) -> Unit = { cerrarAntes ->
+        if (viewModel.puedeOperarCajon) {
+            cerrarAntes()
+            showCashDrawer = true
+        } else {
+            cajaSinPermiso = true
+        }
+    }
     val closeAllOverlays = {
         showVenueSwitcher = false
         showTimeClock = false
@@ -755,7 +766,7 @@ fun MoreMenuScreen(
                     MenuEntry(
                         icon = Icons.Outlined.Payments,
                         label = "Caja",
-                        onClick = { showCashDrawer = true },
+                        onClick = { abrirCaja {} },
                     ),
                 )
             }
@@ -764,7 +775,9 @@ fun MoreMenuScreen(
                     MenuEntry(
                         icon = Icons.AutoMirrored.Outlined.FactCheck,
                         label = "Cierre del día",
-                        onClick = { showEndOfDay = true },
+                        // Codex 4c r3 #2: se decide AL TOCAR con la regla de «Caja»: si al puesto le quitaron la caja con «Más» abierto,
+                        // sale el mismo aviso y no entra al cierre.
+                        onClick = { if (viewModel.puedeOperarCajon) showEndOfDay = true else cajaSinPermiso = true },
                     ),
                 )
             }
@@ -1100,10 +1113,7 @@ fun MoreMenuScreen(
                     ordersInitialStatusFilter = OPEN_ORDERS_STATUS_FILTER
                     showOrders = true
                 },
-                onIrACaja = {
-                    showEndOfDay = false
-                    showCashDrawer = true
-                },
+                onIrACaja = { abrirCaja { showEndOfDay = false } },
                 onIrAChecador = {
                     showEndOfDay = false
                     showTimeClock = true
@@ -1350,6 +1360,21 @@ fun MoreMenuScreen(
 
     if (showAreaTicketDelivery) {
         AreaTicketDeliveryScreen(onDismiss = { showAreaTicketDelivery = false })
+    }
+
+    if (cajaSinPermiso) {
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Caja",
+            description = "Tu puesto ya no puede usar la Caja en este punto de venta. Si la necesitas, pídesela a tu gerente.",
+            onDismiss = { cajaSinPermiso = false },
+            actionButton = {
+                com.avoqado.pos.designsystem.components.PrimaryButton(
+                    text = "Entendido",
+                    onClick = { cajaSinPermiso = false },
+                    fullWidth = true,
+                )
+            },
+        ) {}
     }
 
     sessionGuardMessage?.let { message ->
