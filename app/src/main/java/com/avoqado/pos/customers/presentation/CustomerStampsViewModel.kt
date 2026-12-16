@@ -54,16 +54,25 @@ fun sellosEnElCarrito(estado: EstadoDeSellos): String? = when (estado) {
 }
 
 /**
- * hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre de la clienta; null = no se ofrece. Sólo cuenta: el premio se lee al tocarlo
- * (`WalletScanRepository.leerPorCliente`). No sale donde el premio no se puede usar (`CartState.premioAplica` y quien crea la orden).
- * @param premios el último conteo confirmado de ESA clienta ([CustomerStampsViewModel.premiosPorCobrar]).
+ * hz:797e1cc9:D2: ¿esta venta puede llevar un premio de sellos? (`CartState.premioAplica` y quien crea la orden). Decide si sale el
+ * renglón del carrito y si el aviso que abrió sigue en pantalla (Codex código r1 #1 y #2): una sola regla para los dos.
  * @param yaTieneOrden cuenta de mesa o venta a medio cobrar: el premio se canjea al CREAR la venta.
  * @param emiteVale la estación que emite vales: el vale no lleva premios.
  */
-fun premiosPorCobrarEnElCarrito(premios: Int, cart: CartState, yaTieneOrden: Boolean, emiteVale: Boolean): String? {
+fun ventaAdmitePremio(cart: CartState, yaTieneOrden: Boolean, emiteVale: Boolean): Boolean {
     val sinProducto = !cart.isEmpty && cart.items.none { it.type is CartItemType.ProductItem }
-    if (premios <= 0 || yaTieneOrden || emiteVale || cart.pendingStampReward != null || sinProducto || cart.items.any { it.locked }) return null
-    return if (premios == 1) "🎁 1 premio por cobrar" else "🎁 $premios premios por cobrar"
+    return !yaTieneOrden && !emiteVale && cart.pendingStampReward == null && !sinProducto && cart.items.none { it.locked }
+}
+
+/**
+ * hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre de la clienta; null = no tiene. Sólo cuenta: el premio se lee al tocarlo
+ * (`WalletScanRepository.leerPorCliente`).
+ * @param premios el último conteo confirmado de ESA clienta ([CustomerStampsViewModel.premiosPorCobrar]).
+ */
+fun textoDePremiosPorCobrar(premios: Int): String? = when {
+    premios <= 0 -> null
+    premios == 1 -> "🎁 1 premio por cobrar"
+    else -> "🎁 $premios premios por cobrar"
 }
 
 @HiltViewModel
@@ -88,8 +97,8 @@ class CustomerStampsViewModel @Inject constructor(
 
     private val _premiosPorCobrar = MutableStateFlow(0)
     /**
-     * hz:797e1cc9:D2: cuántos premios tiene sin cobrar según la última lectura que SÍ contestó, de este cliente. Al irse la red se queda:
-     * el renglón del carrito sigue ahí y al tocarlo dice «Sin conexión»; lo que se aplica siempre se lee de nuevo.
+     * hz:797e1cc9:D2: cuántos premios tiene sin cobrar según la última lectura que SÍ contestó, de este cliente. Sin red o con el servidor
+     * caído (502-504, 500) se queda: el renglón del carrito sigue ahí y al tocarlo dice por qué; lo que se aplica siempre se lee de nuevo.
      */
     val premiosPorCobrar: StateFlow<Int> = _premiosPorCobrar.asStateFlow()
 
@@ -110,7 +119,7 @@ class CustomerStampsViewModel @Inject constructor(
     private var jobDeCarga: Job? = null
     private var enElCarrito = false
 
-    /** @param enElCarrito el de «Cobrar»: también los premios ya ganados de un programa apagado ([premiosPorCobrarEnElCarrito]). */
+    /** @param enElCarrito el de «Cobrar»: también los premios ya ganados de un programa apagado ([premiosPorCobrar]). */
     fun cargar(customerId: String, enElCarrito: Boolean = false) {
         this.enElCarrito = enElCarrito
         if (clienteActual != customerId) {
@@ -134,7 +143,7 @@ class CustomerStampsViewModel @Inject constructor(
     private suspend fun recargar(customerId: String) {
         val r = repo.obtener(customerId, aunqueApagado = enElCarrito)
         if (customerId != clienteActual) return // respuesta tardía de otro cliente
-        if (r.exceptionOrNull() !is IOException) _premiosPorCobrar.value = r.getOrNull()?.pendingRewards ?: 0
+        r.onSuccess { _premiosPorCobrar.value = it?.pendingRewards ?: 0 }
         _estado.value = r.fold(
             onSuccess = { t ->
                 if (t == null) {

@@ -114,19 +114,11 @@ class MenuDelCarritoEnLaEscenaTest {
 
     private fun ComposeUiTest.tocarElPremio(enWindows: Boolean) {
         var vistos = 0
-        pintarElCarrito(Toques(), enWindows, clienta = "Michelle", premio = PremioPorVer("🎁 1 premio por cobrar", leyendo = false) { vistos++ })
+        pintarElCarrito(Toques(), enWindows, clienta = "Michelle", premio = PremioPorVer("🎁 1 premio por cobrar") { vistos++ })
         onNodeWithText("🎁 1 premio por cobrar").performClick()
         waitForIdle()
         assertEquals(1, vistos)
         onAllNodesWithText("Cambiar cliente").assertCountEquals(0)
-    }
-
-    @Test fun `P1 D2 mientras lee lo dice y otro toque no hace nada`() = runComposeUiTest {
-        var vistos = 0
-        pintarElCarrito(Toques(), enWindows = true, clienta = "Michelle", premio = PremioPorVer("🎁 1 premio por cobrar", leyendo = true) { vistos++ })
-        onNodeWithText("Leyendo su premio…").performClick()
-        waitForIdle()
-        assertEquals(0, vistos)
     }
 
     @Test fun `P1 D2 sin premio no sale el renglon`() = runComposeUiTest {

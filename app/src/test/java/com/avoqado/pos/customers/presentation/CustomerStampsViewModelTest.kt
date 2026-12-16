@@ -73,7 +73,7 @@ class CustomerStampsViewModelTest {
 
     private fun premios(
         cuantos: Int, cart: CartState = CartState(), yaTieneOrden: Boolean = false, emiteVale: Boolean = false,
-    ) = premiosPorCobrarEnElCarrito(cuantos, cart, yaTieneOrden, emiteVale)
+    ) = textoDePremiosPorCobrar(cuantos)?.takeIf { ventaAdmitePremio(cart, yaTieneOrden, emiteVale) }
 
     @Test
     fun `P1 con premios pendientes el carrito dice cuantos, con productos o antes de agregarlos`() {
@@ -96,6 +96,27 @@ class CustomerStampsViewModelTest {
         assertEquals(2, v.premiosPorCobrar.value)
         v.cargar("c2", enElCarrito = true)
         assertEquals(0, v.premiosPorCobrar.value)
+    }
+
+    @Test
+    fun `P1 con el servidor caido (503) tambien se queda el conteo, y sin el plan (403) no`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 1))
+        val v = vm(puede = false)
+        v.cargar("c1", enElCarrito = true)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.failure(IllegalStateException("HTTP 503"))
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(1, v.premiosPorCobrar.value)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(null) // así contesta el repositorio un 403
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(0, v.premiosPorCobrar.value)
+    }
+
+    @Test
+    fun `P1 quitar el producto con el aviso abierto deja la venta sin donde usar el premio, aunque el conteo siga`() {
+        assertTrue(ventaAdmitePremio(CartState(items = listOf(cafe, otroImporte)), yaTieneOrden = false, emiteVale = false))
+        assertFalse(ventaAdmitePremio(CartState(items = listOf(otroImporte)), yaTieneOrden = false, emiteVale = false))
+        // Con el conteo en cero el aviso abierto sí se queda: dice el avance y «Listo».
+        assertTrue(ventaAdmitePremio(CartState(items = listOf(cafe)), yaTieneOrden = false, emiteVale = false))
     }
 
     @Test

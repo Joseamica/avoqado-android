@@ -548,8 +548,8 @@ fun CartPanelView(
 
 // MARK: - Customer Header
 
-/** hz:797e1cc9:D2: el premio de sellos de la clienta elegida por nombre. Tocarlo lo lee ([leyendo]) y abre el mismo aviso que el escaneo. */
-class PremioPorVer(val texto: String, val leyendo: Boolean, val onVer: () -> Unit)
+/** hz:797e1cc9:D2: el premio de sellos de la clienta elegida por nombre. Tocarlo abre el mismo aviso que el escaneo. */
+class PremioPorVer(val texto: String, val onVer: () -> Unit)
 
 @Composable
 private fun PremioPorVerRow(premio: PremioPorVer) {
@@ -559,27 +559,25 @@ private fun PremioPorVerRow(premio: PremioPorVer) {
             .heightIn(min = 48.dp)
             .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(enabled = !premio.leyendo, onClick = premio.onVer)
+            .clickable(onClick = premio.onVer)
             .padding(horizontal = AvoqadoTheme.spacing.md),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Text(
-            text = if (premio.leyendo) "Leyendo su premio…" else premio.texto,
+            text = premio.texto,
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.weight(1f, fill = false),
         )
-        if (!premio.leyendo) {
-            Text(
-                text = "Ver",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface,
-                textDecoration = TextDecoration.Underline,
-            )
-        }
+        Text(
+            text = "Ver",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textDecoration = TextDecoration.Underline,
+        )
     }
 }
 
