@@ -3387,6 +3387,7 @@ class TableOrderViewModel @Inject constructor(
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
                     discountAmount = cents(order.discountAmount).coerceIn(0, subtotal.coerceAtLeast(0)).takeIf { it > 0 },
+                    discounts = com.avoqado.pos.printing.data.model.descuentosDelTicket(order),
                     total = balance?.orderTotalCents ?: cents(order.total),
                     tipAmount = balance?.tipAmountCents?.takeIf { it > 0 },
                     serviceChargeAmount = cents(order.serviceChargeAmount).takeIf { it > 0 },

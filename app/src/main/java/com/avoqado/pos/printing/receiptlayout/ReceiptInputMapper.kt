@@ -46,6 +46,7 @@ object ReceiptInputMapper {
         subtotalCents = r.subtotal.toLong(),
         taxCents = r.taxAmount.toLong(),
         discountCents = r.discountAmount?.toLong(),
+        discounts = r.discounts,
         tipCents = r.tipAmount?.toLong(),
         serviceChargeCents = r.serviceChargeAmount?.toLong(),
         totalCents = r.total.toLong(),
