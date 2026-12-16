@@ -269,7 +269,7 @@ private fun PurchaseOrderRow(
                     // aprobar una orden ni para saber cuál es la de esta semana.
                     text = listOfNotNull(
                         fechaCortaOc(order.createdAt),
-                        Plurales.articulos(order.items.size),
+                        Plurales.renglones(order.items.size),
                         order.totalCost?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,

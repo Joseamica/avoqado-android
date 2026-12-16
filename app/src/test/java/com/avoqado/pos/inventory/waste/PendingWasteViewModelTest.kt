@@ -265,7 +265,7 @@ class PendingWasteViewModelTest {
         val vm = vmDe().apply { cargar() }
 
         assertEquals(
-            "La unidad del artículo cambió. Descártala y captúrala de nuevo.",
+            "Su unidad cambió. Descártala y captúrala de nuevo.",
             vm.filas.value.single().explicacion,
         )
     }

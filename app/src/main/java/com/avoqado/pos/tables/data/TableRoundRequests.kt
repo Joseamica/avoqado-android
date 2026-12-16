@@ -63,7 +63,7 @@ fun buildRepeatedTableLines(items: List<OrderDetailItem>, categoriaDe: (productI
     require(items.none { it.orderPromotionId != null }) { "Este tiempo incluye un combo. Elige el paquete completo desde Combos para conservar su precio." }
     return items.mapNotNull { item ->
         val productId = item.productId ?: return@mapNotNull null
-        CartItem(type = CartItemType.ProductItem(productId), name = item.productName ?: "Artículo",
+        CartItem(type = CartItemType.ProductItem(productId), name = item.productName ?: "Producto",
             unitPrice = kotlin.math.round(item.unitPrice * 100).toInt(), quantity = item.quantity,
             selectedModifiers = item.modifiers.map {
                 com.avoqado.pos.pos.data.model.SelectedModifier("", "", it.id, it.name, kotlin.math.round(it.price * 100).toInt(), note = it.notes)

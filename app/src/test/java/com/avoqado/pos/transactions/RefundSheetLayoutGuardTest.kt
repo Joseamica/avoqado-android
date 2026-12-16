@@ -96,10 +96,10 @@ class RefundSheetLayoutGuardTest {
         // Este guard exige el conteo; `canScrollForward` se comprueba aparte y se declara que
         // su sola presencia no prueba que la señal sea visible (auditoría Codex, 2026-09-11).
         assertTrue(
-            "El subtítulo de la lista dejó de decir cuántos artículos tiene la venta. Es la " +
+            "El subtítulo de la lista dejó de decir cuántos productos tiene la venta. Es la " +
                 "única señal que un cajero VE de que hay más abajo: sin ella, una venta de 3 " +
                 "enseña 2 y él reembolsa lo que alcanza a ver.",
-            codigo.contains("transaction.items.size") && codigo.contains("artículo"),
+            codigo.contains("transaction.items.size") && codigo.contains("producto"),
         )
         val queSeDevuelve = PiezasDeLaHoja(codigo).queSeDevuelve
         assertEquals("La lista ya no se invoca en `queSeDevuelve`.", 1, invocaciones(queSeDevuelve, "ItemsBody"))
@@ -134,9 +134,9 @@ class RefundSheetLayoutGuardTest {
         // y el cajero pierde la forma de conservarle la propina al mesero.
         val piezas = PiezasDeLaHoja(codigo)
         assertEquals("La casilla del importe ya no se invoca.", 1, invocaciones(piezas.importeYSuPropina, "FilaIncluirPropina"))
-        assertEquals("La casilla por artículos ya no se invoca.", 1, invocaciones(piezas.comoSeDevuelve, "FilaIncluirPropina"))
+        assertEquals("La casilla por productos ya no se invoca.", 1, invocaciones(piezas.comoSeDevuelve, "FilaIncluirPropina"))
         assertEquals("En una columna, el campo y su casilla dejaron el pie.", 1, invocaciones(piezas.pie, "importeYSuPropina"))
-        assertEquals("En una columna, la propina por artículos dejó el pie.", 1, invocaciones(piezas.pie, "comoSeDevuelve"))
+        assertEquals("En una columna, la propina por productos dejó el pie.", 1, invocaciones(piezas.pie, "comoSeDevuelve"))
         assertEquals("El campo del importe no se invoca una sola vez.", 1, invocaciones(piezas.importeYSuPropina, "AmountBody"))
     }
 
@@ -293,10 +293,10 @@ class RefundSheetLayoutGuardTest {
         assertEquals("Las pestañas se miden, y arriba de la banda.", 1, medidas(piezas.queSeDevuelve.substringBefore("Box(")))
         assertEquals("Se midió la banda: al soltar su peso crece, y esto oscilaría.", 0, medidas(piezas.queSeDevuelve.substringAfter("Box(")))
         assertEquals("El pie se mide, con el error del envío adentro.", 1, medidas(piezas.pie))
-        assertTrue("Lo medido dejó de decidir sólo en Artículos.", ventana.contains("val loDemasEnArticulos = if (tab == RefundTab.ITEMS)"))
-        assertTrue("Lo medido en «Por importe» ya decide en Artículos.", ventana.contains("if (tab == RefundTab.ITEMS) altoDelPieEnArticulos = it.height"))
+        assertTrue("Lo medido dejó de decidir sólo en Productos.", ventana.contains("val loDemasEnArticulos = if (tab == RefundTab.ITEMS)"))
+        assertTrue("Lo medido en «Por importe» ya decide en Productos.", ventana.contains("if (tab == RefundTab.ITEMS) altoDelPieEnArticulos = it.height"))
         assertTrue(
-            "`onSizeChanged` calla si el alto no cambió: al volver a Artículos hay que tomar lo último medido.",
+            "`onSizeChanged` calla si el alto no cambió: al volver a Productos hay que tomar lo último medido.",
             Regex("""LaunchedEffect\(tab\)\s*\{\s*if \(tab == RefundTab\.ITEMS\)\s*\{\s*withFrameNanos \{ \}\s*altoDelPieEnArticulos = altoDelPie""").containsMatchIn(ventana),
         )
     }

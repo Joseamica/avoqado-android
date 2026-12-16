@@ -101,7 +101,7 @@ class OnlineOrdersViewModelTest {
         hayPedidosAbiertos = { hayAbiertos },
         ventanaALaVista = ventana,
         sondearVigilante = { sondeosYa++ },
-        imprimirSiToca = { impresiones += it.orderId; impresas += it; ResultadoImpresion.Impresa },
+        imprimirSiToca = { impresiones += it.orderId; impresas += it; resultadoImpresion },
         reimprimirPedido = { reimpresiones += it.orderId; resultadoReimpresion },
     )
 
@@ -109,6 +109,7 @@ class OnlineOrdersViewModelTest {
     private val impresas = mutableListOf<OnlineOrder>()
     private val reimpresiones = mutableListOf<String>()
     private var resultadoReimpresion: ResultadoImpresion = ResultadoImpresion.Impresa
+    private var resultadoImpresion: ResultadoImpresion = ResultadoImpresion.Impresa
 
     private var sondeosYa = 0
 
@@ -564,6 +565,10 @@ class OnlineOrdersViewModelTest {
         vm.reimprimir("a1")
         runCurrent()
         assertEquals(TextosPedidosEnLinea.REIMPRESION_FALLO, vm.aviso.value)
+        resultadoReimpresion = ResultadoImpresion.Parcial(listOf("Barra"))
+        vm.reimprimir("a1")
+        runCurrent()
+        assertEquals(TextosPedidosEnLinea.noSalioEn(pedido("a1", OnlineOrderStatus.ACCEPTED).orderNumber, listOf("Barra")), vm.aviso.value)
     }
 
     @Test
