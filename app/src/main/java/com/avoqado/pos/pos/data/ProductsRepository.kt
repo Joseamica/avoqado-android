@@ -131,6 +131,9 @@ class ProductsRepository @Inject constructor(
      * disco. Instantáneo y sin red — el fetch de red lo refresca después. Solo
      * pisa el estado si está vacío (nunca degrada datos frescos a cache viejo).
      */
+    /** hz:fa9f0001:D3: el cambio de sucursal pinta el catálogo guardado antes de ir a la red (la red va por detrás). */
+    suspend fun hidratarDelDisco(venue: String) = hydrateFromCache(venue)
+
     private suspend fun hydrateFromCache(venue: String) {
         if (_products.value.isNotEmpty()) return
         val cached = payloadCache.load(com.avoqado.pos.core.data.local.PayloadCache.TYPE_PRODUCTS, venue) ?: return
@@ -206,21 +209,22 @@ class ProductsRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body?.string() ?: return
                 val result = json.decodeFromString<ProductsResponse>(body)
-                if (!sigueSiendo(venue)) {
-                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio ($venue) descartada: se cambió de negocio")
-                    return
-                }
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
-                _products.value = activeProducts
-                marcarMenuNegado(false, venue, sesion)
-
-                // Extract unique categories
                 val cats = activeProducts
                     .mapNotNull { it.category }
                     .distinctBy { it.id }
                     .sortedBy { it.sortOrder ?: 0 }
+                // hz:fa9f0001:D3 (Codex r3 #5): sólo si sigue la misma sesión en la misma sucursal (Centro → Norte → Centro: la carga del
+                // regreso es la dueña; ésta trae el catálogo de antes). Se mira justo antes de publicar; un cambio en ese instante queda en
+                // huecos-extremadamente-raros.md (Codex r4 #5) y lo corrige la carga del cambio.
+                if (!sigueSiendo(venue) || secureStorage.generacion != sesion) {
+                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
+                    return
+                }
+                _products.value = activeProducts
                 _categories.value = cats
+                marcarMenuNegado(false, venue, sesion)
 
                 // Espejo en disco: el próximo arranque sin red carga esto.
                 payloadCache.save(
