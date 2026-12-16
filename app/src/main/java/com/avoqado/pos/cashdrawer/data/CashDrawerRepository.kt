@@ -2812,7 +2812,8 @@ class CashDrawerRepository @Inject constructor(
                             deshacerRechazo(op, null, respuesta.motivo, sucursal, exigirLaMarca = true)
                     }
                     if (!deshecha) return dao.getEvent(event.id) ?: event
-                    throw EntradaNoRegistrada("No se registró la entrada: ${respuesta.motivo}")
+                    // Como el retiro: el «Permission … required» del SERVIDOR sale en español (visto en la SAMSUNG, full-testing 15-dic).
+                    throw EntradaNoRegistrada("No se registró la entrada: ${com.avoqado.pos.core.data.network.ServerErrorText.humanize(respuesta.motivo)}")
                 }
                 RespuestaDeLaEntrada.SinConfirmar -> event
             }

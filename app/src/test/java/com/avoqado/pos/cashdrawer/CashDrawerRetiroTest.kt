@@ -572,6 +572,20 @@ class CashDrawerRetiroTest {
         assertTrue(cola().isEmpty())
     }
 
+    /** Full-testing en la SAMSUNG (15-dic): el SERVIDOR manda «Permission 'payments:create' required»; la cajera lo lee en español. */
+    @Test fun `el permiso que pide el servidor sale en español, como en el retiro`() = runBlocking {
+        val error = runCatching {
+            repo(servidor { 403 to """{"error":"Forbidden","message":"Permission 'payments:create' required","required":"payments:create"}""" })
+                .addPayIn(PAY_IN_CENTS, "Cambio")
+        }.exceptionOrNull()
+
+        assertEquals(
+            "No se registró la entrada: No tienes permiso para hacer esto. Pídele a un administrador que te active «cobrar».",
+            error?.message,
+        )
+        assertTrue(dao.events.values.none { it.type == "PAY_IN" })
+    }
+
     /** hz:fa9f0001:D2: la entrada rechazada al momento (403 sin permiso) ya no se queda sumada al esperado del aparato. */
     @Test fun `una entrada rechazada al momento se deshace y dice por que - ni fila ni cola`() = runBlocking {
         val error = runCatching {
