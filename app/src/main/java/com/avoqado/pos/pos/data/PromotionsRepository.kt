@@ -99,10 +99,9 @@ class PromotionsRepository @Inject constructor(
         // el estado que queda es "no sé", nunca "sé que no hay".
         var resultado = EstadoCatalogo.NO_SE_PUDO
         // hz:fa9f0001:D3 (Codex r1 #4): la respuesta de una sucursal que ya no es la elegida (dos cambios seguidos con el SERVIDOR lento)
-        // no pisa las promociones ni el estado de la nueva; su copia en disco sí se guarda, que es suya. Codex r3 #5: si se volvió a la
-        // MISMA sucursal (Centro → Norte → Centro), la carga nueva es la dueña de su copia y ésta no la pisa.
+        // no pisa las promociones ni el estado de la nueva, ni tampoco la copia en disco (Codex r3 #5 y r4 #5: con idas y vueltas entre
+        // sucursales, una carga más nueva de esa misma sucursal pudo guardar ya la suya). La próxima visita la vuelve a pedir.
         var ajena = false
-        suspend fun guardarSiEsSuya(body: String) { if (secureStorage.venueId != venueId) payloadCache.save(TYPE, venueId, body) }
         try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/promotions")
@@ -114,14 +113,13 @@ class PromotionsRepository @Inject constructor(
             }
             if (!vigente(sello, venueId)) {
                 ajena = true
-                if (code in 200..299) guardarSiEsSuya(body)
                 return
             }
 
             when {
                 code in 200..299 -> {
                     val result = json.decodeFromString<PromotionsResponse>(body)
-                    if (!publicar(sello, venueId) { _promotions.value = result.data }) { ajena = true; guardarSiEsSuya(body); return }
+                    if (!publicar(sello, venueId) { _promotions.value = result.data }) { ajena = true; return }
                     payloadCache.save(TYPE, venueId, body)
                     // El server contestó: éste es el único camino que puede
                     // afirmar "este local no tiene promociones".

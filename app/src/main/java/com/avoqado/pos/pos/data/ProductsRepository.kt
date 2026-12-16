@@ -209,23 +209,22 @@ class ProductsRepository @Inject constructor(
             if (response.isSuccessful) {
                 val body = response.body?.string() ?: return
                 val result = json.decodeFromString<ProductsResponse>(body)
-                // hz:fa9f0001:D3 (Codex r3 #5): también si se cambió de sucursal y se volvió a ésta (Centro → Norte → Centro): la
-                // carga del regreso es la dueña; ésta trae el catálogo de antes y no lo pisa (ni en pantalla ni en disco).
-                if (!sigueSiendo(venue) || secureStorage.generacion != sesion) {
-                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
-                    return
-                }
                 // Cada producto lleva la hora del catálogo con que se mostró su precio (también en el caché).
                 val activeProducts = result.data.filter { it.active != false }.map { it.copy(catalogAt = result.catalogAt) }
-                _products.value = activeProducts
-                marcarMenuNegado(false, venue, sesion)
-
-                // Extract unique categories
                 val cats = activeProducts
                     .mapNotNull { it.category }
                     .distinctBy { it.id }
                     .sortedBy { it.sortOrder ?: 0 }
+                // hz:fa9f0001:D3 (Codex r3 #5): sólo si sigue la misma sesión en la misma sucursal (Centro → Norte → Centro: la carga del
+                // regreso es la dueña; ésta trae el catálogo de antes). Se mira justo antes de publicar; un cambio en ese instante queda en
+                // huecos-extremadamente-raros.md (Codex r4 #5) y lo corrige la carga del cambio.
+                if (!sigueSiendo(venue) || secureStorage.generacion != sesion) {
+                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
+                    return
+                }
+                _products.value = activeProducts
                 _categories.value = cats
+                marcarMenuNegado(false, venue, sesion)
 
                 // Espejo en disco: el próximo arranque sin red carga esto.
                 payloadCache.save(

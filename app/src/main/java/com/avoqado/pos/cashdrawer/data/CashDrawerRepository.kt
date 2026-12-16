@@ -2942,7 +2942,8 @@ class CashDrawerRepository @Inject constructor(
                 clienteDeLaEntrada.newCall(request).execute().use { r ->
                     Triple(
                         r.code, r.body?.string() ?: "",
-                        r.priorResponse != null || r.header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.CON_AUTORIZACION_HEADER) != null ||
+                        // Codex r4 #3: el 401 que renovó la sesión no cuenta (pasó antes de ejecutar la operación).
+                        generateSequence(r.priorResponse) { it.priorResponse }.any { it.code != 401 && it.code != 407 } || r.header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.CON_AUTORIZACION_HEADER) != null ||
                             r.request.header(com.avoqado.pos.core.data.network.ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER) != null,
                     )
                 }
@@ -4259,13 +4260,20 @@ class CashDrawerRepository @Inject constructor(
             // hz:fa9f0001:D2: un solo envío por entrada. Su primer envío sigue en curso (quizá con el PIN del gerente esperando): la
             // corrida se detiene aquí, como en una barrera, y sigue cuando la entrada suelta su turno ([soltarLaEntrada]).
             // Codex r3 #3: se mira y se marca bajo el candado al llegar a ella (la lista de arriba puede ser vieja): si ya la soltó, sale.
-            if (original.kind == "PAY_IN" && claveDeLaEntrada(venueId, original) in enVuelo &&
-                candadoDeLaEntrada.withLock {
-                    (claveDeLaEntrada(venueId, original) in entradasEnVuelo).also { if (it) colaDetenidaPorUnaEntrada = true }
+            // Codex r4 #2: si ya terminó y el «no» la borró, la copia de arriba es vieja: no se manda.
+            if (original.kind == "PAY_IN" && claveDeLaEntrada(venueId, original) in enVuelo) {
+                val enVueloAun = candadoDeLaEntrada.withLock {
+                    when {
+                        claveDeLaEntrada(venueId, original) in entradasEnVuelo -> { colaDetenidaPorUnaEntrada = true; true }
+                        pendientesDe(venueId).none { mismaOperacion(it, original) } -> null
+                        else -> false
+                    }
                 }
-            ) {
-                Log.d(TAG, "⏸️ La entrada ${original.localId} todavía espera su primer envío: la cola sigue cuando termine")
-                break
+                if (enVueloAun == true) {
+                    Log.d(TAG, "⏸️ La entrada ${original.localId} todavía espera su primer envío: la cola sigue cuando termine")
+                    break
+                }
+                if (enVueloAun == null) continue
             }
 
             if (original.kind == "OPEN") {

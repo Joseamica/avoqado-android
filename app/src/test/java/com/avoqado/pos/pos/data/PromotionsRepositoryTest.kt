@@ -247,7 +247,7 @@ class PromotionsRepositoryTest {
         repo.refresh("venue-a")
 
         assertTrue("pisó las de la nueva", repo.promotions.value.active.isEmpty())
-        assertTrue("la copia de la anterior es suya y se guarda", backing.containsKey("promotions:venue-a"))
+        assertTrue("una respuesta caducada no toca el disco (Codex r4 #5)", !backing.containsKey("promotions:venue-a"))
     }
 
     /** Dirección A: Centro → Norte → Centro. La respuesta del primer Centro llega con Centro elegida otra vez, pero ya caducó. */

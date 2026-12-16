@@ -531,10 +531,11 @@ class PaymentSyncService @Inject constructor(
         val cycle = syncCycle
         // Avisos directos del cajón (un solo oyente: este servicio). hz:fa9f0001:D2: una entrada que soltó la cola detenida en ella pide la
         // pasada. D4: cada cambio de la cola vuelve a mirar la hora de la apertura.
+        // Codex r4 #1: el cajón avisa con su candado de la cola tomado; aquí sólo se lanza (nunca se toma el monitor en su hilo).
         cajon.alSoltarUnaEntrada = {
-            synchronized(this@PaymentSyncService) { if (isStarted && syncCycle == cycle && syncScope === scope) syncNow() }
+            scope.launch { synchronized(this@PaymentSyncService) { if (isStarted && syncCycle == cycle && syncScope === scope) syncNow() } }
         }
-        cajon.alCambiarLaCola = { programarLaApertura(scope, cycle) }
+        cajon.alCambiarLaCola = { scope.launch { programarLaApertura(scope, cycle) } }
         // La apertura que ya esperaba antes de arrancar (reinicio de la app); una entrada soltada antes de arrancar ya la cubre esta pasada.
         programarLaApertura(scope, cycle)
     }
@@ -550,6 +551,7 @@ class PaymentSyncService @Inject constructor(
             while (true) {
                 delay((vence - ahora()).coerceAtLeast(0))
                 var propia = false
+                val inicio = ahora()
                 val pasada = synchronized(this@PaymentSyncService) {
                     if (!isStarted || syncCycle != cycle || syncScope !== scope || relojPara != vence) return@launch
                     syncJob?.takeIf { it.isActive } ?: run { syncNow(porVencimiento = true); propia = true; syncJob }
@@ -559,7 +561,8 @@ class PaymentSyncService @Inject constructor(
                 // espera (la hora del aparato se corrigió hacia atrás, Codex r3 #9), se vuelve a esperar lo que falte.
                 pasada.join()
                 if (cajon.vencimientoDeLaApertura() != vence) return@launch
-                if (propia && ahora() >= vence) return@launch // la intentó (o no había red): el siguiente es otro disparo
+                // Codex r4 #7: cuenta la hora en que EMPEZÓ la pasada: si ya había vencido, la apertura le tocó (o no había red).
+                if (propia && inicio >= vence) return@launch
             }
         }
     }

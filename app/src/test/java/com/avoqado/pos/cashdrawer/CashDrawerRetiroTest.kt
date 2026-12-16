@@ -107,6 +107,8 @@ class CashDrawerRetiroTest {
     /** `responder` null = sin red. Guarda cada petición (con sus headers) ANTES de contestar. */
     private fun servidor(responder: (Request) -> Pair<Int, String>?): OkHttpClient = servidor(null, responder)
 
+    private var previa: Int? = null // el código de una respuesta anterior de la misma llamada (un reintento de OkHttp)
+
     /** [encabezado] va en cada respuesta (p. ej. la marca del reenvío con el PIN del gerente). */
     private fun servidor(encabezado: Pair<String, String>?, responder: (Request) -> Pair<Int, String>?): OkHttpClient = mockk {
         every { newCall(any()) } answers {
@@ -117,6 +119,11 @@ class CashDrawerRetiroTest {
                 val r = responder(request) ?: throw IOException("sin red: ${request.url.encodedPath}")
                 Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(r.first).message("x")
                     .apply { encabezado?.let { header(it.first, it.second) } }
+                    .apply {
+                        previa?.let {
+                            priorResponse(Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(it).message("x").build())
+                        }
+                    }
                     .body(r.second.toResponseBody("application/json".toMediaType())).build()
             }
             call
@@ -647,6 +654,19 @@ class CashDrawerRetiroTest {
         repo(servidor(marca) { 403 to """{"error":"Forbidden","message":"No tienes permiso para registrar entradas","required":"payments:create"}""" })
             .addPayIn(PAY_IN_CENTS, "Cambio")
 
+        assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
+        assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
+    }
+
+    /** Codex r4 #3: el 401 que renovó la sesión pasó antes de ejecutar la operación; el 403 de después sí prueba que no se registró. */
+    @Test fun `una entrada rechazada tras renovar la sesion si se deshace, y tras un 503 reintentado no`() = runBlocking {
+        val no = """{"error":"Forbidden","message":"No tienes permiso para registrar entradas","required":"payments:create"}"""
+        previa = 401
+        runCatching { repo(servidor { 403 to no }).addPayIn(PAY_IN_CENTS, "Tras renovar") }
+        assertTrue("tras renovar no se deshizo", dao.events.values.none { it.type == "PAY_IN" })
+
+        previa = 503
+        repo(servidor { 403 to no }).addPayIn(PAY_IN_CENTS, "Tras un 503")
         assertEquals(1, dao.events.values.count { it.type == "PAY_IN" })
         assertEquals(1, cola().count { it.kind == "PAY_IN" && it.rechazadaEn == null })
     }

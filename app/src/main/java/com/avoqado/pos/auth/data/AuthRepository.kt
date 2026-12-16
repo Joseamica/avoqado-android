@@ -613,8 +613,9 @@ class AuthRepository @Inject constructor(
         if (secureStorage.selloYSucursal() != (sello to venueId)) return
 
         // 3. Refetch essential data for the new venue
-        productsRepository.fetchProducts(venueId)
-        discountsRepository.fetchDiscounts(venueId)
+        // Codex r4 #6: van por detrás, con la venta quizá ya empezada: un 403 no abre el PIN de gerente encima de la caja.
+        productsRepository.fetchProducts(venueId, enSegundoPlano = true)
+        discountsRepository.fetchDiscounts(venueId, enFondo = true)
         promotionsRepository.refresh(venueId)
         tpvSettingsRepository.refreshSettingsForVenue(venueId)
         if (secureStorage.selloYSucursal() == (sello to venueId)) alLlegarAjustesDeLaSucursal?.invoke()
