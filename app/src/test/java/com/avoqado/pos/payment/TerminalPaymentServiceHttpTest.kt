@@ -1420,8 +1420,10 @@ class TerminalPaymentServiceHttpTest {
             subtotal = 11000, taxAmount = 0, total = 11000, venueName = "Negocio A"))
         val items = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
             .getJSONObject("receipt").getJSONArray("items")
-        assertEquals(listOf("Combo|9000|1x Hamburguesa [Queso, sin cebolla], 2x Papas", "Agua|2000|"), (0 until items.length()).map {
+        assertEquals(listOf("Combo|9000|1x Hamburguesa [Queso,\n       sin cebolla]\n       2x Papas", "Agua|2000|"), (0 until items.length()).map {
             val i = items.getJSONObject(it); "${i.getString("name")}|${i.getInt("totalPrice")}|${i.optString("note")}" })
+        // La PAX sin actualizar imprime «      (nota)» de un jalón y corta a 32 letras: ningún renglón puede pasarse.
+        assertTrue("      (${items.getJSONObject(0).getString("note")})".lines().all { it.length <= 32 })
     }
 
     /** hz:eee2741e:D3: los nombres de los descuentos viajan a la terminal en centavos; sin ellos, la llave no existe. */

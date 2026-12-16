@@ -1244,7 +1244,8 @@ fun TableOrderScreen(
                 orderDiscount = if (desglosable) {
                     com.avoqado.pos.pos.data.model.Discount(
                         id = "order-discount",
-                        name = check?.discounts?.firstOrNull()?.name ?: "Descuento",
+                        // Este nombre también lo lee el CLIENTE en su pantalla: nunca la razón interna de un descuento viejo.
+                        name = check?.discounts?.firstOrNull()?.nombreParaElCliente ?: "Descuento",
                         value = descuentoCents / 100.0,
                         type = "FIXED",
                     )

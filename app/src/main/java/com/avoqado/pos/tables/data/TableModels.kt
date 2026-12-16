@@ -544,7 +544,10 @@ data class AppliedOrderDiscount(
     val congeladoPorVales: Boolean = false,
     /** hz:39c8d06e:D2: el del catálogo (null en el manual, o con un SERVIDOR viejo). Con él «Disponibles» quita lo ya puesto. */
     val discountId: String? = null,
-)
+) {
+    /** Lo que lee el CLIENTE (papel y su pantalla): nunca la razón interna que un descuento viejo guardó como nombre. */
+    val nombreParaElCliente: String get() = ticketName ?: name
+}
 
 @Serializable
 data class OrderDetailItem(
