@@ -298,6 +298,18 @@ class LectorDePistolaTest {
         assertTrue(codigos.isEmpty())
     }
 
+    // hz:4e87da3e:D12, Codex r1 #5: un código leído deja pendiente tragarse el «soltar» de su Enter. Si la caja se tapa o se destapa
+    // antes de que llegue, la marca no se queda para comerse el «soltar» del siguiente Enter de la otra ventana.
+    @Test fun `P1 al taparse o destaparse no queda pendiente tragarse un soltar`() {
+        val eventos = pistola("750105531")
+        mandar(eventos.dropLast(1))   // el código salió; falta el «soltar» de su Enter
+        assertEquals(listOf("750105531"), codigos)
+        lector.vaciarSinEntregar()
+
+        val soltarEnter = KeyEvent(origen, KeyEvent.KEY_RELEASED, 5_000, 0, KeyEvent.VK_ENTER, '\n')
+        assertFalse(lector.procesar(soltarEnter, escribiendo = false), "el soltar del siguiente Enter sigue su camino")
+    }
+
     @Test fun `Tab tambien cierra un codigo`() {
         mandar(pistola("7501055310838", fin = '\t'))
 

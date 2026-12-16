@@ -5,6 +5,8 @@ import com.avoqado.pos.loyalty.data.PiezaDelPremio
 import com.avoqado.pos.loyalty.data.ReglaDeSello
 import com.avoqado.pos.loyalty.data.WalletScanResponse
 import com.avoqado.pos.loyalty.data.elegirPiezas
+import com.avoqado.pos.loyalty.data.esCombo
+import com.avoqado.pos.loyalty.data.unirNombres
 import com.avoqado.pos.loyalty.data.textoDeFaltantes
 import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.ventaCalifica
@@ -362,5 +364,19 @@ class PartesDelPremioTest {
         assertNull(r.rewardsToClaim.single().partsUnreadable)
         assertNull(r.earnRule)
         assertNull(r.pendingRewardsTotal)
+    }
+
+    // MARK: - Rumbo A (hz:ca384958:D3): el combo lo cotiza el SERVIDOR; aquí sólo se reconoce y se nombra
+
+    @Test
+    fun `esCombo es mas de una parte y unirNombres arma la lista`() {
+        val cafe = ParteDelPremio("PRODUCTO", productId = "p-cafe", nombre = "Café")
+        assertFalse(esCombo(null))
+        assertFalse(esCombo(listOf(cafe)))
+        assertTrue(esCombo(listOf(cafe, cafe)))
+        assertEquals("", unirNombres(emptyList()))
+        assertEquals("Café", unirNombres(listOf("Café")))
+        assertEquals("Café y Pan", unirNombres(listOf("Café", "Pan")))
+        assertEquals("Té, Café y Pan", unirNombres(listOf("Té", "Café", "Pan")))
     }
 }

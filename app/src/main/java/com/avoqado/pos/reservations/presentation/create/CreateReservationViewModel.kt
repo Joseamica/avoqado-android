@@ -387,7 +387,8 @@ class CreateReservationViewModel @Inject constructor(
             _isCreatingCustomer.value = true
             customersRepository.createCustomer(request)
                 .onSuccess { customer ->
-                    _customers.value = listOf(customer) + _customers.value
+                    // Sin repetir: un alta confirmada al segundo toque puede ya venir en la lista, y `LazyColumn(key = id)` truena.
+                    _customers.value = listOf(customer) + _customers.value.filterNot { it.id == customer.id }
                     update { d ->
                         d.copy(
                             customerId = customer.id,
