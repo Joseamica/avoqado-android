@@ -2143,7 +2143,8 @@ class ComandaDispatcherTest {
 
     /**
      * Codex código r2 #1: la libreta reintenta, Barra sale y Postres se SALTA (sin impresora). Barra pierde su papel, aunque
-     * corran más repartos con la pantalla apagada; Postres sale de RESPALDO en el mismo intento de la libreta.
+     * corran más repartos con la pantalla apagada; Postres sale de RESPALDO en la siguiente vuelta:
+     * primero queda anotado que Barra ya salió, por si la app se cierra mientras espera a la otra impresora (Codex r10).
      */
     @Test
     fun `P1 D28 la libreta saca Barra y Postres sin impresora sale de RESPALDO - UNA hoja de cada una aunque corran mas repartos`() = runTest {
@@ -2159,7 +2160,10 @@ class ComandaDispatcherTest {
 
         cocina.impresoraPrendida = true
         cocina.sinImpresora = setOf("st_postres")
-        assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime()) // Barra en la suya; Postres, sin impresora, en la de la caja
+        cocina.laLibretaImprime()
+        assertEquals("Barra ya salió y quedó anotado", listOf("st_barra" to false), cocina.hojas)
+        assertEquals(listOf("st_postres"), cocina.libreta.pendientes.value.single().trabajo!!.planes.map { it.stationId })
+        assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime()) // Postres, sin impresora, en la de la caja
         assertEquals("las dos filas siguen sólo para su pantalla", listOf(false, false), cocina.filasConPapel())
         repeat(3) { cocina.tic() }
 

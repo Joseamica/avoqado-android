@@ -297,7 +297,9 @@ class ReintentoDeComanda @Inject constructor(
         )
         if (seDebia) {
             val deRespaldo = ultimo.skippedPlans.filter { it.stationId != null && it.stationId !in soloPantalla && esperaSuPantalla(it) }
-            if (deRespaldo.isNotEmpty()) {
+            // Si en este intento ya salió alguna hoja, antes de esperar a otra impresora hay que anotarlo: el respaldo va en la siguiente vuelta
+            // del reloj. Si no, al cerrarse la app en esa espera, la que ya salió saldría otra vez (Codex r10).
+            if (deRespaldo.isNotEmpty() && ultimo.hojas == 0) {
                 // Sólo para este intento: el trabajo conserva su estación tal cual, y en cuanto tenga impresora vuelve a salir en la suya.
                 ultimo = ultimo.sinSaltar(deRespaldo) + comandaPrinter.printComandas(
                     deRespaldo, KitchenDeliveryPolicy.conRespaldo(config, deRespaldo.mapNotNull { it.stationId }), orderNumber, orderType,
