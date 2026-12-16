@@ -19,7 +19,7 @@ fun descuentosDelTicket(cart: CartState, premioCents: Int): List<ReceiptDiscount
             ?: "Descuento de la cuenta") to cart.descuentoDeCuentaMostradoCents,
         // Con «Usar sin Flan», «Premio: Bebida + Flan (sin Flan)»: el papel no anuncia una parte que no se regaló.
         listOfNotNull(
-            cart.pendingStampReward?.etiqueta?.takeIf { it.isNotBlank() }?.let { "Premio: $it" } ?: "Premio",
+            cart.pendingStampReward?.etiqueta?.takeIf { it.isNotBlank() }?.let { if (it.contains("premio", ignoreCase = true)) it else "Premio: $it" } ?: "Premio",
             cart.textoSinPartes?.let { "($it)" },
         ).joinToString(" ") to premioCents,
     ),

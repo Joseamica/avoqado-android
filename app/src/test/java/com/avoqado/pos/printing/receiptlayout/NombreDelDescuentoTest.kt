@@ -81,6 +81,9 @@ class NombreDelDescuentoTest {
             listOf(ReceiptDiscount("Martes", 800), ReceiptDiscount("Buen Fin", 1_000), ReceiptDiscount("Premio: Bebida + Flan", 2_000)),
             descuentosDelTicket(cart, premioCents = 2_000),
         )
+        // Si el DUEÑO ya escribió «premio» en la etiqueta, no se repite (igual que el SERVIDOR).
+        val yaDicePremio = CartState(items = listOf(producto("Latte", 5_000)), pendingStampReward = cart.pendingStampReward?.copy(etiqueta = "$30 de premio"))
+        assertEquals(listOf(ReceiptDiscount("$30 de premio", 3_000)), descuentosDelTicket(yaDicePremio, premioCents = 3_000))
     }
 
     @Test
