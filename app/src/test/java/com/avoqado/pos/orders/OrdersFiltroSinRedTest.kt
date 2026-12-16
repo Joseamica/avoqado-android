@@ -273,7 +273,10 @@ class OrdersFiltroSinRedTest {
 
         val primera = CompletableDeferred<Result<OrderPage>>()
         val segunda = CompletableDeferred<Result<OrderPage>>()
-        contesta = { page, _, _ -> if (page == 1) primera.await() else segunda.await() }
+        contesta = { page, _, status ->
+            // La consulta de «Cancelados» sí sale (hz:6745134d:D3) y, como el servidor, no trae a X, que está cobrada.
+            if (status == "CANCELLED") pagina(cuenta("C1", "CANCELLED")) else if (page == 1) primera.await() else segunda.await()
+        }
         pedidos.manualRefresh() // «Todos» se actualiza…
         pedidos.loadMore() // …y se pide la segunda página
         pedidos.setStatusFilter("CANCELLED") // toca otro filtro con las dos en vuelo
@@ -310,6 +313,30 @@ class OrdersFiltroSinRedTest {
         assertEquals("la vieja no se pinta", listOf("C1", "C2"), pedidos.pintadas())
         assertFalse("la copia ya no ofrece X", "X" in enLaCopia())
         assertFalse(pedidos.isLoadingMore.value)
+    }
+
+    // hz:6745134d:D3 (Codex r2 #1): la página vieja falló sin red y leía el disco cuando la cajera tocó otro filtro.
+    @Test fun `la pagina vieja que termina de leer el disco no cambia lo del filtro nuevo`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("A1"), pageCount = 2) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        val entro = CompletableDeferred<Unit>()
+        val soltar = CompletableDeferred<Unit>()
+        contesta = { _, _, status -> if (status == null) sinRed else Result.failure(Exception("Orders HTTP 503")) }
+        retenerLectura = entro to soltar
+        pedidos.loadMore() // falla sin red y se pone a leer la copia
+        runCurrent()
+        assertEquals("empezó a leer el disco", true, entro.isCompleted)
+        pedidos.setStatusFilter("COMPLETED") // contesta 503 antes de que termine la lectura: se queda lo que se veía
+        runCurrent()
+        val antes = pedidos.lista.value
+        soltar.complete(Unit)
+        runCurrent()
+
+        assertEquals("con red, nunca «Sin conexión…» por culpa de la vieja", antes, pedidos.lista.value)
+        assertEquals(listOf("A1"), pedidos.pintadas())
+        assertEquals(true, pedidos.hasMore.value)
     }
 
     // Codex código r8 #2: una segunda página que ya viajaba no se pega a las guardadas.

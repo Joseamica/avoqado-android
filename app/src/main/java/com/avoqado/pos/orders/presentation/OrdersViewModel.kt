@@ -342,8 +342,8 @@ class OrdersViewModel @Inject constructor(
     fun loadMore() {
         if (!repository.hasMore.value || repository.isLoadingMore.value || cargandoMas?.isActive == true) return
 
-        val lectura = lecturas
         cargandoMas = viewModelScope.launch {
+            val lectura = lecturas
             recargaSola?.join() // la página 1 que viene en camino reemplaza la lista: la 2 se pide encima de ella, no antes
             // Si mientras esperaba se pidió otra lista (filtro, búsqueda, recarga), este «Cargar más» ya no es de ella.
             if (lectura != lecturas || !repository.hasMore.value) return@launch

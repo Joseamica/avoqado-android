@@ -314,7 +314,7 @@ class OrdersRepository(
             // borra el aviso: se vuelve a enseñar la copia, que arriba ya tomó lo que la página agregó o quitó (Codex pedidos D6/D9/D7 #2).
             if (append && _copiaVistaA.value != null && _lecturaDelServidorEn.value == null) {
                 _isLoadingMore.value = false
-                if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId)
+                if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId) { consulta == consultaVigente }
                 return result.map { }
             }
             if (secureStorage.venueId == venueId) {
@@ -341,7 +341,9 @@ class OrdersRepository(
             if (actual != null && sinRed && !conBusqueda && copia != null) {
                 // Final fix (F1, Codex #5): sin red, la lista ES la copia vigente entera, también con filas a la vista o al pedir «más»:
                 // una cuenta guardada de la página 2 no se queda fuera porque en memoria sólo estaba la página 1.
-                ensenarLaCopia(actual)
+                ensenarLaCopia(actual) { consulta == consultaVigente }
+                // Leer el disco suspende: si mientras tanto salió otra consulta, ésta ya no toca la lista ni los «cargando» (hz:6745134d:D3).
+                if (consulta != consultaVigente) return result.map { }
             } else if (actual != null && sinRed && conBusqueda && !append) {
                 // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
                 // resultado: la lista se vacía y lo dice.

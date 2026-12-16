@@ -526,9 +526,10 @@ internal fun OrderListView(
                                 onClick = { viewModel.selectOrder(order.id) },
                             )
 
-                            // Trigger load-more when last item is visible
+                            // Trigger load-more when last item is visible. También cuando llega otra lista que acaba en el mismo renglón
+                            // (otro filtro, una recarga): lo pedido para la anterior ya no cuenta (hz:6745134d:D3).
                             if (index == groupOrders.lastIndex && dateGroup == grouped.lastOrNull()?.first) {
-                                LaunchedEffect(order.id) {
+                                LaunchedEffect(order.id, lecturaDelServidorEn) {
                                     viewModel.loadMore()
                                 }
                             }
