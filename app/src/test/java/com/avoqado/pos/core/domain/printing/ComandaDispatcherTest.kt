@@ -1776,7 +1776,8 @@ class ComandaDispatcherTest {
 
         init {
             every { printConfigRepository.getCurrentConfig() } returns config
-            coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+            // Los 9 parámetros: con menos, una hoja con encabezado («ATRASADA») caía en el simulacro de `setup`, que siempre «imprime».
+            coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
                 val planes = firstArg<List<TicketPlan>>()
                 val cfg = secondArg<PrintConfig>()
                 fun estacion(p: TicketPlan) = cfg.stations.firstOrNull { it.id == p.stationId }
