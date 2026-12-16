@@ -344,6 +344,11 @@ class PaymentSyncService @Inject constructor(
      */
     private val otroDisparo = Channel<Unit>(Channel.CONFLATED)
     /**
+     * hz:fa9f0001:D4 (Codex r10): el reloj de la apertura venció con una pasada ya en marcha. Despierta su pausa como [otroDisparo], pero esa
+     * vuelta es un vencimiento: no le cuenta un pase al cierre que espera sus ventas.
+     */
+    private val despertarPorVencimiento = Channel<Unit>(Channel.CONFLATED)
+    /**
      * D6: hasta cuándo (según [ahora]) espera la pasada la pausa de su venta; `null` si no espera. Sólo lo lee
      * [esperarSincronizacionActualQ16] (pruebas): se pone ya con el plazo armado, y uno vencido no cuenta (la pasada que lo dejó
      * puede seguir en otro hilo tras la red).
@@ -554,8 +559,8 @@ class PaymentSyncService @Inject constructor(
                 val inicio = ahora()
                 val pasada = synchronized(this@PaymentSyncService) {
                     if (!isStarted || syncCycle != cycle || syncScope !== scope || relojPara != vence) return@launch
-                    // Codex r9: con una pasada ya en marcha se le pide otra vuelta y se despierta su pausa (si espera el reintento de otro
-                    // cobro, no se queda ahí hasta 30 s con la apertura ya vencida).
+                    // Codex r9: con una pasada ya en marcha se despierta su pausa (si espera el reintento de otro cobro, no se queda ahí
+                    // hasta 30 s con la apertura ya vencida); Codex r10: esa vuelta no cuenta pase del cierre.
                     syncJob?.takeIf { it.isActive }?.also { syncNow(porVencimiento = true) }
                         ?: run { syncNow(porVencimiento = true); propia = true; syncJob }
                 } ?: return@launch
@@ -627,6 +632,7 @@ class PaymentSyncService @Inject constructor(
             select<Unit> {
                 armada.caida.onJoin {} // primero: con la caída y el plazo listos a la vez, gana la caída
                 otroDisparo.onReceive { porAviso = true }
+                despertarPorVencimiento.onReceive {}
                 armada.plazo.onJoin {}
             }
             cayo = armada.caida.isCompleted // antes de cancelarlo: un vigía cancelado también cuenta como terminado
@@ -644,6 +650,7 @@ class PaymentSyncService @Inject constructor(
             // (Codex r8 #5: si se quedaba en el canal, la siguiente espera daba otra vuelta de más).
             // Siempre se vacía el canal (Codex r10 #5: con `||` el aviso que llegaba después del que la despertó se quedaba).
             val sobrante = otroDisparo.tryReceive().isSuccess
+            despertarPorVencimiento.tryReceive() // esta vuelta ya atiende al reloj de la apertura
             val pedida = porAviso || sobrante || syncRequested != null
             syncRequested = null
             pedida
@@ -846,6 +853,12 @@ class PaymentSyncService @Inject constructor(
     @Synchronized
     fun syncNow(porVencimiento: Boolean = false) {
         if (syncJob?.isActive == true) {
+            if (porVencimiento) {
+                // Codex r10: sin `syncRequested` ni [otroDisparo], que contarían un pase del cierre; el reloj pide su propia pasada al terminar ésta.
+                despertarPorVencimiento.trySend(Unit)
+                Log.d(TAG, "Sync already in progress: la apertura vencida despierta su pausa")
+                return
+            }
             syncRequested = syncContext()
             otroDisparo.trySend(Unit) // D6: si espera la pausa de su venta, da su vuelta ya
             Log.d(TAG, "Sync already in progress, one wake requested")
@@ -857,6 +870,7 @@ class PaymentSyncService @Inject constructor(
         val context = syncContext()
         syncRequested = null
         otroDisparo.tryReceive() // D6: un aviso de antes no adelanta la espera de esta pasada
+        despertarPorVencimiento.tryReceive()
         val sello = secureStorage.generacion
         selloDeLaPasada = sello
         // Install the owner and completion hook before the body can finish, even on an immediate dispatcher.
