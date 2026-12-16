@@ -124,10 +124,11 @@ class AvisosDeComanda(
         if (_reintentando.value) return
         _reintentando.value = true
         scope.launch {
+            val seguiaViva = enfrente?.trabajo?.let { store.sigueVigente(it) } == true
             val quedo = try { replay.intentarAhora() } finally { _reintentando.value = false }
             // La mandó él y la vio irse: si otra falla en ese minuto, no hay nada que explicarle (hz:4268d38a:D2, visto en la tablet). Sólo
-            // si de verdad SALIÓ: si se fue por vencida (8 h), sí hay que decirlo (Codex r1 #4).
-            if (quedo is EstadoDeComanda.Salio && porVer(store.pendientes.value, ocultos.value).isEmpty()) enfrente = null
+            // si de verdad SALIÓ: si se fue por vencida (8 h), sí hay que decirlo, aunque en la misma pasada salga otra (Codex r1 #4, r2 #3).
+            if (seguiaViva && quedo is EstadoDeComanda.Salio && porVer(store.pendientes.value, ocultos.value).isEmpty()) enfrente = null
         }
     }
 

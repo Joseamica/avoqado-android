@@ -292,11 +292,12 @@ class ComandasPendientesStore @Inject constructor(
     /**
      * Un «No salió» que no se puede reimprimir (ninguna de sus estaciones tiene impresora): sólo se AVISA, en memoria, hasta que alguien lo
      * cante o pasen 8 h. Aquí y no en la pantalla: Cobrar se rehace al cambiar de persona o de sucursal y era su único rastro
-     * (hz:4268d38a:D2, Codex r1 #2). Dos iguales dicen lo mismo: queda uno.
+     * (hz:4268d38a:D2, Codex r1 #2). Dos iguales dicen lo mismo: queda uno. [venueId]: la sucursal de la venta; `null` = la cargada.
      */
-    fun avisarSinTrabajo(estado: EstadoDeComanda.NoSalio, ahora: Long = System.currentTimeMillis()) = synchronized(cerrojo) {
+    fun avisarSinTrabajo(estado: EstadoDeComanda.NoSalio, venueId: String?, ahora: Long = System.currentTimeMillis()) = synchronized(cerrojo) {
         asegurarLeido(ahora)
-        if (entradas.none { visible(it) && it.estado == estado }) entradas = entradas + nuevaEntrada(estado, ahora, venueCargado, aqui = true)
+        val suya = venueId ?: venueCargado
+        if (entradas.none { it.venueId == suya && it.estado == estado }) entradas = entradas + nuevaEntrada(estado, ahora, suya, aqui = true)
         publicar()
     }
 

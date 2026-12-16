@@ -9812,7 +9812,7 @@ class PaymentFlowViewModel @Inject constructor(
                 comandaDispatcher.despacharEnFondo(
                     venueId = venueId, orderNumber = orderNumber, pedidos = porTiempo,
                     orderId = cuenta.detalle.id, servidorLaTiene = servidorLaTiene, origenDelFolio = "sale:${cuenta.externalId}",
-                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta) },
+                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, negocio = venueId) },
                 ).join()
                 return
             }
@@ -9833,14 +9833,14 @@ class PaymentFlowViewModel @Inject constructor(
                 ),
                 servidorLaTiene = servidorLaTiene,
                 origenDelFolio = "sale:${cuenta.externalId}",
-                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta) },
+                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, negocio = venueId) },
                 omitirSinComanda = true,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("🖨️", "❌ La comanda de la cuenta ${cuenta.detalle.id} reventó: ${e.message}", e)
-            aplicarEstadoDeComanda(EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber), orderNumber, venta)
+            aplicarEstadoDeComanda(EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber), orderNumber, venta, negocio = venueId)
         }
     }
 
@@ -9890,7 +9890,7 @@ class PaymentFlowViewModel @Inject constructor(
                 comandaDispatcher.despacharEnFondo(
                     venueId = venueId, orderNumber = orderNumber, pedidos = coursePedidos,
                     orderId = orderId, servidorLaTiene = servidorLaTiene, origenDelFolio = origenDelFolio,
-                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono) },
+                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono, negocio = venueId) },
                 ).join()
                 return
             }
@@ -9942,7 +9942,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // Etapa 3 del KDS (3.4): la caja decide por estación — ver `KitchenDeliveryPolicy`.
                 servidorLaTiene = servidorLaTiene,
                 origenDelFolio = origenDelFolio,
-                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono) },
+                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono, negocio = venueId) },
                 // «No lleva comanda»: el cobro de mostrador es una venta del POS.
                 omitirSinComanda = true,
             )
@@ -9954,6 +9954,7 @@ class PaymentFlowViewModel @Inject constructor(
                 EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber, trabajo = null),
                 orderNumber,
                 venta,
+                negocio = venueId,
             )
         }
     }
@@ -9972,6 +9973,8 @@ class PaymentFlowViewModel @Inject constructor(
         venta: Int? = null,
         /** D6 de Flautas: el cobro fue un abono conocido; ahí la marca [EstadoDeComanda.NoSalio.pantallaLaRecibe] no calla. */
         esAbono: Boolean = false,
+        /** La sucursal de la venta: el veredicto puede llegar cuando la caja ya cambió a otra. */
+        negocio: String? = null,
     ) {
         // «No lleva comanda» (10-nov): no hacía falta papel. No pinta, no borra el aviso de otra venta, no guarda nada.
         if (estado is EstadoDeComanda.SinComanda) return
@@ -9996,7 +9999,7 @@ class PaymentFlowViewModel @Inject constructor(
             // reintenta solo. Sin trabajo (camino legado, o todas las estaciones sin impresora) no se puede reimprimir, pero el cajero
             // TIENE que enterarse: espera su turno en el aviso, sin tocar el disco.
             _comandaInsistiendo.value = null
-            if (estado.trabajo != null) comandasPendientesStore.guardar(estado) else comandasPendientesStore.avisarSinTrabajo(estado)
+            if (estado.trabajo != null) comandasPendientesStore.guardar(estado) else comandasPendientesStore.avisarSinTrabajo(estado, negocio)
         } else if (estado is EstadoDeComanda.Insistiendo) {
             _comandaInsistiendo.value = estado
         }
