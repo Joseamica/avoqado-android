@@ -180,7 +180,7 @@ class ReplayDeEntregasKds @Inject constructor(
         // La libreta ya tiene ESTE papel (se guardó cuando no salió): su reloj lo imprime y cierra la fila. Imprimirlo
         // aquí también saldría dos veces. La fila espera: si la libreta lo suelta, el siguiente tic lo toma.
         // Con impresora propia, papel y pantalla son dos entregas: el papel que se debe no detiene a la pantalla (hz:ffa5d034:D2, Codex r6 #2).
-        val papelAparte = preparation && trabajo.config.stations.none { it.id == fila.stationId && KitchenDeliveryPolicy.esSoloPantalla(it) }
+        val papelAparte = preparation && trabajo.tieneImpresoraPropia(fila)
         if (!papelAparte && laLibretaLoTiene(trabajo)) {
             Log.d(TAG, "📒 ${fila.entregaId} ya está en la libreta: su reloj lo imprime")
             return
@@ -191,6 +191,9 @@ class ReplayDeEntregasKds @Inject constructor(
             // M1: SÓLO se registra el acuse — un empuje sin acuse del replay nunca cuenta como fallo (ya lo cuenta el
             // envío en vivo de EntregaPorWifi.entregar; contarlo aquí también duplicaría la racha).
             transporte.racha.registrar(setOf(fila.stationId), setOf(fila.stationId))
+            if (papelAparte && ahora - fila.creadaEnMillis < VIGENCIA_MS) {
+                candadoDeCierres.turno.withLock { releer(fila)?.takeIf { it.planes.isNotEmpty() && !papelResuelto(it) }?.let { devolverElPapel(fila, it) } }
+            }
             dao.borrar(fila.entregaId)
             return
         }
@@ -211,7 +214,7 @@ class ReplayDeEntregasKds @Inject constructor(
      */
     private suspend fun decidirPapel(fila: EntregaKdsPendienteEntity, venueId: String) {
         val trabajo = releer(fila)?.takeIf { it.planes.isNotEmpty() } ?: return
-        if (comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)) return
+        if (papelResuelto(trabajo)) return
         // I1: la espera a la pantalla (hasta 3 s + el empuje) da tiempo a un cambio de sucursal, y el refresco de la config
         // (hasta 1.5 s) también. Se revalida ANTES — nunca se refresca la config de una sucursal que ya no es la vigente —
         // y DESPUÉS: la config en memoria podría ser ya la de la otra y el papel saldría en su cocina. Paridad con iOS.
@@ -219,7 +222,7 @@ class ReplayDeEntregasKds @Inject constructor(
         if (!sigueVigente(venueId)) return
         val canceladas = comandaDispatcher.canceladasDe(trabajo) // también espera: antes de la última revisión (hz:ffa5d034:D6)
         comandaDispatcher.refrescarConfig(venueId)
-        if (comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)) return
+        if (papelResuelto(trabajo)) return
         if (!sigueVigente(venueId)) return
         when (val estado = comandaDispatcher.reintentar(trabajo, refrescar = false, canceladas = canceladas)) {
             is EstadoDeComanda.Salio -> {
@@ -234,6 +237,8 @@ class ReplayDeEntregasKds @Inject constructor(
                 }
             }
             is EstadoDeComanda.NoSalio -> when {
+                // La quitaron para cambiarla: la fila se queda para su pantalla y la hoja se sigue debiendo (hz:ffa5d034:D2, Codex r8 #3).
+                estado.trabajo == null && trabajo.tieneImpresoraPropia(fila) -> devolverElPapel(fila, trabajo)
                 // Sin ninguna impresora: no hay papel que reintentar (reenviarlo no le inventa una). Decidida, sin marca;
                 // su pantalla la verá cuando el servidor tenga la venta (N5: aceptado, y se deja rastro).
                 estado.trabajo == null -> {
@@ -248,6 +253,27 @@ class ReplayDeEntregasKds @Inject constructor(
             }
             else -> Unit
         }
+    }
+
+    /** Otro ya lleva este papel, o ya salió, o alguien lo está cantando. */
+    private fun papelResuelto(trabajo: TrabajoPendiente) =
+        comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)
+
+    private fun TrabajoPendiente.tieneImpresoraPropia(fila: EntregaKdsPendienteEntity) =
+        config.stations.any { it.id == fila.stationId && !KitchenDeliveryPolicy.esSoloPantalla(it) }
+
+    /**
+     * hz:ffa5d034:D2 (Codex r8 #3): la libreta le cedió la hoja a esta fila para que saliera de respaldo en otra impresora. Si no hay ninguna,
+     * o la pantalla acusó antes, la hoja vuelve a la libreta y sale en la impresora nueva. Primero se guarda y luego se quita de la fila: si
+     * la app muere en medio la tienen las dos, y con la libreta de por medio la fila no la imprime.
+     */
+    private suspend fun devolverElPapel(fila: EntregaKdsPendienteEntity, trabajo: TrabajoPendiente) {
+        val estaciones = trabajo.config.stations.map { it.copy(respaldoLocal = false) }
+        comandasPendientesStore.hoja(pedida = java.time.Instant.ofEpochMilli(fila.creadaEnMillis)).run {
+            falta(trabajo.copy(config = trabajo.config.copy(stations = estaciones)))
+            cerrar(EstadoDeComanda.NoSalio(estaciones.filter { it.id == fila.stationId }.map { it.name }, causa = null, orderNumber = trabajo.orderNumber))
+        }
+        trabajo.venueId?.let { entregaPorWifi.quitarPapel(it, trabajo.orderNumber, trabajo.planes) }
     }
 
     /**

@@ -768,6 +768,19 @@ class ComandaPrinterTest {
         )
     }
 
+    /** Codex r8 #2: sin ninguna impresora al empezar, la que dan de alta a medio intento espera al siguiente: no recibe las dos hojas. */
+    @Test
+    fun `P1 la impresora que llega a medio intento no recibe las hojas de las dos que quitaron`() = runTest {
+        every { printerService.getPrinters(PrinterRole.KITCHEN) } returns emptyList()
+        every { printerService.getDefaultPrinter(PrinterRole.KITCHEN) } returns deCocina("3")
+        val salieron = papeles()
+
+        val r = comandaPrinter.printComandas(listOf("1", "2").map { sinRuta.copy(stationId = "impresora:$it") }, PrintConfig(), "1234")
+
+        assertEquals(emptyList<String>(), salieron.map { it.first })
+        assertEquals("las dos se siguen debiendo", 2, r.skippedPlans.size)
+    }
+
     /** Codex r7 #1: quitan la 2 mientras la 1 imprime. Lo que se decidió al empezar el intento se queda: la 1 no recibe dos. */
     @Test
     fun `P1 quitar una impresora a medio intento no le manda su hoja a la otra`() = runTest {

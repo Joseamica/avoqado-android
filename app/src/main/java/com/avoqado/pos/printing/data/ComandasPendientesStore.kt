@@ -356,9 +356,9 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
-    /** Una [Hoja] nueva, con la hora de ahora. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»). */
-    fun hoja(titulo: String? = null, marcha: String? = null): Hoja {
-        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+    /** Una [Hoja] nueva, con la hora en que se pidió. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»). */
+    fun hoja(titulo: String? = null, marcha: String? = null, pedida: java.time.Instant = java.time.Instant.now()): Hoja {
+        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(pedida).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
         return Hoja(listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it }, marcha)
     }
 

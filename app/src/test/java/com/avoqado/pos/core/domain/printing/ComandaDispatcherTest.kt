@@ -1744,6 +1744,8 @@ class ComandaDispatcherTest {
         var impresoraPrendida = false
         /** Estaciones cuya impresora «no existe» en este intento (la integrada desconectada): sus planes se SALTAN. */
         var sinImpresora: Set<String> = emptySet()
+        /** Tampoco hay impresora de la caja donde saque el RESPALDO. */
+        var sinCaja = false
         /** Estaciones cuya impresora TRUENA aunque la impresora en general esté prendida. */
         var tronando: Set<String> = emptySet()
         var pantallaContesta = false
@@ -1788,7 +1790,7 @@ class ComandaDispatcherTest {
                     // Sin estación (la borraron) o sin impresora, y sin cocina local: se SALTA, como `ComandaPrinter`. La hoja de
                     // RESPALDO no se salta: cae a la impresora de la caja (`ComandaPrinter`, «el ÚLTIMO papel que hay»).
                     val (saltadas, resto) = planes.partition { p ->
-                        estacion(p) == null || (p.stationId in sinImpresora && estacion(p)?.respaldoLocal != true)
+                        estacion(p) == null || (p.stationId in sinImpresora && (sinCaja || estacion(p)?.respaldoLocal != true))
                     }
                     val (truenan, salen) = resto.partition { it.stationId in tronando }
                     salen.forEach { p -> hojas += p.stationId to estacion(p)!!.respaldoLocal }
@@ -1891,6 +1893,31 @@ class ComandaDispatcherTest {
         assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
         cocina.tic()
         assertEquals(listOf("st_barra" to false), cocina.hojas)
+    }
+
+    /** Codex r8 #3: quitan la única impresora para cambiarla. La fila no tiene dónde sacar el papel, o su pantalla acusa: vuelve a la libreta. */
+    @Test
+    fun `P1 impresora y pantalla - al quitar la impresora el papel se sigue debiendo conteste o no la pantalla`() = runTest {
+        for (contesta in listOf(false, true)) {
+            val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+            cocina.despachar()
+            cocina.impresoraPrendida = true
+            cocina.sinImpresora = setOf("st_barra")
+            cocina.sinCaja = true
+            cocina.pantallaContesta = contesta
+            cocina.laLibretaImprime()
+            cocina.tic()
+            cocina.tic()
+            assertEquals("pantalla=$contesta", emptyList<Pair<String?, Boolean>>(), cocina.hojas)
+            assertEquals("pantalla=$contesta: el aviso y «Volver a imprimir» siguen", 1, cocina.libreta.pendientes.value.size)
+            cocina.laLibretaImprime() // y sigue ahí aunque la libreta vuelva a intentar sin impresora
+            assertTrue("«ATRASADA», con su hora", cocina.libreta.pendientes.value.single().trabajo!!.encabezado.orEmpty().any { "ATRASADA · se pidió a las" in it })
+
+            cocina.sinImpresora = emptySet() // ya pusieron la nueva
+            cocina.laLibretaImprime()
+            cocina.tic()
+            assertEquals("pantalla=$contesta", listOf("st_barra" to false), cocina.hojas)
+        }
     }
 
     /**

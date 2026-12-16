@@ -297,7 +297,7 @@ class ComandaPrinter @Inject constructor(
                 val lineas = if (laQuitaron(plan)) encabezado.conAviso() else encabezado
                 val resolved = resolve(plan, config, orderNumber, orderType, serverName, comboNames, internalPrinter, lineas)
                 stationLabel = resolved.stationLabel
-                val printer = (if (esImpresoraDeLaCaja(plan.stationId)) suImpresora(plan) ?: deLaCaja.firstOrNull() else resolved.savedPrinter)
+                val printer = if (esImpresoraDeLaCaja(plan.stationId)) suImpresora(plan) ?: deLaCaja.firstOrNull() else resolved.savedPrinter
                     ?: printerService.getDefaultPrinter(PrinterRole.KITCHEN)
                     // Etapa 3 del KDS (3.4): el respaldo es el ÚLTIMO papel que hay — sin default ni cocina local, sale en
                     // la impresora de la caja. Sólo el respaldo: una estación de impresora sin impresora se salta como hoy.

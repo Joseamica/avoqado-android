@@ -206,8 +206,9 @@ class ComandaDispatcher @Inject constructor(
         // medio, sale de ahí. Volver a decidirlo después de esperar dejaba dos hojas, o ninguna, de la misma venta (Codex r2 a r5). Un
         // cambio que llega mientras sale el recibo cuenta como uno que llegó después de la venta.
         // ponytail: el refresco de arriba (1.5 s como mucho) queda fuera; si la app muere ahí, esa hoja no está.
-        val teniaImpresora = apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
+        // Son dos escrituras: lo de las pantallas va primero, como siempre (Codex r8 #4); un solo lugar para las dos es hz:ffa5d034:D7.
         val guardadasAntes = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configDeLaRonda)
+        val teniaImpresora = apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
         despuesDe?.join()
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
