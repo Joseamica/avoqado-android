@@ -86,10 +86,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -313,6 +315,15 @@ fun MoreMenuScreen(
         else -> AvoqadoTheme.spacing.xxl
     }
 
+    // hz:f12ba928:D2: estas pantallas se pintan ENCIMA del menú, que sigue vivo abajo. Tapan los toques, pero Tab llegaba a sus botones
+    // y Enter oprimía «Cerrar sesión» sobre un corte abierto. Es función para que el foco lo lea en vivo: el renglón que abrió la
+    // pantalla también lo suelta. Una pantalla nueva que se pinte encima se agrega aquí (las de `zIndex` las cuida una prueba).
+    val hayPantallaEncima = {
+        showArticles || showLogWaste || showPendingWaste || showCustomers || showReports || showOrders || showOnlineOrders ||
+            showCashDrawer || showEndOfDay || showEstimates || showSupport || showPreparationService || showKDS ||
+            showAreaTicketDelivery || ajustesAbiertos
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -325,6 +336,8 @@ fun MoreMenuScreen(
     // la fila se estira ~2000px y el chevron acaba a media pantalla del texto.
     Column(
         modifier = Modifier
+            .testTag("menu-de-mas")
+            .focusProperties { canFocus = !hayPantallaEncima() }
             .widthIn(max = RepartoDeGrupos.anchoMaximoDp(columnasDelMenu).dp)
             .fillMaxWidth()
             .padding(screenPadding),
