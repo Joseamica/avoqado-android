@@ -80,4 +80,49 @@ class OrdersViewModelRefreshTest {
             repository.loadOrders(page = 1, search = null, status = "OPEN", append = false)
         }
     }
+
+    // hz:85cc037f:D2: tras un error del SERVIDOR, el toque de la persona (filtro o búsqueda) pide aunque la compuerta esté en su espera.
+    private fun fallaLaPrimera() {
+        coEvery { repository.loadOrders(any(), any(), any(), any()) } returnsMany
+            listOf(Result.failure(RuntimeException("500")), Result.success(Unit))
+    }
+
+    @Test
+    fun `tras un 500 tocar Abiertas pide las abiertas sin esperar`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        fallaLaPrimera()
+        vm.autoRefresh()
+        vm.setStatusFilter("OPEN") // el reloj no avanzó: la compuerta sigue en su espera
+        coVerify(exactly = 1) { repository.loadOrders(page = 1, search = null, status = "OPEN", append = false) }
+    }
+
+    @Test
+    fun `tras un 500 buscar pide la busqueda sin esperar`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        fallaLaPrimera()
+        vm.autoRefresh()
+        vm.updateSearch("mesa 4")
+        scheduler.advanceTimeBy(500)
+        scheduler.runCurrent()
+        coVerify(exactly = 1) { repository.loadOrders(page = 1, search = "mesa 4", status = null, append = false) }
+    }
+
+    @Test
+    fun `tras un 500 la recarga automatica sigue esperando`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        fallaLaPrimera()
+        vm.autoRefresh()
+        vm.autoRefresh()
+        coVerify(exactly = 1) { repository.loadOrders(page = 1, search = null, status = null, append = false) }
+    }
+
+    @Test
+    fun `sin red tocar Abiertas tras el fallo no pide como hoy`() = runTest(scheduler) {
+        val vm = buildViewModel()
+        fallaLaPrimera()
+        every { repository.listaEsperaLaRed } returns true
+        vm.autoRefresh()
+        vm.setStatusFilter("OPEN")
+        coVerify(exactly = 0) { repository.loadOrders(page = 1, search = null, status = "OPEN", append = false) }
+    }
 }

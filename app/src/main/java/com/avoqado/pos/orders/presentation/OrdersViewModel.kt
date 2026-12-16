@@ -213,7 +213,7 @@ class OrdersViewModel @Inject constructor(
     fun setStatusFilter(status: String?) {
         _statusFilter.value = status
         // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
-        invalidateAndRefresh()
+        invalidateAndRefresh(porLaPersona = true)
         verLoGuardadoSinRed()
     }
 
@@ -259,11 +259,16 @@ class OrdersViewModel @Inject constructor(
         }
     }
 
-    /** Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide. */
-    fun invalidateAndRefresh() {
+    /**
+     * Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide.
+     * hz:85cc037f:D2: el toque de la persona ([porLaPersona]) es manual (spec §4.3 inv. 5): tras un error del servidor no espera la
+     * compuerta. Sin red sí la espera, como siempre: lo contestan las guardadas ([verLoGuardadoSinRed]).
+     */
+    fun invalidateAndRefresh(porLaPersona: Boolean = false) {
         gate.invalidate()
+        val manual = porLaPersona && !repository.listaEsperaLaRed
         viewModelScope.launch {
-            gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            gate.run(workInProgress = { false }, manual = manual, block = ::refreshNow)
         }
     }
 
@@ -643,7 +648,7 @@ class OrdersViewModel @Inject constructor(
                 .drop(1)
                 .debounce(400)
                 .distinctUntilChanged()
-                .collect { invalidateAndRefresh() }
+                .collect { invalidateAndRefresh(porLaPersona = true) }
         }
     }
 }
