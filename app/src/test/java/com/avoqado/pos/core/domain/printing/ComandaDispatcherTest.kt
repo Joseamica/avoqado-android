@@ -2182,7 +2182,7 @@ class ComandaDispatcherTest {
         cocina.tic()
 
         assertEquals("una hoja de RESPALDO de Barra", listOf("st_barra" to true), cocina.hojas)
-        assertTrue(cocina.tabla.filas.isEmpty())
+        assertEquals("con preparación la fila sigue, sin papel, para la pantalla (hz:811aac9b:D1)", listOf(false), cocina.filasConPapel())
     }
 
     // MARK: - hz:ffa5d034:D7: la hoja de Barra ya salió y la caja se reinicia mientras insiste con Postres

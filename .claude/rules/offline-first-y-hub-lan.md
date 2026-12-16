@@ -233,10 +233,13 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   `<folio>|<orderItemIds>`). Una fila se borra sólo cuando su papel se DECIDIÓ (acusó, salió, o la estación no tiene
   impresora), y en cuanto sale, no al terminar de insistir con las demás impresoras (hz:ffa5d034:D7: un reinicio en ese minuto repetía la
   hoja). Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo
-  `NonCancellable`).
+  `NonCancellable`). 🔴 Con **preparación por producto** y la venta mandada **sin red**, la fila no se borra al salir su papel (despacho,
+  libreta, «Volver a imprimir», replay): se queda SIN papel para que la pantalla que prenden después reciba la tarjeta
+  (hz:811aac9b:D1). Con red se borra: la pantalla la toma del SERVIDOR.
 - **Replay** (`ReplayDeEntregasKds`, al abrir y cada 60 s): toma filas de un proceso muerto o ya soltadas; una fila de
   este proceso sin soltar es de un despacho vivo y no se toca. < 10 min ⇒ se reempuja (espera ≤ 3 s a que aparezca la
-  pantalla); el resto, o sin acuse ⇒ papel + marca. Revalida la sucursal por fila; > 8 h se descarta con log.
+  pantalla); el resto, o sin acuse ⇒ papel + marca. Revalida la sucursal por fila; > 8 h se descarta con log (la de preparación
+  sólo si ya no lleva papel). Una estación que no contestó en la pasada no se vuelve a esperar en esa pasada.
 - **La pantalla** (`kds/data/ReceptorDeComandas` + `KdsTicketsLocalesStore`): el receptor vive SÓLO con el Tablero a la
   vista (se apaga en `ON_STOP`, al cambiar de estación y si la observación de lo guardado se cae). Guarda en
   `kds_tickets_locales` ANTES de acusar, y acusa sólo si el mismo receptor sigue enganchado con esa estación (la
