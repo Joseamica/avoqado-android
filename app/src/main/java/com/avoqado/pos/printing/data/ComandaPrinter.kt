@@ -29,7 +29,7 @@ private const val POS_INTERNAL_TYPE = "POS_INTERNAL"
 const val UNROUTED_STATION_LABEL = "SIN ESTACIÓN"
 
 /** Cómo se nombra en un aviso la comanda de un negocio sin estaciones de cocina (su papel se titula «COCINA»). */
-private const val COCINA_SIN_ESTACIONES = "Cocina"
+internal const val COCINA_SIN_ESTACIONES = "Cocina"
 
 /** hz:d97109a2:D3: «estación» de una impresora de cocina de ESTA caja; nunca es un id del servidor. Ver [enCadaImpresoraDeCocina]. */
 internal const val IMPRESORA_DE_LA_CAJA = "impresora:"

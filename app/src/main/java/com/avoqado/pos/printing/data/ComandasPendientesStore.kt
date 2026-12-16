@@ -326,7 +326,8 @@ class ComandasPendientesStore @Inject constructor(
             val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
             if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
             val estaciones = trabajo.planes.map { plan ->
-                if (esImpresoraDeLaCaja(plan.stationId)) "Cocina"
+                // Sin estaciones se llama como en el aviso en vivo ([ComandaPrinter]): «Cocina», no «SIN ESTACIÓN».
+                if (esImpresoraDeLaCaja(plan.stationId) || (plan.stationId == null && trabajo.config.sinEstacionesDeCocina())) COCINA_SIN_ESTACIONES
                 else trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
             }.distinct()
             val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
