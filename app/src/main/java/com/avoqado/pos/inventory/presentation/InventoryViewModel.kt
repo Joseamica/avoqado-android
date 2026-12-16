@@ -60,6 +60,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -504,6 +505,8 @@ class InventoryViewModel @Inject constructor(
         _lecturaDeLaFicha.value = LecturaDeLaFicha.LEYENDO
         lectura = viewModelScope.launch {
             val leida = repository.leerOrden(poId, sello)?.takeIf { persona == repository.personaEnSesion() }
+            // Cancelada mientras se guardaba en el aparato, todavía regresa lo viejo (Codex r20 #2).
+            ensureActive()
             leida?.let(::ponerEnLaFicha)
             _lecturaDeLaFicha.value = if (leida != null) LecturaDeLaFicha.AL_DIA else LecturaDeLaFicha.FALLO
         }

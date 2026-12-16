@@ -420,14 +420,15 @@ class CorreoDeLaOrdenEnLaFichaTest {
         val sinCorreo = enviada.copy(correoAlProveedor = CorreoAlProveedor(null, false, "El proveedor no tiene correo.", 0))
         val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
         val vm = viewModel()
-        coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
-        vm.selectPurchaseOrder(sinCorreo)
+        // Cancelada a medio guardar en el aparato, la lectura anterior todavía regresa lo que traía (Codex r20 #2).
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { runCatching { primera.await() }.getOrDefault(sinCorreo) }
+        vm.selectPurchaseOrder(sinCorreo.copy(correoAlProveedor = null))
         coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
-        vm.selectPurchaseOrder(sinCorreo)
+        vm.selectPurchaseOrder(sinCorreo.copy(correoAlProveedor = null))
 
-        // La anterior contesta antes que la vigente: todavía no se puede mandar con lo que traía.
+        // La anterior contesta antes que la vigente: no dice nada de «Mandar por correo».
         primera.complete(enviada)
-        assertEquals(false, vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
+        assertNull(vm.selectedPurchaseOrder.value!!.correoAlProveedor)
         assertEquals(LecturaDeLaFicha.LEYENDO, vm.lecturaDeLaFicha.value)
 
         segunda.complete(enviada)
