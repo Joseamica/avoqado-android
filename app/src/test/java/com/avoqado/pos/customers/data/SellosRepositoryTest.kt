@@ -41,6 +41,16 @@ class SellosRepositoryTest {
     }
 
     @Test
+    fun `P1 con el programa apagado el carrito si recibe un premio ya ganado, y sin premios nada`() = runBlocking {
+        fun cartilla(premios: Int) =
+            """{"stampsEarned":0,"stampsRequired":10,"rewardLabel":"Cafe","pendingRewards":$premios,"stampCardId":null,"version":0,"stampsEnabled":false}"""
+        server.enqueue(MockResponse().setBody(cartilla(1)))
+        assertEquals(1, repo.obtener("c1", aunqueApagado = true).getOrThrow()?.pendingRewards)
+        server.enqueue(MockResponse().setBody(cartilla(0)))
+        assertNull(repo.obtener("c1", aunqueApagado = true).getOrThrow())
+    }
+
+    @Test
     fun `P1 403 de plan da null`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"plan"}"""))
         assertNull(repo.obtener("c1").getOrThrow())
