@@ -665,7 +665,7 @@ fun MoreMenuScreen(
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.LocalOffer,
-                        label = "Artículos",
+                        label = "Catálogo",
                         onClick = { showArticles = true },
                     ),
                 )

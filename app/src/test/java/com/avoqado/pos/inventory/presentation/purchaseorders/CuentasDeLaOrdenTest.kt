@@ -104,7 +104,7 @@ class CuentasDeLaOrdenTest {
 
     @Test
     fun `lo que le falta al renglon se dice con su texto`() {
-        assertEquals("No encontramos este artículo: quítalo de la orden", faltaDelRenglon("1", "12", false, null))
+        assertEquals("No encontramos este producto o insumo: quítalo de la orden", faltaDelRenglon("1", "12", false, null))
         assertEquals("Se hace con receta", faltaDelRenglon("1", "12", false, sugerido(comprable = false, motivo = "Se hace con receta")))
         assertEquals("La cantidad es un número entero mayor que cero", faltaDelRenglon("0", "12", false, sugerido()))
         assertEquals("Escribe el costo (hasta 2 decimales)", faltaDelRenglon("1", "", false, sugerido()))

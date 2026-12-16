@@ -90,7 +90,7 @@ data class KDSOrderItem(
 fun resumenDePlatillos(items: List<KDSOrderItem>): String {
     val anulados = items.count { it.removedAt != null }
     val vivos = items.size - anulados
-    val platillos = "$vivos ${if (vivos == 1) "platillo" else "platillos"}"
+    val platillos = "$vivos ${if (vivos == 1) "producto" else "productos"}"
     return if (anulados == 0) platillos else "$platillos · $anulados ${if (anulados == 1) "cancelado" else "cancelados"}"
 }
 

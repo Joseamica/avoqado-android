@@ -864,7 +864,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
      */
     private suspend fun recordOutput(venueId: String?, ticketId: String, code: String, reprint: Boolean, reason: String? = null) {
         if (venueId.isNullOrBlank()) {
-            throw AreaTicketException("VENUE_REQUIRED", "Selecciona un local antes de continuar.", false)
+            throw AreaTicketException("VENUE_REQUIRED", "Selecciona una sucursal antes de continuar.", false)
         }
         val record = PendingAreaTicketPrintRecord(
             venueId = venueId,

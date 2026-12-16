@@ -318,6 +318,25 @@ class CarritoConCobroAbiertoTest {
         assertNull(vm.avisoDelCobroAbierto.value)
     }
 
+    // hz:a029cb6b:D26 (QA en tableta): con saldo de tarjeta de regalo, la clienta se quedaba puesta y la venta siguiente era suya.
+    @Test
+    fun `D26 pagar con saldo suelta a la clienta, y si no se cobro vuelve con su venta`() {
+        val vm = carrito()
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.addProduct(cafe)
+        val foto = vm.fotoDeLaVenta()
+        vm.abrirCobro()
+
+        vm.vaciarDesdeElCobro()
+        assertTrue(vm.cartState.value.isEmpty)
+        assertNull("la venta siguiente no es de Ana", vm.selectedCustomer.value)
+
+        assertTrue(vm.restaurarFotoDelCobro(foto))
+        assertEquals("cli-1", vm.selectedCustomer.value?.id)
+        assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
+        assertNull(vm.avisoDelCobroAbierto.value)
+    }
+
     @Test
     fun `P1 la venta por recuperar no restaura su foto con el cobro abierto, el cobro si`() {
         val vm = carrito()

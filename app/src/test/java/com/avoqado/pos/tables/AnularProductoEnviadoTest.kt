@@ -144,4 +144,11 @@ class AnularProductoEnviadoTest {
         assertEquals(listOf("Error de entrada", "El cliente cambió de parecer", "El artículo ya no está disponible"),
             MOTIVOS_DE_RENGLON_ENVIADO.take(3))
     }
+
+    /** hz:a08efaeb:D7 (Codex r2): se guarda la frase histórica, en pantalla se lee «producto». */
+    @Test fun elMotivoSeGuardaComoAntesYSeLeeConElGlosario() {
+        assertEquals("El producto ya no está disponible", etiquetaDelMotivo("El artículo ya no está disponible"))
+        assertEquals("Error de entrada", etiquetaDelMotivo("Error de entrada"))
+        assertTrue(MOTIVOS_DE_RENGLON_ENVIADO.contains("El artículo ya no está disponible"))
+    }
 }

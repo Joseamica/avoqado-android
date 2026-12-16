@@ -663,7 +663,7 @@ private fun MainDetailView(
 
             ToggleOptionRow(
                 icon = Icons.AutoMirrored.Filled.NoteAdd,
-                title = "Nota del artículo",
+                title = "Nota del producto",
                 subtitle = note,
                 onClick = { onNavigate(DetailSubView.NOTE) },
             )
@@ -870,8 +870,8 @@ internal fun NoteSubView(
     onClear: () -> Unit,
     onBack: () -> Unit,
     /** D40: la misma pantalla sirve para la nota de una parte («Nota de Consomé»). */
-    title: String = "Nota del artículo",
-    ayuda: String = "Agrega una nota para este artículo. Se mostrará en el ticket y en la cocina.",
+    title: String = "Nota del producto",
+    ayuda: String = "Agrega una nota para este producto. Se mostrará en el ticket y en la cocina.",
 ) {
     // D20: el cursor empieza al final de la nota que ya tenía (con el foco solo, quedaba al principio).
     var campo by remember { mutableStateOf(TextFieldValue(currentNote, TextRange(currentNote.length))) }
@@ -1027,7 +1027,7 @@ private fun CortesiaSubView(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
 
             Text(
-                text = "Selecciona un motivo para aplicar la cortesía. El artículo tendrá un precio de \$0.00.",
+                text = "Selecciona un motivo para aplicar la cortesía. El producto tendrá un precio de \$0.00.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -1339,7 +1339,7 @@ private fun DiscountsSubView(
                 // no servían. Se dice dónde SÍ se aplican.
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(
-                        text = "Este artículo no tiene descuentos propios",
+                        text = "Este producto no tiene descuentos propios",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

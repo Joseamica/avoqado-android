@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -78,8 +79,12 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
         }
     }
 
-    LaunchedEffect(filteredOrders.firstOrNull()?.id) {
-        if (subirAlCrear) {
+    // Quien estaba hasta arriba sigue hasta arriba: una orden que llega con la recarga (la de otra persona, o la propia si salió de
+    // Inventario antes de la respuesta) no queda escondida encima y nadie la captura otra vez. Quien ya bajó conserva su lugar.
+    val primera = filteredOrders.firstOrNull()?.id
+    val estabaArriba = remember(primera) { Snapshot.withoutReadObservation { listState.firstVisibleItemIndex == 0 } }
+    LaunchedEffect(primera) {
+        if (subirAlCrear || estabaArriba) {
             subirAlCrear = false
             listState.scrollToItem(0)
         }
@@ -284,7 +289,7 @@ private fun PurchaseOrderRow(
                     // aprobar una orden ni para saber cuál es la de esta semana.
                     text = listOfNotNull(
                         fechaCortaOc(order.createdAt),
-                        Plurales.articulos(order.items.size),
+                        Plurales.renglones(order.items.size),
                         importeDeLaOrden(order)?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,

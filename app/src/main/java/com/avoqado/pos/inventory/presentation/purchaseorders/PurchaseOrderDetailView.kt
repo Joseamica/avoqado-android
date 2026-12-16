@@ -137,7 +137,7 @@ fun PurchaseOrderDetailView(
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
             InfoCard(
-                label = "Artículos",
+                label = "Productos e insumos",
                 value = "${order.items.size}",
                 modifier = Modifier.weight(1f),
             )
@@ -215,7 +215,7 @@ fun PurchaseOrderDetailView(
                 ),
         ) {
             Text(
-                text = "Artículo",
+                text = "Producto o insumo",
                 style = MaterialTheme.typography.labelMedium,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -428,7 +428,7 @@ private fun DialogoDelCorreo(c: com.avoqado.pos.inventory.presentation.CorreoPor
         },
     ) {
         Text(
-            text = c.error ?: "Se lo mandamos a ${c.correo} con los artículos y precios de esta orden.",
+            text = c.error ?: "Se lo mandamos a ${c.correo} con los productos y precios de esta orden.",
             style = MaterialTheme.typography.bodyMedium,
             color = if (c.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.verticalScroll(rememberScrollState()),

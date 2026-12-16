@@ -847,7 +847,7 @@ private fun StockOverviewContent(
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                     Text(
-                        text = "Sin artículos con inventario",
+                        text = "Sin productos con inventario",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )

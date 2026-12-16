@@ -51,8 +51,8 @@ fun costoVisible(tecleado: String?, sugerido: Double?): String =
 
 /** Por qué el renglón todavía no se puede mandar, con el texto que ve el COMPRADOR (null = listo). */
 fun faltaDelRenglon(cantidad: String, costo: String, esInsumo: Boolean, sugerencia: CostoSugerido?): String? = when {
-    sugerencia == null -> "No encontramos este artículo: quítalo de la orden"
-    !sugerencia.comprable -> sugerencia.motivo ?: "Este artículo no se compra"
+    sugerencia == null -> "No encontramos este producto o insumo: quítalo de la orden"
+    !sugerencia.comprable -> sugerencia.motivo ?: "Este producto o insumo no se compra"
     leerCantidad(cantidad) == null -> "La cantidad es un número entero mayor que cero"
     leerCosto(costo, if (esInsumo) 8 else 2) == null ->
         if (comaDeMiles.containsMatchIn(costo)) "Para decimales usa punto (1.5); los miles van sin coma (1500)"

@@ -217,7 +217,7 @@ internal fun textoDeRepetida(delServidor: org.json.JSONObject, ahoraMs: Long = S
         buildString {
             append(if (minutos != null) "Hace $minutos min" else "Hace poco")
             append(if (cantidad == "1") " ya se registró 1$unidad de " else " ya se registraron $cantidad$unidad de ")
-            append(r.optString("nombre", "este artículo"))
+            append(r.optString("nombre", "este producto"))
             if (por != null) append(", por $por")
             append(".")
         }
@@ -495,7 +495,7 @@ class InventoryRepository @Inject constructor(
         }
     }
     suspend fun fetchStockOverview(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val estaConsulta = ultimaConsultaDeExistencias.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
@@ -590,7 +590,7 @@ class InventoryRepository @Inject constructor(
     private data class RawMaterialsResponse(val success: Boolean = false, val rawMaterials: List<RawMaterialLite> = emptyList())
 
     suspend fun fetchRawMaterials(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val estaConsulta = ultimaConsultaDeInsumos.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
         return try {
@@ -631,7 +631,7 @@ class InventoryRepository @Inject constructor(
     // MARK: - Stock Counts
 
     suspend fun fetchStockCounts(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val estaConsulta = ultimaConsultaDeConteos.incrementAndGet()
         val sucursal = generacionDeSucursal.get()
         _conteosCargando.value = _stockCounts.value.isEmpty()
@@ -988,8 +988,8 @@ class InventoryRepository @Inject constructor(
     // MARK: - Purchase Orders
 
     suspend fun fetchPurchaseOrders(cliente: OkHttpClient = client): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
-        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
+        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val carga = cargaDeOrdenes.incrementAndGet()
 
         return try {
@@ -1076,7 +1076,7 @@ class InventoryRepository @Inject constructor(
      * llama corta la petición en curso (cerrar la hoja no deja trabajo de red).
      */
     suspend fun fetchYaPedido(ids: List<String>): Result<List<ArticuloYaPedido>> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val articulos = ids.filter { it.isNotBlank() }.distinct()
         if (articulos.isEmpty()) return Result.success(emptyList())
         return try {
@@ -1465,8 +1465,8 @@ class InventoryRepository @Inject constructor(
     suspend fun fetchTransfers(): Result<Unit> = lecturaDeTransferencias.withLock { leerTransferencias() }
 
     private suspend fun leerTransferencias(): Result<Unit> {
-        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
-        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = venueBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
+        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
 
         return try {
             val request = Request.Builder()

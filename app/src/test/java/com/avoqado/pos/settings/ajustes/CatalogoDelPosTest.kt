@@ -250,7 +250,7 @@ class CatalogoDelPosTest {
         trae("Eliminar impresora", IdsDeAjustes.IMPRESORAS)
         trae("Conectar", IdsDeAjustes.IMPRESORAS)
         trae("Desconectar", IdsDeAjustes.IMPRESORAS)
-        trae("Comandas del local", IdsDeAjustes.IMPRESORAS)
+        trae("Comandas de la sucursal", IdsDeAjustes.IMPRESORAS)
         trae("Agregar %", IdsDeAjustes.PROPINAS)
         trae("Reloj checador", IdsDeAjustes.PERSONALIZAR_MENU)
     }
@@ -269,7 +269,7 @@ class CatalogoDelPosTest {
             ),
             IdsDeAjustes.IMPRESORAS to listOf(
                 // la lista
-                "Otras impresoras", "Comandas del local", "Editar en el panel web", "Disponibles para agregar",
+                "Otras impresoras", "Comandas de la sucursal", "Editar en el panel web", "Disponibles para agregar",
                 "Buscar de nuevo", "Tickets y cajón de esta caja", "Imprimir prueba", "Abrir cajón",
                 "No aparece tu impresora", "Dirección IP", "Puerto", "Agregar impresora",
                 // «Configurar impresora»
@@ -285,7 +285,7 @@ class CatalogoDelPosTest {
             ),
             IdsDeAjustes.MODO to listOf("Mostrador", "Mesas", "Citas"),
             IdsDeAjustes.PERSONALIZAR_MENU to listOf(
-                "Cuentas", "Artículos", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
+                "Cuentas", "Catálogo", "Clientes", "Presupuestos", "Reservaciones", "Caja", "Informes", "Reloj checador",
                 "Pantalla de cocina", "Atención al cliente",
             ),
             IdsDeAjustes.ESCONDER_BARRAS to listOf("Fijar Avoqado en pantalla", "Salir de la app"),
@@ -351,7 +351,7 @@ class CatalogoDelPosTest {
         val cajera = catalogo(ctx(esAdministrador = false, puedeEditarImpresorasEnElPanel = false))
         assertFalse(trae(cajera, frase, IdsDeAjustes.IMPRESORAS))
         assertTrue(trae(cajera, "Pídele a tu gerente", IdsDeAjustes.IMPRESORAS))
-        // sin impresoras del panel no hay «Comandas del local» ni enlace, para nadie. («Comandas del local» suelto sí la trae:
+        // sin impresoras del panel no hay «Comandas de la sucursal» ni enlace, para nadie. («Comandas de la sucursal» suelto sí la trae:
         // «comandas» y «del local» se leen en otros textos de la página.)
         val sinDelLocal = catalogo(ctx(hayImpresorasDelLocal = false, puedeEditarImpresorasEnElPanel = true))
         assertFalse(trae(sinDelLocal, frase, IdsDeAjustes.IMPRESORAS))
