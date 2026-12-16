@@ -777,7 +777,7 @@ class ComandaDispatcher @Inject constructor(
             reintentoDeComanda.reintentar(
                 trabajo.copy(config = configVigente, planes = originales.keys.toList()),
                 seDebia = seDebia,
-                laRescataSuFila = { plan ->
+                suPantallaNoLaTiene = { plan ->
                     trabajo.venueId?.let { entregaPorWifi?.tieneFila(it, trabajo.orderNumber, originales[plan] ?: plan) } == true
                 },
                 alCambiarEstado = alCambiarEstado,

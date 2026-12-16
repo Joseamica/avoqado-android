@@ -195,7 +195,7 @@ class EntregaPorWifi @Inject constructor(
         return !hecho
     }
 
-    /** hz:ffa5d034:D2: ¿este papel tiene además la fila de su entrega, que lo rescata? Si la base no deja leer, no se sabe: `false`. */
+    /** hz:ffa5d034:D2: ¿este papel tiene además la fila de su entrega, que su pantalla aún no recibe? Si la base no deja leer, no se sabe: `false`. */
     suspend fun tieneFila(venueId: String, orderNumber: String, plan: TicketPlan): Boolean {
         var hay = false
         sinTumbar("No se pudieron leer las entregas de $orderNumber") {

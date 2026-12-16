@@ -1897,7 +1897,7 @@ class ComandaDispatcherTest {
         assertEquals(listOf("st_barra" to false), cocina.hojas)
     }
 
-    /** Codex r8 #3: quitan la única impresora para cambiarla. La fila no tiene dónde sacar el papel, o su pantalla acusa: vuelve a la libreta. */
+    /** Codex r8 #3 y r9: quitan la única impresora para cambiarla. Conteste o no su pantalla, la libreta nunca suelta la hoja. */
     @Test
     fun `P1 impresora y pantalla - al quitar la impresora el papel se sigue debiendo conteste o no la pantalla`() = runTest {
         for (contesta in listOf(false, true)) {
@@ -1907,19 +1907,62 @@ class ComandaDispatcherTest {
             cocina.sinImpresora = setOf("st_barra")
             cocina.sinCaja = true
             cocina.pantallaContesta = contesta
-            cocina.laLibretaImprime()
+            val debida = cocina.libreta.pendientes.value.single().trabajo
+            assertEquals("pantalla=$contesta", debida, (cocina.laLibretaImprime() as EstadoDeComanda.NoSalio).trabajo)
             cocina.tic()
             cocina.tic()
             assertEquals("pantalla=$contesta", emptyList<Pair<String?, Boolean>>(), cocina.hojas)
             assertEquals("pantalla=$contesta: el aviso y «Volver a imprimir» siguen", 1, cocina.libreta.pendientes.value.size)
-            cocina.laLibretaImprime() // y sigue ahí aunque la libreta vuelva a intentar sin impresora
-            assertTrue("«ATRASADA», con su hora", cocina.libreta.pendientes.value.single().trabajo!!.encabezado.orEmpty().any { "ATRASADA · se pidió a las" in it })
+            cocina.laLibretaImprime() // y sigue ahí, igual, aunque la libreta vuelva a intentar sin impresora
+            assertEquals("pantalla=$contesta", debida, cocina.libreta.pendientes.value.single().trabajo)
 
             cocina.sinImpresora = emptySet() // ya pusieron la nueva
             cocina.laLibretaImprime()
             cocina.tic()
             assertEquals("pantalla=$contesta", listOf("st_barra" to false), cocina.hojas)
         }
+    }
+
+    /** Codex r9 #2: la cantaron con la impresora quitada. El acuse de la pantalla, que llega después, no la revive. */
+    @Test
+    fun `P1 impresora y pantalla - ya la cante con la impresora quitada no la revive el acuse`() = runTest {
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+        cocina.despachar()
+        cocina.impresoraPrendida = true
+        cocina.sinImpresora = setOf("st_barra")
+        cocina.sinCaja = true
+        cocina.laLibretaImprime()
+        cocina.cantar()
+
+        cocina.pantallaContesta = true
+        cocina.tic()
+        cocina.sinImpresora = emptySet() // ya pusieron la nueva
+        cocina.laLibretaImprime()
+        cocina.tic()
+
+        assertEquals(emptyList<Pair<String?, Boolean>>(), cocina.hojas)
+        assertEquals(emptyList<EstadoDeComanda.NoSalio>(), cocina.libreta.pendientes.value)
+    }
+
+    /** Codex r9 #3: dos rondas de la misma mesa sin impresora. Resolver la primera no le quita nada al aviso de la segunda. */
+    @Test
+    fun `P1 impresora y pantalla - con la impresora quitada cada ronda conserva su propio aviso`() = runTest {
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+        cocina.despachar(folio = "sale:ext-1")
+        cocina.despachar(listOf(cafePorProducto.copy(orderItemId = "oi_segunda")), folio = "sale:ext-2")
+        val avisos = cocina.libreta.pendientes.value
+        assertEquals(2, avisos.size)
+        cocina.impresoraPrendida = true
+        cocina.sinImpresora = setOf("st_barra")
+        cocina.sinCaja = true
+        cocina.pantallaContesta = true
+        cocina.laLibretaImprime()
+        cocina.tic()
+        assertEquals(avisos.map { it.trabajo }, cocina.libreta.pendientes.value.map { it.trabajo })
+
+        cocina.sinImpresora = emptySet()
+        cocina.laLibretaImprime()
+        assertEquals("una hoja por ronda", listOf("st_barra" to false, "st_barra" to false), cocina.hojas)
     }
 
     /**
@@ -2029,18 +2072,20 @@ class ComandaDispatcherTest {
 
     /** #4: la integrada se desconecta en el intento de la libreta: queda «sin impresora» y la libreta ya no tiene qué reenviar. */
     @Test
-    fun `P1 D28 si la libreta se rinde porque la estacion quedo sin impresora, la fila conserva su papel y sale UNA hoja de RESPALDO`() = runTest {
+    fun `P1 D28 si la estacion se queda sin impresora y su pantalla no contesta, la libreta saca UNA hoja de RESPALDO`() = runTest {
         val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
         cocina.despachar()
         cocina.impresoraPrendida = true
         cocina.sinImpresora = setOf("st_barra")
-        assertNull((cocina.laLibretaImprime() as EstadoDeComanda.NoSalio).trabajo)
+        assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
 
         cocina.sinImpresora = emptySet()
+        cocina.laLibretaImprime()
         cocina.tic()
         cocina.tic()
 
-        assertEquals("la fila la rescata: UNA hoja de RESPALDO", listOf("st_barra" to true), cocina.hojas)
+        assertEquals("UNA hoja de RESPALDO, en la de la caja", listOf("st_barra" to true), cocina.hojas)
+        assertEquals("la fila sigue para la pantalla, sin papel", listOf(false), cocina.filasConPapel())
     }
 
     /** #5: la libreta descarta la comanda por la hora: la caja la guardó con el reloj adelantado más de una hora o hace más de 8 h. */
@@ -2098,10 +2143,10 @@ class ComandaDispatcherTest {
 
     /**
      * Codex código r2 #1: la libreta reintenta, Barra sale y Postres se SALTA (sin impresora). Barra pierde su papel, aunque
-     * corran más repartos con la pantalla apagada; Postres lo conserva y la fila lo rescata cuando vuelve su impresora.
+     * corran más repartos con la pantalla apagada; Postres sale de RESPALDO en el mismo intento de la libreta.
      */
     @Test
-    fun `P1 D28 la libreta saca Barra y salta Postres - UNA hoja de Barra aunque corran mas repartos, y Postres se rescata`() = runTest {
+    fun `P1 D28 la libreta saca Barra y Postres sin impresora sale de RESPALDO - UNA hoja de cada una aunque corran mas repartos`() = runTest {
         every { transporteLan.pantallasDe("st_postres") } returns listOf(pantallaBarra)
         val config = barraConImpresoraYPantalla.copy(
             stations = barraConImpresoraYPantalla.stations +
@@ -2114,8 +2159,8 @@ class ComandaDispatcherTest {
 
         cocina.impresoraPrendida = true
         cocina.sinImpresora = setOf("st_postres")
-        cocina.laLibretaImprime() // Barra sale, Postres se salta
-        assertEquals("Barra sin papel, Postres con el suyo", listOf(false, true), cocina.filasConPapel())
+        assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime()) // Barra en la suya; Postres, sin impresora, en la de la caja
+        assertEquals("las dos filas siguen sólo para su pantalla", listOf(false, false), cocina.filasConPapel())
         repeat(3) { cocina.tic() }
 
         assertEquals(

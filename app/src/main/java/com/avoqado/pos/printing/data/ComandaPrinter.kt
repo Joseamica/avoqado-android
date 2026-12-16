@@ -215,6 +215,15 @@ class ComandaPrinter @Inject constructor(
             hojas = hojas + otro.hojas,
         )
 
+        /** Esto mismo sin [planes], que se saltaron y se van a intentar aparte (el respaldo de la libreta). */
+        fun sinSaltar(planes: List<TicketPlan>): Result {
+            val quedan = skippedPlans.zip(skippedStations).filter { (plan, _) -> plan !in planes }
+            return copy(
+                attempted = attempted - planes.size, skippedNoPrinter = quedan.size,
+                skippedPlans = quedan.map { it.first }, skippedStations = quedan.map { it.second },
+            )
+        }
+
         val nothingPrinted: Boolean get() = printed == 0
         val partial: Boolean get() = printed in 1 until attempted
 

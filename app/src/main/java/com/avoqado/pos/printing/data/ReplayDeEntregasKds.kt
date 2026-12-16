@@ -191,9 +191,6 @@ class ReplayDeEntregasKds @Inject constructor(
             // M1: SÓLO se registra el acuse — un empuje sin acuse del replay nunca cuenta como fallo (ya lo cuenta el
             // envío en vivo de EntregaPorWifi.entregar; contarlo aquí también duplicaría la racha).
             transporte.racha.registrar(setOf(fila.stationId), setOf(fila.stationId))
-            if (papelAparte && ahora - fila.creadaEnMillis < VIGENCIA_MS) {
-                candadoDeCierres.turno.withLock { releer(fila)?.takeIf { it.planes.isNotEmpty() && !papelResuelto(it) }?.let { devolverElPapel(fila, it) } }
-            }
             dao.borrar(fila.entregaId)
             return
         }
@@ -237,8 +234,6 @@ class ReplayDeEntregasKds @Inject constructor(
                 }
             }
             is EstadoDeComanda.NoSalio -> when {
-                // La quitaron para cambiarla: la fila se queda para su pantalla y la hoja se sigue debiendo (hz:ffa5d034:D2, Codex r8 #3).
-                estado.trabajo == null && trabajo.tieneImpresoraPropia(fila) -> devolverElPapel(fila, trabajo)
                 // Sin ninguna impresora: no hay papel que reintentar (reenviarlo no le inventa una). Decidida, sin marca;
                 // su pantalla la verá cuando el servidor tenga la venta (N5: aceptado, y se deja rastro).
                 estado.trabajo == null -> {
@@ -261,21 +256,6 @@ class ReplayDeEntregasKds @Inject constructor(
 
     private fun TrabajoPendiente.tieneImpresoraPropia(fila: EntregaKdsPendienteEntity) =
         config.stations.any { it.id == fila.stationId && !KitchenDeliveryPolicy.esSoloPantalla(it) }
-
-    /**
-     * hz:ffa5d034:D2 (Codex r8 #3): la libreta le cedió la hoja a esta fila para que saliera de respaldo en otra impresora. Si no hay ninguna,
-     * o la pantalla acusó antes, la hoja vuelve a la libreta y sale en la impresora nueva. Primero se guarda y luego se quita de la fila: si
-     * la app muere en medio la tienen las dos, y con la libreta de por medio la fila no la imprime.
-     */
-    private suspend fun devolverElPapel(fila: EntregaKdsPendienteEntity, trabajo: TrabajoPendiente) {
-        val estaciones = trabajo.config.stations.map { it.copy(respaldoLocal = false) }
-        val estado = EstadoDeComanda.NoSalio(
-            estaciones.filter { it.id == fila.stationId }.map { it.name }, causa = null, orderNumber = trabajo.orderNumber,
-            trabajo = trabajo.copy(config = trabajo.config.copy(stations = estaciones)),
-        )
-        comandasPendientesStore.devolver(estado, java.time.Instant.ofEpochMilli(fila.creadaEnMillis))
-        trabajo.venueId?.let { entregaPorWifi.quitarPapel(it, trabajo.orderNumber, trabajo.planes) }
-    }
 
     /**
      * nab17320 y D28: el trabajo de la fila tal como está AHORA en la base, o `null` si ya no está (se resolvió por otro camino) o

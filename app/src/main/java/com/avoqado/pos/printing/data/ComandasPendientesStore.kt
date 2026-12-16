@@ -357,30 +357,10 @@ class ComandasPendientesStore @Inject constructor(
     }
 
     /** Una [Hoja] nueva, con la hora de ahora. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»). */
-    fun hoja(titulo: String? = null, marcha: String? = null): Hoja = Hoja(encabezadoDe(titulo, java.time.Instant.now()), marcha)
-
-    private fun encabezadoDe(titulo: String?, pedida: java.time.Instant): List<String> {
-        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(pedida).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-        return listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it }
-    }
-
-    /**
-     * hz:ffa5d034:D2 (Codex r8 #3): la hoja que esta libreta le cedió a la fila de su pantalla regresa, con la hora en que se pidió. Al
-     * cederla quedó un aviso sin «Volver a imprimir» de esas estaciones: éste lo reemplaza, para que la caja vea uno y no dos.
-     */
-    fun devolver(estado: EstadoDeComanda.NoSalio, pedida: java.time.Instant): Unit = synchronized(cerrojo) {
-        val trabajo = estado.trabajo ?: return
-        asegurarLeido(System.currentTimeMillis())
-        entradas = entradas.mapNotNull { e ->
-            val suyo = e.estado.trabajo == null && e.venueId == trabajo.venueId && e.estado.orderNumber == estado.orderNumber
-            val quedan = e.estado.estaciones - estado.estaciones.toSet()
-            when {
-                !suyo || quedan == e.estado.estaciones -> e
-                quedan.isEmpty() -> null
-                else -> e.copy(estado = e.publicado(e.estado.copy(estaciones = quedan)))
-            }
-        }
-        guardar(estado.copy(trabajo = trabajo.copy(encabezado = encabezadoDe(null, pedida))))
+    fun hoja(titulo: String? = null, marcha: String? = null): Hoja {
+        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        val encabezado = listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it }
+        return Hoja(encabezado, marcha)
     }
 
     private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
