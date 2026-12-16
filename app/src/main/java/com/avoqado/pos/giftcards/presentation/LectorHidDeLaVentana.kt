@@ -2,6 +2,7 @@ package com.avoqado.pos.giftcards.presentation
 
 import android.app.Dialog
 import android.view.KeyEvent
+import android.view.View
 import androidx.compose.runtime.*
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -29,11 +30,13 @@ fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) {
 @Composable
 fun SinDisparosDeLaPistola() {
     val vista = LocalView.current
-    LectorHidDeLaVentana { e ->
-        (e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
-            !vista.onCheckIsTextEditor() && vista !in PinEnPantalla.ventanas
-    }
+    LectorHidDeLaVentana { e -> enterParaUnBoton(e, vista) }
 }
+
+/** La misma regla para las ventanas y para la pantalla principal (`MainActivity`), donde va el cobro del mostrador: «Pagar con saldo». */
+internal fun enterParaUnBoton(e: KeyEvent, conElFoco: View?): Boolean =
+    (e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
+        (conElFoco == null || !conElFoco.onCheckIsTextEditor() && conElFoco !in PinEnPantalla.ventanas)
 
 /** Android guarda UN oyente por ventana y el segundo borraba al primero: aquí caben el lector de la hoja y el filtro de la pistola. */
 private val oyentes = WeakHashMap<Dialog, MutableList<(KeyEvent) -> Boolean>>()

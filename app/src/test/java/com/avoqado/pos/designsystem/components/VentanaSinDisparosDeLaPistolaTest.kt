@@ -9,7 +9,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsFocused
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -34,7 +34,7 @@ import org.robolectric.shadows.ShadowDialog
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w900dp-h540dp-land")
 class VentanaSinDisparosDeLaPistolaTest {
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<androidx.activity.ComponentActivity>()
 
     private var efectivo = 0
 
@@ -237,20 +237,51 @@ class VentanaSinDisparosDeLaPistolaTest {
     }
 
     /** El motivo del reembolso y «Quitar cliente»: un menú es un `Popup`, sin `Dialog` (Codex r1 del código, #2). */
-    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class, androidx.compose.ui.ExperimentalComposeUiApi::class)
     @Test fun `un disparo no elige el renglon de un menu`() {
+        var conFiltro by androidx.compose.runtime.mutableStateOf(false)
         rule.setContent {
             AvoqadoTheme {
-                AvoqadoDropdownMenu(expanded = true, onDismissRequest = {}) {
+                val renglon: @androidx.compose.runtime.Composable () -> Unit = {
+                    val modo = androidx.compose.ui.platform.LocalInputModeManager.current
+                    androidx.compose.runtime.LaunchedEffect(Unit) { modo.requestInputMode(androidx.compose.ui.input.InputMode.Keyboard) }
                     androidx.compose.material3.DropdownMenuItem(text = { androidx.compose.material3.Text("Cargo duplicado") }, onClick = { veces++ })
                 }
+                if (conFiltro) AvoqadoDropdownMenu(expanded = true, onDismissRequest = {}) { renglon() }
+                else androidx.compose.material3.DropdownMenu(expanded = true, onDismissRequest = {}) { renglon() }
             }
         }
-        enfocar("Cargo duplicado")
-        rule.onNodeWithText("Cargo duplicado").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
-        assertEquals(0, veces)
-        tocar("Cargo duplicado")
+        fun enter() {
+            rule.onNodeWithText("Cargo duplicado").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.RequestFocus)
+            rule.onNodeWithText("Cargo duplicado").assertIsFocused()
+            rule.onNodeWithText("Cargo duplicado").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        }
+        enter()
+        assertEquals("el de Material sí lo elige: por eso no se usa directo", 1, veces)
+        conFiltro = true
+        rule.waitForIdle()
+        enter()
         assertEquals(1, veces)
+        tocar("Cargo duplicado")
+        assertEquals(2, veces)
+    }
+
+    /** «Pagar con saldo» del mostrador va en la pantalla principal, sin ventana encima (Codex r1 del código, #1). */
+    @Test fun `en la pantalla principal un Enter suelto solo llega a un campo`() {
+        var nombre by androidx.compose.runtime.mutableStateOf("")
+        rule.setContent {
+            AvoqadoTheme {
+                androidx.compose.material3.TextField(value = nombre, onValueChange = { nombre = it },
+                    modifier = androidx.compose.ui.Modifier.testTag("nombre"))
+            }
+        }
+        fun sePierde(tecla: Int) = rule.runOnIdle {
+            com.avoqado.pos.giftcards.presentation.enterParaUnBoton(KeyEvent(KeyEvent.ACTION_DOWN, tecla), rule.activity.currentFocus)
+        }
+        assertEquals(true, sePierde(KeyEvent.KEYCODE_ENTER))
+        assertEquals(false, sePierde(KeyEvent.KEYCODE_A))
+        rule.onNodeWithTag("nombre").performClick()
+        assertEquals(false, sePierde(KeyEvent.KEYCODE_ENTER))
     }
 
     /** Codex r1 #5: una pistola que termina con Tab + Enter, con el cursor en «Concepto»: Tab brinca a «Confirmar». */

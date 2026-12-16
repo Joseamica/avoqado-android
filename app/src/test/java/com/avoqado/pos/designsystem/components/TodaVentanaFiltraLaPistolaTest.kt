@@ -26,4 +26,7 @@ class TodaVentanaFiltraLaPistolaTest {
             .filterNot { (_, t) -> "ImmersiveWindow()" in t || "SinDisparosDeLaPistola()" in t }
         assertEquals(emptyList<String>(), sinFiltro.map { it.first })
     }
+
+    @Test fun `la pantalla principal usa la misma regla`() =
+        assertEquals(1, fuentes.single { it.name == "MainActivity.kt" }.readLines().count { "enterParaUnBoton(event, currentFocus)" in it })
 }
