@@ -1367,7 +1367,7 @@ class TerminalPaymentService @Inject constructor(
                 put("orderNumber", receipt.orderNumber)
                 put("orderType", receipt.orderType)
                 put("items", JSONArray().apply {
-                    receipt.items.forEach { item ->
+                    com.avoqado.pos.printing.data.model.ComboPrintLines.paraLaTerminal(receipt.items).forEach { item ->
                         put(JSONObject().apply {
                             put("name", item.name)
                             put("quantity", item.quantity)

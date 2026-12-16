@@ -522,6 +522,8 @@ data class AppliedOrderDiscount(
     val id: String,
     val name: String = "",
     val amount: Double = 0.0,
+    /** hz:eee2741e:D3: el nombre para el papel del cliente ([name] puede ser una razón interna vieja). Un SERVIDOR viejo no lo manda. */
+    val ticketName: String? = null,
     /**
      * D15 (18-nov): la rebaja quedó FIJA al cobrar los vales (la del vale y la del suelto de esa venta): el SERVIDOR no la deja
      * quitar. El diálogo «Descuentos» enseña su «Quitar» en gris con la razón. Un SERVIDOR viejo no lo manda: queda `false`, como hoy.

@@ -53,8 +53,23 @@ object ComboPrintLines {
                     isComboHeader = true,
                 )
             },
-            component = { it.copy(unitPrice = 0, totalPrice = 0, isComboComponent = true) },
+            // Sin precio, «Cortesía» ya no cabe en su columna: va junto al nombre de la pieza regalada.
+            component = {
+                it.copy(name = if (it.isCortesia) "${it.name} (Cortesía)" else it.name, unitPrice = 0, totalPrice = 0, isComboComponent = true)
+            },
         )
+
+    /**
+     * El ticket que imprime la TERMINAL: no sabe de combos y pondría «$0.00» a cada pieza. Van en la nota del combo, que la PAX y la Nexgo
+     * imprimen entera (los extras no: la PAX los corta y les pone «Gratis»). Sirve también con una terminal vieja.
+     */
+    fun paraLaTerminal(items: List<ReceiptItem>): List<ReceiptItem> = items.fold(emptyList()) { listos, item ->
+        val combo = listos.lastOrNull()
+        if (!item.isComboComponent || combo?.isComboHeader != true) return@fold listos + item
+        val detalle = (item.modifiers.orEmpty() + listOfNotNull(item.weightSummary?.substringBefore(" × "), item.note)).filter { it.isNotBlank() }
+        val pieza = "${item.quantity}x ${item.name}" + if (detalle.isEmpty()) "" else detalle.joinToString(", ", " [", "]")
+        listos.dropLast(1) + combo.copy(note = listOfNotNull(combo.note, pieza).joinToString(", "))
+    }
 
     /**
      * Comanda: nombre del combo y debajo los productos con SU cantidad — es lo

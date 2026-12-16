@@ -28,6 +28,12 @@ class RenglonesDelPapelTest {
     }
 
     @Test
+    fun `una pieza regalada lo dice junto a su nombre`() {
+        val papel = renglonesDelPapel(cuenta.copy(items = cuenta.items.map { if (it.productName == "Pan") it.copy(isCortesia = true, total = 0.0) else it }))
+        assertEquals(listOf("Combo Desayuno" to 4000, "Café" to 0, "Pan (Cortesía)" to 0), papel.take(3).map { it.name to it.totalPrice })
+    }
+
+    @Test
     fun `sin los nombres del servidor queda como antes`() {
         assertEquals(renglonesDePreCuenta(cuenta.items), renglonesDelPapel(cuenta.copy(promotions = emptyList())))
     }

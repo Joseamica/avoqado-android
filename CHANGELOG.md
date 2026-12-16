@@ -9,7 +9,8 @@
   «Reimprimir». Si el SERVIDOR no manda el nombre del paquete, sale como antes. Lo pesado dice sus kilos también al reimprimir.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El recibo que se manda a la terminal lleva el nombre de cada descuento (hz:eee2741e:D3).** La terminal imprime «Martes 2x1» en
-  vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. iOS: en la misma ficha.
+  vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. Las piezas de un paquete van en la nota de su
+  renglón, no como renglones de «$0.00». El papel nunca dice la razón interna de un descuento viejo. iOS: en la misma ficha.
 - **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
   salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
   hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una
