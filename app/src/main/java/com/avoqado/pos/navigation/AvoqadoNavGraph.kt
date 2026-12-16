@@ -704,7 +704,9 @@ private fun MainScaffold(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
-                            navController.navigate(tab.route) {
+                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
+                            // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
+                            if (tab in registeredTabs) navController.navigate(tab.route) {
                                 popUpTo(navController.graph.startDestinationId) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true
@@ -1064,7 +1066,9 @@ private fun MainScaffold(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
-                            navController.navigate(tab.route) {
+                            // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
+                            // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
+                            if (tab in registeredTabs) navController.navigate(tab.route) {
                                 popUpTo(navController.graph.startDestinationId) { saveState = true }
                                 launchSingleTop = true
                                 restoreState = true

@@ -527,17 +527,41 @@ class SecureStorage @Inject constructor(
         set(value) { prefs.edit().putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, value).apply() }
 
     /**
+     * hz:a3cf9914:D28 (4c): `true` si [venuePermissions] la guardó una app que ya decide las secciones del POS (Inventario,
+     * Transacciones, Caja) por sus casillas. Una lista guardada por la app de antes no las trae aunque el dueño no haya
+     * quitado nada: sin esta marca cada sección decide por puesto, como antes (Codex 4c r1 #4). Depende de publicar el
+     * SERVIDOR antes que la app, la regla de siempre.
+     */
+    var listaConSecciones: Boolean
+        get() = prefs.getBoolean(KEY_LISTA_CON_SECCIONES, false) && !cerradaSinGuardar()   // ver [deLaSesion]
+        set(value) { prefs.edit().putBoolean(KEY_LISTA_CON_SECCIONES, value).apply() }
+
+    /**
      * Guarda la lista vigente y su marca en UNA escritura, sólo si sigue siendo la sesión ([sello]) y la sucursal
      * ([venueId]) que mandaron la petición: una respuesta tardía no pisa los permisos de quien entró después (patrón D4).
      */
     @Synchronized
     fun guardarPermisosDeLaSesionSi(sello: Long, venueId: String, permisos: List<String>): Boolean {
         if (generacion != sello || this.venueId != venueId) return false
-        fun yaValen() = listaDePermisosVigente && permisos.toSet() == venuePermissions.toSet()
+        // Codex 4c r2 #2: la copia de esta sucursal en [venuesList] es la que instala «Cambiar de sucursal» sin red: también se pone al día.
+        fun copiaAlDia(v: StoredVenue) = v.permisosVigentes && v.listaConSecciones && v.permissions.toSet() == permisos.toSet()
+        fun yaValen() = listaDePermisosVigente && listaConSecciones && permisos.toSet() == venuePermissions.toSet() &&
+            venuesList.none { it.id == venueId && !copiaAlDia(it) }
         // La misma lista ya vigente no se vuelve a escribir: el sondeo de ajustes no toca el disco en cada vuelta.
         if (yaValen()) return true
+        // Codex 4c r3 #3: la lista de la sesión y la copia de la sucursal van en UNA escritura del mismo archivo. Un apagón deja las dos
+        // viejas o las dos nuevas: al reabrir sin red no regresa un permiso quitado por la que no alcanzó a guardarse.
+        val sucursales = venuesList
+        val editor = prefs.edit().putString(KEY_VENUE_PERMISSIONS, json.encodeToString(permisos))
+            .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, true).putBoolean(KEY_LISTA_CON_SECCIONES, true)
+        if (sucursales.any { it.id == venueId }) {
+            val alDia = sucursales.map {
+                if (it.id == venueId) it.copy(permissions = permisos, permisosVigentes = true, listaConSecciones = true) else it
+            }
+            editor.putString(KEY_VENUES_LIST, json.encodeToString(alDia))
+        }
         // Con `apply()` y releyendo, como [clearSession]: en ANDROID la pantalla no espera al disco (Codex r3 #3).
-        prefs.edit().putString(KEY_VENUE_PERMISSIONS, json.encodeToString(permisos)).putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, true).apply()
+        editor.apply()
         if (yaValen()) return true
         // hz:66afeac5:D6: el disco no guardó la lista (WINDOWS deja en memoria la anterior, o una sin la marca de vigente): un permiso
         // quitado seguiría valiendo en esta caja. Se cierra la sesión, como el relevo que no se guarda.
@@ -916,9 +940,13 @@ class SecureStorage @Inject constructor(
 
     // MARK: - Venues List
 
+    /**
+     * Codex 4c r3 #3: vive en el archivo de la sesión ([prefs]), para que [guardarPermisosDeLaSesionSi] guarde la lista de la sesión y la
+     * copia de su sucursal en un solo `commit`. Las versiones anteriores la guardaban en [plainPrefs]: se lee de ahí hasta que se escriba.
+     */
     var venuesList: List<StoredVenue>
         get() {
-            val raw = plainPrefs.getString(KEY_VENUES_LIST, null) ?: return emptyList()
+            val raw = prefs.getString(KEY_VENUES_LIST, null) ?: plainPrefs.getString(KEY_VENUES_LIST, null) ?: return emptyList()
             return try {
                 json.decodeFromString(raw)
             } catch (_: Exception) {
@@ -926,12 +954,12 @@ class SecureStorage @Inject constructor(
             }
         }
         set(value) {
-            plainPrefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).apply()
+            prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).apply()
         }
 
     /** Como [venuesList], esperando al disco: la entrada sabe si las sucursales de quien entra quedaron guardadas (hz:66afeac5:D6). */
     fun guardarSucursales(value: List<StoredVenue>): Boolean =
-        plainPrefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).commit()
+        prefs.edit().putString(KEY_VENUES_LIST, json.encodeToString(value)).commit()
 
     /** Venue ACTUAL resuelto desde la lista (por venueId). Fuente robusta para
      *  la pantalla del cliente: el campo suelto `venueName` a veces viene vacío. */
@@ -1033,6 +1061,7 @@ class SecureStorage @Inject constructor(
             .putString(KEY_REFRESH_TOKEN, refreshToken)
             .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venuePermissions))
             .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, permisosVigentes)
+            .putBoolean(KEY_LISTA_CON_SECCIONES, true)   // la lista acaba de llegar del SERVIDOR a esta app (4c)
             .remove(KEY_VERIFICADOR_DE_PIN)
             .remove(KEY_PIN_DE_LA_SESION)
         val sesion = com.avoqado.pos.bloqueo.sidDelToken(accessToken)?.let { com.avoqado.pos.bloqueo.SesionDelCandado(userId, venueId, it) }
@@ -1237,6 +1266,7 @@ class SecureStorage @Inject constructor(
             .putString(KEY_USER_ROLE, venue.role)
             .putString(KEY_VENUE_PERMISSIONS, json.encodeToString(venue.permissions))
             .putBoolean(KEY_LISTA_DE_PERMISOS_VIGENTE, venue.permisosVigentes)
+            .putBoolean(KEY_LISTA_CON_SECCIONES, venue.listaConSecciones)   // 4c: la marca viaja con su lista (Codex 4c r2 #3)
             // Bloqueo de pantalla (hz:5e806e4b): el verificador es de (persona, sucursal, sesión); en otra sucursal se vuelve a aprender.
             .remove(KEY_VERIFICADOR_DE_PIN)
             .remove(KEY_PIN_DE_LA_SESION)
@@ -1310,7 +1340,7 @@ class SecureStorage @Inject constructor(
 
         userId = restoredUserId
         userEmail = biometricUserEmail
-        switchVenue(restoredVenue)
+        if (!switchVenue(restoredVenue)) return false   // Codex 4c r3 #4: la sucursal no se guardó, no se instala
         generacion++
         return true
     }
@@ -1351,6 +1381,7 @@ class SecureStorage @Inject constructor(
             .remove(KEY_STORE_CREDIT_AVAILABLE)
             .remove(KEY_VENUE_PERMISSIONS)
             .remove(KEY_LISTA_DE_PERMISOS_VIGENTE)
+            .remove(KEY_LISTA_CON_SECCIONES)
             .remove(KEY_ACCESS_TOKEN)
             .remove(KEY_REFRESH_TOKEN)
             .remove(KEY_TERMINAL_ID)
@@ -1529,6 +1560,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_STORE_CREDIT_AVAILABLE = "storeCreditAvailable"
         private const val KEY_VENUE_PERMISSIONS = "venuePermissions"
         private const val KEY_LISTA_DE_PERMISOS_VIGENTE = "listaDePermisosVigente"
+        private const val KEY_LISTA_CON_SECCIONES = "listaConSecciones"
         private const val KEY_ACCESS_TOKEN = "accessToken"
         private const val KEY_REFRESH_TOKEN = "refreshToken"
         // Biometric
@@ -1619,6 +1651,9 @@ data class StoredVenue(
     // La lista de [permissions] es la vigente del SERVIDOR (`VenueData.permisosVigentes`, H3). Default false: el JSON ya
     // persistido de sesiones viejas decodifica sin él y su lista sigue siendo de origen desconocido.
     val permisosVigentes: Boolean = false,
+    // hz:a3cf9914:D28 (4c): la guardó una app que ya decide las secciones por casilla ([SecureStorage.listaConSecciones]).
+    // Default false: la sucursal guardada por la app de antes decide por puesto hasta el siguiente login.
+    val listaConSecciones: Boolean = false,
 ) {
     val displayRole: String
         get() = roleDisplayName(role) ?: "Staff"

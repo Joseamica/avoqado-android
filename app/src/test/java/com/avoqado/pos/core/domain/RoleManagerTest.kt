@@ -34,6 +34,7 @@ class RoleManagerTest {
     fun cachePermisosVacia() {
         every { secureStorage.venuePermissions } returns emptyList()
         every { secureStorage.listaDePermisosVigente } returns false
+        every { secureStorage.listaConSecciones } returns false   // 4c: lista de la app de antes, decide el puesto
     }
 
     @Test fun `tarjetas espejo de permisos reales y respaldo por rol`() {

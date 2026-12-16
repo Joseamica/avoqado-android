@@ -825,6 +825,7 @@ private fun VenueData.toStoredVenue() = StoredVenue(
     organizationId = organizationId,
     venueType = type,
     permisosVigentes = permisosVigentes,
+    listaConSecciones = true,
 )
 
 /** Resultado de cambiar de usuario con PIN. */

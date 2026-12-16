@@ -42,6 +42,9 @@ class InventarioTabPermisoTest {
     private fun conRolReal(rol: String, permisos: List<String>) {
         every { secureStorage.userRole } returns rol
         every { secureStorage.venuePermissions } returns permisos
+        every { secureStorage.listaDePermisosVigente } returns true
+        // hz:a3cf9914:D28 (4c): la lista ya la guardó una app que lee la casilla de la sección (`SeccionesDelPosTest`).
+        every { secureStorage.listaConSecciones } returns true
     }
 
     private fun barra() = MainTabsPolicy.visibleTabs(
