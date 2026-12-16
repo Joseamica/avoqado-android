@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
@@ -60,6 +61,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.transactions.presentation.SubirAlInicioDeLaLista
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import com.avoqado.pos.designsystem.components.AvoqadoRefreshable
@@ -403,7 +405,7 @@ internal fun DetalleDeUnaCuenta(
 // MARK: - Order List View
 
 @Composable
-private fun OrderListView(
+internal fun OrderListView(
     viewModel: OrdersViewModel,
     isTablet: Boolean,
     onBack: () -> Unit,
@@ -491,7 +493,12 @@ private fun OrderListView(
             // T12b: vacía por una búsqueda sin red, el aviso de arriba lo dice; «No se encontraron pedidos» mentiría.
             orders.isEmpty() -> if (avisoDeLaLista == null) OrdersEmptyState()
             else -> {
+                // hz:6745134d:D1: la primera cuenta del día entra arriba de lo que se veía; como en Ventas, si la lista estaba hasta
+                // arriba sube para enseñarla, y si la cajera ya había bajado no se mueve.
+                val listState = rememberLazyListState()
+                SubirAlInicioDeLaLista(listState, primeraLlave = grouped.firstOrNull()?.let { (dateGroup, _) -> "header_$dateGroup" })
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
                     modifier = Modifier.fillMaxSize(),
                 ) {
