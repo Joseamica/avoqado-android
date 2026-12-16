@@ -1497,7 +1497,6 @@ fun CheckoutScreen(
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
-                avisoSinCobrar = com.avoqado.pos.giftcards.domain.avisoDeSaldoConCombo(paymentFlowViewModel.conductaDelSaldo.collectAsState().value),
                 onCerrar = cerrarLaConsulta, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
@@ -1802,6 +1801,8 @@ fun CheckoutScreen(
                     // cartilla, que es justo lo que el cliente vino a buscar.
                     val c = result.card.customer
                     if (c != null) {
+                        // hz:a029cb6b:D26 (Codex r4 #1): con «Falta el motivo…» abierta, otra clienta no hereda la tarjeta de regalo elegida.
+                        if (!showPaymentFlow && clienteAlEscanear != null && c.id != clienteAlEscanear) tarjetaPreseleccionada = null
                         val nombre = listOfNotNull(c.firstName, c.lastName)
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
@@ -2005,8 +2006,6 @@ fun CheckoutScreen(
                                 text = com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(p, premios),
                                 onClick = {
                                     cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
-                                    // Dirección A (hz:ca384958:D3): un combo no se cobra con tarjeta de regalo; la elegida se suelta.
-                                    if (com.avoqado.pos.loyalty.data.esCombo(p.parts)) tarjetaPreseleccionada = null
                                     scannedCustomerCard = null
                                 },
                                 fullWidth = true,

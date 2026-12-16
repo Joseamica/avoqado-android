@@ -83,10 +83,6 @@ object TextosDeTarjetas {
     const val COMPROBANDO_COBRO = "Comprobando el cobro con saldo…"
     /** Fase 2 (hz:ca384958:D3, Codex r2 #1): con un combo, el SERVIDOR no tiene el cobro de la llave: no se gastó nada. */
     const val COMBO_NO_SE_COBRO = "No se cobró y el premio sigue en el carrito: cobra otra vez."
-    /** Dirección A (hz:ca384958:D3): con un premio combo la tarjeta de regalo está apagada ([ComboConTarjetaDeRegalo]). La fila, corto. */
-    const val NO_CON_PREMIO_COMBO = "No disponible con premio combo"
-    /** Lo mismo, completo (lo dice el SERVIDOR con `STAMP_COMBO_NO_GIFT_CARD`): «Consultar saldo» y el cobro frenado. */
-    const val COMBO_SIN_TARJETA_DE_REGALO = "El premio combo todavía no se puede pagar con tarjeta de regalo. Cobra de otra forma o quita el premio."
     const val REGRESAR_SALDO_Y_CANCELAR = "Regresar el saldo y cancelar la cuenta"
     const val REGRESAR_SALDO_CUERPO = "Todo lo que se pagó con tarjeta de regalo en esta cuenta regresa a su misma tarjeta, y la cuenta se cancela. No se entrega efectivo."
     const val COBRAR_CON_ESTA = "Cobrar con esta tarjeta"
@@ -103,6 +99,10 @@ object TextosDeTarjetas {
     const val LO_REVISO_DESPUES = "Lo reviso después"
     const val TARJETA_SIN_SALDO = "Esta tarjeta de regalo no tiene saldo."
     const val SALDO_NO_ALCANZA_PROPINA = "El saldo no alcanza para la propina; cobra la propina con otro medio."
+    const val SALDO_NO_ALCANZA_PROPINA_COMBO =
+        "El saldo alcanza para la venta, pero no para la propina. Usa otra forma de pago o cobra otra vez sin propina."
+    const val SALDO_NO_ALCANZA_COMBO = "El saldo no alcanza. El premio combo se cobra en un solo pago: usa otra forma de pago."
+    const val PREMIO_CUBRE_TODO = "El premio cubre toda la cuenta: cobra la propina con otro medio."
     const val VENTA_EN_CUENTAS_ABIERTAS = "La venta quedó en Cuentas abiertas."
     const val VALES_SIN_SALDO = "Los vales por área no se pagan con tarjeta de regalo."
     const val MEMBRESIA_SIN_SALDO = "Las membresías no se pagan con tarjeta de regalo."

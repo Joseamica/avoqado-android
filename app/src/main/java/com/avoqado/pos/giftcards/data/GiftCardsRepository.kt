@@ -114,6 +114,8 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
     suspend fun cobrar(venueId: String, orderId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("orders", orderId, "pay-gift-card"), parsear = GiftCardsApi::parsearCobro)
     suspend fun cobrarNuevaCuenta(venueId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("gift-cards", "pay-new-order"), parsear = GiftCardsApi::parsearCobro)
     suspend fun recuperarCobro(venueId: String, llave: String): Respuesta<CobroConSaldo?> = pedir(venueId, null, listOf("gift-cards", "payments", llave), parsear = GiftCardsApi::parsearRecuperacion)
+    /** 🔴 hz:a029cb6b:D26: pregunta por el cobro Y, si no existe, cierra su llave: después de un `Ok(null)` ya no se puede cobrar con ella. */
+    suspend fun cerrarCobro(venueId: String, llave: String): Respuesta<CobroConSaldo?> = pedir(venueId, "{}", listOf("gift-cards", "payments", llave, "close"), parsear = GiftCardsApi::parsearCierre)
     suspend fun regresarSaldoYCancelar(venueId: String, orderId: String, operationKey: String): Respuesta<Unit> = pedir(venueId, operacion(operationKey), listOf("orders", orderId, "gift-balance-return-and-cancel")) { confirmar(it, "cancelled") }
     suspend fun cuenta(venueId: String, orderId: String): Respuesta<CuentaDeTarjetas> = pedir(venueId, null, listOf("gift-cards", "orders", orderId), parsear = GiftCardsApi::parsearCuenta)
     suspend fun reenviar(venueId: String, giftCardId: String, operationKey: String): Respuesta<ResultadoDeReenvio> = pedir(venueId, operacion(operationKey), listOf("gift-cards", giftCardId, "resend"), parsear = GiftCardsApi::parsearReenvio)
