@@ -573,6 +573,31 @@ class CashDrawerAperturaDurableTest {
     }
 
     /**
+     * Full-testing en la SAMSUNG (15-dic): el primer envío de una entrada se cortó en la red, la cola la reenvió y el SERVIDOR
+     * contestó «Permission 'payments:create' required». La tarjeta «Un movimiento no se registró» lo decía en inglés.
+     */
+    @Test
+    fun `la entrada rechazada en la cola dice su motivo en español`() = runTest {
+        val st = almacenConCola(colaCon(apertura("srv-A", 100_000, "loc-open", at = 1), ingreso("srv-A", 10_000, "loc-in", at = 2)))
+        val repo = repo(
+            st,
+            clienteConCodigos(
+                "/cash-drawer/open" to (201 to sesionJson("srv-A")),
+                "/cash-drawer/pay-in" to (403 to """{"error":"Forbidden","message":"Permission 'payments:create' required","required":"payments:create"}"""),
+            ),
+        )
+
+        repo.reproducirPendientes()
+
+        val avisos = repo.operacionesRechazadas()
+        assertEquals("el cajero tiene que enterarse: $avisos", 1, avisos.size)
+        assertEquals(
+            "No tienes permiso para hacer esto. Pídele a un administrador que te active «cobrar».",
+            avisos[0].motivo,
+        )
+    }
+
+    /**
      * 🔴 UN RECHAZO DEFINITIVO (403) NO BORRA LA APERTURA (hallazgo I4): la caja existe en el
      * aparato, su cierre queda bloqueado, y la única salida es reintentarla. «Ya lo vi» —que sobre
      * un movimiento cierra el asunto— aquí la borraba y dejaba la caja en un limbo sin salida.

@@ -159,6 +159,8 @@ class TablesViewModel @Inject constructor(
 
     val tables: StateFlow<List<DiningTable>> = repository.tables
     val isLoading: StateFlow<Boolean> = repository.isLoading
+    /** hz:133bb4b6:D2: la carga falló y no hay nada guardado de esta sucursal (null = cargó). Getter: los repositorios simulados no lo piden. */
+    val falloSinMesas: StateFlow<com.avoqado.pos.core.data.network.FalloDeLectura?> get() = repository.falloSinMesas
     /** Colores de mesa por tiempo de la sucursal (null = sin colores). Getter: las pruebas con el repositorio simulado no lo piden. */
     val tableTimeColors: StateFlow<com.avoqado.pos.tables.data.TableTimeColors?> get() = repository.tableTimeColors
 
@@ -1317,6 +1319,7 @@ class TablesViewModel @Inject constructor(
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
                     discountAmount = cents(order.discountAmount).coerceIn(0, subtotal.coerceAtLeast(0)).takeIf { it > 0 },
+                    discounts = com.avoqado.pos.printing.data.model.descuentosDelTicket(order),
                     total = balance?.orderTotalCents ?: cents(order.total),
                     tipAmount = balance?.tipAmountCents?.takeIf { it > 0 },
                     serviceChargeAmount = cents(order.serviceChargeAmount).takeIf { it > 0 },

@@ -1159,6 +1159,10 @@ internal fun Transaction.toReceiptData(
         taxAmount = impuestoAgregado,
         tipAmount = propina.takeIf { it > 0 },
         discountAmount = descuento.takeIf { it > 0 },
+        // D28: los nombres del SERVIDOR; la cortesía que aquí se suma al descuento va con el suyo. Con la copia de una parte no hay nombres.
+        discounts = if (copia != null) null else com.avoqado.pos.printing.data.model.juntarPorNombre(
+            comprobante?.discounts.orEmpty().map { it.name to cents(it.amount) } + ("Cortesía" to cortesia),
+        ),
         total = total,
         serviceChargeAmount = cargo.takeIf { it > 0 },
         isRefund = esDevolucion,

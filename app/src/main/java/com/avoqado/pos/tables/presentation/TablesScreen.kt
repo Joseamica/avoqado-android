@@ -180,6 +180,7 @@ fun TablesScreen(
 
     val tables by viewModel.tables.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val falloSinMesas by viewModel.falloSinMesas.collectAsState()
     val ajusteDeColores by viewModel.tableTimeColors.collectAsState()
     val selectedTableId by viewModel.selectedTableId.collectAsState()
 
@@ -322,7 +323,17 @@ fun TablesScreen(
         }
 
         if (tables.isEmpty() && !isLoading) {
-            EmptyFloor()
+            val fallo = falloSinMesas
+            if (fallo != null) {
+                // hz:133bb4b6:D2: la sucursal puede tener mesas que este aparato nunca bajó: no se dice «No hay mesas».
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida(
+                        fallo = fallo,
+                        textos = textosDeMesasSinCargar(fallo),
+                        onReintentar = { viewModel.refresh() },
+                    )
+                }
+            } else EmptyFloor()
         } else {
             if (showPlan) {
                 if (layout.overLimit) {
@@ -678,6 +689,14 @@ internal fun layoutAlDia(tables: List<DiningTable>, layout: com.avoqado.pos.tabl
     tables.isEmpty() || layout.listByTab.isNotEmpty() || layout.hayFichas
 
 // MARK: - Empty state
+
+/** hz:133bb4b6:D2: lo que dice Mesas cuando no pudo cargar las mesas de la sucursal y no tiene nada guardado de ella. */
+internal fun textosDeMesasSinCargar(fallo: com.avoqado.pos.core.data.network.FalloDeLectura) = when (fallo) {
+    com.avoqado.pos.core.data.network.FalloDeLectura.SIN_RED -> com.avoqado.pos.designsystem.components.TextosDeLecturaFallida(
+        "Sin conexión", "No se pudieron cargar las mesas de esta sucursal. Toca «Reintentar» cuando vuelva la conexión.")
+    com.avoqado.pos.core.data.network.FalloDeLectura.SERVIDOR -> com.avoqado.pos.designsystem.components.TextosDeLecturaFallida(
+        "No se pudieron cargar las mesas", "El servidor no respondió bien. Toca «Reintentar» en un momento.")
+}
 
 @Composable
 private fun EmptyFloor() {
