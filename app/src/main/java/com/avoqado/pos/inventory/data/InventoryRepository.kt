@@ -1116,7 +1116,14 @@ class InventoryRepository @Inject constructor(
                     null
                 }
 
-                val po = PurchaseOrder(
+                // hz:eec8fb74:D1: el SERVIDOR contesta la orden completa (`formatPurchaseOrder`, la misma forma que la lista). Se guarda
+                // con sus renglones: si la recarga de abajo falla, la copia de la tablet no dice «0 artículos». Si no se deja leer,
+                // queda la armada a mano de siempre.
+                val po = try {
+                    json.decodeFromString(PurchaseOrder.serializer(), dataObj.toString())
+                } catch (_: Exception) {
+                    null
+                } ?: PurchaseOrder(
                     id = dataObj.getString("id"),
                     venueId = dataObj.getString("venueId"),
                     supplierName = dataObj.optJSONObject("supplier")?.optString("name")
