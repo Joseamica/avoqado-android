@@ -59,6 +59,10 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **La ficha del cliente ya no dice «Sin paquetes activos» cuando no pudo leerlos (ANDROID y WINDOWS, tarjeta hz:1f4cd856:D2).** Sin
+  internet, o si el servidor falla, dice «No se pudieron cargar sus paquetes. Puede que sí tenga…» con «Reintentar»; y «Vender paquete» ya no dice «No hay
+  paquetes disponibles» cuando no pudo leer la lista. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **La comanda que no salió ya no se pierde (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D2).** En Cobrar y en Mesas, la comanda queda guardada en
   el aparato antes del recibo y del primer intento. Si la app se cierra o alguien sale de la pantalla mientras insiste, sale al volver la
   impresora, con «ATRASADA · se pidió a las 14:07» y sólo en las estaciones que faltaban. Si quitan la impresora para cambiarla, la hoja espera a
