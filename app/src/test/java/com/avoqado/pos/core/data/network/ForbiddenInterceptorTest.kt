@@ -723,4 +723,51 @@ class ForbiddenInterceptorTest {
             assertEquals(0, local.conToken())
         }
     }
+
+    // hz:133bb4b6:D4: tras cambiar de sucursal sin SERVIDOR, una pantalla pide la sucursal nueva con el token todavía de la anterior.
+    private val sinAccesoAlVenue = """{"success":false,"message":"No tienes acceso a este venue"}"""
+
+    private fun conPorLigar(porLigar: () -> Boolean, antesDeLlegar: () -> Unit = {}): OkHttpClient =
+        OkHttpClient.Builder()
+            .addInterceptor(ForbiddenInterceptor(errorNotifier, FakeCoordinator(null), sucursalPorLigar = porLigar))
+            .addInterceptor { chain -> antesDeLlegar(); chain.proceed(chain.request()) }
+            .build()
+
+    @Test
+    fun `D4 - sin acceso al venue con la sucursal por ligar no abre la ventana`() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody(sinAccesoAlVenue))
+        conPorLigar({ true }).newCall(Request.Builder().url(server.url("/")).build()).execute().use { assertEquals(403, it.code) }
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
+    @Test
+    fun `D4 - la liga que termina mientras viaja no cambia nada - cuenta como salio`() {
+        var porLigar = true
+        server.enqueue(MockResponse().setResponseCode(403).setBody(sinAccesoAlVenue))
+        conPorLigar({ porLigar }, antesDeLlegar = { porLigar = false })
+            .newCall(Request.Builder().url(server.url("/")).build()).execute().close()
+        assertNull(errorNotifier.forbiddenError.value)
+    }
+
+    @Test
+    fun `D4 - control - con la sucursal ya ligada el mismo 403 abre la ventana como hoy`() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody(sinAccesoAlVenue))
+        conPorLigar({ false }).newCall(Request.Builder().url(server.url("/")).build()).execute().close()
+        assertEquals("No tienes permiso", errorNotifier.forbiddenError.value?.titulo)
+    }
+
+    @Test
+    fun `D4 - control - por ligar, otro rechazo del SERVIDOR sigue abriendo la ventana`() {
+        server.enqueue(
+            MockResponse().setResponseCode(403)
+                .setBody("""{"error":"Forbidden","message":"Permission 'orders:create' required","required":"orders:create"}"""),
+        )
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"success":false,"message":"No tienes acceso a este establecimiento"}"""))
+        val cliente = conPorLigar({ true })
+        cliente.newCall(Request.Builder().url(server.url("/")).build()).execute().close()
+        assertNotNull(errorNotifier.forbiddenError.value)
+        errorNotifier.clear()
+        cliente.newCall(Request.Builder().url(server.url("/")).build()).execute().close()
+        assertNotNull(errorNotifier.forbiddenError.value)
+    }
 }
