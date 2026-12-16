@@ -41,7 +41,7 @@ class AvisoDeComandaEnElPlanoTest {
     })
     private val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
     /** Al primer uso, no al construir la prueba: `viewModelScope` necesita el Main que pone la regla. */
-    private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).also { it.reloj = { hora } } }
+    private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).avisosDeComanda.also { it.reloj = { hora } } }
     private var hora = 10_000L
 
     /** Se pinta y el mesero la lee. */
@@ -166,6 +166,71 @@ class AvisoDeComandaEnElPlanoTest {
         store.guardar(noSalio("D"))
         runCurrent()
         assertNull("con una nueva, mucho después, sale como siempre", vm.laQueSeFue(vm.avisos.value))
+    }
+
+    /** hz:4268d38a:D2 (Codex r1 #4): se quitó por vencida (8 h), no porque saliera: eso sí se dice antes de enseñar la otra. */
+    @Test
+    fun `volver a imprimir una que ya vencio no la da por salida`() = runTest {
+        coEvery { dispatcher.reintentar(any(), any(), any()) } returns EstadoDeComanda.Salio
+        store.guardar(noSalio("A"), ahora = System.currentTimeMillis() - 9 * 60 * 60 * 1000L)
+        advanceUntilIdle()
+        ensenar()
+        store.guardar(noSalio("B")) // ésta sí sale, en la misma pasada (Codex r2 #3)
+        runCurrent()
+
+        vm.volverAImprimir()
+        runCurrent()
+        assertTrue(store.pendientes.value.isEmpty())
+        store.guardar(noSalio("C"))
+        runCurrent()
+        assertEquals("A", vm.laQueSeFue(vm.avisos.value)?.orderNumber)
+    }
+
+    /**
+     * hz:4268d38a:D2 (Codex r1 #2): la estación sin impresora no deja nada que reimprimir y su aviso es su único rastro. Cambiar de persona
+     * rehace la pantalla: la nueva todavía lo enseña, hasta que alguien lo canta.
+     */
+    @Test
+    fun `el aviso que no se puede reimprimir sobrevive a que la pantalla se rehaga`() = runTest {
+        store.cargar("v1")
+        val sinImpresora = EstadoDeComanda.NoSalio(listOf("Barra"), "sin impresora", "C")
+        store.avisarSinTrabajo(sinImpresora, "v1")
+        store.avisarSinTrabajo(sinImpresora, "v1") // el mismo otra vez: no hay dos que cantar
+        advanceUntilIdle()
+        assertEquals(sinImpresora, vista())
+
+        val rehecha = AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).avisosDeComanda.also { it.reloj = { hora } }
+        advanceUntilIdle()
+        assertEquals(listOf(sinImpresora), rehecha.avisos.value)
+
+        store.cargar("v2") // en otra sucursal no se enseña; al regresar, ahí sigue
+        store.avisarSinTrabajo(sinImpresora.copy(orderNumber = "D"), "v1") // ni la de una venta de v1 que falló ya con v2 cargada (r2 #1)
+        advanceUntilIdle()
+        assertTrue(rehecha.avisos.value.isEmpty())
+        store.cargar("v1")
+        advanceUntilIdle()
+        assertEquals(listOf("C", "D"), rehecha.avisos.value.map { it.orderNumber })
+        rehecha.avisos.value.forEach { rehecha.yaLaCante(it); hora += 1_000 }
+        advanceUntilIdle()
+        assertTrue(store.pendientes.value.isEmpty())
+    }
+
+    /** hz:4268d38a:D2, visto en la SAMSUNG: la mandó ella y la vio irse; si otra venta falla después, no hay nada que explicarle. */
+    @Test
+    fun `la que uno mismo volvio a imprimir y salio no avisa que se fue`() = runTest {
+        coEvery { dispatcher.reintentar(any(), any(), any()) } returns EstadoDeComanda.Salio
+        store.guardar(noSalio("A"))
+        advanceUntilIdle()
+        ensenar()
+
+        vm.volverAImprimir()
+        runCurrent() // sin dejar pasar el minuto del olvido
+        assertTrue(store.pendientes.value.isEmpty())
+
+        store.guardar(noSalio("B"))
+        runCurrent()
+        assertNull("avisó de una que ella misma imprimió", vm.laQueSeFue(vm.avisos.value))
+        assertEquals("B", vista()!!.orderNumber)
     }
 
     /** Codex r6 #1: la marcha se apunta antes de imprimirse y entra a la lista en su lugar, delante de la ronda que falló después. */

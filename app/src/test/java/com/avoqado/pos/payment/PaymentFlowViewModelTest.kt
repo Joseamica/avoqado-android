@@ -2413,7 +2413,7 @@ class PaymentFlowViewModelTest {
 
         // El cobro salió bien — el aviso es informativo, jamás bloquea el dinero.
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        val aviso = viewModel.comandaWarning.value
+        val aviso = avisoEnPantalla()
         assertTrue(
             "el aviso debe nombrar la estación: $aviso",
             aviso is EstadoDeComanda.NoSalio && aviso.estaciones.contains("Barra"),
@@ -2445,7 +2445,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        assertTrue(viewModel.comandaWarning.value == null)
+        assertTrue(avisoEnPantalla() == null)
     }
 
     /**
@@ -2481,7 +2481,7 @@ class PaymentFlowViewModelTest {
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
         coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
-        assertNull("lo de una estación sin comanda no avisa", viewModel.comandaWarning.value)
+        assertNull("lo de una estación sin comanda no avisa", avisoEnPantalla())
     }
 
     /**
@@ -2515,7 +2515,7 @@ class PaymentFlowViewModelTest {
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertNull("una tienda sin cocina no debe ver aviso de comanda", viewModel.comandaWarning.value)
+        assertNull("una tienda sin cocina no debe ver aviso de comanda", avisoEnPantalla())
         coVerify(exactly = 0) { reporteDeComandas.reportar(any(), any(), any(), any(), any(), any(), any()) }
     }
 
@@ -2558,7 +2558,7 @@ class PaymentFlowViewModelTest {
         coVerify(atLeast = 1) {
             reporteDeComandas.reportar(any(), any(), any(), match { it is EstadoDeComanda.NoSalio && !it.sinImpresoraDeCocina }, any(), any(), any())
         }
-        assertTrue("la cocina que falló se avisa", viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue("la cocina que falló se avisa", avisoEnPantalla() is EstadoDeComanda.NoSalio)
     }
 
     /** D6 de Flautas (20-nov): COCINA 1 «sólo pantalla», sin impresoras y la pantalla sin acuse por el WiFi. */
@@ -2594,7 +2594,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertNull("la pantalla la toma del servidor", viewModel.comandaWarning.value)
+        assertNull("la pantalla la toma del servidor", avisoEnPantalla())
     }
 
     /** D6 (Codex r2 #1): con el saldo desconocido (p. ej. tarjeta, servidor que no lo manda) no es un abono: no se avisa. */
@@ -2609,7 +2609,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertNull(viewModel.comandaWarning.value)
+        assertNull(avisoEnPantalla())
     }
 
     /** D6 (Codex r8 #3): el dueño apagó la pantalla en el panel y la caja sigue con su config vieja: se avisa. */
@@ -2624,7 +2624,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.NoSalio)
     }
 
     /** D6 (Codex r1 #1): con un ABONO conocido el servidor todavía no arma la comanda de pantalla: se avisa. */
@@ -2639,7 +2639,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertTrue("el abono no arma comanda en el servidor", viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue("el abono no arma comanda en el servidor", avisoEnPantalla() is EstadoDeComanda.NoSalio)
     }
 
     /**
@@ -2654,7 +2654,7 @@ class PaymentFlowViewModelTest {
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Salio, "AAAA")
         advanceUntilIdle()
 
-        assertEquals(primerTiempo, viewModel.comandaWarning.value)
+        assertEquals(primerTiempo, avisoEnPantalla())
     }
 
     /**
@@ -2667,11 +2667,11 @@ class PaymentFlowViewModelTest {
 
         viewModel.aplicarEstadoDeComanda(primerTiempo, "AAAA")
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Insistiendo(2, 3, listOf("Barra"), "AAAA"), "AAAA")
-        assertEquals(primerTiempo, viewModel.comandaWarning.value)
+        assertEquals(primerTiempo, avisoEnPantalla())
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Salio, "AAAA")
         advanceUntilIdle()
 
-        assertEquals(primerTiempo, viewModel.comandaWarning.value)
+        assertEquals(primerTiempo, avisoEnPantalla())
     }
 
     /**
@@ -2686,11 +2686,11 @@ class PaymentFlowViewModelTest {
         viewModel.aplicarEstadoDeComanda(comandaX, comandaX.orderNumber)
         advanceUntilIdle()
 
-        assertEquals(sinImpresora, viewModel.comandaWarning.value)
+        assertEquals(sinImpresora, avisoEnPantalla())
         assertEquals("el otro sigue en la libreta", comandaX, storeDePendientes.pendiente.value)
-        viewModel.clearComandaWarning(sinImpresora)
+        yaLaCante() // el que se pintó
         advanceUntilIdle()
-        assertEquals("al atenderlo se ve el que faltaba", comandaX, viewModel.comandaWarning.value)
+        assertEquals("al atenderlo se ve el que faltaba", comandaX, avisoEnPantalla())
     }
 
     /** El reverso: el «salió» SÍ borra el «reintentando» de su propia venta (lo de hoy no cambia). */
@@ -2700,7 +2700,7 @@ class PaymentFlowViewModelTest {
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Salio, "AAAA")
         advanceUntilIdle()
 
-        assertNull(viewModel.comandaWarning.value)
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -2735,7 +2735,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        val aviso = viewModel.comandaWarning.value
+        val aviso = avisoEnPantalla()
         assertTrue("la cocina que no recibió el pedido se avisa: $aviso", aviso is EstadoDeComanda.NoSalio && aviso.estaciones.contains("Cocina"))
     }
 
@@ -2765,7 +2765,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        assertNull("una tienda sin cocina no debe ver aviso de comanda", viewModel.comandaWarning.value)
+        assertNull("una tienda sin cocina no debe ver aviso de comanda", avisoEnPantalla())
     }
 
     @Test
@@ -2789,7 +2789,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        val aviso = viewModel.comandaWarning.value
+        val aviso = avisoEnPantalla()
         assertTrue("una impresora de cocina que falla se sigue avisando: $aviso", aviso is EstadoDeComanda.NoSalio)
     }
 
@@ -3218,7 +3218,7 @@ class PaymentFlowViewModelTest {
         completarCobroEnEfectivo()
         advanceUntilIdle()
 
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
         assertEquals(listOf("Cocina"), aviso.estaciones)
         assertEquals("failed to connect to /192.168.1.141 (port 9100)", aviso.causa)
     }
@@ -3243,7 +3243,7 @@ class PaymentFlowViewModelTest {
         // ...y la prueba de que no fue casualidad: la comanda sigue insistiendo en este
         // instante exacto, no ha terminado. Si `dispatch` se hubiera esperado desde el camino
         // del cobro, `state` seguiría en Loading/Processing y esto ni se alcanzaría a leer.
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.Insistiendo)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.Insistiendo)
     }
 
     @Test
@@ -3256,7 +3256,7 @@ class PaymentFlowViewModelTest {
         completarCobroEnEfectivo()
         advanceUntilIdle()
 
-        assertNull(viewModel.comandaWarning.value)
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -3273,7 +3273,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
         assertEquals("disco lleno", aviso.causa)
     }
 
@@ -3324,7 +3324,7 @@ class PaymentFlowViewModelTest {
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-A", receiptAccessKey = null))
         viewModel.startPaymentFlow(cartConUnProducto())
         viewModel.confirmCashCustom(1000)
-        val avisoTrasA = viewModel.comandaWarning.value as EstadoDeComanda.Insistiendo
+        val avisoTrasA = avisoEnPantalla() as EstadoDeComanda.Insistiendo
         assertEquals("AAAA", avisoTrasA.orderNumber)
 
         // Antes de que A reintente, el cajero ya cobró la venta B. Avanza el reloj un poco para
@@ -3338,7 +3338,7 @@ class PaymentFlowViewModelTest {
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-B", receiptAccessKey = null))
         viewModel.startPaymentFlow(cartConUnProducto())
         viewModel.confirmCashCustom(1000)
-        val avisoTrasB = viewModel.comandaWarning.value as EstadoDeComanda.Insistiendo
+        val avisoTrasB = avisoEnPantalla() as EstadoDeComanda.Insistiendo
         assertEquals("BBBB", avisoTrasB.orderNumber)
 
         // Avanza hasta DESPUÉS de que el reintento de A (programado antes, a los 2000ms) resuelve
@@ -3347,7 +3347,7 @@ class PaymentFlowViewModelTest {
         // llegar a los 2500ms en que despierta el propio reintento de B.
         advanceTimeBy(1600)
 
-        val avisoFinal = viewModel.comandaWarning.value
+        val avisoFinal = avisoEnPantalla()
         assertTrue(
             "un Salio de A no debe limpiar el aviso de B, que sigue reintentando: $avisoFinal",
             avisoFinal is EstadoDeComanda.Insistiendo && avisoFinal.orderNumber == "BBBB",
@@ -3385,11 +3385,11 @@ class PaymentFlowViewModelTest {
         completarCobroEnEfectivo()
         advanceUntilIdle() // agota los 6 intentos automáticos y se rinde con NoSalio
         val llamadasTrasElAutomatico = llamadas
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.NoSalio)
 
         enManual = true
-        viewModel.reintentarComanda() // entra y se queda esperando en la puerta
-        viewModel.reintentarComanda() // NO-OP: el primero sigue en vuelo
+        viewModel.avisosDeComanda.volverAImprimir() // entra y se queda esperando en la puerta
+        viewModel.avisosDeComanda.volverAImprimir() // NO-OP: el primero sigue en vuelo
         assertEquals("el segundo toque disparó otro ciclo", llamadasTrasElAutomatico + 1, llamadas)
 
         puertaDelManual.complete(Unit)
@@ -3415,15 +3415,15 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        assertFalse(viewModel.reintentandoComandaManualmente.value)
+        assertFalse(viewModel.avisosDeComanda.reintentando.value)
 
         enManual = true
-        viewModel.reintentarComanda()
-        assertTrue("no marcó 'en vuelo' con el reintento suspendido", viewModel.reintentandoComandaManualmente.value)
+        viewModel.avisosDeComanda.volverAImprimir()
+        assertTrue("no marcó 'en vuelo' con el reintento suspendido", viewModel.avisosDeComanda.reintentando.value)
 
         puertaDelManual.complete(Unit)
         advanceUntilIdle()
-        assertFalse("quedó marcado 'en vuelo' tras terminar", viewModel.reintentandoComandaManualmente.value)
+        assertFalse("quedó marcado 'en vuelo' tras terminar", viewModel.avisosDeComanda.reintentando.value)
     }
 
     /**
@@ -3452,11 +3452,11 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.NoSalio)
 
-        viewModel.clearComandaWarning()
+        yaLaCante()
         val antes = llamadas
-        viewModel.reintentarComanda()
+        viewModel.avisosDeComanda.volverAImprimir()
         advanceUntilIdle()
 
         assertEquals("reimprimió leyendo el carrito en vez del aviso", antes, llamadas)
@@ -3486,18 +3486,18 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
 
         // 🔴 Lo que hace que esta prueba GUARDE algo: el cajero empieza otra venta, con OTRO
         // producto. A partir de aquí el carrito vigente y el trabajo congelado son DISTINTOS —
         // antes eran idénticos, así que una regresión que volviera a leer `cartState` habría
         // pasado igual de verde (P2 #15 de la 2ª auditoría de Codex, 2026-09-07).
         viewModel.startPaymentFlow(cartConOtroProducto())
-        assertEquals("el aviso de la venta anterior se perdió", aviso, viewModel.comandaWarning.value)
+        assertEquals("el aviso de la venta anterior se perdió", aviso, avisoEnPantalla())
         foliosMandados.clear()
         planesMandados.clear()
 
-        viewModel.reintentarComanda()
+        viewModel.avisosDeComanda.volverAImprimir()
         advanceUntilIdle()
 
         assertEquals("no se mandó ni un lote", 1, planesMandados.size)
@@ -3534,7 +3534,7 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
 
         // El cajero empieza la venta siguiente.
         viewModel.startPaymentFlow(cartConUnProducto())
@@ -3542,12 +3542,12 @@ class PaymentFlowViewModelTest {
         assertEquals(
             "la comanda que no salió se volvió inalcanzable al empezar otra venta",
             aviso,
-            viewModel.comandaWarning.value,
+            avisoEnPantalla(),
         )
 
         // Y sí se va cuando una PERSONA lo decide.
-        viewModel.clearComandaWarning()
-        assertNull(viewModel.comandaWarning.value)
+        yaLaCante()
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -6701,9 +6701,10 @@ class PaymentFlowViewModelTest {
         assertTrue(storeDePendientes.guardar(comandaX))
         laImpresoraFallaSiempre()
         completarCobroEnEfectivo()
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.Insistiendo)
+        assertTrue(viewModel.comandaInsistiendo.value is EstadoDeComanda.Insistiendo)
+        assertEquals("el «Reintentando» tapó la que se está leyendo", comandaX, avisoEnPantalla())
 
-        viewModel.clearComandaWarning()
+        viewModel.ocultarInsistiendo()
 
         assertEquals("XXXX", storeDePendientes.pendiente.value?.orderNumber)
         coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
@@ -6746,14 +6747,105 @@ class PaymentFlowViewModelTest {
     fun `P1 D1 Ya la cante tacha el aviso que se pinto aunque haya llegado otra comanda`() = runTest {
         assertTrue(storeDePendientes.guardar(comandaX))
         advanceUntilIdle()
-        val pintado = viewModel.comandaWarning.value
+        val pintado = avisoEnPantalla()
         assertEquals(comandaX, pintado)
         val otra = comandaX.copy(orderNumber = "YYYY", trabajo = comandaX.trabajo!!.copy(orderNumber = "YYYY", orderId = "order-y"))
         assertTrue(storeDePendientes.guardar(otra)) // llega justo antes del toque
 
-        viewModel.clearComandaWarning(pintado)
+        yaLaCante(pintado)
 
         assertEquals("se tachó la comanda que nadie cantó", listOf("YYYY"), storeDePendientes.pendientes.value.map { it.orderNumber })
+    }
+
+    /** Lo que pinta la pantalla del cobro (ver `PaymentFlowScreen`): la que no salió y la persona tiene enfrente, o el «Reintentando». */
+    private fun avisoEnPantalla(): EstadoDeComanda? = with(viewModel.avisosDeComanda) {
+        reloj = { horaDelToque }
+        laQueSeVe(avisos.value)?.also(::seEnseno) ?: viewModel.comandaInsistiendo.value
+    }
+    private var horaDelToque = 10_000L
+
+    /** «Ya la canté» sobre el aviso [pintado], cuando ya dio tiempo de leerlo (un doble toque no cuenta). */
+    private fun yaLaCante(pintado: EstadoDeComanda? = avisoEnPantalla()) = cerrar(pintado) { viewModel.avisosDeComanda.yaLaCante(it) }
+    private fun ocultarAviso(pintado: EstadoDeComanda? = avisoEnPantalla()) = cerrar(pintado) { viewModel.avisosDeComanda.ocultar(it) }
+    private fun cerrar(pintado: EstadoDeComanda?, noSalio: (EstadoDeComanda.NoSalio) -> Unit) {
+        horaDelToque += 1_000
+        if (pintado is EstadoDeComanda.NoSalio) noSalio(pintado) else viewModel.ocultarInsistiendo()
+    }
+
+    private fun otraComanda(folio: String) =
+        comandaX.copy(orderNumber = folio, trabajo = comandaX.trabajo!!.copy(orderNumber = folio, orderId = "order-$folio"))
+
+    /**
+     * hz:4268d38a:D2. La cajera lee la XXXX y va a cantarla; mientras, falla la YYYY. Si el aviso cambiaba solo a la nueva, al volver
+     * tocaba «Ya la canté» sin releer y tachaba la que nadie cantó: cocina nunca la recibía.
+     */
+    @Test
+    fun `P1 D2 una comanda que falla despues no le quita el lugar a la que se esta leyendo`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        advanceUntilIdle()
+        assertEquals(comandaX, avisoEnPantalla())
+
+        assertTrue(storeDePendientes.guardar(otraComanda("YYYY")))
+        advanceUntilIdle()
+
+        assertEquals("el aviso cambió solo a la nueva", comandaX, avisoEnPantalla())
+        yaLaCante(avisoEnPantalla()) // toca sin releer
+        advanceUntilIdle()
+        assertEquals("se tachó la que nadie cantó", listOf("YYYY"), storeDePendientes.pendientes.value.map { it.orderNumber })
+    }
+
+    /** hz:4268d38a:D2. Lo mismo con un «No salió» que no se puede reimprimir (sin trabajo): espera su turno, y no se pierde. */
+    @Test
+    fun `P1 D2 un aviso sin trabajo de otra venta tampoco le quita el lugar a la que se esta leyendo`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        advanceUntilIdle()
+        assertEquals(comandaX, avisoEnPantalla()) // la está leyendo
+        val sinImpresora = EstadoDeComanda.NoSalio(estaciones = listOf("Postres"), causa = "sin impresora", orderNumber = "ZZZZ")
+
+        viewModel.aplicarEstadoDeComanda(sinImpresora, "ZZZZ")
+        advanceUntilIdle()
+
+        assertEquals("el aviso cambió solo a la nueva", comandaX, avisoEnPantalla())
+        yaLaCante(avisoEnPantalla())
+        advanceUntilIdle()
+        assertEquals("el único rastro de la ZZZZ se perdió", sinImpresora, avisoEnPantalla())
+    }
+
+    /** hz:4268d38a:D2. La que se lee por fin sale sola: la otra no hereda sus botones sin que la cajera se entere. */
+    @Test
+    fun `P1 D2 si la que se esta leyendo sale sola se avisa antes de ensenar la otra`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        assertTrue(storeDePendientes.guardar(otraComanda("YYYY")))
+        advanceUntilIdle()
+        assertEquals(comandaX, avisoEnPantalla())
+
+        storeDePendientes.soltarSi(comandaX.trabajo!!)
+        advanceUntilIdle()
+
+        val avisos = viewModel.avisosDeComanda
+        assertEquals(comandaX, avisos.laQueSeFue(avisos.avisos.value))
+        avisos.verLaQueFalta()
+        assertNull(avisos.laQueSeFue(avisos.avisos.value))
+        assertEquals("YYYY", (avisoEnPantalla() as EstadoDeComanda.NoSalio).orderNumber)
+    }
+
+    /** hz:4268d38a:D2. Los que no se pueden reimprimir no se pisan entre sí, y empezar otra venta no los borra: son su único rastro. */
+    @Test
+    fun `P1 D2 dos avisos sin trabajo se ensenan los dos, uno por uno, aunque empiece otra venta`() = runTest {
+        fun sinImpresora(folio: String) = EstadoDeComanda.NoSalio(listOf("Postres"), "sin impresora", folio)
+        viewModel.aplicarEstadoDeComanda(sinImpresora("AAAA"), "AAAA")
+        viewModel.aplicarEstadoDeComanda(sinImpresora("BBBB"), "BBBB")
+        viewModel.aplicarEstadoDeComanda(sinImpresora("BBBB"), "BBBB") // el mismo otra vez: no hay dos que cantar
+        viewModel.startPaymentFlow(cartConUnProducto())
+        advanceUntilIdle()
+
+        assertEquals(sinImpresora("AAAA"), avisoEnPantalla())
+        yaLaCante()
+        advanceUntilIdle()
+        assertEquals(sinImpresora("BBBB"), avisoEnPantalla())
+        ocultarAviso()
+        advanceUntilIdle()
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -6767,15 +6859,12 @@ class PaymentFlowViewModelTest {
         assertTrue(storeDePendientes.guardar(cursoA))
         assertTrue(storeDePendientes.guardar(cursoB))
         advanceUntilIdle()
-        assertEquals(cursoB, viewModel.comandaWarning.value)
+        assertEquals(cursoA, avisoEnPantalla())
 
-        viewModel.ocultarAvisoDeComanda(viewModel.comandaWarning.value) // el que se pintó
+        ocultarAviso(avisoEnPantalla()) // el que se pintó
         advanceUntilIdle()
-        assertNull(viewModel.comandaWarning.value)
-        storeDePendientes.soltarSi(cursoB.trabajo!!) // el curso B por fin salió
-        advanceUntilIdle()
-
-        assertEquals("el aviso del curso A se quedó escondido", cursoA, viewModel.comandaWarning.value)
+        assertEquals("el aviso del curso B se quedó escondido", cursoB, avisoEnPantalla())
+        assertEquals("ocultar no resuelve nada", listOf(cursoA, cursoB), storeDePendientes.pendientes.value)
     }
 
     /** El cierre solo del toast (y Atrás / tocar fuera) va a `ocultarAvisoDeComanda`: la libreta y sus filas quedan. */
@@ -6785,7 +6874,7 @@ class PaymentFlowViewModelTest {
         laImpresoraFallaSiempre()
         completarCobroEnEfectivo()
 
-        viewModel.ocultarAvisoDeComanda()
+        viewModel.ocultarInsistiendo()
 
         assertEquals(comandaX, storeDePendientes.pendiente.value)
         coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
@@ -6802,12 +6891,12 @@ class PaymentFlowViewModelTest {
         )
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        val visto = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
-        assertNull("el aviso de S no trae trabajo", visto.trabajo)
+        assertEquals("la más vieja va primero", comandaX, avisoEnPantalla())
+        val deOtraVenta = viewModel.avisosDeComanda.avisos.value.single { it.trabajo == null }
 
-        viewModel.clearComandaWarning()
+        yaLaCante(deOtraVenta)
 
-        assertEquals(comandaX, storeDePendientes.pendiente.value)
+        assertEquals(listOf(comandaX), storeDePendientes.pendientes.value)
         coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
     }
 
@@ -7020,9 +7109,9 @@ class PaymentFlowViewModelTest {
     @Test
     fun `Ya la cante sobre el aviso de la libreta la resuelve y cierra sus entregas`() = runTest {
         assertTrue(storeDePendientes.guardar(comandaX))
-        assertEquals(comandaX, viewModel.comandaWarning.value)
+        assertEquals(comandaX, avisoEnPantalla())
 
-        viewModel.clearComandaWarning()
+        yaLaCante()
 
         assertNull(storeDePendientes.pendiente.value)
         coVerify(timeout = 5_000, exactly = 1) { entregaPorWifi.cerrarPorPapel("venue-1", "XXXX", listOf(planBarraDeX)) }

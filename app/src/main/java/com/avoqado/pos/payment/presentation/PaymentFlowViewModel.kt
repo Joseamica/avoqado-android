@@ -105,6 +105,7 @@ import com.avoqado.pos.printing.data.model.KitchenItem
 import com.avoqado.pos.printing.data.model.PagoDelTicket
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.data.model.ReceiptItem
+import com.avoqado.pos.printing.presentation.AvisosDeComanda
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.tpvsettings.data.TpvSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -2595,89 +2596,19 @@ class PaymentFlowViewModel @Inject constructor(
     fun clearCancelFailure() { _cancelFailure.value = null }
 
     /**
-     * Estado de la comanda automática post-cobro: `null` cuando salió bien (o todavía no se
-     * sabe), [EstadoDeComanda.Insistiendo] mientras [ComandaDispatcher] sigue reintentando, y
-     * [EstadoDeComanda.NoSalio] cuando se rindió — con la causa REAL del servidor, no un texto
-     * genérico.
+     * «Reintentando la comanda»: describe algo en curso de ESTA venta, es de esta pantalla y se cierra solo.
      *
-     * 🔴 El cobro nunca se frena por una impresora — pero callar el fallo deja al barista
-     * sin enterarse del pedido: Testarudo (2026-08-31) cobró cafés durante días sin que
-     * saliera la comanda de barra y el único rastro era una línea de logcat. Antes esto se
-     * daba por vencido al primer intento; ahora insiste (ver [ComandaDispatcher.dispatch]) y
-     * el aviso final trae botón para volver a intentarlo a mano ([reintentarComanda]).
+     * 🔴 El cobro nunca se frena por una impresora, pero callar el fallo deja a la barra sin enterarse del pedido: el fallo FINAL va a
+     * [avisosDeComanda], que no cambia de comanda mientras alguien la lee (hz:4268d38a:D2).
      */
-    /**
-     * El aviso EN CURSO («reintentando…»), que es transitorio y de esta pantalla.
-     *
-     * 🔴 El fallo FINAL no vive aquí: vive en [ComandasPendientesStore.pendiente], que es único
-     * en toda la app. Antes cada ViewModel tenía su propia copia y dos pantallas podían ofrecer
-     * imprimir la misma comanda por separado (P1 #6 de la 2ª auditoría de Codex).
-     */
-    private val _avisoEnCurso = MutableStateFlow<EstadoDeComanda?>(null)
+    private val _comandaInsistiendo = MutableStateFlow<EstadoDeComanda.Insistiendo?>(null)
+    val comandaInsistiendo: StateFlow<EstadoDeComanda.Insistiendo?> = _comandaInsistiendo.asStateFlow()
 
-    /**
-     * La comanda cuyo aviso el cajero se quitó de encima sin resolverlo (toque fuera / Atrás).
-     * 🔴 D1 (Codex r6 #2): la comanda, no su folio. Los cursos de una venta comparten folio y la libreta ya guarda varias:
-     * ocultar uno por folio escondía también el aviso de otro curso que nadie ocultó.
-     */
-    private val _ocultoSinResolver = MutableStateFlow<EstadoDeComanda.NoSalio?>(null)
+    /** Cerrar el «Reintentando» sólo lo quita de la vista: no resuelve ninguna comanda (KDS 3.5, N-I1). */
+    fun ocultarInsistiendo() { _comandaInsistiendo.value = null }
 
-    val comandaWarning: StateFlow<EstadoDeComanda?> =
-        combine(_avisoEnCurso, comandasPendientesStore.pendiente, _ocultoSinResolver) { enCurso, pendiente, oculto ->
-            enCurso ?: pendiente?.takeIf { oculto == null || !comandasPendientesStore.mismaComanda(it, oculto) }
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    /**
-     * «Ya la canté» — SÓLO el toque explícito del botón. Resuelve la libreta únicamente si el aviso que se ve ES la
-     * libreta: entonces `yaLaCante` (no `limpiar`) la suelta y cierra sus entregas por WiFi, para que el replay no la
-     * imprima sola después (KDS 3.5, rondas 3 y 4 de la Task 6).
-     *
-     * 🔴 N-I1 (ronda 4): cualquier otro aviso —el «Reintentando» de otra venta, un «no salió» sin trabajo de OTRA venta—
-     * sólo se OCULTA. Resolver ahí la libreta cerraba las entregas de una comanda que nadie cantó: con la impresora
-     * caída, esa comanda no quedaba en ningún lado.
-     */
-    fun clearComandaWarning(
-        /**
-         * 🔴 D1 (Codex r4 #1 y r5 #1): el aviso que la pantalla PINTÓ cuando el cajero tocó. La libreta es una lista y otra
-         * comanda pudo llegar entre que se pintó y el toque: leerla aquí («la más reciente») tachaba la NUEVA —sin haber
-         * salido ni haberla cantado nadie— y la cantada seguía viva para el reloj. `null` = el que hay ahora (pruebas).
-         */
-        aviso: EstadoDeComanda? = null,
-    ) {
-        val enCurso = _avisoEnCurso.value
-        val visto = aviso ?: enCurso ?: comandasPendientesStore.pendiente.value
-        val deLaLibreta = (visto as? EstadoDeComanda.NoSalio)?.takeIf { v ->
-            // Sin `aviso`, como antes: sólo si lo que se ve ES la libreta (no un aviso en curso de otra venta, N-I1).
-            (aviso != null || enCurso == null) && comandasPendientesStore.contiene(v)
-        }
-        if (deLaLibreta != null) {
-            if (enCurso == deLaLibreta) _avisoEnCurso.value = null
-            comandasPendientesStore.yaLaCante(deLaLibreta)
-        } else {
-            ocultarAvisoDeComanda(aviso)
-        }
-    }
-
-    /**
-     * Quita el aviso de la pantalla SIN darlo por resuelto.
-     *
-     * 🔴 Es lo que corresponde a un toque fuera del recuadro o al botón Atrás: el cajero está
-     * ocupado y se lo quita de encima, pero la comanda sigue sin salir. Lo guardado se conserva,
-     * así que vuelve al siguiente arranque en vez de desaparecer para siempre por un dedazo
-     * (P2 #11 de la 2ª auditoría de Codex, 2026-09-07).
-     */
-    fun ocultarAvisoDeComanda(
-        /** D1: el aviso que la pantalla pintó (ver [clearComandaWarning]); `null` = el que hay ahora. */
-        aviso: EstadoDeComanda? = null,
-    ) {
-        val visto = aviso ?: comandaWarning.value
-        _ocultoSinResolver.value = visto as? EstadoDeComanda.NoSalio
-        // D1 (Codex r6 #2): sólo el aviso en curso que se tocó; uno que llegó después del toque se queda.
-        if (aviso == null || _avisoEnCurso.value == aviso) _avisoEnCurso.value = null
-    }
-
-    // 🔴 Ya NO se lee el disco aquí: lo pendiente lo carga `AppState` una sola vez al abrir
-    // sesión, y este ViewModel lo OBSERVA. Leerlo por instancia era lo que producía dos copias.
+    /** Las comandas que no salieron, con la misma regla que el plano de mesas. Las pintan el cobro y Cobrar (es el mismo ViewModel). */
+    val avisosDeComanda = AvisosDeComanda(comandasPendientesStore, replayDeComandas, viewModelScope)
 
     private val _canPrintOnTerminal = MutableStateFlow(false)
     val canPrintOnTerminal: StateFlow<Boolean> = _canPrintOnTerminal.asStateFlow()
@@ -5135,18 +5066,9 @@ class PaymentFlowViewModel @Inject constructor(
         nombreDeLaSesionDelCobro = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim()
             .ifEmpty { secureStorage.userEmail.orEmpty() }.takeIf { it.isNotBlank() }
         completionConsumed = false
-        // 🔴 Un `Insistiendo` de la venta anterior SÍ se borra: describe algo que ya terminó,
-        // y arrastrarlo culparía a una impresora que en esta venta puede estar perfecta.
-        //
-        // Un `NoSalio` NO. Es una comanda que de verdad no salió y que nadie ha resuelto: el
-        // cajero tiene que poder verla y reimprimirla aunque ya haya empezado la venta
-        // siguiente. Borrarla aquí la hacía inalcanzable para siempre — y como el reintento
-        // tarda hasta ~1 minuto, el caso normal es que el aviso llegue DESPUÉS de que el cajero
-        // tocó «Listo» (P1 #6 de la auditoría de Codex, 2026-09-07). Se va con «Ya la canté»,
-        // que es una persona decidiendo, no un efecto secundario de cobrar otra cosa.
-        // Un `Insistiendo` de la venta anterior describe algo que ya terminó: se limpia. El
-        // fallo final NO vive aquí, así que no hay nada que preservar a mano.
-        _avisoEnCurso.value = null
+        // Un «Reintentando» de la venta anterior describe algo que ya terminó: se borra. Una comanda que NO salió se queda en
+        // [avisosDeComanda] hasta que una persona la resuelva (P1 #6 de Codex, 7-sep): el caso normal es que falle después de «Listo».
+        _comandaInsistiendo.value = null
         // D4 (27-oct): una pieza de un combo arrastra a todo su combo. Una sola vez, aquí: el importe, el saldo, la pantalla y
         // el recibo leen la MISMA selección, y el carrito (que quita el combo entero) nunca queda con dinero sin renglón.
         splitSelectedItemIds = conCombosCompletos(cart.items, splitSelectedItemIds)
@@ -9907,7 +9829,7 @@ class PaymentFlowViewModel @Inject constructor(
                 comandaDispatcher.despacharEnFondo(
                     venueId = venueId, orderNumber = orderNumber, pedidos = porTiempo,
                     orderId = cuenta.detalle.id, servidorLaTiene = servidorLaTiene, origenDelFolio = "sale:${cuenta.externalId}",
-                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta) },
+                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, negocio = venueId) },
                 ).join()
                 return
             }
@@ -9928,25 +9850,25 @@ class PaymentFlowViewModel @Inject constructor(
                 ),
                 servidorLaTiene = servidorLaTiene,
                 origenDelFolio = "sale:${cuenta.externalId}",
-                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta) },
+                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, negocio = venueId) },
                 omitirSinComanda = true,
             )
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e("🖨️", "❌ La comanda de la cuenta ${cuenta.detalle.id} reventó: ${e.message}", e)
-            aplicarEstadoDeComanda(EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber), orderNumber, venta)
+            aplicarEstadoDeComanda(EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber), orderNumber, venta, negocio = venueId)
         }
     }
 
     /**
      * Arma las líneas de la comanda automática post-cobro y llama a [ComandaDispatcher.dispatch].
      * La comparten el disparo automático ([autoPrintAfterPayment]) y el botón manual del aviso
-     * ([reintentarComanda]) — así un reintento manda EXACTAMENTE la misma comanda, en vez de una
+     * ([AvisosDeComanda.volverAImprimir]) — así un reintento manda EXACTAMENTE la misma comanda, en vez de una
      * reconstrucción aparte que se pueda desviar.
      *
      * SUSPEND a propósito y SIN lanzar su propio `viewModelScope.launch`: quien llama decide en
-     * qué coroutine corre. [autoPrintAfterPayment] ya la corre dentro de la suya; [reintentarComanda]
+     * qué coroutine corre. [autoPrintAfterPayment] ya la corre dentro de la suya; el reintento
      * abre una nueva. Nunca se llama desde el camino del cobro.
      */
     private suspend fun despacharComanda(
@@ -9985,7 +9907,7 @@ class PaymentFlowViewModel @Inject constructor(
                 comandaDispatcher.despacharEnFondo(
                     venueId = venueId, orderNumber = orderNumber, pedidos = coursePedidos,
                     orderId = orderId, servidorLaTiene = servidorLaTiene, origenDelFolio = origenDelFolio,
-                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono) },
+                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono, negocio = venueId) },
                 ).join()
                 return
             }
@@ -10037,7 +9959,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // Etapa 3 del KDS (3.4): la caja decide por estación — ver `KitchenDeliveryPolicy`.
                 servidorLaTiene = servidorLaTiene,
                 origenDelFolio = origenDelFolio,
-                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono) },
+                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono, negocio = venueId) },
                 // «No lleva comanda»: el cobro de mostrador es una venta del POS.
                 omitirSinComanda = true,
             )
@@ -10049,45 +9971,8 @@ class PaymentFlowViewModel @Inject constructor(
                 EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber, trabajo = null),
                 orderNumber,
                 venta,
+                negocio = venueId,
             )
-        }
-    }
-
-    private val _reintentandoComandaManualmente = MutableStateFlow(false)
-
-    /**
-     * El botón "Volver a imprimir" tiene un reintento manual EN VUELO. La pantalla lo usa para
-     * deshabilitarlo/mostrarlo cargando — un doble toque no puede disparar DOS ciclos de
-     * reintento en paralelo: los dos imprimirían la MISMA comanda y duplicarían el ticket de
-     * cocina, que es exactamente lo que este trabajo existe para evitar.
-     */
-    val reintentandoComandaManualmente: StateFlow<Boolean> = _reintentandoComandaManualmente.asStateFlow()
-
-    /**
-     * El cajero tocó "Volver a imprimir" en el aviso de comanda. Repite EXACTAMENTE la misma
-     * comanda (mismas líneas, mismo `orderNumber`) — nunca a ciegas: si ya no hay [cartState]
-     * de esta venta (el cajero salió y empezó otra), no hay qué reintentar y no se manda nada.
-     *
-     * 🔴 Con un reintento YA en vuelo, un segundo toque es un NO-OP — el chequeo y el `set` de
-     * [_reintentandoComandaManualmente] corren SÍNCRONOS en el hilo de UI (el `onClick` de
-     * Compose), así que dos toques seguidos jamás se cruzan a medio camino.
-     */
-    fun reintentarComanda() {
-        if (_reintentandoComandaManualmente.value) return
-        // Se comprueba que HAYA algo pendiente y vigente antes de marcar «en vuelo»: el almacén
-        // aplica la vigencia (8 h) en el mismo sitio, en vez de copiar la regla aquí.
-        val pendiente = comandasPendientesStore.pendiente.value ?: return
-        if (pendiente.trabajo == null) return
-        _ocultoSinResolver.value = null
-        _reintentandoComandaManualmente.value = true
-        viewModelScope.launch {
-            try {
-                // 🔴 Por el ejecutor compartido — ver el KDoc de [replayDeComandas]. Él limpia el
-                // pendiente si sale, así que la pantalla se actualiza sola al observarlo.
-                replayDeComandas.intentarAhora()
-            } finally {
-                _reintentandoComandaManualmente.value = false
-            }
         }
     }
 
@@ -10105,6 +9990,8 @@ class PaymentFlowViewModel @Inject constructor(
         venta: Int? = null,
         /** D6 de Flautas: el cobro fue un abono conocido; ahí la marca [EstadoDeComanda.NoSalio.pantallaLaRecibe] no calla. */
         esAbono: Boolean = false,
+        /** La sucursal de la venta: el veredicto puede llegar cuando la caja ya cambió a otra. */
+        negocio: String? = null,
     ) {
         // «No lleva comanda» (10-nov): no hacía falta papel. No pinta, no borra el aviso de otra venta, no guarda nada.
         if (estado is EstadoDeComanda.SinComanda) return
@@ -10119,43 +10006,19 @@ class PaymentFlowViewModel @Inject constructor(
         // (P1 #6 de Codex, 7-sep; ver `startPaymentFlow`).
         if (estado is EstadoDeComanda.Insistiendo && venta != null && otraVenta(venta)) return
         if (estado is EstadoDeComanda.Salio) {
-            // 🔴 Un `Salio` tardío de la venta anterior no puede borrar el aviso —todavía sin resolver— de la venta de ahora.
-            // D6 de Flautas (Codex r4 #5): se decide sobre la RANURA misma, no sobre `comandaWarning` (la vista combinada puede
-            // ir atrasada un instante y leer `null`), y se borra sólo si nadie la cambió en medio (`compareAndSet`).
-            val enRanura = _avisoEnCurso.value
-            val esDeEstaVenta = when (enRanura) {
-                null, EstadoDeComanda.Salio, EstadoDeComanda.SinComanda -> false // nada que borrar
-                is EstadoDeComanda.Insistiendo -> enRanura.orderNumber == orderNumber
-                // D6 de Flautas (Codex r2 #3): los tiempos de Mostrador comparten folio. El «salió» de un tiempo no prueba nada
-                // del VEREDICTO final de otro (un `NoSalio` sin trabajo: sólo se ve, no se reimprime); antes lo borraba y la
-                // cocina se quedaba sin ese tiempo y sin aviso. Uno con trabajo vive en la libreta, que esto no toca.
-                is EstadoDeComanda.NoSalio -> enRanura.orderNumber == orderNumber && enRanura.trabajo != null
-            }
-            if (esDeEstaVenta) {
-                _avisoEnCurso.compareAndSet(enRanura, null)
-                // 🔴 D1 (Codex r1 #4): la libreta NO se toca. Antes `limpiar()`; pero un `Salio` aquí es de UN curso (los de
-                // mostrador salen uno tras otro con el mismo folio) y no prueba que salió lo que está en la libreta: borraba
-                // el curso que no salió. Lo de la libreta lo suelta sólo su reintento al salir, o una persona.
-            }
-        } else if (estado is EstadoDeComanda.NoSalio && estado.trabajo != null) {
-            // El veredicto final CON algo que reenviar va al almacén, que es lo que ven TODAS
-            // las pantallas y lo que el reloj reintenta solo.
-            // hz:d97109a2:D6: el aviso SIN trabajo de otro tiempo de la misma venta se queda: es el único rastro de que no salió.
-            val enCurso = _avisoEnCurso.value
-            if (!(enCurso is EstadoDeComanda.NoSalio && enCurso.trabajo == null && enCurso.orderNumber == estado.orderNumber)) _avisoEnCurso.value = null
-            _ocultoSinResolver.value = null
-            comandasPendientesStore.guardar(estado)
-        } else {
-            // 🔴 Todo lo demás SE VE pero no se guarda: un `Insistiendo` describe algo en curso,
-            // y un `NoSalio` SIN trabajo (el camino legado, o todas las estaciones saltadas) no
-            // se puede reimprimir. Ver y poder reimprimir son cosas distintas: el cajero TIENE
-            // que enterarse de que la comanda no salió aunque nadie pueda reenviarla, y
-            // guardarlo en disco sólo serviría para PISAR a uno que sí era recuperable.
-            // D6 de Flautas (Codex r3 #4): el «reintentando» de un tiempo no pisa el veredicto final de OTRO tiempo de la
-            // misma venta (comparten ranura): si no, el «salió» de ese tiempo borraba después el único aviso del primero.
-            val enCurso = _avisoEnCurso.value
-            if (estado is EstadoDeComanda.Insistiendo && enCurso is EstadoDeComanda.NoSalio && enCurso.orderNumber == estado.orderNumber) return
-            _avisoEnCurso.value = estado
+            // 🔴 Un `Salio` sólo apaga el «Reintentando» de SU venta, y sólo si nadie lo cambió en medio (`compareAndSet`). Las que no
+            // salieron NO se tocan: los tiempos de una venta comparten folio, y que saliera uno no prueba nada de otro (D1, Codex r1 #4;
+            // D6 de Flautas, r2 #3). A ésas las suelta su reintento al salir, o una persona.
+            val insistiendo = _comandaInsistiendo.value
+            if (insistiendo?.orderNumber == orderNumber) _comandaInsistiendo.compareAndSet(insistiendo, null)
+        } else if (estado is EstadoDeComanda.NoSalio) {
+            // El veredicto final. Con algo que reenviar va a la libreta, que es lo que ven TODAS las pantallas y lo que el reloj
+            // reintenta solo. Sin trabajo (camino legado, o todas las estaciones sin impresora) no se puede reimprimir, pero el cajero
+            // TIENE que enterarse: espera su turno en el aviso, sin tocar el disco.
+            _comandaInsistiendo.value = null
+            if (estado.trabajo != null) comandasPendientesStore.guardar(estado) else comandasPendientesStore.avisarSinTrabajo(estado, negocio)
+        } else if (estado is EstadoDeComanda.Insistiendo) {
+            _comandaInsistiendo.value = estado
         }
     }
 

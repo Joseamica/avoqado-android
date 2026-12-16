@@ -152,7 +152,7 @@ class AvisoDeComandaEnElPlanoRealTest {
         avisos(1)
         runOnIdle { libreta.soltarSi(libreta.pendientes.value.first().trabajo!!) }
         avisos(0)
-        onNodeWithText("Ya no está pendiente la comanda de: Mesa 5").assertExists()
+        onNodeWithText("Ya no está pendiente la comanda de: Mesa 5 · folio A1").assertExists()
         onNodeWithText("Hay otra comanda sin salir.").assertExists()
         onAllNodesWithText("Ya la canté").assertCountEquals(0)
         onNodeWithText("Ver la que falta").performClick()

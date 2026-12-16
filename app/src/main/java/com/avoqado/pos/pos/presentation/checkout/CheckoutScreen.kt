@@ -62,7 +62,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
-import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
 import com.avoqado.pos.loyalty.data.puedeDejarSinSello
@@ -2271,18 +2270,7 @@ fun CheckoutScreen(
     //
     // Es el MISMO ViewModel que el del cobro (los dos cuelgan del mismo owner de navegación),
     // así que no hay estado duplicado: es el mismo aviso, visible donde el cajero está.
-    val avisoDeComandaFueraDelCobro by paymentFlowViewModel.comandaWarning.collectAsState()
-    val reintentandoFueraDelCobro by paymentFlowViewModel.reintentandoComandaManualmente.collectAsState()
-    (avisoDeComandaFueraDelCobro as? EstadoDeComanda.NoSalio)?.takeIf { !showPaymentFlow }?.let { aviso ->
-        com.avoqado.pos.printing.presentation.AvisoDeComandaQueNoSalio(
-            aviso = aviso,
-            reintentando = reintentandoFueraDelCobro,
-            onVolverAImprimir = { paymentFlowViewModel.reintentarComanda() },
-            // D1: con el aviso que se PINTÓ, no el que haya en la libreta al tocar (pudo llegar otra comanda).
-            onYaLaCante = { paymentFlowViewModel.clearComandaWarning(aviso) },
-            onOcultar = { paymentFlowViewModel.ocultarAvisoDeComanda(aviso) },
-        )
-    }
+    if (!showPaymentFlow) com.avoqado.pos.printing.presentation.AvisoDeComandaPendiente(paymentFlowViewModel.avisosDeComanda)
 
     // 🔴 El cliente PAGÓ su membresía y el paquete no se le entregó. La entrega
     // quedó encolada y se reintenta sola, pero eso no basta: si el motivo es
