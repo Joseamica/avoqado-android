@@ -41,6 +41,7 @@ import com.avoqado.pos.printing.data.TurnoDeTiempo
 import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
 import com.avoqado.pos.printing.data.IMPRESORA_DE_LA_CAJA
 import com.avoqado.pos.printing.data.model.PrinterRole
+import com.avoqado.pos.printing.data.sin
 import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
@@ -111,6 +112,8 @@ class ComandaDispatcher @Inject constructor(
      * escritorio SIEMPRE la inyectan; sin ella (pruebas viejas) nunca se calla el «No salió», que es el lado seguro.
      */
     private val estadoDePantallas: com.avoqado.pos.kds.data.EstadoDePantallasDeCocina? = null,
+    /** hz:ffa5d034:D6: qué se canceló de una comanda atrasada. Hilt SIEMPRE la inyecta; sin ella (pruebas viejas) sale completa. */
+    private val loCancelado: com.avoqado.pos.printing.data.LoCancelado? = null,
 ) {
 
     /**
@@ -744,13 +747,28 @@ class ComandaDispatcher @Inject constructor(
         // Etapa 3 del KDS (3.4): la config vigente, pero con las estaciones que iban de RESPALDO marcadas otra vez — si
         // no, «Volver a imprimir» sacaría la hoja sin su encabezado y sin la impresora de la default.
         val configVigente = KitchenDeliveryPolicy.heredarRespaldo(de = trabajo.config, en = configFija ?: printConfigRepository.getCurrentConfig())
-        val estado = reintentoDeComanda.reintentar(
-            trabajo.copy(config = configVigente),
-            seDebia = seDebia,
-            alCambiarEstado = alCambiarEstado,
-        )
+        // hz:ffa5d034:D6: lo que se canceló mientras esperaba no va a la cocina. Se recorta sólo el PAPEL: lo que siga faltando se
+        // devuelve con sus planes originales, que son la identidad de la hoja en la libreta y en las entregas por WiFi.
+        val canceladas = loCancelado?.de(trabajo).orEmpty()
+        val originales = trabajo.planes.associateBy { it.sin(canceladas) }.filterKeys { it.lines.isNotEmpty() }
+        val estado = if (originales.isEmpty() && trabajo.planes.isNotEmpty()) {
+            Log.i(TAG, "✋ Todo lo que le faltaba a ${trabajo.orderNumber} ya se canceló: no se imprime")
+            EstadoDeComanda.Salio.also(alCambiarEstado)
+        } else {
+            reintentoDeComanda.reintentar(
+                trabajo.copy(config = configVigente, planes = originales.keys.toList()),
+                seDebia = seDebia,
+                alCambiarEstado = alCambiarEstado,
+            ).conSusPlanes(originales)
+        }
         cerrarPapelQueSalio(trabajo, estado)
         return estado
+    }
+
+    private fun EstadoDeComanda.conSusPlanes(originales: Map<TicketPlan, TicketPlan>): EstadoDeComanda {
+        if (this !is EstadoDeComanda.NoSalio || originales.all { (recortado, original) -> recortado == original }) return this
+        fun List<TicketPlan>.deAntes() = map { originales[it] ?: it }
+        return copy(trabajo = trabajo?.let { it.copy(planes = it.planes.deAntes()) }).also { it.saltados = saltados.deAntes() }
     }
 
     /** El refresco con tope de [reintentar], suelto: falla abierto (sin red conserva la config vigente). */

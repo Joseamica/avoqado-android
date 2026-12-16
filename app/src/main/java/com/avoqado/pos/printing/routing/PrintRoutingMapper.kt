@@ -57,12 +57,19 @@ object PrintRoutingMapper {
                     line.copy(quantity = item.quantity, orderItemIds = listOf(id), serviceCourse = item.serviceCourse,
                         externalId = item.externalId, orderPromotionId = item.orderPromotionId)
                 } }
-            })
+            }.map { line -> line.copy(piezas = piezasDe(line, source)) })
         }
         if (!omitirSinComanda) return Ruteo(plans, omitidasSinComanda = 0)
         val (sinComanda, conComanda) = plans.partition { esSinComanda(it.stationId, config) }
         return Ruteo(conComanda, omitidasSinComanda = sinComanda.size)
     }
+
+    /** Ver [ConsolidatedLine.piezas]. «¡MARCHAR!» trae la llave de ronda en el id del renglón; lo demás, en `externalId`. */
+    private fun piezasDe(line: ConsolidatedLine, source: Map<String, RoutableItem>): Map<String, Int>? =
+        line.orderItemIds.distinct().mapNotNull { id ->
+            val item = source[id] ?: return@mapNotNull null
+            (item.externalId ?: id).takeIf { it.startsWith("sync:") }?.let { it to item.quantity }
+        }.toMap().takeIf { it.isNotEmpty() }
 
     /** Resolve the station name for a plan (null for the unrouted "SIN ESTACIÓN" bucket). */
     fun stationName(stationId: String?, config: PrintConfig): String? =
