@@ -119,6 +119,8 @@ data class PendingGrant(
      * app de antes: no se sabe y queda quien la sube.
      */
     val vendedorId: String? = null,
+    /** Quién hizo cada intento (id del intento → sesión). Si se confirma uno viejo, la venta es de quien hizo ÉSE (Codex, código r1 #1). */
+    val quienIntento: Map<String, String> = emptyMap(),
 ) {
     enum class Estado {
         /** Aún no consta el cobro. */
@@ -366,7 +368,16 @@ class PendingGrantQueue @Inject constructor(
         // La venta es de quien cobra: si otra persona vuelve a intentar el cobro del mismo carrito, es suya (Codex, vendedor r1 #1).
         val quienCobra = secureStorage.userId
         mutar { fs ->
-            fs.map { f -> if (f in suyas && intento !in f.intentos) f.copy(intentos = f.intentos + intento, vendedorId = quienCobra) else f }
+            fs.map { f ->
+                if (f in suyas && intento !in f.intentos) {
+                    f.copy(
+                        intentos = f.intentos + intento, vendedorId = quienCobra,
+                        quienIntento = if (quienCobra != null) f.quienIntento + (intento.id to quienCobra) else f.quienIntento,
+                    )
+                } else {
+                    f
+                }
+            }
         }
     }
 
@@ -566,21 +577,20 @@ class PendingGrantQueue @Inject constructor(
         for (foto in porResolver) {
             val viva = foto.venta != null && foto.venta == ventaViva
             if (viva && foto.intentos.isEmpty()) continue
-            val cobro = decidirCobro(
-                foto.intentos.map {
-                    try {
-                        evidencia(it, venue, conRed)
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        Log.e(TAG, "No se pudo leer la evidencia del cobro ${it.id}: ${e.message}")
-                        Cobro.NO_SE_SABE
-                    }
-                },
-            )
-            when (cobro) {
+            val evidencias = foto.intentos.map {
+                try {
+                    evidencia(it, venue, conRed)
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.e(TAG, "No se pudo leer la evidencia del cobro ${it.id}: ${e.message}")
+                    Cobro.NO_SE_SABE
+                }
+            }
+            when (decidirCobro(evidencias)) {
                 Cobro.SI -> cambiarSi(foto.id, { it.estado == PendingGrant.Estado.POR_COBRAR || it.estado == PendingGrant.Estado.EN_DUDA }) {
-                    it.copy(estado = PendingGrant.Estado.POR_ENTREGAR, motivo = null)
+                    val quienCobro = it.quienIntento[foto.intentos[evidencias.indexOf(Cobro.SI)].id]
+                    it.copy(estado = PendingGrant.Estado.POR_ENTREGAR, motivo = null, vendedorId = quienCobro ?: it.vendedorId)
                 }
                 // Se decide con lo que hay en disco AL ESCRIBIR: mientras se preguntaba, el cobro pudo confirmarse (`marcarCobrada`), la venta
                 // volver a la pantalla o anotarse otro intento. Cualquiera de esos cambios vuelve viejo este NO.
