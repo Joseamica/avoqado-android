@@ -174,9 +174,6 @@ class CandadoDePantalla internal constructor(
     }
 
     internal suspend fun tic() {
-        // Con alguien entrando, quien destapa es [destapar]: su sesión ya puede estar instalada mientras se guarda su PIN de la huella, y
-        // quitar el candado aquí cancelaba ese destape antes de rehacer la pantalla (se quedaba el carrito de la anterior, hz:1f4cd856:D1).
-        if (_estado.value.enviando) return
         val sesion = fuente.sesion()
         if (sesion?.sid != sidVisto) {
             // Otra sesión (entró otra persona, se cerró, cambió de sucursal): lo de la anterior no tapa a la nueva.

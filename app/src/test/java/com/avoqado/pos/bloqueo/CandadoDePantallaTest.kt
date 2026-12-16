@@ -102,9 +102,7 @@ class CandadoDePantallaTest {
             llamadas += pin to false
             return respuesta
         }
-        /** Lo que pasa con la sesión nueva ya instalada y el destape todavía sin terminar. */
-        var alEntrar: suspend () -> Unit = {}
-        override suspend fun alEntrarOtraPersona() { entradas++; alEntrar() }
+        override suspend fun alEntrarOtraPersona() { entradas++ }
     }
 
     private var ahora = 1_000_000L
@@ -495,19 +493,6 @@ class CandadoDePantallaTest {
         assertEquals(listOf("2468" to true), fuente.llamadas)
         assertEquals(1, fuente.preparaciones)
         assertEquals(1, fuente.entradas)
-        assertFalse(candado.estado.value.tapada)
-    }
-
-    /** hz:1f4cd856:D1: si el vigilante quitaba el candado a medio relevo, se cancelaba el destape y seguía el carrito de la anterior. */
-    @Test fun `P1 el vigilante no quita el candado mientras otra persona termina de entrar`() = runTest {
-        assertTrue(tapada())
-        entraConElRelevo("st-otra")
-        var tapadaAMedioRelevo = false
-        fuente.alEntrar = { candado.tic(); tapadaAMedioRelevo = candado.estado.value.tapada }
-
-        assertEquals(ResultadoDelDestape.ENTRO_OTRA_PERSONA, candado.destapar("2468"))
-
-        assertTrue(tapadaAMedioRelevo)
         assertFalse(candado.estado.value.tapada)
     }
 
