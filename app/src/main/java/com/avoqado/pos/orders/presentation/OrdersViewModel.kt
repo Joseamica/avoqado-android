@@ -244,6 +244,7 @@ class OrdersViewModel @Inject constructor(
     /** hz:6745134d:D2: si a la lista le falta algo que subió de la cola (el mismo mecanismo de Ventas, D22). */
     private val necesidad = MutableStateFlow(Necesidad())
     private var lecturas = 0
+    private val enCurso = MutableStateFlow(0) // lecturas de la página 1 en camino, de la persona o sola
     private var recargaSola: kotlinx.coroutines.Job? = null
 
     private fun avisosDe(sucursal: String): Long = avisosDeVentas.conCuentas.value[sucursal] ?: 0L
@@ -257,14 +258,21 @@ class OrdersViewModel @Inject constructor(
         cargandoMas?.cancel() // R2-3: otra búsqueda, filtro o recarga: la página vieja ya no es de lo que se ve
         val sucursal = secureStorage.venueId.orEmpty()
         val inst = necesidad.value.instantanea(sucursal, avisosDe(sucursal))
+        // Lo que suba desde la primera lectura cuenta aunque ella falle (una sucursal nunca cargada no pide nada).
+        necesidad.update { if (sucursal in it.avisosAtendidos) it else it.alTerminarBien(inst) }
         val lectura = ++lecturas
-        val resultado = repository.loadOrders(
-            page = 1,
-            search = _searchText.value.takeIf { it.isNotBlank() },
-            status = _statusFilter.value,
-            append = false,
-            enFondo = sola,
-        )
+        enCurso.update { it + 1 }
+        val resultado = try {
+            repository.loadOrders(
+                page = 1,
+                search = _searchText.value.takeIf { it.isNotBlank() },
+                status = _statusFilter.value,
+                append = false,
+                enFondo = sola,
+            )
+        } finally {
+            enCurso.update { it - 1 }
+        }
         if (lectura != lecturas) return resultado
         val error = resultado.exceptionOrNull()
         necesidad.update {
@@ -280,22 +288,19 @@ class OrdersViewModel @Inject constructor(
     /**
      * hz:6745134d:D2: mientras Cuentas se ve, la lista se vuelve a leer cuando el servidor confirma algo vendido sin red. Al volver la
      * conexión [copiaAlPerderLaRed] la lee ANTES de que las colas suban, y la venta no salía hasta jalarla. Corre fuera del gate: nadie se
-     * une a ella, y otra búsqueda o filtro le gana (`consultaVigente` del repositorio). Con «Cargar más» en curso o ya en otra página no
-     * se mueve sola: le quitaría las filas a quien las está leyendo; y un «Cargar más» que se pide durante ella la espera ([loadMore]).
+     * une a ella, y otra búsqueda o filtro le gana (`consultaVigente` del repositorio). Siempre espera su turno: no sale con otra
+     * lectura en camino (la de la persona, p. ej. mientras el gerente pone su PIN, u otra recarga) ni con un «Cargar más» pedido. Ya en
+     * otra página no se mueve sola: le quitaría las filas a quien las está leyendo. Un «Cargar más» durante ella la espera ([loadMore]).
      */
     suspend fun recargarSolaMientrasSeVe() {
-        // Lo que suba desde aquí cuenta aunque la primera lectura falle (una sucursal nunca cargada no pide nada).
-        secureStorage.venueId?.let { suc ->
-            necesidad.update { if (suc in it.avisosAtendidos) it else it.alTerminarBien(it.instantanea(suc, avisosDe(suc))) }
-        }
         necesidad.update { it.alVolverAVerse() }
         RecargaSola.atender(
             necesidad = necesidad,
             avisos = avisosDeVentas.conCuentas,
             conRed = red?.isConnected ?: MutableStateFlow(true),
-            otras = combine(repository.currentPage, repository.isLoadingMore, ::Pair),
+            otras = combine(repository.currentPage, repository.isLoadingMore, enCurso, ::Triple),
             sucursal = { secureStorage.venueId },
-            ocupada = { repository.isLoadingMore.value },
+            ocupada = { enCurso.value > 0 || cargandoMas?.isActive == true },
             puedeSola = { repository.currentPage.value <= 1 },
             reloj = reloj,
             recargar = {

@@ -298,4 +298,59 @@ class CuentasTrasSubirLoGuardadoTest {
         assertEquals(listOf("FIADO-1", "AYER-1"), folios)
         assertEquals(0L, avisos.de("venue"))
     }
+
+    // Codex r3
+
+    @Test
+    fun `sale aunque subiera entre la primera lectura y que la pantalla empezara a mirar`() = runTest(scheduler) {
+        val vm = armar()
+        val lenta = CompletableDeferred<Unit>()
+        retener = lenta
+        vm.autoRefresh() // salió antes que la venta
+        retener = null
+        sube("HOY-1")
+        mirar(vm)
+        lenta.complete(Unit)
+        pasan(1_100)
+
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+    }
+
+    @Test
+    fun `minimizar y restaurar a media recarga no la repite ni tira el Cargar mas que espera`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        val ventana = mirar(vm)
+        hayMas.value = true
+        val lenta = CompletableDeferred<Unit>()
+        retener = lenta
+        sube("HOY-1")
+        pasan(1_100)
+        vm.loadMore()
+        ventana.cancel()
+        mirar(vm)
+        pasan(40_000)
+        assertEquals("una sola recarga en camino", 2, pedidas.size)
+        lenta.complete(Unit)
+
+        assertEquals(listOf("HOY-1", "AYER-1", "PAGINA-2"), folios)
+    }
+
+    @Test
+    fun `la recarga sola no le gana a la lectura que pidio la persona`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        val conPin = CompletableDeferred<Unit>()
+        retener = conPin
+        vm.manualRefresh() // espera el PIN del gerente
+        retener = null
+        sube("HOY-1")
+        pasan(60_000)
+        assertEquals(listOf(false, false), enFondo)
+        conPin.complete(Unit)
+        pasan(1_100)
+
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+    }
 }

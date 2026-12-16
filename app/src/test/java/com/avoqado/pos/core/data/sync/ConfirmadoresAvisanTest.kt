@@ -56,11 +56,12 @@ class ConfirmadoresAvisanTest {
     }
 
     @Test fun `r1-1 - cada confirmador real avisa`() {
-        fun avisos(ruta: String) = Regex("""avisosDeVentas\.subio(?:Cuenta)?\(""").findAll(File(fuentes, ruta).readText()).count()
+        fun avisos(ruta: String, aviso: String = "subio") = Regex("""avisosDeVentas\.$aviso\(""").findAll(File(fuentes, ruta).readText()).count()
         assertEquals("handleSyncResult y recuperarResultadoPorLlaveQ15", 2, avisos("payment/data/PaymentSyncService.kt"))
         assertEquals("el cobro en línea con fila", 1, avisos("payment/data/OrderRepository.kt"))
         assertEquals("conservarAck: cualquier ACK de la cola", 1, avisos("core/data/sync/SyncOutbox.kt"))
-        assertEquals("«Pagar después»: creada, o encontrada al cerrar su llave", 2, avisos("payment/data/PayLaterQueue.kt"))
+        assertEquals("«Pagar después»: creada, o encontrada al cerrar su llave", 2, avisos("payment/data/PayLaterQueue.kt", "subioCuenta"))
+        assertEquals("un fiado no es venta para Ventas", 0, avisos("payment/data/PayLaterQueue.kt"))
         val porLlave = Regex("""dao\.recuperarResultadoPorLlaveQ15\(""").findAll(File(fuentes, "payment/data/PaymentSyncService.kt").readText()).count()
         assertEquals("la recuperación por llave sólo la llama la cola", 1, porLlave)
     }
