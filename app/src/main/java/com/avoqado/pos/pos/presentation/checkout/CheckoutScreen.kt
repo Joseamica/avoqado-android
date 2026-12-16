@@ -2039,7 +2039,9 @@ fun CheckoutScreen(
             title = sinLeer?.tituloDelPremio ?: nombre,
             description = detalle,
             onDismiss = cerrar,
-            actionButton = {
+            // D2 (visto en la D3): mientras lee no hay botón, se cierra con la X. Un «Cancelar» quedaba donde después sale «Aplicar …», y el
+            // toque que llegaba junto con la respuesta aplicaba el premio.
+            actionButton = if (leyendo) null else ({
                 // 🔴 Con premio, el botón principal es APLICARLO. El cajero tiene al
                 // cliente enfrente y una fila detrás: si la acción que importa está
                 // escondida detrás de un "Listo", no ocurre.
@@ -2062,12 +2064,12 @@ fun CheckoutScreen(
                     }
                 } else {
                     PrimaryButton(
-                        text = if (leyendo) "Cancelar" else if (sinLeer != null) "Entendido" else "Listo",
+                        text = if (sinLeer != null) "Entendido" else "Listo",
                         onClick = cerrar,
                         fullWidth = true,
                     )
                 }
-            },
+            }),
         ) {}
     }
 
