@@ -3579,6 +3579,9 @@ class CartViewModel @Inject constructor(
         return true
     }
 
+    /** hz:797e1cc9:D2: la tarjeta de la clienta elegida por nombre, leída ahora, para abrir el mismo aviso que el escaneo. */
+    suspend fun leerTarjetaDe(customerId: String): com.avoqado.pos.loyalty.data.LecturaDeTarjeta = walletScanRepository.leerPorCliente(customerId)
+
     /** false mientras la venta se cobra por partes contra una orden que ya existe. */
     fun puedeCambiarPremio(): Boolean = _pendingSplitOrder.value == null
 
