@@ -2006,6 +2006,7 @@ fun CheckoutScreen(
         } else {
             com.avoqado.pos.loyalty.data.estaCompraAlEscanear(
                 tarjeta.stampThisSale, tarjeta.earnRule, cartState, premio?.comoPremioPorAplicar(), conCombo,
+                leidos = tarjeta.rewardsToClaim.map { it.id }.toSet(),
             )?.let { " · $it" } ?: ""
         }
         val detalle = if (leyendo) {
