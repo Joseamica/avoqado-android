@@ -9252,6 +9252,9 @@ class PaymentFlowViewModel @Inject constructor(
     /** Codex r10 #1: una venta con combo sigue cancelándose; al escanear, la caja avisa que el premio puede tardar en volver. */
     fun hayAltaConComboCancelandose(): Boolean = cancelacionDeCobro.hayAltaConComboPendiente()
 
+    /** hz:797e1cc9:D2: las cancelaciones que siguen de fondo. Al terminar una, el premio de esa venta pudo volver: el carrito lo relee. */
+    val cancelacionesPendientes get() = cancelacionDeCobro.pendientes
+
     /**
      * hz:ca384958:D3 (CPAD): la cajera deja un cobro con premio combo cuyo alta salió y no volvió (sin folio). La venta pudo nacer con
      * el combo canjeado, o nacer después con un alta tardío, y nadie la cobraría: la limpieza del SERVIDOR sólo suelta los combos de

@@ -11,6 +11,8 @@ import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.ResultadoDeAjuste
 import com.avoqado.pos.customers.data.SellosRepository
 import com.avoqado.pos.customers.data.TarjetaDeSellos
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
@@ -45,9 +47,23 @@ sealed interface EstadoDeSellos {
 
 /** Lo que dice el carrito junto al nombre del cliente; null = nada (leyendo, sin plan o programa apagado). */
 fun sellosEnElCarrito(estado: EstadoDeSellos): String? = when (estado) {
-    is EstadoDeSellos.Listo -> "${estado.tarjeta.stampsEarned} de ${estado.tarjeta.stampsRequired} sellos"
+    is EstadoDeSellos.Listo ->
+        "${estado.tarjeta.stampsEarned} de ${estado.tarjeta.stampsRequired} sellos".takeIf { estado.tarjeta.stampsEnabled }
     EstadoDeSellos.SinRed -> "Sellos: sin conexión"
     EstadoDeSellos.Cargando, EstadoDeSellos.Oculto -> null
+}
+
+/**
+ * hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre de la clienta; null = no se ofrece. Sólo cuenta: el premio se lee al tocarlo
+ * (`WalletScanRepository.leerPorCliente`). No sale donde el premio no se puede usar (`CartState.premioAplica` y quien crea la orden).
+ * @param premios el último conteo confirmado de ESA clienta ([CustomerStampsViewModel.premiosPorCobrar]).
+ * @param yaTieneOrden cuenta de mesa o venta a medio cobrar: el premio se canjea al CREAR la venta.
+ * @param emiteVale la estación que emite vales: el vale no lleva premios.
+ */
+fun premiosPorCobrarEnElCarrito(premios: Int, cart: CartState, yaTieneOrden: Boolean, emiteVale: Boolean): String? {
+    val sinProducto = !cart.isEmpty && cart.items.none { it.type is CartItemType.ProductItem }
+    if (premios <= 0 || yaTieneOrden || emiteVale || cart.pendingStampReward != null || sinProducto || cart.items.any { it.locked }) return null
+    return if (premios == 1) "🎁 1 premio por cobrar" else "🎁 $premios premios por cobrar"
 }
 
 @HiltViewModel
@@ -70,6 +86,13 @@ class CustomerStampsViewModel @Inject constructor(
     private val _estado = MutableStateFlow<EstadoDeSellos>(EstadoDeSellos.Cargando)
     val estado: StateFlow<EstadoDeSellos> = _estado.asStateFlow()
 
+    private val _premiosPorCobrar = MutableStateFlow(0)
+    /**
+     * hz:797e1cc9:D2: cuántos premios tiene sin cobrar según la última lectura que SÍ contestó, de este cliente. Al irse la red se queda:
+     * el renglón del carrito sigue ahí y al tocarlo dice «Sin conexión»; lo que se aplica siempre se lee de nuevo.
+     */
+    val premiosPorCobrar: StateFlow<Int> = _premiosPorCobrar.asStateFlow()
+
     /** Último desenlace de un ajuste (la pantalla lo pinta y lo acusa con [limpiarResultado]). */
     private val _resultado = MutableStateFlow<ResultadoDeAjuste?>(null)
     val resultado: StateFlow<ResultadoDeAjuste?> = _resultado.asStateFlow()
@@ -85,11 +108,15 @@ class CustomerStampsViewModel @Inject constructor(
 
     private var clienteActual: String? = null
     private var jobDeCarga: Job? = null
+    private var enElCarrito = false
 
-    fun cargar(customerId: String) {
+    /** @param enElCarrito el de «Cobrar»: también los premios ya ganados de un programa apagado ([premiosPorCobrarEnElCarrito]). */
+    fun cargar(customerId: String, enElCarrito: Boolean = false) {
+        this.enElCarrito = enElCarrito
         if (clienteActual != customerId) {
             clienteActual = customerId
             _estado.value = EstadoDeSellos.Cargando
+            _premiosPorCobrar.value = 0
             _resultado.value = null
             _ajusteAbierto.value = null // una apertura es de UN cliente
         }
@@ -101,11 +128,13 @@ class CustomerStampsViewModel @Inject constructor(
     fun olvidarCliente() {
         clienteActual = null
         _estado.value = EstadoDeSellos.Cargando
+        _premiosPorCobrar.value = 0
     }
 
     private suspend fun recargar(customerId: String) {
-        val r = repo.obtener(customerId)
+        val r = repo.obtener(customerId, aunqueApagado = enElCarrito)
         if (customerId != clienteActual) return // respuesta tardía de otro cliente
+        if (r.exceptionOrNull() !is IOException) _premiosPorCobrar.value = r.getOrNull()?.pendingRewards ?: 0
         _estado.value = r.fold(
             onSuccess = { t ->
                 if (t == null) {
