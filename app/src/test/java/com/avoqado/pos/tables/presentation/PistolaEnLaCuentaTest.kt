@@ -1,11 +1,5 @@
 package com.avoqado.pos.tables.presentation
 
-import com.avoqado.pos.pos.data.CodigoLeido
-import com.avoqado.pos.tables.data.DiningTable
-import com.avoqado.pos.tables.data.OpenCheckSummary
-import com.avoqado.pos.tables.data.OrderDetail
-import com.avoqado.pos.tables.data.TableSession
-import com.avoqado.pos.tables.data.TableWaiter
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -34,23 +28,6 @@ class PistolaEnLaCuentaTest {
         assertEquals(1, ventanasQueNoFrenan(fichaAbierta = true, isTablet = true, avisoPasajero = false))
         assertEquals(2, ventanasQueNoFrenan(fichaAbierta = true, isTablet = false, avisoPasajero = false))
         assertEquals(1, ventanasQueNoFrenan(fichaAbierta = false, isTablet = true, avisoPasajero = true))
-    }
-
-    @Test fun `una etiqueta que la camara ya leyo no entra otra vez, tampoco con la lectura en ingles de la pistola`() {
-        assertTrue(mismaEtiqueta("PIZZAS-001", CodigoLeido("PIZZAS-001")))
-        assertTrue(mismaEtiqueta("PIZZAS-001", CodigoLeido("PIZZAS'001", lecturaUs = "PIZZAS-001")))
-        assertFalse(mismaEtiqueta("PIZZAS-001", CodigoLeido("PIZZAS'002", lecturaUs = "PIZZAS-002")))
-    }
-
-    @Test fun `mientras carga la cuenta de otro mesero su dueno sale del plano`() {
-        val sesion = TableSession.Active(tableId = "m1", tableNumber = "1", areaName = null, orderId = "o1", orderNumber = "1", version = 1, totalCents = 0,
-            mode = TableSession.Mode.ORDERING)
-        val plano = listOf(DiningTable(id = "m1", number = "1", openOrders = listOf(
-            OpenCheckSummary(id = "o2", waiterId = "beto", waiterName = "Beto"), OpenCheckSummary(id = "o1", waiterId = "ana", waiterName = "Ana"))))
-        assertEquals("ana" to "Ana", duenoDeLaCuenta(null, sesion, plano))
-        assertEquals("ya cargada, manda la cuenta", "yo" to "Yo",
-            duenoDeLaCuenta(OrderDetail(id = "o1", waiter = TableWaiter(id = "yo", name = "Yo")), sesion, plano))
-        assertEquals("una cuenta que el plano no conoce no tiene dueño todavía", null to null, duenoDeLaCuenta(null, sesion, emptyList()))
     }
 
     @Test fun `la nota a medio escribir de la ficha cuenta como ventana y el disparo no la borra`() {

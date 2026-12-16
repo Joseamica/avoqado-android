@@ -200,10 +200,6 @@ internal fun disparoEntraALaCuenta(cobroAbierto: Boolean, panelEncima: Boolean, 
 internal fun ventanasQueNoFrenan(fichaAbierta: Boolean, isTablet: Boolean, avisoPasajero: Boolean): Int =
     (if (!fichaAbierta) 0 else if (isTablet) 1 else 2) + (if (avisoPasajero) 1 else 0)
 
-/** Si la pistola leyó la etiqueta que la cámara acaba de leer: con cualquiera de sus dos lecturas (Codex r1 #4). PURA. */
-internal fun mismaEtiqueta(deLaCamara: String, leido: com.avoqado.pos.pos.data.CodigoLeido): Boolean =
-    deLaCamara.trim().let { it == leido.texto.trim() || it == leido.lecturaUs?.trim() }
-
 @Composable
 fun TableOrderScreen(
     isTablet: Boolean,
@@ -1113,17 +1109,11 @@ fun TableOrderScreen(
             unknownBarcode = barcode
         }
     }
-    // Cámara y pistola pueden leer la misma etiqueta casi a la vez: la primera cierra el escáner y la otra no agrega (Codex d2 #3).
-    // Si la primera es la cámara, la pistola ya no ve el escáner abierto: se recuerda qué código leyó y cuándo.
-    var leidoPorLaCamara by remember { mutableStateOf<Pair<String, Long>?>(null) }
     // La pistola (USB/Bluetooth) y el lector integrado de Sunmi entregan por `LectorHidBus`, con «Escanear» abierto o cerrado
     // (hz:01dc5c72:D1), como en Cobrar. Sólo con esta pantalla RESUMED: al cambiar de pestaña la saliente y Cobrar conviven ~700 ms y
     // el código entraba a las dos (Codex d2 #1).
     val alDisparar by rememberUpdatedState<(com.avoqado.pos.pos.data.CodigoLeido) -> Unit> { leido ->
-        val yaLoLeyoLaCamara = leidoPorLaCamara?.let { (codigo, cuando) ->
-            mismaEtiqueta(codigo, leido) && android.os.SystemClock.uptimeMillis() - cuando < 1_000
-        } == true
-        if (!yaLoLeyoLaCamara && disparoEntraALaCuenta(
+        if (disparoEntraALaCuenta(
                 cobroAbierto = preparandoPago || showPayment || showSplitImporte,
                 // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
                 panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
@@ -1147,12 +1137,8 @@ fun TableOrderScreen(
                 .background(Color.Black),
         ) {
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
-                onBarcodeScanned = { codigo ->
-                    if (showBarcodeScanner) {
-                        leidoPorLaCamara = codigo to android.os.SystemClock.uptimeMillis()
-                        alEscanearLectura(codigo, null)
-                    }
-                },
+                // Si la pistola ya cerró el recuadro, lo que la cámara traía en camino no agrega (Codex d2 #3).
+                onBarcodeScanned = { codigo -> if (showBarcodeScanner) alEscanearLectura(codigo, null) },
                 lectorIntegrado = remember { com.avoqado.pos.pos.data.LectorIntegradoSunmi.hay() },
                 onDismiss = { showBarcodeScanner = false },
             )
