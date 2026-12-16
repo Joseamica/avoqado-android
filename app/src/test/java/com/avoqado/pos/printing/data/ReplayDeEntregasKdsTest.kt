@@ -204,7 +204,7 @@ class ReplayDeEntregasKdsTest {
         every { pendientes.pendientes } returns MutableStateFlow(listOf(sinNada))
         val noSalio = EstadoDeComanda.NoSalio(listOf("Barra"), "offline", "1234", trabajo)
         coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:vieja:st_barra", 0))
-        coEvery { despachador.reintentar(any(), any(), false) } returns noSalio
+        coEvery { despachador.reintentar(any(), any(), false, canceladas = any()) } returns noSalio
 
         replay.reproducirAlAbrir("venue-1", ahora = 20 * 60_000)
 

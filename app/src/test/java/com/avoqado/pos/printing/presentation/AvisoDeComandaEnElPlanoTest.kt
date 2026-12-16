@@ -174,7 +174,7 @@ class AvisoDeComandaEnElPlanoTest {
     /** hz:4268d38a:D2 (Codex r1 #4): se quitó por vencida (8 h), no porque saliera: eso sí se dice antes de enseñar la otra. */
     @Test
     fun `volver a imprimir una que ya vencio no la da por salida`() = runTest {
-        coEvery { dispatcher.reintentar(any(), any(), any()) } returns EstadoDeComanda.Salio
+        coEvery { dispatcher.reintentar(any(), any(), any(), any(), any(), any()) } returns EstadoDeComanda.Salio
         store.guardar(noSalio("A"), ahora = System.currentTimeMillis() - 9 * 60 * 60 * 1000L)
         advanceUntilIdle()
         ensenar()
@@ -221,7 +221,7 @@ class AvisoDeComandaEnElPlanoTest {
     /** hz:4268d38a:D2, visto en la SAMSUNG: la mandó ella y la vio irse; si otra venta falla después, no hay nada que explicarle. */
     @Test
     fun `la que uno mismo volvio a imprimir y salio no avisa que se fue`() = runTest {
-        coEvery { dispatcher.reintentar(any(), any(), any()) } returns EstadoDeComanda.Salio
+        coEvery { dispatcher.reintentar(any(), any(), any(), any(), any(), any()) } returns EstadoDeComanda.Salio
         store.guardar(noSalio("A"))
         advanceUntilIdle()
         ensenar()
