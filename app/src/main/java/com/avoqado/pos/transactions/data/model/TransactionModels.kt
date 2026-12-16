@@ -380,6 +380,10 @@ data class TransactionItem(
     val productType: String? = null,
     val isPromotionLine: Boolean? = null,
     val orderPromotionId: String? = null,
+    /** hz:eee2741e:D2 (SERVIDOR aditivo): el combo de esta pieza, para el papel. Ausente con uno viejo: salen sueltas, como antes. */
+    val promotionName: String? = null,
+    /** Kilos de lo vendido por peso (SERVIDOR aditivo). */
+    val weightQuantity: Double? = null,
     val notExchangeableReason: String? = null,
     val restockable: Boolean? = null,
     val currentListPriceCents: Long? = null,

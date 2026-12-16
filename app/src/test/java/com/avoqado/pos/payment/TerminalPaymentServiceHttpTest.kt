@@ -1408,6 +1408,23 @@ class TerminalPaymentServiceHttpTest {
         assertEquals("Arrachera", items.getJSONObject(0).getString("name"))
     }
 
+    /** hz:eee2741e:D3: los nombres de los descuentos viajan a la terminal en centavos; sin ellos, la llave no existe. */
+    @Test
+    fun `receipt HTTP carries the discount names`() = runBlocking {
+        val base = com.avoqado.pos.printing.data.model.ReceiptData(orderNumber = "A-1", orderType = "En tienda", items = emptyList(),
+            subtotal = 12000, taxAmount = 0, discountAmount = 1500, total = 10500, venueName = "Negocio A")
+        fun enviado() = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
+            .getJSONObject("receipt")
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A",
+            base.copy(discounts = listOf(com.avoqado.pos.printing.receiptlayout.ReceiptDiscount("Martes 2x1", 1500))))
+        val uno = enviado().getJSONArray("discounts").getJSONObject(0)
+        assertEquals("Martes 2x1" to 1500L, uno.getString("name") to uno.getLong("amount"))
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A", base)
+        assertFalse(enviado().has("discounts"))
+    }
+
     @Test
     fun `exchange card body uses exact reserved amount zero tip and skips terminal review`() = runBlocking {
         enqueue(200, """{"success":true,"paymentId":"pay-exchange","status":"completed"}""")

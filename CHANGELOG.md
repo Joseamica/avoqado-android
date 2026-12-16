@@ -3,6 +3,13 @@
 ## [Unreleased]
 
 ### Changed
+- **Un paquete sale como paquete en la pre-cuenta y en el ticket reimpreso (ANDROID y WINDOWS, hz:eee2741e:D2).** Antes cada
+  pieza salía suelta («1 × Café $50.00» junto a $30.00) y no se entendía por qué costaba menos. Ahora sale el nombre del paquete con
+  su precio y debajo sus piezas sin importe, como ya salía al cobrar. Aplica a la pre-cuenta, al ticket de una mesa y a
+  «Reimprimir». Si el SERVIDOR no manda el nombre del paquete, sale como antes. Lo pesado dice sus kilos también al reimprimir.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El recibo que se manda a la terminal lleva el nombre de cada descuento (hz:eee2741e:D3).** La terminal imprime «Martes 2x1» en
+  vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. iOS: en la misma ficha.
 - **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
   salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
   hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una

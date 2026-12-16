@@ -476,6 +476,8 @@ data class OrderDetail(
     /** Dueño del cheque — read-only de propiedad de mesa (aditivo del server). */
     val waiter: TableWaiter? = null,
     val items: List<OrderDetailItem> = emptyList(),
+    /** hz:eee2741e:D2: los combos de la cuenta con el nombre con que se vendieron; el papel agrupa sus piezas (`orderPromotionId`). */
+    val promotions: List<com.avoqado.pos.payment.data.model.OrderPromotionData> = emptyList(),
     /** IVA cobrado aparte, en pesos; ausencia en servidores antiguos conserva 0. */
     val addedTaxAmount: Double = 0.0,
     /** Saldo autoritativo opcional; importes en centavos, propina ausente conserva cero. */
