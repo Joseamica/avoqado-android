@@ -43,6 +43,21 @@ class CobroDeMesaAlGirarTest {
     }
 
     @Test
+    fun `la mesa recuerda cuantas personas faltan, solo en su cuenta, hasta que se cobra de otra forma`() {
+        val cobro = CobroDeLaMesa()
+        val parte = PaymentCompletion(splitType = "EQUALPARTS", remainingBalanceCents = 30000, orderId = "o1", personasQueFaltan = 3)
+        assertEquals(null, cobro.personasQueFaltan(setOf("o1")))
+        cobro.anotarPago(parte)
+        cobro.anotarPago(parte) // el aviso del mismo cobro repetido no baja a nadie
+        cobro.ultimoPago = null // cerrar el recibo
+        assertEquals(3, cobro.personasQueFaltan(setOf("o1")))
+        assertEquals("abierta sin red: la cuenta conserva su id local", 3, cobro.personasQueFaltan(setOf("real", "o1")))
+        assertEquals("otra cuenta de la mesa", null, cobro.personasQueFaltan(setOf("o2")))
+        cobro.anotarPago(parte.copy(splitType = "CUSTOMAMOUNT", personasQueFaltan = null))
+        assertEquals(null, cobro.personasQueFaltan(setOf("o1")))
+    }
+
+    @Test
     fun `tras el recibo sin cobro confirmado la mesa se cierra por cerrarCobro (no queda en PAYING)`() {
         assertEquals(PasoTrasCobrar.Cerrar, siguientePasoTrasCobrar(null))
     }

@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Changed
+- **«Partes iguales» recuerda cuántas personas faltan (ANDROID y WINDOWS, tarjeta hz:08ce1314:D1).** En Cobrar y en la cuenta de una
+  mesa, después de cobrar una parte, «Dividir» abre en «Partes iguales» con «Faltan por pagar» y el número que queda: $400 entre 4
+  cobra $100 a cada quien (antes volvía a 2 y pedía $150). Si falta una persona, el botón dice «Cobrar lo que falta». El número se puede
+  cambiar, y «Atrás» deja elegir otra forma. Cancelar o rechazar un cobro no lo baja; cobrar de otra forma, vaciar la venta o salir al
+  plano lo olvida. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
   salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
   hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una

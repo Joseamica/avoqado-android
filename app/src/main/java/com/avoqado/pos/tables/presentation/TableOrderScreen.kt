@@ -1195,6 +1195,7 @@ fun TableOrderScreen(
                     unitPrice = paymentSeedCents,
                 ),
             ),
+            personasQueFaltan = cobroDeLaMesa.personasQueFaltan(session?.idsDeLaOrden.orEmpty()),
             // D61: cerrar «Dividir importe» sin elegir es salir del cobro: la mesa regresa a ORDERING (antes se quedaba en PAYING).
             onDismiss = { cerrarCobro() },
             onConfirm = { config ->
@@ -1285,7 +1286,7 @@ fun TableOrderScreen(
                     if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
                             completion.orderId != viewModel.tableSession.current()?.orderId)
                     ) return@alConfirmar
-                    ultimoPago = completion
+                    cobroDeLaMesa.anotarPago(completion)
                     when {
                         completion.liquidaLaMesa() ->
                             tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)

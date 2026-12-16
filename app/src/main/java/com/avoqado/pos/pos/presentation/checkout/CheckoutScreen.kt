@@ -2510,6 +2510,7 @@ fun CheckoutScreen(
                         cambiosDePrecio = completion.cambiosDePrecio,
                         descuentoDeCuentaCongelado = completion.descuentoDeCuentaCongelado,
                         saldoDelServidor = completion.saldoDelServidor,
+                        personasQueFaltan = completion.personasQueFaltan,
                     )
                     if (!cobro.aplicadoAlCarritoActual) return@PaymentFlowScreen
                     when (cobro.rama) {
@@ -2723,6 +2724,7 @@ fun CheckoutScreen(
             // siquiera — corregido el mismo día.
             allowByProduct = cartState.items.none { it.locked } && cartState.items.size > 1,
             porProductoApagado = cartState.razonSinPorProducto,
+            personasQueFaltan = cartState.personasQueFaltan,
             onDismiss = { showSplitPayment = false },
             onConfirm = { splitConfig ->
                 showSplitPayment = false
