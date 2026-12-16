@@ -1174,7 +1174,7 @@ fun TableOrderScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
                             }
-                            Text(cuenta.totalDisplay, fontWeight = FontWeight.SemiBold)
+                            Text(textoCuentaEnPlano(cuenta), fontWeight = FontWeight.SemiBold)
                             if (esActual) {
                                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
                                 Text("Actual", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
@@ -3627,7 +3627,7 @@ private fun MergeOrdersDialog(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        Text(cuenta.totalDisplay, fontWeight = FontWeight.SemiBold)
+                        Text(textoCuentaEnPlano(cuenta), fontWeight = FontWeight.SemiBold)
                     }
                 }
             }

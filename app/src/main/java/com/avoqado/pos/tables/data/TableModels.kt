@@ -147,9 +147,21 @@ data class OpenCheckSummary(
      * cuenta su tiempo antes de que el servidor mande `createdAt` (colores de mesa por tiempo).
      */
     val abiertaLocalEn: String? = null,
+    /** hz:403fe421:D3: lo que falta según el SERVIDOR. null = servidor viejo, cuenta de otro sistema o abierta aquí sin red. */
+    val saldo: SaldoDeLaCuenta? = null,
 ) {
     val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
+
+    /** Lo que falta, sólo si ya hay un abono (misma regla que «Restante» en las mesas de la TPV). Informativo: cobrar relee la cuenta. */
+    val porPagar: Double? get() = saldo?.takeIf { it.restante != it.total }?.restante
 }
+
+/**
+ * Espejo de `openOrders[].saldo` del SERVIDOR, en pesos: los mismos números que la cuenta abierta. No se resta contra
+ * [OpenCheckSummary.total]: esa columna a veces trae la propina.
+ */
+@Serializable
+data class SaldoDeLaCuenta(val total: Double = 0.0, val pagado: Double = 0.0, val restante: Double = 0.0)
 
 @Serializable
 data class TableOrder(
