@@ -1923,7 +1923,7 @@ class PaymentFlowConSaldoTest {
      * la cuenta una vez, ruteada por su categoría y con el folio del SERVIDOR, e imprime el ticket con los productos y las dos formas de pago.
      */
     @Test fun alQuedarPagadaUnaCuentaNacidaDeSaldoSalenSuComandaYSuTicketCompleto()=runTest {
-        cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono)
+        cuentaNacida=CuentaNacidaDeSaldo("giftpay:k",cuentaDeUnAbono.copy(orderNumber="ORD-0000000000201"))
         // hz:d97109a2:D2: el ticket completo sale de la relectura del SERVIDOR de después del cobro.
         coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns (cuentaDeUnAbono.copy(paymentStatus="PAID",
             preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
@@ -1936,6 +1936,10 @@ class PaymentFlowConSaldoTest {
         assertEquals(listOf(listOf("Servicio")),lineas.map { l -> l.map { it.productName } })
         assertEquals("barra",lineas.single().single().categoryId)
         assertEquals(listOf("sale:giftpay:k"),foliosDeLaComanda())
+        // hz:86fd7984:D3: el papel de cocina lleva el folio de la cuenta, no el final de su id.
+        val enElPapel=mutableListOf<String>()
+        coVerify(exactly=1) { comandas.despacharEnFondo(any(),capture(enElPapel),any(),any(),any(),any(),any(),any()) }
+        assertEquals(listOf("ORD-0000000000201"),enElPapel)
         val ticket=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
         coVerify(exactly=1) { impresora.autoPrintReceipt(capture(ticket)) }
         val t=ticket.captured
