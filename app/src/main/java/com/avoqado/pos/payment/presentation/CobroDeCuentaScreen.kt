@@ -27,6 +27,7 @@ import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.TableServiceRepository
+import com.avoqado.pos.tables.data.clientaLigada
 import com.avoqado.pos.tables.data.comoEvidencia
 import com.avoqado.pos.tables.data.paraLaCuenta
 import com.avoqado.pos.tables.presentation.RewardsDialog
@@ -880,7 +881,11 @@ fun CobroDeCuentaScreen(
         if (cobrar && cuenta != null && cents != null && (cents > 0 || cierraEnCero(cuenta))) {
             val cart = remember(cuenta.id, cents) { CartState(items = listOf(CartItem(
                 type = CartItemType.CustomAmount, name = if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente", unitPrice = cents))) }
+            // hz:86fd7984:D2: la clienta LIGADA a la cuenta, congelada con el carrito: es llave del arranque del cobro, y una relectura
+            // con el recibo a la vista lo reiniciaría encima.
+            val clienta = remember(cuenta.id, cents) { cuenta.customerId?.takeIf { it.isNotBlank() } to cuenta.clientaLigada() }
             PaymentFlowScreen(cartState = cart, resumeOrderId = cuenta.id,
+                preselectedCustomerId = clienta.first, preselectedCustomerName = clienta.second,
                 cuentaDeTarjetas = cuenta.esCuentaDeTarjetas, desdeCuentasAbiertas = true,
                 // D13: la foto de antes de leer esta cuenta, con los pagos que trajo ESTA misma cuenta (de donde sale el saldo que se cobra);
                 // lo que llegue después lo frena la puerta del efectivo.
