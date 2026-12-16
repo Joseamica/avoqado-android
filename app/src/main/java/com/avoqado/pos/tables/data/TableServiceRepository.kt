@@ -237,6 +237,13 @@ class TableServiceRepository @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _falloSinMesas = MutableStateFlow<com.avoqado.pos.core.data.network.FalloDeLectura?>(null)
+    /**
+     * hz:133bb4b6:D2: la última carga de la sucursal falló y el aparato no tiene nada guardado de ella. Con esto la lista vacía
+     * NO es «No hay mesas configuradas» (la sucursal puede tener mesas que nunca bajaron). Null: cargó, o hay algo guardado.
+     */
+    val falloSinMesas: StateFlow<com.avoqado.pos.core.data.network.FalloDeLectura?> = _falloSinMesas.asStateFlow()
+
     /**
      * Propiedad de mesa ("Solo el propietario puede modificar sus mesas").
      * El server manda el switch + si YO puedo saltármelo (tables:manage-all)
@@ -297,6 +304,7 @@ class TableServiceRepository @Inject constructor(
         if (loadedVenueId == venueId) return
         loadedVenueId = venueId
         _tables.value = emptyList()
+        _falloSinMesas.value = null
         liberadas = emptyList()
         servidorConVisitaNueva = false
         ultimaConfirmadaVista = 0
@@ -498,6 +506,7 @@ class TableServiceRepository @Inject constructor(
                 // (Codex r1 #7: si el gerente ya lo descartó, no se le manda a buscarlo). Antes de pintar: el plano lo toma al cambiar.
                 quitadas.filter { muertas.getValue(it).avisar && avisadas.add(venueId to it) }
                     .mapNotNull { nombreDeLaApertura(it, antes, marcas) }.forEach { aperturasRechazadasPorAvisar += venueId to it }
+                _falloSinMesas.value = null
                 _tables.value = tables
                 _ownership.value = ownership
                 tables
@@ -507,7 +516,12 @@ class TableServiceRepository @Inject constructor(
         }
     }.onFailure {
         Log.e(TAG, "❌ refresh failed: ${it.message}")
-        floorWrites.withLock { if (loadedVenueId == venueId) { hydrateFromCache(venueId); devolverRechazadas(venueId); reponerAperturas(venueId) } }
+        floorWrites.withLock { if (loadedVenueId == venueId) {
+            hydrateFromCache(venueId); devolverRechazadas(venueId); reponerAperturas(venueId)
+            // hz:133bb4b6:D2: sin nada guardado de esta sucursal, la lista vacía es «no se pudo cargar», no «no hay mesas».
+            val nadaGuardado = try { cachedFloor(venueId) == null } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
+            _falloSinMesas.value = if (_tables.value.isEmpty() && nadaGuardado) com.avoqado.pos.core.data.network.FalloDeLectura.de(it) else null
+        } }
     } }
     }
 
