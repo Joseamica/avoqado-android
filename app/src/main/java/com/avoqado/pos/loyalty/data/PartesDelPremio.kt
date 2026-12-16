@@ -204,13 +204,21 @@ fun ventaCalifica(regla: ReglaDeSello?, items: List<CartItem>): Boolean {
 }
 
 /**
+ * hz:797e1cc9:D4: ¿la cuenta ya no cobra nada? Con renglones y su total a cobrar (sin propina) en $0 o menos, el SERVIDOR no la sella
+ * (D3, `ventaCalificaParaSello`), haya o no regla: la caja no promete el sello. Sin renglones todavía no hay venta que decidir.
+ */
+fun noCobraNada(items: List<CartItem>, totalCents: Int): Boolean = items.isNotEmpty() && totalCents <= 0
+
+/**
  * Ronda 1, C7: ¿el premio (o un descuento de la cuenta) puede dejar en $0 TODOS los renglones que dan sello? Entonces el SERVIDOR dirá
  * «Esta compra no suma sello» al cerrar y el escaneo no debe prometer «le suma otro». La caja sólo avisa por lo que SABE que puede pasar
  * (cota conservadora: avisar de más sólo calla una promesa; callarla de menos promete un sello que no llega):
  *  - un «producto gratis» regala UNA pieza: si esa pieza (o, si no se sabe cuál, cualquiera de una sola unidad) es lo único que da
  *    sello, lo deja en $0;
  *  - un descuento de la cuenta que cubre todo, o uno dirigido a todo lo que da sello.
- * Sin regla de qué da sello (toda venta suma) o sin renglón que dé sello, `false`.
+ * Sin regla de qué da sello, «lo que da sello» es todo lo que cobra: desde hz:797e1cc9:D4 el SERVIDOR (D3) no sella una venta que
+ * no cobra nada, haya o no regla. Una cuenta con renglones que ya no cobra nada, `true`; una cuenta vacía o, con regla, sin renglón que
+ * dé sello, `false` (eso lo dice `ventaCalifica`).
  */
 fun puedeDejarSinSello(
     regla: ReglaDeSello?,
@@ -219,13 +227,15 @@ fun puedeDejarSinSello(
     descuento: com.avoqado.pos.pos.data.model.Discount?,
     descuentoCents: Int,
 ): Boolean {
-    if (regla == null || (regla.productIds.isEmpty() && regla.categoryIds.isEmpty())) return false
-    val foto = regla.categoryProductIds?.toSet()
+    if (items.isNotEmpty() && items.none { !it.isCortesia && it.totalPrice > 0 }) return true
+    val sinRegla = regla == null || (regla.productIds.isEmpty() && regla.categoryIds.isEmpty())
+    val foto = regla?.categoryProductIds?.toSet()
     val califican = items.filter { item ->
         val productId = (item.type as? CartItemType.ProductItem)?.productId
-        productId != null && !item.isCortesia && item.totalPrice > 0 &&
-            (productId in regla.productIds || (item.categoryId != null && item.categoryId in regla.categoryIds) ||
-                (foto != null && productId in foto))
+        !item.isCortesia && item.totalPrice > 0 && (
+            sinRegla || (productId != null && regla != null && (productId in regla.productIds ||
+                (item.categoryId != null && item.categoryId in regla.categoryIds) || (foto != null && productId in foto)))
+            )
     }
     if (califican.isEmpty()) return false
 

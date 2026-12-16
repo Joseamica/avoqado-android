@@ -2011,7 +2011,11 @@ fun CheckoutScreen(
                 cartState.orderDiscount, cartState.orderDiscountCents,
             )
             TextosDelSello.estaCompra(
-                tarjeta.stampThisSale, califica = ventaCalifica(tarjeta.earnRule, cartState.items), puedeQuedarSinSello = sinSello,
+                tarjeta.stampThisSale,
+                // hz:797e1cc9:D4: una cuenta que ya no cobra nada no suma sello, haya o no regla (SERVIDOR, D3).
+                califica = ventaCalifica(tarjeta.earnRule, cartState.items) &&
+                    !com.avoqado.pos.loyalty.data.noCobraNada(cartState.items, cartState.totalCents),
+                puedeQuedarSinSello = sinSello,
             )?.let { " · $it" } ?: ""
         }
         val detalle = if (leyendo) {

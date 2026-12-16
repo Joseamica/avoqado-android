@@ -414,6 +414,26 @@ class SelloDeLaVentaTest {
     }
 
     @Test
+    fun `D4 venta en 0 encolada sin red con cliente no promete el sello - dice que no suma`() = runTest {
+        every { orderRepository.programaDeSellosActivo("venue-1") } returns true
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns Result.failure(java.net.UnknownHostException("sin red"))
+        val enCero = otroImporte().copy(
+            orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d-toda", name = "Toda la cuenta", value = 100.0),
+        )
+        assertEquals("premisa: la cuenta no cobra nada", 0, enCero.totalCents)
+
+        viewModel.startPaymentFlow(enCero, customerId = "cm-dany", customerName = "Dany")
+        viewModel.confirmCashCustom(0)
+        advanceUntilIdle()
+
+        val exito = viewModel.state.value as PaymentFlowState.Success
+        assertTrue(exito.isQueued)
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, viewModel.renglonDelSello.value)
+    }
+
+    @Test
     fun `encolada en un negocio del que no se sabe si tiene sellos no promete nada`() = runTest {
         every { orderRepository.programaDeSellosActivo(any()) } returns null
         coEvery {

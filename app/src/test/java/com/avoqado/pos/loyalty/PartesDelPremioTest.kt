@@ -8,6 +8,7 @@ import com.avoqado.pos.loyalty.data.elegirPiezas
 import com.avoqado.pos.loyalty.data.esCombo
 import com.avoqado.pos.loyalty.data.unirNombres
 import com.avoqado.pos.loyalty.data.textoDeFaltantes
+import com.avoqado.pos.loyalty.data.noCobraNada
 import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.ventaCalifica
 import com.avoqado.pos.pos.data.model.CartItem
@@ -268,7 +269,7 @@ class PartesDelPremioTest {
         val premioPan = premioCafeGratis.copy(partes = listOf(ParteDelPremio("PRODUCTO", productId = "p-pan", nombre = "Pan")))
         val cuenta = listOf(renglon("r1", "p-cafe", precio = 4500), renglon("r2", "p-pan", precio = 2000))
         assertFalse(puedeDejarSinSello(reglaDeCafeSolo, cuenta, premioPan, null, 0))
-        // Sin premio ni descuento, o sin regla de qué da sello, nada que avisar.
+        // Sin premio ni descuento nada que avisar; sin regla tampoco mientras el pan siga cobrando (D4).
         assertFalse(puedeDejarSinSello(reglaDeCafeSolo, cuenta, null, null, 0))
         assertFalse(puedeDejarSinSello(null, cuenta, premioCafeGratis, null, 0))
     }
@@ -310,6 +311,43 @@ class PartesDelPremioTest {
         // Sin empate (el té vale más) el regalo es el té y el café que da sello se queda cobrando: el sello se sigue prometiendo.
         val sinEmpate = listOf(renglon("r2", "p-cafe", "c-bebidas", precio = 4000), renglon("r1", "p-te", "c-bebidas", precio = 6000))
         assertFalse(puedeDejarSinSello(reglaDeCafeSolo, sinEmpate, bebidas, null, 0))
+    }
+
+    // MARK: - hz:797e1cc9:D4: el SERVIDOR (D3) no sella una venta que no cobra nada, haya o no regla de qué da sello
+
+    private val todaLaCuenta = com.avoqado.pos.pos.data.model.Discount(id = "d", name = "100", value = 100.0)
+
+    @Test
+    fun `D4 sin regla un premio o un descuento que dejan la cuenta en 0 no prometen el sello`() {
+        assertTrue(puedeDejarSinSello(null, listOf(renglon("r1", "p-cafe", precio = 4500)), premioCafeGratis, null, 0))
+        val cuenta = listOf(renglon("r1", "p-cafe", precio = 4500), renglon("r2", "p-pan", precio = 2000))
+        assertTrue(puedeDejarSinSello(null, cuenta, null, todaLaCuenta, descuentoCents = 6500))
+        assertTrue(puedeDejarSinSello(ReglaDeSello(), cuenta, null, todaLaCuenta, descuentoCents = 6500))
+        // Un importe del teclado también cobra: con el descuento que lo cubre, la venta queda en $0.
+        assertTrue(puedeDejarSinSello(null, listOf(renglon("r1", precio = 5000)), null, todaLaCuenta, descuentoCents = 5000))
+    }
+
+    @Test
+    fun `D4 sin regla si algo sigue cobrando el sello se promete`() {
+        val cuenta = listOf(renglon("r1", "p-cafe", precio = 4500), renglon("r2", "p-pan", precio = 2000))
+        assertFalse(puedeDejarSinSello(null, cuenta, premioCafeGratis, null, 0))
+        val diez = com.avoqado.pos.pos.data.model.Discount(id = "d", name = "10", value = 10.0)
+        assertFalse(puedeDejarSinSello(null, cuenta, null, diez, descuentoCents = 650))
+        assertFalse(puedeDejarSinSello(null, cuenta, null, null, 0))
+        // Una cuenta vacía (se escanea antes de agregar productos) no se decide.
+        assertFalse(puedeDejarSinSello(null, emptyList(), premioCafeGratis, null, 0))
+    }
+
+    @Test
+    fun `D4 una cuenta que ya no cobra nada no suma sello, con regla o sin ella`() {
+        val cortesia = listOf(renglon("r1", "p-cafe", precio = 4500, cortesia = true))
+        assertTrue(noCobraNada(cortesia, totalCents = 0))
+        assertTrue(noCobraNada(listOf(renglon("r1", "p-cafe", precio = 4500)), totalCents = 0))
+        assertFalse(noCobraNada(listOf(renglon("r1", "p-cafe", precio = 4500)), totalCents = 1))
+        // Sin renglones todavía no hay venta que decidir.
+        assertFalse(noCobraNada(emptyList(), totalCents = 0))
+        assertTrue(puedeDejarSinSello(null, cortesia, null, null, 0))
+        assertTrue(puedeDejarSinSello(reglaDeCafeSolo, cortesia, null, null, 0))
     }
 
     // MARK: - El contrato del escaneo
