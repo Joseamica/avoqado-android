@@ -221,10 +221,14 @@ fun renglonDelSelloSinRed(
     totalCents: Int,
     premioCents: Int,
     premioConfirmadoCents: Int?,
+    cobradoCents: Int,
 ): com.avoqado.pos.loyalty.domain.RenglonDelSello? = when {
-    noCobraNada(items, totalCents + premioCents - (premioConfirmadoCents ?: 0)) -> com.avoqado.pos.loyalty.domain.RenglonDelSello.NO_SUMA_SELLO
-    noCobraNada(items, totalCents) -> null
-    else -> com.avoqado.pos.loyalty.domain.RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
+    // r6 #2: [cobradoCents] es lo que de verdad se encoló (el SERVIDOR pudo ajustar el precio al crear la orden). Si carrito y cobro no
+    // dicen lo mismo, no se afirma nada.
+    noCobraNada(items, totalCents + premioCents - (premioConfirmadoCents ?: 0)) && cobradoCents <= 0 ->
+        com.avoqado.pos.loyalty.domain.RenglonDelSello.NO_SUMA_SELLO
+    !noCobraNada(items, totalCents) && cobradoCents > 0 -> com.avoqado.pos.loyalty.domain.RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
+    else -> null
 }
 
 /**
@@ -250,12 +254,15 @@ fun estaCompraAlEscanear(
     val enCero = noCobraNada(cart.items, cart.totalCents + cart.stampRewardCents)
     if (!enCero && noCobraNada(cart.items, cart.totalCents)) return null
     val sinElDeLaClienta = premio != null && cart.descuentoEsDelCliente
-    if (enCero && sinElDeLaClienta) return null
+    // r6 #3: sólo si es ESE descuento el que la deja en $0 (una cortesía ya la deja en $0 con o sin él).
+    if (enCero && sinElDeLaClienta && !noCobraNada(cart.items, cart.totalCents + cart.stampRewardCents + cart.orderDiscountCents)) return null
     if (conCombo && !enCero) return null
-    val sinSello = !conCombo && puedeDejarSinSello(
-        regla, cart.items, premio ?: cart.pendingStampReward,
-        cart.orderDiscount.takeUnless { sinElDeLaClienta }, if (sinElDeLaClienta) 0 else cart.orderDiscountCents,
-    )
+    val descuento = cart.orderDiscount.takeUnless { sinElDeLaClienta }
+    val descuentoCents = if (sinElDeLaClienta) 0 else cart.orderDiscountCents
+    // r6 #1: el ofrecido y el aplicado, cada uno: la CAJERA puede cerrar la ventana y quedarse con el aplicado.
+    val sinSello = !conCombo && listOfNotNull(premio, cart.pendingStampReward).distinct()
+        .ifEmpty { listOf(null) }
+        .any { puedeDejarSinSello(regla, cart.items, it, descuento, descuentoCents) }
     return com.avoqado.pos.loyalty.domain.TextosDelSello.estaCompra(
         pronostico, califica = ventaCalifica(regla, cart.items) && !enCero, puedeQuedarSinSello = sinSello,
     )

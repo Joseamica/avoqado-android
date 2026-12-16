@@ -2699,7 +2699,7 @@ class PaymentFlowViewModel @Inject constructor(
                     RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
                 } else {
                     com.avoqado.pos.loyalty.data.renglonDelSelloSinRed(
-                        cart.items, cart.totalCents, cart.stampRewardCents, premioConfirmadoCents,
+                        cart.items, cart.totalCents, cart.stampRewardCents, premioConfirmadoCents, exito.totalAmount - exito.roundingCents,
                     )
                 }
                 cambiarLaPromesaAlSincronizar(cola, clave)

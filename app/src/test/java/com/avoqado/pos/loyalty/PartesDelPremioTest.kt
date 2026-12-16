@@ -448,13 +448,41 @@ class PartesDelPremioTest {
     fun `D4 r5 4 sin red el renglon del sello no cree en un premio que el servidor no confirmo`() {
         val cafe = listOf(renglon("r1", "p-cafe", precio = 5000))
         // El SERVIDOR rechazó el premio al crear la orden (0) y la caja cobró $50: no se afirma «no suma».
-        assertNull(renglonDelSelloSinRed(cafe, totalCents = 0, premioCents = 5000, premioConfirmadoCents = 0))
+        assertNull(renglonDelSelloSinRed(cafe, totalCents = 0, premioCents = 5000, premioConfirmadoCents = 0, cobradoCents = 5000))
         // No se sabe (la orden no subió): tampoco.
-        assertNull(renglonDelSelloSinRed(cafe, totalCents = 0, premioCents = 5000, premioConfirmadoCents = null))
+        assertNull(renglonDelSelloSinRed(cafe, totalCents = 0, premioCents = 5000, premioConfirmadoCents = null, cobradoCents = 0))
         // Confirmado, o sin premio: la cuenta no cobra nada.
-        assertEquals(RenglonDelSello.NO_SUMA_SELLO, renglonDelSelloSinRed(cafe, 0, 5000, premioConfirmadoCents = 5000))
-        assertEquals(RenglonDelSello.NO_SUMA_SELLO, renglonDelSelloSinRed(cafe, 0, 0, null))
-        assertEquals(RenglonDelSello.SE_SUMA_AL_SINCRONIZAR, renglonDelSelloSinRed(cafe, 5000, 0, null))
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, renglonDelSelloSinRed(cafe, 0, 5000, premioConfirmadoCents = 5000, cobradoCents = 0))
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, renglonDelSelloSinRed(cafe, 0, 0, null, cobradoCents = 0))
+        assertEquals(RenglonDelSello.SE_SUMA_AL_SINCRONIZAR, renglonDelSelloSinRed(cafe, 5000, 0, null, cobradoCents = 5000))
+    }
+
+    @Test
+    fun `D4 r6 1 el premio ofrecido no tapa al aplicado aunque la cuenta siga cobrando`() {
+        // Café gratis aplicado; se agrega un pan y el escaneo ofrece «Pan gratis». Si la CAJERA cierra la ventana, el café sale gratis y,
+        // con «sólo el café da sello», no hay sello.
+        val cuenta = com.avoqado.pos.pos.presentation.cart.CartState(
+            items = listOf(renglon("r1", "p-cafe", precio = 5000), renglon("r2", "p-pan", precio = 2000)),
+            pendingStampReward = premioCafeGratis,
+        )
+        val panGratis = premioCafeGratis.copy(id = "rw5", etiqueta = "Pan gratis",
+            partes = listOf(ParteDelPremio(tipo = "PRODUCTO", productId = "p-pan", nombre = "Pan")))
+        assertNull(estaCompraAlEscanear(null, reglaDeCafeSolo, cuenta, panGratis, conCombo = false))
+    }
+
+    @Test
+    fun `D4 r6 2 sin red el renglon sale de lo que se encolo y no del carrito`() {
+        val producto = listOf(renglon("r1", "p-flan", precio = 10000))
+        // El carrito estimó $50 (cupón al 50 %), el SERVIDOR dejó la orden en $0 y se encoló un cobro de $0: no se promete el sello.
+        assertNull(renglonDelSelloSinRed(producto, totalCents = 5000, premioCents = 0, premioConfirmadoCents = null, cobradoCents = 0))
+    }
+
+    @Test
+    fun `D4 r6 3 la cortesia que deja la cuenta en 0 se dice aunque haya descuento de la clienta y premio ofrecido`() {
+        val cuenta = carrito(renglon("r1", "p-flan", precio = 5000, cortesia = true), descuento = elDeLaClienta)
+        assertEquals("premisa: la cortesía la deja en $0", 0, cuenta.totalCents)
+        val premioDe10 = premioDe50.copy(etiqueta = "$10 de descuento", valor = 10.0)
+        assertEquals(TextosDelSello.ESTA_COMPRA_NO_SUMA, estaCompraAlEscanear(null, null, cuenta, premioDe10, conCombo = false))
     }
 
     @Test
