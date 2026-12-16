@@ -59,6 +59,9 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Cuentas · la primera cuenta del día se ve sin jalar la lista (ANDROID y WINDOWS, tarjeta hz:6745134d:D1).** Con Más › Cuentas cargada
+  sólo con días anteriores, la primera cuenta de hoy entraba arriba de lo que se veía: la lista seguía en «AYER» y parecía que no se había
+  guardado. Ahora, si la lista estaba hasta arriba, sube sola para enseñarla (como ya hace Ventas); si la persona ya había bajado, no se mueve.
 - **La ficha del cliente ya no dice «Sin paquetes activos» cuando no pudo leerlos (ANDROID y WINDOWS, tarjeta hz:1f4cd856:D2).** Sin
   internet, o si el servidor falla, dice «No se pudieron cargar sus paquetes. Puede que sí tenga…» con «Reintentar»; y «Vender paquete» ya no dice «No hay
   paquetes disponibles» cuando no pudo leer la lista. iOS: ficha en
