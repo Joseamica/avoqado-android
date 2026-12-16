@@ -406,7 +406,7 @@ class MoreMenuViewModel @Inject constructor(
      * «Primera vez», lo tecleado va sin ella y se guarda si quien entró es la persona del dedo. El freno de arriba es el mismo.
      */
     suspend fun switchUser(pin: String, dedo: DelDedo? = null): SwitchUserResult {
-        val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
+        val blocking = sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, pendingGrantQueue)
         if (blocking > 0) {
             return SwitchUserResult.Error(
                 if (blocking == 1) {
@@ -450,13 +450,16 @@ internal suspend fun sinEnviarParaElRelevo(
     cola: SyncOutbox,
     almacen: SecureStorage,
     cajon: com.avoqado.pos.cashdrawer.data.CashDrawerRepository?,
+    paquetes: com.avoqado.pos.customers.data.PendingGrantQueue?,
 ): Int {
     val venueId = almacen.venueId
     return pagos.sinEnviarParaElRelevo() +
         (venueId?.let { cola.sinEnviarCount(it) } ?: 0) +
         almacen.areaTicketRecoveryCount(venueId) +
         // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.
-        (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0)
+        (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0) +
+        // hz:1f4cd856:D1: lo mismo un paquete cobrado por entregar: la venta queda registrada a quien lo vendió.
+        (paquetes?.porEntregarDe(venueId) ?: 0)
 }
 
 /** Lo que hace la app cuando entra otra persona con su PIN (Más y el candado de la pantalla), con el MISMO código. */

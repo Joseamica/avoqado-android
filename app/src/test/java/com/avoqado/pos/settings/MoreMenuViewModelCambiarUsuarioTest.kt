@@ -10,9 +10,13 @@ import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.customers.data.IntentoDeCobro
+import com.avoqado.pos.customers.data.PendingGrant
+import com.avoqado.pos.customers.data.PendingGrantQueue
 import com.avoqado.pos.dactilar.DedoAPin
 import com.avoqado.pos.dactilar.DedoDePrueba
 import com.avoqado.pos.dactilar.DelDedo
+import com.avoqado.pos.payment.PrefsEnMemoria
 import com.avoqado.pos.payment.Q16PrecioCapturadoTest
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.tpvsettings.data.TerminalNavigationSettings
@@ -26,6 +30,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.job
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -149,6 +155,57 @@ class MoreMenuViewModelCambiarUsuarioTest {
 
             coVerify(exactly = 1) { auth.switchUser("1234") }
             assertEquals("cerrar sesión lo sigue contando", 1, f.service.blockingWorkCount())
+        }
+    }
+
+    private fun paquetes(vararg estados: Pair<PendingGrant.Estado, String>): PendingGrantQueue {
+        val disco = PrefsEnMemoria()
+        disco.guardado["queue"] = Json.encodeToString(
+            estados.mapIndexed { i, (estado, sucursal) ->
+                PendingGrant(
+                    id = "p-$i", venueId = sucursal, packId = "pack", customerId = "ana", createdAt = 1, estado = estado,
+                    intentos = listOf(IntentoDeCobro(IntentoDeCobro.Tipo.TARJETA, "r-$i")),
+                )
+            },
+        )
+        return PendingGrantQueue(disco.context, mockk(relaxed = true), storage, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+    }
+
+    /**
+     * hz:1f4cd856:D1: la CAJERA A vende un paquete y la entrega no sube; si entra B, la cola la manda con la sesión de B y la venta del
+     * paquete queda a nombre de B. Lo de cada persona lo termina su sesión: se espera, como con las rondas y los cobros.
+     */
+    @Test
+    fun `P1 un paquete cobrado por entregar frena el cambio de usuario`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val vm = construir(cola(), f.service, paquetes = paquetes(PendingGrant.Estado.POR_ENTREGAR to venue))
+
+            val resultado = vm.switchUser("1234")
+
+            coVerify(exactly = 0) { auth.switchUser(any()) }
+            assertEquals(
+                "Hay 1 operación sin enviar. Espera a que se sincronice antes de cambiar de usuario.",
+                (resultado as? SwitchUserResult.Error)?.message,
+            )
+        }
+    }
+
+    /** Como D28 y D53: lo que espera a una persona no sale solo, y el gerente tiene que poder entrar a resolverlo. Lo de otra sucursal no sale aquí. */
+    @Test
+    fun `P1 los paquetes que esperan a una persona o son de otra sucursal no frenan el cambio de usuario`() = runTest {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            cobrosSinNada(f)
+            val cola = paquetes(
+                PendingGrant.Estado.RECHAZADA to venue, PendingGrant.Estado.EN_DUDA to venue,
+                PendingGrant.Estado.POR_COBRAR to venue, PendingGrant.Estado.POR_ENTREGAR to "otra-sucursal",
+            )
+            assertEquals(4, cola.filas.value.size)
+            val vm = construir(cola(), f.service, paquetes = cola)
+
+            vm.switchUser("1234")
+
+            coVerify(exactly = 1) { auth.switchUser("1234") }
         }
     }
 
@@ -310,6 +367,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
         puedeResolver: Boolean = false,
         avisos: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
         dedoAPin: DedoAPin? = null,
+        paquetes: PendingGrantQueue? = null,
     ): MoreMenuViewModel {
         val tpv = mockk<TpvSettingsRepository>(relaxed = true) {
             every { terminalNavigation } returns MutableStateFlow(TerminalNavigationSettings.DEFAULT)
@@ -340,6 +398,7 @@ class MoreMenuViewModelCambiarUsuarioTest {
             tpvSettingsRepository = tpv,
             vigilanteDePedidos = mockk(relaxed = true),
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
+            pendingGrantQueue = paquetes,
             cashDrawerRepository = null,
             avisosDeCambioDeMesa = avisos,
             dedoAPin = dedoAPin,

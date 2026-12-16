@@ -1,11 +1,13 @@
 package com.avoqado.pos.bloqueo
 
+import com.avoqado.pos.customers.data.PendingGrantQueue
 import com.avoqado.pos.maquina.CobroEnMaquinaEntity
 import com.avoqado.pos.maquina.EstadoDelIntento
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,8 +24,8 @@ class FuenteRealDelCandadoTest {
         conflicto = conflicto, respuestaServidor = respuestaServidor,
     )
 
-    private fun fuente(vararg folios: CobroEnMaquinaEntity) = FuenteRealDelCandado(
-        secureStorage = mockk(relaxed = true),
+    private fun fuente(vararg folios: CobroEnMaquinaEntity, paquetes: PendingGrantQueue = mockk(relaxed = true)) = FuenteRealDelCandado(
+        secureStorage = mockk(relaxed = true) { every { venueId } returns "v1" },
         authRepository = mockk(relaxed = true),
         tpvSettingsRepository = mockk(relaxed = true),
         paymentSyncService = mockk(relaxed = true),
@@ -37,7 +39,14 @@ class FuenteRealDelCandadoTest {
         maquina = mockk { every { cobrandoAhora() } returns false },
         cobrosEnMaquinaDao = mockk { coEvery { puedenFrenar() } returns folios.toList() },
         conexion = mockk(relaxed = true),
+        pendingGrantQueue = paquetes,
     )
+
+    /** hz:1f4cd856:D1: el candado cuenta lo mismo que «Cambiar usuario» de Más: un paquete cobrado sin subir es de quien lo vendió. */
+    @Test fun `P1 un paquete por entregar tambien frena el relevo en la pantalla bloqueada`() = runTest {
+        assertEquals(0, fuente().sinEnviarParaElRelevo())
+        assertEquals(1, fuente(paquetes = mockk { every { porEntregarDe("v1") } returns 1 }).sinEnviarParaElRelevo())
+    }
 
     @Test fun `P1 un folio en duda tras reiniciar cuenta como la maquina a medias`() = runTest {
         assertTrue("ESPERANDO: la recuperación lo dejó sin desenlace", fuente(folio(EstadoDelIntento.ESPERANDO)).maquinaCobrando())

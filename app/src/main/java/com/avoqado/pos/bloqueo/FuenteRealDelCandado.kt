@@ -6,6 +6,7 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.customers.data.PendingGrantQueue
 import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
@@ -45,6 +46,7 @@ class FuenteRealDelCandado @Inject constructor(
     private val maquina: MaquinaDeEfectivo,
     private val cobrosEnMaquinaDao: CobroEnMaquinaDao,
     private val conexion: ConnectivityMonitor,
+    private val pendingGrantQueue: PendingGrantQueue,
 ) : FuenteDelCandado {
     override fun ajuste() = tpvSettingsRepository.bloqueoDePantalla.value
     override fun sesion() = secureStorage.sesionDelCandado
@@ -84,7 +86,7 @@ class FuenteRealDelCandado @Inject constructor(
     private fun esperaSuResolucion(fila: CobroEnMaquinaEntity) = !fila.esDeOtraPc() && !fila.esIncidenciaSinDuda()
 
     override suspend fun sinEnviarParaElRelevo() =
-        com.avoqado.pos.settings.sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository)
+        com.avoqado.pos.settings.sinEnviarParaElRelevo(paymentSyncService, syncOutbox, secureStorage, cashDrawerRepository, pendingGrantQueue)
 
     override suspend fun prepararRelevo() = wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
 

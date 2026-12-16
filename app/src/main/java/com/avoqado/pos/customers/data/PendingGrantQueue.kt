@@ -211,8 +211,14 @@ class PendingGrantQueue @Inject constructor(
     val porRevisar: Flow<Int> = porRevisarEnLaSucursal.map { it.size }
 
     /** Cobradas que esperan subir: suman en «por sincronizar». */
-    val porEntregar: Flow<Int> =
-        combine(filas, sucursal) { fs, venue -> fs.count { it.estado == PendingGrant.Estado.POR_ENTREGAR && it.venueId == venue } }
+    val porEntregar: Flow<Int> = combine(filas, sucursal) { _, venue -> porEntregarDe(venue) }
+
+    /**
+     * Lo mismo, leído en el momento: frena «Cambiar usuario» (hz:1f4cd856:D1), porque la entrega sube con la sesión que esté y la venta
+     * quedaría a nombre de quien entra. Lo que espera a una persona no frena: no sale solo (D28, D53).
+     */
+    fun porEntregarDe(venueId: String?): Int =
+        filas.value.count { it.estado == PendingGrant.Estado.POR_ENTREGAR && it.venueId == venueId }
 
     /**
      * Lo de [venueId] que se quedaría varado si la sesión cambia de sucursal: cobrado por entregar, por revisar, o un cobro intentado

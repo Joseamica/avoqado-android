@@ -43,6 +43,9 @@ import com.avoqado.pos.articles.data.model.textoDelSaldo
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
+/** hz:1f4cd856:D2: no se pudo leer ≠ no tiene. Vale para sin red y para un error del SERVIDOR: la carga no los distingue. */
+internal const val PAQUETES_SIN_LEER = "No se pudieron cargar sus paquetes. Puede que sí tenga: revisa la conexión y toca «Reintentar»."
+
 @Composable
 fun CustomerCreditsSection(
     customer: Customer,
@@ -51,6 +54,7 @@ fun CustomerCreditsSection(
     val balances by viewModel.balances.collectAsStateWithLifecycle()
     val isLoading by viewModel.isLoading.collectAsStateWithLifecycle()
     val busyId by viewModel.busyBalanceId.collectAsStateWithLifecycle()
+    val falloLaCarga by viewModel.loadError.collectAsStateWithLifecycle()
     var showSell by remember { mutableStateOf(false) }
     // Sell/redeem move paid credits — gate them (a WAITER could view a customer
     // and trigger a sell/redeem the backend would then 403).
@@ -81,6 +85,16 @@ fun CustomerCreditsSection(
                 modifier = Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.lg),
                 contentAlignment = Alignment.Center,
             ) { AvoqadoBrandLoader(size = 48.dp) }
+
+            falloLaCarga -> Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = PAQUETES_SIN_LEER,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { viewModel.load(customer.id) }) { Text("Reintentar") }
+            }
 
             balances.isEmpty() -> Text(
                 text = "Sin paquetes activos",
