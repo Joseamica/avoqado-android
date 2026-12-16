@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.creditpacks
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -461,7 +462,7 @@ private fun CreditPackItemRow(
                     .fillMaxWidth(),
                 singleLine = true,
             )
-            ExposedDropdownMenu(
+            AvoqadoExposedDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
             ) {

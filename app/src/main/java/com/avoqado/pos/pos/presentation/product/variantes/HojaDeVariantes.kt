@@ -81,7 +81,6 @@ fun HojaDeVariantes(
     ) {
         ImmersiveWindow()
         if (teclas != null) com.avoqado.pos.giftcards.presentation.LectorHidDeLaVentana(teclas)
-        else com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()   // su Enter apretaba «Agregar al carrito»
         Column(
             modifier = Modifier
                 .fillMaxWidth()

@@ -1,5 +1,7 @@
 package com.avoqado.pos.pos.presentation.cart
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import androidx.compose.foundation.background
@@ -40,7 +42,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -297,7 +298,7 @@ fun CartPanelView(
                                     )
                                 }
                                 if (showFulfillmentMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                DropdownMenu(
+                                AvoqadoDropdownMenu(
                                     expanded = showFulfillmentMenu,
                                     onDismissRequest = { showFulfillmentMenu = false },
                                 ) {
@@ -327,7 +328,7 @@ fun CartPanelView(
                                         .clickable { showSectionMenu = true },
                                 )
                                 if (showSectionMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                DropdownMenu(
+                                AvoqadoDropdownMenu(
                                     expanded = showSectionMenu,
                                     onDismissRequest = { showSectionMenu = false },
                                 ) {
@@ -661,7 +662,7 @@ private fun CustomerHeader(
                     }
                 }
                 if (showCustomerMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                DropdownMenu(
+                AvoqadoDropdownMenu(
                     expanded = showCustomerMenu,
                     onDismissRequest = { showCustomerMenu = false },
                 ) {
@@ -1176,7 +1177,7 @@ private fun PremioDeCartillaRow(
 ) {
     var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
     confirmacion?.let { c ->
-        androidx.compose.material3.AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { confirmacion = null },
             title = { Text(c.pregunta) },
             text = { Text(c.detalle) },

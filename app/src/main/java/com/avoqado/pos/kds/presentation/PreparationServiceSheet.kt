@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.zIndex
@@ -388,7 +389,7 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
         }
     }
     retryPaper?.let { issue ->
-        AlertDialog(onDismissRequest = { retryPaper = null }, title = { Text("Reimprimir liberación") },
+        AvoqadoAlertDialog(onDismissRequest = { retryPaper = null }, title = { Text("Reimprimir liberación") },
             text = { Text("Reimprime sólo si falta el ticket y cocina todavía necesita preparar estos productos. Si ya se lo avisaste, usa «Ya avisé a cocina».") },
             confirmButton = { Button(onClick = { retryPaper = null; viewModel.resolvePaper(issue, true) }) { Text("Reimprimir") } },
             dismissButton = { TextButton(onClick = { retryPaper = null }) { Text("Volver") } })

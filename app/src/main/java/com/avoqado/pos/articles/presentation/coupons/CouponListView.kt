@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.coupons
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -20,8 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ConfirmationNumber
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -193,7 +193,7 @@ fun CouponListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingCoupon?.let { coupon ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingCoupon = null },
             title = {
                 Text(text = "Eliminar cupón")
@@ -339,7 +339,7 @@ private fun CouponRow(
                 }
             }
 
-            DropdownMenu(
+            AvoqadoDropdownMenu(
                 expanded = showMenu && hayMenu,
                 onDismissRequest = { showMenu = false },
             ) {

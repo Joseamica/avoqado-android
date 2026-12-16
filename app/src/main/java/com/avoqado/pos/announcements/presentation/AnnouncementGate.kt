@@ -1,7 +1,7 @@
 package com.avoqado.pos.announcements.presentation
 
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -53,7 +53,7 @@ fun AnnouncementGate(viewModel: AnnouncementGateViewModel = hiltViewModel()) {
     }
 
     BarreraDeAtajos()   // POS de Windows: con el anuncio encima, las teclas de atajo esperan
-    AlertDialog(
+    AvoqadoAlertDialog(
         onDismissRequest = { viewModel.cerrar(ventana.id) },
         title = { Text(ventana.titulo) },
         text = { Text(ventana.cuerpo) },
