@@ -57,6 +57,7 @@ class TableSessionAuthBoundaryTest {
         every { it.isLoggedIn } returns true
         every { it.reservationsEnabled } returns false
         every { it.sessionInvalidated } returns invalidated
+        every { it.generacionDeSesion } returns MutableStateFlow(0L)
         every { it.siSigueLaGeneracion(any(), any()) } answers { secondArg<() -> Unit>().invoke(); true }
         every { it.clearSessionSiSigueLaGeneracion(any()) } answers { m.clearSession(); true }
     }
