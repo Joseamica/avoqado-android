@@ -288,25 +288,45 @@ private fun SellPackDialog(
     // «Cobrar $X y vender», que contradecía el aviso. Los dos textos dicen ahora lo mismo.
     pendingPack?.let { pack ->
         BarreraDeAtajos()
-        AlertDialog(
-            onDismissRequest = { pendingPack = null },
-            title = { Text("Vender paquete") },
-            text = {
-                val queSeLleva =
-                    if (pack.isUnlimited) "Se otorgará un paquete Ilimitado a ${customer.fullName}."
-                    else "Se otorgarán ${pack.creditCount} créditos a ${customer.fullName}."
-                Text(
-                    "$queSeLleva Este botón no cobra: cobra primero los ${pack.displayPrice} (efectivo, terminal u otro " +
-                        "método) y luego confirma.",
-                )
+        // Codex r6: lo que llega con la confirmación ya abierta (su máximo, o que no se pudo revisar) también la frena.
+        ConfirmarVentaDePaqueteDialog(
+            pack = pack,
+            customerName = customer.fullName,
+            motivo = motivoEnLaFicha(pack, customer.id, enSuMaximo, falloLaCarga = falloLaCarga && !cargando),
+            onDismiss = { pendingPack = null },
+            onConfirm = {
+                pendingPack = null
+                viewModel.sell(pack, customer.id, customer.fullName, onDone = onDismiss)
             },
-            confirmButton = {
-                TextButton(onClick = {
-                    pendingPack = null
-                    viewModel.sell(pack, customer.id, customer.fullName, onDone = onDismiss)
-                }) { Text("Ya cobré ${pack.displayPrice}: vender") }
-            },
-            dismissButton = { TextButton(onClick = { pendingPack = null }) { Text("Cancelar") } },
         )
     }
+}
+
+/** La confirmación antes de vender: con [motivo], «Ya cobré» se apaga y dice por qué, para que la cajera no cobre. */
+@Composable
+internal fun ConfirmarVentaDePaqueteDialog(
+    pack: CreditPack,
+    customerName: String,
+    motivo: String?,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Vender paquete") },
+        text = {
+            val queSeLleva =
+                if (pack.isUnlimited) "Se otorgará un paquete Ilimitado a $customerName."
+                else "Se otorgarán ${pack.creditCount} créditos a $customerName."
+            Text(
+                if (motivo != null) "$motivo: no lo cobres."
+                else "$queSeLleva Este botón no cobra: cobra primero los ${pack.displayPrice} (efectivo, terminal u otro " +
+                    "método) y luego confirma.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm, enabled = motivo == null) { Text("Ya cobré ${pack.displayPrice}: vender") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
+    )
 }
