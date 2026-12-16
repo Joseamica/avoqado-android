@@ -337,7 +337,8 @@ fun MoreMenuScreen(
     Column(
         modifier = Modifier
             .testTag("menu-de-mas")
-            .focusProperties { canFocus = !hayPantallaEncima() }
+            // Sólo APAGA: escribir `true` le ganaría a cada botón, que suelta el foco solo al usar el dedo.
+            .focusProperties { if (hayPantallaEncima()) canFocus = false }
             .widthIn(max = RepartoDeGrupos.anchoMaximoDp(columnasDelMenu).dp)
             .fillMaxWidth()
             .padding(screenPadding),

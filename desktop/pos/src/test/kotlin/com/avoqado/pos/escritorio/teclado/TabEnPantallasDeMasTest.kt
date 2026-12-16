@@ -1,7 +1,10 @@
 package com.avoqado.pos.escritorio.teclado
 
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.InputModeManager
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasAnyAncestor
@@ -41,7 +44,13 @@ class TabEnPantallasDeMasTest {
     private val banco = BancoDeEscritorio("Avoqado POS tab en mas")
     @AfterTest fun soltar() = banco.soltar()
 
-    private fun ComposeUiTest.mas() {
+    /** Una tableta que se usa con el dedo: ahí cada botón decide solo que no toma el foco. */
+    private object ConElDedo : InputModeManager {
+        override val inputMode = InputMode.Touch
+        override fun requestInputMode(inputMode: InputMode) = false
+    }
+
+    private fun ComposeUiTest.mas(modo: InputModeManager? = null) {
         banco.preparar()
         setContent {
             CompositionLocalProvider(
@@ -49,7 +58,11 @@ class TabEnPantallasDeMasTest {
                 LocalLifecycleOwner provides RaizDeEscritorio,
                 LocalEsEscritorio provides true,
             ) {
-                ConfiguracionDeAndroid(1280.dp, 800.dp) { AvoqadoTheme(darkTheme = false) { MoreMenuScreen(onLogout = {}) } }
+                ConfiguracionDeAndroid(1280.dp, 800.dp) {
+                    CompositionLocalProvider(LocalInputModeManager provides (modo ?: LocalInputModeManager.current)) {
+                        AvoqadoTheme(darkTheme = false) { MoreMenuScreen(onLogout = {}) }
+                    }
+                }
             }
         }
     }
@@ -57,16 +70,16 @@ class TabEnPantallasDeMasTest {
     private fun ComposeUiTest.enfocadosDelMenu() =
         onAllNodes(isFocused() and hasAnyAncestor(hasTestTag("menu-de-mas"))).fetchSemanticsNodes().size
 
-    /** Cuántos de [tabs] toques de Tab cayeron en el menú de «Más», y cuántos en cualquier otro control. */
+    /** Cuántos de [tabs] toques de Tab cayeron en el menú de «Más», y cuántos controles distintos tocó fuera de él. */
     private fun ComposeUiTest.recorrer(tabs: Int): Pair<Int, Int> {
         var menu = 0
-        var fuera = 0
+        val fuera = mutableSetOf<Int>()
         repeat(tabs) {
             onAllNodes(isRoot()).onFirst().performKeyInput { pressKey(Key.Tab) }
             waitForIdle()
-            if (enfocadosDelMenu() > 0) menu++ else fuera += onAllNodes(isFocused()).fetchSemanticsNodes().size
+            if (enfocadosDelMenu() > 0) menu++ else fuera += onAllNodes(isFocused()).fetchSemanticsNodes().map { it.id }
         }
-        return menu to fuera
+        return menu to fuera.size
     }
 
     private fun probar(entrada: String) = runComposeUiTest {
@@ -76,7 +89,7 @@ class TabEnPantallasDeMasTest {
         assertEquals(0, enfocadosDelMenu(), "el renglón que abrió «$entrada» suelta el foco")
         val (menu, fuera) = recorrer(40)
         assertEquals(0, menu, "con «$entrada» abierta, Tab no llega a los botones de «Más»")
-        assertTrue(fuera > 0, "Tab sí recorre «$entrada»")
+        assertTrue(fuera > 2, "Tab sí recorre «$entrada»")
     }
 
     @Test fun `con Cuentas abierta Tab no llega al menu de atras`() = probar("Cuentas")
@@ -98,12 +111,21 @@ class TabEnPantallasDeMasTest {
         assertTrue(recorrer(5).first > 0)
     }
 
+    // Codex r1: poner `canFocus = true` en la columna le ganaba a esa regla y el botón se quedaba marcado al volver al dedo.
+    @Test fun `con el dedo los botones del menu siguen sin tomar el foco`() = runComposeUiTest {
+        mas(ConElDedo)
+        assertEquals(0, recorrer(5).first)
+    }
+
     @Test fun `toda pantalla que se pinta encima apaga el foco del menu`() {
         val fuente = File("../../app/src/main/java/com/avoqado/pos/settings/MoreMenuScreen.kt").readText()
-        val encima = Regex("""if \((show\w+)\) \{\s+val \w+ = remember \{ MutableInteractionSource\(\) \}|if \((showPreparationService)\)""")
-            .findAll(fuente).map { it.groupValues[1] + it.groupValues[2] }.toSet()
+        // Estas cuatro abren su propia ventana (hoja o diálogo), que ya aísla el teclado.
+        val conVentanaPropia = setOf("showVenueSwitcher", "showTimeClock", "showSwitchUser", "showChangeMode")
+        val banderas = Regex("""var (show\w+) by""").findAll(fuente).map { it.groupValues[1] }.toSet()
+        val encima = Regex("""\n    if \((show\w+)\)""").findAll(fuente).map { it.groupValues[1] }
+            .filter { it in banderas && it !in conVentanaPropia }.toSet()
         val apagan = fuente.substringAfter("val hayPantallaEncima =", "").substringBefore("\n    }\n")
-        assertEquals(13, encima.size, "$encima")
+        assertEquals(14, encima.size, "$encima")
         assertEquals(emptySet(), encima.filterNot { Regex("""\b$it\b""").containsMatchIn(apagan) }.toSet())
     }
 }
