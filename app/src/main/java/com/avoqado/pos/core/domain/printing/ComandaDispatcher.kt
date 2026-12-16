@@ -206,7 +206,8 @@ class ComandaDispatcher @Inject constructor(
         // medio, sale de ahí. Volver a decidirlo después de esperar dejaba dos hojas, o ninguna, de la misma venta (Codex r2 a r5). Un
         // cambio que llega mientras sale el recibo cuenta como uno que llegó después de la venta.
         // ponytail: el refresco de arriba (1.5 s como mucho) queda fuera; si la app muere ahí, esa hoja no está.
-        // Son dos escrituras: lo de las pantallas va primero, como siempre (Codex r8 #4); un solo lugar para las dos es hz:ffa5d034:D7.
+        // Son dos escrituras: lo de las pantallas va primero, como siempre (Codex r8 #4). Lo que sale se quita de las dos en cuanto sale
+        // (hz:ffa5d034:D7).
         val guardadasAntes = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configDeLaRonda)
         val teniaImpresora = apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
         despuesDe?.join()
@@ -523,7 +524,7 @@ class ComandaDispatcher @Inject constructor(
         // (el cajero sale de la pantalla de cobro) dejaba las filas «en curso» —el replay las salta— hasta reiniciar, y a
         // las 8 h se tiraban sin papel. Cancelado mientras empuja, `acusadas` sigue vacío: se sueltan todas.
         var acusadas = emptySet<String>()
-        val (reparto, estado) = try {
+        val estado = try {
             if (entregas.isNotEmpty()) acusadas = entregaPorWifi?.entregar(entregas).orEmpty()
             val decidido = servidorLaTiene?.let { KitchenDeliveryPolicy.decidir(paperPlans, config, acusadas) }
                 ?: KitchenDeliveryPolicy.Reparto(paperPlans, emptyList())
@@ -531,7 +532,7 @@ class ComandaDispatcher @Inject constructor(
             // borraron al acusar). M-3 de la revisión (3.4): con `servidorLaTiene = null` esto también puede vaciar `plans`
             // (todas las líneas con `quantity <= 0`) y regresa `null` sin avisar — cambio aceptado, iOS trae la misma guarda.
             if (decidido.aImprimir.isEmpty()) return null
-            decidido to reintentoDeComanda.insistir(
+            reintentoDeComanda.insistir(
                 // A qué impresoras va se decide UNA vez, aquí: lo que se guarda como pendiente es lo mismo que se imprime (Codex r13 #2).
                 plans = enCadaImpresoraDeCocina(decidido.aImprimir, config, printerService),
                 // La config CONGELADA del trabajo lleva marcadas las estaciones de respaldo: `ComandaPrinter` les pone su
@@ -557,6 +558,11 @@ class ComandaDispatcher @Inject constructor(
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
                 alFaltar = apuntar,
+                alSalir = { salieron ->
+                    val deRespaldo = decidido.respaldo.filter { id -> salieron.any { it.stationId == id } }
+                    cerrarLasQueSalieron(entregas, salieron) // antes que la marca: la fila es la que repite la hoja
+                    if (deRespaldo.isNotEmpty()) marcarPapelDeRespaldo(venueId, deRespaldo, config, origenDelFolio, orderNumber, noMarcar)
+                },
                 seDebia = seDebia,
             )
         } catch (e: CancellationException) {
@@ -565,9 +571,6 @@ class ComandaDispatcher @Inject constructor(
         } catch (e: Exception) {
             soltarSinPapel(entregas, acusadas)
             throw e
-        }
-        if (reparto.respaldo.isNotEmpty()) {
-            marcarPapelDeRespaldo(venueId, reparto.respaldo, config, estado, origenDelFolio, orderNumber, noMarcar)
         }
         cerrarLasDecididas(entregas, acusadas, estado)
         return estado
@@ -611,6 +614,16 @@ class ComandaDispatcher @Inject constructor(
     private suspend fun soltarSinPapel(entregas: List<EntregaKds>, acusadas: Set<String>) {
         val guardadas = entregas.filter { it.entregaId != null && it.mensaje.stationId !in acusadas }
         if (guardadas.isNotEmpty()) entregaPorWifi?.soltar(guardadas)
+    }
+
+    /**
+     * hz:ffa5d034:D7: la fila cuya hoja YA salió se borra en ese momento, no cuando la caja termina de insistir con las demás impresoras
+     * (~1 min): si se reiniciaba en ese rato, la fila seguía con su papel y la cocina recibía la misma hoja dos veces. Deja lo mismo que
+     * [cerrarLasDecididas] al final, sólo que antes.
+     */
+    private suspend fun cerrarLasQueSalieron(entregas: List<EntregaKds>, salieron: List<TicketPlan>) {
+        val hechas = entregas.filter { e -> e.trabajoDeRespaldo?.planes?.let { it.isNotEmpty() && salieron.containsAll(it) } == true }
+        if (hechas.isNotEmpty()) entregaPorWifi?.cerrar(hechas)
     }
 
     /**
@@ -677,8 +690,8 @@ class ComandaDispatcher @Inject constructor(
     }
 
     /**
-     * Etapa 3 del KDS (3.4): encola `KDS_TICKET_MARK FALLBACK_PRINTED` por cada estación de respaldo que SÍ salió en
-     * papel: al volver la red, el servidor la esconde de las pantallas (spec §3). Se encola DESPUÉS del papel a
+     * Etapa 3 del KDS (3.4): encola `KDS_TICKET_MARK FALLBACK_PRINTED` por cada estación de [respaldo], que son las que YA
+     * salieron en papel: al volver la red, el servidor la esconde de las pantallas (spec §3). Se encola DESPUÉS del papel a
      * propósito — ver [KitchenDeliveryPolicy.marcasDeRespaldo]. Nunca lanza: una marca que no se guardó sólo significa
      * que la pantalla también la mostrará al volver la red.
      */
@@ -686,18 +699,16 @@ class ComandaDispatcher @Inject constructor(
         venueId: String?,
         respaldo: List<String>,
         config: PrintConfig,
-        estado: EstadoDeComanda,
         origen: String?,
         label: String,
         noMarcar: (String) -> Boolean,
     ) {
         val vId = venueId ?: return
         val cola = syncOutbox ?: return
-        val sinPapel = (estado as? EstadoDeComanda.NoSalio)?.estaciones.orEmpty()
-        val (compartidas, marcas) = KitchenDeliveryPolicy.marcasDeRespaldo(respaldo, config, sinPapel, origen, label)
+        val (compartidas, marcas) = KitchenDeliveryPolicy.marcasDeRespaldo(respaldo, config, origen, label)
             .partition { noMarcar(it.sourceKey) }
         if (compartidas.isNotEmpty()) Log.i(TAG, "🧾 Papel de un tiempo sin marca: ${compartidas.map { it.sourceKey }} va en otros tiempos")
-        if (marcas.isEmpty()) Log.w(TAG, "🧾 Respaldo sin marca (origen=$origen, sin papel=$sinPapel)")
+        if (marcas.isEmpty()) Log.w(TAG, "🧾 Respaldo sin marca (origen=$origen)")
         for (m in marcas) {
             try {
                 cola.enqueue(

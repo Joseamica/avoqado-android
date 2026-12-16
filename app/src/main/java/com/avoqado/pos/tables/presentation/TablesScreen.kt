@@ -1067,7 +1067,7 @@ private fun TableCheckSheet(
                     HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm))
                     Row {
                         Text("Total", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text(check?.let(::textoCuentaEnPlano) ?: order.totalDisplay, fontWeight = FontWeight.Bold)
+                        Text(check?.let(::textoTotalDeCuenta) ?: order.totalDisplay, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Text(
@@ -1394,7 +1394,14 @@ internal fun etiquetaDeTarjetaDeMesa(table: DiningTable, nowMs: Long, ajuste: Ta
         table.primaryCheck?.takeIf { table.isOccupied }?.let(::textoCuentaEnPlano),
     ).joinToString(", ")
 
-internal fun textoCuentaEnPlano(check:com.avoqado.pos.tables.data.OpenCheckSummary):String = if(check.isProvisional) "Por sincronizar" else check.totalDisplay
+/** Lo que dice el plano (y las listas de cuentas) de una cuenta: con un abono, lo que falta; si no, su total (hz:403fe421:D3). */
+internal fun textoCuentaEnPlano(check: com.avoqado.pos.tables.data.OpenCheckSummary): String =
+    check.porPagar?.takeUnless { check.isProvisional }?.let { "Por pagar $${String.format(Locale.US, "%.2f", it)}" }
+        ?: textoTotalDeCuenta(check)
+
+/** El total completo de la cuenta, con o sin abonos: el renglón «Total» de la hoja y su botón sin abonos. */
+internal fun textoTotalDeCuenta(check: com.avoqado.pos.tables.data.OpenCheckSummary): String =
+    if (check.isProvisional) "Por sincronizar" else check.totalDisplay
 
 /** D25: el saldo confirmado de la cuenta de la hoja, leído al día con el total que el plano tenía entonces ([TablesViewModel.leerSaldoDeLaHoja]). */
 data class SaldoDeLaHoja(val orderId: String, val totalDelPlanoCents: Int, val pagadoCents: Int, val porPagarCents: Int)
@@ -1405,11 +1412,11 @@ data class SaldoDeLaHoja(val orderId: String, val totalDelPlanoCents: Int, val p
  * del plano), la cuenta diría «Saldo por confirmar»: el botón va sin importe. La mesa abierta sin red aquí sigue «Por sincronizar».
  */
 internal fun textoCobrarCuenta(check: com.avoqado.pos.tables.data.OpenCheckSummary, saldo: SaldoDeLaHoja?): String {
-    if (check.isProvisional) return "Cobrar cuenta • ${textoCuentaEnPlano(check)}"
+    if (check.isProvisional) return "Cobrar cuenta • ${textoTotalDeCuenta(check)}"
     val alDia = saldo?.takeIf { it.orderId == check.id && it.totalDelPlanoCents == Math.round(check.total * 100).toInt() }
         ?: return "Cobrar cuenta"
     return if (alDia.pagadoCents > 0) "Cobrar lo que falta • $${String.format(Locale.US, "%.2f", alDia.porPagarCents / 100.0)}"
-    else "Cobrar cuenta • ${textoCuentaEnPlano(check)}"
+    else "Cobrar cuenta • ${textoTotalDeCuenta(check)}"
 }
 
 /**

@@ -287,22 +287,27 @@ class OrdersFiltroSinRedTest {
     }
 
     // hz:6745134d:D3 (Codex r1 #1): también con la primera página ya quieta; antes el cambio de filtro cortaba la segunda y X seguía abierta.
-    @Test fun `cambiar de filtro con solo Cargar mas en vuelo - la pagina no se pinta pero si retira la cuenta pagada`() = runTest {
+    @Test fun `cambiar de filtro con solo Cargar mas en vuelo - retira la cuenta pagada y no detiene el Cargar mas nuevo`() = runTest {
         contesta = { _, _, _ -> pagina(cuenta("X"), pageCount = 2) }
         val pedidos = vm()
         pedidos.autoRefresh()
         runCurrent()
-        val segunda = CompletableDeferred<Result<OrderPage>>()
-        contesta = { page, _, _ -> if (page == 2) segunda.await() else pagina(cuenta("C1", "CANCELLED")) }
+        val vieja = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, status ->
+            if (status == null) vieja.await() else pagina(cuenta("C$page", "CANCELLED"), page = page, pageCount = 2)
+        }
         pedidos.loadMore()
         runCurrent()
         pedidos.setStatusFilter("CANCELLED")
         runCurrent()
+        pedidos.loadMore() // la vieja sigue en camino: ésta es de «Cancelados» y sí sale
+        runCurrent()
+        assertEquals(listOf("C1", "C2"), pedidos.pintadas())
 
-        segunda.complete(pagina(cuenta("X", "COMPLETED", "PAID"), page = 2, pageCount = 2))
+        vieja.complete(pagina(cuenta("X", "COMPLETED", "PAID"), page = 2, pageCount = 2))
         runCurrent()
 
-        assertEquals(listOf("C1"), pedidos.pintadas())
+        assertEquals("la vieja no se pinta", listOf("C1", "C2"), pedidos.pintadas())
         assertFalse("la copia ya no ofrece X", "X" in enLaCopia())
         assertFalse(pedidos.isLoadingMore.value)
     }

@@ -140,6 +140,8 @@ class PayLaterQueue @Inject constructor(
     private val connectivityMonitor: ConnectivityMonitor,
     /** D12: la marca «la abrió aquí» de cada cuenta que este aparato crea (o encuentra creada al cerrar su llave). */
     private val cuentasAbiertasAqui: com.avoqado.pos.orders.data.CuentasAbiertasAqui? = null,
+    /** hz:6745134d:D2: «el servidor ya confirmó esta cuenta»; Cuentas se recarga sola con esto. */
+    private val avisosDeVentas: com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas = com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas(),
 ) {
     private val prefs = context.getSharedPreferences("pagar_despues_pendientes", Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -255,7 +257,10 @@ class PayLaterQueue @Inject constructor(
             return DesenlacePagarDespues.SinRespuesta
         }
         // D12: la marca va ANTES de devolver: quien llama borra la evidencia local (`cerrarAceptada`) después, nunca antes.
-        if (desenlace is DesenlacePagarDespues.Creada) cuentasAbiertasAqui?.marcar(venueId, desenlace.orderId)
+        if (desenlace is DesenlacePagarDespues.Creada) {
+            cuentasAbiertasAqui?.marcar(venueId, desenlace.orderId)
+            avisosDeVentas.subioCuenta(venueId)
+        }
         // Una cuenta conocida sin prueba de cortesía no es un fallo de red ni un rechazo que diga que no existe.
         return if (desenlace is DesenlacePagarDespues.Creada && CortesiaPersistida.solicitada(cuerpo) &&
             !CortesiaPersistida.confirmada(cuerpo, respuesta.body)) {
@@ -409,7 +414,12 @@ class PayLaterQueue @Inject constructor(
         val r = orderRepository.cerrarLlaveDePagarDespues(fila.venueId, fila.id)
         OrderRepository.leerCierreDeLlave(r.code, r.contentType, r.ngrokError, r.body)
             // D12: la cuenta existe y la abrió esta llave: se marca antes de que `trasElRechazo` borre la fila.
-            .also { if (it is CierreDeLlave.Existe) cuentasAbiertasAqui?.marcar(fila.venueId, it.orderId) }
+            .also {
+                if (it is CierreDeLlave.Existe) {
+                    cuentasAbiertasAqui?.marcar(fila.venueId, it.orderId)
+                    avisosDeVentas.subioCuenta(fila.venueId)
+                }
+            }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
