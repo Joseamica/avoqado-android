@@ -650,6 +650,13 @@ class ESCPOSPrinter(
     fun printTwoColumns(left: String, right: String) {
         val maxWidth = paperWidth.charsPerLine
         val rightLen = right.length
+        // No cabe ni solo («Mesa 10 · ¡MARCHAR Plato fuerte!» en un rollo de 58 mm): va abajo, en los renglones que ocupe. Antes
+        // `take` con un número negativo tronaba y la hoja entera no salía, en cada reintento (hz:d97109a2:D4).
+        if (rightLen >= maxWidth) {
+            printLine(left)
+            right.chunked(maxWidth).forEach { printLine(it) }
+            return
+        }
         val leftLen = minOf(left.length, maxWidth - rightLen - 1)
         val paddingLen = maxWidth - leftLen - rightLen
 
