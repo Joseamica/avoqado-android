@@ -179,7 +179,9 @@ class ReplayDeEntregasKds @Inject constructor(
         val trabajo = if (entregaPorWifi.papelYaSalio(guardado)) guardado.copy(planes = emptyList()) else guardado
         // La libreta ya tiene ESTE papel (se guardó cuando no salió): su reloj lo imprime y cierra la fila. Imprimirlo
         // aquí también saldría dos veces. La fila espera: si la libreta lo suelta, el siguiente tic lo toma.
-        if (laLibretaLoTiene(trabajo)) {
+        // Con impresora propia, papel y pantalla son dos entregas: el papel que se debe no detiene a la pantalla (hz:ffa5d034:D2, Codex r6 #2).
+        val papelAparte = preparation && trabajo.config.stations.none { it.id == fila.stationId && KitchenDeliveryPolicy.esSoloPantalla(it) }
+        if (!papelAparte && laLibretaLoTiene(trabajo)) {
             Log.d(TAG, "📒 ${fila.entregaId} ya está en la libreta: su reloj lo imprime")
             return
         }

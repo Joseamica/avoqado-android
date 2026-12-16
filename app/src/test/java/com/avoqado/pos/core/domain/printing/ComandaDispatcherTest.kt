@@ -1876,6 +1876,23 @@ class ComandaDispatcherTest {
         assertTrue("la tarjeta llegó a la pantalla: la fila se borra", cocina.tabla.filas.isEmpty())
     }
 
+    /** Codex r6 #2: la impresora sigue apagada y la libreta tiene el papel; la pantalla ya contesta y recibe el pedido sin esperarlo. */
+    @Test
+    fun `P1 impresora y pantalla - el papel que se debe no detiene a la pantalla`() = runTest {
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+        cocina.despachar()
+
+        cocina.pantallaContesta = true
+        cocina.tic()
+        assertTrue("la pantalla ya lo tiene", cocina.tabla.filas.isEmpty())
+        assertEquals("y el papel se sigue debiendo", 1, cocina.libreta.pendientes.value.size)
+
+        cocina.impresoraPrendida = true
+        assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
+        cocina.tic()
+        assertEquals(listOf("st_barra" to false), cocina.hojas)
+    }
+
     /**
      * El ensayo fue con rondas de Mesas (`despacharEnFondo`). Dos tiempos a la misma estación: «Inmediato» sale en papel y
      * «Principales» (retenido) sólo va a la pantalla. El segundo regresa antes de `cerrarLasDecididas` (no hay papel que decidir)
@@ -2505,6 +2522,31 @@ class ComandaDispatcherTest {
         job.join()
 
         assertTrue(tabla.filas.isEmpty())
+    }
+
+    /**
+     * Codex r6 #1: la misma hoja se le debe a dos impresoras de la caja y quitan una (o las dos, y ponen otra): en la que queda sale UNA
+     * vez. Con las dos en su lugar, cada una recibe la suya.
+     */
+    @Test
+    fun `P1 la impresora que queda no recibe dos veces la misma hoja`() = runTest {
+        val hoja = TicketPlan("impresora:k1", true, listOf(ConsolidatedLine("Taco", 1, emptyList(), null, listOf("oi_1"))))
+        val trabajo = TrabajoPendiente(
+            planes = listOf(hoja, hoja.copy(stationId = "impresora:k2")), config = PrintConfig(), orderNumber = "ORD-1", orderType = "En tienda",
+            serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = null,
+        )
+        val planes = mutableListOf<List<TicketPlan>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+        suspend fun salenCon(vararg quedan: String): List<String?> {
+            conImpresoras(*quedan.map { deCocina(it) }.toTypedArray())
+            assertEquals(EstadoDeComanda.Salio, dispatcher.reintentar(trabajo, refrescar = false, seDebia = true))
+            return planes.last().map { it.stationId }
+        }
+
+        assertEquals(listOf("impresora:k1", "impresora:k2"), salenCon("k1", "k2"))
+        assertEquals(listOf("impresora:k2"), salenCon("k2"))
+        assertEquals("quitaron las dos y pusieron una nueva", listOf("impresora:k1"), salenCon("k3"))
     }
 
     /** Codex r3 #4: la copia de su sucursal no se deja leer y la caja ya cambió a otra: nunca sale por las estaciones de la otra. */
