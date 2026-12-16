@@ -41,6 +41,7 @@ import com.avoqado.pos.inventory.data.model.PurchaseOrderItem
 import com.avoqado.pos.inventory.data.model.cantidadLegible
 import com.avoqado.pos.inventory.data.model.textoDeLaFicha
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import com.avoqado.pos.inventory.presentation.LecturaDeLaFicha
 
 // MARK: - Purchase Order Detail
 
@@ -57,6 +58,7 @@ fun PurchaseOrderDetailView(
     val error by viewModel.errorMessage.collectAsState()
     val repetida by viewModel.recepcionRepetida.collectAsState()
     val correoPorMandar by viewModel.correoPorMandar.collectAsState()
+    val lectura by viewModel.lecturaDeLaFicha.collectAsState()
 
     // Receive stock bottom sheet
     if (showReceiveSheet) {
@@ -172,6 +174,9 @@ fun PurchaseOrderDetailView(
                 puedeMandar = info.puedeMandar && order.updatedAt != null && viewModel.puedeMandarCorreo,
                 onMandar = { viewModel.ofrecerCorreo(order) },
             )
+        }
+        viewModel.avisoDeLectura(order, lectura)?.let { texto ->
+            FilaConBoton(texto, "Reintentar".takeIf { lectura == LecturaDeLaFicha.FALLO }, viewModel::volverALeerLaFicha)
         }
 
         // Notes (if any)
@@ -444,18 +449,23 @@ private fun LineaDelCorreo(
     val texto = listOfNotNull(info.textoDeLaFicha(), info.motivo?.takeIf { !info.puedeMandar && mostrarMotivo })
         .joinToString("\n").ifEmpty { null }
     if (texto == null && !puedeMandar) return
+    FilaConBoton(texto.orEmpty(), "Mandar por correo".takeIf { puedeMandar }, onMandar)
+}
+
+@Composable
+private fun FilaConBoton(texto: String, boton: String?, onClick: () -> Unit) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = AvoqadoTheme.spacing.lg),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = texto.orEmpty(),
+            text = texto,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        if (puedeMandar) {
-            androidx.compose.material3.TextButton(onClick = onMandar) { Text("Mandar por correo") }
+        if (boton != null) {
+            androidx.compose.material3.TextButton(onClick = onClick) { Text(boton) }
         }
     }
 }

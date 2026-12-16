@@ -143,6 +143,15 @@ data class CorreoPorMandar(
     val enDuda: Boolean = false,
 )
 
+/** Cómo va la lectura de la orden que enseña la ficha: de ella depende «Mandar por correo». */
+enum class LecturaDeLaFicha { AL_DIA, LEYENDO, FALLO }
+
+internal const val LEYENDO_LA_ORDEN = "Leyendo la orden…"
+internal const val NO_SE_PUDO_LEER_LA_ORDEN = "No pudimos leer la orden de internet. Revisa la conexión y toca «Reintentar»."
+
+/** Ya salió al proveedor y todavía espera mercancía: los mismos estados en que el SERVIDOR deja mandarla por correo. */
+private val SE_MANDA_POR_CORREO = setOf("SENT", "CONFIRMED", "SHIPPED", "PARTIAL")
+
 @HiltViewModel
 class InventoryViewModel @Inject constructor(
     private val repository: InventoryRepository,
@@ -216,6 +225,10 @@ class InventoryViewModel @Inject constructor(
     // Selected detail for purchase order
     private val _selectedPurchaseOrder = MutableStateFlow<PurchaseOrder?>(null)
     val selectedPurchaseOrder: StateFlow<PurchaseOrder?> = _selectedPurchaseOrder.asStateFlow()
+
+    private val _lecturaDeLaFicha = MutableStateFlow(LecturaDeLaFicha.AL_DIA)
+    val lecturaDeLaFicha: StateFlow<LecturaDeLaFicha> = _lecturaDeLaFicha.asStateFlow()
+    private var lectura: Job? = null
 
     // Selected detail for transfer
     private val _selectedTransfer = MutableStateFlow<InventoryTransfer?>(null)
@@ -481,13 +494,34 @@ class InventoryViewModel @Inject constructor(
     /**
      * hz:99a60f18:D1: la lista (o la copia local) no trae lo del correo al proveedor ni, a veces, la versión; la ficha relee la orden al
      * abrirse y se queda con la del SERVIDOR ENTERA: estado, versión, totales y correo (Codex r9 #8: tomar sólo el correo dejaba una ficha
-     * sin versión y sin «Mandar por correo»).
+     * sin versión y sin «Mandar por correo»). Sólo escribe la última lectura que se pidió: una de otra apertura prendía o apagaba «Mandar
+     * por correo» con lo que el proveedor tenía antes (r19 #2). Si falla, la ficha lo dice y ofrece «Reintentar» (r19 #3).
      */
     private fun releerLaFicha(poId: String, sello: Long = repository.selloDeSesion()) {
+        if (_selectedPurchaseOrder.value?.id != poId) return
         val persona = repository.personaEnSesion()
-        viewModelScope.launch {
-            val leida = repository.leerOrden(poId, sello) ?: return@launch
-            if (persona == repository.personaEnSesion()) ponerEnLaFicha(leida)
+        lectura?.cancel()
+        _lecturaDeLaFicha.value = LecturaDeLaFicha.LEYENDO
+        lectura = viewModelScope.launch {
+            val leida = repository.leerOrden(poId, sello)?.takeIf { persona == repository.personaEnSesion() }
+            leida?.let(::ponerEnLaFicha)
+            _lecturaDeLaFicha.value = if (leida != null) LecturaDeLaFicha.AL_DIA else LecturaDeLaFicha.FALLO
+        }
+    }
+
+    /** «Reintentar» de la ficha. */
+    fun volverALeerLaFicha() {
+        _selectedPurchaseOrder.value?.let { releerLaFicha(it.id) }
+    }
+
+    /** Lo que dice la ficha mientras «Mandar por correo» depende de una lectura que no ha llegado; `null` si no falta. */
+    fun avisoDeLectura(order: PurchaseOrder, lectura: LecturaDeLaFicha): String? {
+        val info = order.correoAlProveedor
+        if (order.status !in SE_MANDA_POR_CORREO || !puedeMandarCorreo || info?.puedeMandar == true || info?.motivo != null) return null
+        return when (lectura) {
+            LecturaDeLaFicha.AL_DIA -> null
+            LecturaDeLaFicha.LEYENDO -> LEYENDO_LA_ORDEN
+            LecturaDeLaFicha.FALLO -> NO_SE_PUDO_LEER_LA_ORDEN
         }
     }
 

@@ -17,6 +17,9 @@ import com.avoqado.pos.inventory.data.model.textoDeLaFicha
 import com.avoqado.pos.inventory.domain.StockRefresher
 import com.avoqado.pos.inventory.presentation.AvisoDeExito
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import com.avoqado.pos.inventory.presentation.LEYENDO_LA_ORDEN
+import com.avoqado.pos.inventory.presentation.LecturaDeLaFicha
+import com.avoqado.pos.inventory.presentation.NO_SE_PUDO_LEER_LA_ORDEN
 import com.avoqado.pos.inventory.presentation.SIN_CONEXION_ESTADO_DE_ORDEN
 import com.avoqado.pos.scale.ScaleSettingsRepository
 import io.mockk.coEvery
@@ -350,7 +353,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `P1 Codex r15 3 - de dos relecturas cruzadas gana la de revision mayor`() = runTest(scheduler) {
+    fun `P1 Codex r15 3 - de dos relecturas cruzadas gana la ultima que se pidio`() = runTest(scheduler) {
         val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
         val vm = viewModel()
         coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
@@ -360,38 +363,6 @@ class CorreoDeLaOrdenEnLaFichaTest {
 
         segunda.complete(yaMandada)
         primera.complete(enviada)
-
-        assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
-    }
-
-    @Test
-    fun `P1 Codex r16 5 - una version mas nueva de la orden gana aunque su consulta haya empezado antes`() = runTest(scheduler) {
-        val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
-        val editada = enviada.copy(updatedAt = "2026-12-09T19:00:00.000Z", notes = "editada en el panel")
-        val vm = viewModel()
-        coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
-        vm.selectPurchaseOrder(enviada)
-        coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
-        vm.selectPurchaseOrder(enviada)
-
-        segunda.complete(enviada)
-        primera.complete(editada)
-
-        assertEquals(editada, vm.selectedPurchaseOrder.value)
-    }
-
-    @Test
-    fun `P1 Codex r17 3 - la que confirma el correo gana aunque haya empezado antes y la orden no cambiara`() = runTest(scheduler) {
-        val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
-        val enDuda = correo.copy(revision = 1, ultimo = salio.copy(estado = "EN_DUDA"))
-        val vm = viewModel()
-        coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
-        vm.selectPurchaseOrder(enviada)
-        coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
-        vm.selectPurchaseOrder(enviada)
-
-        segunda.complete(enviada.copy(correoAlProveedor = enDuda))
-        primera.complete(yaMandada)
 
         assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
     }
@@ -445,18 +416,53 @@ class CorreoDeLaOrdenEnLaFichaTest {
     }
 
     @Test
-    fun `si la relectura mas nueva falla, la anterior si se pone`() = runTest(scheduler) {
+    fun `P1 Codex r19 2 - la lectura de una apertura anterior no prende ni apaga Mandar por correo`() = runTest(scheduler) {
+        val sinCorreo = enviada.copy(correoAlProveedor = CorreoAlProveedor(null, false, "El proveedor no tiene correo.", 0))
         val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
         val vm = viewModel()
         coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
-        vm.selectPurchaseOrder(enviada)
+        vm.selectPurchaseOrder(sinCorreo)
         coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
+        vm.selectPurchaseOrder(sinCorreo)
+
+        // La anterior contesta antes que la vigente: todavía no se puede mandar con lo que traía.
+        primera.complete(enviada)
+        assertEquals(false, vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
+        assertEquals(LecturaDeLaFicha.LEYENDO, vm.lecturaDeLaFicha.value)
+
+        segunda.complete(enviada)
+        assertEquals(enviada, vm.selectedPurchaseOrder.value)
+        assertEquals(LecturaDeLaFicha.AL_DIA, vm.lecturaDeLaFicha.value)
+    }
+
+    @Test
+    fun `P1 Codex r19 3 - si la ficha no se pudo leer lo dice y Reintentar trae Mandar por correo`() = runTest(scheduler) {
+        val vm = viewModel()
         vm.selectPurchaseOrder(enviada)
+        assertEquals(LecturaDeLaFicha.FALLO, vm.lecturaDeLaFicha.value)
+        assertEquals(NO_SE_PUDO_LEER_LA_ORDEN, vm.avisoDeLectura(vm.selectedPurchaseOrder.value!!, vm.lecturaDeLaFicha.value))
 
-        segunda.complete(null)
-        primera.complete(yaMandada)
+        val lectura = CompletableDeferred<PurchaseOrder?>()
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { lectura.await() }
+        vm.volverALeerLaFicha()
+        assertEquals(LEYENDO_LA_ORDEN, vm.avisoDeLectura(vm.selectedPurchaseOrder.value!!, vm.lecturaDeLaFicha.value))
 
-        assertEquals(yaMandada, vm.selectedPurchaseOrder.value)
+        lectura.complete(enviada)
+        assertNull(vm.avisoDeLectura(vm.selectedPurchaseOrder.value!!, vm.lecturaDeLaFicha.value))
+        assertTrue(vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
+    }
+
+    @Test
+    fun `el aviso de lectura sale solo si falta leer para poder mandar el correo`() = runTest(scheduler) {
+        val vm = viewModel()
+        val copia = enviada.copy(correoAlProveedor = null)
+        fun aviso(o: PurchaseOrder) = vm.avisoDeLectura(o, LecturaDeLaFicha.FALLO)
+
+        listOf("SENT", "CONFIRMED", "SHIPPED", "PARTIAL").forEach { assertEquals(NO_SE_PUDO_LEER_LA_ORDEN, aviso(copia.copy(status = it))) }
+        listOf("DRAFT", "RECEIVED", "CANCELLED").forEach { assertNull(aviso(copia.copy(status = it))) }
+        assertNull("ya está el botón", aviso(enviada))
+        assertNull("ya dice por qué no", aviso(enviada.copy(correoAlProveedor = correo.copy(puedeMandar = false, motivo = "El proveedor no tiene correo."))))
+        assertNull(vm.avisoDeLectura(copia, LecturaDeLaFicha.AL_DIA))
     }
 
     @Test
