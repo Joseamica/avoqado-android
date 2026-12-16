@@ -18,7 +18,7 @@
 - **Mesas · el plano avisa «No salió la comanda» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D1).** Si el mesero manda la ronda (o marcha un
   tiempo), regresa al plano y la impresora de cocina no contesta, el aviso le sale ahí mismo, con «Volver a imprimir» y «Ya la canté».
   Antes sólo se veía en Cobrar. En los dos lados dice también qué trae la comanda («2× Taco, 1× Agua») y si falta lo de otra estación.
-  Con varias, la que se lee no cambia sola: si deja de estar pendiente, dice «Ya no está pendiente la comanda de: Mesa 5» y la siguiente
+  Con varias, la que se lee no cambia sola: si deja de estar pendiente, dice «Ya no está pendiente la comanda de: Mesa 5 · folio …» y la siguiente
   se ve al tocar «Ver la que falta». Tocar afuera sólo lo esconde: la caja sigue intentando. Con la pantalla bloqueada, espera a que
   alguien entre. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Corte que cuadra con el banco (ANDROID y WINDOWS, tarjeta hz:80ad6cb1:D1).** Si la sucursal lo prende en el panel (viene apagado), el
@@ -59,6 +59,24 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **La comanda que no salió ya no se pierde (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D2).** En Cobrar y en Mesas, la comanda queda guardada en
+  el aparato antes del recibo y del primer intento. Si la app se cierra o alguien sale de la pantalla mientras insiste, sale al volver la
+  impresora, con «ATRASADA · se pidió a las 14:07» y sólo en las estaciones que faltaban. Si quitan la impresora para cambiarla, la hoja espera a
+  la nueva; y si esa estación también tiene pantalla y tampoco contesta, sale de respaldo en otra impresora. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Una comanda atrasada sale sin lo que ya se canceló (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D6).** Antes de mandarla, la caja le pregunta al
+  SERVIDOR qué productos se cancelaron mientras tanto, en esa caja o en otra, y los quita del papel; si ya no queda nada, no sale y el aviso se
+  quita. Sin internet, o con un SERVIDOR viejo, sale completa como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cobrar · el aviso «No salió la comanda» ya no cambia solo (ANDROID y WINDOWS, tarjeta hz:4268d38a:D2).** Si otra comanda fallaba mientras
+  la cajera leía una, el aviso cambiaba a la nueva y «Ya la canté» quitaba la que nadie había cantado. Ahora se queda la que está leyendo y
+  dice «Hay otra comanda sin salir.»; si esa sale sola, dice «Ya no está pendiente la comanda de: En tienda · folio …» y la otra se ve al
+  tocar «Ver la que falta», como en el plano de mesas. El aviso de una estación sin impresora espera su turno y ya no se pierde al empezar
+  otra venta. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El ticket de una cuenta cobrada de un solo pago trae sus productos y su folio (ANDROID y WINDOWS, tarjeta hz:ea7cb746:D2).** Al cobrar
+  desde Más › Cuentas (o un pedido en línea en caja) el papel decía «1 Saldo pendiente» y los últimos 4 del id. Ahora trae productos,
+  descuento, propina, folio, «Recibido» y «Cambio»; también si un premio o una cortesía la dejó en $0. Lo vendido por peso dice sus kilos,
+  también en la precuenta y en el ticket que imprime la terminal. «Imprimir ticket» espera hasta 5 s si el internet está lento. Sin red o
+  sin respuesta del SERVIDOR sale el ticket de ese cobro, como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una comanda con nombre largo ya sale en rollos de 58 y 80 mm (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Si «Mesa 10 · ¡MARCHAR
   Plato fuerte!» (o el nombre de una cuenta) no cabía en un renglón, la hoja completa fallaba en cada intento. Ahora baja al siguiente.
 - **«¡Marchando…!» ya no sale si la cocina no imprimió (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Al tocar «¡MARCHAR!» en un

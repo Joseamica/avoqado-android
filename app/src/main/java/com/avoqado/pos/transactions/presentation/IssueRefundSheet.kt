@@ -1,5 +1,6 @@
 package com.avoqado.pos.transactions.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import android.util.Log
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -38,7 +39,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -830,7 +830,7 @@ fun IssueRefundSheet(
                                 .matchParentSize()
                                 .clickable(enabled = !submitting) { reasonMenuOpen = true },
                         )
-                        DropdownMenu(
+                        AvoqadoDropdownMenu(
                             expanded = reasonMenuOpen,
                             onDismissRequest = { reasonMenuOpen = false },
                         ) {

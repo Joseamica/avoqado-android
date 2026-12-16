@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiService
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import retrofit2.HttpException
 import java.io.IOException
@@ -144,6 +145,16 @@ enum class TarjetaSinLeer(val titulo: String, val aviso: String) {
     FALLO("No se pudo leer la tarjeta", "Vuelve a escanearla o elige al cliente a mano desde el carrito."),
 }
 
+/** hz:797e1cc9:D2: lo mismo, al tocar «🎁 1 premio por cobrar»: aquí la clienta ya está elegida. */
+val TarjetaSinLeer.tituloDelPremio: String
+    get() = if (this == TarjetaSinLeer.SIN_RED) titulo else "No se pudo leer su premio"
+val TarjetaSinLeer.avisoDelPremio: String
+    get() = if (this == TarjetaSinLeer.SIN_RED) {
+        "El premio necesita internet. Toca otra vez cuando vuelva la red. La venta sigue igual."
+    } else {
+        "Toca otra vez o escanea su tarjeta. La venta sigue igual."
+    }
+
 sealed interface LecturaDeTarjeta {
     data class Leida(val tarjeta: WalletScanResponse) : LecturaDeTarjeta
     data class SinLeer(val motivo: TarjetaSinLeer) : LecturaDeTarjeta
@@ -158,17 +169,27 @@ class WalletScanRepository @Inject constructor(
      * La caja no se detiene por una tarjeta sin leer — el cajero sigue cobrando y, si acaso, el cliente pierde su sello, no
      * su compra. Pero el aviso dice por qué (D53): «sin conexión» lo decide la falla de ESTA petición, no la bandera global.
      */
-    suspend fun escanear(qrToken: String): LecturaDeTarjeta {
+    suspend fun escanear(qrToken: String): LecturaDeTarjeta = leer { venueId -> apiService.scanWalletPass(venueId, WalletScanRequest(qrToken)) }
+
+    /**
+     * hz:797e1cc9:D2: la tarjeta de una clienta que se eligió por nombre. Se lee al TOCAR su premio, no al elegirla: lo que se aplica
+     * siempre es de ahora, como al escanear. Se rinde a los 10 s: con el SERVIDOR mudo la cajera lo sabe y sigue cobrando.
+     */
+    suspend fun leerPorCliente(customerId: String): LecturaDeTarjeta = withTimeoutOrNull(PLAZO_POR_CLIENTE_MS) {
+        leer { venueId -> apiService.tarjetaParaCobrar(venueId, customerId, acceptsComboRewards = true) }
+    } ?: LecturaDeTarjeta.SinLeer(TarjetaSinLeer.SIN_RED)
+
+    private suspend fun leer(pedir: suspend (venueId: String) -> WalletScanResponse): LecturaDeTarjeta {
         // `venueId` es una propiedad, no un getter (ver SecureStorage.kt:64).
         val venueId = secureStorage.venueId
         if (venueId.isNullOrBlank()) return LecturaDeTarjeta.SinLeer(TarjetaSinLeer.FALLO)
 
         val respuesta = try {
-            apiService.scanWalletPass(venueId, WalletScanRequest(qrToken))
+            pedir(venueId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.w("WalletScan", "No se pudo resolver la tarjeta escaneada: ${e.message}")
+            Log.w("WalletScan", "No se pudo leer la tarjeta: ${e.message}")
             // La renovación que el SERVIDOR sí contestó (5xx/429: `servidor:<código>`) no es falta de red (Codex D53 r1 #5).
             val sinRed = (e is IOException && !(e is com.avoqado.pos.core.data.network.SesionSinRenovar && e.motivo.startsWith("servidor"))) ||
                 (e is HttpException && e.code() in 502..504)
@@ -176,5 +197,9 @@ class WalletScanRepository @Inject constructor(
         }
         if (!respuesta.found) return LecturaDeTarjeta.SinLeer(TarjetaSinLeer.NO_ENCONTRADA)
         return LecturaDeTarjeta.Leida(respuesta)
+    }
+
+    private companion object {
+        const val PLAZO_POR_CLIENTE_MS = 10_000L
     }
 }

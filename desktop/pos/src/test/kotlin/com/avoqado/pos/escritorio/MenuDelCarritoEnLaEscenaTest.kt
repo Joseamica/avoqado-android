@@ -27,6 +27,7 @@ import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.pos.presentation.cart.PremioPorVer
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -64,6 +65,14 @@ class MenuDelCarritoEnLaEscenaTest {
 
     /** [enWindows]: la variante de Windows de la hoja (con su X) o la de Android; el menú es el mismo en las dos. */
     private fun ComposeUiTest.abrirElMenu(t: Toques, enWindows: Boolean, conLealtad: Boolean = false) {
+        pintarElCarrito(t, enWindows, conLealtad)
+        onNodeWithContentDescription("Mas opciones").performClick()
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.pintarElCarrito(
+        t: Toques, enWindows: Boolean, conLealtad: Boolean = false, clienta: String? = null, premio: PremioPorVer? = null,
+    ) {
         setContent {
             CompositionLocalProvider(
                 LocalContext provides context, LocalConfiguration provides context.resources.configuration,
@@ -81,19 +90,40 @@ class MenuDelCarritoEnLaEscenaTest {
                             onTarjetaDeRegalo = { t.tarjeta++ },
                             onUsarPuntos = if (conLealtad) ({ t.puntos++ }) else null,
                             onDiscountTap = {},
+                            customerName = clienta,
                             onCustomerRemove = {},
                             onSplitPayment = {},
                             onRemoveStampReward = {},
                             avisoDescuentoDelCliente = null,
                             onQuitarDescuentoDelCliente = {},
                             onAccionDescuentoDelCliente = {},
+                            premioPorVer = premio,
                         )
                     }
                 }
             }
         }
-        onNodeWithContentDescription("Mas opciones").performClick()
         waitForIdle()
+    }
+
+    // ── hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre de la clienta, en su propio renglón. ──
+
+    @Test fun `P1 D2 en Windows tocar el premio llega a su accion y no abre el menu de la clienta`() = runComposeUiTest { tocarElPremio(enWindows = true) }
+
+    @Test fun `P1 D2 en Android tocar el premio llega a su accion y no abre el menu de la clienta`() = runComposeUiTest { tocarElPremio(enWindows = false) }
+
+    private fun ComposeUiTest.tocarElPremio(enWindows: Boolean) {
+        var vistos = 0
+        pintarElCarrito(Toques(), enWindows, clienta = "Michelle", premio = PremioPorVer("🎁 1 premio por cobrar") { vistos++ })
+        onNodeWithText("🎁 1 premio por cobrar").performClick()
+        waitForIdle()
+        assertEquals(1, vistos)
+        onAllNodesWithText("Cambiar cliente").assertCountEquals(0)
+    }
+
+    @Test fun `P1 D2 sin premio no sale el renglon`() = runComposeUiTest {
+        pintarElCarrito(Toques(), enWindows = true, clienta = "Michelle")
+        onAllNodesWithText("premio", substring = true).assertCountEquals(0)
     }
 
     @Test fun `P1 en Windows el menu del carrito no ofrece Canjear recompensa`() = runComposeUiTest {

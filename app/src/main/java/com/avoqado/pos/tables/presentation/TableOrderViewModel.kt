@@ -99,6 +99,10 @@ internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptIte
         // I4 (revisión de conjunto): sin esto, un artículo de cortesía imprimía su precio en la precuenta de Android
         // mientras iOS ya imprimía «CORTESÍA» para la MISMA cuenta.
         isCortesia = it.isCortesia,
+        // hz:ea7cb746:D2: lo vendido por peso dice sus kilos, como en el ticket del mostrador (`CartItem.weightSummary`).
+        weightSummary = it.weightQuantity?.let { kg ->
+            "${com.avoqado.pos.pos.data.model.formatWeightKg(kg)} kg × $${String.format(java.util.Locale.US, "%.2f", it.unitPrice)}/kg"
+        },
     )
 }
 

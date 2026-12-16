@@ -1374,7 +1374,10 @@ class TerminalPaymentService @Inject constructor(
                             put("unitPrice", item.unitPrice)
                             put("totalPrice", item.totalPrice)
                             item.modifiers?.let { put("modifiers", JSONArray(it)) }
-                            item.note?.let { put("note", it) }
+                            // La terminal no tiene renglón de peso y la PAX corta el nombre a 16 letras: los kilos van en la nota, que
+                            // sale entera en su renglón.
+                            listOfNotNull(item.weightSummary?.substringBefore(" × "), item.note).joinToString(", ")
+                                .takeIf { it.isNotBlank() }?.let { put("note", it) }
                         })
                     }
                 })

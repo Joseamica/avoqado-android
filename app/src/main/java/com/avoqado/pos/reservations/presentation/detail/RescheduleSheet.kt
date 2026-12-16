@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import com.avoqado.pos.designsystem.components.AvoqadoDatePickerDialog
 import com.avoqado.pos.core.util.VenueTimeZone
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -8,10 +9,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
-import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -75,7 +75,7 @@ fun RescheduleSheet(
         val datePickerState = rememberDatePickerState(
             initialSelectedDateMillis = FechaDelCalendario.aMilisDelPicker(date),
         )
-        DatePickerDialog(
+        AvoqadoDatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(onClick = {
@@ -97,7 +97,7 @@ fun RescheduleSheet(
     pickingTime?.let { slot ->
         val initial = if (slot == TimeSlot.START) startTime else endTime
         val tps = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute)
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { pickingTime = null },
             title = { Text(if (slot == TimeSlot.START) "Hora de inicio" else "Hora de fin") },
             text = { TimePicker(state = tps) },

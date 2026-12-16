@@ -1,5 +1,7 @@
 package com.avoqado.pos.pos.presentation.cart
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import androidx.compose.foundation.background
@@ -40,7 +42,6 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PersonRemove
 import androidx.compose.material.icons.filled.ShoppingCart
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -150,6 +151,8 @@ fun CartPanelView(
     onQuitarDescuentoDelCliente: () -> Unit,
     /** D2: el botón del aviso («Pedir autorización» o «Usar el de <Nombre>»). SIN default, igual. */
     onAccionDescuentoDelCliente: (AvisoDescuentoDelCliente.Accion) -> Unit,
+    /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
+    premioPorVer: PremioPorVer?,
     /** Cumplimiento de la venta (header de la sección, antes fijo "En tienda"). */
     onOrderTypeChange: (String) -> Unit = {},
     // Referral capture (Plan 5B) — optional, the cart still works without it.
@@ -197,6 +200,7 @@ fun CartPanelView(
                 onCustomerRemove = onCustomerRemove,
                 clienteQuitable = clienteQuitable,
                 sellosDelCliente = sellosDelCliente,
+                premioPorVer = premioPorVer,
                 staffName = staffName,
                 onStaffTap = onStaffTap,
                 useDenseTabletLayout = useDenseTabletLayout,
@@ -294,7 +298,7 @@ fun CartPanelView(
                                     )
                                 }
                                 if (showFulfillmentMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                DropdownMenu(
+                                AvoqadoDropdownMenu(
                                     expanded = showFulfillmentMenu,
                                     onDismissRequest = { showFulfillmentMenu = false },
                                 ) {
@@ -324,7 +328,7 @@ fun CartPanelView(
                                         .clickable { showSectionMenu = true },
                                 )
                                 if (showSectionMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                                DropdownMenu(
+                                AvoqadoDropdownMenu(
                                     expanded = showSectionMenu,
                                     onDismissRequest = { showSectionMenu = false },
                                 ) {
@@ -545,6 +549,39 @@ fun CartPanelView(
 
 // MARK: - Customer Header
 
+/** hz:797e1cc9:D2: el premio de sellos de la clienta elegida por nombre. Tocarlo abre el mismo aviso que el escaneo. */
+class PremioPorVer(val texto: String, val onVer: () -> Unit)
+
+@Composable
+private fun PremioPorVerRow(premio: PremioPorVer) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = premio.onVer)
+            .padding(horizontal = AvoqadoTheme.spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = premio.texto,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(
+            text = "Ver",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textDecoration = TextDecoration.Underline,
+        )
+    }
+}
+
 @Composable
 private fun CustomerHeader(
     itemCount: Int,
@@ -554,6 +591,7 @@ private fun CustomerHeader(
     onCustomerRemove: () -> Unit,
     clienteQuitable: Boolean,
     sellosDelCliente: String?,
+    premioPorVer: PremioPorVer?,
     staffName: String,
     onStaffTap: () -> Unit,
     useDenseTabletLayout: Boolean = false,
@@ -624,7 +662,7 @@ private fun CustomerHeader(
                     }
                 }
                 if (showCustomerMenu) BarreraDeAtajos()   // menú abierto: F12 espera
-                DropdownMenu(
+                AvoqadoDropdownMenu(
                     expanded = showCustomerMenu,
                     onDismissRequest = { showCustomerMenu = false },
                 ) {
@@ -679,6 +717,8 @@ private fun CustomerHeader(
                 )
             }
         }
+
+        premioPorVer?.let { PremioPorVerRow(it) }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -1137,7 +1177,7 @@ private fun PremioDeCartillaRow(
 ) {
     var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
     confirmacion?.let { c ->
-        androidx.compose.material3.AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { confirmacion = null },
             title = { Text(c.pregunta) },
             text = { Text(c.detalle) },

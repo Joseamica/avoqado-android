@@ -35,6 +35,7 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.performClick
@@ -859,7 +860,8 @@ class PagoMixtoAtajosTest {
         runOnIdle { assertEquals(listOf(2_000), recibidos) }
     }
 
-    @Test fun `en un CPad Enter conserva la captura de efectivo y abre la revisión del total`() = runComposeUiTest {
+    // Los números y el Enter de una pistola no son efectivo (hz:f28a005c:D9): la captura es con los botones de la pantalla.
+    @Test fun `en un CPad las teclas no capturan efectivo y los botones abren la revisión del total`() = runComposeUiTest {
         val recibidos = mutableListOf<Int>()
         val finalizados = mutableListOf<UltimoPagoDeMesa>()
         var recepcion by mutableStateOf<Int?>(10_000)
@@ -893,6 +895,12 @@ class PagoMixtoAtajosTest {
             repeat(4) { pressKey(Key.Zero) }
             pressKey(Key.Enter)
         }
+        runOnIdle { assertTrue(recibidos.isEmpty()) }
+        onNodeWithText("Revisar último pago").assertIsNotEnabled()
+        listOf("2", "0", "0", "0", "0").forEach {
+            onAllNodesWithText(it, useUnmergedTree = true).onLast().performClick()
+        }
+        onNodeWithText("Revisar último pago").performScrollTo().performClick()
         onNodeWithText("Último pago por confirmar").assertIsDisplayed()
         onNodeWithText("Cambio a devolver").assertIsDisplayed()
         onNodeWithText("Finalizar cobro").assertIsEnabled()

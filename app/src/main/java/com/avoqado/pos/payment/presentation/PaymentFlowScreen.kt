@@ -72,7 +72,6 @@ import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO
 import com.avoqado.pos.pos.presentation.cart.CartState
-import com.avoqado.pos.printing.data.EstadoDeComanda
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -1288,32 +1287,23 @@ fun PaymentFlowScreen(
         )
     }
 
-    // La comanda automática no salió en alguna estación (o sigue reintentando). El cobro YA
-    // quedó registrado — ámbar, nunca rojo (misma regla que el aviso de inventario). Callarlo
-    // deja al barista sin enterarse del pedido: es el bug de Testarudo (2026-08-31). El aviso
-    // final trae la causa REAL del servidor, EL PEDIDO al que pertenece (con el reintento
-    // activo la ventana en la que podrían solaparse dos ventas subió de segundos a ~50s), y un
-    // botón para volver a intentarlo a mano.
-    val comandaWarning by viewModel.comandaWarning.collectAsState()
-    val reintentandoComandaManualmente by viewModel.reintentandoComandaManualmente.collectAsState()
-    when (val aviso = comandaWarning) {
-        is EstadoDeComanda.Insistiendo -> AvoqadoWarningToast(
-            message = "Reintentando la comanda",
-            subtitle = "${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber} · " +
-                "intento ${aviso.intento} de ${aviso.de}",
-            // 🔴 Sin botones: se cierra SOLO a los 2.6 s (y con Atrás / tocar fuera). Ese cierre no es «Ya la canté»:
-            // sólo oculta. Si resolviera, soltaría la libreta de OTRA comanda y cerraría sus entregas (KDS 3.5, N-I1).
-            onDismiss = { viewModel.ocultarAvisoDeComanda() },
-        )
-        is EstadoDeComanda.NoSalio -> com.avoqado.pos.printing.presentation.AvisoDeComandaQueNoSalio(
-            aviso = aviso,
-            reintentando = reintentandoComandaManualmente,
-            onVolverAImprimir = { viewModel.reintentarComanda() },
-            // D1: con el aviso que se PINTÓ, no el que haya en la libreta al tocar (pudo llegar otra comanda).
-            onYaLaCante = { viewModel.clearComandaWarning(aviso) },
-            onOcultar = { viewModel.ocultarAvisoDeComanda(aviso) },
-        )
-        else -> Unit
+    // La comanda automática no salió en alguna estación (o sigue reintentando). El cobro YA quedó registrado — ámbar, nunca rojo
+    // (misma regla que el aviso de inventario). Callarlo deja a la barra sin enterarse del pedido.
+    val comandasSinSalir by viewModel.avisosDeComanda.avisos.collectAsState()
+    val comandaInsistiendo by viewModel.comandaInsistiendo.collectAsState()
+    if (comandasSinSalir.isNotEmpty()) {
+        com.avoqado.pos.printing.presentation.AvisoDeComandaPendiente(viewModel.avisosDeComanda)
+    } else {
+        // Sólo si no hay una que ya no salió: ésa se está leyendo, y esto la taparía (hz:4268d38a:D2).
+        comandaInsistiendo?.let { aviso ->
+            AvoqadoWarningToast(
+                message = "Reintentando la comanda",
+                subtitle = "${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber} · " +
+                    "intento ${aviso.intento} de ${aviso.de}",
+                // Sin botones: se cierra SOLO a los 2.6 s (y con Atrás / tocar fuera), y ese cierre no es «Ya la canté».
+                onDismiss = { viewModel.ocultarInsistiendo() },
+            )
+        }
     }
 
     if (showCustomersSheet) {
