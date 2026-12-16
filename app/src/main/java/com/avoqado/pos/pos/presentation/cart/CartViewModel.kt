@@ -1111,8 +1111,11 @@ class CartViewModel @Inject constructor(
     /** Para lo que la pantalla decide sin pasar por el carrito (la división de «Dividir»): con el cobro abierto, avisa y dice que no. */
     fun avisarSiElCobroEstaAbierto(): Boolean = cobroLoImpide()
 
-    /** El «vaciarVenta» del cobro (recuperar con saldo de tarjeta de regalo): sí vacía con el cobro abierto. */
-    fun vaciarDesdeElCobro() = delCobro { clearCart() }
+    /**
+     * El «vaciarVenta» del cobro con saldo de tarjeta de regalo: sí vacía con el cobro abierto. hz:a029cb6b:D26: termina la venta, así
+     * que también suelta a la clienta (si no se cobró, [restaurarFotoDelCobro] la regresa con su foto); si no, la siguiente era suya.
+     */
+    fun vaciarDesdeElCobro() = delCobro { finalizarVenta() }
 
     /** Se pinta ENCIMA del cobro: la cajera tocó algo que ya no entró a la venta que se cobra. */
     private val _avisoDelCobroAbierto = MutableStateFlow<String?>(null)

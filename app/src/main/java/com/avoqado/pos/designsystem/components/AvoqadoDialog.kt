@@ -37,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola
 
 /**
  * Standard Avoqado dialog:
@@ -69,6 +70,7 @@ fun AvoqadoDialog(
         ),
     ) {
         ImmersiveWindow()
+        SinDisparosDeLaPistola()
         Surface(
             modifier = modifier
                 .widthIn(min = 280.dp, max = 480.dp)

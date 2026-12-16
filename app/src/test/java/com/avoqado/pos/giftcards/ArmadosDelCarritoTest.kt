@@ -15,7 +15,7 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDesdeLaCopia:CartState" to 1,
             // D9: el cobro devuelve su foto y vacía la venta por sus propias puertas (pasan con el cobro abierto).
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:restaurarFotoDelCobro:restaurarFoto" to 1,
-            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:clearCart" to 1,
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:finalizarVenta" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:_cartState = MutableStateFlow" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:defaultCartState" to 1,
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:finalizarVenta" to 1,
@@ -63,7 +63,7 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDeCuentaScreen:CartState" to "ninguna / cuenta-del-server / ninguna",
             "com/avoqado/pos/payment/presentation/CobroDeCuentaScreen.kt:CobroDesdeLaCopia:CartState" to "ninguna / cuenta-del-server / ninguna",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:restaurarFotoDelCobro:restaurarFoto" to "regresa-foto / sin-vinculo / origen-de-foto-T1",
-            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:clearCart" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:vaciarDesdeElCobro:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:_cartState = MutableStateFlow" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:defaultCartState" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:<fuera>:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",

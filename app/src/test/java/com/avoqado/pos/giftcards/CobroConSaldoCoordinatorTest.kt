@@ -103,22 +103,49 @@ class CobroConSaldoCoordinatorTest {
         assertEquals(s.cuerpo, post.body.readUtf8()); assertEquals("Bearer Beatriz", post.getHeader("Authorization"))
         assertEquals(0, vaciados)
     }
-    /** Codex r2 #1 (hz:ca384958:D3): la venta con combo sólo se CONFIRMA. Sin cobro en el SERVIDOR (found=false o 404) no se reenvía: queda por recuperar. */
-    @Test fun comboSinCobroEnElServidorNoSeReenviaYQuedaPorRecuperar() = runBlocking {
-        for (sinCobro in listOf(respuesta(body = """{"success":true,"data":{"found":false}}"""), respuesta(404, """{"code":"NOT_FOUND","message":"No existe"}"""))) {
-            store.quitar("k")
-            var posts = 0
-            server.dispatcher = object : Dispatcher() {
-                override fun dispatch(request: RecordedRequest): MockResponse =
-                    if (request.method == "GET") sinCobro else { posts++; respuesta() }
-            }
-            val combo = fila(nueva = true).copy(cuerpo = """{ "idempotencyKey": "k", "amount": 80.00, "stampRewardVersion": "2026-12-01T10:00:00.000Z" }""")
-            assertTrue(store.guardar(combo))
-            val r = coordinator.resolver("k")
-            assertEquals("sólo la consulta, ningún reenvío", 0, posts)
-            assertTrue("$r", r is DesenlaceDeCobro.Rechazado)
-            assertTrue(store.delNegocio("a").single().porRecuperar)
+    private val conCombo get() = fila(nueva = true).copy(cuerpo = """{ "idempotencyKey": "k", "amount": 80.00, "stampRewardVersion": "2026-12-01T10:00:00.000Z" }""")
+    /** El SERVIDOR contesta [cierre] a `…/payments/k/close`; cualquier otra petición se cuenta: con un combo no debe haber ninguna. */
+    private fun soloElCierre(cierre: MockResponse): () -> Int {
+        var otras = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "POST" && request.path!!.endsWith("/gift-cards/payments/k/close")) cierre else { otras++; respuesta() }
         }
+        return { otras }
+    }
+    /**
+     * Codex r2 #1 (hz:ca384958:D3): la venta con combo no se reenvía. 🔴 D26 (hz:a029cb6b, Codex r1 #1): y sólo se suelta cuando el SERVIDOR
+     * CERRÓ la llave; antes bastaba «no lo encontré» y el primer envío podía cobrar después.
+     */
+    @Test fun comboCerradoEnElServidorNoSeReenviaYQuedaPorRecuperar() = runBlocking {
+        val otras = soloElCierre(respuesta(body = """{"success":true,"data":{"found":false,"closed":true}}"""))
+        assertTrue(store.guardar(conCombo))
+        val r = coordinator.resolver("k")
+        assertEquals("sólo el cierre, ningún reenvío", 0, otras())
+        assertTrue("$r", r is DesenlaceDeCobro.Rechazado)
+        assertTrue(store.delNegocio("a").single().porRecuperar)
+    }
+    @Test fun comboQueElServidorNoCerroSigueEnDudaYNoSeSuelta() = runBlocking {
+        for (noCerro in listOf(respuesta(body = """{"success":true,"data":{"found":false}}"""), respuesta(body = """{"success":true,"data":{"found":false,"closed":false}}"""),
+            respuesta(503, """{"message":"temporal"}"""), respuesta(404, """{"message":"Ruta no encontrada"}"""),
+            MockResponse().setResponseCode(404).setHeader("Content-Type", "text/html; charset=utf-8").setBody("<pre>Cannot POST</pre>"))) {
+            store.quitar("k")
+            val otras = soloElCierre(noCerro)
+            assertTrue(store.guardar(conCombo))
+            assertTrue(coordinator.resolver("k") is DesenlaceDeCobro.Incierto)
+            assertEquals(0, otras())
+            store.delNegocio("a").single().let { assertTrue(it.mandado); assertFalse(it.porRecuperar) }
+        }
+    }
+    @Test fun comboYaCobradoSeConfirmaAlCerrar() = runBlocking {
+        val pago = Json.parseToJsonElement(exito()).jsonObject["data"]!!
+        val otras = soloElCierre(respuesta(body = """{"success":true,"data":{"found":true,"closed":false,"payment":$pago}}"""))
+        assertTrue(store.guardar(conCombo))
+        assertTrue(coordinator.resolver("k") is DesenlaceDeCobro.Cobrado)
+        assertEquals(0, otras())
+        assertTrue(store.delNegocio("a").none { it.porRecuperar || it.mandado && !it.porTerminar })
+    }
+    @Test fun sinComboFoundFalseReenviaComoHoy() = runBlocking {
         // Sin combo, como hoy: found=false reenvía.
         store.quitar("k"); assertTrue(store.guardar(fila(nueva = true)))
         server.dispatcher = object : Dispatcher() {

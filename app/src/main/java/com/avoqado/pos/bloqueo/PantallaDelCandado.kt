@@ -59,8 +59,8 @@ import kotlinx.coroutines.launch
  */
 
 /**
- * El candado: teclado de PIN que se usa con el dedo o el mouse (en WINDOWS el teclado físico se descarta) y cabe en la ventana; si
- * es chica, se desplaza. «Cerrar sesión» siempre a la vista, con el aviso de su freno ([avisoDeSesion]) aquí mismo.
+ * El candado: teclado de PIN que se usa con el dedo, el mouse o el teclado de la PC (en WINDOWS la pistola de códigos se tira,
+ * hz:4e87da3e:D12) y cabe en la ventana; si es chica, se desplaza. «Cerrar sesión» siempre a la vista, con el aviso de su freno ([avisoDeSesion]) aquí mismo.
  *
  * hz:45c542ef:D1: con lector de huellas en [venueId], también escucha el dedo, por encima de cualquier otro teclado. El PIN que la caja
  * tiene de esa persona se manda solo; en su «Primera vez», [onEntrar] recibe ese dedo junto con lo que teclee.
@@ -128,7 +128,9 @@ internal fun PantallaDelCandado(
         }
     }
     val entrar: () -> Unit = entrar@{
-        if (!puedeEntrar) return@entrar
+        // Con el PIN de ESTE momento, no con el que se pintó: en WINDOWS el último dígito y el Enter llegan juntos, antes de repintar
+        // (hz:4e87da3e:D12, Codex r1 #3). `enviarPin` revisa lo demás (enviando, espera, mandando).
+        if (pin.length !in 4..10) return@entrar
         enviarPin(pin, primeraVez)
     }
     val loQueDice: @Composable () -> Unit = {

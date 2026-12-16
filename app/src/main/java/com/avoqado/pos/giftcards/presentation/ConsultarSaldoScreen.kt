@@ -16,8 +16,6 @@ import java.time.format.DateTimeFormatter
 fun ConsultarSaldoScreen(
     venueId: String, ajustes: AjustesDeTarjetas?, prueba: PruebaDeTarjeta?, hayVentaAbierta: Boolean,
     onCerrar: () -> Unit, onCobrarConEsta: ((TarjetaIdentificada) -> Unit)? = null,
-    /** Dirección A (hz:ca384958:D3): con un premio combo, el texto que va donde estaría «Cobrar con esta tarjeta». */
-    avisoSinCobrar: String? = null,
     viewModel: IdentificarTarjetaViewModel = hiltViewModel(),
 ) {
     val identificada by viewModel.identificada.collectAsState()
@@ -27,8 +25,6 @@ fun ConsultarSaldoScreen(
         SaldoDeTarjetas(consulta, hayMas)
         if (hayVentaAbierta && onCobrarConEsta != null && identificada?.tarjeta?.usable == true) {
             com.avoqado.pos.designsystem.components.PrimaryButton(text = TextosDeTarjetas.COBRAR_CON_ESTA, enabled = conectado && servidor && viewModel.puedeCobrar(hayVentaAbierta, true), onClick = { identificada?.let { onCobrarConEsta?.invoke(it) } })
-        } else if (avisoSinCobrar != null && onCobrarConEsta != null && identificada?.tarjeta?.usable == true) {
-            Text(avisoSinCobrar, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

@@ -38,6 +38,10 @@ import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.mandaAlSoltarEnter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
+/** La PC no escanea con cámara: usa su propio escáner (abajo). */
+@Suppress("UNUSED_PARAMETER")
+fun hayCamara(context: android.content.Context): Boolean = false
+
 /**
  * Reemplazo de escritorio: la misma firma, sin cámara (CameraX + ML Kit no existen en la PC). Lo dice en pantalla y
  * deja el campo de código manual del original (copiado tal cual), que también recibe un lector USB porque esos
