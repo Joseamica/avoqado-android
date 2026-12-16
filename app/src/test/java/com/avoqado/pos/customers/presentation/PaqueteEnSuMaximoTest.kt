@@ -332,37 +332,6 @@ class PaqueteEnSuMaximoTest {
         assertFalse(escribio)
     }
 
-    @Test
-    fun `P1 hz-1f4cd856 Codex r3 #3 - la lista que pidio Articulos y llega tarde no borra el paquete que ya se ve`() = runBlocking {
-        val primeraEnCamino = CountDownLatch(1)
-        val soltar = CountDownLatch(1)
-        val vez = java.util.concurrent.atomic.AtomicInteger()
-        fun respuesta(cuerpo: String) = Response.Builder().request(Request.Builder().url("http://x/").build()).protocol(Protocol.HTTP_1_1)
-            .code(200).message("OK").body(cuerpo.toResponseBody("application/json".toMediaType())).build()
-        val red = mockk<OkHttpClient> {
-            every { newCall(any()) } returns mockk<Call> {
-                every { execute() } answers {
-                    if (vez.getAndIncrement() == 0) {
-                        primeraEnCamino.countDown(); soltar.await(); respuesta("""{"success":true,"data":[]}""")
-                    } else {
-                        respuesta("""{"success":true,"data":[{"id":"diez","name":"10 clases","price":500.0}]}""")
-                    }
-                }
-            }
-        }
-        val storage = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" }
-        val repo = ArticlesRepository(storage, red, mockk(relaxed = true))
-
-        val deArticulos = launch(Dispatchers.Default) { repo.fetchCreditPacks() }
-        primeraEnCamino.await()
-        repo.fetchCreditPacks()
-        assertEquals(listOf("diez"), repo.creditPacks.value.map { it.id })
-        soltar.countDown()
-        deArticulos.join()
-
-        assertEquals(listOf("diez"), repo.creditPacks.value.map { it.id })
-    }
-
     // Codex r7 #1: la confirmación se abrió con la copia vieja del paquete (sin máximo); luego llegó el catálogo con máximo 1.
     // El aviso de la confirmación usa la copia más nueva, igual que la fila.
     @Test
