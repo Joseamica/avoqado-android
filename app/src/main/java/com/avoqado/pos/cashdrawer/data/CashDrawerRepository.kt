@@ -2812,8 +2812,7 @@ class CashDrawerRepository @Inject constructor(
                             deshacerRechazo(op, null, respuesta.motivo, sucursal, exigirLaMarca = true)
                     }
                     if (!deshecha) return dao.getEvent(event.id) ?: event
-                    // Como el retiro: el «Permission … required» del SERVIDOR sale en español (visto en la SAMSUNG, full-testing 15-dic).
-                    throw EntradaNoRegistrada("No se registró la entrada: ${com.avoqado.pos.core.data.network.ServerErrorText.humanize(respuesta.motivo)}")
+                    throw EntradaNoRegistrada("No se registró la entrada: ${respuesta.motivo}")
                 }
                 RespuestaDeLaEntrada.SinConfirmar -> event
             }
@@ -3737,10 +3736,14 @@ class CashDrawerRepository @Inject constructor(
     private fun esRechazoDeAvoqado(code: Int, cuerpo: String): Boolean =
         code == 403 && RespuestaProhibida.esFaltaDePermiso(cuerpo, "payments:create")
 
-    /** El mensaje del servidor si lo trae; si no, uno que el cajero pueda leer. */
+    /**
+     * El mensaje del servidor si lo trae, en español (el «Permission … required» se traduce aquí, para el aviso al momento y
+     * para la tarjeta «Un movimiento no se registró»; visto en la SAMSUNG, full-testing 15-dic); si no, uno que el cajero pueda leer.
+     */
     private fun mensajeDeRechazo(code: Int, cuerpo: String): String = try {
         json.parseToJsonElement(cuerpo).jsonObject["message"]?.jsonPrimitive?.contentOrNull
-            ?.takeIf { it.isNotBlank() && it != "null" } ?: "El servidor lo rechazó (error $code)."
+            ?.takeIf { it.isNotBlank() && it != "null" }
+            ?.let { com.avoqado.pos.core.data.network.ServerErrorText.humanize(it) } ?: "El servidor lo rechazó (error $code)."
     } catch (_: Exception) { "El servidor lo rechazó (error $code)." }
 
     /**
