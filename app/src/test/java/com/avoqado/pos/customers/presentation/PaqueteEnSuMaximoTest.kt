@@ -92,10 +92,10 @@ class PaqueteEnSuMaximoTest {
         assertEquals(emptySet<String>(), saldo.paquetesEnSuMaximo)
     }
 
-    private fun viewModel(repo: ArticlesRepository): CustomerCreditsViewModel {
+    private fun viewModel(repo: ArticlesRepository, puedeVerPaquetes: Boolean = true): CustomerCreditsViewModel {
         val roles: RoleManager = mockk()
         every { roles.canManageCustomers } returns true
-        every { roles.canReadCreditPacks } returns true
+        every { roles.canReadCreditPacks } returns puedeVerPaquetes
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
         every { repo.vaciarSiCambioLaSesion() } returns false
         return CustomerCreditsViewModel(repo, mockk<PendingGrantQueue>(relaxed = true), roles)
@@ -189,14 +189,45 @@ class PaqueteEnSuMaximoTest {
         coEvery { repo.fetchCreditPacks(any()) } returnsMany listOf(Result.failure(java.io.IOException("sin red")), Result.success(Unit))
 
         val vm = viewModel(repo)
-        assertNull(vm.listaLeida.value)
+        assertEquals(CustomerCreditsViewModel.Lista.CARGANDO, vm.lista.value)
         vm.abrirVenta("cli-1")
         advanceUntilIdle()
-        assertEquals(false, vm.listaLeida.value)
+        assertEquals(CustomerCreditsViewModel.Lista.FALLO, vm.lista.value)
 
         vm.abrirVenta("cli-1")
         advanceUntilIdle()
-        assertEquals(true, vm.listaLeida.value)
+        assertEquals(CustomerCreditsViewModel.Lista.LEIDA, vm.lista.value)
+    }
+
+    @Test
+    fun `P1 Codex r1 #5 - la lectura anterior de la lista que llega tarde no pisa a la nueva`() = runTest {
+        val tardia = CompletableDeferred<Result<Unit>>()
+        val repo: ArticlesRepository = mockk()
+        coEvery { repo.fetchCustomerCredits("cli-1", false) } returns SaldoDelCliente(emptyList(), emptySet())
+        var vez = 0
+        coEvery { repo.fetchCreditPacks(any()) } coAnswers { if (vez++ == 0) tardia.await() else Result.success(Unit) }
+
+        val vm = viewModel(repo)
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        tardia.complete(Result.failure(java.io.IOException("tarde")))
+        advanceUntilIdle()
+
+        assertEquals(CustomerCreditsViewModel.Lista.LEIDA, vm.lista.value)
+    }
+
+    @Test
+    fun `P1 Codex r1 #4 - sin permiso de ver paquetes no se da por leida`() = runTest {
+        val repo: ArticlesRepository = mockk()
+        coEvery { repo.fetchCustomerCredits("cli-1", false) } returns null
+
+        val vm = viewModel(repo, puedeVerPaquetes = false)
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+
+        assertEquals(CustomerCreditsViewModel.Lista.SIN_PERMISO, vm.lista.value)
     }
 
     @Test

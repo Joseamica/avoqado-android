@@ -58,9 +58,12 @@ class CustomerCreditsViewModel @Inject constructor(
     private val _loadError = MutableStateFlow(false)
     val loadError: StateFlow<Boolean> = _loadError.asStateFlow()
 
-    /** hz:1f4cd856:D2: ¿se pudo leer la lista de «Vender paquete»? Null = todavía cargando. Sin esto, sin red decía que no hay ninguno. */
-    private val _listaLeida = MutableStateFlow<Boolean?>(null)
-    val listaLeida: StateFlow<Boolean?> = _listaLeida.asStateFlow()
+    /** hz:1f4cd856:D2: cómo va la lista de «Vender paquete». Sin esto, sin red decía que el negocio no tiene ninguno. */
+    enum class Lista { CARGANDO, LEIDA, FALLO, SIN_PERMISO }
+
+    private val _lista = MutableStateFlow(Lista.CARGANDO)
+    val lista: StateFlow<Lista> = _lista.asStateFlow()
+    private var cargaDeLaLista: Job? = null
 
     /** hz:e681e423:D2: los paquetes que esta clienta ya compró hasta su máximo. Null = todavía no se sabe (cargando o sin red). */
     private val _paquetesEnSuMaximo = MutableStateFlow<MaximoDeLaClienta?>(null)
@@ -132,11 +135,15 @@ class CustomerCreditsViewModel @Inject constructor(
         // tell us will be rejected (and would surface as a global 403 toast).
         // hz:5fad4f26:D4: antes de decidir no pedir nada, se tiran los paquetes que dejó en memoria quien salió.
         articlesRepository.vaciarSiCambioLaSesion()
-        if (!roleManager.canReadCreditPacks) { _listaLeida.value = true; return }   // nada que esperar: no se pide
+        // La última lectura manda: una anterior que llega tarde no pisa la lista que ya se enseñó (Codex r1 #5).
+        cargaDeLaLista?.cancel()
+        if (!roleManager.canReadCreditPacks) { _lista.value = Lista.SIN_PERMISO; return }
         // Y aunque el espejo de permisos del cliente se desfase del server, el
         // 403 tampoco puede saltar: esta precarga la dispara pintar la pantalla.
-        _listaLeida.value = null
-        viewModelScope.launch { _listaLeida.value = articlesRepository.fetchCreditPacks(background = true).isSuccess }
+        _lista.value = Lista.CARGANDO
+        cargaDeLaLista = viewModelScope.launch {
+            _lista.value = if (articlesRepository.fetchCreditPacks(background = true).isSuccess) Lista.LEIDA else Lista.FALLO
+        }
     }
 
     /**

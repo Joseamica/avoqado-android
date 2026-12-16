@@ -222,7 +222,7 @@ private fun SellPackDialog(
     onDismiss: () -> Unit,
 ) {
     val packs by viewModel.packs.collectAsStateWithLifecycle()
-    val listaLeida by viewModel.listaLeida.collectAsStateWithLifecycle()
+    val lista by viewModel.lista.collectAsStateWithLifecycle()
     val sellingId by viewModel.sellingPackId.collectAsStateWithLifecycle()
     val avisoDeVenta by viewModel.avisoDeVenta.collectAsStateWithLifecycle()
     // hz:e681e423:D2: el que ya compró su máximo sale en gris, antes de que la cajera cobre.
@@ -250,11 +250,15 @@ private fun SellPackDialog(
                         modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
                     )
                 }
-                if (packs.isEmpty() && listaLeida == false) {
+                if (packs.isEmpty() && lista == CustomerCreditsViewModel.Lista.FALLO) {
                     SinLeer(LISTA_SIN_LEER) { viewModel.abrirVenta(customer.id) }
                 } else if (packs.isEmpty()) {
                     Text(
-                        text = if (listaLeida == null) "Cargando paquetes…" else "No hay paquetes disponibles",
+                        text = when (lista) {
+                            CustomerCreditsViewModel.Lista.CARGANDO -> "Cargando paquetes…"
+                            CustomerCreditsViewModel.Lista.SIN_PERMISO -> "Tu puesto no tiene permiso para ver los paquetes."
+                            else -> "No hay paquetes disponibles"
+                        },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

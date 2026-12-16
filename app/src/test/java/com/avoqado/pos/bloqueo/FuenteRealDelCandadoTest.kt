@@ -45,7 +45,7 @@ class FuenteRealDelCandadoTest {
     /** hz:1f4cd856:D1: el candado cuenta lo mismo que «Cambiar usuario» de Más: un paquete cobrado sin subir es de quien lo vendió. */
     @Test fun `P1 un paquete por entregar tambien frena el relevo en la pantalla bloqueada`() = runTest {
         assertEquals(0, fuente().sinEnviarParaElRelevo())
-        assertEquals(1, fuente(paquetes = mockk { every { porEntregarDe("v1") } returns 1 }).sinEnviarParaElRelevo())
+        assertEquals(1, fuente(paquetes = mockk { every { frenanElRelevo("v1") } returns 1 }).sinEnviarParaElRelevo())
     }
 
     @Test fun `P1 un folio en duda tras reiniciar cuenta como la maquina a medias`() = runTest {

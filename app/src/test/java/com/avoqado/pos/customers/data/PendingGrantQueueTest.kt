@@ -1014,4 +1014,29 @@ class PendingGrantQueueTest {
         assertNull(q.loVendidoConElCobro("llave"))
         assertTrue(q.loVendidoConElCobro("llave-2") != null)
     }
+
+    /**
+     * hz:1f4cd856:D1 · Codex r1 #3: si la entrega falla y falla en el servidor, el relevo no se queda sin salida. Sin red no cuenta como
+     * fallo: ahí sí se espera, o la venta sube a nombre de quien entra.
+     */
+    @Test
+    fun `P1 un paquete sin red frena el relevo siempre, y con el servidor fallando solo las primeras veces`() = runTest {
+        val cola = cola()
+        val pack = CreditPack(id = "pack-1", name = "10 clases", price = 500.0, saleProof = "firma-1")
+        val fila = cola.guardarVentaDeFicha(pack, "cli-1", "Ana")!!
+        assertEquals(1, cola.frenanElRelevo(venue))
+        assertEquals(0, cola.frenanElRelevo("otra-sucursal"))
+
+        entrega(null)
+        repeat(20) { cola.entregarDeFicha(fila.id) }
+        assertEquals("sin red se espera", 1, cola.frenanElRelevo(venue))
+
+        entrega(500)
+        repeat(PendingGrantQueue.FALLOS_QUE_SUELTAN - 1) { cola.entregarDeFicha(fila.id) }
+        assertEquals(1, cola.frenanElRelevo(venue))
+        cola.entregarDeFicha(fila.id)
+        assertEquals("ya no frena", 0, cola.frenanElRelevo(venue))
+        assertEquals("pero sigue en la cola", PendingGrant.Estado.POR_ENTREGAR, cola.filas.value.single().estado)
+        assertEquals("y cerrar sesión la sigue contando", 1, cola.bloqueantes(venue))
+    }
 }

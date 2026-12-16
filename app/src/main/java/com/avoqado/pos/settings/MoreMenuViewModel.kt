@@ -459,7 +459,7 @@ internal suspend fun sinEnviarParaElRelevo(
         // Codex r3 #12: el replay del cajón usa la sesión vigente; con un retiro sin subir, saldría a nombre de quien entra.
         (venueId?.let { cajon?.movimientosSinSubir(it) } ?: 0) +
         // hz:1f4cd856:D1: lo mismo un paquete cobrado por entregar: la venta queda registrada a quien lo vendió.
-        (paquetes?.porEntregarDe(venueId) ?: 0)
+        (paquetes?.frenanElRelevo(venueId) ?: 0)
 }
 
 /** Lo que hace la app cuando entra otra persona con su PIN (Más y el candado de la pantalla), con el MISMO código. */

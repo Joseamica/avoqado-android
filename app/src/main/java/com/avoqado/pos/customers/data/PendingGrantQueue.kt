@@ -100,6 +100,8 @@ data class PendingGrant(
     val customerId: String,
     val createdAt: Long,
     val attempts: Int = 0,
+    /** Veces que el SERVIDOR contestó con un error suyo (5xx, 408, 429). Sin red no cuenta: ahí sólo hay que esperar. */
+    val fallosDelServidor: Int = 0,
     val estado: Estado = Estado.POR_ENTREGAR,
     /** La venta del carrito (`identidadDeVenta`). Null = ficha del cliente o fila de la app de antes. */
     val venta: String? = null,
@@ -211,14 +213,17 @@ class PendingGrantQueue @Inject constructor(
     val porRevisar: Flow<Int> = porRevisarEnLaSucursal.map { it.size }
 
     /** Cobradas que esperan subir: suman en «por sincronizar». */
-    val porEntregar: Flow<Int> = combine(filas, sucursal) { _, venue -> porEntregarDe(venue) }
+    val porEntregar: Flow<Int> =
+        combine(filas, sucursal) { fs, venue -> fs.count { it.estado == PendingGrant.Estado.POR_ENTREGAR && it.venueId == venue } }
 
     /**
-     * Lo mismo, leído en el momento: frena «Cambiar usuario» (hz:1f4cd856:D1), porque la entrega sube con la sesión que esté y la venta
-     * quedaría a nombre de quien entra. Lo que espera a una persona no frena: no sale solo (D28, D53).
+     * Las que frenan «Cambiar usuario» (hz:1f4cd856:D1): la entrega sube con la sesión que esté y la venta quedaría a nombre de quien
+     * entra. Lo que espera a una persona no frena: no sale solo (D28, D53). Y si el servidor ya falló [FALLOS_QUE_SUELTAN] veces
+     * tampoco: un nombre equivocado es menos malo que una tableta que nadie más puede tomar.
      */
-    fun porEntregarDe(venueId: String?): Int =
-        filas.value.count { it.estado == PendingGrant.Estado.POR_ENTREGAR && it.venueId == venueId }
+    fun frenanElRelevo(venueId: String?): Int = filas.value.count {
+        it.estado == PendingGrant.Estado.POR_ENTREGAR && it.venueId == venueId && it.fallosDelServidor < FALLOS_QUE_SUELTAN
+    }
 
     /**
      * Lo de [venueId] que se quedaría varado si la sesión cambia de sucursal: cobrado por entregar, por revisar, o un cobro intentado
@@ -427,7 +432,8 @@ class PendingGrantQueue @Inject constructor(
             DesenlaceDeEntrega.RECHAZADA -> cambiar(fila.id) {
                 it.copy(estado = PendingGrant.Estado.RECHAZADA, attempts = it.attempts + 1, motivo = r.mensaje ?: "El servidor rechazó la entrega (${r.code})")
             }
-            DesenlaceDeEntrega.SIN_RED, DesenlaceDeEntrega.REINTENTAR -> cambiar(fila.id) { it.copy(attempts = it.attempts + 1) }
+            DesenlaceDeEntrega.SIN_RED -> cambiar(fila.id) { it.copy(attempts = it.attempts + 1) }
+            DesenlaceDeEntrega.REINTENTAR -> cambiar(fila.id) { it.copy(attempts = it.attempts + 1, fallosDelServidor = it.fallosDelServidor + 1) }
             DesenlaceDeEntrega.SESION_VENCIDA -> Unit
         }
         return desenlace
@@ -657,6 +663,9 @@ class PendingGrantQueue @Inject constructor(
         private const val LLAVE_ENTREGADOS = "entregados_por_cobro"
         private const val OLVIDAR_ENTREGADOS_MS = 30L * 24 * 60 * 60 * 1000
         private const val CADA_MS = 60_000L
+
+        /** Con una pasada por minuto, unos 5 minutos de errores seguidos del servidor. */
+        internal const val FALLOS_QUE_SUELTAN = 5
 
         /** Media hora con red sin poder saber: ya no se espera en silencio. */
         internal const val DUDA_MS = 30L * 60 * 1000

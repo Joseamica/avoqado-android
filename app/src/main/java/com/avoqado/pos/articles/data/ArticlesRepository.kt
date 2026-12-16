@@ -1016,6 +1016,8 @@ class ArticlesRepository @Inject constructor(
                 } else if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"
                 Result.failure(Exception("CreditPacks HTTP $code"))
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e   // la releva una lectura más nueva: no es un fallo
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchCreditPacks exception: ${e.message}", e)
             if (sigue(sello) && _creditPacks.value.isEmpty()) _errorMessage.value = "Error al cargar paquetes de crédito"

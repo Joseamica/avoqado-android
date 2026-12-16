@@ -27,7 +27,7 @@ class FichaSinRespuestaPantallaTest {
 
     private val fallo = MutableStateFlow(false)
     private val saldo = MutableStateFlow(emptyList<CreditPurchaseBalance>())
-    private val leida = MutableStateFlow<Boolean?>(null)
+    private val lista = MutableStateFlow(CustomerCreditsViewModel.Lista.CARGANDO)
     private val vm = mockk<CustomerCreditsViewModel>(relaxed = true) {
         every { balances } returns saldo
         every { isLoading } returns MutableStateFlow(false)
@@ -35,7 +35,7 @@ class FichaSinRespuestaPantallaTest {
         every { loadError } returns fallo
         every { canManageCustomers } returns true
         every { packs } returns MutableStateFlow(emptyList())
-        every { listaLeida } returns leida
+        every { lista } returns this@FichaSinRespuestaPantallaTest.lista
         every { sellingPackId } returns MutableStateFlow(null)
         every { avisoDeVenta } returns MutableStateFlow(null)
         every { paquetesEnSuMaximo } returns MutableStateFlow(null)
@@ -70,14 +70,19 @@ class FichaSinRespuestaPantallaTest {
         rule.onNodeWithText("Vender paquete").performClick()
         rule.onNodeWithText("Cargando paquetes…").assertExists()
 
-        leida.value = false
+        lista.value = CustomerCreditsViewModel.Lista.FALLO
         rule.waitForIdle()
         rule.onNodeWithText("No hay paquetes disponibles").assertDoesNotExist()
         rule.onNodeWithText(LISTA_SIN_LEER).assertExists()
         rule.onNodeWithText("Reintentar").performClick()
         verify(exactly = 2) { vm.abrirVenta("ana") }   // al abrir la ventana y al tocar «Reintentar»
 
-        leida.value = true
+        lista.value = CustomerCreditsViewModel.Lista.SIN_PERMISO
+        rule.waitForIdle()
+        rule.onNodeWithText("No hay paquetes disponibles").assertDoesNotExist()
+        rule.onNodeWithText("Tu puesto no tiene permiso para ver los paquetes.").assertExists()
+
+        lista.value = CustomerCreditsViewModel.Lista.LEIDA
         rule.waitForIdle()
         rule.onNodeWithText("No hay paquetes disponibles").assertExists()
     }
