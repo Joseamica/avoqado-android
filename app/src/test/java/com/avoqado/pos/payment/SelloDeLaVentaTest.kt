@@ -136,7 +136,7 @@ class SelloDeLaVentaTest {
                 printConfigRepository,
                 ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = tableSession,
             syncOutbox = syncOutbox,
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

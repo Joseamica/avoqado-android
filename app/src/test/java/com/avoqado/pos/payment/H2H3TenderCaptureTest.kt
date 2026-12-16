@@ -231,7 +231,7 @@ class H2H3TenderCaptureTest {
                 mockk<PrintConfigRepository>(relaxed = true),
                 ReintentoDeComanda(mockk<ComandaPrinter>(relaxed = true), reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = tableSession,
             syncOutbox = outbox,
             customerDisplay = customerDisplay,
