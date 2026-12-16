@@ -269,10 +269,11 @@ class ReplayDeEntregasKds @Inject constructor(
      */
     private suspend fun devolverElPapel(fila: EntregaKdsPendienteEntity, trabajo: TrabajoPendiente) {
         val estaciones = trabajo.config.stations.map { it.copy(respaldoLocal = false) }
-        comandasPendientesStore.hoja(pedida = java.time.Instant.ofEpochMilli(fila.creadaEnMillis)).run {
-            falta(trabajo.copy(config = trabajo.config.copy(stations = estaciones)))
-            cerrar(EstadoDeComanda.NoSalio(estaciones.filter { it.id == fila.stationId }.map { it.name }, causa = null, orderNumber = trabajo.orderNumber))
-        }
+        val estado = EstadoDeComanda.NoSalio(
+            estaciones.filter { it.id == fila.stationId }.map { it.name }, causa = null, orderNumber = trabajo.orderNumber,
+            trabajo = trabajo.copy(config = trabajo.config.copy(stations = estaciones)),
+        )
+        comandasPendientesStore.devolver(estado, java.time.Instant.ofEpochMilli(fila.creadaEnMillis))
         trabajo.venueId?.let { entregaPorWifi.quitarPapel(it, trabajo.orderNumber, trabajo.planes) }
     }
 
