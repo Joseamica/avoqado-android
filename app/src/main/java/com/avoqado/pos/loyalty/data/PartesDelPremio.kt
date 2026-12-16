@@ -215,8 +215,9 @@ fun noCobraNada(items: List<CartItem>, totalCents: Int): Boolean = items.isNotEm
  * - Una cuenta que ya no cobra nada no suma sello (SERVIDOR, D3), también con un combo (Codex r1 #1).
  * - Con un combo que no la deja en $0, lo que regala lo sabe el SERVIDOR al cobrar: no se dice nada (rumbo A).
  * - «Aplicar» quita el descuento de la clienta (D2: nunca suman): con un premio que se ofrece, ese descuento no cuenta (Codex r1 #2).
- * - [leidos] son los premios de la lectura que se acaba de hacer (null = no se sabe). Si el premio ya aplicado no viene ahí (otra caja lo
- *   canjeó o un reembolso lo canceló), el SERVIDOR lo rechazará al cobrar: no cuenta para decir que la cuenta queda en $0 (Codex r1 #3, r2 #1).
+ * - El premio ya aplicado es un ESTIMADO: lo canjea el SERVIDOR al cobrar y pudo cambiar (otra caja lo usó, un reembolso lo canceló o volvió
+ *   con otra versión). El «no suma» sale sólo de lo que la cuenta ya no cobra SIN ese premio; si el premio la puede dejar en $0, no se dice
+ *   nada (Codex r1 #3, r2 #1, r3 #1 y r4 #1: comparar con la lectura abría un caso nuevo en cada ronda; callar nunca es falso).
  */
 fun estaCompraAlEscanear(
     pronostico: StampThisSale?,
@@ -224,14 +225,12 @@ fun estaCompraAlEscanear(
     cart: com.avoqado.pos.pos.presentation.cart.CartState,
     premio: PremioPorAplicar?,
     conCombo: Boolean,
-    leidos: Set<String>? = null,
 ): String? {
-    val yaNoVale = cart.pendingStampReward?.let { leidos != null && it.id !in leidos } == true
-    val enCero = noCobraNada(cart.items, if (yaNoVale) cart.totalCents + cart.stampRewardCents else cart.totalCents)
+    val enCero = noCobraNada(cart.items, cart.totalCents + cart.stampRewardCents)
     if (conCombo && !enCero) return null
     val sinElDeLaClienta = premio != null && cart.descuentoEsDelCliente
     val sinSello = !conCombo && puedeDejarSinSello(
-        regla, cart.items, premio ?: cart.pendingStampReward.takeUnless { yaNoVale },
+        regla, cart.items, premio ?: cart.pendingStampReward,
         cart.orderDiscount.takeUnless { sinElDeLaClienta }, if (sinElDeLaClienta) 0 else cart.orderDiscountCents,
     )
     return com.avoqado.pos.loyalty.domain.TextosDelSello.estaCompra(

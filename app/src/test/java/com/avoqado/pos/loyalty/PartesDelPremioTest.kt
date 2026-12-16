@@ -395,21 +395,19 @@ class PartesDelPremioTest {
     }
 
     @Test
-    fun `D4 r2 1 el premio aplicado que ya no viene en la lectura no deja la cuenta en 0`() {
+    fun `D4 r4 con un premio ya aplicado el aviso no afirma nada que dependa de el`() {
+        // El premio aplicado deja la cuenta en $0, pero es un estimado: otra caja, un reembolso o una versión nueva lo cambian.
         val conPremio = com.avoqado.pos.pos.presentation.cart.CartState(
             items = listOf(renglon("r1", "p-cafe", precio = 4500)), pendingStampReward = premioCafeGratis,
         )
         assertEquals("premisa: el premio aplicado deja la cuenta en $0", 0, conPremio.totalCents)
-        // Sigue vigente en la lectura: la venta queda en $0 y no suma.
-        assertEquals(
-            TextosDelSello.ESTA_COMPRA_NO_SUMA,
-            estaCompraAlEscanear(null, null, conPremio, null, conCombo = false, leidos = setOf("rw1")),
-        )
-        // Otra caja lo canjeó o un reembolso lo canceló: el SERVIDOR lo rechazará y la venta cobrará el café.
-        assertEquals(
-            TextosDelSello.ESTA_COMPRA_SUMA,
-            estaCompraAlEscanear(null, null, conPremio, null, conCombo = false, leidos = emptySet()),
-        )
+        assertNull(estaCompraAlEscanear(null, null, conPremio, null, conCombo = false))
+        // Lo que la cuenta ya no cobra SIN el premio (descuento de toda la cuenta) sí se dice.
+        val conDescuento = conPremio.copy(orderDiscount = todaLaCuenta)
+        assertEquals(TextosDelSello.ESTA_COMPRA_NO_SUMA, estaCompraAlEscanear(null, null, conDescuento, null, conCombo = false))
+        // Si el premio no puede dejarla en $0 (café y pan), se promete como siempre.
+        val conPan = conPremio.copy(items = conPremio.items + renglon("r2", "p-pan", precio = 2000))
+        assertEquals(TextosDelSello.ESTA_COMPRA_SUMA, estaCompraAlEscanear(null, null, conPan, null, conCombo = false))
     }
 
     @Test
