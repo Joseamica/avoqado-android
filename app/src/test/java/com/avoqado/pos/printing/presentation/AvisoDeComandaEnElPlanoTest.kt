@@ -168,6 +168,24 @@ class AvisoDeComandaEnElPlanoTest {
         assertNull("con una nueva, mucho después, sale como siempre", vm.laQueSeFue(vm.avisos.value))
     }
 
+    /** hz:4268d38a:D2, visto en la SAMSUNG: la mandó ella y la vio irse; si otra venta falla después, no hay nada que explicarle. */
+    @Test
+    fun `la que uno mismo volvio a imprimir y salio no avisa que se fue`() = runTest {
+        coEvery { dispatcher.reintentar(any(), any(), any()) } returns EstadoDeComanda.Salio
+        store.guardar(noSalio("A"))
+        advanceUntilIdle()
+        ensenar()
+
+        vm.volverAImprimir()
+        runCurrent() // sin dejar pasar el minuto del olvido
+        assertTrue(store.pendientes.value.isEmpty())
+
+        store.guardar(noSalio("B"))
+        runCurrent()
+        assertNull("avisó de una que ella misma imprimió", vm.laQueSeFue(vm.avisos.value))
+        assertEquals("B", vista()!!.orderNumber)
+    }
+
     /** Codex r6 #1: la marcha se apunta antes de imprimirse y entra a la lista en su lugar, delante de la ronda que falló después. */
     @Test
     fun `un marchar que seguia intentando no le quita el lugar a la que esta leyendo`() = runTest {

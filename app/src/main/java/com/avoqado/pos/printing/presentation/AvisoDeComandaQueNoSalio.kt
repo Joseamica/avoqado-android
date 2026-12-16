@@ -63,9 +63,14 @@ class AvisosDeComanda(
      * Las que nadie ha escondido aquí, la más VIEJA primero: se enseña la primera y una que falle después no le quita el lugar. Dos
      * rondas de la misma mesa se leen igual: si la nueva la sustituyera, «Ya la canté» tacharía la que nadie ha cantado (Codex r2 #1).
      */
-    val avisos: StateFlow<List<EstadoDeComanda.NoSalio>> = combine(sinTrabajo, store.pendientes, ocultos) { sueltas, pendientes, escondidos ->
-        sueltas + pendientes.filter { p -> escondidos.none { store.mismaComanda(p, it) } }
-    }.stateIn(scope, SharingStarted.Eagerly, emptyList())
+    val avisos: StateFlow<List<EstadoDeComanda.NoSalio>> =
+        combine(sinTrabajo, store.pendientes, ocultos, ::porVer).stateIn(scope, SharingStarted.Eagerly, emptyList())
+
+    private fun porVer(
+        sueltas: List<EstadoDeComanda.NoSalio>,
+        pendientes: List<EstadoDeComanda.NoSalio>,
+        escondidos: List<EstadoDeComanda.NoSalio>,
+    ) = sueltas + pendientes.filter { p -> escondidos.none { store.mismaComanda(p, it) } }
 
     /**
      * La que el mesero tiene enfrente con sus botones. Si se va sin que él la toque (salió sola, venció), la siguiente NO hereda su «Ya la
@@ -133,6 +138,8 @@ class AvisosDeComanda(
         _reintentando.value = true
         scope.launch {
             try { replay.intentarAhora() } finally { _reintentando.value = false }
+            // La mandó él y la vio irse: si otra falla en ese minuto, no hay nada que explicarle (hz:4268d38a:D2, visto en la tablet).
+            if (porVer(sinTrabajo.value, store.pendientes.value, ocultos.value).isEmpty()) enfrente = null
         }
     }
 

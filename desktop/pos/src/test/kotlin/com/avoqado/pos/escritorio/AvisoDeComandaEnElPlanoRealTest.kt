@@ -35,6 +35,8 @@ import com.avoqado.pos.printing.routing.TicketPlan
 import com.avoqado.pos.tables.data.DiningTable
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.presentation.TablesScreen
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlin.test.AfterTest
 import kotlin.test.Test
