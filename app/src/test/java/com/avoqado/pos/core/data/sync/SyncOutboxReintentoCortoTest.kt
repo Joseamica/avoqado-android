@@ -37,6 +37,9 @@ class SyncOutboxReintentoCortoTest {
     init { vincularCallFixtureQ16(api) }
     private var marca = SyncIntentEntity("listo-1", "v1", "staff", 1, SyncIntentTypes.KDS_ITEM_PROGRESS, """{"externalId":"sync:r:0"}""", createdAt = 1)
 
+    /** hz:fa9f0001:D3: el token sigue ligado a la sucursal anterior (cambio de sucursal cuya liga no salió). */
+    private var porLigar = false
+
     private fun subject(): SyncOutbox {
         val connectivity = mockk<ConnectivityMonitor>()
         every { connectivity.isConnected } returns MutableStateFlow(true)
@@ -50,6 +53,7 @@ class SyncOutboxReintentoCortoTest {
         val storage = mockk<SecureStorage>(relaxed = true)
         every { storage.venueId } returns "v1"
         every { storage.isLoggedIn } returns true
+        every { storage.sucursalPorLigar() } answers { porLigar }
         val cached = mockk<CachedPayloadDao>()
         coEvery { cached.get("preparation_capabilities:v1") } returns
             CachedPayloadEntity("preparation_capabilities:v1", "v1", """{"version":1,"enabled":true,"replayLaneVersion":1}""", 1)
@@ -78,6 +82,29 @@ class SyncOutboxReintentoCortoTest {
 
             advanceTimeBy(60_000); runCurrent()
             coVerify(exactly = 2) { api.syncIntents("v1", any(), any()) }
+            assertEquals("ACKED", marca.status)
+        } finally { cola.stop() }
+    }
+
+    /**
+     * hz:fa9f0001:D3, dirección A: tras cambiar de sucursal con el SERVIDOR mudo, `sync/intents` no sale con el token de la anterior
+     * (respondería 403 en bucle). La cola intenta ligarlo; si no sale, la marca se queda pendiente y el reintento corto vuelve a probar.
+     */
+    @Test fun `con el token en la sucursal anterior Mesas no manda, reintenta ligarlo y manda en cuanto queda ligado`() = runTest {
+        val cola = subject()
+        cola.usarContextoDeSincronizacion(StandardTestDispatcher(testScheduler))
+        porLigar = true
+        var intentos = 0
+        cola.ligarLaSucursal = { intentos++; (intentos >= 2).also { if (it) porLigar = false } }
+        coEvery { api.syncIntents("v1", any(), any()) } returns SyncIntentsResponse(data = listOf(SyncAck("listo-1", "ACKED")))
+        try {
+            cola.replayNow("v1")
+            coVerify(exactly = 0) { api.syncIntents(any(), any(), any()) }
+            assertEquals("PENDING", marca.status)
+
+            advanceTimeBy(60_000); runCurrent()
+            assertEquals(2, intentos)
+            coVerify(exactly = 1) { api.syncIntents("v1", any(), any()) }
             assertEquals("ACKED", marca.status)
         } finally { cola.stop() }
     }

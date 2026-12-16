@@ -10364,6 +10364,9 @@ class PaymentFlowViewModel @Inject constructor(
             taxAmount = papel.impuesto,
             tipAmount = if (currentTipCents > 0) currentTipCents else null,
             discountAmount = papel.descuento.takeIf { it > 0 },
+            // D28: sólo el cobro completo del carrito; una parte o la máquina de efectivo siguen con «Descuento:».
+            discounts = cart?.takeIf { _splitType.value == "FULLPAYMENT" && maquinaDelTicket == null }
+                ?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it, premioEnLaCuenta(it)) },
             total = papel.total,
             serviceChargeAmount = papel.cargo.takeIf { it > 0 },
             paymentMethod = manualMethodLabel ?: when (resolvedMethod) {

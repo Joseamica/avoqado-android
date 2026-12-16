@@ -200,6 +200,11 @@ data class CartState(
      */
     val renglonesDelPapel: List<com.avoqado.pos.pos.data.model.CartItem> = emptyList(),
     /**
+     * hz:a029cb6b:D28: los descuentos de una cuenta de Mesas, con su nombre, para el ticket de su cobro ([orderDiscount] los trae juntos en
+     * uno). `null` = venta de mostrador: salen del carrito. Nunca entra al dinero.
+     */
+    val descuentosDelPapel: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount>? = null,
+    /**
      * 🔴 DINERO (D2). El PIN del gerente para el descuento del cliente, atado a cliente, descuento y tope. Sin permiso propio, la
      * venta con el descuento del cliente sólo se crea con éste ([puedeCrearOrdenConDescuentoDelCliente]). Muere con la venta.
      */

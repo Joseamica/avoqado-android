@@ -203,7 +203,18 @@ class AppState @Inject constructor(
         secureStorage.venueId?.let { venueId ->
             // El observador Q15 debe capturar la identidad/epoch ya sincronizados.
             tableSyncCoordinator.start()
+            // hz:fa9f0001:D3 (dirección A): la cola arranca con sus disparadores; no manda `sync/intents` hasta que el token de ESTE
+            // cambio de sucursal quede ligado (lo intenta ella misma si hace falta). Al ligarse, se pide la pasada.
+            syncOutbox.ligarLaSucursal = { authRepository.ligarSiFalta() }
             syncOutbox.start(venueId)
+            authRepository.ligaDeLaSucursal?.takeIf { !it.isCompleted }?.let { liga ->
+                viewModelScope.launch {
+                    liga.join()
+                    if (!secureStorage.sucursalPorLigar() && secureStorage.isLoggedIn && secureStorage.venueId == venueId) {
+                        syncOutbox.replayNow(venueId)
+                    }
+                }
+            }
             // 🔴 La comanda que no salió: se recupera lo guardado de ESTE venue y se arranca el
             // reloj que la reintenta sola. Es lo que hace que salga al prender la impresora, sin
             // que nadie tenga que tocar un botón. Ver [ReplayDeComandasPendientes].
@@ -348,6 +359,13 @@ class AppState @Inject constructor(
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
     init {
+        // hz:fa9f0001:D3 (dirección A): los ajustes de la sucursal nueva llegaron después de la ventana: sólo las pestañas.
+        authRepository.alLlegarAjustesDeLaSucursal = {
+            if (_isLoggedIn.value) {
+                _reservationsEnabled.value = secureStorage.reservationsEnabled
+                _accessVersion.value += 1
+            }
+        }
         // Reactive logout: a wiped session (failed refresh) now routes the user
         // to Landing instead of leaving a zombie session behind.
         viewModelScope.launch {
