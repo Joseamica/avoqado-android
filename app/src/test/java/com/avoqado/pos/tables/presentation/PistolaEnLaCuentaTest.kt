@@ -29,12 +29,26 @@ class PistolaEnLaCuentaTest {
     @Test fun `con Escanear abierto entra como antes aunque haya un aviso`() =
         assertTrue(disparoEntraALaCuenta(escanerAbierto = true, cobroAbierto = false, panelEncima = false, ventanasAbiertas = 1))
 
+    @Test fun `la ficha de opciones y el aviso que se quita solo no frenan, como en Cobrar`() {
+        assertEquals(0, ventanasQueNoFrenan(fichaAbierta = false, isTablet = true, avisoPasajero = false))
+        assertEquals(1, ventanasQueNoFrenan(fichaAbierta = true, isTablet = true, avisoPasajero = false))
+        assertEquals(2, ventanasQueNoFrenan(fichaAbierta = true, isTablet = false, avisoPasajero = false))
+        assertEquals(1, ventanasQueNoFrenan(fichaAbierta = false, isTablet = true, avisoPasajero = true))
+    }
+
     @Test fun `la pantalla escucha la pistola una sola vez y fuera del recuadro de Escanear`() {
         val pantalla = fuente().lines().filterNot { it.trimStart().startsWith("//") }.joinToString("\n")
         assertEquals(1, Regex("""codigosEscaneados\.collect""").findAll(pantalla).count())
         val recuadro = pantalla.substringAfter("if (showBarcodeScanner) {").substringBefore("codigoDoble?.let")
         assertTrue("no se encontró el recuadro de Escanear", recuadro.contains("BarcodeScannerView("))
         assertFalse("la pistola volvió a escucharse sólo con «Escanear» abierto", recuadro.contains("codigosEscaneados"))
+    }
+
+    @Test fun `los paneles a pantalla completa que no son ventana frenan el disparo`() {
+        val condicion = fuente().substringAfter("panelEncima = show").substringBefore(",\n")
+        listOf("Preparation", "showUrgentPreparation", "showCustomerPicker").forEach {
+            assertTrue("$it tapa la cuenta y el disparo agregaría por debajo", condicion.contains(it))
+        }
     }
 
     /** El working dir de los tests es `app/` o la raíz del repo según cómo se invoque Gradle. */

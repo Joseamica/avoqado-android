@@ -191,6 +191,13 @@ internal fun renglonesDelPapelSinRed(provisional: Boolean, enCola: List<com.avoq
 internal fun disparoEntraALaCuenta(escanerAbierto: Boolean, cobroAbierto: Boolean, panelEncima: Boolean, ventanasAbiertas: Int): Boolean =
     !cobroAbierto && (escanerAbierto || !panelEncima && ventanasAbiertas == 0)
 
+/**
+ * Cuántas de las ventanas contadas no frenan el disparo, como en Cobrar: la ficha de opciones (en tableta cuenta una; en teléfono, la
+ * hoja y su contenido) y el aviso que se quita solo («marcaba 0», «enviado»), que no deja nada por decidir. PURA.
+ */
+internal fun ventanasQueNoFrenan(fichaAbierta: Boolean, isTablet: Boolean, avisoPasajero: Boolean): Int =
+    (if (!fichaAbierta) 0 else if (isTablet) 1 else 2) + (if (avisoPasajero) 1 else 0)
+
 @Composable
 fun TableOrderScreen(
     isTablet: Boolean,
@@ -999,6 +1006,8 @@ fun TableOrderScreen(
                 selectedProduct = null
             },
             onDismiss = { selectedProduct = null },
+            // La ficha del teléfono es otra ventana: sin esto, un disparo con ella abierta se perdía en silencio (como en Cobrar).
+            teclasDeLaHoja = catalogViewModel::procesarTecla,
             // Encargo 1afe04: la cuenta de la mesa no guarda ajustes de precio (se tiraban en silencio): la fila no sale.
             ajusteDePrecio = com.avoqado.pos.pos.domain.AccesoAlAjuste.NO_APLICA,
         )
@@ -1090,6 +1099,8 @@ fun TableOrderScreen(
         if (lecturaUs != null && doble) {
             codigoDoble = com.avoqado.pos.pos.presentation.cart.avisoDeCodigoDoble(barcode.trim(), lecturaUs.trim())
         } else if (matched != null) {
+            // Como en Cobrar: en el teléfono la ficha tapa la cuenta, y lo que entró sin opciones quedaría detrás.
+            if (!isTablet && !matched.hasModifiers) selectedProduct = null
             handleProductTap(matched)
             panelTab = PanelTab.CUENTA
         } else {
@@ -1109,8 +1120,10 @@ fun TableOrderScreen(
         if (!yaLoLeyoLaCamara && disparoEntraALaCuenta(
                 escanerAbierto = showBarcodeScanner,
                 cobroAbierto = preparandoPago || showPayment || showSplitImporte,
-                panelEncima = showPreparation || showUrgentPreparation,
-                ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value,
+                // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
+                panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
+                ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
+                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet, avisoPasajero = actionMessage != null),
             )
         ) alEscanearLectura(leido.texto, leido.lecturaUs)
     }
