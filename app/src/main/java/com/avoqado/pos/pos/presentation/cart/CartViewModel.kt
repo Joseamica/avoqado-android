@@ -225,6 +225,9 @@ data class CartState(
     /** hz:08ce1314:D1: si el último cobro de esta venta fue una de «Partes iguales», cuántas personas faltan. Muere con la venta. */
     val personasQueFaltan: Int? = null,
 ) {
+    /** Las de la hoja «Dividir»: sólo mientras el carrito sigue debiendo el saldo de esa división (si lo quitan a mano, es otra venta). */
+    val personasPorPagar: Int? get() = personasQueFaltan?.takeIf { items.any { it.name == "Saldo pendiente" } }
+
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
 
@@ -3141,7 +3144,7 @@ class CartViewModel @Inject constructor(
             return CobroAplicado(RamaCobro.PAGO_COMPLETO, false, null, aplicadoAlCarritoActual = false)
         }
         val referralPendiente = snapshotReferralPendiente()
-        _cartState.update { it.copy(carritoGuardadoId = null) }
+        _cartState.update { it.copy(carritoGuardadoId = null, personasQueFaltan = personasQueFaltan) }
         // 🔴 «Se cobra el precio que vio el cliente»: el carrito de ESTA venta queda con el precio de la orden, y su descuento de
         // cuenta como quedó en ella. ANTES de quitar lo pagado: la huella es de la venta completa, y lo que quede es un subconjunto.
         if (cambiosDePrecio.isNotEmpty()) {

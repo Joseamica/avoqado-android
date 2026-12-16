@@ -52,8 +52,12 @@ internal class CobroDeLaMesa {
         ultimoCobrado = completion
     }
 
-    /** Sólo de la cuenta abierta ([idsDeLaOrden]): otra cuenta de la mesa empieza de cero. */
-    fun personasQueFaltan(idsDeLaOrden: Set<String>): Int? = ultimoCobrado?.takeIf { it.orderId in idsDeLaOrden }?.personasQueFaltan
+    /**
+     * Sólo de la cuenta abierta ([idsDeLaOrden]) y si no se debe MENOS que tras ese cobro: si bajó, otra caja cobró (o entró uno que
+     * estaba en duda) y ya no se sabe cuántas faltan. Si se debe más, es que pidieron algo: siguen siendo las mismas.
+     */
+    fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = ultimoCobrado
+        ?.takeIf { it.orderId in idsDeLaOrden && saldoCents >= it.remainingBalanceCents }?.personasQueFaltan
 
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)

@@ -46,15 +46,17 @@ class CobroDeMesaAlGirarTest {
     fun `la mesa recuerda cuantas personas faltan, solo en su cuenta, hasta que se cobra de otra forma`() {
         val cobro = CobroDeLaMesa()
         val parte = PaymentCompletion(splitType = "EQUALPARTS", remainingBalanceCents = 30000, orderId = "o1", personasQueFaltan = 3)
-        assertEquals(null, cobro.personasQueFaltan(setOf("o1")))
+        assertEquals(null, cobro.personasQueFaltan(setOf("o1"), 30000))
         cobro.anotarPago(parte)
         cobro.anotarPago(parte) // el aviso del mismo cobro repetido no baja a nadie
         cobro.ultimoPago = null // cerrar el recibo
-        assertEquals(3, cobro.personasQueFaltan(setOf("o1")))
-        assertEquals("abierta sin red: la cuenta conserva su id local", 3, cobro.personasQueFaltan(setOf("real", "o1")))
-        assertEquals("otra cuenta de la mesa", null, cobro.personasQueFaltan(setOf("o2")))
+        assertEquals(3, cobro.personasQueFaltan(setOf("o1"), 30000))
+        assertEquals("abierta sin red: la cuenta conserva su id local", 3, cobro.personasQueFaltan(setOf("real", "o1"), 30000))
+        assertEquals("pidieron algo más", 3, cobro.personasQueFaltan(setOf("o1"), 35000))
+        assertEquals("otra caja cobró de la misma cuenta", null, cobro.personasQueFaltan(setOf("o1"), 20000))
+        assertEquals("otra cuenta de la mesa", null, cobro.personasQueFaltan(setOf("o2"), 30000))
         cobro.anotarPago(parte.copy(splitType = "CUSTOMAMOUNT", personasQueFaltan = null))
-        assertEquals(null, cobro.personasQueFaltan(setOf("o1")))
+        assertEquals(null, cobro.personasQueFaltan(setOf("o1"), 30000))
     }
 
     @Test
@@ -120,6 +122,9 @@ class CobroDeMesaAlGirarTest {
         )
         val hoja = mesa.substringAfter("if (showSplitImporte)").substringBefore("onConfirm =")
         assertTrue(hoja.contains("totalCents = paymentSeedCents"))
+        // hz:08ce1314:D1 (visto en la tablet): con la foto `session`, una cuenta recién abierta no reconocía su propio cobro.
+        assertTrue("las personas que faltan se buscan con la sesión viva, no con la foto de la pantalla",
+            hoja.contains("personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden"))
         assertTrue(hoja.contains("unitPrice = paymentSeedCents"))
     }
 

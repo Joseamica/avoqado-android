@@ -147,7 +147,7 @@ class CartSplitContinuidadTest {
             val parte = (total + partes - 1) / partes
             cobrado += parte
             vm.cobrarParte(total - parte, (partes - 1).takeIf { it > 0 })
-            partes = vm.cartState.value.personasQueFaltan ?: 2   // donde abre la ventana
+            partes = vm.cartState.value.personasPorPagar ?: 2   // donde abre la ventana
         }
         assertEquals(listOf(10000, 10000, 10000, 10000), cobrado)
     }
@@ -157,16 +157,33 @@ class CartSplitContinuidadTest {
         val vm = createViewModel()
         vm.addCustomAmount(name = "Cena", amountCents = 40000)
         vm.cobrarParte(30000, 3)
-        assertEquals(3, vm.cartState.value.personasQueFaltan)
+        assertEquals(3, vm.cartState.value.personasPorPagar)
         vm.cobrarParte(25000, null, tipo = "CUSTOMAMOUNT")
-        assertNull(vm.cartState.value.personasQueFaltan)
+        assertNull(vm.cartState.value.personasPorPagar)
         vm.cobrarParte(20000, 2)
         vm.clearCart()
-        assertNull(vm.cartState.value.personasQueFaltan)
+        assertNull(vm.cartState.value.personasPorPagar)
         vm.addCustomAmount(name = "Cena", amountCents = 40000)
         vm.cobrarParte(30000, 3)
         vm.cobrarParte(0, null)
-        assertNull(vm.cartState.value.personasQueFaltan)
+        assertNull(vm.cartState.value.personasPorPagar)
+    }
+
+    @Test
+    fun `cobrar un producto agregado, o quitar el saldo a mano, olvida las personas que faltan`() = runTest {
+        val vm = createViewModel()
+        vm.addCustomAmount(name = "Cena", amountCents = 40000)
+        vm.cobrarParte(30000, 3)
+        vm.addCustomAmount(name = "Postre", amountCents = 5000)
+        assertEquals(3, vm.cartState.value.personasPorPagar)
+        val postre = vm.cartState.value.items.last().id
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(postre), remainingBalanceCents = 30000)
+        assertNull(vm.cartState.value.personasPorPagar)
+
+        vm.cobrarParte(20000, 2)
+        vm.removeItem(vm.cartState.value.items.single().id)
+        vm.addCustomAmount(name = "Otra venta", amountCents = 9000)
+        assertNull(vm.cartState.value.personasPorPagar)
     }
 
     // ── Cuándo se borra ────────────────────────────────────────────────────────
