@@ -95,7 +95,7 @@ class PromotionsRepository @Inject constructor(
         // Centro → Norte → Centro: el primer Centro ya caducó) no toca nada; cada escritura se comprueba y publica en el mismo paso.
         val sello = secureStorage.generacion
         val numero = pedidas.incrementAndGet()
-        if (!publicar(sello, venueId) { _estado.value = EstadoCatalogo.CARGANDO }) return
+        if (!publicar(sello, numero, venueId) { _estado.value = EstadoCatalogo.CARGANDO }) return
         // Pesimista a propósito: si algo revienta por un camino que no previmos,
         // el estado que queda es "no sé", nunca "sé que no hay".
         var resultado = EstadoCatalogo.NO_SE_PUDO
@@ -142,7 +142,7 @@ class PromotionsRepository @Inject constructor(
                     // Cualquier otro rechazo (permisos del mesero, proxy, 500) NO
                     // apaga la función: se queda lo que ya había.
                     Log.e(TAG, "❌ promotions $code — se conserva lo cacheado")
-                    hydrateIfEmpty(venueId, sello)
+                    hydrateIfEmpty(venueId, sello, numero)
                     resultado = estadoTrasRescate()
                 }
             }
@@ -150,12 +150,12 @@ class PromotionsRepository @Inject constructor(
             // Sin red NO se toca el cache: es justo cuando más se necesita.
             Log.e(TAG, "❌ promotions sin red: ${e.message}")
             if (!vigente(sello, venueId)) { ajena = true; return }
-            hydrateIfEmpty(venueId, sello)
+            hydrateIfEmpty(venueId, sello, numero)
             resultado = estadoTrasRescate()
         } finally {
             // Pase lo que pase se sale del estado de carga. Qué queda depende de
             // si de verdad supimos algo — ver `resultado`.
-            if (!ajena) publicar(sello, venueId) { _estado.value = resultado }
+            if (!ajena) publicar(sello, numero, venueId) { _estado.value = resultado }
         }
     }
 
@@ -165,21 +165,25 @@ class PromotionsRepository @Inject constructor(
     private fun vigente(sello: Long, venueId: String) = secureStorage.generacion == sello && !esDeOtraSucursal(venueId)
 
     /**
-     * hz:fa9f0001:D3 (Codex r6 #3): cada consulta lleva su número, como los descuentos. La respuesta del SERVIDOR se publica (y se guarda) sólo
-     * si ninguna consulta más nueva ya publicó: la del cambio de sucursal que llega tarde no repone lo que «Cobrar» ya trajo.
+     * hz:fa9f0001:D3 (Codex r6 #3 y r7): cada consulta lleva su número, como los descuentos. Cuando una consulta más nueva ya publicó la
+     * respuesta del SERVIDOR, la vieja ya no escribe NADA (ni «Cargando», ni su respuesta, ni el rescate del disco, ni su estado final): la del
+     * cambio de sucursal que llega tarde no repone lo que «Cobrar» ya trajo. Una nueva que falla no le quita su turno a una vieja buena.
      */
     private val pedidas = java.util.concurrent.atomic.AtomicLong()
     private var publicada = 0L
 
-    private fun publicarRespuesta(sello: Long, numero: Long, venueId: String, escribir: () -> Unit): Boolean = synchronized(this) {
-        numero > publicada && publicar(sello, venueId) { publicada = numero; escribir() }
-    }
+    private fun publicarRespuesta(sello: Long, numero: Long, venueId: String, escribir: () -> Unit): Boolean =
+        publicar(sello, numero, venueId) { publicada = numero; escribir() }
 
-    /** Escribe sólo si el refresco sigue siendo el vigente, sin que un cambio de sucursal se cuele entre mirar y escribir. */
-    private fun publicar(sello: Long, venueId: String, escribir: () -> Unit): Boolean {
+    /**
+     * Escribe sólo si el refresco sigue siendo el vigente (su sesión, su sucursal y ninguna respuesta más nueva publicada), sin que un cambio
+     * de sucursal se cuele entre mirar y escribir.
+     */
+    private fun publicar(sello: Long, numero: Long, venueId: String, escribir: () -> Unit): Boolean = synchronized(this) {
+        if (numero < publicada) return@synchronized false
         var hecho = false
         secureStorage.siSigueLaGeneracion(sello) { if (!esDeOtraSucursal(venueId)) { escribir(); hecho = true } }
-        return hecho
+        hecho
     }
 
     /**
@@ -197,12 +201,12 @@ class PromotionsRepository @Inject constructor(
     }
 
     /** Arranque en modo avión: levantar el último catálogo bueno del disco. */
-    private suspend fun hydrateIfEmpty(venueId: String, sello: Long) {
+    private suspend fun hydrateIfEmpty(venueId: String, sello: Long, numero: Long) {
         if (_promotions.value.active.isNotEmpty() || _promotions.value.upcoming.isNotEmpty()) return
         payloadCache.load(TYPE, venueId)?.let { cached ->
             runCatching { json.decodeFromString<PromotionsResponse>(cached.json) }.getOrNull()?.let {
                 // Codex r2 #4: la lectura del disco pudo terminar ya en otro cambio de sucursal.
-                if (!publicar(sello, venueId) { _promotions.value = it.data }) return
+                if (!publicar(sello, numero, venueId) { _promotions.value = it.data }) return
                 Log.w(TAG, "⚠️ Promociones sin red — cache (hace ${cached.ageMinutes} min)")
             }
         }

@@ -12,6 +12,7 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -286,7 +287,7 @@ class PromotionsRepositoryTest {
         val repo = PromotionsRepository(secureStorage(), client, fakePayloadCache(backing))
 
         kotlinx.coroutines.runBlocking {
-            val primera = kotlinx.coroutines.async(kotlinx.coroutines.Dispatchers.IO) { repo.refresh("venue-a") }
+            val primera = async(kotlinx.coroutines.Dispatchers.IO) { repo.refresh("venue-a") }
             salio.await() // la primera ya salió y espera su respuesta
             repo.refresh("venue-a") // «Cobrar»: la lista nueva, sin la promoción
             llega.countDown()
