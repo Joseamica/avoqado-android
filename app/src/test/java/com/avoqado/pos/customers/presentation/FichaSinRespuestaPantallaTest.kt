@@ -27,12 +27,18 @@ class FichaSinRespuestaPantallaTest {
 
     private val fallo = MutableStateFlow(false)
     private val saldo = MutableStateFlow(emptyList<CreditPurchaseBalance>())
+    private val leida = MutableStateFlow<Boolean?>(null)
     private val vm = mockk<CustomerCreditsViewModel>(relaxed = true) {
         every { balances } returns saldo
         every { isLoading } returns MutableStateFlow(false)
         every { busyBalanceId } returns MutableStateFlow(null)
         every { loadError } returns fallo
-        every { canManageCustomers } returns false
+        every { canManageCustomers } returns true
+        every { packs } returns MutableStateFlow(emptyList())
+        every { listaLeida } returns leida
+        every { sellingPackId } returns MutableStateFlow(null)
+        every { avisoDeVenta } returns MutableStateFlow(null)
+        every { paquetesEnSuMaximo } returns MutableStateFlow(null)
     }
 
     private fun pintar() = rule.setContent { CustomerCreditsSection(Customer(id = "ana", firstName = "Ana"), vm) }
@@ -55,5 +61,24 @@ class FichaSinRespuestaPantallaTest {
 
         rule.onNodeWithText("Sin paquetes activos").assertExists()
         rule.onNodeWithText("Reintentar").assertDoesNotExist()
+    }
+
+    /** Visto en la D3 (16-dic): sin red, «Vender paquete» decía que el negocio no tiene ninguno. */
+    @Test
+    fun `P1 Vender paquete sin poder leer la lista tampoco dice que no hay`() {
+        pintar()
+        rule.onNodeWithText("Vender paquete").performClick()
+        rule.onNodeWithText("Cargando paquetes…").assertExists()
+
+        leida.value = false
+        rule.waitForIdle()
+        rule.onNodeWithText("No hay paquetes disponibles").assertDoesNotExist()
+        rule.onNodeWithText(LISTA_SIN_LEER).assertExists()
+        rule.onNodeWithText("Reintentar").performClick()
+        verify(exactly = 2) { vm.abrirVenta("ana") }   // al abrir la ventana y al tocar «Reintentar»
+
+        leida.value = true
+        rule.waitForIdle()
+        rule.onNodeWithText("No hay paquetes disponibles").assertExists()
     }
 }

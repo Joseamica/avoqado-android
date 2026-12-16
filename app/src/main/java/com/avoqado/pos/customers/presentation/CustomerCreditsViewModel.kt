@@ -58,6 +58,10 @@ class CustomerCreditsViewModel @Inject constructor(
     private val _loadError = MutableStateFlow(false)
     val loadError: StateFlow<Boolean> = _loadError.asStateFlow()
 
+    /** hz:1f4cd856:D2: ¿se pudo leer la lista de «Vender paquete»? Null = todavía cargando. Sin esto, sin red decía que no hay ninguno. */
+    private val _listaLeida = MutableStateFlow<Boolean?>(null)
+    val listaLeida: StateFlow<Boolean?> = _listaLeida.asStateFlow()
+
     /** hz:e681e423:D2: los paquetes que esta clienta ya compró hasta su máximo. Null = todavía no se sabe (cargando o sin red). */
     private val _paquetesEnSuMaximo = MutableStateFlow<MaximoDeLaClienta?>(null)
     val paquetesEnSuMaximo: StateFlow<MaximoDeLaClienta?> = _paquetesEnSuMaximo.asStateFlow()
@@ -128,10 +132,11 @@ class CustomerCreditsViewModel @Inject constructor(
         // tell us will be rejected (and would surface as a global 403 toast).
         // hz:5fad4f26:D4: antes de decidir no pedir nada, se tiran los paquetes que dejó en memoria quien salió.
         articlesRepository.vaciarSiCambioLaSesion()
-        if (!roleManager.canReadCreditPacks) return
+        if (!roleManager.canReadCreditPacks) { _listaLeida.value = true; return }   // nada que esperar: no se pide
         // Y aunque el espejo de permisos del cliente se desfase del server, el
         // 403 tampoco puede saltar: esta precarga la dispara pintar la pantalla.
-        viewModelScope.launch { articlesRepository.fetchCreditPacks(background = true) }
+        _listaLeida.value = null
+        viewModelScope.launch { _listaLeida.value = articlesRepository.fetchCreditPacks(background = true).isSuccess }
     }
 
     /**

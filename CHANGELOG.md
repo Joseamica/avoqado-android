@@ -60,7 +60,8 @@
 
 ### Fixed
 - **La ficha del cliente ya no dice «Sin paquetes activos» cuando no pudo leerlos (ANDROID y WINDOWS, tarjeta hz:1f4cd856:D2).** Sin
-  internet, o si el servidor falla, dice «No se pudieron cargar sus paquetes. Puede que sí tenga…» con «Reintentar». iOS: ficha en
+  internet, o si el servidor falla, dice «No se pudieron cargar sus paquetes. Puede que sí tenga…» con «Reintentar»; y «Vender paquete» ya no dice «No hay
+  paquetes disponibles» cuando no pudo leer la lista. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **«Cambiar usuario» espera a los paquetes cobrados que faltan por entregar (ANDROID y WINDOWS, tarjeta hz:1f4cd856:D1).** Igual que con
   las rondas y los cobros sin enviar, también en la pantalla bloqueada: antes la venta del paquete quedaba a nombre de quien entraba.

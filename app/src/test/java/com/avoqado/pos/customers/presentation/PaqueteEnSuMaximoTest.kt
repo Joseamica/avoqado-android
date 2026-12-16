@@ -183,6 +183,23 @@ class PaqueteEnSuMaximoTest {
     }
 
     @Test
+    fun `P1 sin red la lista de paquetes no queda como leida, y al reintentar si`() = runTest {
+        val repo: ArticlesRepository = mockk()
+        coEvery { repo.fetchCustomerCredits("cli-1", false) } returns null
+        coEvery { repo.fetchCreditPacks(any()) } returnsMany listOf(Result.failure(java.io.IOException("sin red")), Result.success(Unit))
+
+        val vm = viewModel(repo)
+        assertNull(vm.listaLeida.value)
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        assertEquals(false, vm.listaLeida.value)
+
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        assertEquals(true, vm.listaLeida.value)
+    }
+
+    @Test
     fun `P1 Codex r4 #2 - la lectura cancelada no se vuelve sin respuesta ni escribe nada`() = runBlocking {
         // CAJERA abre la ficha y enseguida «Vender paquete»: la primera lectura se cancela. Antes el repositorio la convertía en
         // null («No se pudo revisar») y esa corrutina todavía escribía encima de la respuesta buena.

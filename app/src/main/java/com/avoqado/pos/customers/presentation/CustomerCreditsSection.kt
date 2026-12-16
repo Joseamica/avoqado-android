@@ -45,6 +45,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /** hz:1f4cd856:D2: no se pudo leer ≠ no tiene. Vale para sin red y para un error del SERVIDOR: la carga no los distingue. */
 internal const val PAQUETES_SIN_LEER = "No se pudieron cargar sus paquetes. Puede que sí tenga: revisa la conexión y toca «Reintentar»."
+internal const val LISTA_SIN_LEER = "No se pudieron cargar los paquetes. Revisa la conexión y toca «Reintentar»."
 
 @Composable
 fun CustomerCreditsSection(
@@ -86,15 +87,7 @@ fun CustomerCreditsSection(
                 contentAlignment = Alignment.Center,
             ) { AvoqadoBrandLoader(size = 48.dp) }
 
-            falloLaCarga -> Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = PAQUETES_SIN_LEER,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { viewModel.load(customer.id) }) { Text("Reintentar") }
-            }
+            falloLaCarga -> SinLeer(PAQUETES_SIN_LEER) { viewModel.load(customer.id) }
 
             balances.isEmpty() -> Text(
                 text = "Sin paquetes activos",
@@ -210,12 +203,26 @@ private fun RedeemChip(enabled: Boolean, busy: Boolean, onClick: () -> Unit) {
 }
 
 @Composable
+private fun SinLeer(texto: String, onReintentar: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = texto,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(onClick = onReintentar) { Text("Reintentar") }
+    }
+}
+
+@Composable
 private fun SellPackDialog(
     customer: Customer,
     viewModel: CustomerCreditsViewModel,
     onDismiss: () -> Unit,
 ) {
     val packs by viewModel.packs.collectAsStateWithLifecycle()
+    val listaLeida by viewModel.listaLeida.collectAsStateWithLifecycle()
     val sellingId by viewModel.sellingPackId.collectAsStateWithLifecycle()
     val avisoDeVenta by viewModel.avisoDeVenta.collectAsStateWithLifecycle()
     // hz:e681e423:D2: el que ya compró su máximo sale en gris, antes de que la cajera cobre.
@@ -243,9 +250,11 @@ private fun SellPackDialog(
                         modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
                     )
                 }
-                if (packs.isEmpty()) {
+                if (packs.isEmpty() && listaLeida == false) {
+                    SinLeer(LISTA_SIN_LEER) { viewModel.abrirVenta(customer.id) }
+                } else if (packs.isEmpty()) {
                     Text(
-                        text = "No hay paquetes disponibles",
+                        text = if (listaLeida == null) "Cargando paquetes…" else "No hay paquetes disponibles",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
