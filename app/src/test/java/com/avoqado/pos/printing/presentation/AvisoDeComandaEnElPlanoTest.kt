@@ -41,10 +41,14 @@ class AvisoDeComandaEnElPlanoTest {
     })
     private val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
     /** Al primer uso, no al construir la prueba: `viewModelScope` necesita el Main que pone la regla. */
-    private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)) }
+    private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).also { it.reloj = { hora } } }
+    private var hora = 10_000L
+
+    /** Se pinta y el mesero la lee. */
+    private fun ensenar() { vm.seEnseno(vista()!!); hora += 1_000 }
 
     /** La que se pinta. */
-    private fun vista() = vm.avisos.value.firstOrNull()
+    private fun vista() = vm.laQueSeVe(vm.avisos.value)
 
     private fun noSalio(folio: String, tipo: String = "Mesa 5") = EstadoDeComanda.NoSalio(
         listOf("Cocina"), "No respondió", folio,
@@ -140,7 +144,7 @@ class AvisoDeComandaEnElPlanoTest {
         val a = noSalio("A"); val b = noSalio("B"); val c = noSalio("C")
         store.guardar(a); store.guardar(b)
         runCurrent()
-        vm.seEnseno(vista()!!)
+        ensenar()
         assertNull("sigue ahí", vm.laQueSeFue(vm.avisos.value))
 
         store.soltarSi(a.trabajo!!)
@@ -149,7 +153,7 @@ class AvisoDeComandaEnElPlanoTest {
         vm.verLaQueFalta()
         assertNull(vm.laQueSeFue(vm.avisos.value))
 
-        vm.seEnseno(vista()!!)
+        ensenar()
         store.soltarSi(b.trabajo!!)
         runCurrent()
         assertNull("ya no falta ninguna", vm.laQueSeFue(vm.avisos.value))
@@ -164,19 +168,69 @@ class AvisoDeComandaEnElPlanoTest {
         assertNull("con una nueva, mucho después, sale como siempre", vm.laQueSeFue(vm.avisos.value))
     }
 
+    /** Codex r6 #1: la marcha se apunta antes de imprimirse y entra a la lista en su lugar, delante de la ronda que falló después. */
+    @Test
+    fun `un marchar que seguia intentando no le quita el lugar a la que esta leyendo`() = runTest {
+        val marcha = noSalio("M").let { it.copy(trabajo = it.trabajo!!.copy(marcha = "Plato fuerte")) }
+        store.apartar(marcha.trabajo!!)
+        val ronda = noSalio("R")
+        store.guardar(ronda)
+        runCurrent()
+        ensenar()
+
+        store.reemplazar(marcha.trabajo!!, marcha) // por fin se rindió
+        runCurrent()
+        assertEquals(listOf("M", "R"), vm.avisos.value.map { it.orderNumber })
+        assertEquals("sigue viendo la que iba a cantar", "R", vista()!!.orderNumber)
+        assertNull(vm.laQueSeFue(vm.avisos.value))
+
+        vm.yaLaCante(vista()!!)
+        runCurrent()
+        assertEquals(listOf("M"), store.pendientes.value.map { it.orderNumber })
+        assertEquals("M", vista()!!.orderNumber)
+    }
+
+    @Test
+    fun `un doble toque resuelve una sola, tambien al tocar afuera`() = runTest {
+        listOf("A", "B", "C").forEach { store.guardar(noSalio(it)) }
+        runCurrent()
+        ensenar()
+        vm.yaLaCante(vista()!!)
+        runCurrent()
+        vm.seEnseno(vista()!!) // la B, en el mismo lugar
+        hora += 150
+        vm.yaLaCante(vista()!!)
+        vm.ocultar(vista()!!)
+        runCurrent()
+        assertEquals(listOf("B", "C"), vm.avisos.value.map { it.orderNumber })
+        vm.seEnseno(vista()!!) // se vuelve a pintar (llegó otra): el reloj no empieza de cero
+        hora += 400
+        vm.yaLaCante(vista()!!)
+        runCurrent()
+        assertEquals(listOf("C"), vm.avisos.value.map { it.orderNumber })
+    }
+
     @Test
     fun `cantarla o esconderla uno mismo no avisa que se fue`() = runTest {
         listOf("A", "B", "C").forEach { store.guardar(noSalio(it)) }
         runCurrent()
-        vm.seEnseno(vista()!!)
+        ensenar()
         vm.yaLaCante(vista()!!)
         runCurrent()
         assertNull(vm.laQueSeFue(vm.avisos.value))
-        vm.seEnseno(vista()!!)
+        ensenar()
         vm.ocultar(vista()!!)
         runCurrent()
         assertNull(vm.laQueSeFue(vm.avisos.value))
         assertEquals("C", vista()!!.orderNumber)
+        // Un cuadro que todavía pinta la recién cantada no la deja como «se fue».
+        ensenar()
+        val c = vista()!!
+        store.guardar(noSalio("D"))
+        vm.yaLaCante(c)
+        vm.seEnseno(c)
+        runCurrent()
+        assertNull(vm.laQueSeFue(vm.avisos.value))
     }
 
     @Test
@@ -186,5 +240,12 @@ class AvisoDeComandaEnElPlanoTest {
         assertEquals("2× Taco Sin cebolla bien dorado, 1× Agua", loQueTrae(con(linea("Taco", 2, listOf("Sin cebolla"), "bien dorado"), linea("Agua"))))
         assertEquals("1× A, 1× B, 1× C, 1× D, 1× E, 1× F", loQueTrae(con(*listOf("A", "B", "C", "D", "E", "F").map { linea(it) }.toTypedArray())))
         assertNull(loQueTrae(con()))
+        // Dos renglones de la hoja que se leen igual (uno lo trae de modificador y otro de nota) son dos tacos, no uno (Codex r6 #2).
+        val deModificador = ConsolidatedLine("Taco", 1, listOf("Sin cebolla"), null, listOf("i1"))
+        val deNota = ConsolidatedLine("Taco", 1, emptyList(), "Sin cebolla", listOf("i2"))
+        assertEquals("1× Taco Sin cebolla, 1× Taco Sin cebolla", loQueTrae(con(deModificador, deNota)))
+        // El mismo renglón en dos estaciones sí es uno.
+        val dosEstaciones = noSalio("A").let { it.copy(trabajo = it.trabajo!!.copy(planes = listOf("cocina", "barra").map { e -> TicketPlan(e, false, listOf(deNota)) })) }
+        assertEquals("1× Taco Sin cebolla", loQueTrae(dosEstaciones))
     }
 }

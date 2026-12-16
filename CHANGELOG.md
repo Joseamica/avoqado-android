@@ -17,7 +17,8 @@
 ### Added
 - **Mesas · el plano avisa «No salió la comanda» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D1).** Si el mesero manda la ronda (o marcha un
   tiempo), regresa al plano y la impresora de cocina no contesta, el aviso le sale ahí mismo, con «Volver a imprimir» y «Ya la canté».
-  Dice también qué trae la comanda («2× Taco, 1× Agua»), aquí y en Cobrar. Antes sólo se veía en Cobrar. Tocar afuera sólo lo esconde: la caja sigue intentando. Con la pantalla bloqueada, este aviso (también
+  Dice también qué trae la comanda («2× Taco, 1× Agua»), aquí y en Cobrar. Antes sólo se veía en Cobrar. Con varias, la que se lee no cambia sola: si sale mientras tanto, dice «Ya no está pendiente la comanda
+  de: Mesa 5» y la siguiente se ve al tocar «Ver la que falta». Tocar afuera sólo lo esconde: la caja sigue intentando. Con la pantalla bloqueada, este aviso (también
   el de Cobrar) espera a que alguien entre. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Corte que cuadra con el banco (ANDROID y WINDOWS, tarjeta hz:80ad6cb1:D1).** Si la sucursal lo prende en el panel (viene apagado), el
   corte de caja y el «Corte parcial», en pantalla, papel y reimpresión, salen en tres partes: «Efectivo», «Lo deposita Avoqado» (lo que

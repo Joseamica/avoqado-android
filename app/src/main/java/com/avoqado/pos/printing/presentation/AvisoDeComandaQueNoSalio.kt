@@ -65,19 +65,47 @@ class AvisoDeComandaViewModel @Inject constructor(
         viewModelScope.launch { avisos.collectLatest { if (it.isEmpty()) { delay(OLVIDO_MS); enfrente = null } } }
     }
 
-    fun seEnseno(aviso: EstadoDeComanda.NoSalio) { enfrente = aviso }
+    fun seEnseno(aviso: EstadoDeComanda.NoSalio) {
+        // La lista llega un instante después del toque: si se repinta la que él acaba de cantar o esconder, no vuelve a estar «enfrente».
+        if (!store.contiene(aviso) || ocultos.value.any { store.mismaComanda(it, aviso) }) return
+        if (enfrente?.let { store.mismaComanda(it, aviso) } != true) desdeCuando = reloj()
+        enfrente = aviso
+    }
+
+    /**
+     * Un doble toque: el primero resolvió la anterior y el segundo cae en ésta, que salió en el mismo lugar y nadie ha leído. No cuenta
+     * para quitarla de la vista; reimprimir sí se puede siempre.
+     */
+    private fun acabaDeSalir() = reloj() - desdeCuando < DOBLE_TOQUE_MS
+    private var desdeCuando = 0L
+    internal var reloj: () -> Long = { System.nanoTime() / 1_000_000 }
 
     /** La que estaba enfrente y ya no está entre las [pintadas] (la lista que se va a pintar); `null` = nada que avisar. */
     fun laQueSeFue(pintadas: List<EstadoDeComanda.NoSalio>): EstadoDeComanda.NoSalio? =
         enfrente?.takeIf { suya -> pintadas.isNotEmpty() && pintadas.none { store.mismaComanda(it, suya) } }
 
+    /**
+     * La que se pinta: la que ya tiene enfrente mientras siga sin salir; si no, la más vieja. Nunca «la primera» a secas: un «¡MARCHAR!»
+     * que seguía imprimiéndose entra a la lista en SU lugar, delante de la que él está leyendo (Codex r6 #1).
+     */
+    fun laQueSeVe(pintadas: List<EstadoDeComanda.NoSalio>): EstadoDeComanda.NoSalio? =
+        enfrente?.let { suya -> pintadas.firstOrNull { store.mismaComanda(it, suya) } } ?: pintadas.firstOrNull()
+
     fun verLaQueFalta() { enfrente = null }
 
     /** Tocar fuera o Atrás: la quita de la vista sin resolverla; la caja la sigue intentando. */
-    fun ocultar(visto: EstadoDeComanda.NoSalio) { enfrente = null; ocultos.value += visto }
+    fun ocultar(visto: EstadoDeComanda.NoSalio) {
+        if (acabaDeSalir()) return
+        enfrente = null
+        ocultos.value += visto
+    }
 
     /** Con el aviso que se PINTÓ: otra comanda pudo llegar entre que se vio y el toque. */
-    fun yaLaCante(visto: EstadoDeComanda.NoSalio) { enfrente = null; store.yaLaCante(visto) }
+    fun yaLaCante(visto: EstadoDeComanda.NoSalio) {
+        if (acabaDeSalir()) return
+        enfrente = null
+        store.yaLaCante(visto)
+    }
 
     fun volverAImprimir() {
         if (_reintentando.value) return
@@ -87,7 +115,10 @@ class AvisoDeComandaViewModel @Inject constructor(
         }
     }
 
-    private companion object { const val OLVIDO_MS = 60_000L }
+    private companion object {
+        const val OLVIDO_MS = 60_000L
+        const val DOBLE_TOQUE_MS = 500L
+    }
 }
 
 /**
@@ -95,9 +126,10 @@ class AvisoDeComandaViewModel @Inject constructor(
  * ser el de la otra sin que se notara (Codex r3 #1). Va COMPLETO (r4): es lo que se canta, y con los mismos productos da igual cuál ronda.
  */
 internal fun loQueTrae(aviso: EstadoDeComanda.NoSalio): String? {
-    return aviso.trabajo?.planes.orEmpty().flatMap { it.lines }
+    // Un renglón que va a dos estaciones se lee una vez; dos renglones distintos que se escriben igual, los dos (Codex r6 #2).
+    return aviso.trabajo?.planes.orEmpty().flatMap { it.lines }.distinct()
         .map { (listOf("${it.quantity}× ${it.productName}") + it.modifiers + listOfNotNull(it.notes)).joinToString(" ") }
-        .distinct().joinToString(", ").ifEmpty { null }
+        .joinToString(", ").ifEmpty { null }
 }
 
 /**
@@ -126,7 +158,7 @@ fun AvisoDeComandaEnElPlano(viewModel: AvisoDeComandaViewModel = hiltViewModel()
         )
         return
     }
-    avisos.firstOrNull()?.let {
+    viewModel.laQueSeVe(avisos)?.let {
         SideEffect { viewModel.seEnseno(it) }
         AvisoDeComandaQueNoSalio(
             aviso = it,

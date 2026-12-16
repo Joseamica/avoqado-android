@@ -96,6 +96,9 @@ class AvisoDeComandaEnElPlanoRealTest {
         return libreta
     }
 
+    /** Espera la entrada del aviso (crece: antes el toque no le atina al botón) y el medio segundo REAL en que un doble toque no cuenta. */
+    private fun ComposeUiTest.cantarla() { cuadros(); Thread.sleep(600); onNodeWithText("Ya la canté").performClick() }
+
     private fun ComposeUiTest.avisos(n: Int) { cuadros(); onAllNodesWithText("No salió la comanda de: Cocina · folio A1").assertCountEquals(n) }
 
     @Test fun `el plano avisa, y con dos rondas iguales Ya la cante resuelve la primera`() = runComposeUiTest {
@@ -107,7 +110,7 @@ class AvisoDeComandaEnElPlanoRealTest {
         avisos(1)
         onNode(hasText("Mesa 5\n2× Taco", substring = true)).assertExists()
         onNode(hasText("Hay otra comanda sin salir", substring = true)).assertExists()
-        onNodeWithText("Ya la canté").performClick()
+        cantarla()
         cuadros()
         assertEquals(listOf("Mesa 5 · Postres"), libreta.pendientes.value.map { it.trabajo?.orderType })
         avisos(1)
@@ -155,8 +158,7 @@ class AvisoDeComandaEnElPlanoRealTest {
         onNodeWithText("Ver la que falta").performClick()
         avisos(1)
         onNode(hasText("Mesa 8\n2× Flan", substring = true)).assertExists()
-        cuadros() // el aviso entra creciendo: antes de que termine, el toque de la prueba no le atina al botón de abajo
-        onNodeWithText("Ya la canté").performClick()
+        cantarla()
         avisos(0)
         assertEquals(emptyList(), libreta.pendientes.value)
     }
