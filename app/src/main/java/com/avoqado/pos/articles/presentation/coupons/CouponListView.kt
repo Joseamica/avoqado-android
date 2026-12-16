@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.coupons
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -21,7 +22,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ConfirmationNumber
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -339,7 +339,7 @@ private fun CouponRow(
                 }
             }
 
-            DropdownMenu(
+            AvoqadoDropdownMenu(
                 expanded = showMenu && hayMenu,
                 onDismissRequest = { showMenu = false },
             ) {

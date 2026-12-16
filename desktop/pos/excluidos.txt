@@ -34,7 +34,7 @@ com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: Came
 
 com/avoqado/pos/giftcards/presentation/CompartirLiga.kt # reemplazo: portapapeles de Windows | huella: 4777ca9b23e97480c02d8d9bf906dbbe776da54c2b57a4d9ec97d9344cda0e25
 
-com/avoqado/pos/giftcards/presentation/LectorHidDeLaVentana.kt # RULING-r3: ventana Android; Windows conserva PistolaDeLaVentana | huella: a44f307326b5633c575299878849613aeb6f52c5bb43830841a115a784ff1874
+com/avoqado/pos/giftcards/presentation/LectorHidDeLaVentana.kt # RULING-r3: ventana Android; Windows conserva PistolaDeLaVentana | huella: 578c752c7e1bff5df05ef5759dbbf3a1faae7ce437a9c1356789002ef1690ed3
 
 com/avoqado/pos/announcements/presentation/VisorDeFoto.kt # reemplazo: ComponentDialog y AbstractComposeView no existen en escritorio; allá es un Dialog de Compose a toda la ventana | huella: d4d14c1a22e98fd84c5f7a9c497c61270d633ddcdb09445d7a1111f1a5310f85
 

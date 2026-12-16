@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.modifiers
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.shrinkVertically
@@ -29,7 +30,6 @@ import androidx.compose.material.icons.filled.Tune
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -348,7 +348,7 @@ private fun ModifierGroupCard(
                             modifier = Modifier.size(if (denseMode) 14.dp else 16.dp),
                         )
 
-                        DropdownMenu(
+                        AvoqadoDropdownMenu(
                             expanded = showMenu && hayMenu,
                             onDismissRequest = { showMenu = false },
                         ) {

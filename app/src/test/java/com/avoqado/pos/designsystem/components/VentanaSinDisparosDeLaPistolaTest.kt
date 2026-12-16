@@ -221,6 +221,38 @@ class VentanaSinDisparosDeLaPistolaTest {
         assertEquals(0, veces)
     }
 
+    /** «Aceptar» un pedido en línea es esto: los minutos son botones. Codex r1 del código, #5: sin esta prueba se podía quitar el filtro. */
+    @Test fun `un disparo no aprieta el boton de un AlertDialog`() {
+        rule.setContent {
+            AvoqadoTheme {
+                AvoqadoAlertDialog(onDismissRequest = {}, confirmButton = { PrimaryButton(text = "15 min", onClick = { veces++ }) },
+                    text = { androidx.compose.material3.Text("Aceptar pedido") })
+            }
+        }
+        enfocar("15 min")
+        mandar(teclas("BEBIDAS-001", pausaMs = 3))
+        assertEquals(0, veces)
+        tocar("15 min")
+        assertEquals(1, veces)
+    }
+
+    /** El motivo del reembolso y «Quitar cliente»: un menú es un `Popup`, sin `Dialog` (Codex r1 del código, #2). */
+    @OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+    @Test fun `un disparo no elige el renglon de un menu`() {
+        rule.setContent {
+            AvoqadoTheme {
+                AvoqadoDropdownMenu(expanded = true, onDismissRequest = {}) {
+                    androidx.compose.material3.DropdownMenuItem(text = { androidx.compose.material3.Text("Cargo duplicado") }, onClick = { veces++ })
+                }
+            }
+        }
+        enfocar("Cargo duplicado")
+        rule.onNodeWithText("Cargo duplicado").performKeyInput { pressKey(androidx.compose.ui.input.key.Key.Enter) }
+        assertEquals(0, veces)
+        tocar("Cargo duplicado")
+        assertEquals(1, veces)
+    }
+
     /** Codex r1 #5: una pistola que termina con Tab + Enter, con el cursor en «Concepto»: Tab brinca a «Confirmar». */
     @Test fun `Tab y Enter desde un campo no aprietan el boton`() {
         var concepto by androidx.compose.runtime.mutableStateOf("")

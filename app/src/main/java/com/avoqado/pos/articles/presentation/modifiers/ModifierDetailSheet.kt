@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.modifiers
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -434,7 +435,7 @@ private fun UnitDropdownSelector(
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
-        ExposedDropdownMenu(
+        AvoqadoExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {

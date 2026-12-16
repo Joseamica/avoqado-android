@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.creditpacks
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.avoqado.pos.core.util.Plurales
 import androidx.compose.foundation.background
@@ -24,7 +25,6 @@ import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Schedule
 import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -343,7 +343,7 @@ private fun CreditPackCard(
                         )
                     }
 
-                    DropdownMenu(
+                    AvoqadoDropdownMenu(
                         expanded = showMenu && hayMenu,
                         onDismissRequest = { showMenu = false },
                     ) {

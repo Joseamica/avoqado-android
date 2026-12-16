@@ -21,7 +21,8 @@ import com.avoqado.pos.giftcards.domain.*
     var texto by remember(tarjeta, oferta.montoCents) { mutableStateOf(java.math.BigDecimal.valueOf(oferta.montoCents.toLong(), 2).toPlainString()) }
     val cents = runCatching { texto.toBigDecimal().movePointRight(2).intValueExact() }.getOrNull()
     val comprobando = resultado is DesenlaceDeCobro.Incierto || resultado is DesenlaceDeCobro.Reintentable
-    val protegerTeclasDeCobro = soloClicEnWindows && LocalEsEscritorio.current
+    // En ANDROID, nunca con Enter: en el mostrador esta hoja va en la ventana principal, que deja pasar uno suelto (hz:f28a005c:D9).
+    val protegerTeclasDeCobro = soloClicEnWindows || !LocalEsEscritorio.current
     Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.surface)) {
         AvoqadoFullscreenHeader(title = TextosDeTarjetas.MONTO_CON_SALDO, onNav = { if (!ocupado) onCerrar() },
             primaryActionText = TextosDeTarjetas.PAGAR_CON_SALDO,

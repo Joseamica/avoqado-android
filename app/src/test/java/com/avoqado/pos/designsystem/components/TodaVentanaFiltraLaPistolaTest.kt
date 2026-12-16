@@ -10,12 +10,14 @@ import org.junit.Test
  */
 class TodaVentanaFiltraLaPistolaTest {
     private val fuentes = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
-    private fun llamadas(nombre: String) = Regex("""(?<![A-Za-z])$nombre\(""")
+    private fun llamadas(nombre: String) = Regex("""(?<![A-Za-z])($nombre)\(""")
 
-    @Test fun `los avisos con botones usan el de la casa`() {
-        val sueltos = fuentes.filter { it.name != "AvoqadoAlertDialog.kt" }
-            .filter { f -> f.readLines().any { llamadas("(Basic)?AlertDialog").containsMatchIn(it) && !it.trimStart().startsWith("*") } }
-        assertEquals("usa AvoqadoAlertDialog", emptyList<String>(), sueltos.map { it.name })
+    @Test fun `los avisos, calendarios y menus usan los de la casa`() {
+        val sueltos = fuentes.filter { it.name != "VentanasDeMaterial.kt" }.filter { f ->
+            f.readLines().any { llamadas("(Basic)?AlertDialog|(Exposed)?DropdownMenu|DatePickerDialog|TimePickerDialog|Popup").containsMatchIn(it) }
+        }
+        // ReportsScreen abre el calendario de Android (no el de Material): sólo elige las fechas de un reporte.
+        assertEquals("usa los de VentanasDeMaterial.kt", listOf("ReportsScreen.kt"), sueltos.map { it.name })
     }
 
     @Test fun `quien abre su propia ventana pone el filtro`() {
