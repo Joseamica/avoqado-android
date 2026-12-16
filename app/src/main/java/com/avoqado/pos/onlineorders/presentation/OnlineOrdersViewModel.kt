@@ -1536,6 +1536,7 @@ class OnlineOrdersViewModel internal constructor(
                     origen = if (leido.isSuccess) origenConSaldo else origenSinSaldo, plataforma = plataforma,
                     renglones = leido.getOrNull()?.let { renglonesParaVer(productos, it.precios, it.saldoCents) }.orEmpty(),
                     esFolio = folio != null, venceA = folio?.acceptDeadlineAt,
+                    cliente = leido.getOrNull()?.cliente,
                     // D13: lo soltado hasta este instante ya lo contaba quien lo soltó (la copia o el servidor); lo de después, no. Y los
                     // pagos que trajo la MISMA respuesta del saldo (con red): un efectivo subido que esté ahí ya lo cuenta el saldo.
                     dineroConocido = conocido.copy(soltadasHasta = FoliosCobradosConTarjeta.secuencia(), pagosContados = leido.getOrNull()?.pagos))
@@ -1749,6 +1750,8 @@ data class CobroDePedido(
     val esFolio: Boolean = false,
     /** A3: la hora en que vence el folio, para decir «venció» o «se canceló» cuando el SERVIDOR rechaza el efectivo. */
     val venceA: java.time.Instant? = null,
+    /** hz:86fd7984:D2: la clienta ligada, de la misma lectura del saldo; null sin red o sin clienta. */
+    val cliente: com.avoqado.pos.onlineorders.domain.ClienteDelFolio? = null,
     /** 🔴 D13: la foto de la puerta del efectivo, tomada antes de leer el saldo (`abrirCobro`). */
     val dineroConocido: com.avoqado.pos.payment.domain.DineroConocido = com.avoqado.pos.payment.domain.DineroConocido.NADA,
 ) {

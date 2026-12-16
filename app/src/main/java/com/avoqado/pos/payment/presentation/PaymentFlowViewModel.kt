@@ -9811,6 +9811,8 @@ class PaymentFlowViewModel @Inject constructor(
         val cuentaPorReleer = (cuentaQueSeLiquida?.detalle?.id ?: createdOrderId?.takeIf { continuaVentaPartida && !cuentaDeTarjetas.value })
             ?.takeIf { reciboDeMesa == null && !esAbono && servidorLaTiene }
         val ordenDeLaComanda = createdOrderId
+        // hz:86fd7984:D3: el folio del ticket y de la pantalla de cocina, para que el papel de la comanda traiga el mismo.
+        val folioDeLaComanda = createdOrderNumber?.takeIf { it.isNotBlank() }
         val negocioDeLaComanda = secureStorage.venueId
         val venta = ventaEnCurso
         // hz:ffa5d034:D2: la comanda ya no vive en esta pantalla. Queda en disco desde aquí, espera al recibo y al cajón, y sigue
@@ -9818,7 +9820,7 @@ class PaymentFlowViewModel @Inject constructor(
         val papelDelCliente = kotlinx.coroutines.Job()
         if (maquinaDelTicket == null) {
             if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta, papelDelCliente)
-            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, negocioDeLaComanda, venta, esAbono, papelDelCliente)
+            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, folioDeLaComanda, negocioDeLaComanda, venta, esAbono, papelDelCliente)
         }
 
         viewModelScope.launch {
@@ -9881,7 +9883,7 @@ class PaymentFlowViewModel @Inject constructor(
         // Codex r4 #6: con tiempos, por el mismo camino que el carrito (un tiempo retenido no sale en papel hasta liberarlo).
         mandarACocina(
             com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas) ?: pedidoSinTiempos(lineas),
-            orderNumber = cuenta.detalle.id.takeLast(4), orderId = cuenta.detalle.id, venueId = venueId, servidorLaTiene = servidorLaTiene,
+            orderNumber = cuenta.detalle.orderNumber.ifBlank { cuenta.detalle.id.takeLast(4) }, orderId = cuenta.detalle.id, venueId = venueId, servidorLaTiene = servidorLaTiene,
             origenDelFolio = "sale:${cuenta.externalId}", venta = venta, esAbono = false, despuesDe = despuesDe,
         )
     }
@@ -9937,6 +9939,8 @@ class PaymentFlowViewModel @Inject constructor(
         origenDelFolio: String?,
         /** La orden, el negocio y la venta de ESTA comanda, fotografiados antes de lanzarla (Codex r10 #3). */
         orderId: String?,
+        /** El folio del SERVIDOR; null = venta sin red (todavía no tiene) o una respuesta que no lo trajo. */
+        folio: String?,
         venueId: String?,
         venta: Int,
         /** D6 de Flautas: el cobro fue un abono conocido (el servidor aún no arma la comanda de pantalla). */
@@ -9964,7 +9968,7 @@ class PaymentFlowViewModel @Inject constructor(
             },
         )
         mandarACocina(
-            pedidos, orderNumber = orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}", orderId = orderId, venueId = venueId,
+            pedidos, orderNumber = folio ?: orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}", orderId = orderId, venueId = venueId,
             servidorLaTiene = servidorLaTiene, origenDelFolio = origenDelFolio, venta = venta, esAbono = esAbono, despuesDe = despuesDe,
         )
     }
