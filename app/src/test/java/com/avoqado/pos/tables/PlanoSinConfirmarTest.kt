@@ -25,6 +25,7 @@ import com.avoqado.pos.tables.presentation.FUSIONAR_COBRO_SIN_SINCRONIZAR
 import com.avoqado.pos.tables.presentation.TableActionState
 import com.avoqado.pos.tables.presentation.TablesViewModel
 import com.avoqado.pos.tables.presentation.avisoDeLote
+import com.avoqado.pos.tables.presentation.textoDeCortesiaLote
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -128,7 +129,7 @@ class PlanoSinConfirmarTest {
     }
 
     @Test fun `lote de cortesia - una bien y otra sin confirmar - gris y no cuenta como fallida`() = runTest {
-        coEvery { repository.compWholeOrder(venue, "o1", any()) } returns Result.success(Unit)
+        coEvery { repository.compWholeOrder(venue, "o1", any()) } returns Result.success(Aplicado.AHORA)
         coEvery { repository.compWholeOrder(venue, "o2", any()) } answers { Result.failure(marcada()) }
         val subject = vm()
         try {
@@ -142,6 +143,30 @@ class PlanoSinConfirmarTest {
             assertTrue("aviso gris (fue ${subject.actionMessage.value})", subject.gris())
             coVerify(atLeast = 2) { repository.refresh(venue) } // la del lote y la del aviso
         } finally { subject.viewModelScope.cancel() }
+    }
+
+    /** hz:95925cb6:D2: sin red las dos cortesías quedan en la cola; el plano decía «2 cuentas de cortesía» con palomita. */
+    @Test fun `lote de cortesia sin red - se cuenta en la cola y el aviso sale gris, no como cortesia dada`() = runTest {
+        coEvery { repository.compWholeOrder(venue, any(), any()) } returns Result.success(Aplicado.AL_SINCRONIZAR)
+        val subject = vm()
+        try {
+            var enCola = -1
+            var resultado: Pair<Int, Int>? = null
+            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alEncolar = { enCola = it }) { ok, fail -> resultado = ok to fail }
+            advanceUntilIdle()
+            assertEquals(2, enCola)
+            assertEquals(0 to 0, resultado)
+            subject.avisoDeLote(textoDeCortesiaLote(0, enCola, 0), 0, enCola, null)
+            assertEquals("2 se aplicarán al sincronizar", subject.actionMessage.value)
+            assertTrue("gris", subject.actionEsAviso.value)
+            assertFalse(subject.actionIsError.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `el texto de la cortesia en lote no cuenta lo encolado como cortesia dada`() {
+        assertEquals("3 cuentas de cortesía", textoDeCortesiaLote(3, 0, 0))
+        assertEquals("1 cuentas de cortesía, 1 se aplicarán al sincronizar, 1 fallaron", textoDeCortesiaLote(1, 1, 1))
+        assertEquals("0 cuentas de cortesía, 1 fallaron", textoDeCortesiaLote(0, 0, 1))
     }
 
     @Test fun `anular en lote - un rechazo y una sin confirmar - gana el rechazo en rojo con su motivo`() = runTest {

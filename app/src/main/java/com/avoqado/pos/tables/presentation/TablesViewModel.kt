@@ -1097,24 +1097,26 @@ class TablesViewModel @Inject constructor(
         }
     }
 
-    /** Cortesía de la cuenta COMPLETA de cada mesa seleccionada. */
-    fun bulkCortesia(tables: List<DiningTable>, reason: String,
+    /** Cortesía de la cuenta COMPLETA de cada mesa seleccionada. hz:95925cb6:D2: [alEncolar] como en [bulkAsignar]. */
+    fun bulkCortesia(tables: List<DiningTable>, reason: String, alEncolar: (Int) -> Unit = {},
         /** hz:a3cf9914:D28: como en [bulkAnular]. */
         alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
         val vId = venueId ?: return
         viewModelScope.launch {
             var ok = 0
             var fail = 0
+            var enCola = 0
             var sinConfirmar: Throwable? = null
             tables.forEach { table ->
                 val order = table.primaryCheck ?: return@forEach
                 bloqueoDeSaldo(vId, setOf(order.id))?.let { fail++; return@forEach }
                 mutarCuenta(vId, setOf(order.id)) { repository.compWholeOrder(vId, order.id, reason) }.fold(
-                    onSuccess = { ok++ },
+                    onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
                     onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
                 )
             }
             repository.refresh(vId)
+            alEncolar(enCola)
             sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail)
         }
