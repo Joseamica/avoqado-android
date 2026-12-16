@@ -177,8 +177,8 @@ fun SplitPaymentSheet(
                         onConfirm = { parts ->
                             onConfirm(
                                 SplitConfig(
-                                    // La última persona paga todo lo que queda: es «Pagar», con sus mismos cuidados si otra caja abona.
-                                    type = if (parts == 1) SplitType.FULL_PAYMENT else SplitType.EQUAL_PARTS,
+                                    // También la última: la misma pantalla que las demás, con su importe puesto («Pagar» abre en $0.00).
+                                    type = SplitType.EQUAL_PARTS,
                                     numberOfParts = parts,
                                 ),
                             )
