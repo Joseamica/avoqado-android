@@ -294,6 +294,50 @@ class GuardaDeLaVentaTest {
         assertEquals("la comanda de A sale con la orden de A", "orden-A", ordenDeLaComanda.captured)
     }
 
+    // MARK: - hz:86fd7984:D3: la comanda lleva el folio del ticket y de la pantalla de cocina
+
+    private fun foliosDelPapelDeCocina(): List<String> {
+        val folios = mutableListOf<String>()
+        coVerify(atLeast = 0) {
+            comandaDispatcher.dispatch(any(), any(), capture(folios), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), omitirSinComanda = any())
+        }
+        return folios
+    }
+
+    private suspend fun cobrarEnEfectivoConFolio(folio: String?) {
+        coEvery { orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any()) } returns ordenCreada("orden-A", folio)
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } returns pagado()
+        vm.startPaymentFlow(dosCafes)
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        vm.processCashPayment(10_000)
+    }
+
+    @Test
+    fun `D3 la comanda en papel sale con el folio real de la venta`() = runTest {
+        cobrarEnEfectivoConFolio("ORD-0000000000200")
+        advanceUntilIdle()
+        assertEquals(listOf("ORD-0000000000200"), foliosDelPapelDeCocina())
+    }
+
+    @Test
+    fun `D3 sin folio del servidor la comanda cae al final del id como siempre`() = runTest {
+        cobrarEnEfectivoConFolio("  ")
+        advanceUntilIdle()
+        assertEquals(listOf("en-A"), foliosDelPapelDeCocina())
+    }
+
+    @Test
+    fun `D3 la comanda de la venta vieja conserva SU folio aunque empiece otra mientras imprimia`() = runTest {
+        val ticket = CompletableDeferred<Unit>()
+        coEvery { printerService.autoPrintReceipt(any()) } coAnswers { ticket.await() }
+        cobrarEnEfectivoConFolio("ORD-0000000000200")
+        advanceUntilIdle()
+        vm.startPaymentFlow(otroImporte(5_000)) // B limpia el folio de A
+        ticket.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("ORD-0000000000200"), foliosDelPapelDeCocina())
+    }
+
     // MARK: - N1: la orden de A que nace con B en pantalla se cancela por la vía durable, sin tocar B
 
     @Test

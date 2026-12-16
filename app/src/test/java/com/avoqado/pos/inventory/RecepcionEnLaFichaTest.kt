@@ -191,7 +191,7 @@ class RecepcionEnLaFichaTest {
         vm.selectPurchaseOrder(ordenDeDos)
         val respuesta = CompletableDeferred<Result<Unit>>()
         coEvery { repository.receivePurchaseOrder("po-1", otrasDos, false) } coAnswers { respuesta.await() }
-        coEvery { repository.updatePurchaseOrderStatus("po-2", "SENT") } returns Result.success(Unit)
+        coEvery { repository.updatePurchaseOrderStatus("po-2", "SENT", any(), any()) } returns Result.success(null)
 
         vm.receivePurchaseOrder("po-1", otrasDos)
         assertTrue(vm.recibiendo.value)

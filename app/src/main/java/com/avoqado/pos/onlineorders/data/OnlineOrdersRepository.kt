@@ -803,6 +803,9 @@ class OnlineOrdersRepository @Inject constructor(
                 estadoDeLaCuenta = orden.textoONulo("status"),
                 pagadoA = runCatching { ultimoCobro(orden) }.getOrNull(),
                 pagos = runCatching { pagosCompletados(orden) }.getOrNull(),
+                cliente = orden.textoONulo("customerId")?.let { id ->
+                    ClienteDelFolio(id, orden.textoONulo("customerDisplayName") ?: "Cliente sin nombre") // como `OrderDetail.clientaLigada`
+                },
             )
         }
     }
