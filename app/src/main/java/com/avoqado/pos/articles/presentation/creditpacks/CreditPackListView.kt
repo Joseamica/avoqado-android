@@ -23,7 +23,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -197,7 +197,7 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingPack?.let { pack ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingPack = null },
             title = {
                 Text(text = "Eliminar paquete")

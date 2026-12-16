@@ -1,0 +1,27 @@
+package com.avoqado.pos.designsystem.components
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/**
+ * hz:f28a005c:D9: cada `Dialog`, `AlertDialog` u hoja es otra ventana y sus teclas no pasan por `MainActivity`. La que nace sin el filtro
+ * deja que un disparo de la pistola apriete su botón, y nadie lo nota hasta que cobra solo.
+ */
+class TodaVentanaFiltraLaPistolaTest {
+    private val fuentes = File("src/main/java").walkTopDown().filter { it.extension == "kt" }.toList()
+    private fun llamadas(nombre: String) = Regex("""(?<![A-Za-z])$nombre\(""")
+
+    @Test fun `los avisos con botones usan el de la casa`() {
+        val sueltos = fuentes.filter { it.name != "AvoqadoAlertDialog.kt" }
+            .filter { f -> f.readLines().any { llamadas("(Basic)?AlertDialog").containsMatchIn(it) && !it.trimStart().startsWith("*") } }
+        assertEquals("usa AvoqadoAlertDialog", emptyList<String>(), sueltos.map { it.name })
+    }
+
+    @Test fun `quien abre su propia ventana pone el filtro`() {
+        val sinFiltro = fuentes.map { it.name to it.readText() }
+            .filter { (_, t) -> listOf("Dialog", "ModalBottomSheet").any { llamadas(it).containsMatchIn(t) } }
+            .filterNot { (_, t) -> "ImmersiveWindow()" in t || "SinDisparosDeLaPistola()" in t }
+        assertEquals(emptyList<String>(), sinFiltro.map { it.first })
+    }
+}

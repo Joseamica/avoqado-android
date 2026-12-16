@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.cart
 
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import androidx.compose.foundation.background
@@ -74,6 +75,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.sinTeclasDeClic
 import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.DiscountText
@@ -297,6 +299,7 @@ fun CartPanelView(
                                 DropdownMenu(
                                     expanded = showFulfillmentMenu,
                                     onDismissRequest = { showFulfillmentMenu = false },
+                                    modifier = Modifier.sinTeclasDeClic(!LocalEsEscritorio.current),   // otra ventana: el Enter de la pistola elegía el renglón
                                 ) {
                                     listOf(
                                         "DINE_IN" to "En tienda",
@@ -627,6 +630,7 @@ private fun CustomerHeader(
                 DropdownMenu(
                     expanded = showCustomerMenu,
                     onDismissRequest = { showCustomerMenu = false },
+                    modifier = Modifier.sinTeclasDeClic(!LocalEsEscritorio.current),   // otra ventana: el Enter de la pistola elegía el renglón
                 ) {
                     DropdownMenuItem(
                         text = { Text("Cambiar cliente") },
@@ -1137,7 +1141,7 @@ private fun PremioDeCartillaRow(
 ) {
     var confirmacion by remember { mutableStateOf<ConfirmacionSinPartes?>(null) }
     confirmacion?.let { c ->
-        androidx.compose.material3.AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { confirmacion = null },
             title = { Text(c.pregunta) },
             text = { Text(c.detalle) },

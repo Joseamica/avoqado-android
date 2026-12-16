@@ -23,7 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.LocalOffer
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -284,7 +284,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingProduct?.let { product ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingProduct = null },
             title = {
                 Text(text = "Eliminar producto")

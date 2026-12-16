@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -97,7 +97,7 @@ fun RescheduleSheet(
     pickingTime?.let { slot ->
         val initial = if (slot == TimeSlot.START) startTime else endTime
         val tps = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute)
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { pickingTime = null },
             title = { Text(if (slot == TimeSlot.START) "Hora de inicio" else "Hora de fin") },
             text = { TimePicker(state = tps) },

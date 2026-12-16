@@ -20,7 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Percent
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -190,7 +190,7 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingDiscount?.let { discount ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingDiscount = null },
             title = {
                 Text(text = "Eliminar descuento")

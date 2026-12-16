@@ -21,7 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Remove
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -281,7 +281,7 @@ fun AddWaitlistSheet(
                     initialMinute = time.minute,
                     is24Hour = true,
                 )
-                AlertDialog(
+                AvoqadoAlertDialog(
                     onDismissRequest = { showTimePicker = false },
                     title = { Text("Hora") },
                     text = { TimePicker(state = timeState) },

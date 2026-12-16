@@ -21,7 +21,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -187,7 +187,7 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingCategory?.let { category ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingCategory = null },
             title = {
                 Text(text = "Eliminar categoría")

@@ -20,7 +20,7 @@ import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.Print
 import androidx.compose.material.icons.filled.Usb
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -617,7 +617,7 @@ fun PrinterConfigContent(
 
     // Delete confirmation
     if (showDeleteConfirm) {
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
             title = { Text("Eliminar impresora?") },
             text = { Text("Esta acción no se puede deshacer.") },

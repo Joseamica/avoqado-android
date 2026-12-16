@@ -634,7 +634,8 @@ internal fun ModificarPagoPreparadoSheet(
         LaunchedEffect(Unit) { foco.requestFocus() }
         Column(
             Modifier.fillMaxWidth().focusRequester(foco).onPreviewKeyEvent { e ->
-                if (enWindows && e.key == Key.Escape) {
+                if (!enWindows) return@onPreviewKeyEvent false   // ver `montoConTecla`
+                if (e.key == Key.Escape) {
                     if (e.type == KeyEventType.KeyDown) onDismiss()
                     return@onPreviewKeyEvent true
                 }

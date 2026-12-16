@@ -4,7 +4,7 @@ import com.avoqado.pos.designsystem.components.BarreraDeAtajos
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -33,7 +33,7 @@ fun UnavailableProductDialog(
         .ifEmpty { product.limitingIngredient?.let { listOf(it) }.orEmpty() }
 
     BarreraDeAtajos()   // POS de Windows: con el diálogo encima, F12/F3 esperan
-    AlertDialog(
+    AvoqadoAlertDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
             TextButton(onClick = onDismiss) { Text("Entendido") }

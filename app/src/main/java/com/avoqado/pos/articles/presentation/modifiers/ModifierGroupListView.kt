@@ -26,7 +26,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenu
@@ -222,7 +222,7 @@ fun ModifierGroupListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingGroup?.let { group ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingGroup = null },
             title = {
                 Text(text = "Eliminar grupo de modificadores")
