@@ -260,7 +260,7 @@ class ReintentoDeComanda @Inject constructor(
          * impresora) y guardada aquí se lo taparía hasta que agreguen la nueva (Codex r2 #5, D28). Se pregunta por la fila de verdad, no
          * por el tipo de estación (r3 #2, r4 #2). En el primer despacho no: su fila sigue tomada, y al cerrarlo se borraría.
          */
-        laRescataSuFila: suspend (TicketPlan) -> Boolean = { false },
+        laRescataSuFila: (suspend (TicketPlan) -> Boolean)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -281,7 +281,7 @@ class ReintentoDeComanda @Inject constructor(
         val copiasDebidas = mutableMapOf<String?, Int>()
         // Un «¡MARCHAR!» no manda a pantallas: su hoja nunca es la de una fila.
         suspend fun seQuedoSinImpresora(r: ComandaPrinter.Result, copias: Map<String?, Int>) = r.skippedPlans.zip(r.skippedStations).forEach { (plan, estacion) ->
-            if (marcha == null && laRescataSuFila(plan)) return@forEach
+            if (marcha == null && laRescataSuFila?.invoke(plan) == true) return@forEach
             debidas[plan] = estacion
             copias[plan.stationId]?.let { copiasDebidas[plan.stationId] = it }
         }
@@ -421,7 +421,7 @@ class ReintentoDeComanda @Inject constructor(
         maxIntentos: Int = 1,
         /** Ver [insistir]. */
         seDebia: Boolean = false,
-        laRescataSuFila: suspend (TicketPlan) -> Boolean = { false },
+        laRescataSuFila: (suspend (TicketPlan) -> Boolean)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda = insistir(
         plans = trabajo.planes,

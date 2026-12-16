@@ -1500,10 +1500,11 @@ class ComandaDispatcherTest {
         defaultStationId = "st_b",
     )
 
-    /** La config vigente pasa a la de la OTRA sucursal después de la primera lectura (el mesero cambió de local). */
+    /** La config vigente pasa a la de la OTRA sucursal después de la primera lectura (el mesero cambió de local); la guardada es de cada una. */
     private fun laSucursalCambiaTrasLaPrimeraLectura() {
         var lecturas = 0
         every { printConfigRepository.getCurrentConfig() } answers { if (lecturas++ == 0) deA else deB }
+        coEvery { printConfigRepository.savedConfig("venue-1") } returns deA
     }
 
     /**
