@@ -437,7 +437,11 @@ class PendingGrantQueue @Inject constructor(
             DesenlaceDeEntrega.SIN_RED -> cambiar(fila.id) { it.copy(attempts = it.attempts + 1, primerFallo = null, ultimoFallo = null) }
             DesenlaceDeEntrega.REINTENTAR -> {
                 val ya = reloj()
-                cambiar(fila.id) { it.copy(attempts = it.attempts + 1, primerFallo = it.primerFallo ?: ya, ultimoFallo = ya) }
+                cambiar(fila.id) {
+                    // Sólo suma lo que de verdad se intentó: app cerrada, sin red o un cambio de hora empiezan la racha de nuevo (Codex r3).
+                    val sigue = it.ultimoFallo?.let { u -> ya - u in 0..HUECO_DE_LA_RACHA_MS } == true
+                    it.copy(attempts = it.attempts + 1, primerFallo = if (sigue) it.primerFallo else ya, ultimoFallo = ya)
+                }
             }
             DesenlaceDeEntrega.SESION_VENCIDA -> Unit
         }
@@ -671,6 +675,7 @@ class PendingGrantQueue @Inject constructor(
 
         /** Por tiempo y no por intentos: con el servidor fallando reintenta cada ~10 s (medido en la D3), y un reinicio corto no debe soltar. */
         internal const val SOLTAR_TRAS_MS = 5L * 60 * 1000
+        private const val HUECO_DE_LA_RACHA_MS = 2 * CADA_MS
 
         /** Media hora con red sin poder saber: ya no se espera en silencio. */
         internal const val DUDA_MS = 30L * 60 * 1000

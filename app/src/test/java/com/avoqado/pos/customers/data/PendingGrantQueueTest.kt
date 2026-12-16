@@ -1042,8 +1042,14 @@ class PendingGrantQueueTest {
         cola.entregarDeFicha(fila.id)
         assertEquals("quedarse sin red corta la racha", 1, cola.frenanElRelevo(venue))
 
-        ahora += PendingGrantQueue.SOLTAR_TRAS_MS
+        ahora += 6 * 60_000
         cola.entregarDeFicha(fila.id)
+        assertEquals("seis minutos con la app cerrada no son seis minutos fallando", 1, cola.frenanElRelevo(venue))
+        ahora -= 10 * 60_000
+        cola.entregarDeFicha(fila.id)
+        assertEquals("atrasar la hora empieza de nuevo", 1, cola.frenanElRelevo(venue))
+
+        repeat(5) { ahora += 60_000; cola.entregarDeFicha(fila.id) }
         assertEquals("ya no frena", 0, cola.frenanElRelevo(venue))
         assertEquals("pero sigue en la cola", PendingGrant.Estado.POR_ENTREGAR, cola.filas.value.single().estado)
         assertEquals("y cerrar sesión la sigue contando", 1, cola.bloqueantes(venue))
