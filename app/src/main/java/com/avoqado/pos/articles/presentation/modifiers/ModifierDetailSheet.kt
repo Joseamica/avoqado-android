@@ -230,7 +230,7 @@ fun ModifierDetailSheet(
 
                     // MARK: - Raw material search
                     Text(
-                        text = "Materia prima",
+                        text = "Insumo",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -240,7 +240,7 @@ fun ModifierDetailSheet(
                             materialSearchQuery = query
                             viewModel.searchRawMaterials(query)
                         },
-                        label = { Text("Buscar materia prima...") },
+                        label = { Text("Buscar insumo...") },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.Search,
@@ -345,7 +345,7 @@ fun ModifierDetailSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Quitar materia prima",
+                                        contentDescription = "Quitar insumo",
                                     )
                                 }
                             }
