@@ -181,6 +181,18 @@ internal fun motivoPorCobroEnColaDeCobros(efectivo: com.avoqado.pos.payment.data
 /** D45: la firma de una lectura cuya cola de COBROS no se pudo leer: nunca coincide con una firma leída (se vuelve a leer). */
 internal const val FIRMA_SIN_LEER = "sin-leer"
 
+/**
+ * Id y nombre del mesero dueño de la cuenta: el de la cuenta leída y, mientras carga, el que trae el plano. Sin esto la cuenta de otro
+ * mesero aceptaba un producto o un disparo de la pistola hasta que llegaba su detalle (hz:01dc5c72:D1, Codex r1 #3). PURA.
+ */
+internal fun duenoDeLaCuenta(check: OrderDetail?, sesion: TableSession.Active?,
+    mesas: List<com.avoqado.pos.tables.data.DiningTable>): Pair<String?, String?> {
+    if (check != null) return check.waiter?.id to check.waiter?.name
+    val ids = sesion?.idsDeLaOrden.orEmpty()
+    val enElPlano = mesas.firstNotNullOfOrNull { mesa -> mesa.openOrders.firstOrNull { it.id in ids } }
+    return enElPlano?.waiterId to enElPlano?.waiterName
+}
+
 /** Por qué no se cobra una cuenta sin artículos a la vista. D3 (11-nov, ensayo 27): sin leer la cuenta al día, este aparato no
  *  sabe qué tiene (la abrió otro y se fue la red); «no tiene cargos» hizo recapturar y el SERVIDOR sumó las dos rondas. */
 internal fun motivoSinArticulos(cuentaCompletaAqui: Boolean, cargando: Boolean): String = when {
@@ -358,8 +370,8 @@ class TableOrderViewModel @Inject constructor(
      * refuerza la regla de todos modos (403 TABLE_OWNED_BY_OTHER).
      */
     val readOnlyCheck: StateFlow<Boolean> =
-        combine(_check, repository.ownership) { check, ownership ->
-            ownership.isLockedForMe(check?.waiter?.id)
+        combine(_check, repository.ownership, tableSession.active, repository.tables) { check, ownership, sesion, mesas ->
+            ownership.isLockedForMe(duenoDeLaCuenta(check, sesion, mesas).first)
         }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, false)
 
     /**
@@ -378,8 +390,8 @@ class TableOrderViewModel @Inject constructor(
 
     /** Nombre del dueño para el banner "Mesa de {mesero} — solo lectura". */
     val lockOwnerName: StateFlow<String?> =
-        combine(_check, repository.ownership) { check, ownership ->
-            if (ownership.isLockedForMe(check?.waiter?.id)) check?.waiter?.name else null
+        combine(_check, repository.ownership, tableSession.active, repository.tables) { check, ownership, sesion, mesas ->
+            duenoDeLaCuenta(check, sesion, mesas).let { (id, nombre) -> nombre.takeIf { ownership.isLockedForMe(id) } }
         }.stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
 
     private val _isLoadingCheck = MutableStateFlow(false)

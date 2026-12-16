@@ -186,17 +186,23 @@ internal fun renglonesDelPapelSinRed(provisional: Boolean, enCola: List<com.avoq
 
 /**
  * hz:01dc5c72:D1: si un disparo de la pistola entra a la cuenta de la mesa. Con el cobro preparándose o abierto, no (el importe ya se
- * está congelando), ni por debajo de una ventana o un panel que tape la cuenta: el mesero no vería qué agregó. PURA.
+ * está congelando), ni por debajo de una ventana o un panel que tape la cuenta: el mesero no vería qué agregó. «Escanear» no es
+ * ventana ni excepción: con el reloj checador encima de él tampoco entra (Codex r1 #1). PURA.
  */
-internal fun disparoEntraALaCuenta(escanerAbierto: Boolean, cobroAbierto: Boolean, panelEncima: Boolean, ventanasAbiertas: Int): Boolean =
-    !cobroAbierto && (escanerAbierto || !panelEncima && ventanasAbiertas == 0)
+internal fun disparoEntraALaCuenta(cobroAbierto: Boolean, panelEncima: Boolean, ventanasAbiertas: Int): Boolean =
+    !cobroAbierto && !panelEncima && ventanasAbiertas == 0
 
 /**
  * Cuántas de las ventanas contadas no frenan el disparo, como en Cobrar: la ficha de opciones (en tableta cuenta una; en teléfono, la
- * hoja y su contenido) y el aviso que se quita solo («marcaba 0», «enviado»), que no deja nada por decidir. PURA.
+ * hoja y su contenido) y el aviso que se quita solo («marcaba 0», «enviado»), que no deja nada por decidir. Con su nota abierta la ficha
+ * cuenta una más y sí frena. PURA.
  */
 internal fun ventanasQueNoFrenan(fichaAbierta: Boolean, isTablet: Boolean, avisoPasajero: Boolean): Int =
     (if (!fichaAbierta) 0 else if (isTablet) 1 else 2) + (if (avisoPasajero) 1 else 0)
+
+/** Si la pistola leyó la etiqueta que la cámara acaba de leer: con cualquiera de sus dos lecturas (Codex r1 #4). PURA. */
+internal fun mismaEtiqueta(deLaCamara: String, leido: com.avoqado.pos.pos.data.CodigoLeido): Boolean =
+    deLaCamara.trim().let { it == leido.texto.trim() || it == leido.lecturaUs?.trim() }
 
 @Composable
 fun TableOrderScreen(
@@ -1115,10 +1121,9 @@ fun TableOrderScreen(
     // el código entraba a las dos (Codex d2 #1).
     val alDisparar by rememberUpdatedState<(com.avoqado.pos.pos.data.CodigoLeido) -> Unit> { leido ->
         val yaLoLeyoLaCamara = leidoPorLaCamara?.let { (codigo, cuando) ->
-            codigo.trim() == leido.texto.trim() && android.os.SystemClock.uptimeMillis() - cuando < 1_000
+            mismaEtiqueta(codigo, leido) && android.os.SystemClock.uptimeMillis() - cuando < 1_000
         } == true
         if (!yaLoLeyoLaCamara && disparoEntraALaCuenta(
-                escanerAbierto = showBarcodeScanner,
                 cobroAbierto = preparandoPago || showPayment || showSplitImporte,
                 // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
                 panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
