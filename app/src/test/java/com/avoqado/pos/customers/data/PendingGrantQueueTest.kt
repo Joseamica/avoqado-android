@@ -289,7 +289,7 @@ class PendingGrantQueueTest {
         q.anotarIntento("venta-1", IntentoDeCobro(IntentoDeCobro.Tipo.TARJETA, "req-1"))
         enLaSesion = "luis"
         val otra = reiniciar()
-        tarjeta("succeeded", paymentId = "pay-1")
+        tarjeta("COMPLETED", paymentId = "pay-1")
         entrega(201)
 
         otra.drenar()
@@ -999,7 +999,7 @@ class PendingGrantQueueTest {
 
         q.entregarDeFicha(fila.id)
 
-        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", false, fila.id, "firma-1", false) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", false, fila.id, "firma-1", false, "ana") }
     }
 
     @Test

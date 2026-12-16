@@ -114,8 +114,9 @@ data class PendingGrant(
     /** Desde cuándo, CON RED, no se sabe si se cobró. El tiempo sin red no cuenta. */
     val dudaDesde: Long? = null,
     /**
-     * hz:1f4cd856:D1: quien tenía la sesión en el último intento de cobro (o al abrirlo, si aún no hay). La entrega puede subir con la sesión de otra persona (sin red, cambio por PIN, sesión
-     * vencida): el servidor deja la venta a nombre de ésta. Null = fila de la app de antes: no se sabe y queda quien la sube.
+     * hz:1f4cd856:D1: quien tenía la sesión en el último intento de cobro (o al abrirlo, si aún no hay). La entrega puede subir con la
+     * sesión de otra persona (sin red, cambio por PIN, sesión vencida): el servidor deja la venta a nombre de ésta. Null = fila de la
+     * app de antes: no se sabe y queda quien la sube.
      */
     val vendedorId: String? = null,
 ) {
