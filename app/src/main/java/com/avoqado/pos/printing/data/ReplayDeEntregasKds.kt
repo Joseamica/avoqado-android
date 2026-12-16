@@ -135,6 +135,9 @@ class ReplayDeEntregasKds @Inject constructor(
                 Log.w(TAG, "No se pudieron leer las entregas pendientes: ${e.message}")
                 return
             }
+            // hz:811aac9b:D1 (Codex r1 #3): una estación cuya pantalla no contestó en esta pasada no se vuelve a esperar (hasta 3 s
+            // por fila); sus demás filas siguen como sin acuse. Así una pantalla quitada no atrasa las comandas de otra.
+            val calladas = mutableSetOf<String>()
             for (fila in filas) {
                 if (!sigueVigente(venueId)) return // las filas que faltan quedan SUSPENDIDAS: su sucursal las retoma
                 if (fila.creadaEnMillis >= arranqueDelProceso && fila.soltadaEnMillis == null) {
@@ -142,7 +145,7 @@ class ReplayDeEntregasKds @Inject constructor(
                     continue
                 }
                 try {
-                    reproducir(fila, venueId, ahora)
+                    reproducir(fila, venueId, ahora, calladas)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -154,7 +157,7 @@ class ReplayDeEntregasKds @Inject constructor(
         }
     }
 
-    private suspend fun reproducir(fila: EntregaKdsPendienteEntity, venueId: String, ahora: Long) {
+    private suspend fun reproducir(fila: EntregaKdsPendienteEntity, venueId: String, ahora: Long, calladas: MutableSet<String>) {
         if (fila.entregaId in yaSalieron) {
             dao.borrar(fila.entregaId) // si vuelve a tronar, se queda en el conjunto y el siguiente tic insiste
             yaSalieron.remove(fila.entregaId)
@@ -163,7 +166,9 @@ class ReplayDeEntregasKds @Inject constructor(
         // I4: una comanda de hace más de 8 h ya se resolvió (la cocina la preparó, alguien la cantó, el cliente se fue).
         // Imprimirla sola en la cocina manda comida que nadie pidió: se retira sin papel ni marca.
         val preparation = KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1
-        if (!preparation && ahora - fila.creadaEnMillis > VIGENCIA_MS) {
+        // hz:811aac9b:D1 (Codex r1 #2 y #3): la de preparación SIN papel sólo le lleva la tarjeta a la pantalla; también vence a las
+        // 8 h. Si no, una pantalla quitada las juntaba para siempre y una prendida al día siguiente revivía comandas ya cerradas.
+        if ((!preparation || sinPapelGuardado(fila)) && ahora - fila.creadaEnMillis > VIGENCIA_MS) {
             Log.w(TAG, "🗑️ ${fila.entregaId} tiene más de 8 h: se descarta sin imprimir")
             dao.borrar(fila.entregaId)
             return
@@ -186,7 +191,8 @@ class ReplayDeEntregasKds @Inject constructor(
             return
         }
         val reciente = ahora - fila.creadaEnMillis < VENTANA_REINTENTO_MS
-        if ((reciente || preparation) && entregaPorWifi.empujar(mensaje, ESPERA_PANTALLAS_MS)) {
+        val intenta = (reciente || preparation) && fila.stationId !in calladas
+        if (intenta && entregaPorWifi.empujar(mensaje, ESPERA_PANTALLAS_MS)) {
             Log.i(TAG, "📡 ${fila.entregaId} llegó a la pantalla")
             // M1: SÓLO se registra el acuse — un empuje sin acuse del replay nunca cuenta como fallo (ya lo cuenta el
             // envío en vivo de EntregaPorWifi.entregar; contarlo aquí también duplicaría la racha).
@@ -194,6 +200,7 @@ class ReplayDeEntregasKds @Inject constructor(
             dao.borrar(fila.entregaId)
             return
         }
+        if (intenta) calladas += fila.stationId
         // A retained course is visible on KDS, but never becomes a preparation ticket on paper.
         if (preparation && trabajo.planes.isEmpty()) return
         // nab17320 (nube, 17-nov; Codex r1–r4): las filas se leyeron AL EMPEZAR la pasada, y empujar otra fila o refrescar la config
@@ -227,7 +234,12 @@ class ReplayDeEntregasKds @Inject constructor(
                 // papel), y la marca esconde el folio ENTERO: sale en papel sin marca (duplicado, nunca pérdida).
                 if (!fila.sourceKey.startsWith("round:")) marcar(venueId, fila.sourceKey, fila.stationId, trabajo.orderNumber)
                 try {
-                    dao.borrar(fila.entregaId)
+                    // hz:811aac9b:D1: con preparación por producto la fila se queda, sin papel, para la pantalla apagada.
+                    if (KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1) {
+                        dao.soltarConTrabajo(fila.entregaId, entregaPorWifi.sinPapel(trabajo), System.currentTimeMillis())
+                    } else {
+                        dao.borrar(fila.entregaId)
+                    }
                 } catch (e: Throwable) {
                     yaSalieron += fila.entregaId // el papel ya salió: el siguiente tic sólo reintenta borrarla
                     throw e
@@ -250,6 +262,10 @@ class ReplayDeEntregasKds @Inject constructor(
             else -> Unit
         }
     }
+
+    /** ¿La fila ya no lleva papel (sólo le queda la tarjeta de la pantalla)? Ilegible cuenta como con papel: lo decide lo de abajo. */
+    private fun sinPapelGuardado(fila: EntregaKdsPendienteEntity): Boolean =
+        runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson).planes.isEmpty() }.getOrDefault(false)
 
     /** Otro ya lleva este papel, o ya salió, o alguien lo está cantando. */
     private fun papelResuelto(trabajo: TrabajoPendiente) =

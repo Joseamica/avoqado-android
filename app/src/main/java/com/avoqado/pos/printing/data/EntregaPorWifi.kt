@@ -116,10 +116,28 @@ class EntregaPorWifi @Inject constructor(
         return coroutineScope { pantallas.map { p -> async { cliente.entregar(p, mensaje, presupuesto) } }.awaitAll() }.any { it }
     }
 
-    /** Las filas de ESTE despacho ya se decidieron (el papel salió, o se decidió que no hacía falta): se borran. */
-    suspend fun cerrar(entregas: List<EntregaKds>) {
-        for (e in entregas) borrar(e)
+    /**
+     * Las filas de ESTE despacho ya se decidieron (el papel salió, o se decidió que no hacía falta): se borran. La de una comanda con
+     * preparación por producto se queda SIN papel y soltada, como la de la libreta ([quitarPapel]): su pantalla la prepara renglón por
+     * renglón y, si estaba apagada y la prenden sin internet, el replay se la entrega (hz:811aac9b:D1). Sólo [conservarPreparacion]
+     * (la venta se mandó sin red): con red el SERVIDOR ya la tiene y la pantalla la toma de ahí; guardarla además podía revivirle una
+     * comanda que el servidor ya cerró (Codex r1 #2).
+     */
+    suspend fun cerrar(entregas: List<EntregaKds>, conservarPreparacion: Boolean = false) {
+        for (e in entregas) {
+            val trabajo = e.trabajoDeRespaldo
+            if (!conservarPreparacion || e.mensaje.preparationVersion != 1 || trabajo == null) {
+                borrar(e)
+                continue
+            }
+            val id = requireNotNull(e.entregaId)
+            sinTumbar("No se pudo quitar el papel de la entrega $id") { dao.soltarConTrabajo(id, sinPapel(trabajo), System.currentTimeMillis()) }
+        }
     }
+
+    /** El trabajo de una fila que ya no lleva papel: sólo queda para la pantalla. */
+    internal fun sinPapel(trabajo: TrabajoPendiente): String =
+        json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = emptyList()))
 
     /**
      * Ronda 2 (N2): el despacho vivo terminó y el papel de estas NO salió — se quedan, SOLTADAS con su hora. El reloj de
@@ -153,7 +171,12 @@ class EntregaPorWifi @Inject constructor(
             for (fila in dao.delVenue(venueId)) {
                 val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() ?: continue
                 if (trabajo.orderNumber == orderNumber && trabajo.planes.isNotEmpty() && trabajo.planes.all { it in planes }) {
-                    dao.borrar(fila.entregaId)
+                    // hz:811aac9b:D1: la de preparación por producto se queda sin papel para su pantalla, como en [cerrar].
+                    if (KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1) {
+                        dao.soltarConTrabajo(fila.entregaId, sinPapel(trabajo), System.currentTimeMillis())
+                    } else {
+                        dao.borrar(fila.entregaId)
+                    }
                 }
             }
             cerrado = true
@@ -186,8 +209,7 @@ class EntregaPorWifi @Inject constructor(
                 val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() ?: continue
                 if (!papel.cubre(trabajo)) continue
                 anotar(papel)
-                val sinPapel = json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = emptyList()))
-                dao.soltarConTrabajo(fila.entregaId, sinPapel, System.currentTimeMillis())
+                dao.soltarConTrabajo(fila.entregaId, sinPapel(trabajo), System.currentTimeMillis())
             }
             hecho = true
         }

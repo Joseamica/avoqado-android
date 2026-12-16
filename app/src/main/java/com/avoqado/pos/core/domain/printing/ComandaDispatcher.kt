@@ -560,7 +560,7 @@ class ComandaDispatcher @Inject constructor(
                 alFaltar = apuntar,
                 alSalir = { salieron ->
                     val deRespaldo = decidido.respaldo.filter { id -> salieron.any { it.stationId == id } }
-                    cerrarLasQueSalieron(entregas, salieron) // antes que la marca: la fila es la que repite la hoja
+                    cerrarLasQueSalieron(entregas, salieron, sinRed = servidorLaTiene == false) // antes que la marca: la fila es la que repite la hoja
                     if (deRespaldo.isNotEmpty()) marcarPapelDeRespaldo(venueId, deRespaldo, config, origenDelFolio, orderNumber, noMarcar)
                 },
                 seDebia = seDebia,
@@ -572,7 +572,7 @@ class ComandaDispatcher @Inject constructor(
             soltarSinPapel(entregas, acusadas)
             throw e
         }
-        cerrarLasDecididas(entregas, acusadas, estado)
+        cerrarLasDecididas(entregas, acusadas, estado, sinRed = servidorLaTiene == false)
         return estado
     }
 
@@ -621,9 +621,9 @@ class ComandaDispatcher @Inject constructor(
      * (~1 min): si se reiniciaba en ese rato, la fila seguía con su papel y la cocina recibía la misma hoja dos veces. Deja lo mismo que
      * [cerrarLasDecididas] al final, sólo que antes.
      */
-    private suspend fun cerrarLasQueSalieron(entregas: List<EntregaKds>, salieron: List<TicketPlan>) {
+    private suspend fun cerrarLasQueSalieron(entregas: List<EntregaKds>, salieron: List<TicketPlan>, sinRed: Boolean) {
         val hechas = entregas.filter { e -> e.trabajoDeRespaldo?.planes?.let { it.isNotEmpty() && salieron.containsAll(it) } == true }
-        if (hechas.isNotEmpty()) entregaPorWifi?.cerrar(hechas)
+        if (hechas.isNotEmpty()) entregaPorWifi?.cerrar(hechas, conservarPreparacion = sinRed)
     }
 
     /**
@@ -634,11 +634,11 @@ class ComandaDispatcher @Inject constructor(
      * sale ([reintentar] → [EntregaPorWifi.cerrarPorPapel]). Ronda 2 (N2): además se SUELTA, para que el reloj del
      * replay la retome en este mismo proceso si la libreta la pierde (su única ranura la pisa otra falla).
      */
-    private suspend fun cerrarLasDecididas(entregas: List<EntregaKds>, acusadas: Set<String>, estado: EstadoDeComanda) {
+    private suspend fun cerrarLasDecididas(entregas: List<EntregaKds>, acusadas: Set<String>, estado: EstadoDeComanda, sinRed: Boolean) {
         val tronaron = (estado as? EstadoDeComanda.NoSalio)?.trabajo?.planes.orEmpty()
         val guardadas = entregas.filter { e -> e.trabajoDeRespaldo != null && e.mensaje.stationId !in acusadas }
         val (retenidas, decididas) = guardadas.partition { e -> e.trabajoDeRespaldo!!.planes.any { it in tronaron } }
-        if (decididas.isNotEmpty()) entregaPorWifi?.cerrar(decididas)
+        if (decididas.isNotEmpty()) entregaPorWifi?.cerrar(decididas, conservarPreparacion = sinRed)
         if (retenidas.isNotEmpty()) entregaPorWifi?.soltar(retenidas)
     }
 
