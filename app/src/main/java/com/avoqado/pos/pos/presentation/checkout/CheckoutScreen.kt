@@ -1956,7 +1956,7 @@ fun CheckoutScreen(
     LaunchedEffect(premioTocado?.clienteId, premioTocado?.venta, premioAbierto != null) {
         if (premioAbierto == null) { premioTocado = null; return@LaunchedEffect }
         val leida = cartViewModel.leerTarjetaDe(premioAbierto.clienteId)
-        premioTocado = premioAbierto.copy(lectura = leida)
+        premioTocado = premioTocado.conLectura(premioAbierto, leida)
         // El renglón se pone al día con lo que se acaba de leer (otra caja pudo usar uno; r1 #4, r2 #2).
         if (leida is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.Leida) {
             sellosViewModel.premiosLeidos(premioAbierto.clienteId, leida.tarjeta.pendingRewardsTotal ?: leida.tarjeta.rewardsToClaim.size)
@@ -3816,7 +3816,7 @@ private fun AvisoBuscandoCliente() {
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
 
 /** hz:797e1cc9:D2: de quién es el premio que la cajera tocó, en qué venta estaba y qué contestó el SERVIDOR (null = leyendo). */
-private data class PremioTocado(
+internal data class PremioTocado(
     val clienteId: String, val venta: String, val lectura: com.avoqado.pos.loyalty.data.LecturaDeTarjeta? = null,
 ) {
     /** Lo que enseña el aviso del escaneo; vacía mientras se lee o si no se pudo. El SERVIDOR no manda el nombre: lo pone la caja. */
@@ -3824,6 +3824,10 @@ private data class PremioTocado(
         ?: com.avoqado.pos.loyalty.data.WalletScanResponse(found = true))
         .copy(customer = com.avoqado.pos.loyalty.data.ScannedCustomer(clienteId, nombre))
 }
+
+/** La respuesta llena SÓLO el aviso que la pidió: uno que ya se cerró no revive con ella (Codex código r3 #1). PURA. */
+internal fun PremioTocado?.conLectura(pedido: PremioTocado, leida: com.avoqado.pos.loyalty.data.LecturaDeTarjeta): PremioTocado? =
+    if (this == pedido) pedido.copy(lectura = leida) else this
 
 /**
  * La tarjeta digital leída se liga a la venta sólo si la venta y su cliente siguen siendo los de cuando se escaneó (Codex, cliente en

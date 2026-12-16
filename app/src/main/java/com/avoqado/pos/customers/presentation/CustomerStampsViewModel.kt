@@ -142,13 +142,18 @@ class CustomerStampsViewModel @Inject constructor(
 
     /** hz:797e1cc9:D2: el total que acaba de contestar la lectura de su premio: el renglón lo dice ya, sin otra consulta que pueda fallar. */
     fun premiosLeidos(customerId: String, total: Int) {
-        if (customerId == clienteActual) _premiosPorCobrar.value = total
+        if (customerId != clienteActual) return
+        lecturasDePremio++
+        _premiosPorCobrar.value = total
     }
+    private var lecturasDePremio = 0
 
     private suspend fun recargar(customerId: String) {
+        val lecturasAlPedir = lecturasDePremio
         val r = repo.obtener(customerId, aunqueApagado = enElCarrito)
         if (customerId != clienteActual) return // respuesta tardía de otro cliente
-        r.onSuccess { _premiosPorCobrar.value = it?.pendingRewards ?: 0 }
+        // Si su premio se leyó mientras tanto, aquel total es más nuevo: éste no lo pisa (D2, Codex código r3 #3).
+        if (lecturasAlPedir == lecturasDePremio) r.onSuccess { _premiosPorCobrar.value = it?.pendingRewards ?: 0 }
         _estado.value = r.fold(
             onSuccess = { t ->
                 if (t == null) {

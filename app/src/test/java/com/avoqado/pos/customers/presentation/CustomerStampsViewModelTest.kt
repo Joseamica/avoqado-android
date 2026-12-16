@@ -123,6 +123,22 @@ class CustomerStampsViewModelTest {
     }
 
     @Test
+    fun `P1 una recarga pedida antes de leer su premio no regresa el conteo viejo, y la siguiente sí manda`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 2))
+        val v = vm(puede = false)
+        v.cargar("c1", enElCarrito = true)
+        val tarde = CompletableDeferred<Result<TarjetaDeSellos?>>()
+        coEvery { repo.obtener("c1", aunqueApagado = true) } coAnswers { tarde.await() }
+        v.cargar("c1", enElCarrito = true)
+        v.premiosLeidos("c1", 1)
+        tarde.complete(Result.success(tarjeta.copy(pendingRewards = 2)))
+        assertEquals(1, v.premiosPorCobrar.value)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 0))
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(0, v.premiosPorCobrar.value)
+    }
+
+    @Test
     fun `P1 quitar el producto con el aviso abierto deja la venta sin donde usar el premio, aunque el conteo siga`() {
         assertTrue(ventaAdmitePremio(CartState(items = listOf(cafe, otroImporte)), yaTieneOrden = false, emiteVale = false))
         assertFalse(ventaAdmitePremio(CartState(items = listOf(otroImporte)), yaTieneOrden = false, emiteVale = false))
