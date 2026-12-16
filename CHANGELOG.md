@@ -63,6 +63,9 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Pedidos en línea · el paquete de clases ya no sale en la comanda (ANDROID y WINDOWS, tarjeta hz:3a184f5b:D7).** Un pedido con un
+  paquete y algo que preparar imprime sólo lo que se prepara; si trae puros paquetes no sale papel.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cuentas · lo vendido sin internet sale solo al volver el WiFi (ANDROID y WINDOWS, tarjeta hz:6745134d:D2).** Con Más › Cuentas abierta,
   la lista se leía antes de que subieran las ventas guardadas en el aparato y no las enseñaba hasta jalarla. Ahora se vuelve a leer en cuanto
   el servidor confirma («Pagar después», efectivo y Mesas), con el mismo mecanismo de Ventas.

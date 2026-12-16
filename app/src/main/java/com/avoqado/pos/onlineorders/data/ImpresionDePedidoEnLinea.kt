@@ -173,9 +173,10 @@ class ImpresionDePedidoEnLinea internal constructor(
     private val fallosRecientes = ConcurrentHashMap<String, Long>()
 
     suspend fun imprimirSiToca(order: OnlineOrder, deviceId: String): ResultadoImpresion {
-        // Sin renglones no hay comanda que sacar: reclamar sólo retendría el pedido a otro aparato. R2-6: descansa como una que no salió
+        // Sin nada que preparar (ni renglones, o sólo paquetes) no hay comanda que sacar: reclamar sólo retendría el pedido a otro aparato.
+        // R2-6: descansa como una que no salió
         // (si no, el vigilante lo volvía a leer en cada sondeo).
-        if (order.items.isEmpty()) {
+        if (lineasDeComanda(order).isEmpty()) {
             descansar(order.orderId)
             return ResultadoImpresion.NoSalio
         }
@@ -355,8 +356,12 @@ private class PermisoDelReclamo(private val pedidoEn: Long, private val relojMon
     fun vencioSinEmpezar(): Boolean = vencio && !empezo
 }
 
-/** Los renglones del pedido como los entiende el ruteo por estación (`productId`/`categoryId` de S3; sin ellos ⇒ estación por defecto). */
-fun lineasDeComanda(order: OnlineOrder): List<RoutableItem> = order.items.mapIndexed { i, item ->
+/**
+ * Los renglones del pedido como los entiende el ruteo por estación (`productId`/`categoryId` de S3; sin ellos ⇒ estación por defecto).
+ * hz:3a184f5b:D7: un paquete de clases no se prepara, no va a la cocina. Se reconoce por su `creditPackId`, nunca por venir sin
+ * `productId`: un SERVIDOR viejo tampoco lo manda en un platillo.
+ */
+fun lineasDeComanda(order: OnlineOrder): List<RoutableItem> = order.items.filter { it.creditPackId == null }.mapIndexed { i, item ->
     RoutableItem(
         orderItemId = "${order.orderId}-$i",
         productId = item.productId,
