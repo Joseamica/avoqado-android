@@ -2427,4 +2427,86 @@ class ComandaDispatcherTest {
         assertEquals(listOf("st_cocina"), disco.alReabrir().single().planes.map { it.stationId })
         assertEquals(disco.alReabrir().single(), (avisos.single() as EstadoDeComanda.NoSalio).trabajo)
     }
+
+    /** Una venta de «Cobrar» que espera a que salga el recibo antes de mandar su comanda. */
+    private suspend fun kotlinx.coroutines.test.TestScope.cobrarYMientrasSaleElRecibo(
+        disco: DiscoDePrueba,
+        avisos: MutableList<EstadoDeComanda> = mutableListOf(),
+        pasa: () -> Unit,
+    ) {
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val recibo = kotlinx.coroutines.Job()
+        val job = dispatcher.despacharEnFondo(
+            "venue-1", "ORD-1",
+            listOf(ComandaDispatcher.Pedido(listOf(taco), "En tienda", hoja = ComandasPendientesStore(disco).hoja(), sinEstaciones = ticketLegado, omitirSinComanda = true)),
+            despuesDe = recibo, alCambiarEstado = { avisos += it },
+        )
+        pasa()
+        recibo.complete()
+        job.join()
+    }
+
+    /** Codex r3 #1: quitan la única impresora de cocina mientras sale el recibo. La hoja se sigue debiendo y se avisa: no es una tienda. */
+    @Test
+    fun `P1 quitar la impresora antes del primer intento no borra la hoja`() = runTest {
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            val planes = firstArg<List<TicketPlan>>()
+            ComandaPrinter.Result(planes.size, 0, planes.size, null, skippedStations = planes.map { "Cocina" }, skippedPlans = planes)
+        }
+        val disco = DiscoDePrueba()
+        val avisos = mutableListOf<EstadoDeComanda>()
+
+        cobrarYMientrasSaleElRecibo(disco, avisos) { conImpresoras() }
+
+        assertEquals(listOf("impresora:k1"), disco.alReabrir().single().planes.map { it.stationId })
+        assertEquals(false, (avisos.last() as EstadoDeComanda.NoSalio).sinImpresoraDeCocina)
+    }
+
+    /** Codex r3 #1: con dos impresoras, quitar una no cambia lo que ya se debía: el primer intento manda lo apartado, con sus copias. */
+    @Test
+    fun `P1 el primer intento manda lo mismo que se aparto`() = runTest {
+        conImpresoras(deCocina("k1", copias = 2), deCocina("k2"))
+        val planes = slot<List<TicketPlan>>()
+        val copias = slot<Map<String?, Int>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), capture(copias), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 2, printed = 2, skippedNoPrinter = 0, lastError = null)
+
+        cobrarYMientrasSaleElRecibo(DiscoDePrueba()) { conImpresoras(deCocina("k2")) }
+
+        assertEquals(listOf("impresora:k1", "impresora:k2"), planes.captured.map { it.stationId })
+        assertEquals(mapOf("impresora:k1" to 2, "impresora:k2" to 1), copias.captured)
+    }
+
+    /** Codex r3 #3: caja recién instalada, sin impresora propia. Las estaciones llegan mientras sale el recibo: la comanda sale en la suya. */
+    @Test
+    fun `P1 si las estaciones llegan mientras sale el recibo la comanda las usa`() = runTest {
+        conImpresoras()
+        val planes = slot<List<TicketPlan>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+
+        cobrarYMientrasSaleElRecibo(DiscoDePrueba()) { every { printConfigRepository.getCurrentConfig() } returns conEstaciones }
+
+        assertEquals("st_cocina", planes.captured.single().stationId)
+    }
+
+    /** Codex r3 #4: la copia de su sucursal no se deja leer y la caja ya cambió a otra: nunca sale por las estaciones de la otra. */
+    @Test
+    fun `P1 sin poder leer la config de su sucursal usa la que tenia al mandar, no la de otra`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        coEvery { printConfigRepository.savedConfig(any()) } throws IllegalStateException("caché ilegible")
+        coEvery { printConfigRepository.refreshConTope(any(), any()) } coAnswers {
+            every { printConfigRepository.getCurrentConfig() } returns PrintConfig(
+                stations = listOf(StationInfo(id = "st_de_otra", name = "Barra", printerId = "pr_9")), defaultStationId = "st_de_otra",
+            )
+        }
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val planes = slot<List<TicketPlan>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+
+        dispatcher.despacharEnFondo("venue-1", "ORD-1", dosTiempos(ComandasPendientesStore(DiscoDePrueba())).take(1)).join()
+
+        assertEquals("st_cocina", planes.captured.single().stationId)
+    }
 }
