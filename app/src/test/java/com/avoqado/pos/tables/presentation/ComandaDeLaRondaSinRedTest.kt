@@ -126,7 +126,7 @@ class ComandaDeLaRondaSinRedTest {
         mesa.sendRound(); advanceUntilIdle()
 
         val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()
-        verify { despachador.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any()) }
+        verify { despachador.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
         assertEquals(listOf("barra"), pedidos.flatten().flatMap { it.lines }.map { it.categoryId })
     }
 
@@ -312,6 +312,6 @@ class ComandaDeLaRondaSinRedTest {
         val despues = vm(keepSession = true)
         despues.loadCheck(); advanceUntilIdle()
 
-        verify(atLeast = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+        verify(atLeast = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 }

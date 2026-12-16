@@ -647,14 +647,18 @@ class ReintentoDeComandaRondaDeArregloTest {
         assertEquals(null, primera.trabajo)
     }
 
-    /** Codex r2 #5: guardar aquí el papel de una «sólo pantalla» le impedía a la pantalla, ya de vuelta, recibir la comanda. */
+    /**
+     * Codex r2 #5 y D28: a una estación con pantalla la rescata la fila de su entrega (la pantalla, o papel en otra impresora). Guardada
+     * aquí se lo taparía. Un «¡MARCHAR!» no manda a pantallas: ése sí se sigue debiendo.
+     */
     @Test
-    fun `el respaldo de una estacion solo pantalla no se queda debiendo`() = runTest {
-        val conRespaldo = PrintConfig(stations = listOf(StationInfo(id = "st_barra", name = "Barra", respaldoLocal = true)))
-
-        val estado = queContesta(sinImpresora(planBarra to "Barra"))
-            .insistir(listOf(planBarra), conRespaldo, "ORD-1", "En tienda", null, emptyMap(), maxIntentos = 1, seDebia = true) as EstadoDeComanda.NoSalio
-
-        assertEquals(null, estado.trabajo)
+    fun `una estacion con pantalla no se queda debiendo, salvo en un marchar`() = runTest {
+        for (barra in listOf(StationInfo("st_barra", "Barra", respaldoLocal = true), StationInfo("st_barra", "Barra", printerId = "pr_2", hasKitchenDisplay = true))) {
+            suspend fun trabajoDe(marcha: String?) = (queContesta(sinImpresora(planBarra to "Barra")).insistir(
+                listOf(planBarra), PrintConfig(stations = listOf(barra)), "ORD-1", "En tienda", null, emptyMap(), maxIntentos = 1, seDebia = true, marcha = marcha,
+            ) as EstadoDeComanda.NoSalio).trabajo
+            assertEquals(null, trabajoDe(marcha = null))
+            assertEquals(listOf(planBarra), trabajoDe(marcha = "Postres")?.planes)
+        }
     }
 }

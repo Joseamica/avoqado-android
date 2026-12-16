@@ -273,9 +273,10 @@ class ReintentoDeComanda @Inject constructor(
         )
         val debidas = LinkedHashMap<TicketPlan, String>() // plan → su estación
         val copiasDebidas = mutableMapOf<String?, Int>()
-        // Una «sólo pantalla» no: su papel lo rescata la fila de su entrega, y aquí guardada le taparía la pantalla (Codex r2 #5).
+        // Una estación con pantalla no: la fila de su entrega la rescata ya mismo (la pantalla, o papel en otra impresora), y guardada
+        // aquí se lo taparía hasta que agreguen la nueva (Codex r2 #5, D28). Un «¡MARCHAR!» no manda a pantallas: no tiene fila.
         fun seQuedoSinImpresora(r: ComandaPrinter.Result, copias: Map<String?, Int>) = r.skippedPlans.zip(r.skippedStations).forEach { (plan, estacion) ->
-            if (config.stations.any { it.id == plan.stationId && it.respaldoLocal }) return@forEach
+            if (marcha == null && config.stations.any { it.id == plan.stationId && (it.hasKitchenDisplay || it.respaldoLocal) }) return@forEach
             debidas[plan] = estacion
             copias[plan.stationId]?.let { copiasDebidas[plan.stationId] = it }
         }

@@ -2693,6 +2693,7 @@ class PaymentFlowViewModelTest {
         val sinImpresora = EstadoDeComanda.NoSalio(estaciones = listOf("Postres"), causa = "sin impresora", orderNumber = comandaX.orderNumber)
 
         viewModel.aplicarEstadoDeComanda(sinImpresora, comandaX.orderNumber)
+        assertTrue(storeDePendientes.guardar(comandaX)) // la deja el despachador, antes de avisar
         viewModel.aplicarEstadoDeComanda(comandaX, comandaX.orderNumber)
         advanceUntilIdle()
 
@@ -3212,7 +3213,7 @@ class PaymentFlowViewModelTest {
     private fun laImpresoraFallaSiempre() {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -3294,7 +3295,7 @@ class PaymentFlowViewModelTest {
     fun `una comanda que salio no deja aviso`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } returns ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         completarCobroEnEfectivo()
@@ -3411,7 +3412,7 @@ class PaymentFlowViewModelTest {
         var enManual = false
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             llamadas++
@@ -3447,7 +3448,7 @@ class PaymentFlowViewModelTest {
         var enManual = false
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             if (enManual) puertaDelManual.await()
@@ -3484,7 +3485,7 @@ class PaymentFlowViewModelTest {
         var llamadas = 0
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             llamadas++
@@ -3517,7 +3518,7 @@ class PaymentFlowViewModelTest {
         val planesMandados = mutableListOf<List<TicketPlan>>()
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             foliosMandados += thirdArg<String>()
@@ -3567,7 +3568,7 @@ class PaymentFlowViewModelTest {
     fun `P1 empezar otra venta NO borra una comanda que no salio`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -3602,7 +3603,7 @@ class PaymentFlowViewModelTest {
     fun `P1 una comanda que no salio queda guardada en el aparato, sin que nadie la guarde a mano`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -6766,7 +6767,7 @@ class PaymentFlowViewModelTest {
         )
         assertTrue(storeDePendientes.guardar(cursoQueNoSalio))
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
-        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
         coEvery {
             orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any())
@@ -6840,7 +6841,7 @@ class PaymentFlowViewModelTest {
     fun `P1 Ya la cante sobre el aviso de otra venta no resuelve la comanda de la libreta`() = runTest {
         assertTrue(storeDePendientes.guardar(comandaX))
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
-        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any()) } returns ComandaPrinter.Result(
+        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(
             attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null,
             skippedStations = listOf("Cocina"), failedPlans = emptyList(),
         )

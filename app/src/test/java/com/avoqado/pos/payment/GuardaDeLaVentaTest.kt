@@ -279,8 +279,8 @@ class GuardaDeLaVentaTest {
         coEvery { printerService.autoPrintReceipt(any()) } coAnswers { ticket.await() }
         val ordenDeLaComanda = slot<String?>()
         coEvery {
-            comandaDispatcher.dispatch(any(), any(), any(), any(), any(), any(), any(), captureNullable(ordenDeLaComanda), any(), any(), any(), any(), any(), any(), any(), omitirSinComanda = any())
-        } returns null
+            comandaDispatcher.despacharEnFondo(any(), any(), any(), captureNullable(ordenDeLaComanda), any(), any(), any(), any())
+        } returns kotlinx.coroutines.Job()
 
         vm.startPaymentFlow(dosCafes)
         vm.selectPaymentMethod(PaymentMethod.CASH)
