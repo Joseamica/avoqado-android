@@ -1783,6 +1783,7 @@ fun CheckoutScreen(
             // La tarjeta de un cliente leída antes de que el cajero eligiera otro no se aplica (abajo): no cierra nada (Codex r3 #1).
             val seAplica = result !is ScannedBarcodeResult.CustomerCardFound || tarjetaSigueVigente()
             if (seAplica) {
+                premioTocado = null // D2 (Codex código r2 #1): lo leído manda; el aviso del premio no se queda encima ni debajo
                 cartViewModel.cerrarHojas()
                 if (!isTablet && !abreLaFicha) selectedProduct = null
             }
@@ -1956,8 +1957,10 @@ fun CheckoutScreen(
         if (premioAbierto == null) { premioTocado = null; return@LaunchedEffect }
         val leida = cartViewModel.leerTarjetaDe(premioAbierto.clienteId)
         premioTocado = premioAbierto.copy(lectura = leida)
-        // El renglón se pone al día con lo que se acaba de leer (otra caja pudo usar uno; r1 #4).
-        if (leida is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.Leida) sellosViewModel.cargar(premioAbierto.clienteId, enElCarrito = true)
+        // El renglón se pone al día con lo que se acaba de leer (otra caja pudo usar uno; r1 #4, r2 #2).
+        if (leida is com.avoqado.pos.loyalty.data.LecturaDeTarjeta.Leida) {
+            sellosViewModel.premiosLeidos(premioAbierto.clienteId, leida.tarjeta.pendingRewardsTotal ?: leida.tarjeta.rewardsToClaim.size)
+        }
     }
 
     // Unknown barcode confirmation dialog

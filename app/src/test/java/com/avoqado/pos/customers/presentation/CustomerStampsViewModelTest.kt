@@ -112,6 +112,17 @@ class CustomerStampsViewModelTest {
     }
 
     @Test
+    fun `P1 al leer su premio el conteo toma el total del servidor, sólo de la clienta de ahora`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 2))
+        val v = vm(puede = false)
+        v.cargar("c1", enElCarrito = true)
+        v.premiosLeidos("c1", 1) // otra caja usó uno
+        assertEquals(1, v.premiosPorCobrar.value)
+        v.premiosLeidos("c2", 5) // respuesta de otra clienta
+        assertEquals(1, v.premiosPorCobrar.value)
+    }
+
+    @Test
     fun `P1 quitar el producto con el aviso abierto deja la venta sin donde usar el premio, aunque el conteo siga`() {
         assertTrue(ventaAdmitePremio(CartState(items = listOf(cafe, otroImporte)), yaTieneOrden = false, emiteVale = false))
         assertFalse(ventaAdmitePremio(CartState(items = listOf(otroImporte)), yaTieneOrden = false, emiteVale = false))
