@@ -7,8 +7,8 @@
   mesa, después de cobrar una parte, «Dividir» abre en «Partes iguales» con «Faltan por pagar» y el número que queda: $400 entre 4
   cobra $100 a cada quien (antes volvía a 2 y pedía $150). Si falta una persona, el botón dice «Cobrar lo que falta». El número se puede
   cambiar, y «Atrás» deja elegir otra forma. Cancelar o rechazar un cobro no lo baja; si lo que se debe cambió, o se sale al plano, se
-  vuelve a preguntar. De paso: con un pago preparado y sin registrar en la mesa, «En partes iguales» cobra la parte elegida (antes abría
-  el cobro por la cuenta entera), y ese pago preparado ya no se vuelve a ofrecer. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  vuelve a preguntar. De paso: con pagos preparados y sin registrar en la mesa, «En partes iguales» pide registrarlos o quitarlos primero,
+  igual que «Pagar» (antes abría el cobro por la cuenta entera). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
   salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
   hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una

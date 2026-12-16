@@ -1403,7 +1403,7 @@ fun TableOrderScreen(
             onPorArticulo = { showSplitModes = false; showSplitCheckDialog = true },
             onPartesIguales = {
                 showSplitModes = false
-                prepararPago {
+                if (viewModel.puedeDividirEnPartes()) prepararPago {
                     paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
                     if (paymentSeedCents <= 0) paymentSeedCents = viewModel.payableTotalCents
                     showBarcodeScanner = false

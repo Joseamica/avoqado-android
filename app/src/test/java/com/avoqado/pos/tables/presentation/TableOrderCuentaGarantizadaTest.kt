@@ -377,6 +377,20 @@ class TableOrderCuentaGarantizadaTest {
         } finally { old.complete(Result.failure(IOException("cleanup"))); subject.viewModelScope.cancel() }
     }
 
+    // hz:08ce1314:D1 (Codex r2 #2, r3 #1): el menú de la mesa se saltaba la regla que en «Pagar» esconde «Dividir cuenta».
+    @Test fun `con un pago preparado sin registrar la mesa no se divide y dice por que`() = runTest {
+        val subject = vm()
+        try {
+            val orden = session.current()!!.orderId
+            every { storage.leerPreparacionDeMesa("v-cuenta-garantizada", orden) } returns null
+            assertTrue(subject.puedeDividirEnPartes())
+            every { storage.leerPreparacionDeMesa("v-cuenta-garantizada", orden) } returns
+                com.avoqado.pos.payment.domain.PreparacionDeMesa().agregar(10_000, com.avoqado.pos.payment.domain.FormaPreparadaDeMesa.Efectivo(null))
+            assertFalse(subject.puedeDividirEnPartes())
+            assertEquals(MESA_CON_PAGOS_PREPARADOS, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `ACK por alias local invalida y refresco fallido no recupera garantia`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())

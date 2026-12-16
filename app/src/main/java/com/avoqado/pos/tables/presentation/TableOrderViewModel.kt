@@ -2373,6 +2373,18 @@ class TableOrderViewModel @Inject constructor(
 
     /** "Dividir la cuenta": same PAYING hand-off as Pagar, but the register
      *  auto-opens the split sheet on arrival. */
+    /**
+     * 🔴 DINERO (hz:08ce1314:D1). Dividir con pagos preparados cobraba a una persona y dejaba su preparado listo para cobrarse otra vez;
+     * retirarlo borraba el de otra que quizá ya pagó en otra terminal. No conviven: el mesero los registra o los quita primero.
+     */
+    internal fun puedeDividirEnPartes(): Boolean {
+        val vId = venueId ?: return true
+        val orden = tableSession.current()?.orderId ?: return true
+        val preparados = runCatching { secureStorage.leerPreparacionDeMesa(vId, orden)?.pagos?.isNotEmpty() == true }.getOrDefault(false)
+        if (preparados) showBlockedReason(MESA_CON_PAGOS_PREPARADOS)
+        return !preparados
+    }
+
     suspend fun preparePagar(openSplit: Boolean): Boolean {
         val ok = preparePagar()
         if (ok && openSplit) {

@@ -4020,16 +4020,6 @@ class PagoMixtoViewModelTest {
 
         assertEquals("CUSTOMAMOUNT", vm.splitType.value)
         assertEquals(30_000, (vm.state.value as PaymentFlowState.SelectingPaymentMethod).amount)
-
-        // Codex r2 #2: cobrada la parte, «Pagar» no vuelve a ofrecer el preparado a quien ya pagó.
-        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } returns
-            Result.success(OrderRepository.CashPayResult("p-parte", null, remainingBalanceCents = 70_000, orderPaymentStatus = "PARTIAL"))
-        vm.selectPaymentMethod(PaymentMethod.CASH)
-        vm.processCashPayment(30_000)
-        runCurrent()
-        assertEquals(1, storage.leerPreparacionDeMesa("venue-1", "orden-1")?.pagos?.size)
-        assertEquals(70_000, requireNotNull(vm.consumeCompletion()).remainingBalanceCents)
-        assertTrue(storage.leerPreparacionDeMesa("venue-1", "orden-1")?.pagos.isNullOrEmpty())
     }
 
     @Test fun `P1 abrir dentro de Dividir no cambia como cobra esa parte`() = runTest {
