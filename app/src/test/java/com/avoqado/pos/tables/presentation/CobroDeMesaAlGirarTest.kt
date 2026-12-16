@@ -55,7 +55,7 @@ class CobroDeMesaAlGirarTest {
         assertEquals("pidieron algo más: se vuelve a preguntar", null, cobro.personasQueFaltan(setOf("o1"), 35000))
         assertEquals("otra caja cobró de la misma cuenta", null, cobro.personasQueFaltan(setOf("o1"), 20000))
         assertEquals("otra cuenta de la mesa", null, cobro.personasQueFaltan(setOf("o2"), 30000))
-        cobro.anotarPago(PaymentCompletion(splitType = null, remainingBalanceCents = 30000, orderId = "o1", saldoConfirmado = false))
+        cobro.anotarPago(PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 30000, orderId = "o1", saldoConfirmado = false))
         assertEquals("salir con una tarjeta sin confirmar no borra el reparto", 3, cobro.personasQueFaltan(setOf("o1"), 30000))
         cobro.anotarPago(parte.copy(splitType = "CUSTOMAMOUNT", personasQueFaltan = null))
         assertEquals(null, cobro.personasQueFaltan(setOf("o1"), 30000))
