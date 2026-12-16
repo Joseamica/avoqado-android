@@ -39,7 +39,10 @@ class AvisoDeComandaEnElPlanoTest {
         override fun escribir(texto: String): Boolean { this.texto = texto; return true }
         override fun borrar() { texto = null }
     })
-    private val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
+    private val dispatcher = mockk<ComandaDispatcher> {
+        coEvery { refrescarConfig(any()) } just Runs
+        coEvery { canceladasDe(any()) } returns emptySet()
+    }
     /** Al primer uso, no al construir la prueba: `viewModelScope` necesita el Main que pone la regla. */
     private val vm by lazy { AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).also { it.reloj = { hora } } }
     private var hora = 10_000L
@@ -104,7 +107,7 @@ class AvisoDeComandaEnElPlanoTest {
     @Test
     fun `dos toques a Volver a imprimir mandan una sola hoja y el boton se ocupa mientras tanto`() = runTest {
         val impresora = CompletableDeferred<EstadoDeComanda>()
-        coEvery { dispatcher.reintentar(any(), any(), any()) } coAnswers { impresora.await() }
+        coEvery { dispatcher.reintentar(any(), any(), any(), any(), any(), any()) } coAnswers { impresora.await() }
         store.guardar(noSalio("A"))
         advanceUntilIdle()
 
@@ -115,7 +118,7 @@ class AvisoDeComandaEnElPlanoTest {
         impresora.complete(EstadoDeComanda.Salio)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { dispatcher.reintentar(any(), any(), any()) }
+        coVerify(exactly = 1) { dispatcher.reintentar(any(), any(), any(), any(), any(), any()) }
         assertFalse(vm.reintentando.value)
         assertNull("ya salió", vista())
     }
