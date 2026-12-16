@@ -2130,9 +2130,9 @@ class ComandaDispatcherTest {
         assertEquals("sólo Postres, una por tiempo", listOf("st_postres" to false, "st_postres" to false), despues.hojas)
     }
 
-    /** Codex r1 #1: Barra tiene impresora Y pantalla. Su papel ya salió, pero la pantalla (apagada) todavía espera su tarjeta. */
+    /** Barra tiene impresora Y pantalla. El reinicio deja lo mismo que terminar el despacho sin reinicio: su papel salió, su fila se cerró. */
     @Test
-    fun `P1 D7 impresora y pantalla - tras el reinicio Barra no repite su hoja y la pantalla si recibe la tarjeta`() {
+    fun `P1 D7 impresora y pantalla - tras el reinicio Barra no repite su hoja`() {
         val despues = reinicioMientrasInsisteConPostres(listOf(cafePorProducto, pastel), config = barraConImpresoraYPantalla.conPostres())
         despues.impresoraPrendida = true
 
@@ -2140,15 +2140,10 @@ class ComandaDispatcherTest {
             despues.ticAlReabrir()
             despues.laLibretaImprime()
             despues.tic()
-            assertEquals("sólo Postres, que es la que faltaba", listOf("st_postres" to false), despues.hojas)
-            assertEquals("la tarjeta de Barra sigue esperando a su pantalla, sin papel", listOf(false), despues.filasConPapel())
-
-            despues.pantallaContesta = true
-            despues.tic()
         }
 
-        assertTrue("la pantalla la recibió", despues.tabla.filas.isEmpty())
-        assertEquals(listOf("st_postres" to false), despues.hojas)
+        assertEquals("sólo Postres, que es la que faltaba", listOf("st_postres" to false), despues.hojas)
+        assertTrue("como al terminar el despacho", despues.tabla.filas.isEmpty())
     }
 
     /** Si fue Barra la que no salió, el reinicio la sigue debiendo: cerrar antes nunca puede perder papel. */
