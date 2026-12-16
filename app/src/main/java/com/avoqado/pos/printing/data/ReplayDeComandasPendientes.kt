@@ -95,8 +95,15 @@ class ReplayDeComandasPendientes @Inject constructor(
                 trabajo.venueId?.let { comandaDispatcher.refrescarConfig(it) }
                 // 🔴 Otra vez, DESPUÉS del refresco y de las anteriores, que pueden tardar (Codex D1 r1 #3, #5 y #6): una
                 // persona pudo resolverla («Ya la canté»), pudo vencer, o cambiaron de sucursal y la config ya es de otra.
-                if (!store.sigueVigente(trabajo)) continue
-                ultimo = intentarUna(trabajo)
+                // hz:d97109a2:D4: si el mesero está marchando ese mismo tiempo, su hoja ya lleva esto. El turno se pide ANTES de la última
+                // revisión: si la suya acaba de ocupar el lugar de ésta, aquí ya no está.
+                val turno = store.tomarMarcha(trabajo.llavesDeMarcha) ?: continue
+                try {
+                    if (!store.sigueVigente(trabajo)) continue
+                    ultimo = intentarUna(trabajo)
+                } finally {
+                    store.soltarMarcha(turno)
+                }
             }
             return ultimo
         } finally {
