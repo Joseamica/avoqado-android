@@ -59,6 +59,11 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **El ticket de una cuenta cobrada de un solo pago trae sus productos y su folio (ANDROID y WINDOWS, tarjeta hz:ea7cb746:D2).** Al cobrar
+  desde Más › Cuentas (o un pedido en línea en caja) el papel decía «1 Saldo pendiente» y los últimos 4 del id. Ahora trae productos,
+  descuento, propina, folio, «Recibido» y «Cambio»; también si un premio o una cortesía la dejó en $0. Lo vendido por peso dice sus kilos,
+  también en la precuenta y en el ticket que imprime la terminal. «Imprimir ticket» espera hasta 5 s si el internet está lento. Sin red o
+  sin respuesta del SERVIDOR sale el ticket de ese cobro, como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una comanda con nombre largo ya sale en rollos de 58 y 80 mm (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Si «Mesa 10 · ¡MARCHAR
   Plato fuerte!» (o el nombre de una cuenta) no cabía en un renglón, la hoja completa fallaba en cada intento. Ahora baja al siguiente.
 - **«¡Marchando…!» ya no sale si la cocina no imprimió (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Al tocar «¡MARCHAR!» en un
