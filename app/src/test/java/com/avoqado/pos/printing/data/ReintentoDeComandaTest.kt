@@ -114,6 +114,30 @@ class ReintentoDeComandaTest {
         job.cancel()
     }
 
+    /** Codex r5 #2: a Cocina le quitaron su impresora y Barra tronó. Mientras esperan su turno, en disco se siguen debiendo las dos. */
+    @Test
+    fun `P1 la hoja sin impresora no se borra del disco al esperar su turno`() = runTest {
+        val sut = queContesta(
+            ComandaPrinter.Result(
+                attempted = 2, printed = 0, skippedNoPrinter = 1, lastError = "apagada", failedStations = listOf("Barra"), failedPlans = listOf(planBarra),
+                skippedStations = listOf("Cocina"), skippedPlans = planes.filter { it.stationId == "st_cocina" },
+            ),
+        )
+        val guardado = mutableListOf<TrabajoPendiente>()
+
+        val job = launch {
+            sut.insistir(
+                planes, config, "ORD-1", "Mesa 5", null, emptyMap(), turno = TurnoDeTiempo(mutableSetOf()), seDebia = true,
+                alFaltar = { guardado += it },
+            )
+        }
+        testScheduler.runCurrent()
+
+        assertEquals(planes.toSet(), guardado.last().planes.toSet())
+        assertEquals(emptyList<String>(), guardado.last().saltadas)
+        job.cancel()
+    }
+
     @Test
     fun `algoSalio con una copia de dos`() = runTest {
         // Cocina sale en el primer intento; Barra truena las seis veces. El último resultado sólo lleva Barra (printed=0),

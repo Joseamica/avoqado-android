@@ -191,29 +191,24 @@ class ComandaDispatcher @Inject constructor(
         // un tiempo «sólo impresora» no tiene fila en disco, detenerlo sería perderlo.
         // hz:d97109a2:D4 (Codex r7 #6): las estaciones de SU sucursal, aunque la caja ya esté en otra. Si su copia no se deja leer, las
         // que la caja usaba al mandar esta comanda; nunca las de ahora, que ya pueden ser de la otra (hz:ffa5d034:D2, Codex r3 #4).
-        suspend fun laDeSuSucursal(): PrintConfig = venueId?.let { v ->
-            try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { alEmpezar }
-        } ?: printConfigRepository.getCurrentConfig()
-        var configDeLaRonda = configCongelada ?: try {
+        val configDeLaRonda = configCongelada ?: try {
             venueId?.let { printConfigRepository.refreshConTope(it) }
-            laDeSuSucursal()
+            venueId?.let { v ->
+                try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { alEmpezar }
+            } ?: printConfigRepository.getCurrentConfig()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             pedidos.forEach { trono(it, e) }
             return@launch
         }
-        if (despuesDe != null) {
-            // Cobrar: mientras salen el recibo y el cajón, la hoja ya está en disco por si la app se cierra. Es sólo un SEGURO: a qué
-            // impresora va se decide UNA vez, abajo, justo antes de imprimir, y eso lo reemplaza. Decidirlo aquí y usarlo después daba un
-            // hueco por cada cosa que cambiaba en medio (Codex r2 #4 y #7; r3 #1, #3 y #4; r4 #3, #5 y #6).
-            apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
-            despuesDe.join()
-            if (configCongelada == null) configDeLaRonda = laDeSuSucursal()
-        }
+        // Las estaciones y todo lo que se debe quedan fijos y en disco UNA vez, aquí, antes de esperar al recibo: si la app se cierra en
+        // medio, sale de ahí. Volver a decidirlo después de esperar dejaba dos hojas, o ninguna, de la misma venta (Codex r2 a r5). Un
+        // cambio que llega mientras sale el recibo cuenta como uno que llegó después de la venta.
         // ponytail: el refresco de arriba (1.5 s como mucho) queda fuera; si la app muere ahí, esa hoja no está.
-        apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
+        val teniaImpresora = apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
         val guardadasAntes = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configDeLaRonda)
+        despuesDe?.join()
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
         // borraría de la cocina. Esos folios no se marcan (papel Y pantalla: duplicado, nunca pérdida). Sin guardado previo no
@@ -248,6 +243,7 @@ class ComandaDispatcher @Inject constructor(
                     omitirSinComanda = pedido.omitirSinComanda,
                     alFaltar = pedido.hoja?.let { it::falta },
                     encabezado = pedido.encabezado,
+                    seDebia = teniaImpresora,
                 )
                 if (estado == null) pedido.hoja?.cerrar(EstadoDeComanda.Salio) // sus pantallas acusaron: no debe papel
             } catch (e: CancellationException) {
@@ -278,6 +274,9 @@ class ComandaDispatcher @Inject constructor(
     /**
      * hz:ffa5d034:D2: las hojas de TODOS los [pedidos] quedan en disco antes del primer intento y sin esperar al recibo ni al cajón. Una
      * estación «sólo pantalla» no entra: su rescate es la fila de su entrega por WiFi ([guardarLaRonda]).
+     *
+     * @return la caja tenía impresora de cocina, así que toda hoja tenía por dónde salir: si la quitan antes del primer intento, se
+     *   sigue debiendo (Codex r3 #1, r5 #2).
      */
     private fun apartarLasHojas(
         venueId: String?,
@@ -286,10 +285,10 @@ class ComandaDispatcher @Inject constructor(
         orderId: String?,
         reparteEnPantalla: Boolean,
         config: PrintConfig,
-    ) {
-        if (venueId == null) return
+    ): Boolean {
+        if (venueId == null) return false
         try {
-            if (sinImpresoraDeCocina(printerService.savedPrinters.value, config)) return // una tienda: no hay comanda que deber
+            if (sinImpresoraDeCocina(printerService.savedPrinters.value, config)) return false // una tienda: no hay comanda que deber
             for (pedido in pedidos) {
                 val hoja = pedido.hoja ?: continue
                 val (planes, copias) = if (pedido.vaACadaImpresora(config)) {
@@ -308,9 +307,11 @@ class ComandaDispatcher @Inject constructor(
                     ),
                 )
             }
+            return printerService.getPrinters(PrinterRole.KITCHEN).isNotEmpty()
         } catch (e: Exception) {
             // Apuntar nunca puede impedir que salga: se vuelve a apuntar antes del primer intento.
             Log.w(TAG, "No se pudieron apartar las hojas de $orderNumber: ${e.message}")
+            return false
         }
     }
 
@@ -461,6 +462,8 @@ class ComandaDispatcher @Inject constructor(
         alFaltar: ((TrabajoPendiente) -> Unit)? = null,
         /** El lugar de este tiempo en su ronda ([despacharEnFondo], hz:d97109a2:D6). `null` = insiste de corrido, como siempre. */
         turno: TurnoDeTiempo? = null,
+        /** [despacharEnFondo]: estas hojas ya se debían, y con impresora. Ver [ReintentoDeComanda.insistir]. */
+        seDebia: Boolean = false,
     ): EstadoDeComanda? {
         // Sin renglones no hay nada que imprimir — y nos ahorramos hasta el refresh, igual que el
         // mostrador, que salía antes de tocar la red. No es un guard de configuración: es que
@@ -553,6 +556,7 @@ class ComandaDispatcher @Inject constructor(
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
                 alFaltar = apuntar,
+                seDebia = seDebia,
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { soltarSinPapel(entregas, acusadas) }

@@ -20,7 +20,7 @@ import javax.inject.Singleton
 @Singleton
 class LoCancelado @Inject constructor(private val api: ApiService) {
 
-    /** Sin respuesta, las siguientes comandas de la misma pasada no esperan otra vez. */
+    /** Sin respuesta, la que sigue sale completa sin esperar otra vez. Corto: en cuanto el servidor vuelve, se le pregunta (Codex r5 #5). */
     @Volatile private var noPreguntarHasta = 0L
 
     suspend fun de(trabajo: TrabajoPendiente, ahora: Long = System.currentTimeMillis()): Set<String> {
@@ -42,7 +42,7 @@ class LoCancelado @Inject constructor(private val api: ApiService) {
     private companion object {
         const val TAG = "LoCancelado"
         const val TOPE_MS = 2_000L
-        const val DESCANSO_MS = 30_000L
+        const val DESCANSO_MS = 5_000L
 
         /** El del servidor. Una hoja con más renglones sale completa. */
         const val TOPE_DE_LLAVES = 300

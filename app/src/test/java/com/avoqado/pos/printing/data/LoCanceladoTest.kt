@@ -128,6 +128,9 @@ class LoCanceladoTest {
         val sut = LoCancelado(api)
         repeat(5) { sut.de(trabajo(), ahora = 1_000) }
         coVerify(exactly = 1) { api.comandasCanceladas(any(), any()) }
+
+        contesta("sync:r:1") // volvió: a los 5 s ya se le hace caso
+        assertEquals(setOf("sync:r:1"), sut.de(trabajo(), ahora = 6_000))
     }
 
     @Test

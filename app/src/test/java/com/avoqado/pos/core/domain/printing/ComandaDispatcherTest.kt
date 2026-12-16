@@ -2459,31 +2459,52 @@ class ComandaDispatcherTest {
     }
 
     /**
-     * Codex r2 #4, r3 #3, r4 #3 y #6: mientras sale el recibo llegan las estaciones (caja recién instalada, o la cocina que estaba
-     * inactiva). La comanda sale en la suya, y en disco queda UNA hoja, con ese destino: la de mientras era sólo un seguro.
+     * Codex r2 a r5: lo que se debe se decide y se guarda UNA vez, antes del recibo. Un cambio de estaciones que llega mientras sale cuenta
+     * como uno que llegó después de la venta: ni otra hoja ni otro destino.
      */
     @Test
-    fun `P1 a donde va la comanda se decide justo antes de imprimir`() = runTest {
-        for (alCobrar in listOf(sinEstaciones, soloEstacionInactiva)) {
-            every { printConfigRepository.getCurrentConfig() } returns alCobrar
-            val disco = DiscoDePrueba()
-            val enDisco = mutableListOf<List<String?>>()
-            val impresos = mutableListOf<String?>()
-            coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
-                impresos += firstArg<List<TicketPlan>>().map { it.stationId }
-                enDisco += disco.alReabrir().map { it.planes.single().stationId }
-                ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
-            }
-
-            cobrarYMientrasSaleElRecibo(disco) {
-                assertEquals("el seguro, por si la app se cierra", listOf("impresora:k1"), disco.alReabrir().single().planes.map { it.stationId })
-                every { printConfigRepository.getCurrentConfig() } returns conEstaciones
-            }
-
-            assertEquals(listOf<String?>("st_cocina"), impresos)
-            assertEquals(listOf(listOf<String?>("st_cocina")), enDisco)
-            assertEquals(emptyList<TrabajoPendiente>(), disco.alReabrir())
+    fun `P1 un cambio de estaciones mientras sale el recibo no cambia ni repite la hoja`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        val disco = DiscoDePrueba()
+        val impresos = mutableListOf<String?>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            impresos += firstArg<List<TicketPlan>>().map { it.stationId }
+            assertEquals(listOf("st_cocina"), disco.alReabrir().single().planes.map { it.stationId })
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
         }
+
+        cobrarYMientrasSaleElRecibo(disco) {
+            assertEquals(listOf("st_cocina"), disco.alReabrir().single().planes.map { it.stationId })
+            every { printConfigRepository.getCurrentConfig() } returns PrintConfig(
+                stations = listOf(StationInfo(id = "st_nueva", name = "Barra", printerId = "pr_9")), defaultStationId = "st_nueva",
+            )
+        }
+
+        assertEquals(listOf<String?>("st_cocina"), impresos)
+        assertEquals(emptyList<TrabajoPendiente>(), disco.alReabrir())
+    }
+
+    /** Codex r5 #3: lo de una estación «sólo pantalla» también queda en disco antes del recibo: si la app se cierra, lo rescata su fila. */
+    @Test
+    fun `P1 mientras sale el recibo la entrega a la pantalla ya esta guardada`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conBarraSoloPantalla
+        imprimeTodo(mutableListOf(), mutableListOf())
+        val tabla = EntregasEnMemoria()
+        val cliente = mockk<ClienteDeComandas> { coEvery { entregar(pantallaBarra, any(), any()) } returns true }
+        val despachador = despachadorConWifi(EntregaPorWifi(transporteLan, tabla, cliente))
+        despachador.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val recibo = kotlinx.coroutines.Job()
+
+        val job = despachador.despacharEnFondo(
+            "venue-1", "1234", listOf(ComandaDispatcher.Pedido(listOf(cafe), "En tienda")),
+            servidorLaTiene = false, origenDelFolio = "sale:ext-1", despuesDe = recibo,
+        )
+        assertEquals(setOf("sale:ext-1:st_barra|oi_2"), tabla.filas.keys.toSet())
+        coVerify(exactly = 0) { cliente.entregar(any(), any(), any()) }
+        recibo.complete()
+        job.join()
+
+        assertTrue(tabla.filas.isEmpty())
     }
 
     /** Codex r3 #4: la copia de su sucursal no se deja leer y la caja ya cambió a otra: nunca sale por las estaciones de la otra. */
