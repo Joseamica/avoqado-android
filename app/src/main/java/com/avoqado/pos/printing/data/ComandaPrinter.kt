@@ -35,9 +35,6 @@ private const val IMPRESORA_DE_LA_CAJA = "impresora:"
 
 fun esImpresoraDeLaCaja(stationId: String?): Boolean = stationId?.startsWith(IMPRESORA_DE_LA_CAJA) == true
 
-/** Como copias pendientes: lo que no lleva ruta sale en UNA hoja, en la primera impresora de cocina. Ver [enCadaImpresoraDeCocina]. */
-val UNA_HOJA_SIN_RUTA: Map<String?, Int> = mapOf(null to 1)
-
 /** La misma regla que `sinImpresoraDeCocina`: una estación «Sin comanda» no es cocina. */
 fun PrintConfig.sinEstacionesDeCocina() = stations.none { it.active && it.sendsComanda }
 
@@ -45,7 +42,7 @@ fun PrintConfig.sinEstacionesDeCocina() = stations.none { it.active && it.sendsC
  * hz:d97109a2:D3: en un negocio sin estaciones de cocina, lo que no lleva ruta va a TODAS las impresoras de cocina de la caja: la
  * primera, que es la que ya salía siempre, y las demás que tienen prendido «Imprimir comandas automáticamente». Cada una recibe su
  * propio plan, como si fuera una estación: así el reintento, «Volver a imprimir» y la libreta saben cuál falta sin nada nuevo.
- * Sólo ventas del POS: en línea y reparto piden [UNA_HOJA_SIN_RUTA].
+ * Vale para las ventas del POS, los pedidos en línea y los de reparto (hz:d97109a2:D7).
  * ponytail: una hoja por impresora; sus «Copias» no cuentan aquí porque son las mismas del ticket del cliente.
  */
 fun enCadaImpresoraDeCocina(plans: List<TicketPlan>, config: PrintConfig, printerService: PrinterService): List<TicketPlan> {
@@ -198,7 +195,25 @@ class ComandaPrinter @Inject constructor(
          * `printed` cuenta planes completos y por eso no basta para saber si ya hay papel en la cocina.
          */
         val hojas: Int = 0,
+        /** hz:d97109a2:D6: los planes que NO se intentaron porque su impresora está en `ocupadas` ([printComandas]). */
+        val detenidos: List<TicketPlan> = emptyList(),
+        /** hz:d97109a2:D6: las impresoras que tronaron en esta llamada, por sus señas ([senas]). */
+        val impresorasCaidas: Set<String> = emptySet(),
     ) {
+        /** Lo que salió aparte ([detenidos]), sumado a esto: los dos son el mismo intento de la misma comanda. */
+        operator fun plus(otro: Result) = Result(
+            attempted = attempted + otro.attempted,
+            printed = printed + otro.printed,
+            skippedNoPrinter = skippedNoPrinter + otro.skippedNoPrinter,
+            lastError = otro.lastError ?: lastError,
+            failedStations = failedStations + otro.failedStations,
+            skippedStations = skippedStations + otro.skippedStations,
+            failedPlans = failedPlans + otro.failedPlans,
+            skippedPlans = skippedPlans + otro.skippedPlans,
+            copiasPendientes = copiasPendientes + otro.copiasPendientes,
+            hojas = hojas + otro.hojas,
+        )
+
         val nothingPrinted: Boolean get() = printed == 0
         val partial: Boolean get() = printed in 1 until attempted
 
@@ -231,6 +246,11 @@ class ComandaPrinter @Inject constructor(
         copiasPendientes: Map<String?, Int> = emptyMap(),
         /** Líneas extra del ticket (pedido en línea). `null` = la comanda de siempre. */
         encabezado: List<String>? = null,
+        /**
+         * hz:d97109a2:D6: impresoras ([Result.impresorasCaidas]) que le deben papel a un tiempo ANTERIOR de la ronda. Aquí no se
+         * les manda nada: si una reviviera justo ahora, este tiempo saldría antes que aquél. Lo suyo vuelve en [Result.detenidos].
+         */
+        ocupadas: Set<String> = emptySet(),
     ): Result {
         // PEREZOSO a propósito: sólo se le pregunta al hardware por la integrada cuando la
         // config trae alguna impresora POS_INTERNAL — el resto de los venues no paga el bind.
@@ -257,7 +277,9 @@ class ComandaPrinter @Inject constructor(
         val skippedPlans = mutableListOf<TicketPlan>()
         val failedPlans = mutableListOf<TicketPlan>()
         val copiasQueFaltan = mutableMapOf<String?, Int>()
-        // Un reintento (trae copias pendientes) ya sabe a cuál va; en línea, reparto y lo guardado por una versión anterior piden UNA hoja.
+        val detenidos = mutableListOf<TicketPlan>()
+        val impresorasCaidas = mutableSetOf<String>()
+        // Un reintento (trae copias pendientes) ya sabe a cuál va, también el que guardó una versión anterior.
         val planes = if (copiasPendientes.isEmpty()) enCadaImpresoraDeCocina(plans, config, printerService) else plans
         for (plan in planes) {
             // La etiqueta se conoce ANTES de intentar imprimir, para que un fallo también
@@ -281,6 +303,10 @@ class ComandaPrinter @Inject constructor(
                     skippedPlans += plan
                     continue
                 }
+                if (printer.senas().any { it in ocupadas }) {
+                    detenidos += plan
+                    continue
+                }
                 // Las copias se cuentan UNA A UNA: si la tercera truena, el reintento tiene que
                 // mandar sólo la tercera, no las tres.
                 val aEntregar = copiasPendientes[plan.stationId] ?: resolved.copies
@@ -293,6 +319,7 @@ class ComandaPrinter @Inject constructor(
                     }
                 } catch (e: Exception) {
                     copiasQueFaltan[plan.stationId] = (aEntregar - entregadas).coerceAtLeast(1)
+                    impresorasCaidas += printer.senas()
                     throw e
                 }
                 printed++
@@ -319,7 +346,7 @@ class ComandaPrinter @Inject constructor(
             }
         }
         return Result(
-            attempted = planes.size,
+            attempted = planes.size - detenidos.size,
             printed = printed,
             skippedNoPrinter = skippedStations.size,
             lastError = lastError,
@@ -329,8 +356,16 @@ class ComandaPrinter @Inject constructor(
             skippedPlans = skippedPlans,
             copiasPendientes = copiasQueFaltan,
             hojas = hojas,
+            detenidos = detenidos,
+            impresorasCaidas = impresorasCaidas,
         )
     }
+
+    /**
+     * El aparato, no la estación: su dirección (dos estaciones pueden compartir impresora) y su registro (la app puede aprender su
+     * dirección nueva a media ronda). Con que coincida una, es la misma.
+     */
+    private fun SavedPrinter.senas() = setOf("$connectionType|${address.lowercase()}|${port ?: DEFAULT_PRINT_PORT}", "id|$id")
 
     /** "host:puerto" → host, con la misma regla que [toKitchenSavedPrinter]. */
     private fun hostDe(raw: String): String {

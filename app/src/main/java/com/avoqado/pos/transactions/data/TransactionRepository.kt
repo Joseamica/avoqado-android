@@ -135,7 +135,7 @@ class TransactionRepository @Inject constructor(
         enFondo: Boolean = false,
     ): Result<Unit> {
         val venueId = secureStorage.venueId
-            ?: return Result.failure(IllegalStateException("Sin venue activo"))
+            ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val token = secureStorage.accessToken
             ?: return Result.failure(IllegalStateException("Sin sesión"))
 

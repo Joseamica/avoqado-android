@@ -298,6 +298,7 @@ class ComandasPendientesStore @Inject constructor(
      * todos sus renglones a las MISMAS estaciones. Si no (movieron un platillo a otra cuenta, o cambió de estación), la vieja se queda
      * ENTERA: puede repetir un platillo, con su «ATRASADA» y su hora, como si las dos hubieran salido a tiempo. No la recortes: los
      * platillos iguales van sumados en un renglón y el aviso hablaría sólo de una parte (Codex r10).
+     * Sin estaciones pasa igual con la impresora que el gerente ya sacó de las comandas: lo que le faltaba se queda (Codex r12 #1).
      */
     fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
         synchronized(cerrojo) {
@@ -327,9 +328,8 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
-    /** Sin estaciones, la hoja completa sale en cada impresora de cocina: cubre lo que le faltaba a una de ellas (hz:d97109a2:D3). */
     private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
-        plan.lines.flatMap { it.orderItemIds }.map { plan.stationId.takeUnless(::esImpresoraDeLaCaja) to it }
+        plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it }
     }.toSet()
 
     /**

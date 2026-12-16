@@ -1056,7 +1056,7 @@ class ESCPOSPrinter(
         printDoubleDivider()
         setAlignment(TextAlignment.CENTER)
         val total = secciones.sumOf { it.renglones.size }
-        printLine("Total: $total ${if (total == 1) "artículo" else "artículos"}")
+        printLine("Total: $total ${if (total == 1) "producto" else "productos"}")
         cut()
         return getData()
     }
@@ -1075,7 +1075,7 @@ class ESCPOSPrinter(
         c.conto?.let { printLine("Contó: $it") }
         c.nota?.let { printLine("Nota: $it") }
         printDoubleDivider()
-        printTwoColumns("Artículo", "Diferencia")
+        printTwoColumns("Producto o insumo", "Diferencia")
         printDivider()
         for (r in c.renglones) {
             printTwoColumns(r.nombre, r.diferencia)
@@ -1114,7 +1114,7 @@ class ESCPOSPrinter(
         setAlignment(TextAlignment.LEFT)
         c.registro?.let { printLine("Registró: $it") }
         printDoubleDivider()
-        printLine("Artículo: ${c.articulo}")
+        printLine("Producto o insumo: ${c.articulo}")
         printLine("Cantidad: ${c.cantidad}")
         printLine("Motivo: ${c.motivo}")
         c.nota?.let { printLine("Nota: $it") }
@@ -1248,7 +1248,7 @@ class ESCPOSPrinter(
         printDivider()
 
         printTwoColumns("Columna izq", "Columna der")
-        printThreeColumns("1", "Artículo de prueba", "$99.00")
+        printThreeColumns("1", "Producto de prueba", "$99.00")
 
         printLine()
         printDivider()

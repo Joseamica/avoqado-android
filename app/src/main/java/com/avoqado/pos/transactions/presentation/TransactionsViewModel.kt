@@ -1135,7 +1135,7 @@ internal fun Transaction.toReceiptData(
     } else if (items.isNotEmpty()) {
         items.map { item ->
             ReceiptItem(
-                name = item.productName.ifEmpty { "Artículo" },
+                name = item.productName.ifEmpty { "Producto" },
                 quantity = item.quantity,
                 unitPrice = cents(item.unitPrice),
                 // D41 «C»: con la cortesía sumada, lo que el SERVIDOR dice que pinta el renglón (la de Mesas a su bruto); si no, su total.

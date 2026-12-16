@@ -369,7 +369,7 @@ private val faqItems = listOf(
     ),
     FaqItem(
         question = "¿Cómo agrego un producto?",
-        answer = "Ve a Mas > Articulos > Productos y toca el boton \"+\" para crear un nuevo producto con nombre, precio y categoria.",
+        answer = "Ve a Más > Catálogo > Productos y toca el botón \"+\" para crear un nuevo producto con nombre, precio y categoria.",
     ),
     FaqItem(
         question = "¿Cómo configuro la terminal de pago?",

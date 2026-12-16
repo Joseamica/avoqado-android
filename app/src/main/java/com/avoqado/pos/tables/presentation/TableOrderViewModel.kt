@@ -90,7 +90,7 @@ internal fun payableCents(fromCheckCents: Int, queuedCents: Int, sessionTotalCen
 internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptItem> = items.map {
     fun cents(v: Double) = round(v * 100).toInt()
     ReceiptItem(
-        name = it.productName ?: "Artículo",
+        name = it.productName ?: "Producto",
         quantity = it.quantity,
         unitPrice = cents(it.unitPrice),
         totalPrice = cents(it.total),
@@ -1244,7 +1244,7 @@ class TableOrderViewModel @Inject constructor(
         // D55: lo que se está mandando lo decide «Enviar»; se borra sólo lo demás y se dice qué quedó (Codex r1 #1).
         val (enVuelo, nuevos) = _pending.value.partition { vaEnLaRonda(it.item.id) }
         pendingLines = enVuelo
-        if (nuevos.isNotEmpty() || enVuelo.isEmpty()) showMessage("Artículos sin enviar borrados")
+        if (nuevos.isNotEmpty() || enVuelo.isEmpty()) showMessage("Productos sin enviar borrados")
         if (enVuelo.isNotEmpty()) showBlockedReason(RENGLON_EN_VUELO)
     }
 
@@ -2033,11 +2033,11 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        if (!requireOnline("la cortesía de un artículo enviado")) return
+        if (!requireOnline("la cortesía de un producto enviado")) return
         viewModelScope.launch {
             mutarCuenta(vId, session) { mutar { repository.compItem(vId, session.orderId, itemId, reason)  }}.fold(
                 onSuccess = {
-                    showMessage("Artículo de cortesía — $reason")
+                    showMessage("Producto de cortesía — $reason")
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
@@ -2851,9 +2851,9 @@ class TableOrderViewModel @Inject constructor(
             mutarCuenta(vId, session) { mutar { repository.splitOrder(vId, session.orderId, refs)  }}.fold(
                 onSuccess = {
                     showMessage(if (offline) {
-                        "Cuenta separada — ${itemIds.size} artículo(s); se sincroniza al volver la señal"
+                        "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)}; se sincroniza al volver la señal"
                     } else {
-                        "Cuenta separada — ${itemIds.size} artículo(s) movidos"
+                        "Cuenta separada — ${com.avoqado.pos.core.util.Plurales.articulos(itemIds.size)} a la cuenta nueva"
                     })
                     repository.refresh(vId)
                 },
@@ -2958,7 +2958,7 @@ class TableOrderViewModel @Inject constructor(
         fun retenida(line: PendingLine) = line.item.serviceCourse?.preparationVersion == 1 && line.item.serviceCourse?.kind == "STANDARD"
         if (_check.value?.items?.none { it.productId != null } != false &&
             _queued.value.none { it.item.type is CartItemType.ProductItem && !retenida(it) }) {
-            showMessage("No hay artículos enviados para reimprimir")
+            showMessage("No hay productos enviados para reimprimir")
             return
         }
         viewModelScope.launch {
@@ -3010,7 +3010,7 @@ class TableOrderViewModel @Inject constructor(
                 when {
                     confirmadasSinConexion > 0 -> showSinRed(REIMPRIMIR_RONDA_SIN_CONEXION)
                     rondaPorLlegar -> showMessage(REIMPRIMIR_RONDA_POR_LLEGAR)
-                    else -> showMessage("No hay artículos enviados para reimprimir")
+                    else -> showMessage("No hay productos enviados para reimprimir")
                 }
                 return@launch
             }
@@ -3050,7 +3050,7 @@ class TableOrderViewModel @Inject constructor(
                             // D18: la línea de la cuenta no trae la categoría; sale del catálogo guardado, como en la
                             // primera impresión (el carrito la toma de `product.categoryId`).
                             categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } },
-                            productName = item.productName ?: "Artículo",
+                            productName = item.productName ?: "Producto",
                             quantity = item.quantity,
                             modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
                             notes = item.notes,
@@ -3140,7 +3140,7 @@ class TableOrderViewModel @Inject constructor(
                 }
                 // Codex r4: todo lo que quedaba era de una ronda que el SERVIDOR rechazó a media reimpresión. No es la impresora.
                 intentadas == 0 && sinImpresora == 0 && rechazadas > 0 ->
-                    showMessage("No hay artículos enviados para reimprimir")
+                    showMessage("No hay productos enviados para reimprimir")
                 // «No lleva comanda»: todo lo enviado es de estaciones sin comanda. No es un error.
                 intentadas == 0 && sinImpresora == 0 && sinComanda > 0 ->
                     showMessage(com.avoqado.pos.printing.data.EstadoDeComanda.SinComanda.MENSAJE)
@@ -3154,7 +3154,7 @@ class TableOrderViewModel @Inject constructor(
                 sinImpresora > 0 && ultimoError == null ->
                     showError(
                         "No se reimprimió: no hay impresora para esas estaciones",
-                        conAviso("Configúralas en Más → Impresoras, o asígnale una impresora de cocina al local."),
+                        conAviso("Configúralas en Más → Impresoras, o asígnale una impresora de cocina a la sucursal."),
                     )
                 else ->
                     showError(
@@ -3178,7 +3178,7 @@ class TableOrderViewModel @Inject constructor(
         val deLaCuenta = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
         val enCola = porSincronizarDelTiempo(course)
         if (deLaCuenta.isEmpty() && enCola.isEmpty()) {
-            showMessage("No hay artículos en ese tiempo")
+            showMessage("No hay productos en ese tiempo")
             return
         }
         val courseItems = deLaCuenta.map { item ->
@@ -3186,7 +3186,7 @@ class TableOrderViewModel @Inject constructor(
                 orderItemId = llaveEnCocina(item.id, item.externalId),
                 productId = item.productId,
                 categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
-                productName = item.productName ?: "Artículo",
+                productName = item.productName ?: "Producto",
                 quantity = item.quantity,
                 modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
                 notes = item.notes,
@@ -3320,7 +3320,7 @@ class TableOrderViewModel @Inject constructor(
         val courseItems = _check.value?.items?.filter { it.course == course && it.productId != null }.orEmpty() +
             porSincronizarDelTiempo(course).map { com.avoqado.pos.tables.data.comoRenglonDeLaCuenta(it) }
         if (courseItems.isEmpty()) {
-            showMessage("No hay artículos en ese tiempo")
+            showMessage("No hay productos en ese tiempo")
             return
         }
         val copies = try {
@@ -3330,7 +3330,7 @@ class TableOrderViewModel @Inject constructor(
         } catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         pendingLines = _pending.value + copies
         _selectedCourse.value = course
-        showMessage("${copies.sumOf { it.item.quantity }} artículo(s) repetidos en ${course ?: "Inmediato"}")
+        showMessage(copies.sumOf { it.item.quantity }.let { n -> "${com.avoqado.pos.core.util.Plurales.articulos(n)} ${if (n == 1) "repetido" else "repetidos"} en ${course ?: "Inmediato"}" })
     }
 
     /** GET sólo para el documento: no acredita el cheque, el draft ni el saldo de cobro. */

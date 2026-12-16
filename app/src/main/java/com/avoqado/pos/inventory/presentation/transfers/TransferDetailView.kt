@@ -148,7 +148,7 @@ fun TransferDetailView(
                             modifier = Modifier.weight(1f),
                         )
                         InfoCard(
-                            label = "Artículos",
+                            label = "Productos",
                             value = "${transfer.totalItems}",
                             modifier = Modifier.weight(1f),
                         )
@@ -190,7 +190,7 @@ fun TransferDetailView(
                             ),
                     ) {
                         Text(
-                            text = "Artículo",
+                            text = "Producto",
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -5051,6 +5051,27 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(110_000), vm.state.value)
     }
 
+    /** D27: una cuenta que no se reparte (sin el reparto de mesa) cobra como Cobrar: ahí no sale [PaymentFlowViewModel.avisoDePropina]. */
+    @Test fun `P1 D27 en una cuenta sin reparto, un vale con propina no registra ni la borra hasta confirmar`() = runTest {
+        val vm = modelo(pidePropina = true)
+        abrir(vm, desdeMesa = false)
+        runCurrent()
+        vm.submitTip(10_000)
+        val vale = TenderTypeOption("pago-vale", 1, "Vale", false, "OTHER", false, "MORE", 0)
+        vm.confirmManualChoice(ManualPaymentChoice.Tender(vale))
+        runCurrent()
+
+        assertNull("el aviso es de la pantalla, no el de la mesa", vm.avisoDePropina.value)
+        assertEquals(10_000, vm.buildPaymentContext().tipCents)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(110_000), vm.state.value)
+        assertTrue(reservas.isEmpty())
+
+        vm.confirmManualChoice(ManualPaymentChoice.Tender(vale, sinPropina = true))
+        runCurrent()
+        assertEquals(0, vm.buildPaymentContext().tipCents)
+        assertTrue("${vm.state.value}", vm.state.value !is PaymentFlowState.SelectingPaymentMethod)
+    }
+
     @Test fun `P1 quitar la propina cobra la parte por el mismo vale una sola vez`() = runTest {
         val vm = modelo(pidePropina = true)
         abrir(vm, semilla = 25_000, detalle = cuenta(total = 25_000, falta = 25_000))

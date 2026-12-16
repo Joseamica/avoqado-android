@@ -98,7 +98,7 @@ fun VenueSwitcherSheet(
             },
             title = { Text("Carrito en progreso") },
             text = {
-                Text("Tienes $cartItemCount artículo${if (cartItemCount == 1) "" else "s"} en el carrito ($cartTotal). ¿Qué deseas hacer?")
+                Text("Tienes $cartItemCount producto${if (cartItemCount == 1) "" else "s"} en el carrito ($cartTotal). ¿Qué deseas hacer?")
             },
             confirmButton = {
                 TextButton(onClick = {

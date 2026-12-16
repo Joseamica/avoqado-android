@@ -665,7 +665,7 @@ fun MoreMenuScreen(
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.LocalOffer,
-                        label = "Artículos",
+                        label = "Catálogo",
                         onClick = { showArticles = true },
                     ),
                 )
@@ -1194,6 +1194,7 @@ fun MoreMenuScreen(
             versionDeLaApp = com.avoqado.pos.BuildConfig.VERSION_NAME,
             esSunmi = com.avoqado.pos.settings.ajustes.esSunmi(),
             delAparato = delAparato,
+            tieneCamara = remember { com.avoqado.pos.pos.presentation.scanner.hayCamara(context) },
         )
         val contenidos = ContenidosDelPos(
             propinas = DestinoDeAjuste.Pagina(contenido = { c ->

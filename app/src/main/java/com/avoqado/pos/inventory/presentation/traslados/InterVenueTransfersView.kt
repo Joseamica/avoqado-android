@@ -585,7 +585,7 @@ private fun CreateTrasladoContent(viewModel: InterVenueTransfersViewModel) {
                     Text("Entra como", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     PickerField(
                         value = destinationMaterials.firstOrNull { it.id == line.destinationRawMaterialId }?.name
-                            ?: "Selecciona el insumo local",
+                            ?: "Selecciona el insumo de tu sucursal",
                         onClick = { materialPicker = index to false },
                     )
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -645,7 +645,7 @@ private fun CreateTrasladoContent(viewModel: InterVenueTransfersViewModel) {
             material.id to "${material.name}$stock"
         }
         OptionPickerDialog(
-            title = if (isSource) "Insumo del origen" else "Insumo local (entra como)",
+            title = if (isSource) "Insumo del origen" else "Insumo de tu sucursal (entra como)",
             options = options,
             onDismiss = { materialPicker = null },
             onSelect = { id ->

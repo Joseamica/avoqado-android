@@ -172,7 +172,7 @@ fun ProductDetailView(
     }
 
     AvoqadoFullScreenModal(
-        title = if (product == null) "Nuevo artículo" else "Editar artículo",
+        title = if (product == null) "Nuevo producto" else "Editar producto",
         onDismiss = onDismiss,
         primaryActionText = if (product == null) "Crear" else "Guardar",
         onPrimaryAction = { onSave() },
@@ -180,7 +180,7 @@ fun ProductDetailView(
         primaryActionDisabledReason = when {
             isSaving || abiertaSinConexion -> null
             !puedeGuardar -> accionDeGuardar.motivo
-            else -> "Ponle nombre al artículo"
+            else -> "Ponle nombre al producto"
         },
     ) {
         LazyColumn(
@@ -228,7 +228,7 @@ fun ProductDetailView(
                             Text("Nombre")
                         },
                         placeholder = {
-                            Text("Nombre del artículo *")
+                            Text("Nombre del producto *")
                         },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -372,7 +372,7 @@ fun ProductDetailView(
                 SectionCard(title = "INVENTARIO") {
                     SwitchRow(
                         label = "Rastrear inventario",
-                        subtitle = "Controla existencias de este artículo",
+                        subtitle = "Controla existencias de este producto",
                         checked = trackInventory,
                         onCheckedChange = { trackInventory = it },
                     )
@@ -389,7 +389,7 @@ fun ProductDetailView(
                         if (inventoryMethod == InventoryMethod.RECIPE) {
                             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                             Text(
-                                text = "La receta se configura después de crear el artículo desde la sección de inventario",
+                                text = "La receta se configura después de crear el producto desde la sección de inventario",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -456,7 +456,7 @@ fun ProductDetailView(
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = { showDeleteDialog = true }, enabled = !abiertaSinConexion) {
                             Text(
-                                text = "Eliminar artículo",
+                                text = "Eliminar producto",
                                 color = if (abiertaSinConexion) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             )
                         }
@@ -473,8 +473,8 @@ fun ProductDetailView(
     if (showDeleteDialog && product != null) {
         AlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Eliminar artículo") },
-            text = { Text("Esta acción no se puede deshacer. El artículo será eliminado permanentemente.") },
+            title = { Text("Eliminar producto") },
+            text = { Text("Esta acción no se puede deshacer. El producto será eliminado permanentemente.") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteProduct(product.id)
