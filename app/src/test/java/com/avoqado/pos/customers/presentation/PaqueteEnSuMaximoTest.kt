@@ -13,6 +13,8 @@ import io.mockk.every
 import io.mockk.mockk
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -92,10 +94,10 @@ class PaqueteEnSuMaximoTest {
         assertEquals(emptySet<String>(), saldo.paquetesEnSuMaximo)
     }
 
-    private fun viewModel(repo: ArticlesRepository): CustomerCreditsViewModel {
+    private fun viewModel(repo: ArticlesRepository, puedeVerPaquetes: Boolean = true): CustomerCreditsViewModel {
         val roles: RoleManager = mockk()
         every { roles.canManageCustomers } returns true
-        every { roles.canReadCreditPacks } returns true
+        every { roles.canReadCreditPacks } returns puedeVerPaquetes
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
         every { repo.vaciarSiCambioLaSesion() } returns false
         return CustomerCreditsViewModel(repo, mockk<PendingGrantQueue>(relaxed = true), roles)
@@ -180,6 +182,57 @@ class PaqueteEnSuMaximoTest {
         advanceUntilIdle()
 
         assertEquals(MaximoDeLaClienta("cli-1", setOf("bienvenida")), vm.paquetesEnSuMaximo.value)
+    }
+
+    @Test
+    fun `P1 sin red la lista de paquetes no queda como leida, y al reintentar si`() = runTest {
+        val repo: ArticlesRepository = mockk()
+        coEvery { repo.fetchCustomerCredits("cli-1", false) } returns null
+        coEvery { repo.fetchCreditPacks(any()) } returnsMany listOf(Result.failure(java.io.IOException("sin red")), Result.success(Unit))
+
+        val vm = viewModel(repo)
+        assertEquals(CustomerCreditsViewModel.Lista.CARGANDO, vm.lista.value)
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        assertEquals(CustomerCreditsViewModel.Lista.FALLO, vm.lista.value)
+
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        assertEquals(CustomerCreditsViewModel.Lista.LEIDA, vm.lista.value)
+    }
+
+    @Test
+    fun `P1 Codex r1 #5 - la lectura anterior de la lista que llega tarde no pisa a la nueva`() = runTest {
+        val tardia = CompletableDeferred<Result<Unit>>()
+        val repo: ArticlesRepository = mockk()
+        coEvery { repo.fetchCustomerCredits("cli-1", false) } returns SaldoDelCliente(emptyList(), emptySet())
+        var vez = 0
+        coEvery { repo.fetchCreditPacks(any()) } coAnswers {
+            // Como la red de verdad: cancelar la lectura no detiene la petición, que contesta su fallo después.
+            if (vez++ == 0) withContext(NonCancellable) { tardia.await() } else Result.success(Unit)
+        }
+
+        val vm = viewModel(repo)
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+        tardia.complete(Result.failure(java.io.IOException("tarde")))
+        advanceUntilIdle()
+
+        assertEquals(CustomerCreditsViewModel.Lista.LEIDA, vm.lista.value)
+    }
+
+    @Test
+    fun `P1 Codex r1 #4 - sin permiso de ver paquetes no se da por leida`() = runTest {
+        val repo: ArticlesRepository = mockk()
+        coEvery { repo.fetchCustomerCredits("cli-1", false) } returns null
+
+        val vm = viewModel(repo, puedeVerPaquetes = false)
+        vm.abrirVenta("cli-1")
+        advanceUntilIdle()
+
+        assertEquals(CustomerCreditsViewModel.Lista.SIN_PERMISO, vm.lista.value)
     }
 
     @Test
@@ -277,6 +330,37 @@ class PaqueteEnSuMaximoTest {
         carga.join()
 
         assertFalse(escribio)
+    }
+
+    @Test
+    fun `P1 hz-1f4cd856 Codex r3 #3 - la lista que pidio Articulos y llega tarde no borra el paquete que ya se ve`() = runBlocking {
+        val primeraEnCamino = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val vez = java.util.concurrent.atomic.AtomicInteger()
+        fun respuesta(cuerpo: String) = Response.Builder().request(Request.Builder().url("http://x/").build()).protocol(Protocol.HTTP_1_1)
+            .code(200).message("OK").body(cuerpo.toResponseBody("application/json".toMediaType())).build()
+        val red = mockk<OkHttpClient> {
+            every { newCall(any()) } returns mockk<Call> {
+                every { execute() } answers {
+                    if (vez.getAndIncrement() == 0) {
+                        primeraEnCamino.countDown(); soltar.await(); respuesta("""{"success":true,"data":[]}""")
+                    } else {
+                        respuesta("""{"success":true,"data":[{"id":"diez","name":"10 clases","price":500.0}]}""")
+                    }
+                }
+            }
+        }
+        val storage = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" }
+        val repo = ArticlesRepository(storage, red, mockk(relaxed = true))
+
+        val deArticulos = launch(Dispatchers.Default) { repo.fetchCreditPacks() }
+        primeraEnCamino.await()
+        repo.fetchCreditPacks()
+        assertEquals(listOf("diez"), repo.creditPacks.value.map { it.id })
+        soltar.countDown()
+        deArticulos.join()
+
+        assertEquals(listOf("diez"), repo.creditPacks.value.map { it.id })
     }
 
     // Codex r7 #1: la confirmación se abrió con la copia vieja del paquete (sin máximo); luego llegó el catálogo con máximo 1.
