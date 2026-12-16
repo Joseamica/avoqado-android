@@ -63,6 +63,13 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Al entrar otra persona, la venta de la anterior ya no se queda en pantalla (ANDROID y WINDOWS, tarjeta hz:83064746:D3).** Si la hoja de
+  «Cambiar usuario» se cerraba justo cuando el PIN ya había pasado, entraba la otra persona pero seguían la pantalla y la venta abierta de la
+  anterior. Ahora la pantalla se rehace en cuanto queda instalada la sesión nueva, pase lo que pase con esa hoja o con la pantalla bloqueada.
+- **Un paquete vendido queda a nombre de quien lo vendió (ANDROID y WINDOWS, tarjeta hz:1f4cd856:D1).** Si la cajera vende un paquete sin
+  internet y antes de que suba entra otra persona con su PIN (o se vence la sesión, o se cierra la app), la venta sube a nombre de la cajera;
+  antes salía a nombre de quien estuviera dentro. Nadie espera para entrar y en la caja no cambia nada. Con un SERVIDOR viejo sigue como
+  antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cuentas · lo vendido sin internet sale solo al volver el WiFi (ANDROID y WINDOWS, tarjeta hz:6745134d:D2).** Con Más › Cuentas abierta,
   la lista se leía antes de que subieran las ventas guardadas en el aparato y no las enseñaba hasta jalarla. Ahora se vuelve a leer en cuanto
   el servidor confirma («Pagar después», efectivo y Mesas), con el mismo mecanismo de Ventas.

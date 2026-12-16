@@ -113,6 +113,11 @@ data class PendingGrant(
     val motivo: String? = null,
     /** Desde cuándo, CON RED, no se sabe si se cobró. El tiempo sin red no cuenta. */
     val dudaDesde: Long? = null,
+    /**
+     * hz:1f4cd856:D1: quien tenía la sesión al vender. La entrega puede subir con la sesión de otra persona (sin red, cambio por PIN, sesión
+     * vencida): el servidor deja la venta a nombre de ésta. Null = fila de la app de antes: no se sabe y queda quien la sube.
+     */
+    val vendedorId: String? = null,
 ) {
     enum class Estado {
         /** Aún no consta el cobro. */
@@ -281,6 +286,7 @@ class PendingGrantQueue @Inject constructor(
     fun armar(venta: String?, lineas: List<LineaDePaquete>, customerId: String?, clienteNombre: String?): Boolean {
         if (lineas.isNotEmpty() && avisoSinVentas != null) return false
         val venue = secureStorage.venueId
+        val quienVende = secureStorage.userId
         val catalogo = articlesRepository.creditPacks.value
         val hayQueArmar = venta != null && customerId != null && venue != null && lineas.isNotEmpty()
         // 🔴 Codex r5: la venta queda en pantalla en el MISMO candado en que su fila se publica. Si se marcara después, un barrido que la
@@ -317,7 +323,7 @@ class PendingGrantQueue @Inject constructor(
                         } else {
                             f.copy(
                                 estado = PendingGrant.Estado.POR_COBRAR, clienteNombre = clienteNombre, nombre = l.nombre,
-                                precioCents = l.precioCents, saleProof = foto, motivo = null, dudaDesde = null,
+                                precioCents = l.precioCents, saleProof = foto, motivo = null, dudaDesde = null, vendedorId = quienVende,
                             )
                         }
                     } else {
@@ -334,6 +340,7 @@ class PendingGrantQueue @Inject constructor(
                             precioCents = l.precioCents,
                             clienteNombre = clienteNombre,
                             saleProof = foto,
+                            vendedorId = quienVende,
                         )
                     }
                 }
@@ -402,6 +409,7 @@ class PendingGrantQueue @Inject constructor(
             precioCents = pack.price.aCentavos(),
             clienteNombre = clienteNombre,
             saleProof = pack.saleProof,
+            vendedorId = secureStorage.userId,
         )
         return fila.takeIf { mutar { fs -> fs + fila } }
     }
@@ -410,7 +418,9 @@ class PendingGrantQueue @Inject constructor(
 
     /** Manda la fila tal como está en disco y deja escrito su desenlace. Rechazada = queda con su motivo, para una persona. */
     private suspend fun enviar(fila: PendingGrant, background: Boolean = true): DesenlaceDeEntrega {
-        val r = articlesRepository.sellPackToCustomer(fila.packId, fila.customerId, background, fila.id, fila.saleProof, fila.cobradaEnOrden)
+        val r = articlesRepository.sellPackToCustomer(
+            fila.packId, fila.customerId, background, fila.id, fila.saleProof, fila.cobradaEnOrden, fila.vendedorId,
+        )
         val desenlace = clasificarEntrega(r.code)
         when (desenlace) {
             DesenlaceDeEntrega.ENTREGADA -> {
