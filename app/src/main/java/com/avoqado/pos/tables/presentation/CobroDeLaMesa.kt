@@ -53,17 +53,9 @@ internal class CobroDeLaMesa {
         if (completion.saldoConfirmado != false) ultimoCobrado = completion
     }
 
-    /** Se debe menos que tras el último cobro de esta cuenta: otra caja cobró y las personas se olvidan para siempre (Codex r1 #4). */
-    fun alLeerLaCuenta(orderId: String, saldoCents: Int) {
-        if (ultimoCobrado?.let { it.orderId == orderId && saldoCents < it.remainingBalanceCents } == true) ultimoCobrado = null
-    }
-
-    /**
-     * Sólo de la cuenta abierta ([idsDeLaOrden]) y si no se debe MENOS que tras ese cobro: si bajó, otra caja cobró (o entró uno que
-     * estaba en duda) y ya no se sabe cuántas faltan. Si se debe más, es que pidieron algo: siguen siendo las mismas.
-     */
+    /** Sólo de la cuenta abierta ([idsDeLaOrden]) y si se debe exactamente lo que quedó: si cambió, se vuelve a preguntar (founder, 16-dic). */
     fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = ultimoCobrado
-        ?.takeIf { it.orderId in idsDeLaOrden && saldoCents >= it.remainingBalanceCents }?.personasQueFaltan
+        ?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }?.personasQueFaltan
 
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)

@@ -52,24 +52,12 @@ class CobroDeMesaAlGirarTest {
         cobro.ultimoPago = null // cerrar el recibo
         assertEquals(3, cobro.personasQueFaltan(setOf("o1"), 30000))
         assertEquals("abierta sin red: la cuenta conserva su id local", 3, cobro.personasQueFaltan(setOf("real", "o1"), 30000))
-        assertEquals("pidieron algo más", 3, cobro.personasQueFaltan(setOf("o1"), 35000))
+        assertEquals("pidieron algo más: se vuelve a preguntar", null, cobro.personasQueFaltan(setOf("o1"), 35000))
         assertEquals("otra caja cobró de la misma cuenta", null, cobro.personasQueFaltan(setOf("o1"), 20000))
         assertEquals("otra cuenta de la mesa", null, cobro.personasQueFaltan(setOf("o2"), 30000))
         cobro.anotarPago(PaymentCompletion(splitType = null, remainingBalanceCents = 30000, orderId = "o1", saldoConfirmado = false))
         assertEquals("salir con una tarjeta sin confirmar no borra el reparto", 3, cobro.personasQueFaltan(setOf("o1"), 30000))
         cobro.anotarPago(parte.copy(splitType = "CUSTOMAMOUNT", personasQueFaltan = null))
-        assertEquals(null, cobro.personasQueFaltan(setOf("o1"), 30000))
-    }
-
-    @Test
-    fun `si otra caja cobro, las personas no vuelven al pedir mas productos`() {
-        val cobro = CobroDeLaMesa()
-        cobro.anotarPago(PaymentCompletion(splitType = "EQUALPARTS", remainingBalanceCents = 30000, orderId = "o1", personasQueFaltan = 3))
-        cobro.alLeerLaCuenta("o2", 1000)   // otra cuenta no dice nada de ésta
-        cobro.alLeerLaCuenta("o1", 30000)
-        assertEquals(3, cobro.personasQueFaltan(setOf("o1"), 30000))
-        cobro.alLeerLaCuenta("o1", 20000)  // otra caja cobró $100
-        cobro.alLeerLaCuenta("o1", 30000)  // y luego pidieron $100 más
         assertEquals(null, cobro.personasQueFaltan(setOf("o1"), 30000))
     }
 

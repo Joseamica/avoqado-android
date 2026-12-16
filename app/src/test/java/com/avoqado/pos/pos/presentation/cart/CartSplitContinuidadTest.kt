@@ -170,12 +170,13 @@ class CartSplitContinuidadTest {
     }
 
     @Test
-    fun `cobrar un producto agregado, o quitar el saldo a mano, olvida las personas que faltan`() = runTest {
+    fun `si la venta cambia se vuelve a preguntar cuantos son`() = runTest {
         val vm = createViewModel()
         vm.addCustomAmount(name = "Cena", amountCents = 40000)
         vm.cobrarParte(30000, 3)
-        vm.addCustomAmount(name = "Postre", amountCents = 5000)
         assertEquals(3, vm.cartState.value.personasQueFaltan)
+        vm.addCustomAmount(name = "Postre", amountCents = 5000)
+        assertNull(vm.cartState.value.personasQueFaltan)
         val postre = vm.cartState.value.items.last().id
         vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(postre), remainingBalanceCents = 30000)
         assertNull(vm.cartState.value.personasQueFaltan)
