@@ -400,7 +400,7 @@ fun CartPanelView(
                     // se cobrara.
                     if (cartState.descuentoDeProductosMostradoCents > 0) {
                         SummaryAmountRow(
-                            name = "Descuentos por artículo",
+                            name = "Descuentos por producto",
                             amount = "-${cartState.itemDiscountDisplay}",
                             useDenseTabletLayout = useDenseTabletLayout,
                         )
@@ -718,7 +718,7 @@ private fun CustomerHeader(
             }
             if (hasItems) {
                 Text(
-                    text = "$itemCount artículo${if (itemCount == 1) "" else "s"}",
+                    text = "$itemCount producto${if (itemCount == 1) "" else "s"}",
                     style = if (useDenseTabletLayout) {
                         MaterialTheme.typography.bodySmall
                     } else {

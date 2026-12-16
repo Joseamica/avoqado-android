@@ -285,7 +285,7 @@ private fun CourtesyReviewDialog(ui:CourtesyReviewUi,online:Boolean,authorized:B
                 (snapshot["lines"] as? JsonArray)?.forEachIndexed { index,value ->
                     val line=value.jsonObject;val externalId=line.text("externalId").orEmpty()
                     Column(verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-                        Text("${line["quantity"]?.jsonPrimitive?.intOrNull ?: "—"} × ${ui.names[externalId] ?: "Artículo original ${index+1}"}",
+                        Text("${line["quantity"]?.jsonPrimitive?.intOrNull ?: "—"} × ${ui.names[externalId] ?: "Producto original ${index+1}"}",
                             style=MaterialTheme.typography.titleSmall,fontWeight=FontWeight.SemiBold)
                         Text("Precio unitario · ${courtesyMoney(line["unitPrice"])}",style=MaterialTheme.typography.bodyMedium)
                         (line["modifiers"] as? JsonArray)?.forEach { modifier ->

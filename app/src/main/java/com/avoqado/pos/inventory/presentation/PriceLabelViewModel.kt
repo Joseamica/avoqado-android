@@ -179,7 +179,7 @@ class PriceLabelViewModel @Inject constructor(
             _aviso.value = AvisoImpresion.Error("No hay existencias cargadas en este equipo. Conéctate a internet para bajarlas.")
             return
         }
-        mandar(AvisoImpresion.Hecho("¡Lista impresa!", if (total == 1) "1 artículo" else "$total artículos")) {
+        mandar(AvisoImpresion.Hecho("¡Lista impresa!", if (total == 1) "1 producto" else "$total productos")) {
             printerService.printInventoryList(lista)
         }
     }
@@ -191,4 +191,4 @@ class PriceLabelViewModel @Inject constructor(
 }
 
 /** hz:5fad4f26:D7: lo que dice «Imprimir etiqueta» cuando el servidor negó el catálogo por `menu:read`. */
-internal const val AVISO_ETIQUETAS_SIN_MENU = "Tu puesto no puede ver el menú: no hay artículos para imprimir etiquetas."
+internal const val AVISO_ETIQUETAS_SIN_MENU = "Tu puesto no puede ver el menú: no hay productos para imprimir etiquetas."

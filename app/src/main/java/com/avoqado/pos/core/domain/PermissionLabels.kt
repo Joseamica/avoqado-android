@@ -41,7 +41,7 @@ object PermissionLabels {
         // viejo — y se vuelve mentira en cuanto ese fix se despliegue: mandaría
         // a pedir un permiso de administración a alguien que sólo quiere cobrar,
         // que es exactamente el bug que el fix eliminó.
-        "tpv:read" to "ver las terminales del local",
+        "tpv:read" to "ver las terminales de la sucursal",
         "tpv:create" to "dar de alta una terminal",
         "tpv:update" to "cambiar la configuración de una terminal",
         "tpv:delete" to "dar de baja una terminal",
@@ -220,9 +220,9 @@ object PermissionLabels {
         "inventory-transfers:approve" to "aprobar un traspaso",
         "inventory-transfers:dispatch" to "enviar un traspaso",
         "inventory-transfers:receive" to "recibir un traspaso",
-        "serialized-inventory:sell" to "vender un artículo con número de serie",
-        "serialized-inventory:create" to "dar de alta artículos con número de serie",
-        "serialized-inventory:change-category" to "cambiar de categoría un artículo con número de serie",
+        "serialized-inventory:sell" to "vender un producto con número de serie",
+        "serialized-inventory:create" to "dar de alta productos con número de serie",
+        "serialized-inventory:change-category" to "cambiar de categoría un producto con número de serie",
         "tpv-sim-custody:accept" to "aceptar un traspaso de SIMs",
         "tpv-sim-custody:reject" to "rechazar un traspaso de SIMs",
 

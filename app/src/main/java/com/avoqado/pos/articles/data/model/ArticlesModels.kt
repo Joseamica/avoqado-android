@@ -76,8 +76,8 @@ enum class DiscountType(val label: String) {
 }
 
 enum class DiscountScope(val label: String) {
-    ORDER("Orden"),
-    ITEM("Artículo"),
+    ORDER("Cuenta"),
+    ITEM("Producto"),
     CATEGORY("Categoría"),
     MODIFIER("Modificador"),
     MODIFIER_GROUP("Grupo de modificadores"),

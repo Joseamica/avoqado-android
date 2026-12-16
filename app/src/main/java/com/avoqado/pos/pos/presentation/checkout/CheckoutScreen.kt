@@ -2888,7 +2888,7 @@ fun CheckoutScreen(
             title = "¿Vaciar carrito?",
             description = if (cartState.reservationId != null)
                 "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."
-            else "Se quitarán todos los artículos del carrito.",
+            else "Se quitarán todos los productos del carrito.",
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {
@@ -3422,7 +3422,7 @@ private fun CartItemDetailContent(
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Nota del artículo",
+                    text = "Nota del producto",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 item.itemNote?.let { note ->

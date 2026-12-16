@@ -121,8 +121,8 @@ object ConteoEnCurso {
     const val ESTADO_NO_DISPONIBLE = "No disponible"
     const val DETALLE_NO_ACTUALIZADO =
         "No se pudo actualizar el estado. Se muestra la última información guardada."
-    const val CARGANDO_ARTICULOS = "Cargando artículos..."
-    const val NO_HAY_ARTICULOS_DISPONIBLES = "No hay artículos disponibles"
+    const val CARGANDO_ARTICULOS = "Cargando productos e insumos..."
+    const val NO_HAY_ARTICULOS_DISPONIBLES = "No hay productos ni insumos disponibles"
     const val CONTINUAR = "Continuar"
     const val CONFLICTO = "Este conteo ya se cerró desde otro aparato. Lo que contaste aquí se conserva sólo para consulta."
 
@@ -160,7 +160,7 @@ object ConteoEnCurso {
      * agregado aquí a un conteo con folio no sube nunca y «Confirmar» no cierra. Sólo el cíclico que vive en el aparato agrega.
      */
     const val SIN_AGREGAR_ARTICULOS =
-        "A este conteo ya no se le pueden agregar artículos. Para contar otro artículo, crea un conteo nuevo."
+        "A este conteo ya no se le pueden agregar productos ni insumos. Para contar otro, crea un conteo nuevo."
 
     /** hz:7dc9092c:D9 (Codex r1) — su cancelación sigue en cola: lo que se contara ahí no saldría nunca. */
     const val DESCARTE_EN_CAMINO =
@@ -192,13 +192,13 @@ object ConteoEnCurso {
      * conteo ENTERO— así que lo contado en ellas no se aplica. Se DICE, nunca se calla.
      */
     fun lineasNoIncluidas(cuantas: Int): String =
-        if (cuantas == 1) "1 artículo no entró al conteo: no se cuenta en inventario"
-        else "$cuantas artículos no entraron al conteo: no se cuentan en inventario"
+        if (cuantas == 1) "1 renglón no entró al conteo: no se cuenta en inventario"
+        else "$cuantas renglones no entraron al conteo: no se cuentan en inventario"
 
     fun descripcionSalir(contadas: Int, total: Int, hayConflicto: Boolean = false): String = when {
         hayConflicto -> "El conteo ya se cerró. Lo que contaste aquí se conservará en este aparato para consulta."
-        contadas == 0 -> "Todavía no has contado ningún artículo."
-        else -> "Llevas $contadas de $total artículos contados. Si guardas el avance, puedes continuar después desde este aparato."
+        contadas == 0 -> "Todavía no has contado nada."
+        else -> "Llevas $contadas de $total renglones contados. Si guardas el avance, puedes continuar después desde este aparato."
     }
 
     fun necesitaConfirmarDescarte(lineas: List<StockCountItem>): Boolean = contadas(lineas) > 0
@@ -258,7 +258,7 @@ object ConteoEnCurso {
     fun lineaDeEstadoBase(count: StockCount): String {
         val s = count.summary
         return if (count.status == "IN_PROGRESS" && s != null) "${count.statusDisplay} · ${avanceTexto(s.countedCount, s.itemCount)}"
-        else "${count.statusDisplay} - ${Plurales.articulos(count.itemCount)}"
+        else "${count.statusDisplay} - ${if (count.itemCount == 1) "1 renglón" else "${count.itemCount} renglones"}"
     }
 
     /** «1 no se aplicó» si el servidor dejó líneas sin aplicar por Shopify (C12); la fila lo pinta en ámbar. */

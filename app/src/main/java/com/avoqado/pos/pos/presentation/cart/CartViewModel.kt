@@ -3412,7 +3412,7 @@ class CartViewModel @Inject constructor(
                         // venta de antes se quedaba con su saldo abierto para siempre. Primero se termina esa venta.
                         ScannedBarcodeResult.Error(VALE_CON_VENTA_A_MEDIAS)
                     } else if (!settings.areaTickets.allowMixedCart && hasNormalItems) {
-                        ScannedBarcodeResult.Error("Este local cobra los vales en un carrito separado.")
+                        ScannedBarcodeResult.Error("Esta sucursal cobra los vales en un carrito separado.")
                     } else if (cobroAbierto) {
                         ScannedBarcodeResult.Error("Se abrió el cobro: vuelve a escanear el vale al terminar.")
                     } else if (!soltarApartadoDeOtraVenta(venta)) {
@@ -3453,7 +3453,7 @@ class CartViewModel @Inject constructor(
                 }
                 "PAID_AREA_TICKET" -> ScannedBarcodeResult.Error("Ese vale ya está pagado; úsalo en la pantalla de entrega.")
                 "AMBIGUOUS" -> ScannedBarcodeResult.Error("El código coincide con un producto y un vale. Revisa la configuración.")
-                else -> ScannedBarcodeResult.Error("Vale no encontrado en este local.")
+                else -> ScannedBarcodeResult.Error("Vale no encontrado en esta sucursal.")
             }
         }.getOrElse { error ->
             // Una cancelación (la pantalla se fue) no es un «Error» del vale: se deja pasar para que nada siga después.
@@ -4668,7 +4668,7 @@ class CartViewModel @Inject constructor(
     }
 
     private fun motivoParaNoDiferir(venta: CartState, customerId: String): String? = when {
-        venta.isEmpty -> "No hay artículos en el carrito"
+        venta.isEmpty -> "No hay productos en el carrito"
         // D5 (Codex r4 #2): pagar después creaba OTRA cuenta y vaciaba la venta de vales con abono.
         vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
         // Tablero D3: la cuenta nueva se llevaba el saldo de la venta a medias y la vieja lo seguía debiendo.

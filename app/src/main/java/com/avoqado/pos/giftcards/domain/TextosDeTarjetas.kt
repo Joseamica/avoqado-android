@@ -122,7 +122,7 @@ object TextosDeTarjetas {
     const val CUENTA_NO_SE_CANCELO_SIN_RED = "Sin conexión: la cuenta no se canceló. Inténtalo cuando vuelva la conexión."
     const val COBRO_SIN_SINCRONIZAR = "Hay un cobro sin sincronizar de esta venta; espera a que se sincronice."
     const val POR_TERMINAR = "Por terminar"
-    const val VENTA_RAPIDA_SIN_ARTICULOS = "Para pagar con tarjeta de regalo, la venta necesita artículos del catálogo."
+    const val VENTA_RAPIDA_SIN_ARTICULOS = "Para pagar con tarjeta de regalo, la venta necesita productos del catálogo."
     const val NO_SE_PUDO_GUARDAR = "No se pudo guardar en el aparato; no se mandó nada. Inténtalo de nuevo."
     const val LIGA_COPIADA = "¡Liga copiada!"
     const val CANCELAR_CUENTA = "Cancelar cuenta"

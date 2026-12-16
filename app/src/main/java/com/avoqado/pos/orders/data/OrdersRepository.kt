@@ -168,7 +168,7 @@ class OrdersRepository(
         search: String? = null,
         status: String? = null,
     ): Result<OrderPage> {
-        val base = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
 
         val urlBuilder = StringBuilder("$base/orders?page=$page&pageSize=$pageSize")
         if (!search.isNullOrBlank()) {

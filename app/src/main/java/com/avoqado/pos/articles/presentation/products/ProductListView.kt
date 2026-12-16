@@ -136,7 +136,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Todos los artículos",
+                text = "Todos los productos",
                 style = if (denseListMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -153,7 +153,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
             ) {
                 Icon(
                     imageVector = Icons.Filled.Add,
-                    contentDescription = "Crear artículo",
+                    contentDescription = "Crear producto",
                     tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(if (denseListMode) 18.dp else 20.dp),
                 )
@@ -164,7 +164,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         SearchPillField(
             query = searchQuery,
             onQueryChange = { viewModel.updateSearch(it) },
-            placeholder = "Buscar artículos...",
+            placeholder = "Buscar productos...",
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = contentHorizontalPadding, vertical = AvoqadoTheme.spacing.xs),
@@ -174,7 +174,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         // MARK: - Content
         if (isLoading && products.isEmpty()) {
             AvoqadoLoadingState(
-                message = "Cargando artículos...",
+                message = "Cargando productos...",
                 compact = denseListMode,
             )
         } else if (filteredProducts.isEmpty() && searchQuery.isNotBlank() && !negada) {
@@ -197,13 +197,13 @@ fun ProductListView(viewModel: ArticlesViewModel) {
                         modifier = Modifier.size(48.dp),
                     )
                     Text(
-                        text = "No hay artículos",
+                        text = "No hay productos",
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         textAlign = TextAlign.Center,
                     )
                     if (puedeCrear) Text(
-                        text = "Crea tu primer artículo para empezar",
+                        text = "Crea tu primer producto para empezar",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
@@ -287,7 +287,7 @@ fun ProductListView(viewModel: ArticlesViewModel) {
         AlertDialog(
             onDismissRequest = { deletingProduct = null },
             title = {
-                Text(text = "Eliminar artículo")
+                Text(text = "Eliminar producto")
             },
             text = {
                 Text(text = "Esta acción no se puede deshacer")
@@ -380,7 +380,7 @@ private fun QuickAddRow(
         Box(modifier = Modifier.weight(1f)) {
             if (name.isEmpty()) {
                 Text(
-                    text = "Nombre del artículo",
+                    text = "Nombre del producto",
                     style = nameStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

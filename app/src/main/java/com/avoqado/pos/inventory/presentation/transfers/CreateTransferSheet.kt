@@ -150,14 +150,14 @@ fun CreateTransferSheet(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "Artículos a transferir",
+                    text = "Productos a transferir",
                     style = MaterialTheme.typography.labelMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 TextButton(onClick = { showItemPicker = true }) {
                     Text(
-                        text = "+ Agregar artículo",
+                        text = "+ Agregar producto",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary,
@@ -168,7 +168,7 @@ fun CreateTransferSheet(
             if (selectedItems.isEmpty()) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text(
-                    text = "No hay artículos seleccionados",
+                    text = "No hay productos seleccionados",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -226,7 +226,7 @@ fun CreateTransferSheet(
                 toLocation.isBlank() -> "Elige la ubicación de destino"
                 fromLocation.trim().lowercase() == toLocation.trim().lowercase() ->
                     "El origen y el destino no pueden ser la misma ubicación"
-                selectedItems.isEmpty() -> "Agrega al menos un artículo para transferir"
+                selectedItems.isEmpty() -> "Agrega al menos un producto para transferir"
                 else -> null
             }
             faltaParaCrear?.let { falta ->
@@ -402,7 +402,7 @@ private fun ItemPickerSheet(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 Text(
-                    text = "Seleccionar artículos",
+                    text = "Seleccionar productos",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

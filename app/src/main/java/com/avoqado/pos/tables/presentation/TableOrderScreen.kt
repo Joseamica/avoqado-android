@@ -660,7 +660,7 @@ fun TableOrderScreen(
                                 separarBlockedReason = if (splittableItems.isEmpty()) {
                                     if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else "Primero envía a cocina lo que quieras separar."
                                 } else {
-                                    "Necesitas al menos 2 artículos: uno se va a la cuenta nueva y otro se queda en esta."
+                                    "Necesitas al menos 2 productos: uno se va a la cuenta nueva y otro se queda en esta."
                                 },
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
@@ -676,7 +676,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los productos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -690,7 +690,7 @@ fun TableOrderScreen(
                                     if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
                                         viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
                                     } else if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los productos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -863,7 +863,7 @@ fun TableOrderScreen(
                                 separarBlockedReason = if (splittableItems.isEmpty()) {
                                     if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else "Primero envía a cocina lo que quieras separar."
                                 } else {
-                                    "Necesitas al menos 2 artículos: uno se va a la cuenta nueva y otro se queda en esta."
+                                    "Necesitas al menos 2 productos: uno se va a la cuenta nueva y otro se queda en esta."
                                 },
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
@@ -879,7 +879,7 @@ fun TableOrderScreen(
                                 onCustomAmount = { showCustomAmount = true },
                                 onMover = {
                                     if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los artículos pendientes antes de mover")
+                                        viewModel.showError("Envía o borra los productos pendientes antes de mover")
                                     } else {
                                         showMoveDialog = true
                                     }
@@ -893,7 +893,7 @@ fun TableOrderScreen(
                                     if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
                                         viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
                                     } else if (pendingLines.isNotEmpty()) {
-                                        viewModel.showError("Envía o borra los artículos pendientes antes de dividir")
+                                        viewModel.showError("Envía o borra los productos pendientes antes de dividir")
                                     } else {
                                         showSplitModes = true
                                     }
@@ -1036,7 +1036,7 @@ fun TableOrderScreen(
         val perProduct = check?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true
         AvoqadoDialog(
             title = label,
-            description = "$count artículo(s) en este tiempo.",
+            description = "${com.avoqado.pos.core.util.Plurales.articulos(count)} en este tiempo.",
             onDismiss = { courseMenuTarget = null },
             actionButton = {
                 PrimaryButton(
@@ -1168,7 +1168,7 @@ fun TableOrderScreen(
                                     fontWeight = if (esActual) FontWeight.Bold else FontWeight.Normal,
                                 )
                                 Text(
-                                    text = "${cuenta.itemCount} artículo(s)" + (cuenta.waiterName?.let { " · $it" } ?: ""),
+                                    text = com.avoqado.pos.core.util.Plurales.articulos(cuenta.itemCount) + (cuenta.waiterName?.let { " · $it" } ?: ""),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 )
@@ -1339,8 +1339,8 @@ fun TableOrderScreen(
 
     pendingSwitchTarget?.let { target ->
         AvoqadoDialog(
-            title = "Artículos sin enviar",
-            description = "Tienes artículos sin enviar a cocina. Si cambias de cuenta ahora se descartan.",
+            title = "Productos sin enviar",
+            description = "Tienes productos sin enviar a cocina. Si cambias de cuenta ahora se descartan.",
             onDismiss = { pendingSwitchTarget = null },
             // Se descarta comanda: no se sale por un toque al vacío.
             dismissOnClickOutside = false,
@@ -1570,8 +1570,8 @@ fun TableOrderScreen(
 
     if (showDiscardDialog) {
         AvoqadoDialog(
-            title = "Artículos sin enviar",
-            description = "Tienes ${viewModel.pendingCount} artículo(s) sin enviar a cocina. Si sales ahora se descartan.",
+            title = "Productos sin enviar",
+            description = "Tienes ${com.avoqado.pos.core.util.Plurales.articulos(viewModel.pendingCount)} sin enviar a cocina. Si sales ahora se descartan.",
             onDismiss = { showDiscardDialog = false },
             dismissOnClickOutside = false,
             actionButton = {
@@ -1591,7 +1591,7 @@ fun TableOrderScreen(
     compTarget?.let { target ->
         // Flautas (20-nov): lo enviado se anula o se regala, en la misma ventana.
         RenglonEnviadoDialog(
-            productName = target.productName ?: "Artículo",
+            productName = target.productName ?: "Producto",
             sinAnular = motivoParaNoAnular(target, check),
             onDismiss = { compTarget = null },
             onAnular = { reason ->
@@ -1793,7 +1793,7 @@ internal fun TableCheckPanel(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "Ocultar artículos enviados a la cocina",
+                        text = "Ocultar productos enviados a la cocina",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
@@ -2068,7 +2068,7 @@ private fun SentCard(
                         Text("${item.quantity}×", color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
                         Column(modifier = Modifier.weight(1f)) {
-                            Text(item.productName ?: "Artículo", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(item.productName ?: "Producto", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (item.modifiers.isNotEmpty()) {
                                 Text(
                                     text = juntarExtrasRepetidos(item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }).map(::enUnRenglon).joinToString(", "), // D40
@@ -2158,7 +2158,7 @@ private fun PendingCard(
                         modifier = Modifier.weight(1f),
                     )
                     Text(
-                        text = if (lines.isEmpty()) "No enviado" else "${lines.sumOf { it.item.quantity }} artículo(s)",
+                        text = if (lines.isEmpty()) "No enviado" else com.avoqado.pos.core.util.Plurales.articulos(lines.sumOf { it.item.quantity }),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -2754,7 +2754,7 @@ internal fun TableActionsPanel(
                 ActionPill(
                     label = "Ordenar carrito",
                     enabled = hasPending,
-                    blockedReason = "No hay artículos nuevos que ordenar.",
+                    blockedReason = "No hay productos nuevos que ordenar.",
                     onBlocked = onBlocked,
                     onClick = onOrdenarCarrito,
                     modifier = Modifier.weight(1f),
@@ -3018,7 +3018,7 @@ private fun MoveTableDialog(
         description = if (tables.isEmpty()) {
             "No hay mesas libres a dónde mover la cuenta."
         } else {
-            "La cuenta completa (artículos y tiempos) se mueve a la mesa que elijas."
+            "La cuenta completa (productos y tiempos) se mueve a la mesa que elijas."
         },
         onDismiss = onDismiss,
         actionButton = {
@@ -3123,7 +3123,7 @@ private fun WholeCortesiaDialog(
     var selected by remember { mutableStateOf<String?>(null) }
     AvoqadoDialog(
         title = "Cortesía en la cuenta",
-        description = "TODOS los artículos se quedan en la cuenta pero dejan de cobrarse.",
+        description = "TODOS los productos se quedan en la cuenta pero dejan de cobrarse.",
         onDismiss = onDismiss,
         // Regala la cuenta entera: no se sale por un toque al vacío.
         dismissOnClickOutside = false,
@@ -3578,7 +3578,7 @@ private fun MergeOrdersDialog(
 ) {
     AvoqadoDialog(
         title = "Fusionar cuentas",
-        description = "Los artículos de la cuenta que elijas se pasan a ESTA cuenta y aquella se cierra. Útil cuando dos mesas se juntan.",
+        description = "Los productos de la cuenta que elijas se pasan a ESTA cuenta y aquella se cierra. Útil cuando dos mesas se juntan.",
         onDismiss = onDismiss,
     ) {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
@@ -3603,7 +3603,7 @@ private fun MergeOrdersDialog(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             Text(
-                                text = (if (mesa.isTabSlot) mesa.number else etiquetaDeMesa(mesa.number)) + " · ${cuenta.itemCount} artículo(s)",
+                                text = (if (mesa.isTabSlot) mesa.number else etiquetaDeMesa(mesa.number)) + " · ${com.avoqado.pos.core.util.Plurales.articulos(cuenta.itemCount)}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -3644,8 +3644,8 @@ private fun SplitModesDialog(
                         color = if (puedePorPuesto) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Text(
-                        text = if (puedePorPuesto) "Un cheque por asiento ($seatsWithItems asientos con artículos)"
-                        else "Asigna asientos a los artículos para usar esta opción",
+                        text = if (puedePorPuesto) "Un cheque por asiento ($seatsWithItems asientos con productos)"
+                        else "Asigna asientos a los productos para usar esta opción",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3656,9 +3656,9 @@ private fun SplitModesDialog(
                         .clickable(onClick = onPorArticulo)
                         .padding(vertical = AvoqadoTheme.spacing.sm),
                 ) {
-                    Text("Por artículo", style = MaterialTheme.typography.bodyLarge)
+                    Text("Por producto", style = MaterialTheme.typography.bodyLarge)
                     Text(
-                        "Eliges qué artículos se van a una cuenta nueva",
+                        "Eliges qué productos se van a una cuenta nueva",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3692,7 +3692,7 @@ private fun MenusDialog(
 ) {
     AvoqadoDialog(
         title = "Menús",
-        description = "Cambia qué productos muestra la cuadrícula. El menú con horario se elige solo según la hora del local.",
+        description = "Cambia qué productos muestra la cuadrícula. El menú con horario se elige solo según la hora de la sucursal.",
         onDismiss = onDismiss,
         actionButton = {
             PrimaryButton(text = "Listo", onClick = onDismiss, fullWidth = true)
@@ -3808,7 +3808,7 @@ private fun ServiceChargesDialog(
                 Text("Disponibles", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (disponibles.isEmpty()) {
                     Text(
-                        "No hay más cobros configurados para este local.",
+                        "No hay más cobros configurados para esta sucursal.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -3846,7 +3846,7 @@ private fun SortCartDialog(
 ) {
     AvoqadoDialog(
         title = "Ordenar carrito",
-        description = "Reordena los artículos sin enviar. Lo que ya está en cocina no cambia.",
+        description = "Reordena los productos sin enviar. Lo que ya está en cocina no cambia.",
         onDismiss = onDismiss,
     ) {
         Column {
@@ -3981,7 +3981,7 @@ private fun SplitCheckDialog(
     var selected by remember { mutableStateOf(setOf<String>()) }
     AvoqadoDialog(
         title = "Separar en otra cuenta",
-        description = "Los artículos elegidos se mueven a una cuenta NUEVA de esta mesa (debe quedar al menos uno).",
+        description = "Los productos elegidos se mueven a una cuenta NUEVA de esta mesa (debe quedar al menos uno).",
         onDismiss = onDismiss,
         actionButton = {
             PrimaryButton(
@@ -4010,7 +4010,7 @@ private fun SplitCheckDialog(
                             },
                         )
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("${item.quantity}× ${item.productName ?: "Articulo"}", style = MaterialTheme.typography.bodyMedium)
+                            Text("${item.quantity}× ${item.productName ?: "Producto"}", style = MaterialTheme.typography.bodyMedium)
                             item.seat?.let { Text("Asiento $it", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                         Text("$${String.format(java.util.Locale.US, "%.2f", item.total)}")
