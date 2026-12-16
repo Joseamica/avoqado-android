@@ -127,9 +127,12 @@ class AvisoDeComandaViewModel @Inject constructor(
  */
 internal fun loQueTrae(aviso: EstadoDeComanda.NoSalio): String? {
     // Un renglón que va a dos estaciones se lee una vez; dos renglones distintos que se escriben igual, los dos (Codex r6 #2).
-    return aviso.trabajo?.planes.orEmpty().flatMap { it.lines }.distinct()
+    val productos = aviso.trabajo?.planes.orEmpty().flatMap { it.lines }.distinct()
         .map { (listOf("${it.quantity}× ${it.productName}") + it.modifiers + listOfNotNull(it.notes)).joinToString(" ") }
         .joinToString(", ").ifEmpty { null }
+    // Una estación sin impresora no deja hoja que reintentar: sus productos no están arriba y la lista se leería completa (Codex r7 #2).
+    val sinHoja = aviso.trabajo?.saltadas.orEmpty().distinct().joinToString(", ").ifEmpty { null }?.let { "Falta también lo de: $it" }
+    return listOfNotNull(productos, sinHoja).joinToString("\n").ifEmpty { null }
 }
 
 /**

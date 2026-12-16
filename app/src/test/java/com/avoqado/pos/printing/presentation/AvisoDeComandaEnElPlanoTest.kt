@@ -247,5 +247,8 @@ class AvisoDeComandaEnElPlanoTest {
         // El mismo renglón en dos estaciones sí es uno.
         val dosEstaciones = noSalio("A").let { it.copy(trabajo = it.trabajo!!.copy(planes = listOf("cocina", "barra").map { e -> TicketPlan(e, false, listOf(deNota)) })) }
         assertEquals("1× Taco Sin cebolla", loQueTrae(dosEstaciones))
+        // Barra no tiene impresora: sus productos no vienen en la hoja, y la lista no se puede leer como completa (Codex r7 #2).
+        val faltaBarra = con(deNota).let { it.copy(trabajo = it.trabajo!!.copy(saltadas = listOf("Barra", "Barra"))) }
+        assertEquals("1× Taco Sin cebolla\nFalta también lo de: Barra", loQueTrae(faltaBarra))
     }
 }
