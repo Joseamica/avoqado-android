@@ -7614,7 +7614,9 @@ class PaymentFlowViewModel @Inject constructor(
                                     val totalCambiado = correccionDelRechazo(error, cart, porFuera)
                                     if (totalCambiado != null) {
                                         // Codex r6 #1: `total` es lo que dijo la hoja («Se registra $110.00») y lo que transfirió el cliente, con su propina.
-                                        guardarTotalCambiado(totalCambiado, cart, total.takeIf { porFuera }, tipCapturado)
+                                        // D27 (Codex r3 #2): el vale que entra al cajón también lo entregó ya el cliente: no es `porFuera`, pero se dice.
+                                        val yaPago = manualCapturado != null || tenderCapturado != null
+                                        guardarTotalCambiado(totalCambiado, cart, total.takeIf { yaPago }, tipCapturado)
                                         estrenarLlaveTrasRechazoDeOrden(error)
                                         if (generacion != paymentGeneration) cancelarLoCreadoTrasCancelar(orderId = null) else cerrarCobroPorTotalCambiado()
                                         return@fold

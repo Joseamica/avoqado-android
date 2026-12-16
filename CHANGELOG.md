@@ -100,7 +100,8 @@
   negocio «sin propina» se registraba al primer toque y la propina se borraba sin decirlo. Ahora su renglón dice «Sin propina: se registran
   $100.00» y, al tocarla, sale «Esta forma de pago no lleva propina» con «Elegir otra forma» (conserva la propina) y «Registrar $100.00 sin
   propina». Además, con un cupón, una promoción o un premio, la propina quitada ya no se queda sumada como venta. Sin propina no cambia
-  nada. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  nada. Y con un premio de varios productos, si el total cambió, el carrito también dice que el vale que entra al cajón sigue sin
+  registrarse. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ## [2.18.2] - 2026-09-08
 
