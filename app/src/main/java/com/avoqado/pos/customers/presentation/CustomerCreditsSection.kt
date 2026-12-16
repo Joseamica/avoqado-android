@@ -288,11 +288,11 @@ private fun SellPackDialog(
     // «Cobrar $X y vender», que contradecía el aviso. Los dos textos dicen ahora lo mismo.
     pendingPack?.let { pack ->
         BarreraDeAtajos()
-        // Codex r6: lo que llega con la confirmación ya abierta (su máximo, o que no se pudo revisar) también la frena.
+        // Codex r6/r7: lo que llega con la confirmación ya abierta (su máximo, o que no se pudo revisar) se avisa ahí mismo.
         ConfirmarVentaDePaqueteDialog(
             pack = pack,
             customerName = customer.fullName,
-            motivo = motivoEnLaFicha(pack, customer.id, enSuMaximo, falloLaCarga = falloLaCarga && !cargando),
+            motivo = motivoDeLaConfirmacion(pack, packs, customer.id, enSuMaximo, falloLaCarga = falloLaCarga && !cargando),
             onDismiss = { pendingPack = null },
             onConfirm = {
                 pendingPack = null
@@ -302,7 +302,11 @@ private fun SellPackDialog(
     }
 }
 
-/** La confirmación antes de vender: con [motivo], «Ya cobré» se apaga y dice por qué, para que la cajera no cobre. */
+/**
+ * La confirmación antes de vender. Con [motivo] avisa que no lo cobre, pero «Ya cobré» NO se apaga: la cajera pudo cobrar ya, y al
+ * confirmarlo la venta queda guardada (y, si el servidor la rechaza, en «Operaciones por revisar»). Apagarlo dejaba efectivo sin
+ * registro (Codex r7 #2).
+ */
 @Composable
 internal fun ConfirmarVentaDePaqueteDialog(
     pack: CreditPack,
@@ -319,13 +323,13 @@ internal fun ConfirmarVentaDePaqueteDialog(
                 if (pack.isUnlimited) "Se otorgará un paquete Ilimitado a $customerName."
                 else "Se otorgarán ${pack.creditCount} créditos a $customerName."
             Text(
-                if (motivo != null) "$motivo: no lo cobres."
+                if (motivo != null) "$motivo\nNo lo cobres. Si ya lo cobraste, confírmalo y quedará registrado."
                 else "$queSeLleva Este botón no cobra: cobra primero los ${pack.displayPrice} (efectivo, terminal u otro " +
                     "método) y luego confirma.",
             )
         },
         confirmButton = {
-            TextButton(onClick = onConfirm, enabled = motivo == null) { Text("Ya cobré ${pack.displayPrice}: vender") }
+            TextButton(onClick = onConfirm) { Text("Ya cobré ${pack.displayPrice}: vender") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancelar") } },
     )

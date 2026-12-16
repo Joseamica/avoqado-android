@@ -230,6 +230,18 @@ internal fun motivoEnLaFicha(pack: CreditPack, customerId: String, maximo: Maxim
 }
 
 /**
+ * El motivo de la confirmación ya abierta para [pendiente], con la copia MÁS NUEVA del paquete: la dueña pudo ponerle máximo
+ * mientras la confirmación estaba abierta, y la fila ya lo sabe (Codex r7 #1). Si ya no viene en la lista, con la que se abrió.
+ */
+internal fun motivoDeLaConfirmacion(
+    pendiente: CreditPack,
+    packs: List<CreditPack>,
+    customerId: String,
+    maximo: MaximoDeLaClienta?,
+    falloLaCarga: Boolean,
+): String? = motivoEnLaFicha(packs.firstOrNull { it.id == pendiente.id } ?: pendiente, customerId, maximo, falloLaCarga)
+
+/**
  * D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes.
  * hz:3a184f5b:D5: tampoco un paquete con una clase que no acepta paquetes: la clienta pagaría algo que no puede reservar.
  */

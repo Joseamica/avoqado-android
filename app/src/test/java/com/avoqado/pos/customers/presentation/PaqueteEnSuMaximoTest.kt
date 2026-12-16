@@ -278,4 +278,19 @@ class PaqueteEnSuMaximoTest {
 
         assertFalse(escribio)
     }
+
+    // Codex r7 #1: la confirmación se abrió con la copia vieja del paquete (sin máximo); luego llegó el catálogo con máximo 1.
+    // El aviso de la confirmación usa la copia más nueva, igual que la fila.
+    @Test
+    fun `P1 la confirmacion revisa el paquete con la copia mas nueva del catalogo`() {
+        val vieja = CreditPack(id = "bienvenida", name = "Bienvenida", maxPerCustomer = null, active = true)
+        val nueva = vieja.copy(maxPerCustomer = 1)
+        assertEquals(
+            "No se pudo revisar si ya lo compró",
+            motivoDeLaConfirmacion(vieja, listOf(nueva), "ana", maximo = null, falloLaCarga = true),
+        )
+        assertEquals("Revisando sus compras…", motivoDeLaConfirmacion(vieja, listOf(nueva), "ana", maximo = null, falloLaCarga = false))
+        // Si el paquete ya no viene en la lista, se revisa con el que tenía abierto.
+        assertEquals(null, motivoDeLaConfirmacion(vieja, emptyList(), "ana", maximo = null, falloLaCarga = true))
+    }
 }
