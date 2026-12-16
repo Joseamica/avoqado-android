@@ -14,6 +14,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import okhttp3.OkHttpClient
+import com.avoqado.pos.onlineorders.domain.ClienteDelFolio
 import com.avoqado.pos.onlineorders.domain.PrecioDeRenglon
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import okhttp3.mockwebserver.MockResponse
@@ -441,6 +442,18 @@ class OnlineOrdersRepositoryTest {
 
     private fun detalle(saldo: Int, items: String, pagado: Int = 0) =
         """{"success":true,"order":{"id":"o1","preBillBalance":{"orderTotalCents":${saldo + pagado},"totalPaidCents":$pagado,"remainingBalanceCents":$saldo,"tipAmountCents":0},"items":[$items]}}"""
+
+    @Test
+    fun `D2 saldoDelPedido trae a la clienta ligada - sin nombre lo dice, y sin id no hay clienta`() = runTest {
+        suspend fun leer(campos: String) = run {
+            server.enqueue(MockResponse().setBody(detalle(10000, "").replace(""""id":"o1",""", """"id":"o1",$campos""")))
+            repo.saldoDelPedido("o1").getOrThrow().cliente
+        }
+        assertEquals(ClienteDelFolio("c1", "Ana López"), leer(""""customerId":"c1","customerDisplayName":"Ana López","""))
+        assertEquals(ClienteDelFolio("c1", "Cliente sin nombre"), leer(""""customerId":"c1","customerDisplayName":null,"""))
+        assertNull("la etiqueta no es una clienta", leer(""""customerId":null,"customerName":"Ana","""))
+        assertNull("un SERVIDOR que no lo manda", leer(""))
+    }
 
     @Test
     fun `saldoDelPedido trae el precio de cada producto`() = runTest {

@@ -9812,6 +9812,8 @@ class PaymentFlowViewModel @Inject constructor(
         val cuentaPorReleer = (cuentaQueSeLiquida?.detalle?.id ?: createdOrderId?.takeIf { continuaVentaPartida && !cuentaDeTarjetas.value })
             ?.takeIf { reciboDeMesa == null && !esAbono && servidorLaTiene }
         val ordenDeLaComanda = createdOrderId
+        // hz:86fd7984:D3: el folio del ticket y de la pantalla de cocina, para que el papel de la comanda traiga el mismo.
+        val folioDeLaComanda = createdOrderNumber?.takeIf { it.isNotBlank() }
         val negocioDeLaComanda = secureStorage.venueId
         val venta = ventaEnCurso
 
@@ -9852,7 +9854,7 @@ class PaymentFlowViewModel @Inject constructor(
             // cliente enfrente. `PaymentFlowViewModelTest` fija que `state` llega a `Success`
             // aunque la comanda siga reintentando.
             if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta)
-            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, negocioDeLaComanda, venta, esAbono)
+            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, folioDeLaComanda, negocioDeLaComanda, venta, esAbono)
         }
     }
 
@@ -9878,7 +9880,7 @@ class PaymentFlowViewModel @Inject constructor(
         val categoriaPorProducto = productsRepository?.products?.value.orEmpty().associate { it.id to it.categoryId }
         val lineas = lineasDeCocinaDeLaCuenta(cuenta.detalle, categoriaPorProducto)
         if (lineas.isEmpty()) return
-        val orderNumber = cuenta.detalle.id.takeLast(4)
+        val orderNumber = cuenta.detalle.orderNumber.ifBlank { cuenta.detalle.id.takeLast(4) }
         try {
             // Codex r4 #6: con tiempos, por el mismo camino que el carrito (un tiempo retenido no sale en papel hasta liberarlo).
             val porTiempo = com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas)
@@ -9934,6 +9936,8 @@ class PaymentFlowViewModel @Inject constructor(
         origenDelFolio: String?,
         /** La orden, el negocio y la venta de ESTA comanda, fotografiados antes de lanzarla (Codex r10 #3). */
         orderId: String?,
+        /** El folio del SERVIDOR; null = venta sin red (todavía no tiene) o una respuesta que no lo trajo. */
+        folio: String?,
         venueId: String?,
         venta: Int,
         /** D6 de Flautas: el cobro fue un abono conocido (el servidor aún no arma la comanda de pantalla). */
@@ -9944,7 +9948,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // Sin productos reales (venta de importe libre) no hay comanda que mandar.
         if (realItems.isEmpty()) return
-        val orderNumber = orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}"
+        val orderNumber = folio ?: orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}"
 
         // PRINT_STATIONS — el disparo POST-PAGO del mostrador. La secuencia (refrescar config →
         // rutear → imprimir CON REINTENTO, o el ticket legado si el venue no tiene estaciones)
@@ -10358,6 +10362,9 @@ class PaymentFlowViewModel @Inject constructor(
             taxAmount = papel.impuesto,
             tipAmount = if (currentTipCents > 0) currentTipCents else null,
             discountAmount = papel.descuento.takeIf { it > 0 },
+            // D28: sólo el cobro completo del carrito; una parte o la máquina de efectivo siguen con «Descuento:».
+            discounts = cart?.takeIf { _splitType.value == "FULLPAYMENT" && maquinaDelTicket == null }
+                ?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it, premioEnLaCuenta(it)) },
             total = papel.total,
             serviceChargeAmount = papel.cargo.takeIf { it > 0 },
             paymentMethod = manualMethodLabel ?: when (resolvedMethod) {

@@ -2448,6 +2448,8 @@ fun CheckoutScreen(
                 onPaymentCommitted = { completion ->
                     if (completion.conSaldo) {
                         cuentaConSaldoPendiente = completion.orderId?.takeIf { completion.remainingBalanceCents > 0 }
+                        // hz:86fd7984:D1: pagada completa con saldo, la venta sugerida también cuenta; un abono todavía no.
+                        if (completion.remainingBalanceCents == 0) completion.orderId?.let { upsellViewModel.onOrderPaid(it) }
                         return@PaymentFlowScreen
                     }
                     // 🔴 DINERO. Quedó saldo ⇒ la venta SIGUE VIVA contra la MISMA

@@ -55,6 +55,10 @@ object PaymentMethodDisplay {
         }
 }
 
+/** hz:a029cb6b:D28: un descuento del comprobante, con el nombre que guardó la venta. En pesos. */
+@Serializable
+data class DescuentoConNombre(val name: String, val amount: Double)
+
 /**
  * El comprobante COMPLETO de un cobro, tal como lo vio el cliente (servidor, aditivo, plan 7a; r2 R2-9, r3 R3-11). Pesos y
  * magnitudes; `subtotal − discount + serviceCharge + addedTax + tip = total` siempre. Con recibo digital emitido, son SUS cifras.
@@ -70,6 +74,8 @@ data class TicketTotalsDto(
     val tip: Double,
     val total: Double,
     val discount: Double? = null,
+    /** hz:a029cb6b:D28 (SERVIDOR, aditivo): el nombre de cada descuento; sólo viene si suman exacto [discount]. */
+    val discounts: List<DescuentoConNombre>? = null,
     /** D15 (servidor, aditivo): sólo viene, en `true`, en el comprobante de UNA parte de una venta dividida. */
     val parcial: Boolean? = null,
 )

@@ -313,7 +313,7 @@ private fun ReceiveItemRow(
 
         // Ordered quantity
         Text(
-            text = cantidadLegible(item.orderedQuantity),
+            text = cantidadConPresentacion(item.orderedQuantity, item),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurface,
             modifier = Modifier.width(AvoqadoTheme.spacing.xxxl * 2),

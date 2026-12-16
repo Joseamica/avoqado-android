@@ -25,6 +25,7 @@ internal fun ReceiptData.conDatosDeLaMesa(
         taxAmount = detalle.addedTaxAmount.aCentavos(),
         tipAmount = cuenta.propinaPagadaCents.takeIf { it > 0 },
         discountAmount = detalle.discountAmount.aCentavos().coerceIn(0, bruto).takeIf { it > 0 },
+        discounts = com.avoqado.pos.printing.data.model.descuentosDelTicket(detalle),
         serviceChargeAmount = detalle.serviceChargeAmount.aCentavos().takeIf { it > 0 },
         total = cuenta.totalCents,
         paymentMethod = null,
