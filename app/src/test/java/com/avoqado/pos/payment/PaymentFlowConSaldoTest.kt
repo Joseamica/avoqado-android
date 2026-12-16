@@ -1829,17 +1829,17 @@ class PaymentFlowConSaldoTest {
     // MARK: - hz:a5bfa5e4:D6: la venta de mostrador cobrada con saldo manda su comanda y su ticket dice lo cobrado
 
     private fun lineasDeLaComanda(): List<List<com.avoqado.pos.printing.routing.RoutableItem>> {
-        val lineas = mutableListOf<List<com.avoqado.pos.printing.routing.RoutableItem>>()
+        val lineas = mutableListOf<List<com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido>>()
         coVerify(atLeast = 0) {
-            comandas.dispatch(any(), capture(lineas), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            comandas.despacharEnFondo(any(), any(), capture(lineas), any(), any(), any(), any(), any())
         }
-        return lineas
+        return lineas.map { pedidos -> pedidos.flatMap { it.lines } }
     }
 
     private fun foliosDeLaComanda(): List<String?> {
         val folios = mutableListOf<String?>()
         coVerify(atLeast = 0) {
-            comandas.dispatch(any(), any(), any(), any(), any(), any(), any(), any(), any(), captureNullable(folios), any(), any(), any(), any(), any(), any(), any(), any(), any())
+            comandas.despacharEnFondo(any(), any(), any(), any(), any(), captureNullable(folios), any(), any())
         }
         return folios
     }
@@ -2031,12 +2031,9 @@ class PaymentFlowConSaldoTest {
         val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0)))
         assertTrue(subject.cobrarConSaldo(identified,8000) is DesenlaceDeCobro.Cobrado)
         advanceUntilIdle()
-        val respaldos=mutableListOf<com.avoqado.pos.core.domain.printing.NoStationsFallback>()
-        coVerify(exactly=1) {
-            comandas.dispatch(any(), any(), any(), any(), any(), capture(respaldos), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any())
-        }
-        val legado=respaldos.single() as com.avoqado.pos.core.domain.printing.NoStationsFallback.LegacySingleTicket
-        assertEquals(lineasDeLaComanda().single().map { it.productName },legado.items.map { it.name })
+        val pedidos=slot<List<com.avoqado.pos.core.domain.printing.ComandaDispatcher.Pedido>>()
+        coVerify(exactly=1) { comandas.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
+        assertEquals(com.avoqado.pos.core.domain.printing.NoStationsFallback.CadaImpresoraDeCocina,pedidos.captured.single().sinEstaciones)
     }
 
     /** Plan B: otro abono sobre esa cuenta (sigue debiendo) no manda nada todavía. */

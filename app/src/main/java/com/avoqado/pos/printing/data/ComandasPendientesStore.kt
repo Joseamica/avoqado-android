@@ -328,6 +328,39 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
+    /**
+     * hz:ffa5d034:D2: UNA hoja que se lleva en disco desde antes de su primer intento. El despachador apunta en ella lo que falta
+     * ([falta]) y la cierra ANTES de avisar ([cerrar]). Si la app o la pantalla se cierran en medio, queda pendiente y la manda el reloj.
+     *
+     * @param encabezado lo que dice la hoja si sale después: la cocina tiene que saber que no es un pedido nuevo.
+     * @param marcha ver [TrabajoPendiente.marcha].
+     */
+    inner class Hoja internal constructor(private val encabezado: List<String>, private val marcha: String?) {
+        private val apartado = java.util.concurrent.atomic.AtomicReference<TrabajoPendiente?>()
+
+        fun falta(trabajo: TrabajoPendiente) {
+            val hoja = trabajo.copy(encabezado = encabezado, marcha = marcha)
+            apartar(hoja, reemplaza = apartado.getAndSet(hoja))
+        }
+
+        /** Deja en la libreta sólo lo que de verdad falta. @return [estado], con el trabajo que quedó guardado. */
+        fun cerrar(estado: EstadoDeComanda): EstadoDeComanda {
+            val hoja = apartado.get() ?: return estado
+            val falta = (estado as? EstadoDeComanda.NoSalio)
+                // Sin impresora no hay qué reintentar. Sin trabajo por otra causa (tronó a media hoja) se conserva la completa.
+                ?.takeIf { it.causa != ReintentoDeComanda.CAUSA_SIN_IMPRESORA && !it.sinImpresoraDeCocina }
+                ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = encabezado, marcha = marcha) ?: hoja) }
+            if (falta == null) soltarSi(hoja) else reemplazar(hoja, falta)
+            return falta ?: estado
+        }
+    }
+
+    /** Una [Hoja] nueva, con la hora de ahora. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»). */
+    fun hoja(titulo: String? = null, marcha: String? = null): Hoja {
+        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        return Hoja(listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it }, marcha)
+    }
+
     private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
         plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it }
     }.toSet()

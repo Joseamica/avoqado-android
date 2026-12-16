@@ -13,7 +13,6 @@ import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EntregaKds
 import com.avoqado.pos.printing.data.EntregaPorWifi
 import com.avoqado.pos.printing.data.ReplayDeEntregasKds
-import com.avoqado.pos.printing.data.ResultadoLegado
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.PoliticaDeReintento
 import com.avoqado.pos.printing.data.PrinterService
@@ -57,6 +56,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import com.avoqado.pos.printing.data.AlmacenDeTexto
+import com.avoqado.pos.printing.data.model.SavedPrinter
+import com.avoqado.pos.printing.data.model.PrinterRole
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.Before
 import org.junit.Test
 
@@ -102,9 +107,17 @@ class ComandaDispatcherTest {
         defaultStationId = "st_cocina",
     )
 
-    private val ticketLegado = NoStationsFallback.LegacySingleTicket(
-        listOf(KitchenItem(name = "Taco", quantity = 2, modifiers = listOf("Sin cebolla"), note = "bien dorado", category = "Antojitos")),
+    private val ticketLegado = NoStationsFallback.CadaImpresoraDeCocina
+
+    private fun deCocina(id: String, nombre: String = id, copias: Int = 1, automatica: Boolean = true) = SavedPrinter(
+        id = id, name = nombre, connectionType = "wifi", address = "192.168.1.50", port = 9100, roles = listOf("kitchen"),
+        autoPrintKitchenTickets = automatica, numberOfCopies = copias,
     )
+
+    private fun conImpresoras(vararg impresoras: SavedPrinter) {
+        every { printerService.savedPrinters } returns MutableStateFlow(impresoras.toList())
+        every { printerService.getPrinters(PrinterRole.KITCHEN) } returns impresoras.toList()
+    }
 
     @Before
     fun setup() {
@@ -113,7 +126,9 @@ class ComandaDispatcherTest {
         every { printConfigRepository.getCurrentConfig() } returns sinEstaciones
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
+        conImpresoras(deCocina("k1", "Cocina"))
+        // La config guardada de la caja es la misma que la vigente, salvo donde la prueba diga.
+        coEvery { printConfigRepository.savedConfig(any()) } coAnswers { printConfigRepository.getCurrentConfig() }
         coEvery { entrega.entregar(any(), any()) } returns emptySet()
         every { entrega.deviceId } returns "tablet-1"
 
@@ -154,31 +169,24 @@ class ComandaDispatcherTest {
 
     // MARK: - No regresión: el camino POST-PAGO del mostrador
 
+    /** El ticket del mostrador es el de siempre: las impresoras con comandas automáticas, sus copias y un renglón por renglón. */
     @Test
-    fun `sin estaciones y con fallback legado imprime UN ticket de cocina y no rutea nada`() = runTest {
-        val ticketSlot = slot<KitchenTicketData>()
-        coEvery { printerService.autoPrintKitchenTicket(capture(ticketSlot)) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
+    fun `sin estaciones el mostrador manda el ticket completo a cada impresora de cocina automatica, con sus copias`() = runTest {
+        conImpresoras(deCocina("k1", copias = 2), deCocina("k2", automatica = false), deCocina("k3"))
+        val planes = slot<List<TicketPlan>>()
+        val copias = slot<Map<String?, Int>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), capture(copias), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 2, printed = 2, skippedNoPrinter = 0, lastError = null)
+        val otroTaco = taco.copy(orderItemId = "oi_2")
 
         dispatcher.dispatch(
-            venueId = "venue-1",
-            lines = listOf(taco),
-            orderNumber = "1234",
-            orderType = "En tienda",
+            venueId = "venue-1", lines = listOf(taco, otroTaco), orderNumber = "1234", orderType = "En tienda",
             noStationsFallback = ticketLegado,
         )
 
-        coVerify(exactly = 1) { printerService.autoPrintKitchenTicket(any()) }
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-
-        // El ticket sale idéntico al de antes, `category` incluida (el ruteo por estaciones no la
-        // lleva, y por eso los KitchenItem los arma quien llama).
-        val ticket = ticketSlot.captured
-        assertEquals("1234", ticket.orderNumber)
-        assertEquals("En tienda", ticket.orderType)
-        assertEquals(
-            listOf(KitchenItem("Taco", 2, listOf("Sin cebolla"), "bien dorado", "Antojitos")),
-            ticket.items,
-        )
+        assertEquals(listOf("impresora:k1", "impresora:k3"), planes.captured.map { it.stationId })
+        assertEquals(mapOf("impresora:k1" to 2, "impresora:k3" to 1), copias.captured)
+        assertEquals("sin juntar renglones iguales", listOf("Taco" to 2, "Taco" to 2), planes.captured[0].lines.map { it.productName to it.quantity })
     }
 
     @Test
@@ -199,7 +207,6 @@ class ComandaDispatcherTest {
 
         coVerify(exactly = 1) { printConfigRepository.refreshConTope("venue-1", any()) }
         coVerify(exactly = 1) { comandaPrinter.printComandas(any(), conEstaciones, "1234", "En tienda", null) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
         assertEquals(listOf("Taco"), plansSlot.captured.single().lines.map { it.productName })
         assertEquals("st_cocina", plansSlot.captured.single().stationId)
     }
@@ -216,8 +223,9 @@ class ComandaDispatcherTest {
             noStationsFallback = ticketLegado,
         )
 
-        coVerify(exactly = 1) { printerService.autoPrintKitchenTicket(any()) }
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) {
+            comandaPrinter.printComandas(match { it.single().stationId == "impresora:k1" }, any(), any(), any(), any(), any(), any(), any(), any())
+        }
     }
 
     // MARK: - Fail-open: en este dominio el fail-safe NUNCA puede ser no imprimir
@@ -242,7 +250,6 @@ class ComandaDispatcherTest {
         )
 
         coVerify(exactly = 1) { comandaPrinter.printComandas(any(), sinEstaciones, "M-8", "Mesa 8", null, copiasPendientes = any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
         assertNull(plansSlot.captured.single().stationId)
     }
 
@@ -275,7 +282,6 @@ class ComandaDispatcherTest {
 
         coVerify(exactly = 0) { printConfigRepository.refreshConTope(any(), any()) }
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
     }
 
     // MARK: - El resultado del ruteo REGRESA al caller (aviso de comanda que no salió)
@@ -316,7 +322,7 @@ class ComandaDispatcherTest {
      */
     @Test
     fun `P1 el camino legado dice que SALIO cuando ninguna impresora falla`() = runTest {
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
+        conImpresoras(deCocina("k1", "Cocina"))
 
         val resultado = dispatcher.dispatch(
             venueId = "venue-1",
@@ -338,8 +344,7 @@ class ComandaDispatcherTest {
      */
     @Test
     fun `P2 el camino legado NO canta exito cuando no habia ninguna impresora`() = runTest {
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns
-            ResultadoLegado(intentadas = 0, fallidas = emptyList())
+        conImpresoras()
 
         val resultado = dispatcher.dispatch(
             venueId = "venue-1",
@@ -364,7 +369,7 @@ class ComandaDispatcherTest {
      */
     @Test
     fun `P2 sin ninguna impresora de cocina el veredicto marca al negocio como sin cocina`() = runTest {
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 0, fallidas = emptyList())
+        conImpresoras()
 
         val resultado = dispatcher.dispatch(
             venueId = "venue-1",
@@ -380,7 +385,12 @@ class ComandaDispatcherTest {
 
     @Test
     fun `P1 una impresora de cocina que falla NO se marca como negocio sin cocina`() = runTest {
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = listOf("Cocina"))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            ComandaPrinter.Result(
+                attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "sin papel",
+                failedStations = listOf("Cocina"), failedPlans = firstArg(), copiasPendientes = mapOf("impresora:k1" to 1),
+            )
+        }
 
         val resultado = dispatcher.dispatch(
             venueId = "venue-1",
@@ -396,7 +406,12 @@ class ComandaDispatcherTest {
 
     @Test
     fun `P1 el camino legado DICE que no salio, con el nombre de la impresora`() = runTest {
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = listOf("Cocina"))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            ComandaPrinter.Result(
+                attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "sin papel",
+                failedStations = listOf("Cocina"), failedPlans = firstArg(), copiasPendientes = mapOf("impresora:k1" to 1),
+            )
+        }
 
         val resultado = dispatcher.dispatch(
             venueId = "venue-1",
@@ -409,8 +424,7 @@ class ComandaDispatcherTest {
         val noSalio = resultado as? EstadoDeComanda.NoSalio
         assertEquals("un fallo del camino legado volvió a ser mudo", listOf("Cocina"), noSalio?.estaciones)
         assertEquals("1234", noSalio?.orderNumber)
-        // Aquí NO hay planes que reenviar: la pantalla no debe ofrecer «Volver a imprimir».
-        assertNull("el camino legado no tiene trabajo reenviable", noSalio?.trabajo)
+        assertEquals("hz:ffa5d034:D2: ya se puede volver a imprimir", listOf("impresora:k1"), noSalio?.trabajo?.planes?.map { it.stationId })
     }
 
     // MARK: - maxIntentos se hereda hasta ReintentoDeComanda (ronda de arreglo 1, el KDS)
@@ -566,7 +580,6 @@ class ComandaDispatcherTest {
         coVerify(exactly = 1) {
             comandaPrinter.printComandas(any(), sinEstaciones, "9470000015", "Vale de área", null, copiasPendientes = any())
         }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
     }
 
     // MARK: - Etapa 3 del KDS (3.4): la caja decide por estación
@@ -2315,5 +2328,81 @@ class ComandaDispatcherTest {
 
         assertEquals(EstadoDeComanda.SinComanda, estado)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+    }
+
+    // MARK: - hz:ffa5d034:D2: la hoja vive en disco desde antes de imprimirse
+
+    private class DiscoDePrueba : AlmacenDeTexto {
+        @Volatile var texto: String? = null
+        override fun leer() = texto
+        override fun escribir(texto: String): Boolean { this.texto = texto; return true }
+        override fun borrar() { texto = null }
+    }
+
+    /** Lo que encuentra la app al reabrirse con este disco. */
+    private fun DiscoDePrueba.alReabrir() = ComandasPendientesStore(this).also { it.cargar("venue-1") }.pendientes.value.map { it.trabajo!! }
+
+    private fun dosTiempos(store: ComandasPendientesStore) = listOf("Mesa 8 · Entradas", "Mesa 8 · Postres").mapIndexed { i, t ->
+        ComandaDispatcher.Pedido(lines = listOf(taco.copy(orderItemId = "oi_$i")), orderType = t, hoja = store.hoja())
+    }
+
+    /** El proceso muere con el primer tiempo en la impresora: al reabrir siguen los DOS, y dicen que van tarde. */
+    @Test
+    fun `P1 las hojas de todos los tiempos estan en disco antes del primer intento`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { awaitCancellation() }
+        val disco = DiscoDePrueba()
+
+        val job = dispatcher.despacharEnFondo("venue-1", "ORD-1", dosTiempos(ComandasPendientesStore(disco)))
+
+        val quedan = disco.alReabrir()
+        assertEquals(listOf("Mesa 8 · Entradas", "Mesa 8 · Postres"), quedan.map { it.orderType })
+        assertTrue(quedan.all { it.encabezado.orEmpty().single().contains("ATRASADA · se pidió a las ") })
+        job.cancel()
+    }
+
+    /** Todo salió: no queda nada que el reloj vuelva a mandar. */
+    @Test
+    fun `P1 al salir la ronda su hoja se suelta`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+        val disco = DiscoDePrueba()
+
+        dispatcher.despacharEnFondo("venue-1", "ORD-1", dosTiempos(ComandasPendientesStore(disco))).join()
+
+        assertEquals(emptyList<TrabajoPendiente>(), disco.alReabrir())
+    }
+
+    /** Una tienda sin cocina no debe comandas: ni un instante en la libreta, o al reabrir vería «No salió la comanda». */
+    @Test
+    fun `P1 un negocio sin impresora de cocina no guarda ninguna hoja`() = runTest {
+        conImpresoras()
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val store = mockk<AlmacenDeTexto>(relaxed = true) { every { leer() } returns null }
+
+        dispatcher.despacharEnFondo(
+            "venue-1", "ORD-1",
+            listOf(ComandaDispatcher.Pedido(listOf(taco), "En tienda", hoja = ComandasPendientesStore(store).hoja(), sinEstaciones = ticketLegado, omitirSinComanda = true)),
+        ).join()
+
+        io.mockk.verify(exactly = 0) { store.escribir(match { it != "[]" }) }
+    }
+
+    /** Lo que tronó a media hoja (una excepción, no una impresora apagada) se queda entero en la libreta, y el aviso ya lo sabe. */
+    @Test
+    fun `P1 si el despacho revienta la hoja completa sigue pendiente`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("bind")
+        val disco = DiscoDePrueba()
+        val avisos = mutableListOf<EstadoDeComanda>()
+
+        dispatcher.despacharEnFondo("venue-1", "ORD-1", dosTiempos(ComandasPendientesStore(disco)).take(1), alCambiarEstado = { avisos += it }).join()
+
+        assertEquals(listOf("st_cocina"), disco.alReabrir().single().planes.map { it.stationId })
+        assertEquals(disco.alReabrir().single(), (avisos.single() as EstadoDeComanda.NoSalio).trabajo)
     }
 }

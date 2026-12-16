@@ -31,7 +31,7 @@ const val UNROUTED_STATION_LABEL = "SIN ESTACIÓN"
 private const val COCINA_SIN_ESTACIONES = "Cocina"
 
 /** hz:d97109a2:D3: «estación» de una impresora de cocina de ESTA caja; nunca es un id del servidor. Ver [enCadaImpresoraDeCocina]. */
-private const val IMPRESORA_DE_LA_CAJA = "impresora:"
+internal const val IMPRESORA_DE_LA_CAJA = "impresora:"
 
 fun esImpresoraDeLaCaja(stationId: String?): Boolean = stationId?.startsWith(IMPRESORA_DE_LA_CAJA) == true
 

@@ -513,4 +513,49 @@ class ReplayDeComandasPendientesTest {
         coVerify(exactly = 3) { dispatcher.refrescarConfig("venue-1") }
         coVerify(exactly = 3) { dispatcher.reintentar(any(), any(), false) }
     }
+
+    // MARK: - hz:ffa5d034:D2: quitan la impresora para cambiarla
+
+    private fun despachadorQueContesta(estado: EstadoDeComanda) = mockk<ComandaDispatcher>(relaxed = true) {
+        coEvery { reintentar(any(), any(), any(), any()) } returns estado
+    }
+
+    /** Sin impresora no hay a dónde mandarla hoy; con la nueva, sale. Antes perdía su reintento en ese minuto. */
+    @Test
+    fun `quitar la impresora no le quita el reintento a la comanda que ya se debia`() = runTest {
+        val (store, almacen) = conPendiente()
+        val sinImpresora = EstadoDeComanda.NoSalio(listOf("Cocina"), ReintentoDeComanda.CAUSA_SIN_IMPRESORA, "ORD-5")
+            .also { it.saltados = listOf(plan) }
+
+        ReplayDeComandasPendientes(store, despachadorQueContesta(sinImpresora)).intentarAhora()
+
+        assertEquals(trabajo, store.pendiente.value?.trabajo)
+        assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, store.pendiente.value?.causa)
+        assertEquals("también en disco", trabajo, ComandasPendientesStore(almacen).leer("venue-1")?.trabajo)
+
+        val nueva = despachadorQueContesta(EstadoDeComanda.Salio)
+        ReplayDeComandasPendientes(store, nueva).intentarAhora()
+        coVerify(exactly = 1) { nueva.reintentar(trabajo, any(), any(), any()) }
+        assertNull(store.pendiente.value)
+    }
+
+    /** Cocina salió, Barra tronó a media copia y Postres ya no tiene impresora: quedan Barra y Postres, cada una con sus copias. */
+    @Test
+    fun `lo que se quedo sin impresora se junta con lo que trono, con sus copias`() = runTest {
+        val barra = plan.copy(stationId = "st_barra")
+        val postres = plan.copy(stationId = "st_postres")
+        val tres = trabajo.copy(planes = listOf(plan, barra, postres), copiasPendientes = mapOf("st_cocina" to 2, "st_barra" to 2, "st_postres" to 3))
+        val store = ComandasPendientesStore(AlmacenFalsoReplay()).also { it.guardar(fallo.copy(trabajo = tres)) }
+        val resultado = EstadoDeComanda.NoSalio(
+            listOf("Barra", "Postres"), "sin papel", "ORD-5",
+            tres.copy(planes = listOf(barra), copiasPendientes = mapOf("st_barra" to 1), saltadas = listOf("Postres")),
+        ).also { it.saltados = listOf(postres) }
+
+        ReplayDeComandasPendientes(store, despachadorQueContesta(resultado)).intentarAhora()
+
+        val queda = store.pendiente.value?.trabajo
+        assertEquals(listOf("st_barra", "st_postres"), queda?.planes?.map { it.stationId })
+        assertEquals(mapOf("st_postres" to 3, "st_barra" to 1), queda?.copiasPendientes)
+        assertEquals("si por fin salen, no queda nada por decir", emptyList<String>(), queda?.saltadas)
+    }
 }

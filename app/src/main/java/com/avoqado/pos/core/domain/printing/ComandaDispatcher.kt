@@ -21,7 +21,7 @@
 // Y por la misma razón NO hay guard de configuración delante de la impresión
 // (.claude/rules/offline-first-y-hub-lan.md §4.1a): sin estaciones activas se rutea igual, el motor
 // arma un ticket "SIN ESTACIÓN" y ComandaPrinter cae a la impresora KITCHEN local. La ÚNICA
-// excepción es [NoStationsFallback.LegacySingleTicket], y existe para reproducir tal cual lo que el
+// excepción es [NoStationsFallback.CadaImpresoraDeCocina], y existe para reproducir tal cual lo que el
 // mostrador YA hacía — no para dejar de imprimir.
 package com.avoqado.pos.core.domain.printing
 
@@ -29,6 +29,7 @@ import android.util.Log
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.printing.data.ComandaPrinter
+import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EntregaKds
 import com.avoqado.pos.printing.data.EntregaPorWifi
 import com.avoqado.pos.printing.data.EstadoDeComanda
@@ -38,9 +39,10 @@ import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.data.TurnoDeTiempo
 import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
-import com.avoqado.pos.printing.data.model.KitchenItem
-import com.avoqado.pos.printing.data.model.KitchenTicketData
+import com.avoqado.pos.printing.data.IMPRESORA_DE_LA_CAJA
+import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
+import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -79,15 +81,11 @@ sealed interface NoStationsFallback {
     data object RouteAnyway : NoStationsFallback
 
     /**
-     * UN solo ticket de cocina abanicado a TODAS las impresoras con rol KITCHEN
-     * ([PrinterService.autoPrintKitchenTicket]). Es EXACTAMENTE lo que el mostrador hace hoy después
-     * de cobrar cuando el venue no tiene estaciones configuradas.
-     *
-     * Los [KitchenItem] los arma quien llama, a propósito: ese ticket lleva `category` (el subtítulo
-     * del carrito) y el ruteo por estaciones no la lleva. Pasándolos ya construidos, el ticket sale
-     * idéntico al de antes en vez de "parecido".
+     * El mostrador: el ticket completo en CADA impresora de cocina que tiene prendido «Imprimir comandas automáticamente», con sus
+     * «Copias» y un renglón por renglón del carrito. hz:ffa5d034:D2: es una hoja como las demás (insiste y se guarda); antes tenía un
+     * solo intento y, si la impresora no contestaba, no había qué volver a imprimir.
      */
-    data class LegacySingleTicket(val items: List<KitchenItem>) : NoStationsFallback
+    data object CadaImpresoraDeCocina : NoStationsFallback
 }
 
 @Singleton
@@ -121,7 +119,8 @@ class ComandaDispatcher @Inject constructor(
      * las pruebas de JVM no necesitan un `Main` falso. El manejador sólo registra: `dispatch` no lanza por contrato,
      * pero una excepción suelta en este ámbito tumbaría la app.
      */
-    private val fondo = CoroutineScope(
+    @androidx.annotation.VisibleForTesting
+    internal var fondo = CoroutineScope(
         SupervisorJob() + Dispatchers.Default +
             CoroutineExceptionHandler { _, e -> Log.e(TAG, "❌ Despacho en fondo falló: ${e.message}", e) },
     )
@@ -140,8 +139,9 @@ class ComandaDispatcher @Inject constructor(
         val configCongelada: PrintConfig? = null,
         /** «No lleva comanda»: lo prenden SÓLO las ventas del POS (mostrador por tiempos, rondas de mesa). Ver [dispatch]. */
         val omitirSinComanda: Boolean = false,
-        /** Lo que falta de esta hoja, antes de cada intento. Ver [ReintentoDeComanda.insistir]. */
-        val alFaltar: ((TrabajoPendiente) -> Unit)? = null,
+        /** Esta comanda se lleva en disco desde antes de su primer intento. `null` = no se guarda sola. */
+        val hoja: ComandasPendientesStore.Hoja? = null,
+        val sinEstaciones: NoStationsFallback = NoStationsFallback.RouteAnyway,
         /** Líneas extra de la hoja. Ver [dispatch]. */
         val encabezado: List<String>? = null,
     )
@@ -166,23 +166,41 @@ class ComandaDispatcher @Inject constructor(
         orderId: String? = null,
         servidorLaTiene: Boolean? = null,
         origenDelFolio: String? = null,
+        /** hz:ffa5d034:D2: el recibo y el cajón de esta venta salen primero; la hoja ya quedó en disco mientras se esperan. */
+        despuesDe: Job? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): Job = fondo.launch {
         val configCongelada = pedidos.firstNotNullOfOrNull { it.configCongelada }
         require(pedidos.all { it.configCongelada == configCongelada }) { "Los tiempos deben conservar el mismo destino de cocina" }
+        // La libreta se cierra ANTES de avisar: quien recibe el aviso ya lee lo que de verdad quedó pendiente.
+        fun avisar(pedido: Pedido, estado: EstadoDeComanda) =
+            alCambiarEstado(if (estado is EstadoDeComanda.Insistiendo) estado else pedido.hoja?.cerrar(estado) ?: estado)
+        // El aviso es best-effort: si el propio `alCambiarEstado` truena, no puede tirar los pedidos que faltan.
+        fun trono(pedido: Pedido, e: Exception) {
+            Log.e(TAG, "❌ Pedido \"${pedido.orderType}\" del despacho en fondo falló: ${e.message}", e)
+            val donde = if (pedido.sinEstaciones == NoStationsFallback.RouteAnyway) pedido.orderType else "Cocina"
+            runCatching { avisar(pedido, EstadoDeComanda.NoSalio(estaciones = listOf(donde), causa = e.message, orderNumber = orderNumber)) }
+        }
+        apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configCongelada)
         val guardada = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configCongelada)
         val guardadasAntes = guardada?.entregas
         // Codex 3.6 (#4): UNA config para toda la ronda, la misma con que se guardó. El tiempo 1 puede insistir ~1 min y en
         // ese minuto se puede cambiar de sucursal: si cada tiempo releyera la global, el 2 saldría por las impresoras de la
         // otra (y su papel, si no salía, se perdía). La tablet sigue en la sucursal de la ronda. No se detiene el despacho:
         // un tiempo «sólo impresora» no tiene fila en disco, detenerlo sería perderlo.
-        val configDeLaRonda = guardada?.config ?: configCongelada ?: run {
+        val configDeLaRonda = guardada?.config ?: configCongelada ?: try {
             venueId?.let { printConfigRepository.refreshConTope(it) }
             // hz:d97109a2:D4 (Codex r7 #6): la hoja que se guarda en disco lleva las estaciones de SU sucursal, aunque la caja ya esté en otra.
-            venueId?.takeIf { pedidos.any { p -> p.alFaltar != null } }?.let { v ->
+            venueId?.takeIf { pedidos.any { p -> p.hoja != null } }?.let { v ->
                 try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             } ?: printConfigRepository.getCurrentConfig()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            pedidos.forEach { trono(it, e) }
+            return@launch
         }
+        despuesDe?.join()
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
         // borraría de la cocina. Esos folios no se marcan (papel Y pantalla: duplicado, nunca pérdida). Sin guardado previo no
@@ -199,7 +217,7 @@ class ComandaDispatcher @Inject constructor(
             // `internalPrinterForRouting()` (bind AIDL, fuera del try/catch por plan de `ComandaPrinter`) y el
             // `alCambiarEstado` del propio llamador (que `insistir` invoca directo) sí pueden.
             try {
-                dispatch(
+                val estado = dispatch(
                     venueId = venueId,
                     lines = pedido.lines,
                     orderNumber = orderNumber,
@@ -207,31 +225,22 @@ class ComandaDispatcher @Inject constructor(
                     orderId = orderId,
                     servidorLaTiene = servidorLaTiene,
                     origenDelFolio = origenDelFolio,
-                    alCambiarEstado = alCambiarEstado,
+                    alCambiarEstado = { avisar(pedido, it) },
                     configDeLaRonda = configDeLaRonda,
+                    noStationsFallback = pedido.sinEstaciones,
                     turno = turno,
                     etiquetaPantalla = pedido.etiquetaPantalla,
                     curso = pedido.curso,
                     noMarcar = noMarcar,
                     omitirSinComanda = pedido.omitirSinComanda,
-                    alFaltar = pedido.alFaltar,
+                    alFaltar = pedido.hoja?.let { it::falta },
                     encabezado = pedido.encabezado,
                 )
+                if (estado == null) pedido.hoja?.cerrar(EstadoDeComanda.Salio) // sus pantallas acusaron: no debe papel
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.e(TAG, "❌ Pedido \"${pedido.orderType}\" del despacho en fondo falló: ${e.message}", e)
-                // El aviso es best-effort: si el propio `alCambiarEstado` truena, no puede tirar los pedidos
-                // que faltan — es la MISMA falla que se está blindando, una capa más adentro.
-                runCatching {
-                    alCambiarEstado(
-                        EstadoDeComanda.NoSalio(
-                            estaciones = listOf(pedido.orderType),
-                            causa = e.message,
-                            orderNumber = orderNumber,
-                        ),
-                    )
-                }
+                trono(pedido, e)
             }
         }
         val ocupadas = mutableSetOf<String>()
@@ -252,6 +261,68 @@ class ComandaDispatcher @Inject constructor(
         // que su curso ya cerró no existen: soltarlas no toca nada.
         guardadasAntes?.let { entregaPorWifi?.soltar(it) }
     }
+
+    /**
+     * hz:ffa5d034:D2: las hojas de TODOS los [pedidos] quedan en disco antes del recibo, del cajón, de la red y del primer intento. Van con
+     * las estaciones guardadas en la caja, sin esperar nada; al imprimir, cada una se cambia por la de la config vigente
+     * ([ReintentoDeComanda.insistir]). Una estación «sólo pantalla» no entra: su rescate es la fila de su entrega por WiFi.
+     */
+    private suspend fun apartarLasHojas(
+        venueId: String?,
+        orderNumber: String,
+        pedidos: List<Pedido>,
+        orderId: String?,
+        reparteEnPantalla: Boolean,
+        configCongelada: PrintConfig?,
+    ) {
+        if (venueId == null || pedidos.none { it.hoja != null }) return
+        try {
+            val config = configCongelada ?: printConfigRepository.savedConfig(venueId)
+            if (sinImpresoraDeCocina(printerService.savedPrinters.value, config)) return // una tienda: no hay comanda que deber
+            for (pedido in pedidos) {
+                val hoja = pedido.hoja ?: continue
+                val (planes, copias) = if (pedido.vaACadaImpresora(config)) {
+                    enCadaImpresoraDelMostrador(pedido.lines)
+                } else {
+                    val conPapel = PrintRoutingMapper.rutear(pedido.lines, config, pedido.omitirSinComanda).plans.conPapel().filterNot { plan ->
+                        reparteEnPantalla && config.stations.any { it.id == plan.stationId && KitchenDeliveryPolicy.esSoloPantalla(it) }
+                    }
+                    enCadaImpresoraDeCocina(conPapel, config, printerService) to emptyMap()
+                }
+                if (planes.isEmpty()) continue
+                hoja.falta(
+                    TrabajoPendiente(
+                        planes = planes, copiasPendientes = copias, config = config, orderNumber = orderNumber, orderType = pedido.orderType,
+                        serverName = null, comboNames = comboNamesDe(pedido.lines), venueId = venueId, orderId = orderId,
+                    ),
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Apuntar nunca puede impedir que salga: se vuelve a apuntar antes del primer intento.
+            Log.w(TAG, "No se pudieron apartar las hojas de $orderNumber: ${e.message}")
+        }
+    }
+
+    private fun Pedido.vaACadaImpresora(config: PrintConfig) = vaACadaImpresora(sinEstaciones, config, lines)
+
+    private fun vaACadaImpresora(sinEstaciones: NoStationsFallback, config: PrintConfig, lines: List<RoutableItem>) =
+        sinEstaciones == NoStationsFallback.CadaImpresoraDeCocina && config.stations.none { it.active } &&
+            lines.none { it.serviceCourse?.preparationVersion == 1 }
+
+    /** Ver [NoStationsFallback.CadaImpresoraDeCocina]. @return los planes, uno por impresora, y cuántas copias lleva cada una. */
+    private fun enCadaImpresoraDelMostrador(lines: List<RoutableItem>): Pair<List<TicketPlan>, Map<String?, Int>> {
+        val renglones = lines.map { ConsolidatedLine(it.productName, it.quantity, it.modifiers, it.notes, listOf(it.orderItemId)) }
+        val impresoras = printerService.getPrinters(PrinterRole.KITCHEN).filter { it.autoPrintKitchenTickets }
+        val planes = impresoras.map { TicketPlan(stationId = IMPRESORA_DE_LA_CAJA + it.id, unrouted = true, lines = renglones) }
+        return planes to impresoras.associate { IMPRESORA_DE_LA_CAJA + it.id to it.numberOfCopies }
+    }
+
+    /** Los renglones estándar de la preparación por producto no llevan papel: los prepara la pantalla. */
+    private fun List<TicketPlan>.conPapel() = map {
+        it.copy(lines = it.lines.filterNot { line -> line.serviceCourse?.preparationVersion == 1 && line.serviceCourse.kind == "STANDARD" })
+    }.filter { it.lines.isNotEmpty() }
 
     /**
      * Revisión final de la 3.5 (I3): los cursos de una ronda comparten folio y salen uno tras otro. Las entregas de TODOS
@@ -310,7 +381,7 @@ class ComandaDispatcher @Inject constructor(
      *  3. rutear con [PrintRoutingMapper.buildComandas] e imprimir CON REINTENTO
      *     ([ReintentoDeComanda.insistir], que sigue [com.avoqado.pos.printing.data.PoliticaDeReintento] —
      *     hasta ~1 minuto, y sólo vuelve a mandar lo que TRONÓ); salvo que no haya estaciones
-     *     activas y quien llama haya pedido [NoStationsFallback.LegacySingleTicket].
+     *     activas y quien llama haya pedido [NoStationsFallback.CadaImpresoraDeCocina].
      *
      * Nunca lanza hacia afuera de lo que ya lanzaba: `refresh` falla en silencio por contrato y
      * `ReintentoDeComanda` (como antes `ComandaPrinter` directo) envuelve cada estación por
@@ -329,8 +400,7 @@ class ComandaDispatcher @Inject constructor(
      *   segundos — ver [com.avoqado.pos.kds.presentation.KDSViewModel].
      * @param alCambiarEstado se dispara cada vez que [ReintentoDeComanda] cambia de estado
      *   mientras insiste, para que la pantalla pueda mostrar "reintentando…" y, al final, el
-     *   aviso con la causa real. Nunca se llama en el camino legado (fire-and-forget: no hay
-     *   nada que avisar hasta que termina, y termina imprimiendo, no reportando).
+     *   aviso con la causa real.
      * @param orderId el id REAL de la orden (server) — para «la libreta» (Task 16), que lo manda
      *   al servidor junto con el resultado. `null` en los caminos que todavía no lo tienen a
      *   mano (hoy: el KDS); ahí el reporte cae a `orderNumber` en vez de perderse.
@@ -340,8 +410,7 @@ class ComandaDispatcher @Inject constructor(
      *   se marca.
      * @return el [EstadoDeComanda] final del ruteo, para que el caller pueda AVISAR de una
      *   comanda que no salió (Testarudo cobró días sin comanda de barra porque este resultado
-     *   se tiraba). `null` cuando no hubo ruteo que reportar: sin renglones, o el camino
-     *   legado ([NoStationsFallback.LegacySingleTicket]), cuyo abanico es fire-and-forget.
+     *   se tiraba). `null` cuando no hubo papel que mandar: sin renglones, o todo iba a pantallas que acusaron.
      *   El aviso es del caller — imprimir jamás frena un cobro.
      */
     suspend fun dispatch(
@@ -401,39 +470,23 @@ class ComandaDispatcher @Inject constructor(
         if (configDeLaRonda == null) venueId?.let { printConfigRepository.refreshConTope(it) }
         val config = configDeLaRonda ?: printConfigRepository.getCurrentConfig()
 
-        val legacy = noStationsFallback as? NoStationsFallback.LegacySingleTicket
-        if (legacy != null && config.stations.none { it.active } && lines.none { it.serviceCourse?.preparationVersion == 1 }) {
-            val resultadoLegado = printerService.autoPrintKitchenTicket(
-                KitchenTicketData(
-                    orderNumber = orderNumber,
-                    orderType = orderType,
-                    items = legacy.items,
-                    encabezado = encabezado,
-                ),
-            )
-            // 🔴 Este camino devolvía `null` SIEMPRE, y `null` no distingue «salió» de «tronó».
-            // El KDS lo leía como éxito y confirmaba la impresión de una comanda que no existía
-            // (P1 #10 y #11 de Codex). Ahora habla: si alguna impresora falló, se dice — con su
-            // nombre y sin botón de reimprimir, porque aquí no hay planes que reenviar.
-            val estadoLegado = if (resultadoLegado.salio) {
-                EstadoDeComanda.Salio
-            } else if (resultadoLegado.intentadas == 0) {
+        // Una tienda (sin estaciones ni impresora de cocina) no debe ninguna comanda: no se apunta nada.
+        val apuntar = alFaltar?.takeUnless { sinImpresoraDeCocina(printerService.savedPrinters.value, config) }
+        if (vaACadaImpresora(noStationsFallback, config, lines)) {
+            val (planes, copias) = enCadaImpresoraDelMostrador(lines)
+            if (planes.isEmpty()) {
                 // No hubo NINGUNA impresora que intentarlo. Cantar «Salio» aquí es la mentira
                 // más cara de todas: el mostrador cree que la cocina recibió el pedido.
-                EstadoDeComanda.NoSalio(
-                    listOf("Cocina"),
-                    "No hay ninguna impresora de cocina configurada.",
-                    orderNumber,
-                    trabajo = null,
-                    sinImpresoraDeCocina = true,
-                )
-            } else {
-                EstadoDeComanda.NoSalio(
-                    resultadoLegado.fallidas, "La impresora no respondió.", orderNumber, trabajo = null,
-                )
+                return EstadoDeComanda.NoSalio(
+                    listOf("Cocina"), "No hay ninguna impresora de cocina configurada.", orderNumber, sinImpresoraDeCocina = true,
+                ).also(alCambiarEstado)
             }
-            alCambiarEstado(estadoLegado)
-            return estadoLegado
+            return reintentoDeComanda.insistir(
+                plans = planes, config = config, orderNumber = orderNumber, orderType = orderType, serverName = serverName,
+                comboNames = comboNamesDe(lines), maxIntentos = maxIntentos, venueId = venueId, orderId = orderId,
+                copiasPendientesIniciales = copias, encabezado = encabezado, turno = turno, alFaltar = apuntar,
+                alCambiarEstado = alCambiarEstado,
+            )
         }
 
         val ruteo = PrintRoutingMapper.rutear(lines, config, omitirSinComanda)
@@ -443,9 +496,7 @@ class ComandaDispatcher @Inject constructor(
             alCambiarEstado(EstadoDeComanda.SinComanda)
             return EstadoDeComanda.SinComanda
         }
-        val paperPlans = plans.map { it.copy(lines = it.lines.filterNot { line ->
-            line.serviceCourse?.preparationVersion == 1 && line.serviceCourse.kind == "STANDARD"
-        }) }.filter { it.lines.isNotEmpty() }
+        val paperPlans = plans.conPapel()
         val comboNames = comboNamesDe(lines)
         // Etapa 3 del KDS (3.5, D6): «WiFi primero». Sólo si el llamador reparte por pantalla (`servidorLaTiene != null`:
         // mostrador y rondas; Uber y vales no) y hay folio (sin folio no hay `sourceKey` que empujar). La entrega se
@@ -498,7 +549,7 @@ class ComandaDispatcher @Inject constructor(
                 pantallaLaRecibe = { saltados -> pantallaLaTomaDelServidor(servidorLaTiene, decidido.respaldo, saltados) },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
-                alFaltar = alFaltar,
+                alFaltar = apuntar,
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { soltarSinPapel(entregas, acusadas) }
