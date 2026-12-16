@@ -252,10 +252,10 @@ class CuentasTrasSubirLoGuardadoTest {
         vm.manualRefresh() // la persona jala: manda ésta, y falla
         falla = null
         lenta.complete(Unit) // la primera contesta bien, pero se descarta
-        assertEquals(listOf("AYER-1"), folios)
         pasan(31_000)
 
         assertEquals(listOf("HOY-1", "AYER-1"), folios)
+        assertEquals("la descartada no cuenta: hace falta otra", listOf(false, true, false, true), enFondo)
     }
 
     @Test
