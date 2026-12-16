@@ -1,13 +1,17 @@
 package com.avoqado.pos.orders
 
 import com.avoqado.pos.MainDispatcherRule
-import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.network.ClaseDeFallo
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.core.data.network.LecturaFallida
+import com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas
 import com.avoqado.pos.core.domain.refresh.RefreshGate
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RelojDeRecarga
+import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.orders.data.OrdersRepository
+import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.presentation.OrdersViewModel
-import com.avoqado.pos.payment.data.PayLaterQueue
-import com.avoqado.pos.payment.data.PaymentSyncService
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -25,8 +29,9 @@ import org.junit.Test
 import kotlin.time.Duration
 
 /**
- * hz:6745134d:D2: al volver el WiFi, Cuentas leía la lista ANTES de que subiera lo vendido sin internet y no la volvía a leer: la
- * venta no salía hasta jalar la lista (medido en la CPAD: lista 09:34:28, venta arriba 09:34:30).
+ * hz:6745134d:D2: al volver el WiFi, Cuentas leía la lista ANTES de que subiera lo vendido sin internet y no la volvía a leer: la venta no
+ * salía hasta jalar la lista (medido en la CPAD: lista 09:34:28, venta arriba 09:34:30). El repositorio de aquí contesta lo que el servidor
+ * tenía cuando SALIÓ la consulta, así que se comprueba lo que se ve, no cuántas veces se pidió.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class CuentasTrasSubirLoGuardadoTest {
@@ -35,110 +40,171 @@ class CuentasTrasSubirLoGuardadoTest {
 
     @get:Rule val mainDispatcherRule = MainDispatcherRule(UnconfinedTestDispatcher(scheduler))
 
-    private val pagarDespues = MutableStateFlow(0)
-    private val cobros = MutableStateFlow(0)
-    private val mesas = MutableStateFlow(0)
-    private var lecturas = 0
-    private var respuesta: CompletableDeferred<Unit>? = null
+    private val avisos = AvisosDeVentasSubidas()
+    private val enElServidor = mutableListOf("AYER-1")
+    private val aLaVista = MutableStateFlow<List<OrderSummary>>(emptyList())
+    private val pagina = MutableStateFlow(1)
+    private val cargandoMas = MutableStateFlow(false)
+    private val red = MutableStateFlow(true)
+    private var falla: (() -> Throwable)? = null
+    private var retener: CompletableDeferred<Unit>? = null
+    private val pedidas = mutableListOf<String?>()
+
+    private val folios get() = aLaVista.value.map { it.orderNumber }
 
     private fun armar(): OrdersViewModel {
         val repository = mockk<OrdersRepository>(relaxed = true) {
-            every { orders } returns MutableStateFlow(emptyList())
+            every { orders } returns aLaVista
             every { avisoDeLaLista } returns MutableStateFlow(null)
             every { copiaVistaA } returns MutableStateFlow(null)
             every { lecturaDelServidorEn } returns MutableStateFlow(null)
             every { listaSinRed } returns MutableStateFlow(false)
-            coEvery { loadOrders(any(), any(), any(), any()) } coAnswers { lecturas++; respuesta?.await(); Result.success(Unit) }
-        }
-        val factory = mockk<RefreshGateFactory> {
-            every { create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO }, random = { 0.5 })
+            every { currentPage } returns pagina
+            every { isLoadingMore } returns cargandoMas
+            coEvery { loadOrders(any(), any(), any(), any()) } coAnswers {
+                pedidas += thirdArg<String?>()
+                val alSalir = enElServidor.toList()
+                val error = falla?.invoke()
+                retener?.await()
+                if (error != null) return@coAnswers Result.failure(error)
+                aLaVista.value = alSalir.map { OrderSummary(id = it, orderNumber = it) }
+                pagina.value = 1
+                Result.success(Unit)
+            }
         }
         return OrdersViewModel(
             repository = repository,
-            refreshGateFactory = factory,
+            refreshGateFactory = mockk { every { create(any(), any()) } returns RefreshGate(clock = { Duration.ZERO }, random = { 0.5 }) },
             comandaDispatcher = mockk(relaxed = true),
-            secureStorage = mockk(relaxed = true),
+            secureStorage = mockk(relaxed = true) { every { venueId } returns "venue" },
             productsRepository = mockk(relaxed = true),
-            payLaterQueue = mockk<PayLaterQueue> { every { porSubir } returns pagarDespues },
-            paymentSyncService = mockk<PaymentSyncService> { every { pendingCount } returns cobros },
-            syncOutbox = mockk<SyncOutbox> { every { pendingCount } returns mesas },
+            red = mockk<ConnectivityMonitor>(relaxed = true) { every { isConnected } returns this@CuentasTrasSubirLoGuardadoTest.red },
+            avisosDeVentas = avisos,
+            reloj = object : RelojDeRecarga() { override fun ahora() = scheduler.currentTime },
         )
     }
 
-    private fun TestScope.alaVista(vm: OrdersViewModel) = backgroundScope.launch(UnconfinedTestDispatcher(scheduler)) {
-        vm.releerAlSubirLoGuardado()
-    }
+    private fun TestScope.mirar(vm: OrdersViewModel) =
+        backgroundScope.launch(UnconfinedTestDispatcher(scheduler)) { vm.recargarSolaMientrasSeVe() }
+
+    private fun sube(folio: String) { enElServidor.add(0, folio); avisos.subio("venue") }
+    private fun pasan(ms: Long) { scheduler.advanceTimeBy(ms); scheduler.runCurrent() }
+    private fun http(codigo: Int): () -> Throwable =
+        { LecturaFallida(FalloDeLectura.SERVIDOR, clases = listOf(ClaseDeFallo.deRespuesta(codigo, """{"error":"No"}"""))) }
 
     @Test
-    fun `al subir lo vendido sin red la lista se vuelve a leer, venga de donde venga`() = runTest(scheduler) {
-        for (cola in listOf(pagarDespues, cobros, mesas)) {
-            cola.value = 1
-            lecturas = 0
-            val vm = armar()
-            vm.autoRefresh()
-            val pantalla = alaVista(vm)
-            assertEquals("guardar no relee", 1, lecturas)
-
-            cola.value = 0
-
-            assertEquals("subir relee aunque la lista esté recién leída", 2, lecturas)
-            pantalla.cancel()
-        }
-    }
-
-    @Test
-    fun `si la lista se estaba leyendo cuando subio, se lee otra vez al terminar`() = runTest(scheduler) {
-        pagarDespues.value = 1
-        val vm = armar()
-        alaVista(vm)
-        respuesta = CompletableDeferred()
-        vm.autoRefresh() // la de «volvió la red»: salió antes que la venta
-
-        pagarDespues.value = 0
-        assertEquals(1, lecturas)
-        respuesta!!.complete(Unit)
-
-        assertEquals(2, lecturas)
-    }
-
-    @Test
-    fun `varias ventas que suben durante una lectura piden una sola mas`() = runTest(scheduler) {
-        pagarDespues.value = 4
-        val vm = armar()
-        alaVista(vm)
-        respuesta = CompletableDeferred()
-
-        pagarDespues.value = 3
-        assertEquals(1, lecturas)
-        pagarDespues.value = 2
-        pagarDespues.value = 1
-        pagarDespues.value = 0
-        respuesta!!.complete(Unit)
-
-        assertEquals(2, lecturas)
-    }
-
-    @Test
-    fun `lo que subio con Cuentas tapada se lee al volver`() = runTest(scheduler) {
-        pagarDespues.value = 1
+    fun `lo vendido sin red sale solo cuando el servidor lo confirma`() = runTest(scheduler) {
         val vm = armar()
         vm.autoRefresh()
-        alaVista(vm).cancel()
-        pagarDespues.value = 0
-        assertEquals(1, lecturas)
+        mirar(vm)
+        pasan(60_000)
+        assertEquals("sin nada que subir no se pide de más", 1, pedidas.size)
 
-        alaVista(vm)
+        sube("HOY-1")
+        pasan(1_100)
 
-        assertEquals(2, lecturas)
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
     }
 
     @Test
-    fun `sin nada guardado no se pide nada de mas`() = runTest(scheduler) {
+    fun `sale aunque la lista se estuviera leyendo cuando subio`() = runTest(scheduler) {
         val vm = armar()
         vm.autoRefresh()
-        alaVista(vm)
-        pagarDespues.value = 1 // vendió sin red
+        mirar(vm)
+        retener = CompletableDeferred()
+        vm.invalidateAndRefresh() // la de «volvió la red»: salió antes que la venta
+        sube("HOY-1")
+        retener!!.complete(Unit)
+        retener = null
+        pasan(1_100)
 
-        assertEquals(1, lecturas)
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+    }
+
+    @Test
+    fun `varias que suben seguidas piden una sola lectura`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        repeat(5) { sube("HOY-$it"); pasan(100) }
+        pasan(30_000)
+
+        assertEquals(6, folios.size)
+        assertEquals(2, pedidas.size)
+    }
+
+    @Test
+    fun `lo que se vendio y subio con Cuentas cerrada sale al volver`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm).cancel()
+        sube("HOY-1")
+        pasan(5_000)
+        assertEquals(listOf("AYER-1"), folios)
+
+        mirar(vm)
+        pasan(1_100)
+
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+    }
+
+    @Test
+    fun `si la lectura falla se insiste sola, y un no del servidor no se repite`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        falla = http(503)
+        sube("HOY-1")
+        pasan(1_100)
+        assertEquals(listOf("AYER-1"), folios)
+        falla = null
+        pasan(5_100)
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+
+        falla = http(401)
+        sube("HOY-2")
+        pasan(1_100)
+        val hasta = pedidas.size
+        pasan(120_000)
+        assertEquals(hasta, pedidas.size)
+    }
+
+    @Test
+    fun `a quien ya cargo mas paginas no se le quitan las filas`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        pagina.value = 2
+        sube("HOY-1")
+        pasan(60_000)
+        assertEquals(1, pedidas.size)
+
+        vm.manualRefresh() // jala la lista
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+    }
+
+    @Test
+    fun `elegir Abiertas durante la lectura sola si se pide`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        retener = CompletableDeferred()
+        sube("HOY-1")
+        pasan(1_100)
+        vm.setStatusFilter("OPEN")
+
+        assertEquals(listOf(null, null, "OPEN"), pedidas)
+        retener!!.complete(Unit)
+    }
+
+    @Test
+    fun `una lectura que pidio la persona y el servidor contesto mal no se repite sola`() = runTest(scheduler) {
+        val vm = armar()
+        falla = http(503)
+        vm.autoRefresh()
+        mirar(vm)
+        pasan(120_000)
+
+        assertEquals(1, pedidas.size)
     }
 }

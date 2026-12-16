@@ -14,7 +14,8 @@ import javax.inject.Singleton
  *
  * Lo suben, después de su escritura local, los confirmadores reales (`docs/audit/2026-11-03-d22-recarga-sola/promesa.md`,
  * diseño r2 §A): la cola de cobros, la recuperación por llave, el cobro en línea con fila y el ACK de cualquier operación de
- * la cola. Lo leen Ventas e Informes para recargarse solos. Vive en memoria: un proceso nuevo vuelve a cargar al entrar.
+ * la cola; y «Pagar después» cuando la cuenta existe (hz:6745134d:D2). Lo leen Ventas, Informes y Cuentas para recargarse
+ * solos. Vive en memoria: un proceso nuevo vuelve a cargar al entrar.
  */
 @Singleton
 class AvisosDeVentasSubidas @Inject constructor() {

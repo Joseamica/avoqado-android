@@ -175,7 +175,7 @@ fun OrdersScreen(
                 // D12 (Codex r3 H4): y al irse la red, el pedido a la vista se respalda con la copia sin otra consulta.
                 if (seVe) kotlinx.coroutines.coroutineScope {
                     launch { viewModel.copiaAlPerderLaRed() }
-                    launch { viewModel.releerAlSubirLoGuardado() }
+                    launch { viewModel.recargarSolaMientrasSeVe() }
                     viewModel.reabrirAlVolverLaRed()
                 }
             }

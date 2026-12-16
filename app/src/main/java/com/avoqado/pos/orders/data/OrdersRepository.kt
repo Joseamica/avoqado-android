@@ -3,6 +3,7 @@ package com.avoqado.pos.orders.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ClaseDeFallo
 import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.LecturaFallida
 import com.avoqado.pos.orders.data.model.OrderDetail
@@ -217,7 +218,7 @@ class OrdersRepository(
                 // (spec estrategia-de-refresco §4.1 — era el bug rojo de la
                 // auditoría: entrar sin red borraba visualmente los pedidos).
                 Log.e(TAG, "❌ fetchOrders error: HTTP $code")
-                Result.failure(Exception("Orders HTTP $code"))
+                Result.failure(LecturaFallida(FalloDeLectura.SERVIDOR, Exception("Orders HTTP $code"), listOf(ClaseDeFallo.deRespuesta(code, body))))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchOrders exception: ${e.message}", e)
