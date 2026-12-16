@@ -4265,7 +4265,8 @@ class CashDrawerRepository @Inject constructor(
                 val enVueloAun = candadoDeLaEntrada.withLock {
                     when {
                         claveDeLaEntrada(venueId, original) in entradasEnVuelo -> { colaDetenidaPorUnaEntrada = true; true }
-                        pendientesDe(venueId).none { mismaOperacion(it, original) } -> null
+                        // Codex r5 #1: también si quedó marcada como rechazada (su borrado de la cola pudo fallar).
+                        pendientesDe(venueId).none { mismaOperacion(it, original) && it.rechazadaEn == null } -> null
                         else -> false
                     }
                 }

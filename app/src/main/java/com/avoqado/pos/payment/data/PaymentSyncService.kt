@@ -561,8 +561,9 @@ class PaymentSyncService @Inject constructor(
                 // espera (la hora del aparato se corrigió hacia atrás, Codex r3 #9), se vuelve a esperar lo que falte.
                 pasada.join()
                 if (cajon.vencimientoDeLaApertura() != vence) return@launch
-                // Codex r4 #7: cuenta la hora en que EMPEZÓ la pasada: si ya había vencido, la apertura le tocó (o no había red).
-                if (propia && inicio >= vence) return@launch
+                // Codex r4 #7 y r5 #4: la apertura le tocó a su pasada sólo si había vencido al EMPEZAR y sigue vencida al terminar (la
+                // hora del aparato pudo correrse hacia atrás en medio); si no, se vuelve a esperar lo que falte y se pide otra.
+                if (propia && inicio >= vence && ahora() >= vence) return@launch
             }
         }
     }
