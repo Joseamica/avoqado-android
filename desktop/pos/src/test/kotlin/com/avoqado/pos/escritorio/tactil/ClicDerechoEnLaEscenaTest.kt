@@ -153,6 +153,7 @@ class ClicDerechoEnLaEscenaTest {
                         avisoDescuentoDelCliente = null,
                         onQuitarDescuentoDelCliente = {},
                         onAccionDescuentoDelCliente = {},
+                        premioPorVer = null,
                     )
                 }
             }

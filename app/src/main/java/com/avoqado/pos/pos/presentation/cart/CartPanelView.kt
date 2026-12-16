@@ -151,6 +151,8 @@ fun CartPanelView(
     onQuitarDescuentoDelCliente: () -> Unit,
     /** D2: el botón del aviso («Pedir autorización» o «Usar el de <Nombre>»). SIN default, igual. */
     onAccionDescuentoDelCliente: (AvisoDescuentoDelCliente.Accion) -> Unit,
+    /** hz:797e1cc9:D2: «🎁 1 premio por cobrar» bajo el nombre; null = no se ofrece. SIN default, por la misma lección que [onSplitPayment]. */
+    premioPorVer: PremioPorVer?,
     /** Cumplimiento de la venta (header de la sección, antes fijo "En tienda"). */
     onOrderTypeChange: (String) -> Unit = {},
     // Referral capture (Plan 5B) — optional, the cart still works without it.
@@ -198,6 +200,7 @@ fun CartPanelView(
                 onCustomerRemove = onCustomerRemove,
                 clienteQuitable = clienteQuitable,
                 sellosDelCliente = sellosDelCliente,
+                premioPorVer = premioPorVer,
                 staffName = staffName,
                 onStaffTap = onStaffTap,
                 useDenseTabletLayout = useDenseTabletLayout,
@@ -546,6 +549,39 @@ fun CartPanelView(
 
 // MARK: - Customer Header
 
+/** hz:797e1cc9:D2: el premio de sellos de la clienta elegida por nombre. Tocarlo abre el mismo aviso que el escaneo. */
+class PremioPorVer(val texto: String, val onVer: () -> Unit)
+
+@Composable
+private fun PremioPorVerRow(premio: PremioPorVer) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(onClick = premio.onVer)
+            .padding(horizontal = AvoqadoTheme.spacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = premio.texto,
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        Text(
+            text = "Ver",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface,
+            textDecoration = TextDecoration.Underline,
+        )
+    }
+}
+
 @Composable
 private fun CustomerHeader(
     itemCount: Int,
@@ -555,6 +591,7 @@ private fun CustomerHeader(
     onCustomerRemove: () -> Unit,
     clienteQuitable: Boolean,
     sellosDelCliente: String?,
+    premioPorVer: PremioPorVer?,
     staffName: String,
     onStaffTap: () -> Unit,
     useDenseTabletLayout: Boolean = false,
@@ -680,6 +717,8 @@ private fun CustomerHeader(
                 )
             }
         }
+
+        premioPorVer?.let { PremioPorVerRow(it) }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,

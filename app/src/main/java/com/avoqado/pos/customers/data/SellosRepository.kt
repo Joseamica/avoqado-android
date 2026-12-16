@@ -78,8 +78,12 @@ class SellosRepository @Inject constructor(
         client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
     }
 
-    /** null = no se pinta la sección (sin plan, o programa de sellos apagado). Falla con [IOException] si no hay red. */
-    suspend fun obtener(customerId: String): Result<TarjetaDeSellos?> {
+    /**
+     * null = no se pinta la sección (sin plan, o programa de sellos apagado). Falla con [IOException] si no hay red.
+     * @param aunqueApagado hz:797e1cc9:D2: el carrito de «Cobrar» también quiere los premios ya ganados de un programa que se apagó: se
+     *   siguen pudiendo usar (el escaneo los ofrece igual).
+     */
+    suspend fun obtener(customerId: String, aunqueApagado: Boolean = false): Result<TarjetaDeSellos?> {
         val u = url(customerId, "stamp-card") ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         return try {
             // Consulta que corre sola al abrir la ficha: su 403 de plan no debe sacar el modal de permisos.
@@ -89,7 +93,7 @@ class SellosRepository @Inject constructor(
                 code == 403 -> Result.success(null)
                 code in 200..299 -> {
                     val t = json.decodeFromString(TarjetaDeSellos.serializer(), body)
-                    Result.success(if (t.stampsEnabled) t else null)
+                    Result.success(if (t.stampsEnabled || (aunqueApagado && t.pendingRewards > 0)) t else null)
                 }
                 else -> Result.failure(IllegalStateException("HTTP $code"))
             }

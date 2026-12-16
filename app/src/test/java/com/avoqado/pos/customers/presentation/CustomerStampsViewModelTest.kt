@@ -8,6 +8,10 @@ import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.ResultadoDeAjuste
 import com.avoqado.pos.customers.data.SellosRepository
 import com.avoqado.pos.customers.data.TarjetaDeSellos
+import com.avoqado.pos.loyalty.data.PremioPorAplicar
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -57,6 +61,133 @@ class CustomerStampsViewModelTest {
         assertEquals("Sellos: sin conexión", sellosEnElCarrito(EstadoDeSellos.SinRed))
         assertNull(sellosEnElCarrito(EstadoDeSellos.Cargando))
         assertNull(sellosEnElCarrito(EstadoDeSellos.Oculto))
+    }
+
+    // hz:797e1cc9:D2: el premio de sellos también al elegir a la clienta por nombre.
+    private fun conPremios(n: Int, encendido: Boolean = true) =
+        EstadoDeSellos.Listo(tarjeta.copy(stampsEarned = 0, pendingRewards = n, stampsEnabled = encendido), puedeAjustar = false)
+    private val cafe = CartItem(
+        type = CartItemType.ProductItem("p1"), name = "Cafe", unitPrice = 5000,
+    )
+    private val otroImporte = CartItem(type = CartItemType.CustomAmount, name = "Otro importe", unitPrice = 5000)
+
+    private fun premios(
+        cuantos: Int, cart: CartState = CartState(), yaTieneOrden: Boolean = false, emiteVale: Boolean = false,
+    ) = textoDePremiosPorCobrar(cuantos)?.takeIf { ventaAdmitePremio(cart, yaTieneOrden, emiteVale) }
+
+    @Test
+    fun `P1 con premios pendientes el carrito dice cuantos, con productos o antes de agregarlos`() {
+        assertEquals("🎁 1 premio por cobrar", premios(1, CartState(items = listOf(cafe))))
+        assertEquals("🎁 2 premios por cobrar", premios(2))
+        assertNull(premios(0))
+        assertEquals("0 de 8 sellos", sellosEnElCarrito(conPremios(1)))
+    }
+
+    @Test
+    fun `P1 al irse la red se queda el ultimo conteo de esa clienta, y no pasa a otra`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 2))
+        coEvery { repo.obtener("c2", aunqueApagado = true) } returns Result.failure(IOException("sin red"))
+        val v = vm(puede = false)
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(2, v.premiosPorCobrar.value)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.failure(IOException("sin red"))
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(EstadoDeSellos.SinRed, v.estado.value)
+        assertEquals(2, v.premiosPorCobrar.value)
+        v.cargar("c2", enElCarrito = true)
+        assertEquals(0, v.premiosPorCobrar.value)
+    }
+
+    @Test
+    fun `P1 con el servidor caido (503) tambien se queda el conteo, y sin el plan (403) no`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 1))
+        val v = vm(puede = false)
+        v.cargar("c1", enElCarrito = true)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.failure(IllegalStateException("HTTP 503"))
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(1, v.premiosPorCobrar.value)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(null) // así contesta el repositorio un 403
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(0, v.premiosPorCobrar.value)
+    }
+
+    @Test
+    fun `P1 al leer su premio el conteo toma el total del servidor, sólo de la clienta de ahora`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 2))
+        val v = vm(puede = false)
+        v.cargar("c1", enElCarrito = true)
+        v.premiosLeidos("c1", 1) // otra caja usó uno
+        assertEquals(1, v.premiosPorCobrar.value)
+        v.premiosLeidos("c2", 5) // respuesta de otra clienta
+        assertEquals(1, v.premiosPorCobrar.value)
+    }
+
+    @Test
+    fun `P1 una recarga pedida antes de leer su premio no regresa el conteo viejo, y la siguiente sí manda`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 2))
+        val v = vm(puede = false)
+        v.cargar("c1", enElCarrito = true)
+        val tarde = CompletableDeferred<Result<TarjetaDeSellos?>>()
+        coEvery { repo.obtener("c1", aunqueApagado = true) } coAnswers { tarde.await() }
+        v.cargar("c1", enElCarrito = true)
+        v.premiosLeidos("c1", 1)
+        tarde.complete(Result.success(tarjeta.copy(pendingRewards = 2)))
+        assertEquals(1, v.premiosPorCobrar.value)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 0))
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(0, v.premiosPorCobrar.value)
+    }
+
+    @Test
+    fun `P1 quitar el producto con el aviso abierto deja la venta sin donde usar el premio, aunque el conteo siga`() {
+        assertTrue(ventaAdmitePremio(CartState(items = listOf(cafe, otroImporte)), yaTieneOrden = false, emiteVale = false))
+        assertFalse(ventaAdmitePremio(CartState(items = listOf(otroImporte)), yaTieneOrden = false, emiteVale = false))
+        // Con el conteo en cero el aviso abierto sí se queda: dice el avance y «Listo».
+        assertTrue(ventaAdmitePremio(CartState(items = listOf(cafe)), yaTieneOrden = false, emiteVale = false))
+    }
+
+    @Test
+    fun `P1 el conteo sigue a la ultima respuesta del servidor y se olvida con la clienta`() {
+        val v = vm(puede = false)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 1))
+        v.cargar("c1", enElCarrito = true)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta) // lo usó en otra caja
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(0, v.premiosPorCobrar.value)
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 1))
+        v.cargar("c1", enElCarrito = true)
+        assertEquals(1, v.premiosPorCobrar.value)
+        v.olvidarCliente()
+        assertEquals(0, v.premiosPorCobrar.value)
+    }
+
+    @Test
+    fun `P1 no se ofrece donde el premio no se puede usar`() {
+        val conCafe = CartState(items = listOf(cafe))
+        // Uno por venta: con uno ya puesto, su renglón «Premio: …» es el que manda.
+        val puesto = conCafe.copy(pendingStampReward = PremioPorAplicar("r1", "Cafe gratis", "FREE_PRODUCT", null))
+        assertNull(premios(2, puesto))
+        // Una cuenta de mesa o una venta a medio cobrar ya tiene su orden: el premio no viajaría.
+        assertNull(premios(1, conCafe, yaTieneOrden = true))
+        // Vales leídos, la estación que emite vales y un cobro de puro importe.
+        assertNull(premios(1, CartState(items = listOf(cafe.copy(locked = true)))))
+        assertNull(premios(1, conCafe, emiteVale = true))
+        assertNull(premios(1, CartState(items = listOf(otroImporte))))
+    }
+
+    @Test
+    fun `P1 con el programa apagado el carrito no dice cero de ocho sellos`() {
+        assertNull(sellosEnElCarrito(conPremios(1, encendido = false)))
+    }
+
+    @Test
+    fun `P1 sólo el carrito pide los premios de un programa apagado`() {
+        coEvery { repo.obtener("c1", aunqueApagado = true) } returns Result.success(tarjeta.copy(pendingRewards = 1, stampsEnabled = false))
+        coEvery { repo.obtener("c1") } returns Result.success(null)
+        val carrito = vm(puede = false).also { it.cargar("c1", enElCarrito = true) }
+        val ficha = vm(puede = false).also { it.cargar("c1") }
+        assertEquals(1, carrito.premiosPorCobrar.value)
+        assertEquals(EstadoDeSellos.Oculto, ficha.estado.value)
     }
 
     @Test
