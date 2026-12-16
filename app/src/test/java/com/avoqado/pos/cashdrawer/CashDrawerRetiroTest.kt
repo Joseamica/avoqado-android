@@ -149,6 +149,22 @@ class CashDrawerRetiroTest {
         assertTrue("en la cola sin autor: ${cola()}", cola().all { it.autor == "staff-1" })
     }
 
+    /**
+     * hz:fa9f0001:D1 (Codex r1 #3): la fila y la cola del retiro llevan la MISMA hora. Al adoptar otra caja, Room y la cola se parten
+     * con esa hora; con dos lecturas del reloj, una caja abierta entre ellas dejaba la fila en A y el envío en B. El disco que tarda
+     * hace que las dos lecturas viejas sí difieran.
+     */
+    @Test fun `la fila y la cola del retiro llevan la misma hora`() = runBlocking {
+        val discoLento = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { super.insertEvent(event); Thread.sleep(5) }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+
+        repoCon(discoLento, servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+
+        val fila = discoLento.events.values.single { it.type == "PAY_OUT" }
+        assertEquals("la cola tiene otra hora que la fila: ${cola()}", fila.createdAt, cola().single { it.localId == "loc-1" }.at)
+    }
+
     /** Codex r6 #1: quién y dónde se leen de un golpe, nunca a media salida (autor ya vacío y sucursal todavía puesta). */
     @Test fun `un retiro no se lee a media salida`() = runBlocking {
         val (saliendo, salio) = AtomicBoolean() to AtomicBoolean()

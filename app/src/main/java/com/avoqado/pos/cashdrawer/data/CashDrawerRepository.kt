@@ -1113,6 +1113,12 @@ internal fun colaTrasAdoptarLaCaja(
      * servidor de ESA caja (su alias). Si no, se queda con su caja: el conteo de A nunca sale con el id de B.
      */
     cierreViaja: Boolean = false,
+    /**
+     * hz:fa9f0001:D1 (Codex r2 y r3 #1): la hora de la FILA de cada movimiento de [deSesion], por su llave. Con [ventana], la cola
+     * decide con ella y no con su propio `at`: así el envío va a la misma caja que la fila de Room (`repointEventsFrom` usa la hora de
+     * la fila). Un retiro de una versión anterior guardaba dos horas distintas; sin fila, se usa la del envío.
+     */
+    horaDeLaFila: Map<String, Long> = emptyMap(),
 ): List<PendingDrawerOp> {
     if (deSesion == aSesion) return cola
     return cola.map { op ->
@@ -1121,7 +1127,7 @@ internal fun colaTrasAdoptarLaCaja(
             ventana == null && op.kind == "CLOSE" -> if (cierreViaja) op.copy(sessionId = aSesion) else op
             ventana == null -> op.copy(sessionId = aSesion)
             op.kind == "OPEN" -> op
-            op.kind != "CLOSE" && op.at >= ventana -> op.copy(sessionId = aSesion)
+            op.kind != "CLOSE" && (horaDeLaFila[op.localId] ?: op.at) >= ventana -> op.copy(sessionId = aSesion)
             op.rechazadaEn != null -> op
             else -> op.copy(rechazadaEn = ahora, motivoDelRechazo = motivoHuerfano)
         }
@@ -2056,6 +2062,25 @@ class CashDrawerRepository @Inject constructor(
                     val esLaDeEstaApertura = provisional.id == sesionLocal
                     val ajena = esLaDeEstaApertura && !esLaPropia
                     val desde = if (esLaDeEstaApertura && esLaPropia) 0L else server.openedAt
+                    // 🔴 hz:fa9f0001:D1 · «la caja la dice la tablet, nunca su reloj» (founder, 8-dic): OTRA caja abierta de este
+                    // aparato que el SERVIDOR conoce y que no es esta apertura ni su alias (A: la cerró otro aparato y abrió ésta, B).
+                    // No se muda NADA de A, ni la fila ni la cola: lo que la cajera registró en A sube con el id de A y el SERVIDOR lo
+                    // pone en el corte de A, normal o «Llegó después del corte», igual que si el envío no hubiera fallado. Antes se
+                    // mudaba a B y el SERVIDOR lo sumaba al esperado de la caja siguiente. Aquí sólo se cierra A en el aparato: lo
+                    // nuevo ya va a B. Una A que el SERVIDOR no conoce (apertura vieja sin llave, Codex r1 #2) sigue como antes.
+                    // Codex r4 #2 y #3: sin nada suyo (sólo su apertura) se va, como antes de D1: su corte firmado lo trae el historial, y
+                    // así no queda una tarjeta de A con la hora de B ni dos tarjetas del mismo corte. Con movimientos se queda cerrada.
+                    if (!esLaDeEstaApertura && !esSuApertura && idDelServidor(provisional.id) != server.id && laConoceElServidor(provisional.id)) {
+                        val suyos = dao.getSessionEvents(provisional.id)
+                        if (suyos.all { it.type == CashDrawerEventType.OPEN.name }) {
+                            suyos.forEach { dao.deleteEvent(it.id) }
+                            dao.deleteSession(provisional.id)
+                        } else {
+                            dao.updateSession(provisional.copy(status = CashDrawerStatus.CLOSED.name, closedAt = provisional.closedAt ?: server.openedAt))
+                        }
+                        Log.d(TAG, "🗄️ Caja ${provisional.id} cerrada en otro aparato: conserva sus movimientos; la de ahora es ${server.id}")
+                        return@forEach
+                    }
                     dao.repointEventsFrom(provisional.id, server.id, desde)
                     // La cola durable nombra a la caja igual que Room, o sus movimientos viajarían
                     // con un id que el servidor no conoce. Ver [reapuntarPendientes].
@@ -2914,7 +2939,9 @@ class CashDrawerRepository @Inject constructor(
             // 2. La operación. La fila local nace provisional y adopta el id del server si éste confirma.
             val instante = instanteMonotonicoAhora()
             val op = PendingDrawerOp(
-                "PAY_OUT", session.id, amountCents, note, event.id, System.currentTimeMillis(), autorizacion = autorizacion,
+                // La MISMA hora que la fila (hz:fa9f0001:D1, Codex r1 #3): al adoptar otra caja, Room y la cola se parten con
+                // esa hora; con dos lecturas del reloj, una caja abierta entre ellas dejaba la fila en A y el envío en B.
+                "PAY_OUT", session.id, amountCents, note, event.id, event.createdAt, autorizacion = autorizacion,
                 arranque = instante.arranque, atMonotonico = instante.ms, autor = quien,
             )
             if (!runCatching { encolar(op, sucursal) }.getOrDefault(false)) {
@@ -3406,17 +3433,33 @@ class CashDrawerRepository @Inject constructor(
      * [colaTrasAdoptarLaCaja], que es pura. `null` = múdalo todo — el caso de siempre, cuando la
      * caja adoptada es la mía.
      */
-    private fun reapuntarPendientes(
+    private suspend fun reapuntarPendientes(
         deSesion: String,
         aSesion: String,
         ventana: Long? = null,
         /** `true` = [aSesion] es la MISMA apertura que [deSesion] (eco de su llave): su cierre viaja aunque el alias no se haya leído. */
         mismaApertura: Boolean = false,
+    ) {
+        // hz:fa9f0001:D1: con ventana, la cola sigue a la hora de su fila (ver [colaTrasAdoptarLaCaja]). Se lee antes del candado de la cola.
+        val horaDeLaFila = if (ventana == null || deSesion == aSesion) emptyMap() else dao.getSessionEvents(deSesion).associate { it.id to it.createdAt }
+        reapuntarLaCola(deSesion, aSesion, ventana, mismaApertura, horaDeLaFila)
+    }
+
+    private fun reapuntarLaCola(
+        deSesion: String,
+        aSesion: String,
+        ventana: Long?,
+        mismaApertura: Boolean,
+        horaDeLaFila: Map<String, Long>,
     ) = synchronized(candadoDeLaCola) {
         if (deSesion == aSesion) return@synchronized
         val lista = pendientes()
         if (lista.none { it.sessionId == deSesion }) return@synchronized
-        val nueva = colaTrasAdoptarLaCaja(lista, deSesion, aSesion, ventana, System.currentTimeMillis(), cierreViaja = mismaApertura || idDelServidor(deSesion) == aSesion)
+        val nueva = colaTrasAdoptarLaCaja(
+            lista, deSesion, aSesion, ventana, System.currentTimeMillis(),
+            cierreViaja = mismaApertura || idDelServidor(deSesion) == aSesion,
+            horaDeLaFila = horaDeLaFila,
+        )
         if (nueva == lista) return@synchronized
         guardarPendientes(nueva)
         Log.d(TAG, "🔀 Cola del cajón reapuntada: $deSesion → $aSesion (ventana=$ventana)")

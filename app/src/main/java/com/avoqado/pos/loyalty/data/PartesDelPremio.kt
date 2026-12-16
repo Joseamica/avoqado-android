@@ -66,6 +66,12 @@ data class ResultadoDePiezas(
     val totalCents: Int get() = piezas.sumOf { it.centavos }
 }
 
+/**
+ * ¿El premio es un combo (fase 2, hz:ca384958:D3)? Más de una parte. El combo NO se calcula aquí: lo cotiza el SERVIDOR
+ * (`CotizacionDelCombo`). Una sola parte se comporta exactamente como en la fase 1.
+ */
+fun esCombo(partes: List<ParteDelPremio>?): Boolean = (partes?.size ?: 0) > 1
+
 /** Un renglón de la cuenta como lo lee la regla: sólo los productos del catálogo pueden regalarse. */
 private class RenglonParaPartes(
     val id: String,
@@ -167,11 +173,14 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
 
 /** «Agrega Cafés para usar el premio». Con varias partes: «Agrega Café y Pan…» / «Agrega A, B y C…». Nada que agregar ⇒ ''. */
 fun textoDeFaltantes(partes: List<ParteDelPremio>, faltantes: List<Int>): String {
-    val nombres = faltantes.mapNotNull { partes.getOrNull(it)?.nombre }
-    if (nombres.isEmpty()) return ""
-    val lista = if (nombres.size == 1) nombres[0] else nombres.dropLast(1).joinToString(", ") + " y " + nombres.last()
+    val lista = unirNombres(faltantes.mapNotNull { partes.getOrNull(it)?.nombre })
+    if (lista.isEmpty()) return ""
     return "Agrega $lista para usar el premio"
 }
+
+/** «Café», «Café y Pan», «A, B y C». */
+fun unirNombres(nombres: List<String>): String =
+    if (nombres.size <= 1) nombres.firstOrNull().orEmpty() else nombres.dropLast(1).joinToString(", ") + " y " + nombres.last()
 
 /**
  * ¿Esta venta da sello? Espejo de `ventaCalificaParaSello` del SERVIDOR, con una diferencia a propósito: la caja sólo dice NO cuando

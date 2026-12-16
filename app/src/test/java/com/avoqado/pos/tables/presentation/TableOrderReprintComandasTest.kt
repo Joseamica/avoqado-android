@@ -386,7 +386,7 @@ class TableOrderReprintComandasTest {
         assertTrue(vm.actionIsError.value)
         assertEquals("No se reimprimió: no hay impresora para esas estaciones", vm.actionMessage.value)
         assertEquals(
-            "Configúralas en Más → Impresoras, o asígnale una impresora de cocina al local.",
+            "Configúralas en Más → Impresoras, o asígnale una impresora de cocina a la sucursal.",
             vm.actionHint.value,
         )
     }
@@ -1002,7 +1002,7 @@ class TableOrderReprintComandasTest {
         assertNotNull(vm.switchToCheck(OpenCheckSummary(id = "o2", orderNumber = "ORD-2")))
         vm.marcharCourse("Plato fuerte")
 
-        assertEquals("No hay artículos en ese tiempo", vm.actionMessage.value)
+        assertEquals("No hay productos en ese tiempo", vm.actionMessage.value)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
@@ -1158,7 +1158,7 @@ class TableOrderReprintComandasTest {
 
     private fun noSeMarcha(vm: TableOrderViewModel) {
         vm.marcharCourse("Postres")
-        assertEquals("No hay artículos en ese tiempo", vm.actionMessage.value)
+        assertEquals("No hay productos en ese tiempo", vm.actionMessage.value)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
@@ -1250,7 +1250,7 @@ class TableOrderReprintComandasTest {
         val vm = buildVm(items = listOf(OrderDetailItem(id = "i1", productId = null, productName = "Varios")))
         vm.reprintComandas()
 
-        assertEquals("No hay artículos enviados para reimprimir", vm.actionMessage.value)
+        assertEquals("No hay productos enviados para reimprimir", vm.actionMessage.value)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
@@ -1376,7 +1376,7 @@ class TableOrderReprintComandasTest {
         vm.printPreBill()
 
         assertTrue(
-            "la pre-cuenta debe marcar el artículo como cortesía, igual que la del iPad para la misma cuenta",
+            "la pre-cuenta debe marcar el producto como cortesía, igual que la del iPad para la misma cuenta",
             impreso.captured.items.single().isCortesia,
         )
     }

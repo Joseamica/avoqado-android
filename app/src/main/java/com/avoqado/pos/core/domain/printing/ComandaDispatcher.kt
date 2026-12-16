@@ -37,11 +37,9 @@ import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.data.TurnoDeTiempo
-import com.avoqado.pos.printing.data.UNA_HOJA_SIN_RUTA
 import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
 import com.avoqado.pos.printing.data.model.KitchenItem
 import com.avoqado.pos.printing.data.model.KitchenTicketData
-import com.avoqado.pos.printing.data.sinEstacionesDeCocina
 import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
@@ -438,7 +436,6 @@ class ComandaDispatcher @Inject constructor(
             return estadoLegado
         }
 
-        val ventaDelPos = omitirSinComanda && callarSinCocina == null // el reparto pasa `false`; en línea no omite
         val ruteo = PrintRoutingMapper.rutear(lines, config, omitirSinComanda)
         val plans = fusionarEnEstacionFija(ruteo.plans, estacionFija, config, lines)
         // «No lleva comanda»: todo era de estaciones sin comanda. No hacía falta papel: ni libreta, ni entregas, ni aviso.
@@ -478,7 +475,7 @@ class ComandaDispatcher @Inject constructor(
             if (decidido.aImprimir.isEmpty()) return null
             decidido to reintentoDeComanda.insistir(
                 // A qué impresoras va se decide UNA vez, aquí: lo que se guarda como pendiente es lo mismo que se imprime (Codex r13 #2).
-                plans = if (ventaDelPos) enCadaImpresoraDeCocina(decidido.aImprimir, config, printerService) else decidido.aImprimir,
+                plans = enCadaImpresoraDeCocina(decidido.aImprimir, config, printerService),
                 // La config CONGELADA del trabajo lleva marcadas las estaciones de respaldo: `ComandaPrinter` les pone su
                 // encabezado y su impresora, y `TrabajoPendiente` lo conserva para cualquier reintento.
                 config = KitchenDeliveryPolicy.conRespaldo(config, decidido.respaldo),
@@ -502,9 +499,6 @@ class ComandaDispatcher @Inject constructor(
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
                 alFaltar = alFaltar,
-                // hz:d97109a2:D3: sólo las ventas del POS salen en cada impresora de cocina. En línea y reparto siguen pidiendo UNA hoja:
-                // se confirman, se cancelan y se repiten por pedido, no por impresora (Codex r3).
-                copiasPendientesIniciales = if (ventaDelPos || !config.sinEstacionesDeCocina()) emptyMap() else UNA_HOJA_SIN_RUTA,
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { soltarSinPapel(entregas, acusadas) }

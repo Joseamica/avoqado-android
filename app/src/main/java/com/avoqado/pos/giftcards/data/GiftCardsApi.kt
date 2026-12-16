@@ -45,6 +45,9 @@ object GiftCardsApi {
         // cobró), aunque el SERVIDOR no mande `replay` ahí.
         return if (root.getValue("found").jsonPrimitive.boolean) parsearCobro(root.getValue("payment").toString()).copy(replay = true) else null
     }
+    /** hz:a029cb6b:D26: el cobro si ya se hizo; null SÓLO si el SERVIDOR cerró la llave. Otra cosa truena (= sin respuesta). */
+    fun parsearCierre(body: String): CobroConSaldo? = parsearRecuperacion(body)
+        ?: null.also { check(json.parseToJsonElement(body).jsonObject.getValue("closed").jsonPrimitive.boolean) }
     fun cuerpoDeConsulta(prueba: PruebaDeTarjeta): String = buildJsonObject {
         when (prueba) {
             is PruebaDeTarjeta.Codigo -> put("code", prueba.code)

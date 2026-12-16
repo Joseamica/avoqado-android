@@ -50,7 +50,7 @@ internal fun lineasDeCocinaDeLaCuenta(
         // que puede ir atrasado o vacío; la del catálogo queda de respaldo para un SERVIDOR viejo.
         categoryId = item.categoryId ?: item.productId?.let { categoriaPorProducto[it] },
         // Codex r3 #5: lo vendido por peso va con sus kilos, como en el carrito (`CartItem.nombreEnCocina`) y en el SERVIDOR.
-        productName = (item.productName?.takeIf { it.isNotBlank() } ?: "Artículo").let { nombre ->
+        productName = (item.productName?.takeIf { it.isNotBlank() } ?: "Producto").let { nombre ->
             item.weightQuantity?.let { "$nombre (${com.avoqado.pos.pos.data.model.formatWeightKg(it)} kg)" } ?: nombre
         },
         quantity = item.quantity,

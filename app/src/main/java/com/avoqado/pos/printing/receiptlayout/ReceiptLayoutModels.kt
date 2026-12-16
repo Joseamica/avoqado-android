@@ -218,7 +218,7 @@ object ReceiptLabels {
     const val REIMPRESION = "Reimpresión:"
     const val ATENDIO = "Atendió:"
     const val CANT = "Cant"
-    const val ARTICULO = "Artículo"
+    const val ARTICULO = "Producto"
     const val PRECIO = "Precio"
     const val NOTA = "Nota:"
     const val CORTESIA = "CORTESÍA"

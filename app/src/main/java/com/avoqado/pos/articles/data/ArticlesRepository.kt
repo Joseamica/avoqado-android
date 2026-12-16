@@ -265,7 +265,7 @@ class ArticlesRepository @Inject constructor(
     suspend fun fetchProducts(): Result<Unit> {
         val sello = selloDeEstaCarga()
         val turno = turnoDeProductos.incrementAndGet()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _products.value.isEmpty()
 
@@ -420,7 +420,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchCategories(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _categories.value.isEmpty()
 
@@ -538,7 +538,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchModifierGroups(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _modifierGroups.value.isEmpty()
 
@@ -726,7 +726,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchDiscounts(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _discounts.value.isEmpty()
 
@@ -843,7 +843,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchCoupons(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _coupons.value.isEmpty()
 
@@ -966,7 +966,7 @@ class ArticlesRepository @Inject constructor(
      */
     suspend fun fetchCreditPacks(background: Boolean = true): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _creditPacks.value.isEmpty()
 
@@ -1226,7 +1226,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchProductOptions(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/product-options"
         _isLoading.value = _productOptions.value.isEmpty()
 

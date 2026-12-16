@@ -130,7 +130,7 @@ class ComandaDispatcherTest {
         )
     }
 
-    // MARK: - hz:d97109a2:D3: sin estaciones, sólo las ventas del POS salen en cada impresora de cocina
+    // MARK: - hz:d97109a2:D3 y D7: sin estaciones, todo sale en cada impresora de cocina
 
     private suspend fun copiasPedidas(omitirSinComanda: Boolean, callarSinCocina: Boolean? = null): Map<String?, Int> {
         val copias = slot<Map<String?, Int>>()
@@ -144,10 +144,10 @@ class ComandaDispatcherTest {
     }
 
     @Test
-    fun `D3 la venta del POS se reparte y en linea o reparto piden una sola hoja, como siempre`() = runTest {
+    fun `D7 la venta del POS, el pedido en linea y el reparto se reparten igual, sin pedir una sola hoja`() = runTest {
         assertEquals("venta del POS", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = true))
-        assertEquals("pedido en línea", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = false))
-        assertEquals("reparto", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = true, callarSinCocina = false))
+        assertEquals("pedido en línea", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = false))
+        assertEquals("reparto", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = true, callarSinCocina = false))
         every { printConfigRepository.getCurrentConfig() } returns conEstaciones
         assertEquals("con estaciones, lo de siempre", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = false))
     }
