@@ -1043,6 +1043,22 @@ class FichasDeBarraTest {
         assertEquals(1, e.enCola.size)
     }
 
+    /** hz:95925cb6:D2: «Cortesía en la cuenta» dice AHORA sólo con la respuesta del SERVIDOR; sin red se encola y dice AL_SINCRONIZAR. */
+    @Test fun `D2 la cortesia dice AHORA con respuesta del SERVIDOR y AL_SINCRONIZAR sin red`() = runTest {
+        val e = envios()
+        coEvery { e.api.compWholeOrder(any(), any(), any()) } returns com.avoqado.pos.tables.data.SimpleSuccessResponse()
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AHORA, e.repo.compWholeOrder("v", "o-a", "Cumpleaños").getOrThrow())
+        assertTrue(e.enCola.isEmpty())
+        coEvery { e.api.compWholeOrder(any(), any(), any()) } throws java.net.ConnectException("sin red")
+        assertEquals(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR, e.repo.compWholeOrder("v", "o-a", "Cumpleaños").getOrThrow())
+        assertEquals("COMP_ORDER", e.enCola.single().first)
+        // Un rechazo del SERVIDOR no se encola ni se anuncia: sigue siendo fallo.
+        coEvery { e.api.compWholeOrder(any(), any(), any()) } throws retrofit2.HttpException(
+            retrofit2.Response.error<Any>(409, "{}".toResponseBody(null)))
+        assertTrue(e.repo.compWholeOrder("v", "o-a", "Cumpleaños").isFailure)
+        assertEquals(1, e.enCola.size)
+    }
+
     @Test fun `D24 el texto de asignar en lote no cuenta lo encolado como asignado`() {
         val t = { n: String, ok: Int, enCola: Int, fail: Int -> com.avoqado.pos.tables.presentation.textoDeAsignarLote(n, ok, enCola, fail) }
         assertEquals("1 se aplicarán al sincronizar", t("Ana", 0, 1, 0))

@@ -1,6 +1,9 @@
 package com.avoqado.pos.customers.presentation
 
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -287,6 +290,20 @@ class CustomersViewModel @Inject constructor(
      * El formulario se cerró (X, atrás, guardado, la hoja) o se abre uno sin candado: suelta su autorización y retira su teclado.
      * Primero la apertura: una espera que se reanuda ve que su formulario ya no está y no avisa «sin autorizar».
      */
+    // hz:95925cb6:D10: girar el aparato no cierra «Clientes» ni su formulario. Viven aquí (no en rememberSaveable) porque en un
+    // teléfono girar cambia de rama tablet/teléfono y Compose tira lo guardado por posición; el VM sigue siendo el mismo.
+    private var clientesAbiertosEstado by mutableStateOf(false)
+    /** La pantalla «Clientes» abierta desde «Más». Cerrarla también cierra su formulario (nunca queda uno viejo escondido). */
+    var clientesAbiertos: Boolean
+        get() = clientesAbiertosEstado
+        set(v) { clientesAbiertosEstado = v; if (!v) cerrarFormulario() }
+    var formularioAbierto by mutableStateOf(false)
+    /** El alta que pidió el formulario abierto, y se borra al abrir otro (Codex apps r5). */
+    var altaDelFormulario by mutableStateOf<Long?>(null)
+    var clienteActualizado by mutableStateOf(false)
+    val borrador = BorradorDeCliente()
+    fun cerrarFormulario() { formularioAbierto = false; borrador.limpiar() }
+
     fun cerrarAlta() {
         altaAbierta = null
         apertura++

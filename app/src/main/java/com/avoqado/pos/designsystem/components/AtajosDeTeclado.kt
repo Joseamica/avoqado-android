@@ -49,10 +49,17 @@ object AtajosDeTeclado {
     }
 
     @Composable
-    internal fun Registrar(tecla: Key?, activo: Boolean, bloquea: Boolean = tecla == null, accion: () -> Unit) {
+    internal fun Registrar(
+        tecla: Key?,
+        activo: Boolean,
+        bloquea: Boolean = tecla == null,
+        /** `false` = se abrió solo (nadie está trabajando en él) y espera con la caja tapada: no detiene el reloj del candado. */
+        cuentaComoVentana: Boolean = bloquea,
+        accion: () -> Unit,
+    ) {
         // Bloqueo de pantalla (hz:5e806e4b): una barrera es una ventana del personal, un panel o una captura abierta: mientras haya
         // una, la caja no está en reposo y el candado no la tapa. En las DOS apps (los atajos, sólo en WINDOWS).
-        if (bloquea) {
+        if (cuentaComoVentana) {
             DisposableEffect(Unit) {
                 com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it + 1 }
                 onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it - 1 } }
@@ -76,7 +83,8 @@ fun AtajoDeTeclado(tecla: Key, activo: Boolean = true, accion: () -> Unit) =
 
 /** Una hoja, diálogo o panel encima: ninguna tecla de atajo responde hasta que se cierra. */
 @Composable
-fun BarreraDeAtajos() = AtajosDeTeclado.Registrar(tecla = null, activo = true) {}
+fun BarreraDeAtajos(cuentaComoVentana: Boolean = true) =
+    AtajosDeTeclado.Registrar(tecla = null, activo = true, cuentaComoVentana = cuentaComoVentana) {}
 
 /**
  * Una hoja encima que es barrera (apaga las teclas de abajo: F12 ya no cobra) pero atiende SU [tecla], como el clic en su

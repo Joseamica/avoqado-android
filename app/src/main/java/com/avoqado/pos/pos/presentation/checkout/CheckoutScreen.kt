@@ -2224,18 +2224,13 @@ fun CheckoutScreen(
     val avisoDeComandaFueraDelCobro by paymentFlowViewModel.comandaWarning.collectAsState()
     val reintentandoFueraDelCobro by paymentFlowViewModel.reintentandoComandaManualmente.collectAsState()
     (avisoDeComandaFueraDelCobro as? EstadoDeComanda.NoSalio)?.takeIf { !showPaymentFlow }?.let { aviso ->
-        AvoqadoWarningToast(
-            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
-            subtitle = aviso.causa ?: "La impresora no respondió.",
-            // Sin trabajo pendiente no hay nada que reenviar: el botón quedaría muerto.
-            primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
-            onPrimary = { paymentFlowViewModel.reintentarComanda() }.takeIf { aviso.trabajo != null },
-            primaryLoading = reintentandoFueraDelCobro,
-            secondaryLabel = "Ya la canté",
+        com.avoqado.pos.printing.presentation.AvisoDeComandaQueNoSalio(
+            aviso = aviso,
+            reintentando = reintentandoFueraDelCobro,
+            onVolverAImprimir = { paymentFlowViewModel.reintentarComanda() },
             // D1: con el aviso que se PINTÓ, no el que haya en la libreta al tocar (pudo llegar otra comanda).
-            onDismiss = { paymentFlowViewModel.clearComandaWarning(aviso) },
-            // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
-            onCerrarSinResolver = { paymentFlowViewModel.ocultarAvisoDeComanda(aviso) },
+            onYaLaCante = { paymentFlowViewModel.clearComandaWarning(aviso) },
+            onOcultar = { paymentFlowViewModel.ocultarAvisoDeComanda(aviso) },
         )
     }
 
