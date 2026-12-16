@@ -190,6 +190,26 @@ class TableOrderAvisoSinRedTest {
         coVerify(atLeast = 2) { repository.getOrderDetail(any(), any()) }
     }
 
+    /** hz:95925cb6:D2: encolada sin red no es «Cuenta de cortesía»: gris. Con la respuesta del SERVIDOR, el verde de siempre. */
+    @Test
+    fun `cortesia de la cuenta sin red - gris Se aplicara al sincronizar - y en linea el verde de siempre`() = runTest {
+        coEvery { repository.compWholeOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR)
+        val s = vm()
+        relecturaSinRed()
+        advanceUntilIdle()
+        s.compWholeCheck("cumpleaños")
+        advanceUntilIdle()
+        assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, s.actionMessage.value)
+        assertTrue(sinRed(s))
+        assertFalse(s.actionIsError.value)
+
+        coEvery { repository.compWholeOrder(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
+        s.compWholeCheck("cumpleaños")
+        advanceUntilIdle()
+        assertEquals("Cuenta de cortesía — cumpleaños", s.actionMessage.value)
+        assertFalse(sinRed(s))
+    }
+
     @Test
     fun `D28 cortesia de UN articulo con PIN que pierde la respuesta - gris, no la cruz roja, y relee la cuenta`() = runTest {
         enLinea.value = true
