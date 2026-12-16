@@ -210,10 +210,11 @@ class OrdersViewModel @Inject constructor(
         if (query.isBlank()) verLoGuardadoSinRed()
     }
 
-    fun setStatusFilter(status: String?) {
+    /** [porLaPersona]: la cajera tocó el filtro (no el regreso a «Todos» al reabrir la pantalla): ver [invalidateAndRefresh]. */
+    fun setStatusFilter(status: String?, porLaPersona: Boolean = false) {
         _statusFilter.value = status
         // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
-        invalidateAndRefresh(porLaPersona = true)
+        invalidateAndRefresh(porLaPersona)
         verLoGuardadoSinRed()
     }
 
@@ -262,11 +263,12 @@ class OrdersViewModel @Inject constructor(
     /**
      * Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide.
      * hz:85cc037f:D2: el toque de la persona ([porLaPersona]) es manual (spec §4.3 inv. 5): tras un error del servidor no espera la
-     * compuerta. Sin red sí la espera, como siempre: lo contestan las guardadas ([verLoGuardadoSinRed]).
+     * compuerta. Sin red sí la espera, como siempre: lo contestan las guardadas ([verLoGuardadoSinRed]). «Sin red» = el aparato sin
+     * WiFi o la lista ya sin red: tras un 503, si se va el WiFi, la lista filtrada y vacía no siempre lo marca (Codex r1 #2).
      */
     fun invalidateAndRefresh(porLaPersona: Boolean = false) {
         gate.invalidate()
-        val manual = porLaPersona && !repository.listaEsperaLaRed
+        val manual = porLaPersona && red?.isConnected?.value != false && !repository.listaEsperaLaRed
         viewModelScope.launch {
             gate.run(workInProgress = { false }, manual = manual, block = ::refreshNow)
         }

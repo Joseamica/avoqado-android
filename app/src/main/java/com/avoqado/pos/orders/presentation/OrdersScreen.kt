@@ -461,7 +461,7 @@ internal fun OrderListView(
         // Status filter pills
         StatusFilterRow(
             currentFilter = statusFilter,
-            onFilterSelected = { viewModel.setStatusFilter(it) },
+            onFilterSelected = { viewModel.setStatusFilter(it, porLaPersona = true) },
         )
 
         // D12: sin red, la lista dice de qué hora es lo que enseña (estado normal, nunca en rojo). T12b: o que buscar necesita
