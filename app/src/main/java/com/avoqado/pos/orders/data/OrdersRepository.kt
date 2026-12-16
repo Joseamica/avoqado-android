@@ -142,6 +142,9 @@ class OrdersRepository(
 
     /** De qué sucursal es lo que hay en [orders], y a qué hora se leyó (o la de la copia que se enseña). */
     private var venueDeLaLista: String? = null
+
+    /** La búsqueda y el filtro que contestan las filas del SERVIDOR a la vista. */
+    private var consultaDeLaLista: Pair<String?, String?>? = null
     private var listaVistaA: Long? = null
 
     private fun ahora(): Long = copia?.ahora?.invoke() ?: System.currentTimeMillis()
@@ -284,6 +287,9 @@ class OrdersRepository(
         /** La pidió la recarga automática (D22, hz:6745134d:D2): un 403 no abre el PIN de gerente ni el aviso de permisos. */
         enFondo: Boolean = false,
     ): Result<Unit> {
+        // hz:6745134d:D3: «más» sólo de lo que se ve. Con otro filtro o búsqueda ya elegidos, su primera página viene en camino (o falló) y
+        // pegarle otra mezclaba dos listas; al llegar la suya, el último renglón vuelve a pedir.
+        if (append && consultaDeLaLista.let { it != null && it != (search to status) }) return Result.success(Unit)
         val consulta = if (append) consultaVigente else ++consultaVigente
         if (append) {
             _isLoadingMore.value = true
@@ -322,6 +328,7 @@ class OrdersRepository(
                     _orders.value = _orders.value + pageData.orders
                 } else {
                     _orders.value = pageData.orders
+                    consultaDeLaLista = search to status
                     listaVistaA = llegoEn
                     _lecturaDelServidorEn.value = listaVistaA
                     listaConBusqueda = conBusqueda

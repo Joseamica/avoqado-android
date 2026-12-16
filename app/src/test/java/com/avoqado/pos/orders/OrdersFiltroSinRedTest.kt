@@ -315,6 +315,35 @@ class OrdersFiltroSinRedTest {
         assertFalse(pedidos.isLoadingMore.value)
     }
 
+    // hz:6745134d:D3 (Codex r3) y hz:e255fb63:D7: el último renglón pide más con otro filtro elegido cuya primera página no ha llegado.
+    @Test fun `Cargar mas no le pega a la lista paginas de otro filtro`() = runTest {
+        contesta = { page, _, _ -> pagina(cuenta("A$page"), page = page, pageCount = 3) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        val completados = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, status ->
+            if (status == "COMPLETED" && page == 1) completados.await() else pagina(cuenta("C$page", "COMPLETED", "PAID"), page = page, pageCount = 3)
+        }
+        pedidos.setStatusFilter("COMPLETED")
+        pedidos.loadMore()
+        runCurrent()
+        assertEquals("todavía no llega la primera de «Completados»", listOf("A1"), pedidos.pintadas())
+
+        completados.complete(Result.failure(Exception("Orders HTTP 503")))
+        runCurrent()
+        pedidos.loadMore()
+        runCurrent()
+        assertEquals("falló: se queda lo de antes, sin mezclar", listOf("A1"), pedidos.pintadas())
+
+        contesta = { page, _, _ -> pagina(cuenta("C$page", "COMPLETED", "PAID"), page = page, pageCount = 3) }
+        pedidos.manualRefresh()
+        runCurrent()
+        pedidos.loadMore()
+        runCurrent()
+        assertEquals("con la suya a la vista, sí", listOf("C1", "C2"), pedidos.pintadas())
+    }
+
     // hz:6745134d:D3 (Codex r2 #1): la página vieja falló sin red y leía el disco cuando la cajera tocó otro filtro.
     @Test fun `la pagina vieja que termina de leer el disco no cambia lo del filtro nuevo`() = runTest {
         contesta = { _, _, _ -> pagina(cuenta("A1"), pageCount = 2) }
