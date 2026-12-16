@@ -51,6 +51,16 @@ object RespuestaProhibida {
     fun esVentasApagadas(cuerpo: String): Boolean =
         (objeto(cuerpo)?.get("code") as? JsonPrimitive)?.takeIf { it.isString }?.content == "VENUE_SALES_DISABLED"
 
+    /**
+     * hz:133bb4b6:D4: ¿es el «no» de `validateVenueAccess` del SERVIDOR, el que compara la sucursal de la URL con la del token? Su texto
+     * exacto y sin `required`: el de un puesto o de otro middleware no cuenta.
+     */
+    fun esTokenDeOtraSucursal(cuerpo: String): Boolean {
+        val objeto = objeto(cuerpo) ?: return false
+        return objeto["required"] == null &&
+            (objeto["message"] as? JsonPrimitive)?.takeIf { it.isString }?.content == "No tienes acceso a este venue"
+    }
+
     private val RECHAZOS_DEL_NEGOCIO = setOf(
         "No access to this venue",
         "No tienes acceso a este establecimiento",

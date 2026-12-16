@@ -80,7 +80,7 @@ object NetworkModule {
             // los headers X-Device-* para que el server registre este aparato en el
             // venue. Si falla, el request sigue sin ellos — nunca bloquea un cobro.
             .addInterceptor(deviceHeadersInterceptor)
-            .addInterceptor(ForbiddenInterceptor(errorNotifier, managerOverrideCoordinator) { secureStorage.siSigueLaGeneracion(it) })
+            .addInterceptor(ForbiddenInterceptor(errorNotifier, managerOverrideCoordinator, secureStorage::sucursalPorLigar) { secureStorage.siSigueLaGeneracion(it) })
             .addInterceptor(ConnectivityInterceptor(connectivityMonitor))
             .addInterceptor(logging)
             .addNetworkInterceptor(com.avoqado.pos.core.data.sync.InterceptorDePrecioQ16)

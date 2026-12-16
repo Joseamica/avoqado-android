@@ -61,6 +61,8 @@ class ErrorNotifier @Inject constructor() {
 class ForbiddenInterceptor(
     private val errorNotifier: ErrorNotifier,
     private val overrideCoordinator: ManagerOverrideCoordinator,
+    /** hz:133bb4b6:D4: ¿el token sigue en la sucursal anterior tras un cambio ([com.avoqado.pos.core.data.local.SecureStorage.sucursalPorLigar])? */
+    private val sucursalPorLigar: () -> Boolean = { false },
     /** ¿La sesión sigue siendo la del sello de la petición? (D4). Las pruebas que no lo miran la dan por buena. */
     private val sigueLaSesion: (Long) -> Boolean = { true },
 ) : Interceptor {
@@ -107,6 +109,8 @@ class ForbiddenInterceptor(
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        // hz:133bb4b6:D4: se mira AL SALIR (la liga puede terminar mientras la petición viaja).
+        val salioSinLigar = sucursalPorLigar()
         val response = chain.proceed(request)
 
         // 🔴 Un rechazo de una tarea de FONDO no interrumpe a nadie.
@@ -130,6 +134,14 @@ class ForbiddenInterceptor(
         if (request.header(LOCAL_ERROR_HEADER) != null) return response
 
         if (response.code != 403) return response
+
+        // hz:133bb4b6:D4: tras cambiar de sucursal sin SERVIDOR, una pantalla pide la nueva con el token aún de la anterior y
+        // `validateVenueAccess` contesta este texto (URL ≠ token). No es falta de permiso: en cuanto se liga, la pantalla vuelve a
+        // pedir. Sólo ese texto y sólo si salió sin ligar; cualquier otro «no» (o éste con la sucursal ya ligada) sigue igual.
+        if (salioSinLigar && RespuestaProhibida.esTokenDeOtraSucursal(response.peekBody(4096).string())) {
+            Log.w("🔒 RBAC", "403 de sucursal sin ligar en ${request.url.encodedPath} — el token sigue en la anterior, sin ventana")
+            return response
+        }
 
         return classifyForbidden(chain, request, response)
     }
