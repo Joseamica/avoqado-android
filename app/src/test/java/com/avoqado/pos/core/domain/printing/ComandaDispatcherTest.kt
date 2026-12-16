@@ -2524,31 +2524,6 @@ class ComandaDispatcherTest {
         assertTrue(tabla.filas.isEmpty())
     }
 
-    /**
-     * Codex r6 #1: la misma hoja se le debe a dos impresoras de la caja y quitan una (o las dos, y ponen otra): en la que queda sale UNA
-     * vez. Con las dos en su lugar, cada una recibe la suya.
-     */
-    @Test
-    fun `P1 la impresora que queda no recibe dos veces la misma hoja`() = runTest {
-        val hoja = TicketPlan("impresora:k1", true, listOf(ConsolidatedLine("Taco", 1, emptyList(), null, listOf("oi_1"))))
-        val trabajo = TrabajoPendiente(
-            planes = listOf(hoja, hoja.copy(stationId = "impresora:k2")), config = PrintConfig(), orderNumber = "ORD-1", orderType = "En tienda",
-            serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = null,
-        )
-        val planes = mutableListOf<List<TicketPlan>>()
-        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any(), any()) } returns
-            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
-        suspend fun salenCon(vararg quedan: String): List<String?> {
-            conImpresoras(*quedan.map { deCocina(it) }.toTypedArray())
-            assertEquals(EstadoDeComanda.Salio, dispatcher.reintentar(trabajo, refrescar = false, seDebia = true))
-            return planes.last().map { it.stationId }
-        }
-
-        assertEquals(listOf("impresora:k1", "impresora:k2"), salenCon("k1", "k2"))
-        assertEquals(listOf("impresora:k2"), salenCon("k2"))
-        assertEquals("quitaron las dos y pusieron una nueva", listOf("impresora:k1"), salenCon("k3"))
-    }
-
     /** Codex r3 #4: la copia de su sucursal no se deja leer y la caja ya cambió a otra: nunca sale por las estaciones de la otra. */
     @Test
     fun `P1 sin poder leer la config de su sucursal usa la que tenia al mandar, no la de otra`() = runTest {

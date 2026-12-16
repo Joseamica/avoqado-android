@@ -40,7 +40,6 @@ import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.data.TurnoDeTiempo
 import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
 import com.avoqado.pos.printing.data.IMPRESORA_DE_LA_CAJA
-import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.sin
 import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
@@ -769,7 +768,7 @@ class ComandaDispatcher @Inject constructor(
         // hz:ffa5d034:D6: lo que se canceló mientras esperaba no va a la cocina. Se recorta sólo el PAPEL: lo que siga faltando se
         // devuelve con sus planes originales, que son la identidad de la hoja en la libreta y en las entregas por WiFi.
         val quitar = canceladas ?: canceladasDe(trabajo)
-        val originales = trabajo.planes.sinRepetirLaQuitada().associateBy { it.sin(quitar) }.filterKeys { it.lines.isNotEmpty() }
+        val originales = trabajo.planes.associateBy { it.sin(quitar) }.filterKeys { it.lines.isNotEmpty() }
         val estado = if (originales.isEmpty() && trabajo.planes.isNotEmpty()) {
             Log.i(TAG, "✋ Todo lo que le faltaba a ${trabajo.orderNumber} ya se canceló: no se imprime")
             EstadoDeComanda.Salio.also(alCambiarEstado)
@@ -785,19 +784,6 @@ class ComandaDispatcher @Inject constructor(
         }
         cerrarPapelQueSalio(trabajo, estado)
         return estado
-    }
-
-    /**
-     * Lo que se debía a una impresora que ya quitaron de la caja sale en la primera de cocina que quede ([ComandaPrinter.resolve]). Si ésa
-     * ya debe la misma hoja, o la cubre otra que también quitaron, saldría dos veces en el mismo papel (Codex r6 #1).
-     */
-    private fun List<TicketPlan>.sinRepetirLaQuitada(): List<TicketPlan> {
-        if (count { esImpresoraDeLaCaja(it.stationId) } < 2) return this
-        val siguen = printerService.getPrinters(PrinterRole.KITCHEN).map { IMPRESORA_DE_LA_CAJA + it.id }
-        if (siguen.isEmpty()) return this // nada puede salir: se deciden cuando vuelva a haber una
-        fun quitada(plan: TicketPlan) = esImpresoraDeLaCaja(plan.stationId) && plan.stationId !in siguen
-        val cubiertas = filter { it.stationId in siguen }.map { it.lines }.toMutableSet()
-        return filter { !quitada(it) || cubiertas.add(it.lines) }
     }
 
     /** hz:ffa5d034:D6: las piezas de [trabajo] que ya se cancelaron. Vacío también si no se pudo saber. */

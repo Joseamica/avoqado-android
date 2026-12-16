@@ -741,6 +741,46 @@ class ComandaPrinterTest {
         comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes)
 
         assertEquals(listOf("1"), segunda.map { it.first })
+        // Codex r7 #2: la 1 ya tiene su hoja; ésta no puede parecer un pedido nuevo. La que ya dice «ATRASADA» se queda como está.
+        assertEquals(listOf("\u0001ATRASADA · era de otra impresora"), segunda.single().second.encabezado)
+        val conHora = listOf("\u0001ATRASADA · se pidió a las 14:07")
+        comandaPrinter.printComandas(r.failedPlans, PrintConfig(), "1234", copiasPendientes = r.copiasPendientes, encabezado = conHora)
+        assertEquals(conHora, segunda.last().second.encabezado)
+    }
+
+    /** hz:ffa5d034:D2 (Codex r6 #1 y r7 #1): la misma hoja se les debe a la 1 y a la 2, y al reabrir ya no están las mismas impresoras. */
+    @Test
+    fun `P1 la hoja de una impresora que quitaron sale una sola vez en la que le toca`() = runTest {
+        val seDebe = listOf("1", "2").map { sinRuta.copy(stationId = "impresora:$it") }
+        suspend fun salenCon(vararg quedan: String, truenan: Array<String> = emptyArray()): Pair<List<String>, List<String?>> {
+            guardadas(*quedan.map { deCocina(it) }.toTypedArray())
+            val salieron = papeles(*truenan)
+            val r = comandaPrinter.printComandas(seDebe, PrintConfig(), "1234")
+            return salieron.map { it.first } to r.failedPlans.map { it.stationId }
+        }
+
+        assertEquals("cada una la suya", listOf("1", "2") to emptyList<String?>(), salenCon("1", "2"))
+        assertEquals("la que queda, una vez", listOf("2") to emptyList<String?>(), salenCon("2"))
+        assertEquals("quitaron las dos y pusieron otra", listOf("3") to emptyList<String?>(), salenCon("3"))
+        assertEquals(
+            "la 1 cae en la 3, que no tenía hoja: no se pierde aunque la 2 siga apagada",
+            listOf("3") to listOf<String?>("impresora:2"), salenCon("3", "2", truenan = arrayOf("2")),
+        )
+    }
+
+    /** Codex r7 #1: quitan la 2 mientras la 1 imprime. Lo que se decidió al empezar el intento se queda: la 1 no recibe dos. */
+    @Test
+    fun `P1 quitar una impresora a medio intento no le manda su hoja a la otra`() = runTest {
+        guardadas(deCocina("1"), deCocina("2"))
+        val salieron = mutableListOf<String>()
+        coEvery { printerService.printKitchenTicket(any(), any()) } coAnswers {
+            salieron += secondArg<SavedPrinter>().id
+            guardadas(deCocina("1"))
+        }
+
+        comandaPrinter.printComandas(listOf(sinRuta), PrintConfig(), "1234")
+
+        assertEquals(listOf("1", "2"), salieron)
     }
 
     /** Guardado en la libreta por la versión anterior: sin estación y con su copia pendiente. Actualizar no lo multiplica. */
