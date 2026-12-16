@@ -59,6 +59,9 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Cuentas · lo vendido sin internet sale solo al volver el WiFi (ANDROID y WINDOWS, tarjeta hz:6745134d:D2).** Con Más › Cuentas abierta,
+  la lista se leía antes de que subieran las ventas guardadas en el aparato y no las enseñaba hasta jalarla. Ahora se vuelve a leer en cuanto
+  el servidor confirma («Pagar después», efectivo y Mesas), con el mismo mecanismo de Ventas.
 - **Cuentas · la primera cuenta del día se ve sin jalar la lista (ANDROID y WINDOWS, tarjeta hz:6745134d:D1).** Con Más › Cuentas cargada
   sólo con días anteriores, la primera cuenta de hoy entraba arriba de lo que se veía: la lista seguía en «AYER» y parecía que no se había
   guardado. Ahora, si la lista estaba hasta arriba, sube sola para enseñarla (como ya hace Ventas); si la persona ya había bajado, no se mueve.
