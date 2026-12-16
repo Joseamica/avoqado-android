@@ -406,4 +406,49 @@ class CreateReservationViewModelTest {
         advanceUntilIdle()
         assertNull(vm.draft.value.guestPhone)
     }
+
+    private fun vmConAlta(respuesta: com.avoqado.pos.customers.data.model.Customer): CreateReservationViewModel {
+        val c: CustomersRepository = mockk(relaxed = true)
+        coEvery { c.fetchCustomers() } returns Result.success(emptyList())
+        coEvery { c.createCustomer(any()) } returns Result.success(respuesta)
+        val productos: ProductsRepository = mockk(relaxed = true)
+        val tablas: TablesRepository = mockk(relaxed = true)
+        val staff: StaffRepository = mockk(relaxed = true)
+        val almacen: SecureStorage = mockk(relaxed = true)
+        val repo: ReservationRepository = mockk(relaxed = true)
+        every { productos.products } returns MutableStateFlow(emptyList())
+        every { almacen.venueTimezone } returns "America/Mexico_City"
+        coEvery { tablas.fetchTables() } returns Result.success(emptyList())
+        coEvery { staff.getActiveStaff() } returns Result.success(emptyList())
+        coEvery { productos.fetchProducts(any()) } returns Unit
+        coEvery { repo.reservationSettings() } returns Result.failure(IllegalStateException("sin ajustes"))
+        coEvery { repo.availableSlots(any(), any(), any(), any(), any(), any(), any()) } returns Result.success(emptyList())
+        return CreateReservationViewModel(repo, c, productos, tablas, staff, mockk(relaxed = true), almacen, SavedStateHandle())
+    }
+
+    @Test
+    fun `D7 - la clienta nueva se elige sola si la recepcionista no cambio de persona`() = runTest(dispatcher) {
+        val nueva = com.avoqado.pos.customers.data.model.Customer(id = "nueva", firstName = "Ana")
+        val vm = vmConAlta(nueva)
+        advanceUntilIdle()
+        var avisada = false
+        vm.createCustomer(com.avoqado.pos.customers.data.model.CreateCustomerRequest(firstName = "Ana", phone = "+521"), onSuccess = { avisada = true })
+        advanceUntilIdle()
+        assertEquals("nueva", vm.draft.value.customerId)
+        assertEquals(true, avisada)
+    }
+
+    @Test
+    fun `D7 - si mientras guardaba eligio a otra persona, la nueva no la reemplaza y sale en la lista`() = runTest(dispatcher) {
+        val nueva = com.avoqado.pos.customers.data.model.Customer(id = "nueva", firstName = "Ana")
+        val vm = vmConAlta(nueva)
+        advanceUntilIdle()
+        var avisada = false
+        vm.createCustomer(com.avoqado.pos.customers.data.model.CreateCustomerRequest(firstName = "Ana", phone = "+521"), onSuccess = { avisada = true })
+        vm.update { it.copy(customerId = "otra", customerName = "Otra") }
+        advanceUntilIdle()
+        assertEquals("otra", vm.draft.value.customerId)
+        assertEquals(false, avisada)
+        assertEquals(true, vm.customers.value.any { it.id == "nueva" })
+    }
 }
