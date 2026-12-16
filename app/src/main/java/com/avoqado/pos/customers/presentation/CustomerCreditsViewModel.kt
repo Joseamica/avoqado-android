@@ -14,6 +14,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -142,7 +143,9 @@ class CustomerCreditsViewModel @Inject constructor(
         // 403 tampoco puede saltar: esta precarga la dispara pintar la pantalla.
         _lista.value = Lista.CARGANDO
         cargaDeLaLista = viewModelScope.launch {
-            _lista.value = if (articlesRepository.fetchCreditPacks(background = true).isSuccess) Lista.LEIDA else Lista.FALLO
+            val leida = articlesRepository.fetchCreditPacks(background = true).isSuccess
+            ensureActive()   // relevada: su petición pudo fallar ya cancelada, y ese fallo no es de la lectura nueva (Codex r2 #2)
+            _lista.value = if (leida) Lista.LEIDA else Lista.FALLO
         }
     }
 

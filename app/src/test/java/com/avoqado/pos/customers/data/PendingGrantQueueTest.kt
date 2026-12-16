@@ -1020,7 +1020,7 @@ class PendingGrantQueueTest {
      * fallo: ahí sí se espera, o la venta sube a nombre de quien entra.
      */
     @Test
-    fun `P1 un paquete sin red frena el relevo siempre, y con el servidor fallando solo las primeras veces`() = runTest {
+    fun `P1 un paquete sin red frena el relevo siempre, y con el servidor fallando solo 5 minutos`() = runTest {
         val cola = cola()
         val pack = CreditPack(id = "pack-1", name = "10 clases", price = 500.0, saleProof = "firma-1")
         val fila = cola.guardarVentaDeFicha(pack, "cli-1", "Ana")!!
@@ -1028,12 +1028,21 @@ class PendingGrantQueueTest {
         assertEquals(0, cola.frenanElRelevo("otra-sucursal"))
 
         entrega(null)
-        repeat(20) { cola.entregarDeFicha(fila.id) }
+        repeat(20) { ahora += 60_000; cola.entregarDeFicha(fila.id) }
         assertEquals("sin red se espera", 1, cola.frenanElRelevo(venue))
 
         entrega(500)
-        repeat(PendingGrantQueue.FALLOS_QUE_SUELTAN - 1) { cola.entregarDeFicha(fila.id) }
-        assertEquals(1, cola.frenanElRelevo(venue))
+        repeat(20) { ahora += 10_000; cola.entregarDeFicha(fila.id) }
+        assertEquals("un reinicio corto del servidor no suelta, aunque reintente 20 veces", 1, cola.frenanElRelevo(venue))
+
+        entrega(null)
+        cola.entregarDeFicha(fila.id)
+        entrega(500)
+        ahora += 10 * 60_000
+        cola.entregarDeFicha(fila.id)
+        assertEquals("quedarse sin red corta la racha", 1, cola.frenanElRelevo(venue))
+
+        ahora += PendingGrantQueue.SOLTAR_TRAS_MS
         cola.entregarDeFicha(fila.id)
         assertEquals("ya no frena", 0, cola.frenanElRelevo(venue))
         assertEquals("pero sigue en la cola", PendingGrant.Estado.POR_ENTREGAR, cola.filas.value.single().estado)

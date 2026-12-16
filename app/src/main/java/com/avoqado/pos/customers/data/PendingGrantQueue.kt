@@ -100,8 +100,9 @@ data class PendingGrant(
     val customerId: String,
     val createdAt: Long,
     val attempts: Int = 0,
-    /** Veces que el SERVIDOR contestó con un error suyo (5xx, 408, 429). Sin red no cuenta: ahí sólo hay que esperar. */
-    val fallosDelServidor: Int = 0,
+    /** Racha de errores del SERVIDOR (5xx, 408, 429): el primero y el último. Sin respuesta la corta: ahí sólo hay que esperar. */
+    val primerFallo: Long? = null,
+    val ultimoFallo: Long? = null,
     val estado: Estado = Estado.POR_ENTREGAR,
     /** La venta del carrito (`identidadDeVenta`). Null = ficha del cliente o fila de la app de antes. */
     val venta: String? = null,
@@ -218,11 +219,12 @@ class PendingGrantQueue @Inject constructor(
 
     /**
      * Las que frenan «Cambiar usuario» (hz:1f4cd856:D1): la entrega sube con la sesión que esté y la venta quedaría a nombre de quien
-     * entra. Lo que espera a una persona no frena: no sale solo (D28, D53). Y si el servidor ya falló [FALLOS_QUE_SUELTAN] veces
+     * entra. Lo que espera a una persona no frena: no sale solo (D28, D53). Y si el servidor lleva [SOLTAR_TRAS_MS] fallando
      * tampoco: un nombre equivocado es menos malo que una tableta que nadie más puede tomar.
      */
     fun frenanElRelevo(venueId: String?): Int = filas.value.count {
-        it.estado == PendingGrant.Estado.POR_ENTREGAR && it.venueId == venueId && it.fallosDelServidor < FALLOS_QUE_SUELTAN
+        it.estado == PendingGrant.Estado.POR_ENTREGAR && it.venueId == venueId &&
+            (it.ultimoFallo ?: 0) - (it.primerFallo ?: 0) < SOLTAR_TRAS_MS
     }
 
     /**
@@ -432,8 +434,11 @@ class PendingGrantQueue @Inject constructor(
             DesenlaceDeEntrega.RECHAZADA -> cambiar(fila.id) {
                 it.copy(estado = PendingGrant.Estado.RECHAZADA, attempts = it.attempts + 1, motivo = r.mensaje ?: "El servidor rechazó la entrega (${r.code})")
             }
-            DesenlaceDeEntrega.SIN_RED -> cambiar(fila.id) { it.copy(attempts = it.attempts + 1) }
-            DesenlaceDeEntrega.REINTENTAR -> cambiar(fila.id) { it.copy(attempts = it.attempts + 1, fallosDelServidor = it.fallosDelServidor + 1) }
+            DesenlaceDeEntrega.SIN_RED -> cambiar(fila.id) { it.copy(attempts = it.attempts + 1, primerFallo = null, ultimoFallo = null) }
+            DesenlaceDeEntrega.REINTENTAR -> {
+                val ya = reloj()
+                cambiar(fila.id) { it.copy(attempts = it.attempts + 1, primerFallo = it.primerFallo ?: ya, ultimoFallo = ya) }
+            }
             DesenlaceDeEntrega.SESION_VENCIDA -> Unit
         }
         return desenlace
@@ -664,8 +669,8 @@ class PendingGrantQueue @Inject constructor(
         private const val OLVIDAR_ENTREGADOS_MS = 30L * 24 * 60 * 60 * 1000
         private const val CADA_MS = 60_000L
 
-        /** Con una pasada por minuto, unos 5 minutos de errores seguidos del servidor. */
-        internal const val FALLOS_QUE_SUELTAN = 5
+        /** Por tiempo y no por intentos: con el servidor fallando reintenta cada ~10 s (medido en la D3), y un reinicio corto no debe soltar. */
+        internal const val SOLTAR_TRAS_MS = 5L * 60 * 1000
 
         /** Media hora con red sin poder saber: ya no se espera en silencio. */
         internal const val DUDA_MS = 30L * 60 * 1000

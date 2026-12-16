@@ -13,6 +13,8 @@ import io.mockk.every
 import io.mockk.mockk
 import java.util.concurrent.CountDownLatch
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -205,7 +207,10 @@ class PaqueteEnSuMaximoTest {
         val repo: ArticlesRepository = mockk()
         coEvery { repo.fetchCustomerCredits("cli-1", false) } returns SaldoDelCliente(emptyList(), emptySet())
         var vez = 0
-        coEvery { repo.fetchCreditPacks(any()) } coAnswers { if (vez++ == 0) tardia.await() else Result.success(Unit) }
+        coEvery { repo.fetchCreditPacks(any()) } coAnswers {
+            // Como la red de verdad: cancelar la lectura no detiene la petición, que contesta su fallo después.
+            if (vez++ == 0) withContext(NonCancellable) { tardia.await() } else Result.success(Unit)
+        }
 
         val vm = viewModel(repo)
         vm.abrirVenta("cli-1")
