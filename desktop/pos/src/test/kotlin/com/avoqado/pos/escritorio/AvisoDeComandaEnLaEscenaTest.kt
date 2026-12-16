@@ -2,6 +2,8 @@ package com.avoqado.pos.escritorio
 
 import android.view.View
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -11,6 +13,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import com.avoqado.escritorio.ContextoDeEscritorio
 import com.avoqado.pos.bloqueo.PantallaDelPos
@@ -41,6 +44,11 @@ class AvisoDeComandaEnLaEscenaTest {
         ),
     )
 
+    /** Como la publica la libreta: con su llave (sólo ella la pone). */
+    private fun enLaLibreta(a: EstadoDeComanda.NoSalio, llave: String = "a") = a.copy().also {
+        EstadoDeComanda.NoSalio::class.java.getDeclaredField("llaveEnLaLibreta").apply { isAccessible = true }.set(it, llave)
+    }
+
     @BeforeTest fun arrancar() { PantallaDelPos.soltarTapada(); PantallaDelPos.marcarArranqueDecidido() }
     @AfterTest fun limpiar() {
         PantallaDelPos.soltarTapada()
@@ -55,7 +63,7 @@ class AvisoDeComandaEnLaEscenaTest {
             CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
                 LocalView provides View(contexto)) {
                 AvoqadoTheme {
-                    AvisoDeComandaQueNoSalio(aviso, reintentando = false, onVolverAImprimir = { toques += "imprimir" },
+                    AvisoDeComandaQueNoSalio(enLaLibreta(aviso), reintentando = false, onVolverAImprimir = { toques += "imprimir" },
                         onYaLaCante = { toques += "cantada" }, onOcultar = { toques += "oculta" })
                 }
             }
@@ -91,5 +99,40 @@ class AvisoDeComandaEnLaEscenaTest {
         onNodeWithText("Volver a imprimir").assertIsDisplayed().performClick()
         onNodeWithText("Ya la canté").assertIsDisplayed().performClick()
         assertEquals(listOf("imprimir", "cantada"), toques)
+    }
+
+    /** Codex r5 #3: sin llave de la libreta, la pantalla es su único rastro: detiene el bloqueo, como siempre, o el relevo la borraría. */
+    @Test fun `la que no esta en la libreta detiene el bloqueo`() = runDesktopComposeUiTest(1280, 800) {
+        val antes = PantallaDelPos.ventanasAbiertas.value
+        setContent {
+            CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
+                LocalView provides View(contexto)) {
+                AvoqadoTheme { AvisoDeComandaQueNoSalio(aviso, reintentando = false, onVolverAImprimir = {}, onYaLaCante = {}, onOcultar = {}) }
+            }
+        }
+        onNodeWithText(texto).assertExists()
+        assertEquals(antes + 1, PantallaDelPos.ventanasAbiertas.value)
+    }
+
+    /** Codex r5 #2 (Cobrar también lo usa): el dedo baja sobre una y al soltar ya es otra: no se canta la otra. */
+    @Test fun `un toque que empezo en una comanda no resuelve la siguiente`() = runDesktopComposeUiTest(1280, 800) {
+        val una = enLaLibreta(aviso)
+        val pintada = mutableStateOf(una, referentialEqualityPolicy())
+        var cantadas = 0
+        setContent {
+            CompositionLocalProvider(LocalContext provides contexto, LocalConfiguration provides contexto.resources.configuration,
+                LocalView provides View(contexto)) {
+                AvoqadoTheme { AvisoDeComandaQueNoSalio(pintada.value, reintentando = false, onVolverAImprimir = {}, onYaLaCante = { cantadas++ }, onOcultar = {}) }
+            }
+        }
+        onNodeWithText("Ya la canté").performTouchInput { down(center) }
+        pintada.value = enLaLibreta(aviso, llave = "b")
+        waitForIdle()
+        // Con el aviso nuevo el toque ya no tiene a quién soltarse y la herramienta lo dice con un error.
+        runCatching { onNodeWithText("Ya la canté").performTouchInput { up() } }
+        waitForIdle()
+        assertEquals(0, cantadas)
+        onNodeWithText("Ya la canté").performClick()
+        assertEquals(1, cantadas)
     }
 }

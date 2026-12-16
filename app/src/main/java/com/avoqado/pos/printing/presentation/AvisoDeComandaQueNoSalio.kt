@@ -3,6 +3,11 @@ package com.avoqado.pos.printing.presentation
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.referentialEqualityPolicy
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.SideEffect
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -22,6 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -46,11 +53,31 @@ class AvisoDeComandaViewModel @Inject constructor(
         pendientes.filter { p -> escondidos.none { store.mismaComanda(p, it) } }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
+    /**
+     * La que el mesero tiene enfrente con sus botones. Si se va sin que él la toque (salió sola, venció), la siguiente NO hereda su «Ya la
+     * canté»: la habría borrado sin cantarla (founder, 15-dic: «a»). Estado de Compose y no un flujo: se lee en el mismo cuadro que la
+     * lista. Por referencia: dos rondas iguales son `equals`.
+     */
+    private var enfrente by mutableStateOf<EstadoDeComanda.NoSalio?>(null, referentialEqualityPolicy())
+
+    init {
+        // Ya no falta ninguna: se olvida, pero no al instante, por si otra falla mientras él va y viene de la cocina.
+        viewModelScope.launch { avisos.collectLatest { if (it.isEmpty()) { delay(OLVIDO_MS); enfrente = null } } }
+    }
+
+    fun seEnseno(aviso: EstadoDeComanda.NoSalio) { enfrente = aviso }
+
+    /** La que estaba enfrente y ya no está entre las [pintadas] (la lista que se va a pintar); `null` = nada que avisar. */
+    fun laQueSeFue(pintadas: List<EstadoDeComanda.NoSalio>): EstadoDeComanda.NoSalio? =
+        enfrente?.takeIf { suya -> pintadas.isNotEmpty() && pintadas.none { store.mismaComanda(it, suya) } }
+
+    fun verLaQueFalta() { enfrente = null }
+
     /** Tocar fuera o Atrás: la quita de la vista sin resolverla; la caja la sigue intentando. */
-    fun ocultar(visto: EstadoDeComanda.NoSalio) { ocultos.value += visto }
+    fun ocultar(visto: EstadoDeComanda.NoSalio) { enfrente = null; ocultos.value += visto }
 
     /** Con el aviso que se PINTÓ: otra comanda pudo llegar entre que se vio y el toque. */
-    fun yaLaCante(visto: EstadoDeComanda.NoSalio) { store.yaLaCante(visto) }
+    fun yaLaCante(visto: EstadoDeComanda.NoSalio) { enfrente = null; store.yaLaCante(visto) }
 
     fun volverAImprimir() {
         if (_reintentando.value) return
@@ -59,6 +86,8 @@ class AvisoDeComandaViewModel @Inject constructor(
             try { replay.intentarAhora() } finally { _reintentando.value = false }
         }
     }
+
+    private companion object { const val OLVIDO_MS = 60_000L }
 }
 
 /**
@@ -83,8 +112,22 @@ fun AvisoDeComandaEnElPlano(viewModel: AvisoDeComandaViewModel = hiltViewModel()
     val ventanas by PantallaDelPos.ventanasAbiertas.collectAsState()
     val cobrando by PaymentOverlayState.isPaying.collectAsState()
     val ciclo by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
-    if (ventanas > 0 || cobrando || !ciclo.isAtLeast(Lifecycle.State.RESUMED)) return
+    val avisosEsperan by PantallaDelPos.avisosEsperan.collectAsState()
+    if (ventanas > 0 || cobrando || avisosEsperan || !ciclo.isAtLeast(Lifecycle.State.RESUMED)) return
+    viewModel.laQueSeFue(avisos)?.let { seFue ->
+        // «Ya no está pendiente» y no «ya salió»: también pudo vencer (8 h) u ocupar su lugar otra hoja del mismo tiempo.
+        AvoqadoWarningToast(
+            message = "Ya no está pendiente la comanda de: ${seFue.trabajo?.orderType?.ifBlank { null } ?: "folio ${seFue.orderNumber}"}",
+            subtitle = if (avisos.size == 1) "Hay otra comanda sin salir." else "Hay otras ${avisos.size} comandas sin salir.",
+            primaryLabel = if (avisos.size == 1) "Ver la que falta" else "Ver las que faltan",
+            onPrimary = viewModel::verLaQueFalta,
+            onDismiss = viewModel::verLaQueFalta, // tocar fuera tampoco esconde una que nadie ha visto
+            dejaBloquear = true,
+        )
+        return
+    }
     avisos.firstOrNull()?.let {
+        SideEffect { viewModel.seEnseno(it) }
         AvisoDeComandaQueNoSalio(
             aviso = it,
             otras = avisos.size - 1,
@@ -110,26 +153,32 @@ fun AvisoDeComandaQueNoSalio(
     // Se abre solo: con la pantalla bloqueada, o mientras el arranque decide, espera (si no, la caja arrancaría sin PIN).
     val avisosEsperan by PantallaDelPos.avisosEsperan.collectAsState()
     if (avisosEsperan) return
-    AvoqadoWarningToast(
-        message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
-        subtitle = listOfNotNull(
-            loQueTrae(aviso),
-            aviso.causa ?: "La impresora no respondió.",
-            when (otras) {
-                0 -> null
-                1 -> "Hay otra comanda sin salir."
-                else -> "Hay otras $otras comandas sin salir."
-            },
-        ).joinToString("\n"),
-        // Sin trabajo pendiente (camino legado, o estaciones sin impresora) no hay nada que reenviar: el botón quedaría muerto.
-        primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
-        onPrimary = onVolverAImprimir.takeIf { aviso.trabajo != null },
-        // Un doble toque no puede disparar DOS reintentos en paralelo: duplicaría el ticket de cocina.
-        primaryLoading = reintentando,
-        secondaryLabel = "Ya la canté",
-        onDismiss = onYaLaCante,
-        // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
-        onCerrarSinResolver = onOcultar,
-        dejaBloquear = true,
-    )
+    // Un aviso NUEVO por comanda: si cambia con el dedo puesto en un botón, al soltar no se resuelve la otra (Codex r5 #2).
+    key(aviso.llaveEnLaLibreta) {
+        AvoqadoWarningToast(
+            message = "No salió la comanda de: ${aviso.estaciones.joinToString(", ")} · folio ${aviso.orderNumber}",
+            subtitle = listOfNotNull(
+                // El encabezado de la hoja («Mesa 5 · ¡MARCHAR Plato fuerte!»): una ronda y su tiempo pueden traer lo mismo (Codex r5 #1).
+                aviso.trabajo?.orderType?.ifBlank { null },
+                loQueTrae(aviso),
+                aviso.causa ?: "La impresora no respondió.",
+                when (otras) {
+                    0 -> null
+                    1 -> "Hay otra comanda sin salir."
+                    else -> "Hay otras $otras comandas sin salir."
+                },
+            ).joinToString("\n"),
+            // Sin trabajo pendiente (camino legado, o estaciones sin impresora) no hay nada que reenviar: el botón quedaría muerto.
+            primaryLabel = "Volver a imprimir".takeIf { aviso.trabajo != null },
+            onPrimary = onVolverAImprimir.takeIf { aviso.trabajo != null },
+            // Un doble toque no puede disparar DOS reintentos en paralelo: duplicaría el ticket de cocina.
+            primaryLoading = reintentando,
+            secondaryLabel = "Ya la canté",
+            onDismiss = onYaLaCante,
+            // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
+            onCerrarSinResolver = onOcultar,
+            // Fuera de la libreta, esta pantalla es su único rastro, y el relevo tras el bloqueo la borraría (Codex r5 #3).
+            dejaBloquear = aviso.llaveEnLaLibreta != null,
+        )
+    }
 }

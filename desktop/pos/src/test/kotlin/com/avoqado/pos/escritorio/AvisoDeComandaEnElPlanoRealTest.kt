@@ -5,6 +5,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -61,7 +62,14 @@ class AvisoDeComandaEnElPlanoRealTest {
         ),
     )
 
+    /**
+     * El reloj va a mano: el plano trae uno de 30 s para los minutos de cada mesa, y con `autoAdvance` la prueba espera a que ya no
+     * quede ninguna espera programada, o sea nunca (se colgaba 25 min sin decir nada).
+     */
+    private fun ComposeUiTest.cuadros() { mainClock.advanceTimeBy(500); waitForIdle() }
+
     private fun ComposeUiTest.plano(): ComandasPendientesStore {
+        mainClock.autoAdvance = false
         banco.preparar()
         PantallaDelPos.marcarArranqueDecidido()
         val libreta = Escritorio.inyector.getInstance(ComandasPendientesStore::class.java)
@@ -81,11 +89,14 @@ class AvisoDeComandaEnElPlanoRealTest {
                 }
             }
         }
-        waitForIdle()
+        // Las mesas se acomodan fuera del hilo principal: se espera a verlas, con tope.
+        val mesa = hasContentDescription("Mesa 5", substring = true)
+        for (i in 1..100) { cuadros(); if (onAllNodes(mesa).fetchSemanticsNodes().isNotEmpty()) break; Thread.sleep(20) }
+        onNode(mesa).assertExists()
         return libreta
     }
 
-    private fun ComposeUiTest.avisos(n: Int) = onAllNodesWithText("No salió la comanda de: Cocina · folio A1").assertCountEquals(n)
+    private fun ComposeUiTest.avisos(n: Int) { cuadros(); onAllNodesWithText("No salió la comanda de: Cocina · folio A1").assertCountEquals(n) }
 
     @Test fun `el plano avisa, y con dos rondas iguales Ya la cante resuelve la primera`() = runComposeUiTest {
         val libreta = plano()
@@ -94,13 +105,13 @@ class AvisoDeComandaEnElPlanoRealTest {
         avisos(1)
         runOnIdle { libreta.guardar(noSalio("Mesa 5 · Postres", "Flan")) }
         avisos(1)
-        onNode(hasText("2× Taco", substring = true)).assertExists()
+        onNode(hasText("Mesa 5\n2× Taco", substring = true)).assertExists()
         onNode(hasText("Hay otra comanda sin salir", substring = true)).assertExists()
         onNodeWithText("Ya la canté").performClick()
-        waitForIdle()
+        cuadros()
         assertEquals(listOf("Mesa 5 · Postres"), libreta.pendientes.value.map { it.trabajo?.orderType })
         avisos(1)
-        onNode(hasText("2× Flan", substring = true)).assertExists()
+        onNode(hasText("Mesa 5 · Postres\n2× Flan", substring = true)).assertExists()
         onNode(hasText("Hay otra comanda sin salir", substring = true)).assertDoesNotExist()
     }
 
@@ -125,8 +136,29 @@ class AvisoDeComandaEnElPlanoRealTest {
     @Test fun `espera a que el mesero termine de seleccionar cheques`() = runComposeUiTest {
         val libreta = plano()
         onNodeWithText("Acciones").performClick()
+        cuadros()
+        onNodeWithText("Listo").assertExists()
         runOnIdle { libreta.guardar(noSalio("Mesa 5")) }
         avisos(0)
+    }
+
+    /** Founder «a», 15-dic: la que el mesero leyó sale sola; la siguiente no hereda «Ya la canté» hasta que él pida verla. */
+    @Test fun `si la que leyo sale sola la siguiente pide un toque antes de ensenar sus botones`() = runComposeUiTest {
+        val libreta = plano()
+        runOnIdle { libreta.guardar(noSalio("Mesa 5")); libreta.guardar(noSalio("Mesa 8", "Flan")) }
+        avisos(1)
+        runOnIdle { libreta.soltarSi(libreta.pendientes.value.first().trabajo!!) }
+        avisos(0)
+        onNodeWithText("Ya no está pendiente la comanda de: Mesa 5").assertExists()
+        onNodeWithText("Hay otra comanda sin salir.").assertExists()
+        onAllNodesWithText("Ya la canté").assertCountEquals(0)
+        onNodeWithText("Ver la que falta").performClick()
+        avisos(1)
+        onNode(hasText("Mesa 8\n2× Flan", substring = true)).assertExists()
+        cuadros() // el aviso entra creciendo: antes de que termine, el toque de la prueba no le atina al botón de abajo
+        onNodeWithText("Ya la canté").performClick()
+        avisos(0)
+        assertEquals(emptyList(), libreta.pendientes.value)
     }
 
     @Test fun `espera mientras el plano entra o sale de la pantalla`() = runComposeUiTest {

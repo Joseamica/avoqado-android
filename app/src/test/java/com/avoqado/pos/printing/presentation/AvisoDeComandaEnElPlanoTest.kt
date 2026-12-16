@@ -18,6 +18,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -132,6 +133,50 @@ class AvisoDeComandaEnElPlanoTest {
         advanceUntilIdle()
         assertTrue(vm.avisos.value.isEmpty())
         assertEquals("esconder no resolvió la A", listOf("A"), store.pendientes.value.map { it.orderNumber })
+    }
+
+    @Test
+    fun `la que estaba enfrente se va sola - se avisa solo si queda otra, y se olvida al minuto`() = runTest {
+        val a = noSalio("A"); val b = noSalio("B"); val c = noSalio("C")
+        store.guardar(a); store.guardar(b)
+        runCurrent()
+        vm.seEnseno(vista()!!)
+        assertNull("sigue ahí", vm.laQueSeFue(vm.avisos.value))
+
+        store.soltarSi(a.trabajo!!)
+        runCurrent()
+        assertEquals(a, vm.laQueSeFue(vm.avisos.value))
+        vm.verLaQueFalta()
+        assertNull(vm.laQueSeFue(vm.avisos.value))
+
+        vm.seEnseno(vista()!!)
+        store.soltarSi(b.trabajo!!)
+        runCurrent()
+        assertNull("ya no falta ninguna", vm.laQueSeFue(vm.avisos.value))
+        store.guardar(c)
+        runCurrent()
+        assertEquals("falló otra en ese mismo minuto", b, vm.laQueSeFue(vm.avisos.value))
+
+        store.soltarSi(c.trabajo!!)
+        advanceUntilIdle() // pasa el minuto
+        store.guardar(noSalio("D"))
+        runCurrent()
+        assertNull("con una nueva, mucho después, sale como siempre", vm.laQueSeFue(vm.avisos.value))
+    }
+
+    @Test
+    fun `cantarla o esconderla uno mismo no avisa que se fue`() = runTest {
+        listOf("A", "B", "C").forEach { store.guardar(noSalio(it)) }
+        runCurrent()
+        vm.seEnseno(vista()!!)
+        vm.yaLaCante(vista()!!)
+        runCurrent()
+        assertNull(vm.laQueSeFue(vm.avisos.value))
+        vm.seEnseno(vista()!!)
+        vm.ocultar(vista()!!)
+        runCurrent()
+        assertNull(vm.laQueSeFue(vm.avisos.value))
+        assertEquals("C", vista()!!.orderNumber)
     }
 
     @Test
