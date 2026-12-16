@@ -87,6 +87,13 @@ class TableOrderFusionarTest {
         assertEquals(listOf("o-juan"), s.cuentasParaFusionar().map { it.second.id })
     }
 
+    @Test fun `al abrir las listas de cuentas se relee el plano del negocio (D3)`() = runTest {
+        val s = vm(listOf(ficha(1, ana), ficha(2, juan)), orderId = "o-srv", provisional = false, ligas = emptyMap())
+        s.releerCuentasDelPlano()
+        testScheduler.advanceUntilIdle()
+        io.mockk.coVerify(exactly = 1) { repository.refresh("venue-1") }
+    }
+
     @Test fun `el rechazo consigo misma no lleva la pista de reversar el pago, los demas si`() {
         assertNull(pistaDeFusionar("No se puede fusionar una cuenta consigo misma"))
         assertNotNull(pistaDeFusionar("La cuenta origen ya tiene pagos; no se puede fusionar"))

@@ -1140,6 +1140,8 @@ fun TableOrderScreen(
         ) {}
     }
 
+    LaunchedEffect(showCheckSwitcher, showMerge) { if (showCheckSwitcher || showMerge) viewModel.releerCuentasDelPlano() }
+
     if (showCheckSwitcher) {
         val cuentas = floorTable?.openOrders ?: emptyList()
         AvoqadoDialog(

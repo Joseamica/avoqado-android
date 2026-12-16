@@ -2716,6 +2716,15 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
+     * Al abrir «Cuentas de la mesa» o «Fusionar cuentas»: dentro de una cuenta nadie más relee el plano, y tras un abono la lista
+     * seguía con el importe de antes (hz:403fe421:D3). Sin red falla y se queda lo que había.
+     */
+    fun releerCuentasDelPlano() {
+        val vId = venueId ?: return
+        viewModelScope.launch { repository.refresh(vId) }
+    }
+
+    /**
      * Las cuentas que ofrece «Fusionar cuentas»: todas las abiertas del plano menos ÉSTA, reconocida por todos sus ids (el de la sesión, el
      * local y el del servidor al que la cola ya la ligó, [TableServiceRepository.idVigente]), de los dos lados. Una ficha se abre siempre
      * por la cola: su sesión sigue con el id local mientras el plano ya trae el del servidor, y salía en su propia lista (400 «consigo

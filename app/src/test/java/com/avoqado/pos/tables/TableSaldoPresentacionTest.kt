@@ -41,6 +41,9 @@ class TableSaldoPresentacionTest {
         // `Order.total` a veces trae la propina: sin nada pagado no hay «Por pagar», aunque los dos totales no coincidan.
         assertEquals("$219.00",textoCuentaEnPlano(delServidor("""{"total":199,"pagado":0,"restante":199}""",total="219")))
     }
+    @Test fun un_pago_en_curso_sin_nada_pagado_no_es_un_abono() {
+        assertEquals("$199.00",textoCuentaEnPlano(delServidor("""{"total":199,"pagado":0,"restante":0}""")))
+    }
     @Test fun cuenta_pagada_que_sigue_abierta_dice_por_pagar_cero() {
         assertEquals("Por pagar $0.00",textoCuentaEnPlano(delServidor("""{"total":199,"pagado":199,"restante":0}""")))
     }

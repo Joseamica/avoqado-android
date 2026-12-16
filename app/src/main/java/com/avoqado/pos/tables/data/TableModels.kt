@@ -152,8 +152,9 @@ data class OpenCheckSummary(
 ) {
     val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
 
-    /** Lo que falta, sólo si ya hay un abono (misma regla que «Restante» en las mesas de la TPV). Informativo: cobrar relee la cuenta. */
-    val porPagar: Double? get() = saldo?.takeIf { it.restante != it.total }?.restante
+    /** Lo que falta, sólo si ya hay algo PAGADO (el criterio de la cuenta: un pago en curso baja `restante` sin ser abono).
+     *  Informativo: cobrar relee la cuenta. */
+    val porPagar: Double? get() = saldo?.takeIf { it.pagado > 0 }?.restante
 }
 
 /**
