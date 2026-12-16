@@ -27,6 +27,12 @@ class TodaVentanaFiltraLaPistolaTest {
         assertEquals(emptyList<String>(), sinFiltro.map { it.first })
     }
 
-    @Test fun `la pantalla principal usa la misma regla`() =
-        assertEquals(1, fuentes.single { it.name == "MainActivity.kt" }.readLines().count { "enterParaUnBoton(event, currentFocus)" in it })
+    /** Renglones completos: con la llamada en un comentario, o una de las cuatro quitada, esto truena (Codex r2 del código, #4). */
+    @Test fun `la pantalla principal y las cuatro ventanas de Material conservan el filtro`() {
+        fun renglones(archivo: String) = fuentes.single { it.name == archivo }.readLines().map { it.trim() }.filterNot { it.startsWith("//") || it.startsWith("*") }
+        assertEquals(1, renglones("MainActivity.kt").count { it == "if (lectorHid.procesar(event) || enterParaUnBoton(event, currentFocus)) return true" })
+        val deMaterial = renglones("VentanasDeMaterial.kt")
+        assertEquals(2, deMaterial.count { it == "confirmButton = { SinDisparosDeLaPistola(); confirmButton() }," })
+        assertEquals(2, deMaterial.count { it.startsWith(") =") && ".sinTeclasDeClic(!LocalEsEscritorio.current), content = content)" in it })
+    }
 }
