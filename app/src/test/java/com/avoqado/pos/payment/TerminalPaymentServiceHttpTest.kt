@@ -1392,17 +1392,20 @@ class TerminalPaymentServiceHttpTest {
         assertEquals(2, server.requestCount)
     }
 
-    /** hz:ea7cb746:D2 (Codex r2 #2): la terminal no tiene renglón de peso; los kilos van en el nombre. */
+    /** hz:ea7cb746:D2 (Codex r2 #2): la terminal no tiene renglón de peso; la PAX corta el nombre a 16 letras: los
+     *  kilos van en la nota, que sale entera. */
     @Test
-    fun `receipt HTTP carries the weight in the item name`() = runBlocking {
+    fun `receipt HTTP carries the weight in the item note`() = runBlocking {
         val pesado = com.avoqado.pos.printing.data.model.ReceiptItem("Arrachera", 1, 42000, 31500, weightSummary = "0.750 kg × $420.00/kg")
         enqueue(200, "{}")
         assertTrue(service.printReceiptOnTerminal("terminal-A", com.avoqado.pos.printing.data.model.ReceiptData(
-            orderNumber = "A-1", orderType = "En tienda", items = listOf(pesado, pesado.copy(name = "Refresco", weightSummary = null)),
+            orderNumber = "A-1", orderType = "En tienda", items = listOf(pesado, pesado.copy(note = "en trozos"),
+                pesado.copy(weightSummary = null, note = "sin hielo"), pesado.copy(weightSummary = null)),
             subtotal = 31500, taxAmount = 0, total = 31500, venueName = "Negocio A")).isSuccess)
         val items = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
             .getJSONObject("receipt").getJSONArray("items")
-        assertEquals(listOf("Arrachera (0.750 kg)", "Refresco"), (0 until items.length()).map { items.getJSONObject(it).getString("name") })
+        assertEquals(listOf("0.750 kg", "0.750 kg, en trozos", "sin hielo", ""), (0 until items.length()).map { items.getJSONObject(it).optString("note") })
+        assertEquals("Arrachera", items.getJSONObject(0).getString("name"))
     }
 
     @Test

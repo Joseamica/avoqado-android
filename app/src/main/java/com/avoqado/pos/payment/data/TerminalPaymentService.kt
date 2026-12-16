@@ -1369,13 +1369,15 @@ class TerminalPaymentService @Inject constructor(
                 put("items", JSONArray().apply {
                     receipt.items.forEach { item ->
                         put(JSONObject().apply {
-                            // La terminal no tiene renglón de peso: los kilos van en el nombre, como en la comanda (`nombreEnCocina`).
-                            put("name", item.weightSummary?.let { "${item.name} (${it.substringBefore(" × ")})" } ?: item.name)
+                            put("name", item.name)
                             put("quantity", item.quantity)
                             put("unitPrice", item.unitPrice)
                             put("totalPrice", item.totalPrice)
                             item.modifiers?.let { put("modifiers", JSONArray(it)) }
-                            item.note?.let { put("note", it) }
+                            // La terminal no tiene renglón de peso y la PAX corta el nombre a 16 letras: los kilos van en la nota, que
+                            // sale entera en su renglón.
+                            listOfNotNull(item.weightSummary?.substringBefore(" × "), item.note).joinToString(", ")
+                                .takeIf { it.isNotBlank() }?.let { put("note", it) }
                         })
                     }
                 })
