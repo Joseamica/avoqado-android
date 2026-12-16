@@ -180,6 +180,7 @@ fun TablesScreen(
 
     val tables by viewModel.tables.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val falloSinMesas by viewModel.falloSinMesas.collectAsState()
     val ajusteDeColores by viewModel.tableTimeColors.collectAsState()
     val selectedTableId by viewModel.selectedTableId.collectAsState()
 
@@ -322,7 +323,17 @@ fun TablesScreen(
         }
 
         if (tables.isEmpty() && !isLoading) {
-            EmptyFloor()
+            val fallo = falloSinMesas
+            if (fallo != null) {
+                // hz:133bb4b6:D2: la sucursal puede tener mesas que este aparato nunca bajó: no se dice «No hay mesas».
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida(
+                        fallo = fallo,
+                        textos = textosDeMesasSinCargar(fallo),
+                        onReintentar = { viewModel.refresh() },
+                    )
+                }
+            } else EmptyFloor()
         } else {
             if (showPlan) {
                 if (layout.overLimit) {
@@ -494,10 +505,10 @@ fun TablesScreen(
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
+                var enCola = 0
                 var sinConfirmar: Throwable? = null
-                viewModel.bulkCortesia(selectedOccupied, reason, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
-                    val msg = "$ok cuentas de cortesía" + (if (fail > 0) ", $fail fallaron" else "")
-                    viewModel.avisoDeLote(msg, fail, 0, sinConfirmar)
+                viewModel.bulkCortesia(selectedOccupied, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
+                    viewModel.avisoDeLote(textoDeCortesiaLote(ok, enCola, fail), fail, enCola, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -609,6 +620,12 @@ fun TablesScreen(
         )
     }
 
+    // hz:ffa5d034:D1: la ronda cuya comanda no salió cuando el mesero ya había regresado al plano. Espera a los otros dos avisos y a
+    // que termine de seleccionar cheques; con una hoja o un diálogo abierto, el propio aviso espera.
+    if (actionMessage == null && avisoDeMesaBorrada == null && !selectionMode) {
+        com.avoqado.pos.printing.presentation.AvisoDeComandaEnElPlano()
+    }
+
     if (selectedTableId != null) {
         val selectedOrderId by viewModel.selectedOrderId.collectAsState()
         val table = mesaSeleccionada(tables, selectedTableId, selectedOrderId)
@@ -632,6 +649,11 @@ fun TablesScreen(
 /** D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». */
 internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int): String =
     listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
+/** hz:95925cb6:D2: el resultado de «Cortesía» en lote; lo encolado sin red se cuenta aparte, nunca como cortesía ya dada. */
+internal fun textoDeCortesiaLote(ok: Int, enCola: Int, fail: Int): String =
+    listOfNotNull("$ok cuentas de cortesía".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
 
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
@@ -667,6 +689,14 @@ internal fun layoutAlDia(tables: List<DiningTable>, layout: com.avoqado.pos.tabl
     tables.isEmpty() || layout.listByTab.isNotEmpty() || layout.hayFichas
 
 // MARK: - Empty state
+
+/** hz:133bb4b6:D2: lo que dice Mesas cuando no pudo cargar las mesas de la sucursal y no tiene nada guardado de ella. */
+internal fun textosDeMesasSinCargar(fallo: com.avoqado.pos.core.data.network.FalloDeLectura) = when (fallo) {
+    com.avoqado.pos.core.data.network.FalloDeLectura.SIN_RED -> com.avoqado.pos.designsystem.components.TextosDeLecturaFallida(
+        "Sin conexión", "No se pudieron cargar las mesas de esta sucursal. Toca «Reintentar» cuando vuelva la conexión.")
+    com.avoqado.pos.core.data.network.FalloDeLectura.SERVIDOR -> com.avoqado.pos.designsystem.components.TextosDeLecturaFallida(
+        "No se pudieron cargar las mesas", "El servidor no respondió bien. Toca «Reintentar» en un momento.")
+}
 
 @Composable
 private fun EmptyFloor() {

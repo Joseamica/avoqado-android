@@ -78,6 +78,9 @@ sealed interface LogicalLine {
 data class ReceiptInput(val sale: ReceiptSale, val venue: ReceiptVenueInfo)
 
 @Serializable
+data class ReceiptDiscount(val name: String, val cents: Long)
+
+@Serializable
 data class ReceiptSale(
     val kind: String = "SALE",
     val orderNumber: String,
@@ -89,6 +92,8 @@ data class ReceiptSale(
     /** 🔴 SÓLO el IVA cobrado APARTE (D3, plan 7). Con IVA incluido va 0 y el ticket imprime la leyenda. */
     val taxCents: Long,
     val discountCents: Long? = null,
+    /** hz:a029cb6b:D28: el nombre de cada descuento o premio. Sólo se pinta si suma EXACTO [discountCents]. */
+    val discounts: List<ReceiptDiscount>? = null,
     val tipCents: Long? = null,
     /** Cargo por servicio. Se imprime cuando existe (regla de cuadre, IVA por producto plan 7). */
     val serviceChargeCents: Long? = null,

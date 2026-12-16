@@ -2135,8 +2135,10 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         viewModelScope.launch {
             mutarCuenta(vId, session) { mutar { repository.compWholeOrder(vId, session.orderId, reason)  }}.fold(
-                onSuccess = {
-                    showMessage("Cuenta de cortesía — $reason")
+                onSuccess = { aplicado ->
+                    // hz:95925cb6:D2: sólo un 2xx es «de cortesía»; sin red quedó en la cola (aviso gris).
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) showMessage("Cuenta de cortesía — $reason")
+                    else mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
@@ -3385,6 +3387,7 @@ class TableOrderViewModel @Inject constructor(
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
                     discountAmount = cents(order.discountAmount).coerceIn(0, subtotal.coerceAtLeast(0)).takeIf { it > 0 },
+                    discounts = com.avoqado.pos.printing.data.model.descuentosDelTicket(order),
                     total = balance?.orderTotalCents ?: cents(order.total),
                     tipAmount = balance?.tipAmountCents?.takeIf { it > 0 },
                     serviceChargeAmount = cents(order.serviceChargeAmount).takeIf { it > 0 },
