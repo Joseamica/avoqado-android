@@ -210,6 +210,24 @@ fun ventaCalifica(regla: ReglaDeSello?, items: List<CartItem>): Boolean {
 fun noCobraNada(items: List<CartItem>, totalCents: Int): Boolean = items.isNotEmpty() && totalCents <= 0
 
 /**
+ * hz:797e1cc9:D4 (Codex r5 #4): el renglón del sello de una venta de mostrador encolada sin red. [totalCents] y [premioCents] son los del
+ * carrito (el total ya le resta el premio ESTIMADO); [premioConfirmadoCents], lo que el SERVIDOR confirmó del premio al crear la orden
+ * (0 = lo rechazó; null = no se sabe o no había). «No suma» sólo si la cuenta no cobra nada sin contar un premio que el SERVIDOR no
+ * confirmó; si sólo ese premio la dejaba en $0 (pudo rechazarlo y la caja cobró el importe), no se dice nada: al sincronizar se pinta lo
+ * que diga el SERVIDOR.
+ */
+fun renglonDelSelloSinRed(
+    items: List<CartItem>,
+    totalCents: Int,
+    premioCents: Int,
+    premioConfirmadoCents: Int?,
+): com.avoqado.pos.loyalty.domain.RenglonDelSello? = when {
+    noCobraNada(items, totalCents + premioCents - (premioConfirmadoCents ?: 0)) -> com.avoqado.pos.loyalty.domain.RenglonDelSello.NO_SUMA_SELLO
+    noCobraNada(items, totalCents) -> null
+    else -> com.avoqado.pos.loyalty.domain.RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
+}
+
+/**
  * hz:797e1cc9:D4: la frase «esta compra …» del aviso del escaneo y del «Ver» del premio; `null` = no se dice nada del sello.
  * [premio] es el que se ofrece «Aplicar» (o null); el ya aplicado lo trae [cart].
  * - Una cuenta que ya no cobra nada no suma sello (SERVIDOR, D3), también con un combo (Codex r1 #1).
@@ -218,6 +236,9 @@ fun noCobraNada(items: List<CartItem>, totalCents: Int): Boolean = items.isNotEm
  * - El premio ya aplicado es un ESTIMADO: lo canjea el SERVIDOR al cobrar y pudo cambiar (otra caja lo usó, un reembolso lo canceló o volvió
  *   con otra versión). El «no suma» sale sólo de lo que la cuenta ya no cobra SIN ese premio; si el premio la puede dejar en $0, no se dice
  *   nada (Codex r1 #3, r2 #1, r3 #1 y r4 #1: comparar con la lectura abría un caso nuevo en cada ronda; callar nunca es falso).
+ * - Codex r5: lo mismo cuando la respuesta depende de algo que la caja no decide. Si el premio aplicado, junto con lo demás, deja la
+ *   cuenta en $0 (#1, #2), o si el $0 viene del descuento de la clienta y el premio que se ofrece lo reemplazaría al «Aplicar» (#3),
+ *   no se dice nada.
  */
 fun estaCompraAlEscanear(
     pronostico: StampThisSale?,
@@ -227,8 +248,10 @@ fun estaCompraAlEscanear(
     conCombo: Boolean,
 ): String? {
     val enCero = noCobraNada(cart.items, cart.totalCents + cart.stampRewardCents)
-    if (conCombo && !enCero) return null
+    if (!enCero && noCobraNada(cart.items, cart.totalCents)) return null
     val sinElDeLaClienta = premio != null && cart.descuentoEsDelCliente
+    if (enCero && sinElDeLaClienta) return null
+    if (conCombo && !enCero) return null
     val sinSello = !conCombo && puedeDejarSinSello(
         regla, cart.items, premio ?: cart.pendingStampReward,
         cart.orderDiscount.takeUnless { sinElDeLaClienta }, if (sinElDeLaClienta) 0 else cart.orderDiscountCents,

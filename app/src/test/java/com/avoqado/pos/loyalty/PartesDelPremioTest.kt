@@ -12,6 +12,8 @@ import com.avoqado.pos.loyalty.data.unirNombres
 import com.avoqado.pos.loyalty.data.textoDeFaltantes
 import com.avoqado.pos.loyalty.data.noCobraNada
 import com.avoqado.pos.loyalty.data.puedeDejarSinSello
+import com.avoqado.pos.loyalty.data.renglonDelSelloSinRed
+import com.avoqado.pos.loyalty.domain.RenglonDelSello
 import com.avoqado.pos.loyalty.data.ventaCalifica
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -408,6 +410,51 @@ class PartesDelPremioTest {
         // Si el premio no puede dejarla en $0 (café y pan), se promete como siempre.
         val conPan = conPremio.copy(items = conPremio.items + renglon("r2", "p-pan", precio = 2000))
         assertEquals(TextosDelSello.ESTA_COMPRA_SUMA, estaCompraAlEscanear(null, null, conPan, null, conCombo = false))
+    }
+
+    @Test
+    fun `D4 r5 1 un premio ofrecido no tapa al cafe gratis ya aplicado`() {
+        val conPremio = com.avoqado.pos.pos.presentation.cart.CartState(
+            items = listOf(renglon("r1", "p-cafe", precio = 4500)), pendingStampReward = premioCafeGratis,
+        )
+        val diezPorCiento = premioDe50.copy(id = "rw4", etiqueta = "10 %", tipo = "PERCENTAGE", valor = 10.0)
+        assertNull(estaCompraAlEscanear(null, null, conPremio, diezPorCiento, conCombo = false))
+        assertNull(estaCompraAlEscanear(null, reglaDeCafeSolo, conPremio, diezPorCiento, conCombo = false))
+    }
+
+    @Test
+    fun `D4 r5 2 descuento fijo mas cafe gratis aplicado que juntos dejan 0 no prometen nada`() {
+        val dosCafes = com.avoqado.pos.pos.presentation.cart.CartState(
+            items = listOf(renglon("r1", "p-cafe", precio = 5000), renglon("r2", "p-cafe", precio = 5000)),
+            pendingStampReward = premioCafeGratis,
+            orderDiscount = elDeLaClienta.copy(source = null),
+        )
+        assertEquals("premisa: juntos dejan la cuenta en $0", 0, dosCafes.totalCents)
+        assertNull(estaCompraAlEscanear(null, reglaDeCafeSolo, dosCafes, null, conCombo = false))
+        assertNull(estaCompraAlEscanear(null, null, dosCafes, null, conCombo = false))
+    }
+
+    @Test
+    fun `D4 r5 3 el 0 del descuento de la clienta no se afirma si el premio ofrecido lo reemplaza`() {
+        val cuenta = carrito(renglon("r1", "p-flan", precio = 5000), descuento = elDeLaClienta)
+        assertEquals("premisa: el descuento de la clienta la deja en $0", 0, cuenta.totalCents)
+        val premioDe10 = premioDe50.copy(etiqueta = "$10 de descuento", valor = 10.0)
+        assertNull(estaCompraAlEscanear(null, null, cuenta, premioDe10, conCombo = false))
+        // Sin premio que ofrecer, el $0 es de la cuenta y sí se dice.
+        assertEquals(TextosDelSello.ESTA_COMPRA_NO_SUMA, estaCompraAlEscanear(null, null, cuenta, null, conCombo = false))
+    }
+
+    @Test
+    fun `D4 r5 4 sin red el renglon del sello no cree en un premio que el servidor no confirmo`() {
+        val cafe = listOf(renglon("r1", "p-cafe", precio = 5000))
+        // El SERVIDOR rechazó el premio al crear la orden (0) y la caja cobró $50: no se afirma «no suma».
+        assertNull(renglonDelSelloSinRed(cafe, totalCents = 0, premioCents = 5000, premioConfirmadoCents = 0))
+        // No se sabe (la orden no subió): tampoco.
+        assertNull(renglonDelSelloSinRed(cafe, totalCents = 0, premioCents = 5000, premioConfirmadoCents = null))
+        // Confirmado, o sin premio: la cuenta no cobra nada.
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, renglonDelSelloSinRed(cafe, 0, 5000, premioConfirmadoCents = 5000))
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, renglonDelSelloSinRed(cafe, 0, 0, null))
+        assertEquals(RenglonDelSello.SE_SUMA_AL_SINCRONIZAR, renglonDelSelloSinRed(cafe, 5000, 0, null))
     }
 
     @Test

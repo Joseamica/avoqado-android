@@ -2695,10 +2695,12 @@ class PaymentFlowViewModel @Inject constructor(
             if (cola != null && laColaLlevaAlCliente(exito) && venueId != null && orderRepository.programaDeSellosActivo(venueId) == true) {
                 // hz:797e1cc9:D4: la venta que no cobró nada no suma sello (SERVIDOR, D3): no se promete; al sincronizar, lo que diga él.
                 val cart = cartState
-                _renglonDelSello.value = if (cart != null && com.avoqado.pos.loyalty.data.noCobraNada(cart.items, cart.totalCents)) {
-                    RenglonDelSello.NO_SUMA_SELLO
-                } else {
+                _renglonDelSello.value = if (cart == null) {
                     RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
+                } else {
+                    com.avoqado.pos.loyalty.data.renglonDelSelloSinRed(
+                        cart.items, cart.totalCents, cart.stampRewardCents, premioConfirmadoCents,
+                    )
                 }
                 cambiarLaPromesaAlSincronizar(cola, clave)
             }
