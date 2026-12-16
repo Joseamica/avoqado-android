@@ -1239,6 +1239,7 @@ fun TableOrderScreen(
                 renglonesParaVer = renglonesDeLaMesaParaVer(check?.takeIf { it.id == session?.orderId }?.items.orEmpty(),
                     queuedLines.map { it.item }, subtotal),
                 renglonesDelPapel = renglonesDelPapelSinRed(session?.isProvisional == true, queuedLines.map { it.item }, subtotal),
+                descuentosDelPapel = check?.let { com.avoqado.pos.printing.data.model.descuentosDelTicket(it) }.orEmpty(),
                 orderDiscount = if (desglosable) {
                     com.avoqado.pos.pos.data.model.Discount(
                         id = "order-discount",

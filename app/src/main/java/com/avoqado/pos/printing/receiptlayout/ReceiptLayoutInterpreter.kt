@@ -199,6 +199,14 @@ object ReceiptLayoutInterpreter {
         return lines
     }
 
+    /**
+     * hz:a029cb6b:D28: un renglón por descuento, con su nombre. `null` = sale el «Descuento:» de siempre: faltan nombres, alguno queda
+     * ilegible al sanearlo (sólo emojis) o no suman EXACTO el descuento del ticket. Espejo de `renglonesDeDescuento` (SERVIDOR).
+     */
+    private fun renglonesDeDescuento(descuentos: List<ReceiptDiscount>?, total: Long): List<ReceiptDiscount>? =
+        descuentos.orEmpty().map { it.copy(name = T.force(it.name).trim()) }
+            .takeIf { r -> r.isNotEmpty() && r.all { d -> d.name.any { it.isLetterOrDigit() } && d.cents > 0L } && r.sumOf { it.cents } == total }
+
     private fun totals(block: ReceiptBlock.Totals, input: ReceiptInput, width: Int): List<LogicalLine> {
         val sale = input.sale
         fun money(label: String, cents: Long) = T.twoColumnLines(label, ReceiptFormat.money(cents), width).map { text(it) }
@@ -207,7 +215,11 @@ object ReceiptLayoutInterpreter {
         // D3 (plan 7 de IVA), espejo de `renderTotals` del servidor: el descuento, el cargo, el IVA cobrado APARTE y la propina
         // son parte de la suma del ticket y salen siempre que sean ≠ 0 (A7-R7: ni Square ni Toast dejan ocultar la propina
         // cobrada); `showDiscount`/`showTip` sólo evitarían un renglón en $0, que no sale; `showTax` sólo apaga la leyenda.
-        if ((sale.discountCents ?: 0L) != 0L) lines += money(L.DESCUENTO, -abs(sale.discountCents!!))
+        val descuento = abs(sale.discountCents ?: 0L)
+        if (descuento != 0L) {
+            (renglonesDeDescuento(sale.discounts, descuento) ?: listOf(ReceiptDiscount(L.DESCUENTO, descuento)))
+                .forEach { lines += money(it.name, -it.cents) }
+        }
         val cargo = sale.serviceChargeCents ?: 0L
         if (cargo > 0L) lines += money(L.CARGO_POR_SERVICIO, cargo)
         if (sale.taxCents > 0L) lines += money(L.IVA_AGREGADO, sale.taxCents)
