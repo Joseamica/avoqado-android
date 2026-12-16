@@ -18,6 +18,7 @@ import com.avoqado.pos.transactions.data.model.TonoDelAviso
 import com.avoqado.pos.transactions.presentation.imprimirTicketDelCobro
 import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.orders.data.Lectura
@@ -38,6 +39,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -118,6 +121,10 @@ class OrdersViewModel @Inject constructor(
     private val roleManager: RoleManager? = null,
     /** hz:d97109a2:D2: la lectura con que se arma el ticket de toda la venta, la misma del ticket final del cobro. */
     private val cuentas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
+    /** hz:6745134d:D2: las tres colas cuya subida crea o cambia cuentas. Ver [releerAlSubirLoGuardado]. */
+    private val payLaterQueue: com.avoqado.pos.payment.data.PayLaterQueue? = null,
+    private val paymentSyncService: com.avoqado.pos.payment.data.PaymentSyncService? = null,
+    private val syncOutbox: com.avoqado.pos.core.data.sync.SyncOutbox? = null,
 ) : ViewModel() {
 
     // MARK: - Refresco (spec estrategia-de-refresco)
@@ -623,6 +630,34 @@ class OrdersViewModel @Inject constructor(
                         invalidateAndRefresh()
                     }
                 }
+            }
+    }
+
+    /** Cuánto faltaba por subir, por cola, la última vez que se miró; sobrevive a tapar la pantalla (subió mientras no se veía). */
+    private var porSubirVisto: List<Int>? = null
+
+    /**
+     * hz:6745134d:D2: mientras Cuentas se ve, la lista se vuelve a leer cuando sube algo vendido sin red. Al volver la conexión
+     * [copiaAlPerderLaRed] la lee ANTES de que las colas terminen (esperan a que la ruta se estabilice), y la venta no salía hasta
+     * jalarla. Lo que sube durante una lectura se junta en UNA más ([conflate]).
+     */
+    suspend fun releerAlSubirLoGuardado() {
+        combine(
+            payLaterQueue?.porSubir ?: flowOf(0),
+            paymentSyncService?.pendingCount ?: flowOf(0),
+            syncOutbox?.pendingCount ?: flowOf(0),
+        ) { pagarDespues, cobros, mesas -> listOf(pagarDespues, cobros, mesas) }
+            .distinctUntilChanged()
+            .conflate()
+            .collect { ahora ->
+                val subioAlgo = porSubirVisto?.zip(ahora)?.any { (antes, quedan) -> quedan < antes } == true
+                // En viewModelScope: tapar la pantalla no corta la lectura a medias. [porSubirVisto] se anota al final, así lo cortado se repite.
+                if (subioAlgo) viewModelScope.launch {
+                    // `manual`: ni el TTL ni la espera tras fallos aplican a datos que ya cambiaron. Unirse a una lectura en vuelo no
+                    // basta: pudo salir antes que la venta.
+                    if (gate.run({ false }, manual = true, ::refreshNow) == RefreshOutcome.Joined) gate.run({ false }, manual = true, ::refreshNow)
+                }.join()
+                porSubirVisto = ahora
             }
     }
 
