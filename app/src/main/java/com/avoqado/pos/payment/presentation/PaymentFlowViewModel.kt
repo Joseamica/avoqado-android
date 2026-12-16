@@ -5866,11 +5866,16 @@ class PaymentFlowViewModel @Inject constructor(
                 selectedTender = null
             }
             is com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender -> {
+                // El server RECHAZA tip>0 en un tipo sin propina; no le mandamos una venta que sabemos que va a rebotar. Pero la propina
+                // sólo se quita si la cajera ya lo aceptó (D27): sin eso no se registra ni se borra nada.
+                if (cuenta == null && !choice.option.captureTip && currentTipCents > 0) {
+                    if (!choice.sinPropina) return
+                    // El total que puso el SERVIDOR (cupón, promoción, premio) ya la trae: sin restarla se registraría como venta.
+                    serverTotalOverrideCents = serverTotalOverrideCents?.let { currentBaseAmount() }
+                    currentTipCents = 0
+                }
                 manualMethod = null
                 selectedTender = choice.option
-                // El server RECHAZA tip>0 en un tipo sin propina; no le mandamos
-                // una venta que sabemos que va a rebotar.
-                if (cuenta == null && !choice.option.captureTip) currentTipCents = 0
             }
         }
         selectedMethod = PaymentMethod.CASH
@@ -7609,7 +7614,9 @@ class PaymentFlowViewModel @Inject constructor(
                                     val totalCambiado = correccionDelRechazo(error, cart, porFuera)
                                     if (totalCambiado != null) {
                                         // Codex r6 #1: `total` es lo que dijo la hoja («Se registra $110.00») y lo que transfirió el cliente, con su propina.
-                                        guardarTotalCambiado(totalCambiado, cart, total.takeIf { porFuera }, tipCapturado)
+                                        // D27 (Codex r3 #2): el vale que entra al cajón también lo entregó ya el cliente: no es `porFuera`, pero se dice.
+                                        val yaPago = manualCapturado != null || tenderCapturado != null
+                                        guardarTotalCambiado(totalCambiado, cart, total.takeIf { yaPago }, tipCapturado)
                                         estrenarLlaveTrasRechazoDeOrden(error)
                                         if (generacion != paymentGeneration) cancelarLoCreadoTrasCancelar(orderId = null) else cerrarCobroPorTotalCambiado()
                                         return@fold

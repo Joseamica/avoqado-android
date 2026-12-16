@@ -1644,6 +1644,25 @@ class ComboEnElCobroTest {
         assertEquals(11000 to 1000, corregido.pagadoPorFueraCents to corregido.propinaPorFueraCents)
     }
 
+    /** hz:a029cb6b:D27 (Codex r3 #2): el vale que entra al cajón también lo entregó ya el cliente; el aviso lo dice, sin la propina que no lleva. */
+    @Test
+    fun `P1 Direccion B - un vale que entra al cajon tambien avisa que ese pago no se registro`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        paymentViewModel = crearViewModel()
+        val a = pagosPorFuera(altas = listOf(otroTotal()))
+        val vale = com.avoqado.pos.payment.domain.TenderTypeOption("vale", 1, "Vale", false, "OTHER", false, "MORE", 0, opensCashDrawer = true)
+
+        paymentViewModel.startPaymentFlow(carritoConCombo)
+        paymentViewModel.submitTip(1000)
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CASH)
+        paymentViewModel.confirmManualChoice(com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender(vale, sinPropina = true))
+        advanceUntilIdle()
+
+        assertTrue("ni apartado ni /pay: ${a.pasos}", a.pasos.isEmpty())
+        val corregido = requireNotNull(paymentViewModel.tomarTotalCambiado())
+        assertEquals(10000 to 0, corregido.pagadoPorFueraCents to corregido.propinaPorFueraCents)
+    }
+
     /** Dirección B: el 409 de PRECIO por fuera con combo también cierra el cobro y va al carrito, que cotiza otra vez (como en efectivo). */
     @Test
     fun `P1 Direccion B - por fuera con combo y el 409 de precio - la correccion va al carrito`() = runTest {
