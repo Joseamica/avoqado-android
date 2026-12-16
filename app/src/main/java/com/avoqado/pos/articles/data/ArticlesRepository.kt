@@ -981,6 +981,9 @@ class ArticlesRepository @Inject constructor(
 
     // MARK: - Credit Packs
 
+    private val turnoDePaquetes = java.util.concurrent.atomic.AtomicInteger()
+    private var ultimaDePaquetes = 0
+
     /**
      * @param background la lista de membresías se precarga sola al pintar la
      * cuadrícula de productos: nadie la pidió y es opcional (no todos los venues
@@ -988,6 +991,7 @@ class ArticlesRepository @Inject constructor(
      * toda lectura de una lista lo es, y la sección dice si el servidor la negó.
      */
     suspend fun fetchCreditPacks(background: Boolean = true): Result<Unit> {
+        val turno = turnoDePaquetes.incrementAndGet()
         val sello = selloDeEstaCarga()
         val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
@@ -1004,7 +1008,10 @@ class ArticlesRepository @Inject constructor(
             if (code in 200..299 && body.isNotEmpty()) {
                 val list = decodeListEnvelope(body, CreditPack.serializer())
                 if (!sigue(sello)) return Result.failure(IllegalStateException("Cambió la sesión"))
-                _creditPacks.value = list
+                // «Artículos» y «Vender paquete» leen la misma lista: una respuesta que llega tarde no pisa a la de después (Codex r3).
+                synchronized(turnoDePaquetes) {
+                    if (turno > ultimaDePaquetes) { ultimaDePaquetes = turno; _creditPacks.value = list }
+                }
                 leida(ArticleSection.CREDIT_PACKS)
                 Log.d(TAG, "✅ Loaded ${list.size} credit packs")
                 Result.success(Unit)
