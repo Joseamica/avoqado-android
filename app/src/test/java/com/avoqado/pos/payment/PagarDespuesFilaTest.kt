@@ -75,14 +75,14 @@ class PagarDespuesFilaTest {
         q.guardar(fila())
         coEvery { ordenes.enviarPagarDespues(any(), any()) } throws java.io.IOException("sin red")
         q.drenar()
-        assertEquals(0L, avisos.de("venue-A"))
+        assertEquals(0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
 
         coEvery { ordenes.enviarPagarDespues(any(), any()) } coAnswers {
-            assertEquals("todavía no contesta", 0L, avisos.de("venue-A"))
+            assertEquals("todavía no contesta", 0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
             OrderRepository.RespuestaCruda(201, "application/json", null, creada(), "cid")
         }
         q.drenar()
-        assertEquals(1L, avisos.de("venue-A"))
+        assertEquals(1L, (avisos.conCuentas.value["venue-A"] ?: 0L))
     }
 
     // MARK: - Cómo se lee la respuesta

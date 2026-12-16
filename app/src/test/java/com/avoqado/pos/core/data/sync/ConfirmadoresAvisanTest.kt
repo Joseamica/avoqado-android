@@ -56,7 +56,7 @@ class ConfirmadoresAvisanTest {
     }
 
     @Test fun `r1-1 - cada confirmador real avisa`() {
-        fun avisos(ruta: String) = Regex("""avisosDeVentas\.subio\(""").findAll(File(fuentes, ruta).readText()).count()
+        fun avisos(ruta: String) = Regex("""avisosDeVentas\.subio(?:Cuenta)?\(""").findAll(File(fuentes, ruta).readText()).count()
         assertEquals("handleSyncResult y recuperarResultadoPorLlaveQ15", 2, avisos("payment/data/PaymentSyncService.kt"))
         assertEquals("el cobro en línea con fila", 1, avisos("payment/data/OrderRepository.kt"))
         assertEquals("conservarAck: cualquier ACK de la cola", 1, avisos("core/data/sync/SyncOutbox.kt"))

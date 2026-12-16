@@ -243,26 +243,34 @@ class OrdersViewModel @Inject constructor(
 
     /** hz:6745134d:D2: si a la lista le falta algo que subió de la cola (el mismo mecanismo de Ventas, D22). */
     private val necesidad = MutableStateFlow(Necesidad())
+    private var lecturas = 0
+    private var recargaSola: kotlinx.coroutines.Job? = null
+
+    private fun avisosDe(sucursal: String): Long = avisosDeVentas.conCuentas.value[sucursal] ?: 0L
 
     /**
      * Toda carga de la página 1. La instantánea se toma ANTES de consultar: lo que sube durante la carga sigue pendiente. Sólo la carga
-     * [sola] insiste tras un fallo: una que pidió la persona y que el servidor contestó mal no se repite (como el detalle, D22).
+     * [sola] insiste tras un fallo: una que pidió la persona y que el servidor contestó mal no se repite (como el detalle, D22). Si otra
+     * lectura salió después, la respuesta de ésta se descarta sin pintarse (`consultaVigente`) y no cuenta como vista.
      */
     private suspend fun cargarPrimeraPagina(sola: Boolean): Result<Unit> {
         cargandoMas?.cancel() // R2-3: otra búsqueda, filtro o recarga: la página vieja ya no es de lo que se ve
         val sucursal = secureStorage.venueId.orEmpty()
-        val inst = necesidad.value.instantanea(sucursal, avisosDeVentas.de(sucursal))
+        val inst = necesidad.value.instantanea(sucursal, avisosDe(sucursal))
+        val lectura = ++lecturas
         val resultado = repository.loadOrders(
             page = 1,
             search = _searchText.value.takeIf { it.isNotBlank() },
             status = _statusFilter.value,
             append = false,
+            enFondo = sola,
         )
+        if (lectura != lecturas) return resultado
         val error = resultado.exceptionOrNull()
         necesidad.update {
             when {
                 error == null -> it.alTerminarBien(inst)
-                sola -> it.alFallar(inst, ClaseDeFallo.de(error), reloj.ahora(), avisosAhora = avisosDeVentas.de(sucursal))
+                sola -> it.alFallar(inst, ClaseDeFallo.de(error), reloj.ahora(), avisosAhora = avisosDe(sucursal))
                 else -> it
             }
         }
@@ -273,13 +281,17 @@ class OrdersViewModel @Inject constructor(
      * hz:6745134d:D2: mientras Cuentas se ve, la lista se vuelve a leer cuando el servidor confirma algo vendido sin red. Al volver la
      * conexión [copiaAlPerderLaRed] la lee ANTES de que las colas suban, y la venta no salía hasta jalarla. Corre fuera del gate: nadie se
      * une a ella, y otra búsqueda o filtro le gana (`consultaVigente` del repositorio). Con «Cargar más» en curso o ya en otra página no
-     * se mueve sola: le quitaría las filas a quien las está leyendo.
+     * se mueve sola: le quitaría las filas a quien las está leyendo; y un «Cargar más» que se pide durante ella la espera ([loadMore]).
      */
     suspend fun recargarSolaMientrasSeVe() {
+        // Lo que suba desde aquí cuenta aunque la primera lectura falle (una sucursal nunca cargada no pide nada).
+        secureStorage.venueId?.let { suc ->
+            necesidad.update { if (suc in it.avisosAtendidos) it else it.alTerminarBien(it.instantanea(suc, avisosDe(suc))) }
+        }
         necesidad.update { it.alVolverAVerse() }
         RecargaSola.atender(
             necesidad = necesidad,
-            avisos = avisosDeVentas,
+            avisos = avisosDeVentas.conCuentas,
             conRed = red?.isConnected ?: MutableStateFlow(true),
             otras = combine(repository.currentPage, repository.isLoadingMore, ::Pair),
             sucursal = { secureStorage.venueId },
@@ -289,7 +301,7 @@ class OrdersViewModel @Inject constructor(
             recargar = {
                 gate.resetCooldown()
                 // En viewModelScope: tapar la pantalla corta la espera, no la lectura (a medias dejaría «cargando» prendido).
-                viewModelScope.launch { cargarPrimeraPagina(sola = true) }.join()
+                viewModelScope.launch { cargarPrimeraPagina(sola = true) }.also { recargaSola = it }.join()
             },
         )
     }
@@ -321,13 +333,13 @@ class OrdersViewModel @Inject constructor(
     }
 
     fun loadMore() {
-        val currentPage = repository.currentPage.value
-        val hasMore = repository.hasMore.value
-        if (!hasMore || repository.isLoadingMore.value) return
+        if (!repository.hasMore.value || repository.isLoadingMore.value || cargandoMas?.isActive == true) return
 
         cargandoMas = viewModelScope.launch {
+            recargaSola?.join() // la página 1 que viene en camino reemplaza la lista: la 2 se pide encima de ella, no antes
+            if (!repository.hasMore.value) return@launch
             repository.loadOrders(
-                page = currentPage + 1,
+                page = repository.currentPage.value + 1,
                 search = _searchText.value.takeIf { it.isNotBlank() },
                 status = _statusFilter.value,
                 append = true,

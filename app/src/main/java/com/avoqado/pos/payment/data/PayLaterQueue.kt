@@ -140,7 +140,7 @@ class PayLaterQueue @Inject constructor(
     private val connectivityMonitor: ConnectivityMonitor,
     /** D12: la marca «la abrió aquí» de cada cuenta que este aparato crea (o encuentra creada al cerrar su llave). */
     private val cuentasAbiertasAqui: com.avoqado.pos.orders.data.CuentasAbiertasAqui? = null,
-    /** hz:6745134d:D2: «el servidor ya confirmó esta cuenta»; Cuentas, Ventas e Informes se recargan solos con esto. */
+    /** hz:6745134d:D2: «el servidor ya confirmó esta cuenta»; Cuentas se recarga sola con esto. */
     private val avisosDeVentas: com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas = com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas(),
 ) {
     private val prefs = context.getSharedPreferences("pagar_despues_pendientes", Context.MODE_PRIVATE)
@@ -259,7 +259,7 @@ class PayLaterQueue @Inject constructor(
         // D12: la marca va ANTES de devolver: quien llama borra la evidencia local (`cerrarAceptada`) después, nunca antes.
         if (desenlace is DesenlacePagarDespues.Creada) {
             cuentasAbiertasAqui?.marcar(venueId, desenlace.orderId)
-            avisosDeVentas.subio(venueId)
+            avisosDeVentas.subioCuenta(venueId)
         }
         // Una cuenta conocida sin prueba de cortesía no es un fallo de red ni un rechazo que diga que no existe.
         return if (desenlace is DesenlacePagarDespues.Creada && CortesiaPersistida.solicitada(cuerpo) &&
@@ -417,7 +417,7 @@ class PayLaterQueue @Inject constructor(
             .also {
                 if (it is CierreDeLlave.Existe) {
                     cuentasAbiertasAqui?.marcar(fila.venueId, it.orderId)
-                    avisosDeVentas.subio(fila.venueId)
+                    avisosDeVentas.subioCuenta(fila.venueId)
                 }
             }
     } catch (e: CancellationException) {

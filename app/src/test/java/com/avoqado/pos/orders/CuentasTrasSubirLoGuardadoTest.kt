@@ -49,6 +49,9 @@ class CuentasTrasSubirLoGuardadoTest {
     private var falla: (() -> Throwable)? = null
     private var retener: CompletableDeferred<Unit>? = null
     private val pedidas = mutableListOf<String?>()
+    private val enFondo = mutableListOf<Boolean>()
+    private val hayMas = MutableStateFlow(false)
+    private var vigente = 0
 
     private val folios get() = aLaVista.value.map { it.orderNumber }
 
@@ -61,11 +64,23 @@ class CuentasTrasSubirLoGuardadoTest {
             every { listaSinRed } returns MutableStateFlow(false)
             every { currentPage } returns pagina
             every { isLoadingMore } returns cargandoMas
-            coEvery { loadOrders(any(), any(), any(), any()) } coAnswers {
+            every { hasMore } returns hayMas
+            coEvery { loadOrders(any(), any(), any(), eq(true), any()) } coAnswers {
+                val consulta = vigente
+                cargandoMas.value = true
+                if (consulta == vigente) aLaVista.value += OrderSummary(id = "PAGINA-2", orderNumber = "PAGINA-2")
+                pagina.value = firstArg()
+                cargandoMas.value = false
+                Result.success(Unit)
+            }
+            coEvery { loadOrders(any(), any(), any(), eq(false), any()) } coAnswers {
+                val consulta = ++vigente
                 pedidas += thirdArg<String?>()
+                enFondo += arg<Boolean>(4)
                 val alSalir = enElServidor.toList()
                 val error = falla?.invoke()
                 retener?.await()
+                if (consulta != vigente) return@coAnswers if (error != null) Result.failure(error) else Result.success(Unit) // descartada
                 if (error != null) return@coAnswers Result.failure(error)
                 aLaVista.value = alSalir.map { OrderSummary(id = it, orderNumber = it) }
                 pagina.value = 1
@@ -206,5 +221,81 @@ class CuentasTrasSubirLoGuardadoTest {
         pasan(120_000)
 
         assertEquals(1, pedidas.size)
+    }
+
+    // Codex r2
+
+    @Test
+    fun `A · sale aunque la primera lectura de la pantalla haya fallado`() = runTest(scheduler) {
+        val vm = armar()
+        falla = http(503)
+        vm.autoRefresh()
+        mirar(vm)
+        falla = null
+        sube("HOY-1")
+        pasan(1_100)
+
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+    }
+
+    @Test
+    fun `B · una respuesta que ya no manda no da la venta por vista`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        val lenta = CompletableDeferred<Unit>()
+        retener = lenta
+        sube("HOY-1")
+        pasan(1_100) // la recarga sola va en camino
+        retener = null
+        falla = http(503)
+        vm.manualRefresh() // la persona jala: manda ésta, y falla
+        falla = null
+        lenta.complete(Unit) // la primera contesta bien, pero se descarta
+        assertEquals(listOf("AYER-1"), folios)
+        pasan(31_000)
+
+        assertEquals(listOf("HOY-1", "AYER-1"), folios)
+    }
+
+    @Test
+    fun `C · Cargar mas espera a la recarga sola y no pierde filas`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        hayMas.value = true
+        val lenta = CompletableDeferred<Unit>()
+        retener = lenta
+        sube("HOY-1")
+        pasan(1_100)
+        vm.loadMore()
+        vm.loadMore() // la pantalla lo pide en cada vuelta del último renglón
+        lenta.complete(Unit)
+
+        assertEquals(listOf("HOY-1", "AYER-1", "PAGINA-2"), folios)
+    }
+
+    @Test
+    fun `E · la recarga sola va de fondo, sin pedir el PIN de gerente, y la de la persona no`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        sube("HOY-1")
+        pasan(1_100)
+
+        assertEquals(listOf(false, true), enFondo)
+    }
+
+    @Test
+    fun `F · un fiado se ve en Cuentas y no es venta nueva para Ventas`() = runTest(scheduler) {
+        val vm = armar()
+        vm.autoRefresh()
+        mirar(vm)
+        enElServidor.add(0, "FIADO-1")
+        avisos.subioCuenta("venue")
+        pasan(1_100)
+
+        assertEquals(listOf("FIADO-1", "AYER-1"), folios)
+        assertEquals(0L, avisos.de("venue"))
     }
 }
