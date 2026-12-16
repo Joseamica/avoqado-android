@@ -36,6 +36,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +68,28 @@ internal fun puedeGuardarCliente(firstName: String, lastName: String, phone: Str
 internal fun telefonoIncompleto(phone: String, requirePhone: Boolean): Boolean =
     requirePhone && phone.isNotBlank() && !telefonoValido(phone)
 
+/**
+ * Lo tecleado en «Crear cliente». Si lo guarda quien abre el formulario (el VM de Clientes) sobrevive también al giro que CAMBIA de
+ * rama tablet/teléfono: ahí Compose tira lo guardado por posición (hz:95925cb6:D10). Sin él, el formulario lo guarda como siempre.
+ */
+class BorradorDeCliente {
+    var firstName by mutableStateOf("")
+    var lastName by mutableStateOf("")
+    var phone by mutableStateOf("")
+    var email by mutableStateOf("")
+    /** Lo traído de la búsqueda siembra el formulario sólo la primera vez. */
+    var sembrado by mutableStateOf(false)
+
+    fun limpiar() { firstName = ""; lastName = ""; phone = ""; email = ""; sembrado = false }
+
+    companion object {
+        val Guardable = listSaver<BorradorDeCliente, Any>(
+            save = { listOf(it.firstName, it.lastName, it.phone, it.email, it.sembrado) },
+            restore = { v -> BorradorDeCliente().also { it.firstName = v[0] as String; it.lastName = v[1] as String; it.phone = v[2] as String; it.email = v[3] as String; it.sembrado = v[4] as Boolean } },
+        )
+    }
+}
+
 @Composable
 fun CreateCustomerView(
     viewModel: CustomersViewModel,
@@ -81,6 +104,7 @@ fun CreateCustomerView(
     alta: Long?,
     onAlta: (Long?) -> Unit,
     requirePhone: Boolean = false,
+    borrador: BorradorDeCliente? = null,
 ) {
     val context = LocalContext.current
     val isSaving by viewModel.isSaving.collectAsState()
@@ -97,10 +121,17 @@ fun CreateCustomerView(
     // W-2 (A5): lo tecleado sobrevive a girar (el formulario restaurado no se ve vacío ni pierde lo escrito si el alta se rechaza).
     // Lo que se trajo de la búsqueda sólo siembra el formulario la primera vez.
     val nombreInicial = initialName.orEmpty().split(" ", limit = 2)
-    var firstName by rememberSaveable { mutableStateOf(nombreInicial.getOrElse(0) { "" }) }
-    var lastName by rememberSaveable { mutableStateOf(nombreInicial.getOrElse(1) { "" }) }
-    var phone by rememberSaveable { mutableStateOf(initialPhone.orEmpty()) }
-    var email by rememberSaveable { mutableStateOf("") }
+    val b = borrador ?: rememberSaveable(saver = BorradorDeCliente.Guardable) { BorradorDeCliente() }
+    remember(b) {
+        if (!b.sembrado) {
+            b.firstName = nombreInicial.getOrElse(0) { "" }; b.lastName = nombreInicial.getOrElse(1) { "" }
+            b.phone = initialPhone.orEmpty(); b.sembrado = true
+        }
+    }
+    var firstName by b::firstName
+    var lastName by b::lastName
+    var phone by b::phone
+    var email by b::email
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
