@@ -171,7 +171,9 @@ fun MoreMenuScreen(
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
     var showArticles by remember { mutableStateOf(false) }
-    var showCustomers by remember { mutableStateOf(false) }
+    // Vive en el VM de Clientes: en un teléfono girar cambia de rama tablet/teléfono y lo guardado por posición se pierde (D10).
+    val clientesVm: com.avoqado.pos.customers.presentation.CustomersViewModel = hiltViewModel()
+    var showCustomers by clientesVm::clientesAbiertos
     // Guardable: girar la tablet recrea la Activity y cerraba el formulario (y con él «Imprimir comprobante»). Codex r5.
     var showLogWaste by rememberSaveable { mutableStateOf(false) }
     var showPendingWaste by remember { mutableStateOf(false) }
