@@ -61,7 +61,7 @@
 ### Fixed
 - **«Cambiar usuario» ya no se corta a la mitad (ANDROID y WINDOWS, tarjeta hz:83064746:D3).** Si alguien tocaba «×» justo cuando el PIN ya iba en
   camino, entraba la otra persona pero la pantalla y la venta abierta seguían siendo las de la anterior. Ahora, mientras dice que está entrando
-  (15 segundos como máximo), la hoja no se cierra.
+  (unos 20 segundos como máximo), la hoja no se cierra.
 - **Un paquete vendido queda a nombre de quien lo vendió (ANDROID y WINDOWS, tarjeta hz:1f4cd856:D1).** Si la cajera vende un paquete sin
   internet y antes de que suba entra otra persona con su PIN (o se vence la sesión, o se cierra la app), la venta sube a nombre de la cajera;
   antes salía a nombre de quien estuviera dentro. Nadie espera para entrar y en la caja no cambia nada. Con un SERVIDOR viejo sigue como
