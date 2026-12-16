@@ -235,7 +235,7 @@ class CorreoDeLaOrdenEnLaFichaTest {
 
         vm.selectPurchaseOrder(enviada)
 
-        assertEquals(enviada, vm.selectedPurchaseOrder.value)
+        assertEquals(enviada.copy(correoAlProveedor = correo.copy(puedeMandar = false)), vm.selectedPurchaseOrder.value)
     }
 
     @Test
@@ -342,7 +342,6 @@ class CorreoDeLaOrdenEnLaFichaTest {
         enviarOrden(vm)
         coEvery { repository.leerOrden(any(), any()) } coAnswers { vieja.await() }
         vm.selectPurchaseOrder(enviada)
-        vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!)
         vm.mandarCorreo()
 
         vieja.complete(enviada)
@@ -409,6 +408,40 @@ class CorreoDeLaOrdenEnLaFichaTest {
         respuesta.complete(editada)
 
         assertEquals(editada.copy(correoAlProveedor = infoMandada), vm.selectedPurchaseOrder.value)
+    }
+
+    @Test
+    fun `P1 Codex r18 6 - una lectura atrasada no vuelve a ofrecer Mandar en una orden ya recibida`() = runTest(scheduler) {
+        val recibida = enviada.copy(
+            status = "RECEIVED", updatedAt = "2026-12-09T19:00:00.000Z",
+            correoAlProveedor = correo.copy(puedeMandar = false, motivo = "La orden ya se recibió completa."),
+        )
+        val (primera, segunda) = List(2) { CompletableDeferred<PurchaseOrder?>() }
+        val vm = viewModel()
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { primera.await() }
+        vm.selectPurchaseOrder(enviada)
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { segunda.await() }
+        vm.selectPurchaseOrder(enviada)
+
+        segunda.complete(recibida)
+        primera.complete(enviada)
+        assertEquals(recibida, vm.selectedPurchaseOrder.value)
+    }
+
+    @Test
+    fun `P1 Codex r18 2 - al reabrir no se ofrece Mandar con la copia - hasta la lectura de ahora, con su revision`() = runTest(scheduler) {
+        val lectura = CompletableDeferred<PurchaseOrder?>()
+        val vm = viewModel()
+        coEvery { repository.leerOrden(any(), any()) } coAnswers { lectura.await() }
+        val copia = enviada.copy(correoAlProveedor = correo.copy(revision = 1, ultimo = salio.copy(estado = "EN_DUDA")))
+
+        vm.selectPurchaseOrder(copia)
+        assertEquals("EN_DUDA", vm.selectedPurchaseOrder.value!!.correoAlProveedor!!.ultimo!!.estado)
+        assertEquals(false, vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
+
+        lectura.complete(yaMandada)
+        assertTrue(vm.ofrecerCorreo(vm.selectedPurchaseOrder.value!!))
+        assertEquals(2, vm.correoPorMandar.value!!.revision)
     }
 
     @Test

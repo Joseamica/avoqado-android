@@ -472,7 +472,9 @@ class InventoryViewModel @Inject constructor(
     }
 
     fun selectPurchaseOrder(po: PurchaseOrder?) {
-        _selectedPurchaseOrder.value = po
+        // De la copia se ve cómo terminó el correo, pero «Mandar por correo» sale hasta tener la lectura de ahora: con una revisión
+        // atrasada, mandarlo otra vez a propósito parecería el envío de antes y no saldría (Codex r18 #2).
+        _selectedPurchaseOrder.value = po?.copy(correoAlProveedor = po.correoAlProveedor?.copy(puedeMandar = false, motivo = null))
         if (po != null) releerLaFicha(po.id)
     }
 
@@ -491,16 +493,20 @@ class InventoryViewModel @Inject constructor(
 
     /**
      * Lo que enseña la ficha es siempre del SERVIDOR, y lo viejo nunca pisa lo nuevo aunque llegue después: la orden se compara por su
-     * versión y el correo por su `revision`, cada uno por su lado, porque mandar un correo no cambia la versión (Codex r17 #3).
+     * versión y sus envíos por la `revision`, cada uno por su lado, porque mandar un correo no cambia la versión (Codex r17 #3). Si se
+     * puede mandar y a dónde depende de la orden: va con ella (r18 #6).
      */
     private fun ponerEnLaFicha(orden: PurchaseOrder) = _selectedPurchaseOrder.update { actual ->
         if (actual == null || actual.id != orden.id) return@update actual
         val vieja = actual.updatedAt != null && orden.updatedAt != null && orden.updatedAt < actual.updatedAt
-        (if (vieja) actual else orden).copy(correoAlProveedor = masNuevo(orden.correoAlProveedor, actual.correoAlProveedor))
+        if (vieja) actual.conEnvios(orden.correoAlProveedor) else orden.conEnvios(actual.correoAlProveedor)
     }
 
-    private fun masNuevo(llega: CorreoAlProveedor?, actual: CorreoAlProveedor?): CorreoAlProveedor? =
-        if (llega == null || actual != null && llega.revision < actual.revision) actual else llega
+    private fun PurchaseOrder.conEnvios(otros: CorreoAlProveedor?): PurchaseOrder {
+        val propio = correoAlProveedor ?: return copy(correoAlProveedor = otros)
+        if (otros == null || otros.revision <= propio.revision) return this
+        return copy(correoAlProveedor = propio.copy(revision = otros.revision, ultimo = otros.ultimo, pudoLlegar = otros.pudoLlegar))
+    }
 
     /** «Mandar por correo» de la ficha, o justo después de «Enviar orden». Dice si la abrió. */
     fun ofrecerCorreo(order: PurchaseOrder): Boolean {
@@ -554,7 +560,7 @@ class InventoryViewModel @Inject constructor(
             if (desenlace is DesenlaceDelCorreo.Enviado) _avisoDeExito.value = AvisoDeExito("¡Correo enviado!", desenlace.correo)
             // La ficha se pone al día con lo que dice el SERVIDOR: el siguiente «Mandar por correo» ya va con lo que se ve.
             val info = (desenlace as? DesenlaceDelCorreo.Enviado)?.info ?: (desenlace as? DesenlaceDelCorreo.NoSalio)?.info
-            _selectedPurchaseOrder.update { if (it?.id == actual.poId) it.copy(correoAlProveedor = masNuevo(info, it.correoAlProveedor)) else it }
+            _selectedPurchaseOrder.update { if (it?.id == actual.poId) it.conEnvios(info) else it }
             // Si no salió, la orden o el proveedor pudieron cambiar: también se relee.
             if (info == null || desenlace !is DesenlaceDelCorreo.Enviado) releerLaFicha(actual.poId, sello)
         }
