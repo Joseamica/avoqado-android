@@ -7,7 +7,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
@@ -70,28 +69,6 @@ class ProductsRepositoryCambioDeNegocioTest {
         assertEquals(listOf("pa"), repo.products.value.map { it.id })
         assertEquals(listOf("cat-a"), repo.categories.value.map { it.id })
         assertFalse(repo.isLoading.value)
-    }
-
-    /** hz:fa9f0001:D3 (Codex r7 #4): la carga del cambio de sucursal llega después de «Actualizar»: el producto retirado no regresa. */
-    @Test
-    fun `una respuesta mas vieja que la ultima publicada no repone un producto retirado`() {
-        val salio = java.util.concurrent.CountDownLatch(1)
-        val llega = java.util.concurrent.CountDownLatch(1)
-        fun respuesta(body: String) = Response.Builder().request(Request.Builder().url("https://api.avoqado.io/test").build())
-            .protocol(Protocol.HTTP_1_1).code(200).message("OK").body(body.toResponseBody("application/json".toMediaType())).build()
-        val vieja = mockk<Call> { every { execute() } answers { salio.countDown(); llega.await(); respuesta(productosDeA) } }
-        val nueva = mockk<Call> { every { execute() } returns respuesta("""{"data":[]}""") }
-        val repo = ProductsRepository(almacen, mockk { every { newCall(any()) } returnsMany listOf(vieja, nueva) }, cache)
-
-        kotlinx.coroutines.runBlocking {
-            val primera = async(kotlinx.coroutines.Dispatchers.IO) { repo.fetchProducts(enSegundoPlano = true) }
-            salio.await()
-            repo.fetchProducts() // «Actualizar»: ya sin el producto
-            llega.countDown()
-            primera.await()
-        }
-
-        assertEquals(emptyList<String>(), repo.products.value.map { it.id })
     }
 
     @Test

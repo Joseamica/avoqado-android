@@ -159,16 +159,11 @@ class ProductsRepository @Inject constructor(
      * permisos ni el teclado del PIN de gerente encima de la venta. La carga que el usuario pide (el valor por omisión)
      * queda como siempre. Sin negocio activo o sin sesión no hace nada (los dos `return`).
      */
-    /** hz:fa9f0001:D3 (Codex r7 #4): el número de cada carga; sólo publica la más nueva que haya contestado. */
-    private val pedidas = java.util.concurrent.atomic.AtomicLong()
-    private var publicada = 0L
-
     suspend fun fetchProducts(venueId: String? = null, enSegundoPlano: Boolean = false) {
         val venue = venueId ?: secureStorage.venueId ?: return
         // D7 (Codex r2 y r3): la sesión de quien pide esta carga; el «no» del menú de otra sesión o sucursal no se hereda
         // mientras viaja.
         val sesion = secureStorage.generacion
-        val numero = pedidas.incrementAndGet()
         duenoDelNo?.let { if (it != (sesion to venue)) marcarMenuNegado(false, venue, sesion) }
         // Cache primero: la UI pinta al instante aunque no haya red.
         hydrateFromCache(venue)
@@ -223,17 +218,12 @@ class ProductsRepository @Inject constructor(
                 // hz:fa9f0001:D3 (Codex r3 #5): sólo si sigue la misma sesión en la misma sucursal (Centro → Norte → Centro: la carga del
                 // regreso es la dueña; ésta trae el catálogo de antes). Se mira justo antes de publicar; un cambio en ese instante queda en
                 // huecos-extremadamente-raros.md (Codex r4 #5) y lo corrige la carga del cambio.
-                // Codex r7 #4: y si ninguna carga más nueva ya publicó (la del cambio de sucursal que llega tarde no repone lo que
-                // «Actualizar» ya trajo). Mismo número de orden que los descuentos y las promociones.
-                val publicado = synchronized(this) {
-                    (numero > publicada && sigueSiendo(venue) && secureStorage.generacion == sesion).also {
-                        if (it) { publicada = numero; _products.value = activeProducts; _categories.value = cats }
-                    }
-                }
-                if (!publicado) {
-                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio, de otra sesión o ya superada ($venue) descartada")
+                if (!sigueSiendo(venue) || secureStorage.generacion != sesion) {
+                    Log.w("📦", "⏭️ Respuesta de productos de otro negocio o de otra sesión ($venue) descartada")
                     return
                 }
+                _products.value = activeProducts
+                _categories.value = cats
                 marcarMenuNegado(false, venue, sesion)
 
                 // Espejo en disco: el próximo arranque sin red carga esto.

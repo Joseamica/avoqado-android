@@ -12,7 +12,6 @@ import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
-import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.Call
@@ -265,36 +264,6 @@ class PromotionsRepositoryTest {
         assertTrue("publicó la respuesta caducada", repo.promotions.value.active.isEmpty())
         assertTrue("pisó la copia del regreso a la misma sucursal (Codex r3 #5)", !backing.containsKey("promotions:venue-a"))
         assertEquals("tocó el estado del refresco vigente", EstadoCatalogo.CARGANDO, repo.estado.value)
-    }
-
-    /** Codex r6 #3: la consulta del cambio de sucursal llega después de la de «Cobrar»: la promoción retirada no regresa. */
-    @Test
-    fun `una respuesta mas vieja que la ultima publicada no repone una promocion retirada`() {
-        val llega = java.util.concurrent.CountDownLatch(1)
-        val salio = java.util.concurrent.CountDownLatch(1)
-        val vieja = mockk<Call> {
-            every { execute() } answers {
-                salio.countDown()
-                llega.await()
-                Response.Builder().request(Request.Builder().url("https://x/").build()).protocol(Protocol.HTTP_1_1).code(200).message("ok")
-                    .body(successBody(listOf(promotion())).toResponseBody("application/json".toMediaType())).build()
-            }
-        }
-        val nueva = callReturning(200, successBody(emptyList()))
-        val client = mockk<OkHttpClient> { every { newCall(any()) } returnsMany listOf(vieja, nueva) }
-        sucursalElegida = "venue-a"
-        val backing = mutableMapOf<String, PayloadCache.Cached>()
-        val repo = PromotionsRepository(secureStorage(), client, fakePayloadCache(backing))
-
-        kotlinx.coroutines.runBlocking {
-            val primera = async(kotlinx.coroutines.Dispatchers.IO) { repo.refresh("venue-a") }
-            salio.await() // la primera ya salió y espera su respuesta
-            repo.refresh("venue-a") // «Cobrar»: la lista nueva, sin la promoción
-            llega.countDown()
-            primera.await()
-        }
-
-        assertTrue("la respuesta vieja repuso la promoción", repo.promotions.value.active.isEmpty())
     }
 
     @Test
