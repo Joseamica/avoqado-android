@@ -9991,9 +9991,9 @@ class PaymentFlowViewModel @Inject constructor(
         } else if (estado is EstadoDeComanda.NoSalio) {
             // El veredicto final. Con algo que reenviar va a la libreta, que es lo que ven TODAS las pantallas y lo que el reloj
             // reintenta solo. Sin trabajo (camino legado, o todas las estaciones sin impresora) no se puede reimprimir, pero el cajero
-            // TIENE que enterarse: espera su turno en el aviso de esta pantalla.
+            // TIENE que enterarse: espera su turno en el aviso, sin tocar el disco.
             _comandaInsistiendo.value = null
-            if (estado.trabajo != null) comandasPendientesStore.guardar(estado) else avisosDeComanda.avisarSinTrabajo(estado)
+            if (estado.trabajo != null) comandasPendientesStore.guardar(estado) else comandasPendientesStore.avisarSinTrabajo(estado)
         } else if (estado is EstadoDeComanda.Insistiendo) {
             _comandaInsistiendo.value = estado
         }

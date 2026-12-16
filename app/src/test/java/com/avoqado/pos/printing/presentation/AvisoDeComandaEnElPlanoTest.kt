@@ -168,6 +168,48 @@ class AvisoDeComandaEnElPlanoTest {
         assertNull("con una nueva, mucho después, sale como siempre", vm.laQueSeFue(vm.avisos.value))
     }
 
+    /** hz:4268d38a:D2 (Codex r1 #4): se quitó por vencida (8 h), no porque saliera: eso sí se dice antes de enseñar la otra. */
+    @Test
+    fun `volver a imprimir una que ya vencio no la da por salida`() = runTest {
+        store.guardar(noSalio("A"), ahora = System.currentTimeMillis() - 9 * 60 * 60 * 1000L)
+        advanceUntilIdle()
+        ensenar()
+
+        vm.volverAImprimir()
+        runCurrent()
+        assertTrue(store.pendientes.value.isEmpty())
+        store.guardar(noSalio("B"))
+        runCurrent()
+        assertEquals("A", vm.laQueSeFue(vm.avisos.value)?.orderNumber)
+    }
+
+    /**
+     * hz:4268d38a:D2 (Codex r1 #2): la estación sin impresora no deja nada que reimprimir y su aviso es su único rastro. Cambiar de persona
+     * rehace la pantalla: la nueva todavía lo enseña, hasta que alguien lo canta.
+     */
+    @Test
+    fun `el aviso que no se puede reimprimir sobrevive a que la pantalla se rehaga`() = runTest {
+        store.cargar("v1")
+        val sinImpresora = EstadoDeComanda.NoSalio(listOf("Barra"), "sin impresora", "C")
+        store.avisarSinTrabajo(sinImpresora)
+        store.avisarSinTrabajo(sinImpresora) // el mismo otra vez: no hay dos que cantar
+        advanceUntilIdle()
+        assertEquals(sinImpresora, vista())
+
+        val rehecha = AvisoDeComandaViewModel(store, ReplayDeComandasPendientes(store, dispatcher)).avisosDeComanda.also { it.reloj = { hora } }
+        advanceUntilIdle()
+        assertEquals(listOf(sinImpresora), rehecha.avisos.value)
+
+        store.cargar("v2") // en otra sucursal no se enseña; al regresar, ahí sigue
+        advanceUntilIdle()
+        assertTrue(rehecha.avisos.value.isEmpty())
+        store.cargar("v1")
+        advanceUntilIdle()
+        rehecha.yaLaCante(rehecha.avisos.value.single())
+        advanceUntilIdle()
+        assertTrue(store.pendientes.value.isEmpty())
+    }
+
     /** hz:4268d38a:D2, visto en la SAMSUNG: la mandó ella y la vio irse; si otra venta falla después, no hay nada que explicarle. */
     @Test
     fun `la que uno mismo volvio a imprimir y salio no avisa que se fue`() = runTest {

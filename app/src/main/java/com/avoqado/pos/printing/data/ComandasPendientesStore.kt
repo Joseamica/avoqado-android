@@ -260,7 +260,7 @@ class ComandasPendientesStore @Inject constructor(
      * pueden conservar la suya, pero la verdad vive en este almacén.
      *
      * 1. **Sin trabajo, nada.** Un `NoSalio` sin trabajo (todas las estaciones saltadas, o el camino legado) no se
-     *    puede reimprimir; guardarlo no le da nada al reloj ni al botón. Devuelve `false` sin tocar nada.
+     *    puede reimprimir; guardarlo no le da nada al reloj ni al botón (para enseñarlo: [avisarSinTrabajo]). Devuelve `false` sin tocar nada.
      * 2. **Venue ajeno, se SUSPENDE.** Si `trabajo.venueId` no es el del último [cargar] (cambiaron de sucursal mientras
      *    su comanda seguía insistiendo), entra pero NO se publica: el reloj de reintento y Cobrar, que leen [pendientes],
      *    lo mandarían a las impresoras de la sucursal equivocada. Vuelve al regresar a su sucursal. 🔴 Antes se rechazaba
@@ -287,6 +287,17 @@ class ComandasPendientesStore @Inject constructor(
         val ok = persistir(ahora)
         publicar()
         return ok
+    }
+
+    /**
+     * Un «No salió» que no se puede reimprimir (ninguna de sus estaciones tiene impresora): sólo se AVISA, en memoria, hasta que alguien lo
+     * cante o pasen 8 h. Aquí y no en la pantalla: Cobrar se rehace al cambiar de persona o de sucursal y era su único rastro
+     * (hz:4268d38a:D2, Codex r1 #2). Dos iguales dicen lo mismo: queda uno.
+     */
+    fun avisarSinTrabajo(estado: EstadoDeComanda.NoSalio, ahora: Long = System.currentTimeMillis()) = synchronized(cerrojo) {
+        asegurarLeido(ahora)
+        if (entradas.none { visible(it) && it.estado == estado }) entradas = entradas + nuevaEntrada(estado, ahora, venueCargado, aqui = true)
+        publicar()
     }
 
     /**

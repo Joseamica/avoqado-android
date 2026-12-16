@@ -6808,7 +6808,6 @@ class PaymentFlowViewModelTest {
         assertEquals("el aviso cambió solo a la nueva", comandaX, avisoEnPantalla())
         yaLaCante(avisoEnPantalla())
         advanceUntilIdle()
-        assertTrue(storeDePendientes.pendientes.value.isEmpty())
         assertEquals("el único rastro de la ZZZZ se perdió", sinImpresora, avisoEnPantalla())
     }
 

@@ -27,7 +27,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
-import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -46,15 +45,13 @@ class AvisoDeComandaViewModel @Inject constructor(
 /**
  * Las comandas que no salieron, para UNA pantalla: cuál se enseña y qué hace cada toque. La regla es la misma en el plano de mesas
  * (hz:ffa5d034:D1) y en Cobrar (hz:4268d38a:D2). Observa la libreta de toda la app ([ComandasPendientesStore]) y reimprime con el mismo
- * ejecutor que el reloj; aquí sólo vive lo que la libreta no guarda ([avisarSinTrabajo]).
+ * ejecutor que el reloj: aquí no se guarda ninguna comanda.
  */
 class AvisosDeComanda(
     private val store: ComandasPendientesStore,
     private val replay: ReplayDeComandasPendientes,
     private val scope: CoroutineScope,
 ) {
-    /** Las que no se pueden reimprimir (estación sin impresora): no entran a la libreta y este aviso es su ÚNICO rastro. */
-    private val sinTrabajo = MutableStateFlow<List<EstadoDeComanda.NoSalio>>(emptyList())
     private val ocultos = MutableStateFlow<List<EstadoDeComanda.NoSalio>>(emptyList())
     private val _reintentando = MutableStateFlow(false)
     val reintentando: StateFlow<Boolean> = _reintentando.asStateFlow()
@@ -64,13 +61,10 @@ class AvisosDeComanda(
      * rondas de la misma mesa se leen igual: si la nueva la sustituyera, «Ya la canté» tacharía la que nadie ha cantado (Codex r2 #1).
      */
     val avisos: StateFlow<List<EstadoDeComanda.NoSalio>> =
-        combine(sinTrabajo, store.pendientes, ocultos, ::porVer).stateIn(scope, SharingStarted.Eagerly, emptyList())
+        combine(store.pendientes, ocultos, ::porVer).stateIn(scope, SharingStarted.Eagerly, emptyList())
 
-    private fun porVer(
-        sueltas: List<EstadoDeComanda.NoSalio>,
-        pendientes: List<EstadoDeComanda.NoSalio>,
-        escondidos: List<EstadoDeComanda.NoSalio>,
-    ) = sueltas + pendientes.filter { p -> escondidos.none { store.mismaComanda(p, it) } }
+    private fun porVer(pendientes: List<EstadoDeComanda.NoSalio>, escondidos: List<EstadoDeComanda.NoSalio>) =
+        pendientes.filter { p -> escondidos.none { store.mismaComanda(p, it) } }
 
     /**
      * La que el mesero tiene enfrente con sus botones. Si se va sin que él la toque (salió sola, venció), la siguiente NO hereda su «Ya la
@@ -84,14 +78,9 @@ class AvisosDeComanda(
         scope.launch { avisos.collectLatest { if (it.isEmpty() && enfrente != null) { delay(OLVIDO_MS); enfrente = null } } }
     }
 
-    /** Dos iguales dicen lo mismo y no hay nada que reimprimir: queda una. */
-    fun avisarSinTrabajo(aviso: EstadoDeComanda.NoSalio) = sinTrabajo.update { if (aviso in it) it else it + aviso }
-
-    private fun esSinTrabajo(aviso: EstadoDeComanda.NoSalio) = sinTrabajo.value.any { it === aviso }
-
     fun seEnseno(aviso: EstadoDeComanda.NoSalio) {
         // La lista llega un instante después del toque: si se repinta la que él acaba de cantar o esconder, no vuelve a estar «enfrente».
-        if (!(esSinTrabajo(aviso) || store.contiene(aviso)) || ocultos.value.any { store.mismaComanda(it, aviso) }) return
+        if (!store.contiene(aviso) || ocultos.value.any { store.mismaComanda(it, aviso) }) return
         if (enfrente?.let { store.mismaComanda(it, aviso) } != true) desdeCuando = reloj()
         enfrente = aviso
     }
@@ -117,29 +106,28 @@ class AvisosDeComanda(
 
     fun verLaQueFalta() { enfrente = null }
 
-    /** Tocar fuera o Atrás: la quita de la vista sin resolverla; la caja la sigue intentando (la que no tiene trabajo, no: se va). */
+    /** Tocar fuera o Atrás: la quita de la vista sin resolverla; la caja la sigue intentando. */
     fun ocultar(visto: EstadoDeComanda.NoSalio) {
         if (acabaDeSalir()) return
         enfrente = null
-        if (esSinTrabajo(visto)) quitarSinTrabajo(visto) else ocultos.value += visto
+        ocultos.value += visto
     }
-
-    private fun quitarSinTrabajo(visto: EstadoDeComanda.NoSalio) = sinTrabajo.update { lista -> lista.filter { it !== visto } }
 
     /** Con el aviso que se PINTÓ: otra comanda pudo llegar entre que se vio y el toque. */
     fun yaLaCante(visto: EstadoDeComanda.NoSalio) {
         if (acabaDeSalir()) return
         enfrente = null
-        if (esSinTrabajo(visto)) quitarSinTrabajo(visto) else store.yaLaCante(visto)
+        store.yaLaCante(visto)
     }
 
     fun volverAImprimir() {
         if (_reintentando.value) return
         _reintentando.value = true
         scope.launch {
-            try { replay.intentarAhora() } finally { _reintentando.value = false }
-            // La mandó él y la vio irse: si otra falla en ese minuto, no hay nada que explicarle (hz:4268d38a:D2, visto en la tablet).
-            if (porVer(sinTrabajo.value, store.pendientes.value, ocultos.value).isEmpty()) enfrente = null
+            val quedo = try { replay.intentarAhora() } finally { _reintentando.value = false }
+            // La mandó él y la vio irse: si otra falla en ese minuto, no hay nada que explicarle (hz:4268d38a:D2, visto en la tablet). Sólo
+            // si de verdad SALIÓ: si se fue por vencida (8 h), sí hay que decirlo (Codex r1 #4).
+            if (quedo is EstadoDeComanda.Salio && porVer(store.pendientes.value, ocultos.value).isEmpty()) enfrente = null
         }
     }
 
@@ -185,8 +173,6 @@ fun AvisoDeComandaPendiente(deComanda: AvisosDeComanda) {
     // Con la pantalla bloqueada no se pinta, así que tampoco cuenta como leída.
     val avisosEsperan by PantallaDelPos.avisosEsperan.collectAsState()
     if (avisosEsperan) return
-    // Fuera de la libreta, esta pantalla es su único rastro, y el relevo tras el bloqueo la borraría (Codex r5 #3): aunque espere turno.
-    val dejaBloquear = avisos.all { it.llaveEnLaLibreta != null }
     deComanda.laQueSeFue(avisos)?.let { seFue ->
         // «Ya no está pendiente» y no «ya salió»: también pudo vencer (8 h) u ocupar su lugar otra hoja del mismo tiempo. Con el folio:
         // todas las ventas de mostrador dicen «En tienda».
@@ -197,7 +183,7 @@ fun AvisoDeComandaPendiente(deComanda: AvisosDeComanda) {
             primaryLabel = if (avisos.size == 1) "Ver la que falta" else "Ver las que faltan",
             onPrimary = deComanda::verLaQueFalta,
             onDismiss = deComanda::verLaQueFalta, // tocar fuera tampoco esconde una que nadie ha visto
-            dejaBloquear = dejaBloquear,
+            dejaBloquear = true,
         )
         return
     }
@@ -210,7 +196,6 @@ fun AvisoDeComandaPendiente(deComanda: AvisosDeComanda) {
             onVolverAImprimir = deComanda::volverAImprimir,
             onYaLaCante = { deComanda.yaLaCante(it) },
             onOcultar = { deComanda.ocultar(it) },
-            dejaBloquear = dejaBloquear,
         )
     }
 }
@@ -225,7 +210,6 @@ fun AvisoDeComandaQueNoSalio(
     onOcultar: () -> Unit,
     /** Cuántas más siguen sin salir: dos rondas de una mesa se leen igual y, sin esto, resolver una parecería no hacer nada. */
     otras: Int = 0,
-    dejaBloquear: Boolean = aviso.llaveEnLaLibreta != null,
 ) {
     // Se abre solo: con la pantalla bloqueada, o mientras el arranque decide, espera (si no, la caja arrancaría sin PIN).
     val avisosEsperan by PantallaDelPos.avisosEsperan.collectAsState()
@@ -254,7 +238,7 @@ fun AvisoDeComandaQueNoSalio(
             onDismiss = onYaLaCante,
             // Un dedazo fuera del recuadro NO es «ya la canté»: oculta, no resuelve.
             onCerrarSinResolver = onOcultar,
-            dejaBloquear = dejaBloquear,
+            dejaBloquear = aviso.llaveEnLaLibreta != null,
         )
     }
 }
