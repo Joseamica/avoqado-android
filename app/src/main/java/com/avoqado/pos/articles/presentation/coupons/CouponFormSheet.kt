@@ -120,7 +120,7 @@ fun CouponFormSheet(
     }
 
     AvoqadoFullScreenModal(
-        title = if (isEditing) "Editar cupon" else "Nuevo cupon",
+        title = if (isEditing) "Editar cupón" else "Nuevo cupón",
         onDismiss = onDismiss,
         primaryActionText = if (isEditing) "Guardar" else "Crear",
         onPrimaryAction = {
