@@ -2448,6 +2448,13 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var reciboFinalYElDeEsteCobro: Pair<ReceiptData, ReceiptData>? = null
 
+    /** hz:ea7cb746:D2 (Codex r1 #4): el ticket de este cobro y la relectura que lo completa (5 s como máximo). */
+    private var reciboFinalEnCamino: Pair<ReceiptData, kotlinx.coroutines.Deferred<ReceiptData>>? = null
+
+    /** Quien pide el papel antes de que termine la relectura espera el completo, en vez de llevarse «Saldo pendiente». */
+    private suspend fun conElReciboFinal(receipt: ReceiptData): ReceiptData =
+        reciboFinalEnCamino?.takeIf { it.first === receipt }?.second?.await() ?: receipt
+
     private val _printSending = MutableStateFlow(false)
     val printSending: StateFlow<Boolean> = _printSending.asStateFlow()
 
@@ -2941,14 +2948,17 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // 🔴 Codex r14 B5: la reimpresión de A termina, pero su resultado y su bandera sólo se publican si A sigue en pantalla.
         val venta = ventaEnCurso
+        val negocio = secureStorage.venueId
         viewModelScope.launch {
             _printSending.value = true
             _printResult.value = null
             try {
+                val papel = conElReciboFinal(receipt)
+                if (secureStorage.venueId != negocio) return@launch
                 // El motivo importa: "pon papel" y "configura una impresora" son
                 // acciones distintas, y decir "Recibo impreso" cuando no salió
                 // nada deja al cajero sin ticket creyendo que sí se imprimió.
-                val resultado = when (val outcome = printerService.manualPrintReceipt(receipt)) {
+                val resultado = when (val outcome = printerService.manualPrintReceipt(papel)) {
                     is PrinterService.PrintOutcome.Printed -> "Ticket impreso"
                     is PrinterService.PrintOutcome.OutOfPaper -> "La impresora no tiene papel"
                     is PrinterService.PrintOutcome.Failed ->
@@ -3060,9 +3070,13 @@ class PaymentFlowViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 if (!dueñaDeLaImpresion() || secureStorage.venueId != venueId) return@launch
+                // La terminal no imprime una lista de pagos: con varios va el ticket de este cobro. Ya pedido, el papel sale aunque mientras
+                // se espera la relectura empiece otra venta (Codex r2 #1); si cambiaron de sucursal, no.
+                val papel = conElReciboFinal(receipt).takeIf { it.pagos == null } ?: receipt
+                if (secureStorage.venueId != venueId) return@launch
                 val resultado = terminalPaymentService.printReceiptOnTerminal(
                     terminalId = terminalId,
-                    receipt = receipt,
+                    receipt = papel,
                     paymentId = pago,
                     receiptAccessKey = llaveDelRecibo,
                 ).fold(
@@ -9832,10 +9846,13 @@ class PaymentFlowViewModel @Inject constructor(
                 // cajón para que una impresora del cajón apagada no la retrase (Codex r3 #2). El pulso sale mientras se relee, como en la
                 // mesa, que abre el cajón antes de releer.
                 launch {
-                    val final = releerReciboFinal(recibo, cuentaPorReleer, negocioDeLaComanda, pagoDeEsteCobro) ?: recibo
+                    val lectura = async { releerReciboFinal(recibo, cuentaPorReleer, negocioDeLaComanda, pagoDeEsteCobro) ?: recibo }
+                    reciboFinalEnCamino = recibo to lectura
+                    val final = lectura.await()
                     if (final !== recibo && lastReceipt === recibo) {
                         lastReceipt = final
-                        reciboFinalYElDeEsteCobro = final to recibo
+                        // Con un solo pago no hay lista de pagos: la terminal imprime el final (hz:ea7cb746:D2).
+                        if (final.pagos != null) reciboFinalYElDeEsteCobro = final to recibo
                     }
                     // Codex r3 #3: si mientras se releía cambiaron de sucursal, el papel saldría con el logo y los datos fiscales de la otra.
                     if (secureStorage.venueId != negocioDeLaComanda) return@launch

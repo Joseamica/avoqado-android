@@ -91,8 +91,60 @@ class ReciboFinalDeLaCuentaTest {
         assertNull("sin id del pago", reciboFinalDeLaCuenta(base, cuenta(pagos), null))
     }
 
-    @Test fun unaCuentaSinAbonosQueSePagaDeUnaVezConservaSuTicket() {
-        assertNull(reciboFinalDeLaCuenta(base, cuenta(listOf(OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "CASH"))), "p2"))
+    /** hz:ea7cb746:D2: de un solo pago el papel decía «Saldo pendiente» y los últimos 4 del id; ahora dice la cuenta, con el formato de siempre. */
+    @Test fun unaCuentaQueSePagaDeUnaVezTraeSusProductosYSuFolioConElFormatoDeSiempre() {
+        val deEsteCobro = base.copy(orderNumber = "y2nn", total = 10000, subtotal = 10000, cashTendered = 20000, changeAmount = 10000,
+            transactionId = "p2", items = listOf(com.avoqado.pos.printing.data.model.ReceiptItem("Saldo pendiente", 1, 10000, 10000)))
+        val t = reciboFinalDeLaCuenta(deEsteCobro, cuenta(listOf(OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "CASH"))), "p2")!!
+        assertEquals(listOf("Café"), t.items.map { it.name })
+        assertEquals("ORD-7", t.orderNumber)
+        assertEquals(10000, t.total)
+        assertNull("sin la lista de pagos: una sola forma de pago va en su renglón de siempre", t.pagos)
+        assertEquals(listOf("Efectivo", 20000, 10000, "p2"), listOf(t.paymentMethod, t.cashTendered, t.changeAmount, t.transactionId))
+    }
+
+    /** Codex r1 #1: con un solo pago el total impreso va junto a «Recibido» y «Cambio»: si difiere aunque sea un centavo, el de este cobro. */
+    @Test fun deUnSoloPagoElTotalEsExactamenteLoCobrado() {
+        assertNull(reciboFinalDeLaCuenta(base.copy(total = 10000),
+            cuenta(listOf(OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "CASH")), total = 10001), "p2"))
+    }
+
+    /** Codex r1 #3: «Cerrar cuenta ($0.00)» (un premio o una cortesía cubrió todo) también dice qué se llevó el cliente. */
+    @Test fun laCuentaQueSeCierraEnCeroTraeSusProductosYSuDescuento() {
+        val enCero = cuenta(listOf(OrderDetailPayment("p2", 0.0, 0.0, "COMPLETED", "CASH")), total = 0).copy(discountAmount = 100.0)
+        val t = reciboFinalDeLaCuenta(base.copy(total = 0, subtotal = 0, cashTendered = null, changeAmount = null), enCero, "p2")!!
+        assertEquals(listOf("Café"), t.items.map { it.name })
+        assertEquals(listOf(10000, 10000, 0), listOf(t.subtotal, t.discountAmount, t.total))
+        assertEquals("Efectivo", t.paymentMethod)
+        assertNull(t.pagos)
+        assertNull("si ese pago no está en la lectura, no se afirma nada", reciboFinalDeLaCuenta(base, enCero, "otro"))
+    }
+
+    /** Codex r1 #2: lo vendido por peso dice sus kilos, como en el ticket del mostrador. */
+    @Test fun loVendidoPorPesoDiceSusKilos() {
+        val c = cuenta(listOf(OrderDetailPayment("p2", 315.0, 0.0, "COMPLETED", "CASH")), total = 31500).copy(subtotal = 315.0,
+            items = listOf(OrderDetailItem(id = "i1", productName = "Arrachera", quantity = 1, unitPrice = 420.0, total = 315.0, weightQuantity = 0.75)))
+        assertEquals("0.750 kg × $420.00/kg", reciboFinalDeLaCuenta(base.copy(total = 31500), c, "p2")!!.items.single().weightSummary)
+    }
+
+    @Test fun deUnSoloPagoConTarjetaPropinaYDescuentoElPapelCuadra() {
+        // $100 de productos − $10 de descuento + $9 de propina = $99, con tarjeta.
+        val t = reciboFinalDeLaCuenta(
+            base.copy(total = 9900, subtotal = 9000, tipAmount = 900, paymentMethod = "Tarjeta", cardLastFour = "4242", cardBrand = "VISA",
+                cashTendered = null, changeAmount = null),
+            cuenta(listOf(OrderDetailPayment("p2", 90.0, 9.0, "COMPLETED", "CREDIT_CARD")), total = 9900, propina = 900).copy(discountAmount = 10.0),
+            "p2")!!
+        assertEquals(listOf(10000, 1000, 900, 9900), listOf(t.subtotal, t.discountAmount, t.tipAmount, t.total))
+        assertEquals(listOf("Tarjeta", "4242", "VISA"), listOf(t.paymentMethod, t.cardLastFour, t.cardBrand))
+    }
+
+    @Test fun deUnSoloPagoConservaElRedondeoYNombraLaTarjetaDeRegalo() {
+        val efectivo = reciboFinalDeLaCuenta(base.copy(total = 10000, cashRoundingCents = -42),
+            cuenta(listOf(OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "CASH"))), "p2")!!
+        assertEquals(-42, efectivo.cashRoundingCents)
+        val saldo = reciboFinalDeLaCuenta(base.copy(total = 10000, paymentMethod = "Tarjeta", cashTendered = null, changeAmount = null),
+            cuenta(listOf(OrderDetailPayment("p2", 100.0, 0.0, "COMPLETED", "OTHER", esSaldoDeTarjeta = true))), "p2")!!
+        assertEquals("Tarjeta de regalo", saldo.paymentMethod)
     }
 
     @Test fun cadaAbonoDeAntesSaleConSuNombreYElEfectivoSigueSiendoEfectivo() {

@@ -75,7 +75,10 @@ internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoD
     if (pagoDeEsteCobro == null || fresca.payments.any { it.amount < 0 || it.tipAmount < 0 || it.status.contains("REFUND") }) return null
     // Codex r4 #2: una cuenta de plataforma (Rappi, Uber…) guarda aparte lo que cobra la plataforma y el papel contaría mal el efectivo.
     val cuenta = fresca.comoEstadoDeLaCuenta()?.takeIf { it.pagada && it.cierre == null && it.admitePagoMixto } ?: return null
-    if (cuenta.pagos.none { it.paymentId == pagoDeEsteCobro }) return null
+    // Una cuenta que un premio o una cortesía dejó en $0 se cierra con un pago de $0, que `comoEstadoDeLaCuenta` no trae.
+    val cierraEnCero = cuenta.totalCents == 0 &&
+        fresca.payments.any { it.id == pagoDeEsteCobro && it.status == "COMPLETED" && it.amount == 0.0 && it.tipAmount == 0.0 }
+    if (!cierraEnCero && cuenta.pagos.none { it.paymentId == pagoDeEsteCobro }) return null
     // Codex r4 #4: el anticipo de una reserva pagado en línea viaja aparte de `payments`; también es una parte de lo pagado.
     val anticipo = fresca.pagadoEnLineaCents?.takeIf { it > 0 }?.let { PagoDelTicket(PAGADO_EN_LINEA, it) }
     val pagos = listOfNotNull(anticipo) + cuenta.pagos.map { p ->
@@ -93,9 +96,15 @@ internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoD
     // Codex r7 #3: una propina cobrada sola ($0 + $10) también es parte de lo pagado; `comoEstadoDeLaCuenta` no la trae porque no baja la deuda.
     } + fresca.payments.filter { it.status == "COMPLETED" && it.amount == 0.0 && it.tipAmount > 0 }
         .map { PagoDelTicket(it.etiquetaEnElPapel(), it.tipAmount.aCentavos()) }
-    if (pagos.size < 2) return null
     // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar. Un centavo
-    // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`).
-    if (kotlin.math.abs(pagos.sumOf { it.montoCents } - cuenta.totalCents) > 1) return null
-    return base.conDatosDeLaMesa(fresca, cuenta, pagos)
+    // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`). Con un solo pago no: su total va junto a
+    // «Recibido» y «Cambio».
+    if (kotlin.math.abs(pagos.sumOf { it.montoCents } - cuenta.totalCents) > (if (pagos.size > 1) 1 else 0)) return null
+    val deLaCuenta = base.conDatosDeLaMesa(fresca, cuenta, pagos)
+    // hz:ea7cb746:D2: de un solo pago, la cuenta con el renglón de pago de siempre (y así también lo imprime la terminal, que no sabe
+    // imprimir una lista de pagos).
+    if (pagos.size > 1) return deLaCuenta
+    return deLaCuenta.copy(pagos = null, paymentMethod = pagos.singleOrNull()?.etiqueta ?: base.paymentMethod, cardLastFour = base.cardLastFour, cardBrand = base.cardBrand,
+        cashTendered = base.cashTendered, changeAmount = base.changeAmount, cashRoundingCents = base.cashRoundingCents,
+        transactionId = base.transactionId)
 }
