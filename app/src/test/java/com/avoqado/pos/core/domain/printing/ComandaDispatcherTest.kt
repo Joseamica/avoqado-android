@@ -2066,23 +2066,25 @@ class ComandaDispatcherTest {
 
     // MARK: - hz:ffa5d034:D7: la hoja de Barra ya salió y la caja se reinicia mientras insiste con Postres
 
-    private val barraDePantallaYPostres = conBarraSoloPantalla.copy(
-        stations = conBarraSoloPantalla.stations +
-            StationInfo(id = "st_postres", name = "Postres", printerId = "pr_3", active = true),
-        productOverrides = conBarraSoloPantalla.productOverrides + ProductOverride(productId = "prod_postre", printStationId = "st_postres"),
+    private fun PrintConfig.conPostres() = copy(
+        stations = stations + StationInfo(id = "st_postres", name = "Postres", printerId = "pr_3", active = true),
+        productOverrides = productOverrides + ProductOverride(productId = "prod_postre", printStationId = "st_postres"),
     )
+    private val barraDePantallaYPostres = conBarraSoloPantalla.conPostres()
     private val pastel = RoutableItem(orderItemId = "oi_5", productId = "prod_postre", categoryId = null, productName = "Pastel", quantity = 1)
 
     /**
      * La pantalla de Barra no contesta: su hoja sale de RESPALDO. Postres truena. En la primera espera la caja «se apaga»: se sacan
      * copias de la tabla y de la libreta tal como están en disco en ese instante, y con ellas abre otra caja.
      */
-    private fun reinicioMientrasInsisteConPostres(vararg tiempos: List<RoutableItem>): CocinaDelEnsayo {
+    private fun reinicioMientrasInsisteConPostres(
+        vararg tiempos: List<RoutableItem>, config: PrintConfig = barraDePantallaYPostres,
+    ): CocinaDelEnsayo {
         val tablaAlApagarse = EntregasEnMemoria()
         val discoAlApagarse = AlmacenEnMemoria()
         var apagada = false
         lateinit var antes: CocinaDelEnsayo
-        antes = CocinaDelEnsayo(barraDePantallaYPostres, alEsperar = {
+        antes = CocinaDelEnsayo(config, alEsperar = {
             if (!apagada) {
                 apagada = true
                 tablaAlApagarse.filas.putAll(antes.tabla.filas)
@@ -2096,7 +2098,7 @@ class ComandaDispatcherTest {
         )
         assertTrue("la caja tuvo que insistir con Postres", apagada)
         assertEquals("antes de apagarse salió UNA hoja por tiempo en Barra", tiempos.size, antes.hojas.count { it.first == "st_barra" })
-        return CocinaDelEnsayo(barraDePantallaYPostres, tabla = tablaAlApagarse, almacen = discoAlApagarse)
+        return CocinaDelEnsayo(config, tabla = tablaAlApagarse, almacen = discoAlApagarse)
     }
 
     @Test
@@ -2126,6 +2128,27 @@ class ComandaDispatcherTest {
         }
 
         assertEquals("sólo Postres, una por tiempo", listOf("st_postres" to false, "st_postres" to false), despues.hojas)
+    }
+
+    /** Codex r1 #1: Barra tiene impresora Y pantalla. Su papel ya salió, pero la pantalla (apagada) todavía espera su tarjeta. */
+    @Test
+    fun `P1 D7 impresora y pantalla - tras el reinicio Barra no repite su hoja y la pantalla si recibe la tarjeta`() {
+        val despues = reinicioMientrasInsisteConPostres(listOf(cafePorProducto, pastel), config = barraConImpresoraYPantalla.conPostres())
+        despues.impresoraPrendida = true
+
+        runBlocking {
+            despues.ticAlReabrir()
+            despues.laLibretaImprime()
+            despues.tic()
+            assertEquals("sólo Postres, que es la que faltaba", listOf("st_postres" to false), despues.hojas)
+            assertEquals("la tarjeta de Barra sigue esperando a su pantalla, sin papel", listOf(false), despues.filasConPapel())
+
+            despues.pantallaContesta = true
+            despues.tic()
+        }
+
+        assertTrue("la pantalla la recibió", despues.tabla.filas.isEmpty())
+        assertEquals(listOf("st_postres" to false), despues.hojas)
     }
 
     /** Si fue Barra la que no salió, el reinicio la sigue debiendo: cerrar antes nunca puede perder papel. */

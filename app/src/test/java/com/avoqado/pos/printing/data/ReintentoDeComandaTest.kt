@@ -138,9 +138,12 @@ class ReintentoDeComandaTest {
         job.cancel()
     }
 
-    /** hz:ffa5d034:D7: cada hoja se avisa UNA vez, en cuanto sale y antes de esperar. Lo que tronó o se saltó no se avisa. */
+    /**
+     * hz:ffa5d034:D7: cada hoja se avisa UNA vez, antes de esperar. Lo que tronó o se saltó no se avisa. La libreta va primero: lleva
+     * las hojas de todas las estaciones y no espera a la base (Codex r1 #2).
+     */
     @Test
-    fun `P1 alSalir dice solo lo que salio, antes de cada espera`() = runTest {
+    fun `P1 alSalir dice solo lo que salio, despues de la libreta y antes de cada espera`() = runTest {
         val planPostres = TicketPlan(stationId = "st_postres", unrouted = false, lines = listOf(ConsolidatedLine("Pastel", 1, emptyList(), null, listOf("oi_3"))))
         val primero = ComandaPrinter.Result(
             attempted = 3, printed = 1, hojas = 1, skippedNoPrinter = 1, lastError = "apagada",
@@ -153,10 +156,18 @@ class ReintentoDeComandaTest {
 
         sut.insistir(
             planes + planPostres, config, "ORD-1", "En tienda", null, emptyMap(),
+            alFaltar = { t -> pasos += "falta " + t.planes.joinToString { it.stationId!! } },
+            alCambiarEstado = { if (it == EstadoDeComanda.Salio || it is EstadoDeComanda.NoSalio) pasos += "termina" },
             alSalir = { salieron -> pasos += "salió " + salieron.joinToString { it.stationId!! } },
         )
 
-        assertEquals(listOf("salió st_cocina", "espera", "espera", "salió st_barra"), pasos)
+        assertEquals(
+            listOf(
+                "falta st_cocina, st_barra, st_postres", "falta st_barra", "salió st_cocina", "espera", "falta st_barra", "espera",
+                "termina", "salió st_barra",
+            ),
+            pasos,
+        )
     }
 
     @Test

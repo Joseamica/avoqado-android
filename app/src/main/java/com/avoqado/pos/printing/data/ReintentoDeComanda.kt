@@ -249,9 +249,9 @@ class ReintentoDeComanda @Inject constructor(
          */
         alFaltar: ((TrabajoPendiente) -> Unit)? = null,
         /**
-         * hz:ffa5d034:D7: los planes cuya hoja YA salió, en cuanto salen: antes de apuntar lo que falta, de esperar a las demás
-         * impresoras y de reportar. Quien guarda esa hoja en otro lado la da por hecha aquí; hacerlo al terminar la repetía si la caja
-         * se reiniciaba mientras insistía con otra estación.
+         * hz:ffa5d034:D7: los planes cuya hoja YA salió, en cada intento, antes de esperar a las demás impresoras y de reportar. Quien
+         * guarda esa hoja en otro lado la da por hecha aquí; hacerlo al terminar la repetía si la caja se reiniciaba mientras insistía con
+         * otra estación. Va después de [alFaltar]: la libreta lleva las hojas de todas las estaciones y no espera a la base (Codex r1 #2).
          */
         alSalir: (suspend (List<TicketPlan>) -> Unit)? = null,
         /** Ver [TrabajoPendiente.marcha]: un reintento no la pierde. */
@@ -295,14 +295,18 @@ class ReintentoDeComanda @Inject constructor(
             debidas[plan] = estacion
             copias[plan.stationId]?.let { copiasDebidas[plan.stationId] = it }
         }
-        // Todo papel de aquí sale por esta función: así ninguno se queda sin avisar en [alSalir].
+        // Todo papel de aquí sale por [imprimir]: así ninguno se queda sin avisar en [alSalir].
+        val salieron = mutableListOf<TicketPlan>()
         suspend fun imprimir(
             planes: List<TicketPlan>, copias: Map<String?, Int>, ocupadas: Set<String> = emptySet(), con: PrintConfig = config,
         ): ComandaPrinter.Result {
             val r = comandaPrinter.printComandas(planes, con, orderNumber, orderType, serverName, comboNames, copias, encabezado, ocupadas)
-            val salieron = planes - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
-            if (salieron.isNotEmpty()) alSalir?.invoke(salieron)
+            salieron += planes - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
             return r
+        }
+        suspend fun avisarLoQueSalio() {
+            if (salieron.isNotEmpty()) alSalir?.invoke(salieron.toList())
+            salieron.clear()
         }
         alFaltar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
         var ultimo = imprimir(plans, copiasPendientesIniciales, turno?.ocupadasHoy().orEmpty())
@@ -325,6 +329,7 @@ class ReintentoDeComanda @Inject constructor(
                     saltadasPrevias + (ultimo.skippedStations - debidas.values.toSet()),
                 ),
             )
+            avisarLoQueSalio()
             turno.esperar(ultimo.impresorasCaidas)
             // Lo detenido todavía no se intenta: éste es su primer intento, y ya nadie anterior espera esa impresora.
             if (ultimo.detenidos.isNotEmpty()) {
@@ -352,6 +357,7 @@ class ReintentoDeComanda @Inject constructor(
             val paso = PoliticaDeReintento.siguientePaso(intentos)
             if (paso is PasoDeReintento.Rendirse) break
             alFaltar?.invoke(loQueFalta(ultimo.failedPlans, ultimo.copiasPendientes))
+            avisarLoQueSalio()
             alCambiarEstado(
                 EstadoDeComanda.Insistiendo(intentos + 1, maxIntentos, ultimo.failedStations, orderNumber),
             )
@@ -389,6 +395,7 @@ class ReintentoDeComanda @Inject constructor(
                 .also { it.saltados = saltados.toList() } // después del `copy`: el cuerpo no viaja en él
         }
         alCambiarEstado(estado)
+        avisarLoQueSalio()
         if (!(estado is EstadoDeComanda.NoSalio && estado.sinImpresoraDeCocina)) {
             reportar(estado, ultimo, orderNumber, intentos, venueId, orderId)
         }

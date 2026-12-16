@@ -561,7 +561,7 @@ class ComandaDispatcher @Inject constructor(
                 alSalir = { salieron ->
                     val deRespaldo = decidido.respaldo.filter { id -> salieron.any { it.stationId == id } }
                     if (deRespaldo.isNotEmpty()) marcarPapelDeRespaldo(venueId, deRespaldo, config, origenDelFolio, orderNumber, noMarcar)
-                    cerrarLasQueSalieron(entregas, salieron)
+                    cerrarLasQueSalieron(entregas, salieron, deRespaldo, orderNumber)
                 },
                 seDebia = seDebia,
             )
@@ -618,11 +618,17 @@ class ComandaDispatcher @Inject constructor(
 
     /**
      * hz:ffa5d034:D7: la fila cuya hoja YA salió se borra en ese momento, no cuando la caja termina de insistir con las demás impresoras
-     * (~1 min): si se reiniciaba en ese rato, la fila seguía con su papel y la cocina recibía la misma hoja dos veces.
+     * (~1 min): si se reiniciaba en ese rato, la fila seguía con su papel y la cocina recibía la misma hoja dos veces. La de una estación con
+     * impresora Y pantalla sólo pierde su papel, como en [cerrarPapelQueSalio]: si la caja se reinicia, la pantalla aún recibe la tarjeta.
      */
-    private suspend fun cerrarLasQueSalieron(entregas: List<EntregaKds>, salieron: List<TicketPlan>) {
-        val hechas = entregas.filter { e -> e.trabajoDeRespaldo?.planes?.let { it.isNotEmpty() && salieron.containsAll(it) } == true }
-        if (hechas.isNotEmpty()) entregaPorWifi?.cerrar(hechas)
+    private suspend fun cerrarLasQueSalieron(entregas: List<EntregaKds>, salieron: List<TicketPlan>, deRespaldo: List<String>, orderNumber: String) {
+        val (respaldo, propias) = entregas
+            .filter { e -> e.trabajoDeRespaldo?.planes?.let { it.isNotEmpty() && salieron.containsAll(it) } == true }
+            .partition { it.mensaje.stationId in deRespaldo }
+        if (respaldo.isNotEmpty()) entregaPorWifi?.cerrar(respaldo)
+        for ((venueId, suyas) in propias.groupBy { it.mensaje.venueId }) {
+            entregaPorWifi?.quitarPapel(venueId, orderNumber, suyas.flatMap { it.trabajoDeRespaldo!!.planes })
+        }
     }
 
     /**
