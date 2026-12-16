@@ -92,9 +92,14 @@ internal fun reciboFinalDeLaCuenta(base: ReceiptData, fresca: OrderDetail, pagoD
     // Codex r7 #3: una propina cobrada sola ($0 + $10) también es parte de lo pagado; `comoEstadoDeLaCuenta` no la trae porque no baja la deuda.
     } + fresca.payments.filter { it.status == "COMPLETED" && it.amount == 0.0 && it.tipAmount > 0 }
         .map { PagoDelTicket(it.etiquetaEnElPapel(), it.tipAmount.aCentavos()) }
-    if (pagos.size < 2) return null
     // Codex r2 #4 y #5: si los pagos no suman el total (una propina devuelta, un cobro de más) el papel no lo puede explicar. Un centavo
     // sí: el SERVIDOR da por pagada la cuenta con esa tolerancia (Codex r3 #1, `orderBalance`).
     if (kotlin.math.abs(pagos.sumOf { it.montoCents } - cuenta.totalCents) > 1) return null
-    return base.conDatosDeLaMesa(fresca, cuenta, pagos)
+    val deLaCuenta = base.conDatosDeLaMesa(fresca, cuenta, pagos)
+    // hz:ea7cb746:D2: de un solo pago, la cuenta con el renglón de pago de siempre (y así también lo imprime la terminal, que no sabe
+    // imprimir una lista de pagos).
+    val unico = pagos.singleOrNull() ?: return deLaCuenta
+    return deLaCuenta.copy(pagos = null, paymentMethod = unico.etiqueta, cardLastFour = base.cardLastFour, cardBrand = base.cardBrand,
+        cashTendered = base.cashTendered, changeAmount = base.changeAmount, cashRoundingCents = base.cashRoundingCents,
+        transactionId = base.transactionId)
 }

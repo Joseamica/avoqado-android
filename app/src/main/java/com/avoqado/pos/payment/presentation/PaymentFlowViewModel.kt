@@ -9830,7 +9830,8 @@ class PaymentFlowViewModel @Inject constructor(
                     val final = releerReciboFinal(recibo, cuentaPorReleer, negocioDeLaComanda, pagoDeEsteCobro) ?: recibo
                     if (final !== recibo && lastReceipt === recibo) {
                         lastReceipt = final
-                        reciboFinalYElDeEsteCobro = final to recibo
+                        // Con un solo pago no hay lista de pagos: la terminal imprime el final (hz:ea7cb746:D2).
+                        if (final.pagos != null) reciboFinalYElDeEsteCobro = final to recibo
                     }
                     // Codex r3 #3: si mientras se releía cambiaron de sucursal, el papel saldría con el logo y los datos fiscales de la otra.
                     if (secureStorage.venueId != negocioDeLaComanda) return@launch
