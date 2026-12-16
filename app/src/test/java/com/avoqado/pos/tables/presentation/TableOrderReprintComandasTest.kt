@@ -210,7 +210,7 @@ class TableOrderReprintComandasTest {
         every { printConfigRepository.getCurrentConfig() } returns config
         coEvery { printConfigRepository.savedConfig("venue-1") } returns config
         every { printerService.getDefaultPrinter(PrinterRole.KITCHEN) } returns defaultKitchenPrinter
-        every { printerService.savedPrinters } returns MutableStateFlow(listOf(impresoraCocina))
+        every { printerService.savedPrinters } returns MutableStateFlow(listOfNotNull(defaultKitchenPrinter))
 
         tableSession.start(
             TableSession.Active(

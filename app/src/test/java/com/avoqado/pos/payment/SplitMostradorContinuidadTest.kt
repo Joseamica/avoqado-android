@@ -166,7 +166,7 @@ class SplitMostradorContinuidadTest {
                 printConfigRepository,
                 ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = tableSession,
             syncOutbox = mockk(relaxed = true),
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),

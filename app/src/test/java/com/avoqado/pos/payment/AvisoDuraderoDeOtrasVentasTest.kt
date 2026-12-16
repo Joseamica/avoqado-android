@@ -156,7 +156,7 @@ class AvisoDuraderoDeOtrasVentasTest {
             printConfigRepository,
             ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
             printerService,
-        )
+        ).enElHiloDeLaPrueba()
         return PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = mockk<CashPaymentRepository>(relaxed = true),

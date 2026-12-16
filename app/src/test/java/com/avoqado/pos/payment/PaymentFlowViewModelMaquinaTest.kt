@@ -106,7 +106,7 @@ class PaymentFlowViewModelMaquinaTest {
                 printConfigRepository,
                 ReintentoDeComanda(mockk<ComandaPrinter>(relaxed = true), reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
         )
     }
     /** D7 (A-T0.18): con una puerta, la lectura del disco se queda esperando hasta abrirla. */

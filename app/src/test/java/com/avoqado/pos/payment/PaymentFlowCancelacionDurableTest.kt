@@ -144,7 +144,7 @@ class PaymentFlowCancelacionDurableTest {
             printConfigRepository,
             ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
             printerService,
-        )
+        ).enElHiloDeLaPrueba()
         viewModel = PaymentFlowViewModel(
             tableSession = tableSession,
             syncOutbox = syncOutbox,
