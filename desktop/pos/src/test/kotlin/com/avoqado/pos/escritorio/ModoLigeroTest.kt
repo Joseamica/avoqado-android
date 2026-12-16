@@ -58,6 +58,8 @@ import com.avoqado.pos.escritorio.dibujo.ArchivoDeDibujo
 import com.avoqado.pos.escritorio.dibujo.DibujoDeLaCaja
 import com.avoqado.pos.escritorio.dibujo.Modo
 import com.avoqado.pos.navigation.NavHostDelPos
+import com.avoqado.pos.settings.domain.Aspecto
+import com.avoqado.pos.settings.domain.PreferenciasDelAparato
 import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.AfterTest
@@ -305,6 +307,11 @@ class ModoLigeroTest {
         var resultado: Splash? = null
         runComposeUiTest {
             prepararLaApp()
+            // Claro fijo: con «Como el sistema», una computadora en modo oscuro pinta el splash oscuro y la esquina no dice nada.
+            Escritorio.inyector.getInstance(PreferenciasDelAparato::class.java).run {
+                enSegundoPlano = { it.run() }
+                cambiar { it.copy(aspecto = Aspecto.CLARO) }
+            }
             arrancarDibujo(modo?.let { Ajuste(modo = it) })
             assertEquals(modo == Modo.RAPIDO, DibujoDeLaCaja.estado.value.modoLigero)
             mainClock.autoAdvance = false
