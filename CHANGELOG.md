@@ -21,6 +21,10 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Mesas · la pistola de códigos agrega en la cuenta (ANDROID y WINDOWS, tarjeta hz:01dc5c72:D1).** Con la cuenta de una mesa abierta,
+  disparar la pistola (o el lector de la Sunmi) agrega el producto a lo que falta por mandar, igual que tocarlo: con opciones, abre su
+  ficha; con un código que no existe, dice «Producto no encontrado». Antes no pasaba nada, salvo en Acciones › Escanear. Con el cobro o
+  una ventana encima no agrega; con la ficha de opciones abierta sí, como en Cobrar. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas · el plano avisa «No salió la comanda» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D1).** Si el mesero manda la ronda (o marcha un
   tiempo), regresa al plano y la impresora de cocina no contesta, el aviso le sale ahí mismo, con «Volver a imprimir» y «Ya la canté».
   Antes sólo se veía en Cobrar. En los dos lados dice también qué trae la comanda («2× Taco, 1× Agua») y si falta lo de otra estación.
@@ -65,6 +69,16 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Al entrar otra persona, la venta de la anterior ya no se queda en pantalla (ANDROID y WINDOWS, tarjeta hz:83064746:D3).** Si la hoja de
+  «Cambiar usuario» se cerraba justo cuando el PIN ya había pasado, entraba la otra persona pero seguían la pantalla y la venta abierta de la
+  anterior. Ahora la pantalla se rehace en cuanto queda instalada la sesión nueva, pase lo que pase con esa hoja o con la pantalla bloqueada.
+- **Un paquete vendido queda a nombre de quien lo vendió (ANDROID y WINDOWS, tarjeta hz:1f4cd856:D1).** Si la cajera vende un paquete sin
+  internet y antes de que suba entra otra persona con su PIN (o se vence la sesión, o se cierra la app), la venta sube a nombre de la cajera;
+  antes salía a nombre de quien estuviera dentro. Nadie espera para entrar y en la caja no cambia nada. Con un SERVIDOR viejo sigue como
+  antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Cuentas · lo vendido sin internet sale solo al volver el WiFi (ANDROID y WINDOWS, tarjeta hz:6745134d:D2).** Con Más › Cuentas abierta,
+  la lista se leía antes de que subieran las ventas guardadas en el aparato y no las enseñaba hasta jalarla. Ahora se vuelve a leer en cuanto
+  el servidor confirma («Pagar después», efectivo y Mesas), con el mismo mecanismo de Ventas.
 - **Cuentas · la primera cuenta del día se ve sin jalar la lista (ANDROID y WINDOWS, tarjeta hz:6745134d:D1).** Con Más › Cuentas cargada
   sólo con días anteriores, la primera cuenta de hoy entraba arriba de lo que se veía: la lista seguía en «AYER» y parecía que no se había
   guardado. Ahora, si la lista estaba hasta arriba, sube sola para enseñarla (como ya hace Ventas); si la persona ya había bajado, no se mueve.

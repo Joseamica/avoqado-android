@@ -1154,6 +1154,7 @@ class ArticlesRepository @Inject constructor(
      * @param saleProof la foto firmada de lo vendido, tal como la mandó el servidor en la lista.
      * @param cobradoEnOrden se cobró en una orden del carrito, cuyo cobro ya sumó al «Total gastado» del cliente: el servidor no lo
      *   vuelve a sumar (D17). La ficha cobra a mano, sin orden: false.
+     * @param soldByStaffId quién vendió, si se sabe: la sesión de ahora puede ser de otra persona (hz:1f4cd856:D1).
      * @return lo que contestó el servidor, sin decidir nada: lo clasifica la cola.
      */
     suspend fun sellPackToCustomer(
@@ -1163,6 +1164,7 @@ class ArticlesRepository @Inject constructor(
         deliveryKey: String? = null,
         saleProof: String? = null,
         cobradoEnOrden: Boolean = false,
+        soldByStaffId: String? = null,
     ): RespuestaDeEntrega {
         val url = baseUrl() ?: return RespuestaDeEntrega(null, null)
         return try {
@@ -1171,6 +1173,7 @@ class ArticlesRepository @Inject constructor(
                 deliveryKey?.let { put("deliveryKey", kotlinx.serialization.json.JsonPrimitive(it)) }
                 saleProof?.let { put("saleProof", kotlinx.serialization.json.JsonPrimitive(it)) }
                 if (cobradoEnOrden) put("cobradoEnOrden", kotlinx.serialization.json.JsonPrimitive(true))
+                soldByStaffId?.let { put("soldByStaffId", kotlinx.serialization.json.JsonPrimitive(it)) }
             }.toString()
             val request = Request.Builder()
                 .url("$url/credit-packs/$packId/sell")
