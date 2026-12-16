@@ -17,7 +17,7 @@ import com.avoqado.pos.printing.data.AlmacenDeTexto
  */
 class CancelacionTransportFalso : CancelacionDeCobroTransport {
 
-    /** Cada llamada, en el orden en que salió: `CANCEL:<requestId>`, `GET:<requestId>`, `DELETE:<orderId>`. */
+    /** Cada llamada, en el orden en que salió: `CANCEL:<requestId>`, `GET:<requestId>`, `DELETE:<orderId>`, `RELEASE:<llave>`. */
     val llamadas = mutableListOf<String>()
 
     /** Venue con el que salió cada llamada (misma posición que [llamadas]). */
@@ -76,6 +76,15 @@ class CancelacionTransportFalso : CancelacionDeCobroTransport {
         venues += venueId
         antesDeContestarBorrar()
         return respuestasBorrar.siguiente()
+    }
+
+    /** D3: lo que contesta `release` con la llave del alta, en cola como las demás. */
+    var respuestasLlave = ArrayDeque<com.avoqado.pos.payment.data.CierreDeLlave>(listOf(com.avoqado.pos.payment.data.CierreDeLlave.Cerrada))
+
+    override suspend fun cerrarLlaveDelAlta(venueId: String, llave: String): com.avoqado.pos.payment.data.CierreDeLlave {
+        llamadas += "RELEASE:$llave"
+        venues += venueId
+        return respuestasLlave.siguiente()
     }
 
     override suspend fun soltarLlaveSiEs(requestId: String) {

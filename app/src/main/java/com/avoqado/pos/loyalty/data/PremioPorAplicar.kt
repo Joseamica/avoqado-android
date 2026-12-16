@@ -28,7 +28,20 @@ data class PremioPorAplicar(
      * siendo «producto gratis» con sus partes; este monto sólo vale mientras la cuenta sea la que el SERVIDOR calculó ([MontoDelServidor.huella]).
      */
     val montoDelServidor: MontoDelServidor? = null,
+    /**
+     * Fase 2 (hz:ca384958:D3): la versión del premio que leyó el escaneo (su `createdAt`; sólo cambia si el premio se vuelve a ganar).
+     * Viaja en la venta y en la cotización sólo con un combo ([versionSiEsCombo]): si el SERVIDOR ve otra, contesta «El premio cambió:
+     * vuelve a leer la tarjeta».
+     */
+    val version: String? = null,
 )
+
+/** `stampRewardVersion` de la venta: la versión, sólo si el premio es un combo (es la señal del SERVIDOR, r10 #9). */
+fun PremioPorAplicar.versionSiEsCombo(): String? = version?.takeIf { esCombo(partes) }
+
+/** Una parte dejada fuera, como la reconoce el SERVIDOR: su producto o su categoría (exactamente uno). */
+@kotlinx.serialization.Serializable
+data class ParteQueSeSalta(val productId: String? = null, val categoryId: String? = null)
 
 /** El monto del SERVIDOR (centavos) y la huella de la cuenta para la que lo calculó: si la venta se edita, deja de valer. */
 @kotlinx.serialization.Serializable
@@ -53,35 +66,42 @@ private fun PremioPorAplicar.montoVigente(items: List<CartItem>, baseCents: Int)
     montoDelServidor?.takeIf { it.huella == huellaDeLaCuenta(items, baseCents) }?.cents
 
 fun ScannedReward.comoPremioPorAplicar(): PremioPorAplicar =
-    PremioPorAplicar(id = id, etiqueta = rewardLabel, tipo = rewardType, valor = rewardValue, partes = parts)
+    PremioPorAplicar(id = id, etiqueta = rewardLabel, tipo = rewardType, valor = rewardValue, partes = parts, version = version)
 
 /** Qué ve la caja del premio en ESTA cuenta (ronda 1, C6): lo que SABE que falta, lo que sólo el SERVIDOR puede confirmar, o nada. */
 private class LecturaDelPremio(val partes: List<ParteDelPremio>, val faltantes: List<Int>, val enDuda: Boolean)
 
-/** ¿Hay un renglón de ESTE producto que cobra algo y NO es parte de una promoción? Ése sí es una pieza segura (su importe sí se sabe). */
-private fun hayFueraDeLaPromo(productId: String?, items: List<CartItem>): Boolean = productId != null && items.any {
-    (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == productId &&
-        it.promotionInstanceId == null && !it.isCortesia && it.weightKg == null && it.totalPrice > 0
-}
-
-/** `null` = nada que leer: no es un «producto gratis» con partes, o el SERVIDOR ya confirmó la pieza para esta misma cuenta. */
+/**
+ * `null` = nada que leer: no es un «producto gratis» con partes. Primero QUÉ PARTES CABEN (decide las faltantes y `premioAplica`),
+ * siempre, también con el monto del SERVIDOR vigente; después si el IMPORTE queda en duda (r3 #7).
+ */
 private fun leerPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): LecturaDelPremio? {
     if (premio.tipo != "FREE_PRODUCT") return null
     val partes = premio.partes?.takeIf { it.isNotEmpty() } ?: return null
-    if (premio.montoVigente(items, baseCents) != null) return null
+    // Rumbo A (hz:ca384958:D3): el combo no se lee aquí; lo que regala y lo que le falta lo dice la cotización del SERVIDOR.
+    if (esCombo(partes)) return null
+    if (items.any { it.promotionInstanceId != null }) return leerPremioDeUnaParteConPromocion(premio, partes, items, baseCents)
     val r = elegirPiezas(partes, items)
-    if (items.none { it.promotionInstanceId != null }) return LecturaDelPremio(partes, r.faltantes, r.dudosas.isNotEmpty())
-    // Con promociones en la cuenta el precio de cada línea ya viene repartido: el IMPORTE no se calcula (ver `premioEstimadoCents`).
-    // Pero que un PRODUCTO exacto no esté en la cuenta sí se sabe: ni una promoción lo trae.
-    val seguros = partes.indices.filter { i ->
-        partes[i].tipo == "PRODUCTO" &&
-            items.none { (it.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId == partes[i].productId }
-    }
-    // Ronda 2, D4: un producto exacto que SÍ está fuera de la promoción es una pieza segura (sólo su importe queda por confirmar).
+    // El monto que el SERVIDOR calculó para ESTA cuenta ya no está en duda; lo que falta, sí se sigue diciendo.
+    return LecturaDelPremio(partes, r.faltantes, r.dudosas.isNotEmpty() && premio.montoVigente(items, baseCents) == null)
+}
+
+/**
+ * Codex r1 #4: un premio de una parte con una promoción en la cuenta, exactamente como la fase 1. El precio de una línea de promoción
+ * viene repartido (puede redondear a $0 por pieza aunque la línea cobre un centavo): sólo se afirma que falta un producto exacto que
+ * ningún renglón trae; uno que está fuera de la promoción es una pieza segura; lo demás lo confirma el SERVIDOR.
+ */
+private fun leerPremioDeUnaParteConPromocion(
+    premio: PremioPorAplicar, partes: List<ParteDelPremio>, items: List<CartItem>, baseCents: Int,
+): LecturaDelPremio {
+    fun productoDe(i: CartItem) = (i.type as? com.avoqado.pos.pos.data.model.CartItemType.ProductItem)?.productId
+    val seguros = partes.indices.filter { i -> partes[i].tipo == "PRODUCTO" && items.none { productoDe(it) == partes[i].productId } }
     val enDuda = partes.indices.any { i ->
-        i !in seguros && !(partes[i].tipo == "PRODUCTO" && hayFueraDeLaPromo(partes[i].productId, items))
+        i !in seguros && !(partes[i].tipo == "PRODUCTO" && partes[i].productId != null && items.any {
+            productoDe(it) == partes[i].productId && it.promotionInstanceId == null && !it.isCortesia && it.weightKg == null && it.totalPrice > 0
+        })
     }
-    return LecturaDelPremio(partes, seguros, enDuda)
+    return LecturaDelPremio(partes, seguros, enDuda && premio.montoVigente(items, baseCents) == null)
 }
 
 /**
@@ -96,6 +116,9 @@ fun queFaltaAlPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents:
 enum class EstadoDelPremio { APLICA, POR_CONFIRMAR, FALTA }
 
 fun estadoDelPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: Int): EstadoDelPremio {
+    // Codex rumbo A r1 #9: el combo lo confirma la cotización del SERVIDOR. Sólo ordena el escaneo (`premioParaOfrecer`); el combo
+    // se sigue aplicando y cotizando igual (`premioAplica` lee `queFaltaAlPremio`, no esto).
+    if (esCombo(premio.partes)) return EstadoDelPremio.POR_CONFIRMAR
     val lectura = leerPremio(premio, items, baseCents) ?: return EstadoDelPremio.APLICA
     return when {
         lectura.faltantes.isNotEmpty() -> EstadoDelPremio.FALTA
@@ -110,13 +133,32 @@ fun estadoDelPremio(premio: PremioPorAplicar, items: List<CartItem>, baseCents: 
  * más viejo, y la caja le dice qué agregar. 🔴 Un premio con partes ilegibles no se ofrece ni se estima como «lo más caro»: el canje lo
  * rechazaría (`STAMP_REWARD_PARTS_UNREADABLE`).
  */
-fun premioParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): ScannedReward? {
+fun premioParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): ScannedReward? = premiosParaOfrecer(premios, items).firstOrNull()
+
+/**
+ * Codex rumbo A r2 #8: los «Aplicar …» del escaneo. Como [premioParaOfrecer], y además, sin uno que APLICA, cada combo DISTINTO por
+ * confirmar (otras partes), del más viejo al más nuevo: la caja no sabe cuál cabe (lo dice la cotización) y la clienta llega al segundo
+ * sin tocar el carrito. Dos premios del mismo combo se ofrecen una vez (el más viejo).
+ */
+fun premiosParaOfrecer(premios: List<ScannedReward>, items: List<CartItem>): List<ScannedReward> {
     val legibles = premios.filterNot { it.ilegible }
     // Los premios del escaneo son recién leídos (sin `montoDelServidor`): la base de la cuenta no cambia su estado.
     val estados = legibles.map { it to estadoDelPremio(it.comoPremioPorAplicar(), items, baseCents = 0) }
-    return estados.firstOrNull { it.second == EstadoDelPremio.APLICA }?.first
-        ?: estados.firstOrNull { it.second == EstadoDelPremio.POR_CONFIRMAR }?.first
-        ?: legibles.firstOrNull()
+    estados.firstOrNull { it.second == EstadoDelPremio.APLICA }?.let { return listOf(it.first) }
+    val porConfirmar = estados.filter { it.second == EstadoDelPremio.POR_CONFIRMAR }.map { it.first }
+    val primero = porConfirmar.firstOrNull() ?: return listOfNotNull(legibles.firstOrNull())
+    return listOf(primero) + porConfirmar.filter { esCombo(it.parts) && it.id != primero.id }.distinctBy { it.parts }
+        .filter { it.parts != primero.parts }
+}
+
+/**
+ * Tanda 5 (hz:ca384958:D3, Codex r3 #8): el texto del botón «Aplicar …» del escaneo. Si otro botón de [botones] tiene el MISMO nombre
+ * (el dueño cambió las partes del combo y conservó el nombre), éste dice sus partes: «Aplicar Premio de la casa · Café y Pan».
+ */
+fun textoDelBotonDelPremio(premio: ScannedReward, botones: List<ScannedReward>): String {
+    val repetido = botones.any { it.id != premio.id && it.rewardLabel == premio.rewardLabel }
+    val partes = premio.parts?.map { it.nombre }?.takeIf { repetido && it.isNotEmpty() } ?: return "Aplicar ${premio.rewardLabel}"
+    return "Aplicar ${premio.rewardLabel} · ${unirNombres(partes)}"
 }
 
 /**
@@ -167,6 +209,7 @@ fun premioEstimadoCents(premio: PremioPorAplicar, items: List<CartItem>, baseCen
         "FREE_PRODUCT" -> when {
             items.any { it.promotionInstanceId != null } -> 0
             premio.partes.isNullOrEmpty() -> renglonDelProductoGratis(items)?.second ?: 0
+            esCombo(premio.partes) -> 0 // rumbo A: el importe del combo es el de la cotización del SERVIDOR (`CartState.stampRewardCents`)
             else -> elegirPiezas(premio.partes, items).let { if (it.faltantes.isEmpty() && it.dudosas.isEmpty()) it.totalCents else 0 }
         }
         // Un tipo que esta versión no conoce: no se inventa un descuento. El servidor lo
