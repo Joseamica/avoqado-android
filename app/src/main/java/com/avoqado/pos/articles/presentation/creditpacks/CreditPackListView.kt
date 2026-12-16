@@ -111,7 +111,7 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "Paquetes de creditos",
+                text = "Paquetes de créditos",
                 style = if (denseListMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onSurface,
             )
@@ -166,7 +166,7 @@ fun CreditPackListView(viewModel: ArticlesViewModel) {
                     )
                     // Invita a crear sólo a quien puede (D4).
                     if (puedeCrear && !negada) Text(
-                        text = "Crea tu primer paquete de creditos",
+                        text = "Crea tu primer paquete de créditos",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,

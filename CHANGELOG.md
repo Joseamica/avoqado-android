@@ -53,6 +53,21 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Una comanda con nombre largo ya sale en rollos de 58 y 80 mm (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Si «Mesa 10 · ¡MARCHAR
+  Plato fuerte!» (o el nombre de una cuenta) no cabía en un renglón, la hoja completa fallaba en cada intento. Ahora baja al siguiente.
+- **«¡Marchando…!» ya no sale si la cocina no imprimió (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Al tocar «¡MARCHAR!» en un
+  tiempo de la mesa, la app imprimía una vez, no miraba si la hoja había salido y siempre decía «¡Marchando…!». Ahora lo dice sólo
+  cuando salió. Si la impresora no contesta, avisa «Todavía no sale la comanda de: Cocina» y sigue insistiendo un par de minutos; si no salió,
+  dice «No salió la comanda de: Cocina» y la guarda para imprimirla cuando la impresora vuelva, igual que una ronda. Regresar al plano
+  no la cancela, y tocar otra vez mientras va en camino no saca otra hoja. La hoja queda guardada antes de imprimir: si la app se cierra,
+  sale al volver a abrirla. Cada toque manda el tiempo completo, como siempre, y ahora la hoja lo dice: «TIEMPO COMPLETO · 14:07». La que sale
+  tarde dice «ATRASADA · se pidió a las 14:07», y un toque nuevo ocupa el lugar de la pendiente: la caja no repite las dos. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **«¡MARCHAR!» ya funciona con lo que sigue «Por sincronizar» (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D4).** Sin internet, la ronda salía
+  en cocina pero su tiempo no traía el «…», y no se podía marchar hasta que volviera la red. Ahora la tarjeta «Por sincronizar — enviado a
+  cocina» va por tiempo, cada uno con su «…»: «¡MARCHAR!» imprime la hoja con el folio, los platillos, las notas y la estación de su ronda, y
+  «Repetir» los copia a lo que falta por enviar. Un platillo que ya llegó a la cuenta no sale dos veces. No se marcha lo que el servidor
+  rechazó ni lo que se libera por producto. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea, de Uber y de Rappi en todas las impresoras de cocina (hz:d97109a2:D7).** Con dos impresoras de cocina en la
   caja y sin estaciones en el panel, la comanda sale una vez en cada una (antes, sólo en la primera). Si en una no sale el pedido en línea,
   en cualquier pantalla se ve «El pedido #17 no salió en Barra. Revisa la impresora.» con «Reimprimir» y «Entendido». «Reimprimir», también
@@ -102,6 +117,12 @@
 - **Una terminal OCUPADA ya no deja a la tablet atorada en «Cobro sin confirmar».** Cuando el servidor rechaza CREAR el cobro con `409 TERMINAL_BUSY` y nombra a OTRA solicitud como la que ocupa la terminal, este intento nunca existió: nada viajó a la terminal y ninguna tarjeta pudo cobrarse con esta llave. Antes se leía como «no sé si se cobró», la llave durable quedaba armada, el GET del estado contestaba 404 para siempre y la tablet se quedaba bloqueada por un cobro que jamás se envió (Testarudo, 10-sep, con la PAX atorada). Ahora se libera la llave y se dice qué la ocupa —«Terminal ocupada: otro cobro de $X hace N min (aparato)»— y, con todas sus letras, que ESTE cobro no se envió, para que elegir otra terminal sea seguro. 🔴 La correlación es la garantía, no el código: un `TERMINAL_BUSY` que nombre a esta MISMA solicitud, o que no nombre a nadie (server viejo), sigue tratándose como incertidumbre; y un 409/404 sin código sigue mandando a consultar el estado, nunca a concluir «no se cobró».
 - El aviso de un cobro sin confirmar de una venta anterior ya no repite dos veces «Estamos confirmando el cobro…» (el prefijo se COMPONE con la instrucción en vez de copiarla).
 - **El ticket de efectivo imprime el dinero REAL: «Recibido» y «Cambio».** Antes, el cambio que la app había calculado bien (recibido − total) se sustituía por el `changeCents` del servidor, que significa otra cosa — lo que sobró del importe ENVIADO sobre el saldo de la orden — y en un cobro normal vale siempre 0. Con el cambio en 0, el recibo deducía el recibido como `total + cambio` e imprimía el TOTAL como si fuera el billete del cliente: en Testarudo (10-sep) el cliente entregó $550 sobre $544.50 y el ticket dijo «Recibido: $544.50», sin renglón de cambio. Afectaba a TODA venta en efectivo con productos; la venta rápida nunca consultó ese campo, por eso ahí sí salía bien. Ahora el cambio es `recibido − lo que de verdad se cobró` (fórmula que también cubre el caso de otra caja moviendo la orden) y el recibo imprime el monto que tecleó el cajero. El ticket cuadra consigo mismo: Recibido − Cambio = TOTAL.
+- **«Ya pagó de otra forma» avisa antes de quitar la propina (ANDROID y WINDOWS, hz:a029cb6b:D27).** Con propina, una forma de pago del
+  negocio «sin propina» se registraba al primer toque y la propina se borraba sin decirlo. Ahora su renglón dice «Sin propina: se registran
+  $100.00» y, al tocarla, sale «Esta forma de pago no lleva propina» con «Elegir otra forma» (conserva la propina) y «Registrar $100.00 sin
+  propina». Además, con un cupón, una promoción o un premio, la propina quitada ya no se queda sumada como venta. Sin propina no cambia
+  nada. Y con un premio de varios productos, si el total cambió, el carrito también dice que el vale que entra al cajón sigue sin
+  registrarse. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ## [2.18.2] - 2026-09-08
 

@@ -42,6 +42,9 @@ sealed interface ManualPaymentChoice {
     /** Las 3 de siempre (Tarjeta otra terminal / Transferencia / Otro medio). */
     data class Fixed(val method: ManualPaymentMethod) : ManualPaymentChoice
 
-    /** Un tipo del catálogo del negocio. */
-    data class Tender(val option: TenderTypeOption) : ManualPaymentChoice
+    /**
+     * Un tipo del catálogo del negocio. [sinPropina]: la cajera ya aceptó «Registrar $X sin propina» (D27); sin eso, un tipo que no
+     * la lleva ([TenderTypeOption.captureTip] en false) no se registra en un cobro con propina.
+     */
+    data class Tender(val option: TenderTypeOption, val sinPropina: Boolean = false) : ManualPaymentChoice
 }

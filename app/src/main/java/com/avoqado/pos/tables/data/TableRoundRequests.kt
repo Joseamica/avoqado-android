@@ -72,6 +72,14 @@ fun buildRepeatedTableLines(items: List<OrderDetailItem>, categoriaDe: (productI
     }
 }
 
+/** Lo que «Repetir» copia de un renglón que sigue en la cola, como si ya estuviera en la cuenta: sin su cortesía ni sus rebajas. */
+fun comoRenglonDeLaCuenta(line: com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine) = OrderDetailItem(
+    id = line.item.id, productId = (line.item.type as? CartItemType.ProductItem)?.productId, productName = line.item.name,
+    quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, notes = line.item.itemNote,
+    modifiers = line.item.selectedModifiers.map { OrderDetailModifier(it.modifierId, it.modifierName, it.priceInCents / 100.0, it.note) },
+    serviceCourse = line.item.serviceCourse, orderPromotionId = line.item.promotionInstanceId,
+)
+
 fun kitchenCourseLabel(snapshot: com.avoqado.pos.pos.data.model.ServiceCourseSnapshot?, legacy: String?): String? =
     if (snapshot?.kind == "IMMEDIATE" && snapshot.label == "Inmediato") null else snapshot?.label ?: legacy
 
