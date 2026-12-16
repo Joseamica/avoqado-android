@@ -205,15 +205,13 @@ class KitchenDeliveryPolicyTest {
     }
 
     @Test
-    fun `P1 solo se marca el respaldo que SI salio, y sin folio no se marca nada`() {
-        val c = config(cocina, barraSoloPantalla, StationInfo(id = "st_postres", name = "Postres", hasKitchenDisplay = true))
-        val marcas = KitchenDeliveryPolicy.marcasDeRespaldo(
-            listOf("st_barra", "st_postres"), c, sinPapel = listOf("Postres"), origen = "sale:ext-1", label = "1234",
-        )
+    fun `P1 se marca el respaldo de estaciones que existen, y sin folio no se marca nada`() {
+        val c = config(cocina, barraSoloPantalla)
+        val marcas = KitchenDeliveryPolicy.marcasDeRespaldo(listOf("st_barra", "st_borrada"), c, origen = "sale:ext-1", label = "1234")
         assertEquals(listOf(KitchenDeliveryPolicy.MarcaDePapel("sale:ext-1:st_barra", "st_barra", "1234")), marcas)
         assertEquals(
             emptyList<KitchenDeliveryPolicy.MarcaDePapel>(),
-            KitchenDeliveryPolicy.marcasDeRespaldo(listOf("st_barra"), c, emptyList(), origen = null, label = "1234"),
+            KitchenDeliveryPolicy.marcasDeRespaldo(listOf("st_barra"), c, origen = null, label = "1234"),
         )
     }
 
