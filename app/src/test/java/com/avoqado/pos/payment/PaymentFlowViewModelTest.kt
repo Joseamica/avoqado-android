@@ -6756,6 +6756,45 @@ class PaymentFlowViewModelTest {
         assertEquals("se tachó la comanda que nadie cantó", listOf("YYYY"), storeDePendientes.pendientes.value.map { it.orderNumber })
     }
 
+    private fun otraComanda(folio: String) =
+        comandaX.copy(orderNumber = folio, trabajo = comandaX.trabajo!!.copy(orderNumber = folio, orderId = "order-$folio"))
+
+    /**
+     * hz:4268d38a:D2. La cajera lee la XXXX y va a cantarla; mientras, falla la YYYY. Si el aviso cambiaba solo a la nueva, al volver
+     * tocaba «Ya la canté» sin releer y tachaba la que nadie cantó: cocina nunca la recibía.
+     */
+    @Test
+    fun `P1 D2 una comanda que falla despues no le quita el lugar a la que se esta leyendo`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        advanceUntilIdle()
+        assertEquals(comandaX, viewModel.comandaWarning.value)
+
+        assertTrue(storeDePendientes.guardar(otraComanda("YYYY")))
+        advanceUntilIdle()
+
+        assertEquals("el aviso cambió solo a la nueva", comandaX, viewModel.comandaWarning.value)
+        viewModel.clearComandaWarning(viewModel.comandaWarning.value) // toca sin releer
+        advanceUntilIdle()
+        assertEquals("se tachó la que nadie cantó", listOf("YYYY"), storeDePendientes.pendientes.value.map { it.orderNumber })
+    }
+
+    /** hz:4268d38a:D2. Lo mismo con un «No salió» que no se puede reimprimir (sin trabajo): espera su turno, y no se pierde. */
+    @Test
+    fun `P1 D2 un aviso sin trabajo de otra venta tampoco le quita el lugar a la que se esta leyendo`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        advanceUntilIdle()
+        val sinImpresora = EstadoDeComanda.NoSalio(estaciones = listOf("Postres"), causa = "sin impresora", orderNumber = "ZZZZ")
+
+        viewModel.aplicarEstadoDeComanda(sinImpresora, "ZZZZ")
+        advanceUntilIdle()
+
+        assertEquals("el aviso cambió solo a la nueva", comandaX, viewModel.comandaWarning.value)
+        viewModel.clearComandaWarning(viewModel.comandaWarning.value)
+        advanceUntilIdle()
+        assertTrue(storeDePendientes.pendientes.value.isEmpty())
+        assertEquals("el único rastro de la ZZZZ se perdió", sinImpresora, viewModel.comandaWarning.value)
+    }
+
     /**
      * P2 D1 (Codex r6 #2): ocultar un curso no esconde el aviso de OTRO curso de la misma venta. Los cursos comparten folio;
      * antes se ocultaba por folio y, cuando el curso oculto salía, el otro seguía sin aviso aunque nadie lo ocultó.
