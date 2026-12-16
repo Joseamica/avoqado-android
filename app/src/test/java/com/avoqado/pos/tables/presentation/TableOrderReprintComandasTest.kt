@@ -1223,7 +1223,7 @@ class TableOrderReprintComandasTest {
 
         vm.repeatCourse("Postres")
 
-        assertEquals("2 artículo(s) repetidos en Postres", vm.actionMessage.value)
+        assertEquals("2 productos repetidos en Postres", vm.actionMessage.value)
         val copia = vm.pending.value.single().item
         assertEquals(listOf("Flan", 2, 8000, "sin nuez", "m1", 500, "aparte", postres), listOf(copia.name, copia.quantity, copia.unitPrice, copia.itemNote,
             copia.selectedModifiers.single().modifierId, copia.selectedModifiers.single().priceInCents, copia.selectedModifiers.single().note, copia.serviceCourse))
