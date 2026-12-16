@@ -114,13 +114,10 @@ data class PendingGrant(
     /** Desde cuándo, CON RED, no se sabe si se cobró. El tiempo sin red no cuenta. */
     val dudaDesde: Long? = null,
     /**
-     * hz:1f4cd856:D1: quien tenía la sesión en el último intento de cobro (o al abrirlo, si aún no hay). La entrega puede subir con la
-     * sesión de otra persona (sin red, cambio por PIN, sesión vencida): el servidor deja la venta a nombre de ésta. Null = fila de la
-     * app de antes: no se sabe y queda quien la sube.
+     * hz:1f4cd856:D1: quien tenía la sesión al vender. La entrega puede subir con la sesión de otra persona (sin red, cambio por PIN, sesión
+     * vencida): el servidor deja la venta a nombre de ésta. Null = fila de la app de antes: no se sabe y queda quien la sube.
      */
     val vendedorId: String? = null,
-    /** Quién hizo cada intento (id del intento → sesión). Si se confirma uno viejo, la venta es de quien hizo ÉSE (Codex, código r1 #1). */
-    val quienIntento: Map<String, String> = emptyMap(),
 ) {
     enum class Estado {
         /** Aún no consta el cobro. */
@@ -365,20 +362,7 @@ class PendingGrantQueue @Inject constructor(
             Log.e(TAG, "La venta $venta lleva paquetes y no tiene su fila: el cobro no sale")
             return@synchronized false
         }
-        // La venta es de quien cobra: si otra persona vuelve a intentar el cobro del mismo carrito, es suya (Codex, vendedor r1 #1).
-        val quienCobra = secureStorage.userId
-        mutar { fs ->
-            fs.map { f ->
-                if (f in suyas && intento !in f.intentos) {
-                    f.copy(
-                        intentos = f.intentos + intento, vendedorId = quienCobra,
-                        quienIntento = if (quienCobra != null) f.quienIntento + (intento.id to quienCobra) else f.quienIntento,
-                    )
-                } else {
-                    f
-                }
-            }
-        }
+        mutar { fs -> fs.map { f -> if (f in suyas && intento !in f.intentos) f.copy(intentos = f.intentos + intento) else f } }
     }
 
     /** El cobro se cerró sin cobrar («Salir», «Cancelar»): la venta ya no está en pantalla y su evidencia decide desde ahora. */
@@ -577,20 +561,21 @@ class PendingGrantQueue @Inject constructor(
         for (foto in porResolver) {
             val viva = foto.venta != null && foto.venta == ventaViva
             if (viva && foto.intentos.isEmpty()) continue
-            val evidencias = foto.intentos.map {
-                try {
-                    evidencia(it, venue, conRed)
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.e(TAG, "No se pudo leer la evidencia del cobro ${it.id}: ${e.message}")
-                    Cobro.NO_SE_SABE
-                }
-            }
-            when (decidirCobro(evidencias)) {
+            val cobro = decidirCobro(
+                foto.intentos.map {
+                    try {
+                        evidencia(it, venue, conRed)
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.e(TAG, "No se pudo leer la evidencia del cobro ${it.id}: ${e.message}")
+                        Cobro.NO_SE_SABE
+                    }
+                },
+            )
+            when (cobro) {
                 Cobro.SI -> cambiarSi(foto.id, { it.estado == PendingGrant.Estado.POR_COBRAR || it.estado == PendingGrant.Estado.EN_DUDA }) {
-                    val quienCobro = it.quienIntento[foto.intentos[evidencias.indexOf(Cobro.SI)].id]
-                    it.copy(estado = PendingGrant.Estado.POR_ENTREGAR, motivo = null, vendedorId = quienCobro ?: it.vendedorId)
+                    it.copy(estado = PendingGrant.Estado.POR_ENTREGAR, motivo = null)
                 }
                 // Se decide con lo que hay en disco AL ESCRIBIR: mientras se preguntaba, el cobro pudo confirmarse (`marcarCobrada`), la venta
                 // volver a la pantalla o anotarse otro intento. Cualquiera de esos cambios vuelve viejo este NO.

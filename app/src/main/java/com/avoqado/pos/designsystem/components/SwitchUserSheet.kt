@@ -77,7 +77,9 @@ fun SwitchUserSheet(
     AvoqadoDialog(
         title = "Cambiar usuario",
         description = "Teclea tu PIN para tomar el aparato con tus permisos.",
-        onDismiss = onDismiss,
+        // hz:83064746:D3: con el PIN ya en camino no se cierra (a lo más PLAZO_DEL_PIN_MS): cerrarla cortaba el cambio a la mitad y quien
+        // entraba se quedaba con la pantalla y la venta de la persona anterior.
+        onDismiss = { if (!isLoading) onDismiss() },
         // Tocar fuera NO cancela: se teclea sobre una tablet compartida y en el mostrador es fácil
         // rozar la pantalla con la mano que sostiene el aparato.
         dismissOnClickOutside = false,
