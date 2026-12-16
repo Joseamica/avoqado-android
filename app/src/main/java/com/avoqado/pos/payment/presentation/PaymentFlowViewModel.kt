@@ -10392,7 +10392,21 @@ class PaymentFlowViewModel @Inject constructor(
         if (completionConsumed || estado !is PaymentFlowState.Success &&
             (estado as? LeyendoLaCuenta)?.paso != Paso.CONTINUAR) return null
         completionConsumed = true
+        retirarPreparadoTrasDividir()
         return buildCompletion()
+    }
+
+    /**
+     * 🔴 DINERO (hz:08ce1314:D1, Codex r2 #2). Se cobró una parte por «Dividir» con un pago preparado y sin registrar en la misma mesa:
+     * ese preparado se retira. Si quedara, «Pagar» ofrecería «Cobrar abono» otra vez a quien ya pagó. Uno en vuelo no se toca.
+     */
+    private fun retirarPreparadoTrasDividir() {
+        val mesa = mesaDelCobro?.takeIf { !usaPreparacionDeMesa && _splitType.value != "FULLPAYMENT" } ?: return
+        val venue = secureStorage.venueId ?: return
+        runCatching {
+            secureStorage.leerPreparacionDeMesa(venue, mesa.orderId)?.takeIf { it.pagos.isNotEmpty() }
+                ?.let { secureStorage.retirarPreparacionDeMesa(venue, mesa.orderId, it.revision) }
+        }
     }
 
     fun buildPaymentContext(): PaymentContext {

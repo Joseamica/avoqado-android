@@ -507,7 +507,7 @@ fun CheckoutScreen(
         if (showCustomersSheet || showPaymentFlow) return@LaunchedEffect
         selectedCustomer?.id?.let { sellosViewModel.cargar(it, enElCarrito = true) } ?: sellosViewModel.olvidarCliente()
     }
-    var showSplitPayment by remember { mutableStateOf(false) }
+    var showSplitPayment by rememberSaveable { mutableStateOf(false) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).
     LaunchedEffect(tableSessionActive?.openSplitOnArrival) {
