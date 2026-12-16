@@ -554,7 +554,10 @@ class PaymentSyncService @Inject constructor(
                 val inicio = ahora()
                 val pasada = synchronized(this@PaymentSyncService) {
                     if (!isStarted || syncCycle != cycle || syncScope !== scope || relojPara != vence) return@launch
-                    syncJob?.takeIf { it.isActive } ?: run { syncNow(porVencimiento = true); propia = true; syncJob }
+                    // Codex r9: con una pasada ya en marcha se le pide otra vuelta y se despierta su pausa (si espera el reintento de otro
+                    // cobro, no se queda ahí hasta 30 s con la apertura ya vencida).
+                    syncJob?.takeIf { it.isActive }?.also { syncNow(porVencimiento = true) }
+                        ?: run { syncNow(porVencimiento = true); propia = true; syncJob }
                 } ?: return@launch
                 // Se espera a que la pasada termine. Si intentó la apertura y volvió a fallar con red, la hora cambió y el reloj nuevo es
                 // otro. Una pasada ajena pudo empezar antes de vencer (la saltó): se pide la propia. Si la propia la encontró todavía en su
