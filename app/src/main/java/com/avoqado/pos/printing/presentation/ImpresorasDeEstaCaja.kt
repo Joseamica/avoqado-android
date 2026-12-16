@@ -24,7 +24,7 @@ internal fun sinImpresoraDeCocina(guardadas: List<SavedPrinter>, config: com.avo
     config.stations.none { it.active && it.sendsComanda } && guardadas.none { it.isEnabled && PrinterRole.KITCHEN in it.roleEnums }
 
 /**
- * Las del panel (las de las estaciones) que esta caja no tiene guardadas: la pantalla las enseña en «Comandas del local», de
+ * Las del panel (las de las estaciones) que esta caja no tiene guardadas: la pantalla las enseña en «Comandas de la sucursal», de
  * sólo lectura. La misma regla decide si el buscador de Ajustes ofrece esas palabras.
  */
 internal fun impresorasDelLocal(

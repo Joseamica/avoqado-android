@@ -15,6 +15,12 @@
   cambian. iOS: va en la misma ficha de las estrellas.
 
 ### Added
+- **Corte que cuadra con el banco (ANDROID y WINDOWS, tarjeta hz:80ad6cb1:D1).** Si la sucursal lo prende en el panel (viene apagado), el
+  corte de caja y el «Corte parcial», en pantalla, papel y reimpresión, salen en tres partes: «Efectivo», «Lo deposita Avoqado» (lo que
+  cobraron las terminales de Avoqado y lo cobrado en línea, antes de comisiones) y «Otras formas de pago», cada una con su nombre. Así la
+  tarjeta registrada a mano ya no se suma a la de la terminal. Las propinas salen igual de separadas y el conteo ciego sigue ocultando lo
+  mismo. Un corte ya firmado se reimprime como se firmó. Apagado, o con un SERVIDOR viejo, el corte sale como siempre. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 - **Entrar con Google en el POS (ANDROID y WINDOWS, tarjeta hz:6bfcd3a1:D1).** En la pantalla «Iniciar sesión», debajo de «Siguiente», hay una «o»
   y el botón «Continuar con Google». En ANDROID se abre Google en una pestaña de incógnito de Chrome
   (necesita Chrome actualizado); en WINDOWS, en una ventana aparte de Microsoft Edge que se cierra y se borra sola. La persona escribe su correo
@@ -47,6 +53,16 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Pedidos en línea, de Uber y de Rappi en todas las impresoras de cocina (hz:d97109a2:D7).** Con dos impresoras de cocina en la
+  caja y sin estaciones en el panel, la comanda sale una vez en cada una (antes, sólo en la primera). Si en una no sale el pedido en línea,
+  en cualquier pantalla se ve «El pedido #17 no salió en Barra. Revisa la impresora.» con «Reimprimir» y «Entendido». «Reimprimir», también
+  el de la bandeja, saca el pedido completo con «REIMPRESIÓN: revisa si ya salió» arriba. En Uber y Rappi la franja dice en qué impresora
+  faltó, siempre del mismo pedido que reimprime, y «Entendido» ya no borra lo pendiente de los demás.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Una impresora de cocina apagada ya no retrasa el segundo tiempo de las demás (hz:d97109a2:D6).** Al mandar una ronda con varios
+  tiempos, el POS insistía cerca de un minuto con la impresora que no contesta antes de mandar el siguiente tiempo, y las que sí sirven lo
+  recibían tarde. Ahora primero manda todos los tiempos una vez y después insiste sólo con lo que faltó. En una misma impresora un
+  tiempo espera al anterior mientras el POS sigue insistiendo con él, y no se repite una hoja. iOS: pendiente.
 - **La entrada de efectivo sale en Caja en cuanto se confirma (ANDROID y WINDOWS, hz:b258abec:D3).** Con internet malo tardaba hasta 37
   segundos en aparecer en «Movimientos» y en el efectivo esperado, y parecía que no se había registrado. Si el aparato no pudo guardarla, o
   ya no hay caja abierta, ahora lo dice. Si la app se cierra justo al confirmar, la entrada ya no queda sólo en esa caja: sube igual.
@@ -86,6 +102,12 @@
 - **Una terminal OCUPADA ya no deja a la tablet atorada en «Cobro sin confirmar».** Cuando el servidor rechaza CREAR el cobro con `409 TERMINAL_BUSY` y nombra a OTRA solicitud como la que ocupa la terminal, este intento nunca existió: nada viajó a la terminal y ninguna tarjeta pudo cobrarse con esta llave. Antes se leía como «no sé si se cobró», la llave durable quedaba armada, el GET del estado contestaba 404 para siempre y la tablet se quedaba bloqueada por un cobro que jamás se envió (Testarudo, 10-sep, con la PAX atorada). Ahora se libera la llave y se dice qué la ocupa —«Terminal ocupada: otro cobro de $X hace N min (aparato)»— y, con todas sus letras, que ESTE cobro no se envió, para que elegir otra terminal sea seguro. 🔴 La correlación es la garantía, no el código: un `TERMINAL_BUSY` que nombre a esta MISMA solicitud, o que no nombre a nadie (server viejo), sigue tratándose como incertidumbre; y un 409/404 sin código sigue mandando a consultar el estado, nunca a concluir «no se cobró».
 - El aviso de un cobro sin confirmar de una venta anterior ya no repite dos veces «Estamos confirmando el cobro…» (el prefijo se COMPONE con la instrucción en vez de copiarla).
 - **El ticket de efectivo imprime el dinero REAL: «Recibido» y «Cambio».** Antes, el cambio que la app había calculado bien (recibido − total) se sustituía por el `changeCents` del servidor, que significa otra cosa — lo que sobró del importe ENVIADO sobre el saldo de la orden — y en un cobro normal vale siempre 0. Con el cambio en 0, el recibo deducía el recibido como `total + cambio` e imprimía el TOTAL como si fuera el billete del cliente: en Testarudo (10-sep) el cliente entregó $550 sobre $544.50 y el ticket dijo «Recibido: $544.50», sin renglón de cambio. Afectaba a TODA venta en efectivo con productos; la venta rápida nunca consultó ese campo, por eso ahí sí salía bien. Ahora el cambio es `recibido − lo que de verdad se cobró` (fórmula que también cubre el caso de otra caja moviendo la orden) y el recibo imprime el monto que tecleó el cajero. El ticket cuadra consigo mismo: Recibido − Cambio = TOTAL.
+- **«Ya pagó de otra forma» avisa antes de quitar la propina (ANDROID y WINDOWS, hz:a029cb6b:D27).** Con propina, una forma de pago del
+  negocio «sin propina» se registraba al primer toque y la propina se borraba sin decirlo. Ahora su renglón dice «Sin propina: se registran
+  $100.00» y, al tocarla, sale «Esta forma de pago no lleva propina» con «Elegir otra forma» (conserva la propina) y «Registrar $100.00 sin
+  propina». Además, con un cupón, una promoción o un premio, la propina quitada ya no se queda sumada como venta. Sin propina no cambia
+  nada. Y con un premio de varios productos, si el total cambió, el carrito también dice que el vale que entra al cajón sigue sin
+  registrarse. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ## [2.18.2] - 2026-09-08
 

@@ -14,9 +14,9 @@ import com.avoqado.pos.articles.data.model.ArticleSection
  * Si el servidor cambia el permiso de una ruta, se cambia aquí: es la única copia en la app.
  */
 enum class AccionDeArticulos(val permiso: String, val seccion: ArticleSection, private val queHace: String) {
-    CREAR_PRODUCTO("tpv-products:write", ArticleSection.PRODUCTS, "crear artículos"),
-    EDITAR_PRODUCTO("menu:update", ArticleSection.PRODUCTS, "editar artículos"),
-    ELIMINAR_PRODUCTO("menu:delete", ArticleSection.PRODUCTS, "eliminar artículos"),
+    CREAR_PRODUCTO("tpv-products:write", ArticleSection.PRODUCTS, "crear productos"),
+    EDITAR_PRODUCTO("menu:update", ArticleSection.PRODUCTS, "editar productos"),
+    ELIMINAR_PRODUCTO("menu:delete", ArticleSection.PRODUCTS, "eliminar productos"),
 
     CREAR_CATEGORIA("menu:create", ArticleSection.CATEGORIES, "crear categorías"),
     EDITAR_CATEGORIA("menu:update", ArticleSection.CATEGORIES, "editar categorías"),

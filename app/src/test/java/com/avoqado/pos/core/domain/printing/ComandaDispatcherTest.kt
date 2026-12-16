@@ -130,7 +130,7 @@ class ComandaDispatcherTest {
         )
     }
 
-    // MARK: - hz:d97109a2:D3: sin estaciones, sólo las ventas del POS salen en cada impresora de cocina
+    // MARK: - hz:d97109a2:D3 y D7: sin estaciones, todo sale en cada impresora de cocina
 
     private suspend fun copiasPedidas(omitirSinComanda: Boolean, callarSinCocina: Boolean? = null): Map<String?, Int> {
         val copias = slot<Map<String?, Int>>()
@@ -144,10 +144,10 @@ class ComandaDispatcherTest {
     }
 
     @Test
-    fun `D3 la venta del POS se reparte y en linea o reparto piden una sola hoja, como siempre`() = runTest {
+    fun `D7 la venta del POS, el pedido en linea y el reparto se reparten igual, sin pedir una sola hoja`() = runTest {
         assertEquals("venta del POS", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = true))
-        assertEquals("pedido en línea", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = false))
-        assertEquals("reparto", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = true, callarSinCocina = false))
+        assertEquals("pedido en línea", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = false))
+        assertEquals("reparto", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = true, callarSinCocina = false))
         every { printConfigRepository.getCurrentConfig() } returns conEstaciones
         assertEquals("con estaciones, lo de siempre", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = false))
     }
@@ -1544,6 +1544,156 @@ class ComandaDispatcherTest {
         runBlocking { withTimeout(5_000) { ronda.join() } }
 
         assertEquals(listOf(listOf("st_a"), listOf("st_a")), planes.map { p -> p.map { it.stationId } })
+    }
+
+    // MARK: - hz:d97109a2:D6: un tiempo no espera a la impresora apagada de otro
+
+    /**
+     * La ronda con el `ComandaPrinter` REAL: [papel] anota cada hoja («T1 · Cocina»), cada intento que truena («✗ T1 · Barra») y cada
+     * espera. [truena] recibe la dirección de la impresora y qué número de hoja se le pide.
+     */
+    private inner class CocinaPorRed(
+        config: PrintConfig,
+        wifi: EntregaPorWifi? = null,
+        private val truena: (direccion: String, hoja: Int) -> Boolean,
+        private val alEsperar: suspend () -> Unit = {},
+    ) {
+        val papel = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val estados = java.util.concurrent.CopyOnWriteArrayList<EstadoDeComanda>()
+        private val pedidas = java.util.concurrent.ConcurrentHashMap<String, Int>()
+        private val despachador = ComandaDispatcher(
+            printConfigRepository,
+            ReintentoDeComanda(ComandaPrinter(printerService), esperar = { papel += "espera"; alEsperar() }, reporteDeComandas = mockk(relaxed = true)),
+            printerService, cola, wifi,
+        )
+
+        init {
+            every { printConfigRepository.getCurrentConfig() } returns config
+            coEvery { printerService.printKitchenTicket(any(), any()) } answers {
+                val ticket = firstArg<KitchenTicketData>()
+                val impresora = secondArg<com.avoqado.pos.printing.data.model.SavedPrinter>()
+                val hoja = "${ticket.orderType} · ${ticket.stationName ?: impresora.name}"
+                if (truena(impresora.address, pedidas.merge(impresora.address, 1, Int::plus)!!)) {
+                    papel += "✗ $hoja"
+                    throw java.io.IOException("no contesta")
+                }
+                papel += hoja
+            }
+        }
+
+        /** Cada lista de renglones es un tiempo: «T1», «T2»… */
+        fun despachar(vararg tiempos: List<RoutableItem>, alCambiarEstado: (EstadoDeComanda) -> Unit = {}) = despachador.despacharEnFondo(
+            venueId = "venue-1", orderNumber = "1234",
+            pedidos = tiempos.mapIndexed { i, renglones -> ComandaDispatcher.Pedido(renglones, "T${i + 1}", omitirSinComanda = true) },
+            servidorLaTiene = true, origenDelFolio = "round:rk",
+            alCambiarEstado = { estados += it; alCambiarEstado(it) },
+        )
+
+        fun despacharYEsperar(vararg tiempos: List<RoutableItem>, alCambiarEstado: (EstadoDeComanda) -> Unit = {}) = runBlocking {
+            withTimeout(5_000) { despachar(*tiempos, alCambiarEstado = alCambiarEstado).join() }
+        }
+    }
+
+    private val cocinaYBarraPorRed by lazy {
+        conCocinaYBarra.copy(
+            printers = listOf(
+                com.avoqado.pos.printing.routing.PrinterInfo(id = "pr_1", name = "Cocina", connectionType = "NETWORK", address = "10.0.0.1:9100"),
+                com.avoqado.pos.printing.routing.PrinterInfo(id = "pr_2", name = "Barra", connectionType = "NETWORK", address = "10.0.0.2:9100"),
+            ),
+        )
+    }
+    private val barraApagada = { direccion: String, _: Int -> direccion == "10.0.0.2" }
+
+    @Test
+    fun `P1 D6 con Barra apagada el segundo tiempo sale en Cocina antes de insistir con Barra`() {
+        val red = CocinaPorRed(cocinaYBarraPorRed, truena = barraApagada)
+
+        red.despacharYEsperar(listOf(tacoCocina, cafe), listOf(tacoCocina))
+
+        assertEquals(listOf("T1 · Cocina", "✗ T1 · Barra", "T2 · Cocina"), red.papel.take(3))
+        assertEquals("lo demás es insistir con Barra, sin repetir Cocina", List(5) { listOf("espera", "✗ T1 · Barra") }.flatten(), red.papel.drop(3))
+    }
+
+    @Test
+    fun `P1 D6 si Barra revive entre dos tiempos, el segundo no se le adelanta al primero`() {
+        val red = CocinaPorRed(cocinaYBarraPorRed, truena = { direccion, hoja -> direccion == "10.0.0.2" && hoja == 1 })
+
+        red.despacharYEsperar(listOf(cafe), listOf(tacoCocina, limonada), listOf(limonada))
+
+        assertEquals(listOf("✗ T1 · Barra", "T2 · Cocina", "espera", "T1 · Barra", "T2 · Barra", "T3 · Barra"), red.papel)
+        assertEquals(3, red.estados.count { it == EstadoDeComanda.Salio })
+    }
+
+    @Test
+    fun `P1 D6 lo que no salio se avisa por tiempo, con su trabajo, y cada uno insiste lo de siempre`() {
+        val red = CocinaPorRed(cocinaYBarraPorRed, truena = barraApagada)
+
+        red.despacharYEsperar(listOf(tacoCocina, cafe), listOf(tacoCocina, limonada))
+
+        assertEquals(listOf("T1 · Cocina", "T2 · Cocina"), red.papel.filter { it.endsWith("Cocina") })
+        assertEquals(List(6) { "✗ T1 · Barra" } + List(6) { "✗ T2 · Barra" }, red.papel.filter { it.startsWith("✗") })
+        val noSalio = red.estados.filterIsInstance<EstadoDeComanda.NoSalio>()
+        assertEquals(listOf("T1" to listOf("barra"), "T2" to listOf("barra")), noSalio.map { e -> e.trabajo!!.orderType to e.trabajo!!.planes.map { it.stationId } })
+        assertEquals(listOf(listOf("Barra"), listOf("Barra")), noSalio.map { it.estaciones })
+        assertEquals("salió una parte: Cocina", listOf(true, true), noSalio.map { it.algoSalio })
+        assertEquals((2..6).toList() + (2..6).toList(), red.estados.filterIsInstance<EstadoDeComanda.Insistiendo>().map { it.intento })
+    }
+
+    @Test
+    fun `P1 D6 la copia que ya salio no se repite aunque otro tiempo se imprima en medio`() {
+        val config = cocinaYBarraPorRed.copy(stations = cocinaYBarraPorRed.stations.map { if (it.id == "barra") it.copy(copies = 2) else it })
+        val red = CocinaPorRed(config, truena = { direccion, hoja -> direccion == "10.0.0.2" && hoja == 2 })
+
+        red.despacharYEsperar(listOf(cafe), listOf(tacoCocina, limonada))
+
+        assertEquals(listOf("T1 · Barra", "✗ T1 · Barra", "T2 · Cocina", "espera", "T1 · Barra", "T2 · Barra", "T2 · Barra"), red.papel)
+    }
+
+    @Test
+    fun `P1 D6 sin estaciones y con dos impresoras de cocina, la que sirve recibe los dos tiempos sin esperar`() {
+        fun impresora(id: String, nombre: String, ip: String) = com.avoqado.pos.printing.data.model.SavedPrinter(
+            id = id, name = nombre, connectionType = "wifi", address = ip, port = 9100, roles = listOf("kitchen"), autoPrintKitchenTickets = true,
+        )
+        every { printerService.getPrinters(com.avoqado.pos.printing.data.model.PrinterRole.KITCHEN) } returns
+            listOf(impresora("a", "Fría", "10.0.0.1"), impresora("b", "Caliente", "10.0.0.2"))
+        val red = CocinaPorRed(sinEstaciones, truena = { direccion, hoja -> direccion == "10.0.0.2" && hoja == 1 })
+
+        red.despacharYEsperar(listOf(taco), listOf(cafe))
+
+        assertEquals(listOf("T1 · Fría", "✗ T1 · Caliente", "T2 · Fría", "espera", "T1 · Caliente", "T2 · Caliente"), red.papel)
+    }
+
+    @Test
+    fun `P1 D6 un tiempo que truena a media insistencia no deja a los demas sin su turno`() {
+        val red = CocinaPorRed(cocinaYBarraPorRed, truena = { direccion, hoja -> direccion == "10.0.0.2" && hoja == 1 })
+
+        red.despacharYEsperar(listOf(cafe), listOf(limonada)) { if (it is EstadoDeComanda.Insistiendo) throw IllegalStateException("el aviso tronó") }
+
+        assertEquals(listOf("✗ T1 · Barra", "T2 · Barra"), red.papel)
+        assertEquals(listOf("T1"), red.estados.filterIsInstance<EstadoDeComanda.NoSalio>().single().estaciones)
+    }
+
+    @Test
+    fun `P1 D6 cancelar la ronda mientras el primer tiempo insiste suelta las filas de los dos`() {
+        val tabla = EntregasEnMemoria()
+        val insistiendo = CompletableDeferred<Unit>()
+        val cliente = mockk<ClienteDeComandas> { coEvery { entregar(any(), any(), any()) } returns false }
+        val config = conBarraSoloPantalla.copy(printers = cocinaYBarraPorRed.printers)
+        val red = CocinaPorRed(
+            config, EntregaPorWifi(transporteLan, tabla, cliente), truena = { _, _ -> true },
+            alEsperar = { insistiendo.complete(Unit); awaitCancellation() },
+        )
+
+        runBlocking {
+            withTimeout(5_000) {
+                val ronda = red.despachar(listOf(cafe), listOf(limonada))
+                insistiendo.await()
+                ronda.cancelAndJoin()
+            }
+        }
+
+        assertEquals(setOf("round:rk:st_barra|oi_2", "round:rk:st_barra|oi_4"), tabla.filas.keys.toSet())
+        assertTrue("las dos quedan para el replay", tabla.filas.values.all { it.soltadaEnMillis != null })
     }
 
     // MARK: - D28 (18-nov-2026): la estación con impresora Y pantalla saca su comanda UNA sola vez

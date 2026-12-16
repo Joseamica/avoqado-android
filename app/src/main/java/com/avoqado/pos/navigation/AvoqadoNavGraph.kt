@@ -124,6 +124,7 @@ interface FormatterEntryPoint {
     fun secureStorage(): com.avoqado.pos.core.data.local.SecureStorage
     fun vigilanteDePedidosEnLinea(): com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
     fun vigilanteDeReparto(): com.avoqado.pos.kds.data.VigilanteDeReparto
+    fun impresionDePedidoEnLinea(): com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
     /** Bloqueo de pantalla con PIN (hz:5e806e4b). */
     fun candadoDePantalla(): com.avoqado.pos.bloqueo.CandadoDePantalla
     /** El lector de códigos: la ventana del candado de ANDROID le pasa sus teclas para descartar la pistola. */
@@ -491,6 +492,7 @@ private fun MainScaffold(
     val estadoDelCandadoEnLaCaja by candadoEnLaCaja.estado.collectAsState()
     // Rappi/Uber: la franja «Nuevo pedido de Rappi #folio» en cualquier pantalla (12-nov-2026).
     val vigilanteDeReparto = remember { entryPoint.vigilanteDeReparto() }
+    val impresionDePedidos = remember { entryPoint.impresionDePedidoEnLinea() }
     // Los rechazos por permiso (403) eran invisibles: el botón simplemente no
     // hacía nada. Se taparon con un Toast, que en la Sunmi con pantalla de cliente
     // vuelve a ser invisible — el mismo agujero, otra forma.
@@ -622,6 +624,7 @@ private fun MainScaffold(
                     com.avoqado.pos.onlineorders.presentation.BannerDePedidoEnLinea(vigilanteDePedidos)
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
+                    com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,
@@ -958,6 +961,7 @@ private fun MainScaffold(
                     com.avoqado.pos.onlineorders.presentation.BannerDePedidoEnLinea(vigilanteDePedidos)
                     // D661 (Ruling 19): los pagados con tarjeta en línea por abrir; puede verse junto con el de arriba.
                     com.avoqado.pos.onlineorders.presentation.BannerDePagadosEnLinea(vigilanteDePedidos)
+                    com.avoqado.pos.onlineorders.presentation.BannerDeComandaIncompleta(impresionDePedidos, roleManager.canOperateOnlineOrders)
                     com.avoqado.pos.kds.presentation.BannerDeReparto(vigilanteDeReparto)
                     com.avoqado.pos.sync.presentation.QuarantineBanner(count=salesBannerCount,
                         historyAvailable=salesSummary==null && roleManager.canResolveQuarantine,historyUnavailable=q15HistoryUnavailable,

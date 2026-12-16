@@ -38,7 +38,7 @@ class OrderPaymentInfoEtiquetaTest {
     @Test
     fun `P3 un pedido de importe libre sin productos no dice 0 articulos`() {
         assertEquals("Importe libre", Plurales.articulosDelPedido(0))
-        assertEquals("1 artículo", Plurales.articulosDelPedido(1))
-        assertEquals("3 artículos", Plurales.articulosDelPedido(3))
+        assertEquals("1 producto", Plurales.articulosDelPedido(1))
+        assertEquals("3 productos", Plurales.articulosDelPedido(3))
     }
 }

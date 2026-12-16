@@ -268,7 +268,7 @@ private fun ShortcutsMainGrid(
         ) else null,
         if (canCreateProducts) ShortcutItem(
             id = "createitem",
-            name = "Crear artículo",
+            name = "Crear producto",
             icon = Icons.Filled.LocalOffer,
             color = ActionColors.createItem,
             screen = ShortcutsScreen.CREATE_ITEM,
@@ -957,7 +957,7 @@ private fun DiscountCard(
                 } else {
                     when (discount.discountScope) {
                         com.avoqado.pos.pos.data.model.DiscountScope.ORDER -> "Aplica a toda la orden"
-                        com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a artículos especificos"
+                        com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a productos especificos"
                         com.avoqado.pos.pos.data.model.DiscountScope.CATEGORY -> "Aplica a categorías"
                     }
                 },
@@ -1474,9 +1474,19 @@ private fun PayLaterFullScreenModal(
                 )
                 Text(
                     // La venta ya salió del carrito mientras se manda: su total es el de la operación.
-                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.totalDisplay,
+                    // Fase 2 (r5 #5): sin el premio combo, que se usa al cobrar.
+                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.sinCombo().totalDisplay,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                )
+            }
+            if (cartState.premioEsCombo && enCurso == null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
 
@@ -1520,7 +1530,7 @@ private fun CreateItemSubView(
     onCreateNew: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        BreadcrumbHeader(title = "Crear artículo", onBack = onBack)
+        BreadcrumbHeader(title = "Crear producto", onBack = onBack)
 
         Column(
             modifier = Modifier
@@ -1551,7 +1561,7 @@ private fun CreateItemSubView(
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Crear artículo nuevo",
+                    text = "Crear producto nuevo",
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
@@ -1581,7 +1591,7 @@ private fun CreateItemSubView(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Agregar variante a un artículo existente",
+                        text = "Agregar variante a un producto existente",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1751,7 +1761,7 @@ private fun SavedCartCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "${cart.items.size} artículo${if (cart.items.size == 1) "" else "s"}",
+                text = "${cart.items.size} producto${if (cart.items.size == 1) "" else "s"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

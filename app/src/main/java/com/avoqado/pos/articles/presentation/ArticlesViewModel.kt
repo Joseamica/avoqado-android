@@ -318,7 +318,7 @@ class ArticlesViewModel @Inject constructor(
                 }.toString()
                 val success = repository.createProduct(payload)
                 Log.d(TAG, if (success) "✅ Product created" else "❌ Product creation failed")
-                if (success) _lastSaveSuccess.value = "¡Artículo creado!"
+                if (success) _lastSaveSuccess.value = "¡Producto creado!"
                 onResult(success)
                 if (!success && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError("No se pudo guardar. Intenta de nuevo.")
@@ -375,7 +375,7 @@ class ArticlesViewModel @Inject constructor(
                 }.toString()
                 val success = repository.updateProduct(productId, payload)
                 Log.d(TAG, if (success) "✅ Product $productId updated" else "❌ Product update failed")
-                if (success) _lastSaveSuccess.value = "¡Artículo actualizado!"
+                if (success) _lastSaveSuccess.value = "¡Producto actualizado!"
                 onResult(success)
                 if (!success && repository.errorMessage.value.isNullOrBlank()) {
                     repository.setError("No se pudo guardar. Intenta de nuevo.")
@@ -390,7 +390,7 @@ class ArticlesViewModel @Inject constructor(
         if (sinPermiso(AccionDeArticulos.ELIMINAR_PRODUCTO)) return
         viewModelScope.launch {
             val success = repository.deleteProduct(productId)
-            if (success) _lastSaveSuccess.value = "¡Artículo eliminado!"
+            if (success) _lastSaveSuccess.value = "¡Producto eliminado!"
         }
     }
 
@@ -1104,7 +1104,7 @@ private fun enCentavos(precio: Double): Boolean = kotlin.math.abs(precio * 100 -
  */
 internal fun avisoDeListaNegada(seccion: ArticleSection, puedeCrear: Boolean): String {
     val (lasCosas, crear) = when (seccion) {
-        ArticleSection.PRODUCTS -> "los artículos" to "crear artículos"
+        ArticleSection.PRODUCTS -> "los productos" to "crear productos"
         ArticleSection.CATEGORIES -> "las categorías" to "crear categorías"
         ArticleSection.MODIFIERS -> "los modificadores" to "crear modificadores"
         ArticleSection.DISCOUNTS -> "los descuentos" to "crear descuentos"

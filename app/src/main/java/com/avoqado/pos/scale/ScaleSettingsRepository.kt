@@ -16,7 +16,7 @@ class ScaleSettingsRepository @Inject constructor(
         val venueId = secureStorage.venueId
             ?: throw AreaTicketException(
                 code = "VENUE_REQUIRED",
-                message = "Selecciona un local antes de conectar una báscula.",
+                message = "Selecciona una sucursal antes de conectar una báscula.",
                 retryable = false,
             )
         val envelope = api.getScaleSettings(venueId)

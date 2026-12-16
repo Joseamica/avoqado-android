@@ -1,7 +1,9 @@
 package com.avoqado.pos.pos.presentation.scanner
 
 import android.Manifest
+import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.camera2.CameraManager
 import android.util.Log
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -65,11 +67,23 @@ import java.util.concurrent.Executors
 /** Cómo abre el escáner: con el lector integrado de Sunmi (cámara apagada), con la cámara, o sin cámara (Ajustes › Escáner). */
 internal enum class ArranqueDelEscaner { CAMARA, LECTOR_INTEGRADO, MANUAL }
 
-internal fun arranqueDelEscaner(lectorIntegrado: Boolean, escanerConCamara: Boolean): ArranqueDelEscaner = when {
+internal fun arranqueDelEscaner(
+    lectorIntegrado: Boolean,
+    escanerConCamara: Boolean,
+    hayCamara: Boolean = true,
+): ArranqueDelEscaner = when {
     lectorIntegrado -> ArranqueDelEscaner.LECTOR_INTEGRADO
-    escanerConCamara -> ArranqueDelEscaner.CAMARA
+    escanerConCamara && hayCamara -> ArranqueDelEscaner.CAMARA
     else -> ArranqueDelEscaner.MANUAL
 }
+
+/**
+ * ¿Este aparato tiene cámara? La Sunmi D3 no, y el escáner le pedía el permiso y dejaba el fondo en negro (hz:f28a005c:D7). Sólo es
+ * «no» si el aparato no la declara Y Android no ve ninguna: una cámara USB conectada cuenta, y ante la duda se queda como siempre.
+ */
+fun hayCamara(context: Context): Boolean =
+    context.packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY) ||
+        runCatching { context.getSystemService(CameraManager::class.java).cameraIdList.isNotEmpty() }.getOrDefault(true)
 
 @OptIn(ExperimentalGetImage::class)
 @Composable
@@ -100,7 +114,10 @@ fun BarcodeScannerView(
         )
     }
     val escanerConCamara = com.avoqado.pos.settings.domain.LocalAjustesDelAparato.current.escanerConCamara
-    var usarCamara by remember { mutableStateOf(arranqueDelEscaner(lectorIntegrado, escanerConCamara) == ArranqueDelEscaner.CAMARA) }
+    val tieneCamara = remember { hayCamara(context) }
+    var usarCamara by remember {
+        mutableStateOf(arranqueDelEscaner(lectorIntegrado, escanerConCamara, tieneCamara) == ArranqueDelEscaner.CAMARA)
+    }
     var hasScanned by remember { mutableStateOf(false) }
     var manualCode by remember { mutableStateOf("") }
 
@@ -131,7 +148,7 @@ fun BarcodeScannerView(
 
     Box(modifier = Modifier.fillMaxSize().background(Color.Black)) {
         if (!usarCamara) {
-            LectorListo(onUsarCamara = { usarCamara = true }, onDismiss = onDismiss, conBotonNaranja = lectorIntegrado)
+            LectorListo(onUsarCamara = { usarCamara = true }.takeIf { tieneCamara }, onDismiss = onDismiss, conBotonNaranja = lectorIntegrado)
         } else if (hasCameraPermission) {
             // Camera preview with barcode analysis
             val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
@@ -352,7 +369,7 @@ fun BarcodeScannerView(
                 )
                 // Ajustes › Escáner con la cámara apagado: la salida a la cámara, junto al título: el teclado ni el poco alto la
                 // tapan (Codex código r1 #3 y r2 #4).
-                if (!usarCamara && !lectorIntegrado) {
+                if (!usarCamara && !lectorIntegrado && tieneCamara) {
                     androidx.compose.material3.TextButton(onClick = { usarCamara = true }) { Text("Usar cámara") }
                 }
             }
@@ -378,10 +395,11 @@ fun BarcodeScannerView(
 
 /**
  * Cámara apagada: con lector integrado, lee con el botón naranja y el código llega por el aviso de Sunmi. Sin él (Ajustes › Escáner
- * con la cámara apagado), sólo la X: la entrada de arriba recibe la pistola o el teclado y trae «Usar cámara».
+ * con la cámara apagado, o un aparato sin cámara), sólo la X: la entrada de arriba recibe la pistola o el teclado y, si hay
+ * cámara, trae «Usar cámara».
  */
 @Composable
-private fun LectorListo(onUsarCamara: () -> Unit, onDismiss: () -> Unit, conBotonNaranja: Boolean) {
+private fun LectorListo(onUsarCamara: (() -> Unit)?, onDismiss: () -> Unit, conBotonNaranja: Boolean) {
     Box(modifier = Modifier.fillMaxSize()) {
         Box(
             modifier = Modifier
@@ -420,7 +438,7 @@ private fun LectorListo(onUsarCamara: () -> Unit, onDismiss: () -> Unit, conBoto
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                 )
-                PrimaryButton(text = "Usar cámara", onClick = onUsarCamara)
+                onUsarCamara?.let { PrimaryButton(text = "Usar cámara", onClick = it) }
             }
         }
     }
