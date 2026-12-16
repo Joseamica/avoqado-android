@@ -3069,9 +3069,11 @@ class PaymentFlowViewModel @Inject constructor(
         _printResult.value = null
         viewModelScope.launch {
             try {
-                // La terminal no imprime una lista de pagos: con varios va el ticket de este cobro.
-                val papel = conElReciboFinal(receipt).takeIf { it.pagos == null } ?: receipt
                 if (!dueñaDeLaImpresion() || secureStorage.venueId != venueId) return@launch
+                // La terminal no imprime una lista de pagos: con varios va el ticket de este cobro. Ya pedido, el papel sale aunque mientras
+                // se espera la relectura empiece otra venta (Codex r2 #1); si cambiaron de sucursal, no.
+                val papel = conElReciboFinal(receipt).takeIf { it.pagos == null } ?: receipt
+                if (secureStorage.venueId != venueId) return@launch
                 val resultado = terminalPaymentService.printReceiptOnTerminal(
                     terminalId = terminalId,
                     receipt = papel,
