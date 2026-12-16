@@ -63,7 +63,7 @@ fun buildRepeatedTableLines(items: List<OrderDetailItem>, categoriaDe: (productI
     require(items.none { it.orderPromotionId != null }) { "Este tiempo incluye un combo. Elige el paquete completo desde Combos para conservar su precio." }
     return items.mapNotNull { item ->
         val productId = item.productId ?: return@mapNotNull null
-        CartItem(type = CartItemType.ProductItem(productId), name = item.productName ?: "Artículo",
+        CartItem(type = CartItemType.ProductItem(productId), name = item.productName ?: "Producto",
             unitPrice = kotlin.math.round(item.unitPrice * 100).toInt(), quantity = item.quantity,
             selectedModifiers = item.modifiers.map {
                 com.avoqado.pos.pos.data.model.SelectedModifier("", "", it.id, it.name, kotlin.math.round(it.price * 100).toInt(), note = it.notes)
@@ -71,6 +71,14 @@ fun buildRepeatedTableLines(items: List<OrderDetailItem>, categoriaDe: (productI
             itemNote = item.notes, serviceCourse = item.serviceCourse, categoryId = categoriaDe(productId))
     }
 }
+
+/** Lo que «Repetir» copia de un renglón que sigue en la cola, como si ya estuviera en la cuenta: sin su cortesía ni sus rebajas. */
+fun comoRenglonDeLaCuenta(line: com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine) = OrderDetailItem(
+    id = line.item.id, productId = (line.item.type as? CartItemType.ProductItem)?.productId, productName = line.item.name,
+    quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, notes = line.item.itemNote,
+    modifiers = line.item.selectedModifiers.map { OrderDetailModifier(it.modifierId, it.modifierName, it.priceInCents / 100.0, it.note) },
+    serviceCourse = line.item.serviceCourse, orderPromotionId = line.item.promotionInstanceId,
+)
 
 fun kitchenCourseLabel(snapshot: com.avoqado.pos.pos.data.model.ServiceCourseSnapshot?, legacy: String?): String? =
     if (snapshot?.kind == "IMMEDIATE" && snapshot.label == "Inmediato") null else snapshot?.label ?: legacy

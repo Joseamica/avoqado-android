@@ -20,6 +20,8 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.pos.data.model.Product
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -53,7 +55,28 @@ private data class ApiEnvelope<T>(val success: Boolean = true, val data: T)
 private data class CustomerBalanceEnvelope(
     val success: Boolean = true,
     val purchases: List<CreditPurchaseBalance> = emptyList(),
+    /** hz:e681e423:D2: paquetes que la clienta ya compró hasta su máximo. Null = servidor viejo que no lo manda. */
+    val packsAtLimit: List<String>? = null,
+    /** El servidor no pudo revisar el máximo (Codex r4 #5): no se sabe si ya lo compró. */
+    val packsAtLimitUnknown: Boolean? = null,
 )
+
+/**
+ * El saldo de la clienta y los paquetes que ya no puede comprar (su máximo). Un servidor viejo no lo dice: conjunto vacío, se vende
+ * como antes. Null = el servidor no pudo revisarlo: la ficha no vende uno con máximo.
+ */
+data class SaldoDelCliente(
+    val compras: List<CreditPurchaseBalance>,
+    val paquetesEnSuMaximo: Set<String>?,
+)
+
+private val jsonDelSaldo = Json { ignoreUnknownKeys = true }
+
+internal fun saldoDeRespuesta(body: String): SaldoDelCliente {
+    val sobre = jsonDelSaldo.decodeFromString(CustomerBalanceEnvelope.serializer(), body)
+    val enSuMaximo = if (sobre.packsAtLimitUnknown == true) null else sobre.packsAtLimit.orEmpty().toSet()
+    return SaldoDelCliente(sobre.purchases, enSuMaximo)
+}
 
 /** Lo que contestó el servidor al entregar un paquete. `code` null = no hubo respuesta. */
 data class RespuestaDeEntrega(val code: Int?, val mensaje: String?)
@@ -265,7 +288,7 @@ class ArticlesRepository @Inject constructor(
     suspend fun fetchProducts(): Result<Unit> {
         val sello = selloDeEstaCarga()
         val turno = turnoDeProductos.incrementAndGet()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _products.value.isEmpty()
 
@@ -420,7 +443,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchCategories(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _categories.value.isEmpty()
 
@@ -538,7 +561,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchModifierGroups(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = modifierBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _modifierGroups.value.isEmpty()
 
@@ -726,7 +749,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchDiscounts(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _discounts.value.isEmpty()
 
@@ -843,7 +866,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchCoupons(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _coupons.value.isEmpty()
 
@@ -966,7 +989,7 @@ class ArticlesRepository @Inject constructor(
      */
     suspend fun fetchCreditPacks(background: Boolean = true): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val url = creditPackBaseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         // Refresh de fondo silencioso: sin skeleton encima de datos buenos (spec refresco §6).
         _isLoading.value = _creditPacks.value.isEmpty()
 
@@ -1095,7 +1118,7 @@ class ArticlesRepository @Inject constructor(
     suspend fun fetchCustomerCredits(
         customerId: String,
         background: Boolean = false,
-    ): List<CreditPurchaseBalance>? {
+    ): SaldoDelCliente? {
         val url = baseUrl() ?: return null
         return try {
             val request = Request.Builder()
@@ -1105,12 +1128,17 @@ class ArticlesRepository @Inject constructor(
                 .build()
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
-                json.decodeFromString(CustomerBalanceEnvelope.serializer(), body).purchases
+                saldoDeRespuesta(body)
             } else {
                 Log.e(TAG, "❌ fetchCustomerCredits error: HTTP $code")
                 null
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            // Codex r4 #2: la carga cancelada (se abrió otra clienta o «Vender») no es «sin respuesta» y no debe escribir nada.
+            throw e
         } catch (e: Exception) {
+            // Codex r5 #2: OkHttp sigue corriendo tras cancelar; si después falla la red, la carga sigue siendo cancelada.
+            currentCoroutineContext().ensureActive()
             Log.e(TAG, "❌ fetchCustomerCredits exception: ${e.message}", e)
             null
         }
@@ -1226,7 +1254,7 @@ class ArticlesRepository @Inject constructor(
 
     suspend fun fetchProductOptions(): Result<Unit> {
         val sello = selloDeEstaCarga()
-        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val venueId = secureStorage.venueId ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
         val url = "${ApiConstants.BASE_URL}/mobile/venues/$venueId/product-options"
         _isLoading.value = _productOptions.value.isEmpty()
 

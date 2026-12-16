@@ -441,7 +441,7 @@ fun TablesScreen(
         // otras, así que la decisión no puede ser implícita.
         AvoqadoDialog(
             title = "Unir ${seleccionDelDialogo.size} cuentas",
-            description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus artículos pasan a ella, en una sola cuenta.",
+            description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus productos pasan a ella, en una sola cuenta.",
             onDismiss = { showBulkUnir = false },
         ) {
             Column {
@@ -494,10 +494,10 @@ fun TablesScreen(
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
+                var enCola = 0
                 var sinConfirmar: Throwable? = null
-                viewModel.bulkCortesia(selectedOccupied, reason, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
-                    val msg = "$ok cuentas de cortesía" + (if (fail > 0) ", $fail fallaron" else "")
-                    viewModel.avisoDeLote(msg, fail, 0, sinConfirmar)
+                viewModel.bulkCortesia(selectedOccupied, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
+                    viewModel.avisoDeLote(textoDeCortesiaLote(ok, enCola, fail), fail, enCola, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -632,6 +632,11 @@ fun TablesScreen(
 /** D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». */
 internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int): String =
     listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
+/** hz:95925cb6:D2: el resultado de «Cortesía» en lote; lo encolado sin red se cuenta aparte, nunca como cortesía ya dada. */
+internal fun textoDeCortesiaLote(ok: Int, enCola: Int, fail: Int): String =
+    listOfNotNull("$ok cuentas de cortesía".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
 
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
@@ -1179,12 +1184,19 @@ internal fun CortesiaDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
     }
 }
+
+/**
+ * El motivo se GUARDA con su frase histórica (el historial y las apps viejas la conocen), pero se lee
+ * con el glosario: «artículo» ya no se dice en pantalla (hz:a08efaeb:D7, Codex r2).
+ */
+internal fun etiquetaDelMotivo(motivo: String): String =
+    if (motivo == "El artículo ya no está disponible") "El producto ya no está disponible" else motivo
 
 /** Motivos de un renglón ya enviado: primero los de anular, luego los de regalar (Square: lo enviado se anula o se regala). */
 internal val MOTIVOS_DE_RENGLON_ENVIADO = listOf(
@@ -1277,7 +1289,7 @@ internal fun RenglonEnviadoDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -1333,7 +1345,7 @@ internal fun AnularCuentaDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }

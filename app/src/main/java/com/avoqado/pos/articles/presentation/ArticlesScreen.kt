@@ -128,7 +128,7 @@ private fun TabletArticlesLayout(
                 CircleBackButton(onClick = onDismiss)
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 Text(
-                    text = "Artículos",
+                    text = "Catálogo",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -241,7 +241,7 @@ private fun PhoneArticlesLayout(
                 CircleBackButton(onClick = onDismiss)
                 Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
                 Text(
-                    text = "Artículos",
+                    text = "Catálogo",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -400,7 +400,7 @@ private fun SectionContent(
 
 /** El permiso se retiró con «Artículos» abierta y ya no queda nada que administrar: se dice, en vez de una pantalla vacía (D4). */
 internal const val TEXTO_SIN_NADA_QUE_ADMINISTRAR =
-    "Tu puesto ya no tiene permiso para cambiar nada en «Artículos». Pídeselo a quien administra el negocio."
+    "Tu puesto ya no tiene permiso para cambiar nada en «Catálogo». Pídeselo a quien administra el negocio."
 
 @Composable
 private fun SinNadaQueAdministrar() {

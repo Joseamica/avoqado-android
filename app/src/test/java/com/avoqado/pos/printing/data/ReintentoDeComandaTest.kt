@@ -8,6 +8,7 @@ import com.avoqado.pos.printing.routing.TicketPlan
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.mockk
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -89,6 +90,28 @@ class ReintentoDeComandaTest {
         assertEquals(EstadoDeComanda.Salio, estado)
         assertEquals(listOf(2_000L), esperas)
         assertEquals(2, printer.llamadas)
+    }
+
+    /** Codex r12 #2: la app puede morir mientras espera su turno; lo que ya salió no puede seguir apuntado como pendiente. */
+    @Test
+    fun `lo que falta queda guardado antes de esperar su turno`() = runTest {
+        val printer = mockk<ComandaPrinter> {
+            coEvery { printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+                fallo("Barra", planesQueFallaron = listOf(planBarra))
+        }
+        val sut = ReintentoDeComanda(printer, esperar = { }, reporteDeComandas = reporteDeComandasFalso())
+        val guardado = mutableListOf<List<String?>>()
+
+        val job = launch {
+            sut.insistir(
+                planes, config, "ORD-1", "Mesa 5", null, emptyMap(), turno = TurnoDeTiempo(mutableSetOf()),
+                alFaltar = { t -> guardado += t.planes.map { it.stationId } },
+            )
+        }
+        testScheduler.runCurrent() // nadie le da el turno: se queda esperando
+
+        assertEquals(listOf(listOf<String?>("st_cocina", "st_barra"), listOf<String?>("st_barra")), guardado)
+        job.cancel()
     }
 
     @Test

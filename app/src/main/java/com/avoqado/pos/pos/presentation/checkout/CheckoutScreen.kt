@@ -1497,7 +1497,6 @@ fun CheckoutScreen(
             com.avoqado.pos.giftcards.presentation.ConsultarSaldoScreen(
                 venueId = venue, ajustes = tarjetasViewModel.ajustesParaConsultar(venue), prueba = prueba,
                 hayVentaAbierta = paymentFlowViewModel.conductaDelSaldo.collectAsState().value.habilitada,
-                avisoSinCobrar = com.avoqado.pos.giftcards.domain.avisoDeSaldoConCombo(paymentFlowViewModel.conductaDelSaldo.collectAsState().value),
                 onCerrar = cerrarLaConsulta, onCobrarConEsta = cobrarConEsta@{ tarjeta ->
                     // D9 (Codex r1 #10): si otro abrió el cobro con la consulta abierta, no se le cambia la tarjeta ni el saldo.
                     if (cartViewModel.avisarSiElCobroEstaAbierto()) { consultaDeTarjeta = null; return@cobrarConEsta }
@@ -1802,6 +1801,8 @@ fun CheckoutScreen(
                     // cartilla, que es justo lo que el cliente vino a buscar.
                     val c = result.card.customer
                     if (c != null) {
+                        // hz:a029cb6b:D26 (Codex r4 #1): con «Falta el motivo…» abierta, otra clienta no hereda la tarjeta de regalo elegida.
+                        if (!showPaymentFlow && clienteAlEscanear != null && c.id != clienteAlEscanear) tarjetaPreseleccionada = null
                         val nombre = listOfNotNull(c.firstName, c.lastName)
                             .filter { it.isNotBlank() }
                             .joinToString(" ")
@@ -2005,8 +2006,6 @@ fun CheckoutScreen(
                                 text = com.avoqado.pos.loyalty.data.textoDelBotonDelPremio(p, premios),
                                 onClick = {
                                     cartViewModel.setPendingStampReward(p.comoPremioPorAplicar())
-                                    // Dirección A (hz:ca384958:D3): un combo no se cobra con tarjeta de regalo; la elegida se suelta.
-                                    if (com.avoqado.pos.loyalty.data.esCombo(p.parts)) tarjetaPreseleccionada = null
                                     scannedCustomerCard = null
                                 },
                                 fullWidth = true,
@@ -2449,6 +2448,8 @@ fun CheckoutScreen(
                 onPaymentCommitted = { completion ->
                     if (completion.conSaldo) {
                         cuentaConSaldoPendiente = completion.orderId?.takeIf { completion.remainingBalanceCents > 0 }
+                        // hz:86fd7984:D1: pagada completa con saldo, la venta sugerida también cuenta; un abono todavía no.
+                        if (completion.remainingBalanceCents == 0) completion.orderId?.let { upsellViewModel.onOrderPaid(it) }
                         return@PaymentFlowScreen
                     }
                     // 🔴 DINERO. Quedó saldo ⇒ la venta SIGUE VIVA contra la MISMA
@@ -2889,7 +2890,7 @@ fun CheckoutScreen(
             title = "¿Vaciar carrito?",
             description = if (cartState.reservationId != null)
                 "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."
-            else "Se quitarán todos los artículos del carrito.",
+            else "Se quitarán todos los productos del carrito.",
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {
@@ -3423,7 +3424,7 @@ private fun CartItemDetailContent(
             Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "Nota del artículo",
+                    text = "Nota del producto",
                     style = MaterialTheme.typography.bodyMedium,
                 )
                 item.itemNote?.let { note ->

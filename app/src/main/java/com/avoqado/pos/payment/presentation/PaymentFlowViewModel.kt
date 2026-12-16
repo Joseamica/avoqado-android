@@ -4673,8 +4673,7 @@ class PaymentFlowViewModel @Inject constructor(
             mesaDelCobro != null,desdeCuentasDeSaldo,id != null,pendiente,
             rolesDeSaldo?.canReadGiftCards == true,rolesDeSaldo?.hasVenuePermission("orders:create") == true),
             origenDelCobro, cobroDeLaBandeja?.esFolio == true)
-        // Dirección A (hz:ca384958:D3, Codex rumbo A r2 #4): con un combo, la tarjeta de regalo está apagada; todas las puertas pasan aquí.
-        return sinComboConSaldo(conductaDeSaldoDeLaMesa(fila, estadoDeLaCuenta.value), cart.comboQueAplica || ventaConCombo)
+        return conductaDeSaldoDeLaMesa(fila, estadoDeLaCuenta.value)
     }
 
     internal fun conductaDeSaldoDeLaMesa(fila: ConductaDeTarjeta, cuenta: EstadoDeLaCuenta?): ConductaDeTarjeta =
@@ -4749,8 +4748,7 @@ class PaymentFlowViewModel @Inject constructor(
         try {
             val fila = conductaDeSaldo()
             if (!puedeEnviar()) return sinEnviar
-            if (!fila.habilitada || bloquearCobroMixto())
-                return DesenlaceDeCobro.NoSalio(avisoDeSaldoConCombo(fila) ?: fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
+            if (!fila.habilitada || bloquearCobroMixto()) return DesenlaceDeCobro.NoSalio(fila.motivo ?: TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 .also { resultadoDeSaldo.value = it }
             // Fase 2 (hz:ca384958:D3): con un combo, sólo la deuda completa (un solo pago).
             if (unSoloPagoPorCombo() && montoCents != currentBaseAmount())
@@ -4793,6 +4791,8 @@ class PaymentFlowViewModel @Inject constructor(
                 val vaciar = vaciarDeSaldo ?: return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_PREPARAR_EL_COBRO)
                 val payload = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(buildOrderRequest(snapshot),selectedStaffId(),attachedCustomerId,
                     orderType=snapshot.orderType,stampRewardId=snapshot.pendingStampReward?.id?.takeIf { snapshot.premioAplica },
+                    // hz:a029cb6b:D26 (Codex r1 #3): los extras que vio la clienta, con la misma condición que la cotización del combo.
+                    preciosDeExtras=snapshot.desgloseDelCombo != null && com.avoqado.pos.pos.data.model.renglonesCompletos(snapshot),
                     // Rumbo A (A5): con un combo, el importe de su cotización vigente (`comboSinCotizarSale` lo garantiza arriba).
                     stampRewardExpectedDiscount=snapshot.stampRewardCents,stampRewardExpectedZeroExplicit=true,
                     stampRewardVersion=snapshot.pendingStampReward?.takeIf { snapshot.premioAplica }?.versionSiEsCombo(),
@@ -4832,14 +4832,14 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /**
-     * Fase 2 (hz:ca384958:D3): el saldo de una venta con combo no se cobró y el premio sigue (`STAMP_COMBO_ONE_PAYMENT`, o Codex r2 #1:
-     * el SERVIDOR no tiene el cobro de la llave). Se dice su texto y el flujo sale al carrito con el premio: la pantalla cierra la hoja
-     * al ver `debeSalir` (Codex r2 #3). Rumbo A (A3): si no, una venta restaurada en este cobro, que nace sin cotización, también sale
-     * con el texto del desenlace. null = no es ese caso.
+     * Fase 2 (hz:ca384958:D3): el saldo de una venta con combo no se cobró y el premio sigue (`STAMP_COMBO_ONE_PAYMENT`: la caja ya
+     * garantizó un solo pago, así que lo que cambió es el total, D26; o Codex r2 #1: el SERVIDOR no tiene el cobro de la llave). Se dice
+     * su texto y el flujo sale al carrito con el premio: la pantalla cierra la hoja al ver `debeSalir` (Codex r2 #3). Rumbo A (A3): si
+     * no, una venta restaurada en este cobro, que nace sin cotización, también sale con el texto del desenlace. null = no es ese caso.
      */
     private fun salidaDelComboConSaldo(r: DesenlaceDeCobro): DesenlaceDeCobro? {
         val texto = when ((r as? DesenlaceDeCobro.Rechazado)?.codigo) {
-            "STAMP_COMBO_ONE_PAYMENT" -> com.avoqado.pos.pos.data.model.COMBO_UN_SOLO_PAGO
+            "STAMP_COMBO_ONE_PAYMENT" -> com.avoqado.pos.loyalty.data.COMBO_TOTAL_CAMBIO
             com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.COMBO_NO_SALIO -> (r as DesenlaceDeCobro.Rechazado).texto
             else -> {
                 // El SERVIDOR probó que no se cobró y devolvió la venta: su texto («saldo insuficiente»…) va al carrito.
@@ -5866,11 +5866,16 @@ class PaymentFlowViewModel @Inject constructor(
                 selectedTender = null
             }
             is com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender -> {
+                // El server RECHAZA tip>0 en un tipo sin propina; no le mandamos una venta que sabemos que va a rebotar. Pero la propina
+                // sólo se quita si la cajera ya lo aceptó (D27): sin eso no se registra ni se borra nada.
+                if (cuenta == null && !choice.option.captureTip && currentTipCents > 0) {
+                    if (!choice.sinPropina) return
+                    // El total que puso el SERVIDOR (cupón, promoción, premio) ya la trae: sin restarla se registraría como venta.
+                    serverTotalOverrideCents = serverTotalOverrideCents?.let { currentBaseAmount() }
+                    currentTipCents = 0
+                }
                 manualMethod = null
                 selectedTender = choice.option
-                // El server RECHAZA tip>0 en un tipo sin propina; no le mandamos
-                // una venta que sabemos que va a rebotar.
-                if (cuenta == null && !choice.option.captureTip) currentTipCents = 0
             }
         }
         selectedMethod = PaymentMethod.CASH
@@ -7609,7 +7614,9 @@ class PaymentFlowViewModel @Inject constructor(
                                     val totalCambiado = correccionDelRechazo(error, cart, porFuera)
                                     if (totalCambiado != null) {
                                         // Codex r6 #1: `total` es lo que dijo la hoja («Se registra $110.00») y lo que transfirió el cliente, con su propina.
-                                        guardarTotalCambiado(totalCambiado, cart, total.takeIf { porFuera }, tipCapturado)
+                                        // D27 (Codex r3 #2): el vale que entra al cajón también lo entregó ya el cliente: no es `porFuera`, pero se dice.
+                                        val yaPago = manualCapturado != null || tenderCapturado != null
+                                        guardarTotalCambiado(totalCambiado, cart, total.takeIf { yaPago }, tipCapturado)
                                         estrenarLlaveTrasRechazoDeOrden(error)
                                         if (generacion != paymentGeneration) cancelarLoCreadoTrasCancelar(orderId = null) else cerrarCobroPorTotalCambiado()
                                         return@fold
@@ -9805,6 +9812,8 @@ class PaymentFlowViewModel @Inject constructor(
         val cuentaPorReleer = (cuentaQueSeLiquida?.detalle?.id ?: createdOrderId?.takeIf { continuaVentaPartida && !cuentaDeTarjetas.value })
             ?.takeIf { reciboDeMesa == null && !esAbono && servidorLaTiene }
         val ordenDeLaComanda = createdOrderId
+        // hz:86fd7984:D3: el folio del ticket y de la pantalla de cocina, para que el papel de la comanda traiga el mismo.
+        val folioDeLaComanda = createdOrderNumber?.takeIf { it.isNotBlank() }
         val negocioDeLaComanda = secureStorage.venueId
         val venta = ventaEnCurso
 
@@ -9844,7 +9853,7 @@ class PaymentFlowViewModel @Inject constructor(
             // cliente enfrente. `PaymentFlowViewModelTest` fija que `state` llega a `Success`
             // aunque la comanda siga reintentando.
             if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta)
-            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, negocioDeLaComanda, venta, esAbono)
+            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, folioDeLaComanda, negocioDeLaComanda, venta, esAbono)
         }
     }
 
@@ -9870,7 +9879,7 @@ class PaymentFlowViewModel @Inject constructor(
         val categoriaPorProducto = productsRepository?.products?.value.orEmpty().associate { it.id to it.categoryId }
         val lineas = lineasDeCocinaDeLaCuenta(cuenta.detalle, categoriaPorProducto)
         if (lineas.isEmpty()) return
-        val orderNumber = cuenta.detalle.id.takeLast(4)
+        val orderNumber = cuenta.detalle.orderNumber.ifBlank { cuenta.detalle.id.takeLast(4) }
         try {
             // Codex r4 #6: con tiempos, por el mismo camino que el carrito (un tiempo retenido no sale en papel hasta liberarlo).
             val porTiempo = com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas)
@@ -9926,6 +9935,8 @@ class PaymentFlowViewModel @Inject constructor(
         origenDelFolio: String?,
         /** La orden, el negocio y la venta de ESTA comanda, fotografiados antes de lanzarla (Codex r10 #3). */
         orderId: String?,
+        /** El folio del SERVIDOR; null = venta sin red (todavía no tiene) o una respuesta que no lo trajo. */
+        folio: String?,
         venueId: String?,
         venta: Int,
         /** D6 de Flautas: el cobro fue un abono conocido (el servidor aún no arma la comanda de pantalla). */
@@ -9936,7 +9947,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         // Sin productos reales (venta de importe libre) no hay comanda que mandar.
         if (realItems.isEmpty()) return
-        val orderNumber = orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}"
+        val orderNumber = folio ?: orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}"
 
         // PRINT_STATIONS — el disparo POST-PAGO del mostrador. La secuencia (refrescar config →
         // rutear → imprimir CON REINTENTO, o el ticket legado si el venue no tiene estaciones)

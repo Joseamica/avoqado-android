@@ -130,7 +130,7 @@ class ComandaDispatcherTest {
         )
     }
 
-    // MARK: - hz:d97109a2:D3: sin estaciones, sólo las ventas del POS salen en cada impresora de cocina
+    // MARK: - hz:d97109a2:D3 y D7: sin estaciones, todo sale en cada impresora de cocina
 
     private suspend fun copiasPedidas(omitirSinComanda: Boolean, callarSinCocina: Boolean? = null): Map<String?, Int> {
         val copias = slot<Map<String?, Int>>()
@@ -144,10 +144,10 @@ class ComandaDispatcherTest {
     }
 
     @Test
-    fun `D3 la venta del POS se reparte y en linea o reparto piden una sola hoja, como siempre`() = runTest {
+    fun `D7 la venta del POS, el pedido en linea y el reparto se reparten igual, sin pedir una sola hoja`() = runTest {
         assertEquals("venta del POS", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = true))
-        assertEquals("pedido en línea", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = false))
-        assertEquals("reparto", mapOf<String?, Int>(null to 1), copiasPedidas(omitirSinComanda = true, callarSinCocina = false))
+        assertEquals("pedido en línea", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = false))
+        assertEquals("reparto", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = true, callarSinCocina = false))
         every { printConfigRepository.getCurrentConfig() } returns conEstaciones
         assertEquals("con estaciones, lo de siempre", emptyMap<String?, Int>(), copiasPedidas(omitirSinComanda = false))
     }
@@ -1984,11 +1984,11 @@ class ComandaDispatcherTest {
         assertEquals("la fila la rescata: UNA hoja de RESPALDO", listOf("st_barra" to true), cocina.hojas)
     }
 
-    /** #5: la libreta descarta la comanda por la hora: la caja la guardó con el reloj adelantado (hora futura) o hace más de 8 h. */
+    /** #5: la libreta descarta la comanda por la hora: la caja la guardó con el reloj adelantado más de una hora o hace más de 8 h. */
     @Test
     fun `P1 D28 si la libreta descarta la comanda por la hora, la fila conserva su papel y sale UNA hoja de RESPALDO`() = runTest {
         val ahora = System.currentTimeMillis()
-        for (guardadaEn in listOf(ahora + 5 * 60_000L, ahora - 9L * 60 * 60 * 1_000)) {
+        for (guardadaEn in listOf(ahora + 2L * 60 * 60 * 1_000, ahora - 9L * 60 * 60 * 1_000)) {
             val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
             cocina.despachar(guardadaEn = guardadaEn)
             cocina.impresoraPrendida = true
