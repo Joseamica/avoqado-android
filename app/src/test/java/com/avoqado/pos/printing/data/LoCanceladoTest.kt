@@ -105,12 +105,12 @@ class LoCanceladoTest {
     }
 
     @Test
-    fun `lo que ya confirmo el servidor se respeta aunque luego se vaya el internet`() = runTest {
+    fun `P1 una respuesta vieja no quita nada, la cuenta pudo volver a abrirse`() = runTest {
         contesta("sync:r:1")
         val sut = LoCancelado(api)
         assertEquals(setOf("sync:r:1"), sut.de(trabajo(), ahora = 0))
         coEvery { api.comandasCanceladas(any(), any()) } throws IOException("sin red")
-        assertEquals(setOf("sync:r:1"), sut.de(trabajo(), ahora = 60_000))
+        assertEquals(emptySet<String>(), sut.de(trabajo(), ahora = 60_000))
     }
 
     @Test

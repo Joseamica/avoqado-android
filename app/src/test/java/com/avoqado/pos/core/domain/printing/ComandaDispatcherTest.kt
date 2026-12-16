@@ -2448,11 +2448,7 @@ class ComandaDispatcherTest {
 
     /** Codex r3 #1: quitan la única impresora de cocina mientras sale el recibo. La hoja se sigue debiendo y se avisa: no es una tienda. */
     @Test
-    fun `P1 quitar la impresora antes del primer intento no borra la hoja`() = runTest {
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
-            val planes = firstArg<List<TicketPlan>>()
-            ComandaPrinter.Result(planes.size, 0, planes.size, null, skippedStations = planes.map { "Cocina" }, skippedPlans = planes)
-        }
+    fun `P1 quitar la unica impresora mientras sale el recibo no borra la hoja`() = runTest {
         val disco = DiscoDePrueba()
         val avisos = mutableListOf<EstadoDeComanda>()
 
@@ -2462,32 +2458,32 @@ class ComandaDispatcherTest {
         assertEquals(false, (avisos.last() as EstadoDeComanda.NoSalio).sinImpresoraDeCocina)
     }
 
-    /** Codex r3 #1: con dos impresoras, quitar una no cambia lo que ya se debía: el primer intento manda lo apartado, con sus copias. */
+    /**
+     * Codex r2 #4, r3 #3, r4 #3 y #6: mientras sale el recibo llegan las estaciones (caja recién instalada, o la cocina que estaba
+     * inactiva). La comanda sale en la suya, y en disco queda UNA hoja, con ese destino: la de mientras era sólo un seguro.
+     */
     @Test
-    fun `P1 el primer intento manda lo mismo que se aparto`() = runTest {
-        conImpresoras(deCocina("k1", copias = 2), deCocina("k2"))
-        val planes = slot<List<TicketPlan>>()
-        val copias = slot<Map<String?, Int>>()
-        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), capture(copias), any(), any()) } returns
-            ComandaPrinter.Result(attempted = 2, printed = 2, skippedNoPrinter = 0, lastError = null)
+    fun `P1 a donde va la comanda se decide justo antes de imprimir`() = runTest {
+        for (alCobrar in listOf(sinEstaciones, soloEstacionInactiva)) {
+            every { printConfigRepository.getCurrentConfig() } returns alCobrar
+            val disco = DiscoDePrueba()
+            val enDisco = mutableListOf<List<String?>>()
+            val impresos = mutableListOf<String?>()
+            coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+                impresos += firstArg<List<TicketPlan>>().map { it.stationId }
+                enDisco += disco.alReabrir().map { it.planes.single().stationId }
+                ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+            }
 
-        cobrarYMientrasSaleElRecibo(DiscoDePrueba()) { conImpresoras(deCocina("k2")) }
+            cobrarYMientrasSaleElRecibo(disco) {
+                assertEquals("el seguro, por si la app se cierra", listOf("impresora:k1"), disco.alReabrir().single().planes.map { it.stationId })
+                every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+            }
 
-        assertEquals(listOf("impresora:k1", "impresora:k2"), planes.captured.map { it.stationId })
-        assertEquals(mapOf("impresora:k1" to 2, "impresora:k2" to 1), copias.captured)
-    }
-
-    /** Codex r3 #3: caja recién instalada, sin impresora propia. Las estaciones llegan mientras sale el recibo: la comanda sale en la suya. */
-    @Test
-    fun `P1 si las estaciones llegan mientras sale el recibo la comanda las usa`() = runTest {
-        conImpresoras()
-        val planes = slot<List<TicketPlan>>()
-        coEvery { comandaPrinter.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any(), any()) } returns
-            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
-
-        cobrarYMientrasSaleElRecibo(DiscoDePrueba()) { every { printConfigRepository.getCurrentConfig() } returns conEstaciones }
-
-        assertEquals("st_cocina", planes.captured.single().stationId)
+            assertEquals(listOf<String?>("st_cocina"), impresos)
+            assertEquals(listOf(listOf<String?>("st_cocina")), enDisco)
+            assertEquals(emptyList<TrabajoPendiente>(), disco.alReabrir())
+        }
     }
 
     /** Codex r3 #4: la copia de su sucursal no se deja leer y la caja ya cambió a otra: nunca sale por las estaciones de la otra. */

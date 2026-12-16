@@ -215,10 +215,11 @@ class ReplayDeEntregasKds @Inject constructor(
         // y DESPUÉS: la config en memoria podría ser ya la de la otra y el papel saldría en su cocina. Paridad con iOS.
         // (Codex r4 #3: la consulta a la tabla va ANTES del refresco; entre el refresco y el papel no hay otra espera.)
         if (!sigueVigente(venueId)) return
+        val canceladas = comandaDispatcher.canceladasDe(trabajo) // también espera: antes de la última revisión (hz:ffa5d034:D6)
         comandaDispatcher.refrescarConfig(venueId)
         if (comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)) return
         if (!sigueVigente(venueId)) return
-        when (val estado = comandaDispatcher.reintentar(trabajo, refrescar = false)) {
+        when (val estado = comandaDispatcher.reintentar(trabajo, refrescar = false, canceladas = canceladas)) {
             is EstadoDeComanda.Salio -> {
                 // Codex 3.6 (#1): una fila de RONDA no sabe si su folio tenía otros tiempos (uno ya en la pantalla, sin
                 // papel), y la marca esconde el folio ENTERO: sale en papel sin marca (duplicado, nunca pérdida).

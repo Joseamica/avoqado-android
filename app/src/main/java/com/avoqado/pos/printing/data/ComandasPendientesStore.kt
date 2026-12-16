@@ -347,9 +347,10 @@ class ComandasPendientesStore @Inject constructor(
         fun cerrar(estado: EstadoDeComanda): EstadoDeComanda {
             val hoja = apartado.get() ?: return estado
             val falta = (estado as? EstadoDeComanda.NoSalio)
-                // Nunca tuvo impresora: no hay qué reintentar. Sin trabajo por otra causa (tronó a media hoja) se conserva la completa.
-                ?.takeIf { it.trabajo != null || (it.causa != ReintentoDeComanda.CAUSA_SIN_IMPRESORA && !it.sinImpresoraDeCocina) }
-                ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = encabezado, marcha = marcha) ?: hoja) }
+                // Una estación que nunca tuvo impresora: no hay qué reintentar. Sin trabajo por otra causa (tronó a media hoja) se conserva la
+                // completa; también si la caja ya no tiene NINGUNA de cocina: al apartarla sí tenía, la quitaron mientras salía el recibo.
+                ?.takeIf { it.trabajo != null || it.causa != ReintentoDeComanda.CAUSA_SIN_IMPRESORA || it.sinImpresoraDeCocina }
+                ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = encabezado, marcha = marcha) ?: hoja, sinImpresoraDeCocina = false) }
             if (falta == null) soltarSi(hoja) else reemplazar(hoja, falta)
             return falta ?: estado
         }

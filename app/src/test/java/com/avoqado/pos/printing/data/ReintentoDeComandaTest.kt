@@ -448,33 +448,21 @@ class ReintentoDeComandaTest {
     }
 
     /**
-     * Codex r2 #5, D28 y r3 #2: la hoja de respaldo de una «sólo pantalla» tiene además la fila de su entrega, que la rescata (la
-     * pantalla, o papel en otra impresora); guardada aquí se lo taparía. Una estación con impresora Y pantalla no tiene fila, y un
-     * «¡MARCHAR!» tampoco: si la libreta las soltara, nadie las imprime.
+     * Codex r2 #5, D28 y r4 #2: la hoja que tiene además la fila de su entrega por WiFi se suelta: ésa la rescata, y guardada aquí se lo
+     * taparía. Sin fila, o en un «¡MARCHAR!», nadie más la imprime: se sigue debiendo.
      */
     @Test
-    fun `la libreta sólo suelta la hoja que su entrega por WiFi rescata`() = runTest {
-        val respaldo = StationInfo("st_barra", "Barra", respaldoLocal = true)
-        val conLasDos = StationInfo("st_barra", "Barra", printerId = "pr_2", hasKitchenDisplay = true)
-        suspend fun trabajoDe(barra: StationInfo, marcha: String?) = (queContesta(sinImpresora(planBarra to "Barra")).reintentar(
+    fun `la libreta solo suelta la hoja que de verdad tiene quien la rescate`() = runTest {
+        suspend fun queda(tieneFila: Boolean, marcha: String? = null) = (queContesta(sinImpresora(planBarra to "Barra")).reintentar(
             TrabajoPendiente(
-                planes = listOf(planBarra), config = PrintConfig(stations = listOf(barra)), orderNumber = "ORD-1", orderType = "En tienda",
+                planes = listOf(planBarra), config = config, orderNumber = "ORD-1", orderType = "En tienda",
                 serverName = null, comboNames = emptyMap(), venueId = null, orderId = null, marcha = marcha,
             ),
-            seDebia = true,
+            seDebia = true, laRescataSuFila = { tieneFila },
         ) as EstadoDeComanda.NoSalio).trabajo?.planes
-        assertEquals(null, trabajoDe(respaldo, marcha = null))
-        assertEquals(listOf(planBarra), trabajoDe(respaldo, marcha = "Postres"))
-        assertEquals(listOf(planBarra), trabajoDe(conLasDos, marcha = null))
-    }
-
-    /** Codex r3 #2: en el primer despacho no se suelta ninguna: al terminar sin ella, su fila se borraría y nadie la imprime. */
-    @Test
-    fun `el primer despacho no suelta la hoja que trono y perdio su impresora`() = runTest {
-        val barra = StationInfo("st_barra", "Barra", respaldoLocal = true)
-        val estado = queContesta(fallo("Barra", planesQueFallaron = listOf(planBarra)), sinImpresora(planBarra to "Barra"))
-            .insistir(listOf(planBarra), PrintConfig(stations = listOf(barra)), "ORD-1", "En tienda", null, emptyMap()) as EstadoDeComanda.NoSalio
-        assertEquals(listOf(planBarra), estado.trabajo?.planes)
+        assertEquals(null, queda(tieneFila = true))
+        assertEquals(listOf(planBarra), queda(tieneFila = false))
+        assertEquals(listOf(planBarra), queda(tieneFila = true, marcha = "Postres"))
     }
 }
 

@@ -52,6 +52,23 @@ class ReplayDeComandasPendientesTest {
     )
     private val fallo = EstadoDeComanda.NoSalio(listOf("Cocina"), "sin papel", "ORD-5", trabajo)
 
+    private fun queNoSabeDeCancelados() = mockk<ComandaDispatcher> {
+        coEvery { refrescarConfig(any()) } just Runs
+        coEvery { canceladasDe(any()) } returns emptySet()
+    }
+
+    /** Codex r4 #4: preguntar qué se canceló tarda hasta 2 s. Si en ese rato alguien toca «Ya la canté», la hoja ya no sale. */
+    @Test
+    fun `P1 lo que alguien cierra mientras se pregunta que se cancelo no se imprime`() = runTest {
+        val (store, _) = conPendiente()
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.canceladasDe(any()) } coAnswers { store.soltarSi(trabajo); emptySet() }
+
+        ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
+
+        coVerify(exactly = 0) { dispatcher.reintentar(any(), any(), any(), any(), any(), any()) }
+    }
+
     private fun conPendiente(): Pair<ComandasPendientesStore, AlmacenFalsoReplay> {
         val almacen = AlmacenFalsoReplay()
         val store = ComandasPendientesStore(almacen)
@@ -62,8 +79,8 @@ class ReplayDeComandasPendientesTest {
     @Test
     fun `cuando por fin sale, el pendiente se borra del aparato`() = runTest {
         val (store, almacen) = conPendiente()
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } returns EstadoDeComanda.Salio
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } returns EstadoDeComanda.Salio
 
         val estado = ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
 
@@ -79,8 +96,8 @@ class ReplayDeComandasPendientesTest {
     @Test
     fun `si sigue fallando, el pendiente se conserva para el siguiente intento`() = runTest {
         val (store, almacen) = conPendiente()
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } returns fallo
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } returns fallo
 
         ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
 
@@ -92,8 +109,8 @@ class ReplayDeComandasPendientesTest {
     fun `sin nada pendiente no molesta a la impresora`() = runTest {
         val store = ComandasPendientesStore(AlmacenFalsoReplay())
         var llamadas = 0
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers { llamadas++; EstadoDeComanda.Salio }
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers { llamadas++; EstadoDeComanda.Salio }
 
         assertNull(ReplayDeComandasPendientes(store, dispatcher).intentarAhora())
         assertEquals(0, llamadas)
@@ -110,8 +127,8 @@ class ReplayDeComandasPendientesTest {
         val (store, _) = conPendiente()
         val puerta = CompletableDeferred<Unit>()
         var envios = 0
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             envios++
             puerta.await()
             EstadoDeComanda.Salio
@@ -166,9 +183,9 @@ class ReplayDeComandasPendientesTest {
         val store = ComandasPendientesStore(almacen)
         store.guardar(falloDos)
         val enviados = mutableListOf<List<String?>>()
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
+        val dispatcher = queNoSabeDeCancelados()
         val visto = slot<TrabajoPendiente>()
-        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true) } coAnswers {
+        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             enviados += visto.captured.planes.map { it.stationId }
             soloBarra
         }
@@ -188,8 +205,8 @@ class ReplayDeComandasPendientesTest {
         val almacen = AlmacenFalsoReplay()
         val store = ComandasPendientesStore(almacen)
         store.guardar(falloDos)
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } returns soloBarra
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } returns soloBarra
 
         ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
 
@@ -210,8 +227,8 @@ class ReplayDeComandasPendientesTest {
         val t0 = System.currentTimeMillis() - 7L * 60 * 60 * 1000
         store.guardar(falloDos, ahora = t0)
         var llamadas = 0
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers { llamadas++; soloBarra }
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers { llamadas++; soloBarra }
 
         ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
 
@@ -233,8 +250,8 @@ class ReplayDeComandasPendientesTest {
         val store = ComandasPendientesStore(almacen)
         store.guardar(falloDos)
         var llamadas = 0
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             llamadas++
             EstadoDeComanda.NoSalio(listOf("Barra"), ReintentoDeComanda.CAUSA_SIN_IMPRESORA, "ORD-7", trabajo = null, algoSalio = true)
         }
@@ -255,8 +272,8 @@ class ReplayDeComandasPendientesTest {
         val almacen = AlmacenFalsoReplay()
         val store = ComandasPendientesStore(almacen)
         store.guardar(falloDos)
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             store.guardar(fallo) // la venta ORD-5 falla mientras se reimprime la ORD-7
             soloBarra
         }
@@ -320,8 +337,8 @@ class ReplayDeComandasPendientesTest {
         val almacen = AlmacenFalsoReplay()
         val store = ComandasPendientesStore(almacen)
         store.guardar(falloDos)
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             store.guardar(fallo)
             EstadoDeComanda.Salio
         }
@@ -342,8 +359,8 @@ class ReplayDeComandasPendientesTest {
         val nueveHoras = 9L * 60 * 60 * 1000
         store.guardar(falloDos, ahora = System.currentTimeMillis() - nueveHoras)
         var llamadas = 0
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers { llamadas++; EstadoDeComanda.Salio }
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers { llamadas++; EstadoDeComanda.Salio }
 
         assertNull(ReplayDeComandasPendientes(store, dispatcher).intentarAhora())
 
@@ -380,8 +397,8 @@ class ReplayDeComandasPendientesTest {
         store.guardar(venta(3))
         val salieron = mutableListOf<String>()
         val visto = slot<TrabajoPendiente>()
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             salieron += visto.captured.orderNumber
             EstadoDeComanda.Salio
         }
@@ -402,8 +419,8 @@ class ReplayDeComandasPendientesTest {
         store.guardar(venta(2))
         store.guardar(venta(3))
         val visto = slot<TrabajoPendiente>()
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             if (visto.captured.orderNumber == "ORD-2") venta(2) else EstadoDeComanda.Salio
         }
 
@@ -420,8 +437,8 @@ class ReplayDeComandasPendientesTest {
         store.guardar(venta(2))
         val salieron = mutableListOf<String>()
         val visto = slot<TrabajoPendiente>()
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             salieron += visto.captured.orderNumber
             if (visto.captured.orderNumber == "ORD-2") venta(2) else EstadoDeComanda.Salio
         }
@@ -447,8 +464,8 @@ class ReplayDeComandasPendientesTest {
         store.guardar(venta(2), ahora = casiOcho)
         val salieron = mutableListOf<String>()
         val visto = slot<TrabajoPendiente>()
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true) } coAnswers {
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(capture(visto), any(), any(), seDebia = true, canceladas = any()) } coAnswers {
             salieron += visto.captured.orderNumber
             Thread.sleep(3_000) // la impresora tarda: mientras, ORD-2 cumple 8 h
             venta(1)
@@ -466,9 +483,9 @@ class ReplayDeComandasPendientesTest {
         val store = ComandasPendientesStore(AlmacenFalsoReplay()).apply { cargar("venue-1") }
         store.guardar(venta(1))
         var llamadas = 0
-        val dispatcher = mockk<ComandaDispatcher>()
+        val dispatcher = queNoSabeDeCancelados()
         coEvery { dispatcher.refrescarConfig(any()) } coAnswers { store.yaLaCante(); Unit }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers { llamadas++; EstadoDeComanda.Salio }
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers { llamadas++; EstadoDeComanda.Salio }
 
         assertNull(ReplayDeComandasPendientes(store, dispatcher).intentarAhora())
 
@@ -485,9 +502,9 @@ class ReplayDeComandasPendientesTest {
         val store = ComandasPendientesStore(almacen).apply { cargar("venue-1") }
         store.guardar(venta(1))
         var llamadas = 0
-        val dispatcher = mockk<ComandaDispatcher>()
+        val dispatcher = queNoSabeDeCancelados()
         coEvery { dispatcher.refrescarConfig(any()) } coAnswers { store.cargar("venue-2"); Unit }
-        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true) } coAnswers { llamadas++; EstadoDeComanda.Salio }
+        coEvery { dispatcher.reintentar(any(), any(), any(), seDebia = true, canceladas = any()) } coAnswers { llamadas++; EstadoDeComanda.Salio }
 
         ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
 
@@ -505,12 +522,12 @@ class ReplayDeComandasPendientesTest {
         store.guardar(venta(1))
         store.guardar(venta(2))
         store.guardar(venta(3))
-        val dispatcher = mockk<ComandaDispatcher> { coEvery { refrescarConfig(any()) } just Runs }
-        coEvery { dispatcher.reintentar(any(), any(), false, seDebia = true) } returns EstadoDeComanda.Salio
+        val dispatcher = queNoSabeDeCancelados()
+        coEvery { dispatcher.reintentar(any(), any(), false, seDebia = true, canceladas = any()) } returns EstadoDeComanda.Salio
 
         ReplayDeComandasPendientes(store, dispatcher).intentarAhora()
 
         coVerify(exactly = 3) { dispatcher.refrescarConfig("venue-1") }
-        coVerify(exactly = 3) { dispatcher.reintentar(any(), any(), false, seDebia = true) }
+        coVerify(exactly = 3) { dispatcher.reintentar(any(), any(), false, seDebia = true, canceladas = any()) }
     }
 }

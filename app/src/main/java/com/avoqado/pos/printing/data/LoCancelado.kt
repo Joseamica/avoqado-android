@@ -6,7 +6,6 @@ import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
-import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -15,13 +14,11 @@ import javax.inject.Singleton
  * antes de imprimirla, para que la cocina no prepare algo que el cliente ya no espera.
  *
  * 🔴 Sólo quita lo que el servidor CONFIRMA cancelado. Sin internet, sin respuesta a tiempo o con un servidor que no lo sabe
- * contestar, la comanda sale completa, como siempre: es peor perder un platillo pedido que preparar uno de más.
+ * contestar, la comanda sale completa, como siempre: es peor perder un platillo pedido que preparar uno de más. Por eso tampoco se
+ * recuerda lo que contestó antes: un cobro tardío pudo volver a abrir esa cuenta (Codex r4 #1).
  */
 @Singleton
 class LoCancelado @Inject constructor(private val api: ApiService) {
-
-    /** Lo último que confirmó el servidor, por si la impresora vuelve justo cuando se fue el internet. Se va al cerrar la app. */
-    private val sabidas: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     /** Sin respuesta, las siguientes comandas de la misma pasada no esperan otra vez. */
     @Volatile private var noPreguntarHasta = 0L
@@ -29,24 +26,17 @@ class LoCancelado @Inject constructor(private val api: ApiService) {
     suspend fun de(trabajo: TrabajoPendiente, ahora: Long = System.currentTimeMillis()): Set<String> {
         val venueId = trabajo.venueId ?: return emptySet()
         val llaves = trabajo.planes.flatMap { plan -> plan.lines.flatMap { it.piezas.orEmpty().keys } }.toSet()
-        if (llaves.isEmpty()) return emptySet()
-        if (llaves.size <= TOPE_DE_LLAVES && ahora >= noPreguntarHasta) {
-            val canceladas = try {
-                withTimeoutOrNull(TOPE_MS) { api.comandasCanceladas(venueId, ComandasCanceladasRequest(llaves.toList())).data?.canceladas }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                Log.w(TAG, "No se pudo preguntar qué se canceló: ${e.message}")
-                null
-            }
-            if (canceladas == null) {
-                noPreguntarHasta = ahora + DESCANSO_MS
-            } else {
-                sabidas.removeAll(llaves)
-                sabidas.addAll(canceladas.filter { it in llaves })
-            }
+        if (llaves.isEmpty() || llaves.size > TOPE_DE_LLAVES || ahora < noPreguntarHasta) return emptySet()
+        val canceladas = try {
+            withTimeoutOrNull(TOPE_MS) { api.comandasCanceladas(venueId, ComandasCanceladasRequest(llaves.toList())).data?.canceladas }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w(TAG, "No se pudo preguntar qué se canceló: ${e.message}")
+            null
         }
-        return llaves.filterTo(mutableSetOf()) { it in sabidas }
+        if (canceladas == null) noPreguntarHasta = ahora + DESCANSO_MS
+        return canceladas.orEmpty().filterTo(mutableSetOf()) { it in llaves }
     }
 
     private companion object {

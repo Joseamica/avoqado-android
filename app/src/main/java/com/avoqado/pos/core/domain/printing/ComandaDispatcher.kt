@@ -40,7 +40,6 @@ import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.data.TurnoDeTiempo
 import com.avoqado.pos.printing.data.enCadaImpresoraDeCocina
 import com.avoqado.pos.printing.data.IMPRESORA_DE_LA_CAJA
-import com.avoqado.pos.printing.data.esImpresoraDeLaCaja
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.sin
 import com.avoqado.pos.printing.presentation.sinImpresoraDeCocina
@@ -204,32 +203,27 @@ class ComandaDispatcher @Inject constructor(
             pedidos.forEach { trono(it, e) }
             return@launch
         }
-        // A qué impresora va cada hoja se decide UNA vez, con esta config (Codex r2 #4 y #7), y el primer intento usa eso mismo (r3 #1):
-        // apartarla antes, con la guardada, dejaba la misma venta apuntada en dos destinos.
-        // ponytail: el refresco (1.5 s como mucho) queda fuera; si la app muere ahí, esa hoja no está.
-        var apartadas = apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
-        var guardadasAntes = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configDeLaRonda)
-        despuesDe?.join()
-        // Caja recién instalada: las estaciones pueden llegar mientras sale el recibo. Todavía no se imprime nada: se decide otra vez (r3 #3).
-        if (despuesDe != null && configCongelada == null && configDeLaRonda.stations.isEmpty()) {
-            val llego = laDeSuSucursal()
-            if (llego.stations.isNotEmpty()) {
-                configDeLaRonda = llego
-                apartadas = apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, llego)
-                guardadasAntes = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, llego)
-            }
+        if (despuesDe != null) {
+            // Cobrar: mientras salen el recibo y el cajón, la hoja ya está en disco por si la app se cierra. Es sólo un SEGURO: a qué
+            // impresora va se decide UNA vez, abajo, justo antes de imprimir, y eso lo reemplaza. Decidirlo aquí y usarlo después daba un
+            // hueco por cada cosa que cambiaba en medio (Codex r2 #4 y #7; r3 #1, #3 y #4; r4 #3, #5 y #6).
+            apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
+            despuesDe.join()
+            if (configCongelada == null) configDeLaRonda = laDeSuSucursal()
         }
-        val guardadas = guardadasAntes
+        // ponytail: el refresco de arriba (1.5 s como mucho) queda fuera; si la app muere ahí, esa hoja no está.
+        apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
+        val guardadasAntes = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configDeLaRonda)
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
         // borraría de la cocina. Esos folios no se marcan (papel Y pantalla: duplicado, nunca pérdida). Sin guardado previo no
         // se sabe qué folios comparten: con más de un tiempo, no se marca ninguno.
         val noMarcar: (String) -> Boolean = when {
-            guardadas != null -> guardadas.groupingBy { it.mensaje.sourceKey }.eachCount().filterValues { it > 1 }.keys::contains
+            guardadasAntes != null -> guardadasAntes.groupingBy { it.mensaje.sourceKey }.eachCount().filterValues { it > 1 }.keys::contains
             pedidos.size > 1 -> { _ -> true }
             else -> { _ -> false }
         }
-        suspend fun despacharTiempo(pedido: Pedido, apartada: HojaApartada?, turno: TurnoDeTiempo) {
+        suspend fun despacharTiempo(pedido: Pedido, turno: TurnoDeTiempo) {
             // I-2 de la revisión (ronda 1): sin esta guarda, un `dispatch` que revienta se llevaba entre pies a
             // TODOS los pedidos que seguían — el `for` moría ahí y el único rastro quedaba en el log del
             // `CoroutineExceptionHandler` de arriba. `dispatch` está documentado como que no lanza, pero
@@ -253,7 +247,6 @@ class ComandaDispatcher @Inject constructor(
                     noMarcar = noMarcar,
                     omitirSinComanda = pedido.omitirSinComanda,
                     alFaltar = pedido.hoja?.let { it::falta },
-                    apartada = apartada,
                     encabezado = pedido.encabezado,
                 )
                 if (estado == null) pedido.hoja?.cerrar(EstadoDeComanda.Salio) // sus pantallas acusaron: no debe papel
@@ -265,9 +258,9 @@ class ComandaDispatcher @Inject constructor(
         }
         val ocupadas = mutableSetOf<String>()
         supervisorScope {
-            val tiempos = pedidos.mapIndexed { i, pedido ->
+            val tiempos = pedidos.map { pedido ->
                 val turno = TurnoDeTiempo(ocupadas)
-                val tiempo = launch { try { despacharTiempo(pedido, apartadas.getOrNull(i), turno) } finally { turno.intentado.complete(Unit) } }
+                val tiempo = launch { try { despacharTiempo(pedido, turno) } finally { turno.intentado.complete(Unit) } }
                 turno.intentado.await()
                 turno to tiempo
             }
@@ -279,22 +272,12 @@ class ComandaDispatcher @Inject constructor(
         // Ya no hay despacho vivo de este lote: una fila guardada de antemano que su curso no reusó (la config cambió en
         // medio, o el curso tronó antes de empujar) se SUELTA para que el replay la decida — duplicado, nunca pérdida. Las
         // que su curso ya cerró no existen: soltarlas no toca nada.
-        guardadas?.let { entregaPorWifi?.soltar(it) }
+        guardadasAntes?.let { entregaPorWifi?.soltar(it) }
     }
-
-    /**
-     * Lo que quedó en disco de un [Pedido]: su primer intento manda ESTO, no lo que digan las impresoras un momento después.
-     *
-     * @param teniaImpresora la caja tenía una de cocina al apartarla, así que toda hoja tenía por dónde salir: si la quitan antes del
-     *   primer intento, se sigue debiendo.
-     */
-    class HojaApartada(val trabajo: TrabajoPendiente, val teniaImpresora: Boolean)
 
     /**
      * hz:ffa5d034:D2: las hojas de TODOS los [pedidos] quedan en disco antes del primer intento y sin esperar al recibo ni al cajón. Una
      * estación «sólo pantalla» no entra: su rescate es la fila de su entrega por WiFi ([guardarLaRonda]).
-     *
-     * @return lo apartado de cada pedido, en su orden; `null` = de ése no se apartó nada.
      */
     private fun apartarLasHojas(
         venueId: String?,
@@ -303,14 +286,11 @@ class ComandaDispatcher @Inject constructor(
         orderId: String?,
         reparteEnPantalla: Boolean,
         config: PrintConfig,
-    ): List<HojaApartada?> {
-        if (venueId == null) return emptyList()
-        val apartadas = mutableListOf<HojaApartada?>()
+    ) {
+        if (venueId == null) return
         try {
-            if (sinImpresoraDeCocina(printerService.savedPrinters.value, config)) return emptyList() // una tienda: no hay comanda que deber
-            val teniaImpresora = printerService.getPrinters(PrinterRole.KITCHEN).isNotEmpty()
+            if (sinImpresoraDeCocina(printerService.savedPrinters.value, config)) return // una tienda: no hay comanda que deber
             for (pedido in pedidos) {
-                apartadas += null
                 val hoja = pedido.hoja ?: continue
                 val (planes, copias) = if (pedido.vaACadaImpresora(config)) {
                     enCadaImpresoraDelMostrador(pedido.lines)
@@ -321,18 +301,17 @@ class ComandaDispatcher @Inject constructor(
                     enCadaImpresoraDeCocina(conPapel, config, printerService) to emptyMap()
                 }
                 if (planes.isEmpty()) continue
-                val trabajo = TrabajoPendiente(
-                    planes = planes, copiasPendientes = copias, config = config, orderNumber = orderNumber, orderType = pedido.orderType,
-                    serverName = null, comboNames = comboNamesDe(pedido.lines), venueId = venueId, orderId = orderId,
+                hoja.falta(
+                    TrabajoPendiente(
+                        planes = planes, copiasPendientes = copias, config = config, orderNumber = orderNumber, orderType = pedido.orderType,
+                        serverName = null, comboNames = comboNamesDe(pedido.lines), venueId = venueId, orderId = orderId,
+                    ),
                 )
-                hoja.falta(trabajo)
-                apartadas[apartadas.lastIndex] = HojaApartada(trabajo, teniaImpresora)
             }
         } catch (e: Exception) {
             // Apuntar nunca puede impedir que salga: se vuelve a apuntar antes del primer intento.
             Log.w(TAG, "No se pudieron apartar las hojas de $orderNumber: ${e.message}")
         }
-        return apartadas
     }
 
     private fun Pedido.vaACadaImpresora(config: PrintConfig) = vaACadaImpresora(sinEstaciones, config, lines)
@@ -480,8 +459,6 @@ class ComandaDispatcher @Inject constructor(
          */
         callarSinCocina: Boolean? = null,
         alFaltar: ((TrabajoPendiente) -> Unit)? = null,
-        /** Lo que [despacharEnFondo] ya dejó en disco de esta comanda. */
-        apartada: HojaApartada? = null,
         /** El lugar de este tiempo en su ronda ([despacharEnFondo], hz:d97109a2:D6). `null` = insiste de corrido, como siempre. */
         turno: TurnoDeTiempo? = null,
     ): EstadoDeComanda? {
@@ -497,9 +474,9 @@ class ComandaDispatcher @Inject constructor(
         val config = configDeLaRonda ?: printConfigRepository.getCurrentConfig()
 
         // Una tienda (sin estaciones ni impresora de cocina) no debe ninguna comanda: no se apunta nada.
-        val apuntar = alFaltar?.takeUnless { apartada == null && sinImpresoraDeCocina(printerService.savedPrinters.value, config) }
+        val apuntar = alFaltar?.takeUnless { sinImpresoraDeCocina(printerService.savedPrinters.value, config) }
         if (vaACadaImpresora(noStationsFallback, config, lines)) {
-            val (planes, copias) = apartada?.let { it.trabajo.planes to it.trabajo.copiasPendientes } ?: enCadaImpresoraDelMostrador(lines)
+            val (planes, copias) = enCadaImpresoraDelMostrador(lines)
             if (planes.isEmpty()) {
                 // No hubo NINGUNA impresora que intentarlo. Cantar «Salio» aquí es la mentira
                 // más cara de todas: el mostrador cree que la cocina recibió el pedido.
@@ -511,7 +488,6 @@ class ComandaDispatcher @Inject constructor(
                 plans = planes, config = config, orderNumber = orderNumber, orderType = orderType, serverName = serverName,
                 comboNames = comboNamesDe(lines), maxIntentos = maxIntentos, venueId = venueId, orderId = orderId,
                 copiasPendientesIniciales = copias, encabezado = encabezado, turno = turno, alFaltar = apuntar,
-                seDebia = apartada?.teniaImpresora == true,
                 alCambiarEstado = alCambiarEstado,
             )
         }
@@ -553,8 +529,7 @@ class ComandaDispatcher @Inject constructor(
             if (decidido.aImprimir.isEmpty()) return null
             decidido to reintentoDeComanda.insistir(
                 // A qué impresoras va se decide UNA vez, aquí: lo que se guarda como pendiente es lo mismo que se imprime (Codex r13 #2).
-                plans = apartada?.trabajo?.planes?.takeIf { planes -> planes.any { esImpresoraDeLaCaja(it.stationId) } }
-                    ?: enCadaImpresoraDeCocina(decidido.aImprimir, config, printerService),
+                plans = enCadaImpresoraDeCocina(decidido.aImprimir, config, printerService),
                 // La config CONGELADA del trabajo lleva marcadas las estaciones de respaldo: `ComandaPrinter` les pone su
                 // encabezado y su impresora, y `TrabajoPendiente` lo conserva para cualquier reintento.
                 config = KitchenDeliveryPolicy.conRespaldo(config, decidido.respaldo),
@@ -578,7 +553,6 @@ class ComandaDispatcher @Inject constructor(
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
                 alFaltar = apuntar,
-                seDebia = apartada?.teniaImpresora == true,
             )
         } catch (e: CancellationException) {
             withContext(NonCancellable) { soltarSinPapel(entregas, acusadas) }
@@ -770,6 +744,11 @@ class ComandaDispatcher @Inject constructor(
         configFija: PrintConfig? = null,
         /** La libreta: lo que se manda ya se debía. Ver [ReintentoDeComanda.insistir]. */
         seDebia: Boolean = false,
+        /**
+         * hz:ffa5d034:D6: los relojes preguntan aparte ([canceladasDe]), ANTES de su última revisión: la pregunta puede tardar 2 s y en ese
+         * rato alguien toca «Ya la canté» (Codex r4 #4). `null` = se pregunta aquí.
+         */
+        canceladas: Set<String>? = null,
     ): EstadoDeComanda {
         // 🔴 Se congela QUÉ imprimir, no DÓNDE. La config vieja llevaba la dirección de la
         // impresora en el momento del fallo, así que corregir la IP en Ajustes y tocar «Volver
@@ -784,8 +763,8 @@ class ComandaDispatcher @Inject constructor(
         val configVigente = KitchenDeliveryPolicy.heredarRespaldo(de = trabajo.config, en = configFija ?: printConfigRepository.getCurrentConfig())
         // hz:ffa5d034:D6: lo que se canceló mientras esperaba no va a la cocina. Se recorta sólo el PAPEL: lo que siga faltando se
         // devuelve con sus planes originales, que son la identidad de la hoja en la libreta y en las entregas por WiFi.
-        val canceladas = loCancelado?.de(trabajo).orEmpty()
-        val originales = trabajo.planes.associateBy { it.sin(canceladas) }.filterKeys { it.lines.isNotEmpty() }
+        val quitar = canceladas ?: canceladasDe(trabajo)
+        val originales = trabajo.planes.associateBy { it.sin(quitar) }.filterKeys { it.lines.isNotEmpty() }
         val estado = if (originales.isEmpty() && trabajo.planes.isNotEmpty()) {
             Log.i(TAG, "✋ Todo lo que le faltaba a ${trabajo.orderNumber} ya se canceló: no se imprime")
             EstadoDeComanda.Salio.also(alCambiarEstado)
@@ -793,12 +772,18 @@ class ComandaDispatcher @Inject constructor(
             reintentoDeComanda.reintentar(
                 trabajo.copy(config = configVigente, planes = originales.keys.toList()),
                 seDebia = seDebia,
+                laRescataSuFila = { plan ->
+                    trabajo.venueId?.let { entregaPorWifi?.tieneFila(it, trabajo.orderNumber, originales[plan] ?: plan) } == true
+                },
                 alCambiarEstado = alCambiarEstado,
             ).conSusPlanes(originales)
         }
         cerrarPapelQueSalio(trabajo, estado)
         return estado
     }
+
+    /** hz:ffa5d034:D6: las piezas de [trabajo] que ya se cancelaron. Vacío también si no se pudo saber. */
+    suspend fun canceladasDe(trabajo: TrabajoPendiente): Set<String> = loCancelado?.de(trabajo).orEmpty()
 
     private fun EstadoDeComanda.conSusPlanes(originales: Map<TicketPlan, TicketPlan>): EstadoDeComanda {
         if (this !is EstadoDeComanda.NoSalio || originales.all { (recortado, original) -> recortado == original }) return this

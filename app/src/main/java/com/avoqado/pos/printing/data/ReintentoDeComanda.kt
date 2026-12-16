@@ -256,11 +256,11 @@ class ReintentoDeComanda @Inject constructor(
          */
         seDebia: Boolean = false,
         /**
-         * La libreta ([reintentar]): si esa hoja tiene además la fila de su entrega por WiFi, ésta la rescata ya mismo (la pantalla, o papel
-         * en otra impresora) y guardada aquí se lo taparía hasta que agreguen la nueva (Codex r2 #5, D28). En el primer despacho no: su
-         * fila sigue tomada, y al cerrarlo se borraría (r3 #2).
+         * La libreta: si esa hoja tiene además la fila de su entrega por WiFi, ésta la rescata ya mismo (la pantalla, o papel en otra
+         * impresora) y guardada aquí se lo taparía hasta que agreguen la nueva (Codex r2 #5, D28). Se pregunta por la fila de verdad, no
+         * por el tipo de estación (r3 #2, r4 #2). En el primer despacho no: su fila sigue tomada, y al cerrarlo se borraría.
          */
-        laRescataSuFila: Boolean = false,
+        laRescataSuFila: suspend (TicketPlan) -> Boolean = { false },
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -279,12 +279,9 @@ class ReintentoDeComanda @Inject constructor(
         )
         val debidas = LinkedHashMap<TicketPlan, String>() // plan → su estación
         val copiasDebidas = mutableMapOf<String?, Int>()
-        // Sólo tienen fila el respaldo de una «sólo pantalla» y la preparación por producto (`entregasPorWifi`). Una estación con impresora
-        // Y pantalla no la tiene, y un «¡MARCHAR!» no manda a pantallas.
-        fun tieneFila(plan: TicketPlan) = marcha == null &&
-            (plan.lines.any { it.serviceCourse?.preparationVersion == 1 } || config.stations.any { it.id == plan.stationId && it.respaldoLocal })
-        fun seQuedoSinImpresora(r: ComandaPrinter.Result, copias: Map<String?, Int>) = r.skippedPlans.zip(r.skippedStations).forEach { (plan, estacion) ->
-            if (laRescataSuFila && tieneFila(plan)) return@forEach
+        // Un «¡MARCHAR!» no manda a pantallas: su hoja nunca es la de una fila.
+        suspend fun seQuedoSinImpresora(r: ComandaPrinter.Result, copias: Map<String?, Int>) = r.skippedPlans.zip(r.skippedStations).forEach { (plan, estacion) ->
+            if (marcha == null && laRescataSuFila(plan)) return@forEach
             debidas[plan] = estacion
             copias[plan.stationId]?.let { copiasDebidas[plan.stationId] = it }
         }
@@ -421,6 +418,7 @@ class ReintentoDeComanda @Inject constructor(
         maxIntentos: Int = 1,
         /** Ver [insistir]. */
         seDebia: Boolean = false,
+        laRescataSuFila: suspend (TicketPlan) -> Boolean = { false },
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda = insistir(
         plans = trabajo.planes,
@@ -438,6 +436,6 @@ class ReintentoDeComanda @Inject constructor(
         encabezado = trabajo.encabezado,
         marcha = trabajo.marcha,
         seDebia = seDebia,
-        laRescataSuFila = true,
+        laRescataSuFila = laRescataSuFila,
     )
 }

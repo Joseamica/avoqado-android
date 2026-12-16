@@ -195,6 +195,18 @@ class EntregaPorWifi @Inject constructor(
         return !hecho
     }
 
+    /** hz:ffa5d034:D2: ¿este papel tiene además la fila de su entrega, que lo rescata? Si la base no deja leer, no se sabe: `false`. */
+    suspend fun tieneFila(venueId: String, orderNumber: String, plan: TicketPlan): Boolean {
+        var hay = false
+        sinTumbar("No se pudieron leer las entregas de $orderNumber") {
+            hay = dao.delVenue(venueId).any { fila ->
+                val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull()
+                trabajo?.orderNumber == orderNumber && plan in trabajo.planes
+            }
+        }
+        return hay
+    }
+
     /** D28: ¿la hoja de este trabajo ya salió (o se cantó) en este proceso? El replay lo trata como fila sin papel. */
     fun papelYaSalio(trabajo: TrabajoPendiente): Boolean = synchronized(papelesQueSalieron) { papelesQueSalieron.any { it.cubre(trabajo) } }
 
