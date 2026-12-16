@@ -249,6 +249,12 @@ class ReintentoDeComanda @Inject constructor(
         alFaltar: ((TrabajoPendiente) -> Unit)? = null,
         /** Ver [TrabajoPendiente.marcha]: un reintento no la pierde. */
         marcha: String? = null,
+        /**
+         * hz:ffa5d034:D2: [plans] ya se debía de antes. Si quitaron su impresora (para cambiarla), la hoja SIGUE debiéndose: queda en
+         * [EstadoDeComanda.NoSalio.trabajo] y sale en la nueva. Lo mismo pasa con lo que tronó en esta llamada y después se quedó sin
+         * impresora. Una estación que nunca la tuvo no entra: guardaría cada venta de un negocio mal configurado.
+         */
+        seDebia: Boolean = false,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -265,12 +271,21 @@ class ReintentoDeComanda @Inject constructor(
             encabezado = encabezado,
             marcha = marcha,
         )
+        val debidas = LinkedHashMap<TicketPlan, String>() // plan → su estación
+        val copiasDebidas = mutableMapOf<String?, Int>()
+        // Una «sólo pantalla» no: su papel lo rescata la fila de su entrega, y aquí guardada le taparía la pantalla (Codex r2 #5).
+        fun seQuedoSinImpresora(r: ComandaPrinter.Result, copias: Map<String?, Int>) = r.skippedPlans.zip(r.skippedStations).forEach { (plan, estacion) ->
+            if (config.stations.any { it.id == plan.stationId && it.respaldoLocal }) return@forEach
+            debidas[plan] = estacion
+            copias[plan.stationId]?.let { copiasDebidas[plan.stationId] = it }
+        }
         alFaltar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
         var pendientes = plans
         var ultimo = comandaPrinter.printComandas(
             pendientes, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
             turno?.ocupadasHoy().orEmpty(),
         )
+        if (seDebia) seQuedoSinImpresora(ultimo, copiasPendientesIniciales)
         if (turno != null && (ultimo.failedPlans.isNotEmpty() || ultimo.detenidos.isNotEmpty())) {
             // Antes de esperar: si la app muere aquí, lo que ya salió no sale otra vez (hz:d97109a2:D4, Codex r12 #2).
             alFaltar?.invoke(
@@ -279,9 +294,11 @@ class ReintentoDeComanda @Inject constructor(
             turno.esperar(ultimo.impresorasCaidas)
             // Lo detenido todavía no se intenta: éste es su primer intento, y ya nadie anterior espera esa impresora.
             if (ultimo.detenidos.isNotEmpty()) {
-                ultimo += comandaPrinter.printComandas(
+                val detenidos = comandaPrinter.printComandas(
                     ultimo.detenidos, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
                 )
+                seQuedoSinImpresora(detenidos, copiasPendientesIniciales)
+                ultimo += detenidos
             }
         }
         // 🔴 Las estaciones SALTADAS se acumulan entre intentos. Un intento posterior sólo lleva
@@ -292,6 +309,9 @@ class ReintentoDeComanda @Inject constructor(
         val saltadas = LinkedHashSet<String>(saltadasPrevias).apply { addAll(ultimo.skippedStations) }
         // D28: lo mismo, por plan (sólo los de ESTE despacho: los de un ciclo anterior ya no van en `plans`).
         val saltados = ultimo.skippedPlans.toMutableList()
+        // Lo que tronó más lo que se quedó sin impresora; esto último ya no cuenta como «saltado»: si por fin sale, no falta nada.
+        fun loQueFalta(tronaron: List<TicketPlan>, copias: Map<String?, Int>) =
+            trabajo(tronaron + debidas.keys, copiasDebidas + copias, (saltadas - debidas.values.toSet()).toList())
         var intentos = 1
         // Las HOJAS que salieron en cualquier intento (no planes: uno que muere en la copia 2 de 2 ya dejó papel): el veredicto sólo ve el último, que lleva únicamente lo que tronó.
         var hojas = ultimo.hojas
@@ -299,7 +319,7 @@ class ReintentoDeComanda @Inject constructor(
         while (ultimo.failedPlans.isNotEmpty() && intentos < maxIntentos) {
             val paso = PoliticaDeReintento.siguientePaso(intentos)
             if (paso is PasoDeReintento.Rendirse) break
-            alFaltar?.invoke(trabajo(ultimo.failedPlans, ultimo.copiasPendientes, saltadas.toList()))
+            alFaltar?.invoke(loQueFalta(ultimo.failedPlans, ultimo.copiasPendientes))
             alCambiarEstado(
                 EstadoDeComanda.Insistiendo(intentos + 1, maxIntentos, ultimo.failedStations, orderNumber),
             )
@@ -312,6 +332,7 @@ class ReintentoDeComanda @Inject constructor(
             ultimo = comandaPrinter.printComandas(
                 pendientes, config, orderNumber, orderType, serverName, comboNames, copiasQueFaltan, encabezado,
             )
+            seQuedoSinImpresora(ultimo, copiasQueFaltan)
             saltadas += ultimo.skippedStations
             saltados += ultimo.skippedPlans
             hojas += ultimo.hojas
@@ -330,9 +351,9 @@ class ReintentoDeComanda @Inject constructor(
                 causa = if (ultimo.failedPlans.isEmpty()) CAUSA_SIN_IMPRESORA else ultimo.lastError,
                 orderNumber = orderNumber,
                 algoSalio = hojas > 0,
-                // 🔴 SÓLO lo que TRONÓ. Un plan saltado no tiene impresora: reenviarlo no le
+                // 🔴 SÓLO lo que TRONÓ o ya se debía. Un plan que nunca tuvo impresora no: reenviarlo no le
                 // inventa una, y meterlo aquí haría que el botón prometa algo imposible.
-                trabajo = ultimo.failedPlans.takeIf { it.isNotEmpty() }?.let { trabajo(it, ultimo.copiasPendientes, saltadas.toList()) },
+                trabajo = if (ultimo.failedPlans.isEmpty() && debidas.isEmpty()) null else loQueFalta(ultimo.failedPlans, ultimo.copiasPendientes),
             ).let { if (it.trabajo == null && negocioSinCocina()) it.copy(sinImpresoraDeCocina = true) else it }
                 .let { if (it.trabajo == null && saltadasPrevias.isEmpty() && pantallaLaRecibe(saltados)) it.copy(pantallaLaRecibe = true) else it }
                 .also { it.saltados = saltados.toList() } // después del `copy`: el cuerpo no viaja en él
@@ -389,6 +410,8 @@ class ReintentoDeComanda @Inject constructor(
     suspend fun reintentar(
         trabajo: TrabajoPendiente,
         maxIntentos: Int = 1,
+        /** Ver [insistir]. */
+        seDebia: Boolean = false,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda = insistir(
         plans = trabajo.planes,
@@ -405,5 +428,6 @@ class ReintentoDeComanda @Inject constructor(
         alCambiarEstado = alCambiarEstado,
         encabezado = trabajo.encabezado,
         marcha = trabajo.marcha,
+        seDebia = seDebia,
     )
 }

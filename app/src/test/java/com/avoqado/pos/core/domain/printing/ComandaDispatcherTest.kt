@@ -2376,6 +2376,28 @@ class ComandaDispatcherTest {
         assertEquals(emptyList<TrabajoPendiente>(), disco.alReabrir())
     }
 
+    /**
+     * Codex r2 #4 y #7: el gerente movió el producto a otra estación y la caja lo sabe al refrescar. La venta queda apuntada en UN solo
+     * destino, el que se va a imprimir; apartarla antes con la config vieja dejaba dos hojas, y «Ya la canté» sólo cerraba una.
+     */
+    @Test
+    fun `P1 la hoja se apunta una sola vez, con el destino que se va a imprimir`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns conEstaciones
+        coEvery { printConfigRepository.refreshConTope(any(), any()) } coAnswers {
+            every { printConfigRepository.getCurrentConfig() } returns PrintConfig(
+                stations = listOf(StationInfo(id = "st_barra", name = "Barra", printerId = "pr_2")), defaultStationId = "st_barra",
+            )
+        }
+        dispatcher.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { awaitCancellation() }
+        val disco = DiscoDePrueba()
+
+        val job = dispatcher.despacharEnFondo("venue-1", "ORD-1", dosTiempos(ComandasPendientesStore(disco)).take(1))
+
+        assertEquals(listOf("st_barra"), disco.alReabrir().single().planes.map { it.stationId })
+        job.cancel()
+    }
+
     /** Una tienda sin cocina no debe comandas: ni un instante en la libreta, o al reabrir vería «No salió la comanda». */
     @Test
     fun `P1 un negocio sin impresora de cocina no guarda ninguna hoja`() = runTest {

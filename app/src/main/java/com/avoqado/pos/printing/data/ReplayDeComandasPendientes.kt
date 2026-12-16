@@ -113,7 +113,7 @@ class ReplayDeComandasPendientes @Inject constructor(
 
     private suspend fun intentarUna(trabajo: TrabajoPendiente): EstadoDeComanda {
         Log.d(TAG, "Reintentando la comanda del pedido ${trabajo.orderNumber}")
-        val estado = comandaDispatcher.reintentar(trabajo, refrescar = false)
+        val estado = comandaDispatcher.reintentar(trabajo, refrescar = false, seDebia = true)
         if (estado is EstadoDeComanda.Salio || estado is EstadoDeComanda.SinComanda) {
             // 🔴 Se suelta SÓLO cuando ya no falta nada, y sólo ESTA comanda: las de otras ventas siguen (Codex D11 r1 #2).
             store.soltarSi(trabajo)
@@ -122,24 +122,9 @@ class ReplayDeComandasPendientes @Inject constructor(
             // 🔴 D11 (16-nov-2026): el `NoSalio` trae SÓLO lo que sigue faltando. Si Cocina salió y Barra no, el
             // pendiente se queda con Barra; dejar el viejo hacía que el siguiente tic le mandara a Cocina el mismo
             // ticket otra vez. Ver [ComandasPendientesStore.reemplazar].
-            return estado.conLoQueSeQuedoSinImpresora(trabajo).also { store.reemplazar(trabajo, it) }
+            store.reemplazar(trabajo, estado)
         }
         return estado
-    }
-
-    /**
-     * hz:ffa5d034:D2: quitaron la impresora para cambiarla. Sin impresora no hay a dónde mandar la hoja HOY, pero ya se debía: sigue
-     * pendiente hasta que agreguen la nueva, alguien la cante o venza. Antes perdía su reintento en ese minuto.
-     */
-    private fun EstadoDeComanda.NoSalio.conLoQueSeQuedoSinImpresora(anterior: TrabajoPendiente): EstadoDeComanda.NoSalio {
-        if (saltados.isEmpty()) return this
-        return copy(
-            trabajo = anterior.copy(
-                planes = this.trabajo?.planes.orEmpty() + saltados,
-                copiasPendientes = anterior.copiasPendientes.filterKeys { id -> saltados.any { it.stationId == id } } +
-                    this.trabajo?.copiasPendientes.orEmpty(),
-            ),
-        )
     }
 
     private companion object {

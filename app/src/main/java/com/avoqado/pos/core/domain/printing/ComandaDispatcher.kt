@@ -181,17 +181,14 @@ class ComandaDispatcher @Inject constructor(
             val donde = if (pedido.sinEstaciones == NoStationsFallback.RouteAnyway) pedido.orderType else "Cocina"
             runCatching { avisar(pedido, EstadoDeComanda.NoSalio(estaciones = listOf(donde), causa = e.message, orderNumber = orderNumber)) }
         }
-        apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configCongelada)
-        val guardada = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configCongelada)
-        val guardadasAntes = guardada?.entregas
         // Codex 3.6 (#4): UNA config para toda la ronda, la misma con que se guardó. El tiempo 1 puede insistir ~1 min y en
         // ese minuto se puede cambiar de sucursal: si cada tiempo releyera la global, el 2 saldría por las impresoras de la
         // otra (y su papel, si no salía, se perdía). La tablet sigue en la sucursal de la ronda. No se detiene el despacho:
         // un tiempo «sólo impresora» no tiene fila en disco, detenerlo sería perderlo.
-        val configDeLaRonda = guardada?.config ?: configCongelada ?: try {
+        val configDeLaRonda = configCongelada ?: try {
             venueId?.let { printConfigRepository.refreshConTope(it) }
-            // hz:d97109a2:D4 (Codex r7 #6): la hoja que se guarda en disco lleva las estaciones de SU sucursal, aunque la caja ya esté en otra.
-            venueId?.takeIf { pedidos.any { p -> p.hoja != null } }?.let { v ->
+            // hz:d97109a2:D4 (Codex r7 #6): las estaciones de SU sucursal, aunque la caja ya esté en otra.
+            venueId?.let { v ->
                 try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
             } ?: printConfigRepository.getCurrentConfig()
         } catch (e: CancellationException) {
@@ -200,6 +197,10 @@ class ComandaDispatcher @Inject constructor(
             pedidos.forEach { trono(it, e) }
             return@launch
         }
+        // A qué impresora va cada hoja se decide UNA vez, con esta config (Codex r2 #4 y #7): apartarla antes, con la guardada, dejaba la
+        // misma venta apuntada en dos destinos. ponytail: el refresco (1.5 s como mucho) queda fuera; si la app muere ahí, esa hoja no está.
+        apartarLasHojas(venueId, orderNumber, pedidos, orderId, reparteEnPantalla = servidorLaTiene != null, configDeLaRonda)
+        val guardadasAntes = guardarLaRonda(venueId, orderNumber, pedidos, orderId, servidorLaTiene, origenDelFolio, configDeLaRonda)
         despuesDe?.join()
         // Codex 3.6 (#1): los tiempos comparten folio y la marca de papel esconde el folio ENTERO en el servidor. El papel de
         // un tiempo no cubre un folio que va en más de un tiempo: si otro tiempo llegó a la pantalla sin papel, la marca lo
@@ -263,21 +264,19 @@ class ComandaDispatcher @Inject constructor(
     }
 
     /**
-     * hz:ffa5d034:D2: las hojas de TODOS los [pedidos] quedan en disco antes del recibo, del cajón, de la red y del primer intento. Van con
-     * las estaciones guardadas en la caja, sin esperar nada; al imprimir, cada una se cambia por la de la config vigente
-     * ([ReintentoDeComanda.insistir]). Una estación «sólo pantalla» no entra: su rescate es la fila de su entrega por WiFi.
+     * hz:ffa5d034:D2: las hojas de TODOS los [pedidos] quedan en disco antes del primer intento y sin esperar al recibo ni al cajón. Una
+     * estación «sólo pantalla» no entra: su rescate es la fila de su entrega por WiFi ([guardarLaRonda]).
      */
-    private suspend fun apartarLasHojas(
+    private fun apartarLasHojas(
         venueId: String?,
         orderNumber: String,
         pedidos: List<Pedido>,
         orderId: String?,
         reparteEnPantalla: Boolean,
-        configCongelada: PrintConfig?,
+        config: PrintConfig,
     ) {
-        if (venueId == null || pedidos.none { it.hoja != null }) return
+        if (venueId == null) return
         try {
-            val config = configCongelada ?: printConfigRepository.savedConfig(venueId)
             if (sinImpresoraDeCocina(printerService.savedPrinters.value, config)) return // una tienda: no hay comanda que deber
             for (pedido in pedidos) {
                 val hoja = pedido.hoja ?: continue
@@ -297,8 +296,6 @@ class ComandaDispatcher @Inject constructor(
                     ),
                 )
             }
-        } catch (e: CancellationException) {
-            throw e
         } catch (e: Exception) {
             // Apuntar nunca puede impedir que salga: se vuelve a apuntar antes del primer intento.
             Log.w(TAG, "No se pudieron apartar las hojas de $orderNumber: ${e.message}")
@@ -330,9 +327,8 @@ class ComandaDispatcher @Inject constructor(
      * curso): si el proceso muere entre dos cursos, el replay empuja o imprime el que faltaba. Sin esto el curso 2 no
      * existía en ningún lado, y un LISTO sin red sobre el curso 1 cerraba el folio entero en el servidor: pérdida.
      *
-     * Refresca la config UNA vez y la devuelve: cada curso se despacha con ELLA (mismos planes, mismas filas). Cada curso
-     * vuelve a guardar la suya al despachar (`REPLACE` por `entregaId`, inocuo). `null` = el lote no reparte por pantalla
-     * (o no se pudo preparar): [despacharEnFondo] lee la config una vez por su cuenta.
+     * Cada curso se despacha con la misma [config] (mismos planes, mismas filas) y vuelve a guardar la suya al despachar (`REPLACE` por
+     * `entregaId`, inocuo). `null` = el lote no reparte por pantalla (o no se pudo preparar).
      */
     private suspend fun guardarLaRonda(
         venueId: String?,
@@ -341,13 +337,11 @@ class ComandaDispatcher @Inject constructor(
         orderId: String?,
         servidorLaTiene: Boolean?,
         origen: String?,
-        configCongelada: PrintConfig? = null,
-    ): RondaGuardada? {
+        config: PrintConfig,
+    ): List<EntregaKds>? {
         val wifi = entregaPorWifi ?: return null
         if (servidorLaTiene == null || venueId == null || origen == null) return null
         return try {
-            if (configCongelada == null) printConfigRepository.refreshConTope(venueId)
-            val config = configCongelada ?: printConfigRepository.getCurrentConfig()
             val entregas = pedidos.flatMap { p ->
                 entregasPorWifi(
                     venueId, PrintRoutingMapper.rutear(p.lines, config, p.omitirSinComanda).plans, config, orderNumber, p.orderType,
@@ -357,7 +351,7 @@ class ComandaDispatcher @Inject constructor(
                 )
             }
             wifi.guardar(entregas)
-            RondaGuardada(entregas, config)
+            entregas
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -366,9 +360,6 @@ class ComandaDispatcher @Inject constructor(
             null
         }
     }
-
-    /** Lo que [guardarLaRonda] dejó en disco y la config con que lo ruteó (la de toda la ronda, Codex 3.6 #4). */
-    private data class RondaGuardada(val entregas: List<EntregaKds>, val config: PrintConfig)
 
     private fun comboNamesDe(lines: List<RoutableItem>): Map<String, String> =
         lines.mapNotNull { line -> line.comboName?.let { line.orderItemId to it } }.toMap()
@@ -739,6 +730,8 @@ class ComandaDispatcher @Inject constructor(
         refrescar: Boolean = true,
         /** Reparto (Task 7): con valor, imprime con ESTA config (heredando el respaldo del trabajo) y no con la vigente. */
         configFija: PrintConfig? = null,
+        /** La libreta: lo que se manda ya se debía. Ver [ReintentoDeComanda.insistir]. */
+        seDebia: Boolean = false,
     ): EstadoDeComanda {
         // 🔴 Se congela QUÉ imprimir, no DÓNDE. La config vieja llevaba la dirección de la
         // impresora en el momento del fallo, así que corregir la IP en Ajustes y tocar «Volver
@@ -753,6 +746,7 @@ class ComandaDispatcher @Inject constructor(
         val configVigente = KitchenDeliveryPolicy.heredarRespaldo(de = trabajo.config, en = configFija ?: printConfigRepository.getCurrentConfig())
         val estado = reintentoDeComanda.reintentar(
             trabajo.copy(config = configVigente),
+            seDebia = seDebia,
             alCambiarEstado = alCambiarEstado,
         )
         cerrarPapelQueSalio(trabajo, estado)

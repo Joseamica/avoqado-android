@@ -9922,7 +9922,11 @@ class PaymentFlowViewModel @Inject constructor(
             servidorLaTiene = servidorLaTiene,
             origenDelFolio = origenDelFolio,
             despuesDe = despuesDe,
-            alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono) },
+            // Llega en el hilo del despachador: se decide y se pinta en el de la pantalla, o el «Reintentando…» de esta venta podía caer
+            // sobre la siguiente (Codex r2 #8). Con la pantalla cerrada no hay a quién decirle: la hoja ya está en la libreta.
+            alCambiarEstado = { estado ->
+                if (viewModelScope.isActive) viewModelScope.launch { aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono) }
+            },
         )
     }
 
