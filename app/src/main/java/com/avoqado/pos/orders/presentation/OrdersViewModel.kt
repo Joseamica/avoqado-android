@@ -263,12 +263,13 @@ class OrdersViewModel @Inject constructor(
     /**
      * Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide.
      * hz:85cc037f:D2: el toque de la persona ([porLaPersona]) es manual (spec §4.3 inv. 5): tras un error del servidor no espera la
-     * compuerta. Sin red sí la espera, como siempre: lo contestan las guardadas ([verLoGuardadoSinRed]). «Sin red» = el aparato sin
-     * WiFi o la lista ya sin red: tras un 503, si se va el WiFi, la lista filtrada y vacía no siempre lo marca (Codex r1 #2).
+     * compuerta. Con la lista ya sin red sí la espera, como siempre: lo contestan las guardadas ([verLoGuardadoSinRed]). Si la red se
+     * fue sin que la lista lo sepa (Codex r1 #2), sale una petición que falla y enseña lo guardado: lo mismo que deslizar para
+     * actualizar. No se mira la bandera del WiFi: en WINDOWS va atrasada hasta 5 s y saltaría el toque con red (Codex r2).
      */
     fun invalidateAndRefresh(porLaPersona: Boolean = false) {
         gate.invalidate()
-        val manual = porLaPersona && red?.isConnected?.value != false && !repository.listaEsperaLaRed
+        val manual = porLaPersona && !repository.listaEsperaLaRed
         viewModelScope.launch {
             gate.run(workInProgress = { false }, manual = manual, block = ::refreshNow)
         }

@@ -31,11 +31,6 @@ class OrdersViewModelRefreshTest {
     private val repository: OrdersRepository = mockk(relaxed = true)
     private val factory: RefreshGateFactory = mockk()
 
-    private val conectado = kotlinx.coroutines.flow.MutableStateFlow(true)
-    private val red: com.avoqado.pos.core.util.ConnectivityMonitor = mockk(relaxed = true) {
-        every { isConnected } returns conectado
-    }
-
     private fun buildViewModel(): OrdersViewModel {
         every { factory.create(any(), any()) } returns RefreshGate(clock = { now }, random = { 0.5 })
         coEvery { repository.loadOrders(any(), any(), any(), any()) } returns Result.success(Unit)
@@ -50,7 +45,6 @@ class OrdersViewModelRefreshTest {
             comandaDispatcher = mockk(relaxed = true),
             secureStorage = mockk(relaxed = true),
             productsRepository = mockk(relaxed = true),
-            red = red,
         )
     }
 
@@ -128,16 +122,6 @@ class OrdersViewModelRefreshTest {
         fallaLaPrimera()
         every { repository.listaEsperaLaRed } returns true
         vm.autoRefresh()
-        vm.setStatusFilter("OPEN", porLaPersona = true)
-        coVerify(exactly = 0) { repository.loadOrders(page = 1, search = null, status = "OPEN", append = false) }
-    }
-
-    @Test
-    fun `tras un 500 y sin WiFi tocar Todos no pide aunque la lista no lo marque`() = runTest(scheduler) {
-        val vm = buildViewModel()
-        fallaLaPrimera()
-        vm.autoRefresh()
-        conectado.value = false // Codex r1 #2: lista filtrada y vacía, listaEsperaLaRed sigue en false
         vm.setStatusFilter("OPEN", porLaPersona = true)
         coVerify(exactly = 0) { repository.loadOrders(page = 1, search = null, status = "OPEN", append = false) }
     }
