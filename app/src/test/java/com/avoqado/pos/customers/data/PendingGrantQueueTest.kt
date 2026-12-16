@@ -319,6 +319,10 @@ class PendingGrantQueueTest {
         q.anotarIntento("venta-1", IntentoDeCobro(IntentoDeCobro.Tipo.EFECTIVO, "cobro-1"))
         enLaSesion = "ana"
         assertEquals("luis", q.armada().vendedorId)
+
+        // Y si Ana vuelve a cobrar ese carrito, la venta es de Ana.
+        q.anotarIntento("venta-1", IntentoDeCobro(IntentoDeCobro.Tipo.EFECTIVO, "cobro-2"))
+        assertEquals("ana", q.filas.value.single().vendedorId)
     }
 
     @Test

@@ -114,7 +114,7 @@ data class PendingGrant(
     /** Desde cuándo, CON RED, no se sabe si se cobró. El tiempo sin red no cuenta. */
     val dudaDesde: Long? = null,
     /**
-     * hz:1f4cd856:D1: quien tenía la sesión al vender. La entrega puede subir con la sesión de otra persona (sin red, cambio por PIN, sesión
+     * hz:1f4cd856:D1: quien tenía la sesión en el último intento de cobro (o al abrirlo, si aún no hay). La entrega puede subir con la sesión de otra persona (sin red, cambio por PIN, sesión
      * vencida): el servidor deja la venta a nombre de ésta. Null = fila de la app de antes: no se sabe y queda quien la sube.
      */
     val vendedorId: String? = null,
@@ -362,7 +362,11 @@ class PendingGrantQueue @Inject constructor(
             Log.e(TAG, "La venta $venta lleva paquetes y no tiene su fila: el cobro no sale")
             return@synchronized false
         }
-        mutar { fs -> fs.map { f -> if (f in suyas && intento !in f.intentos) f.copy(intentos = f.intentos + intento) else f } }
+        // La venta es de quien cobra: si otra persona vuelve a intentar el cobro del mismo carrito, es suya (Codex, vendedor r1 #1).
+        val quienCobra = secureStorage.userId
+        mutar { fs ->
+            fs.map { f -> if (f in suyas && intento !in f.intentos) f.copy(intentos = f.intentos + intento, vendedorId = quienCobra) else f }
+        }
     }
 
     /** El cobro se cerró sin cobrar («Salir», «Cancelar»): la venta ya no está en pantalla y su evidencia decide desde ahora. */
