@@ -89,6 +89,7 @@ class ReplayDeComandasPendientes @Inject constructor(
             var ultimo: EstadoDeComanda? = null
             for (trabajo in trabajos) {
                 if (!store.sigueVigente(trabajo)) continue
+                val canceladas = comandaDispatcher.canceladasDe(trabajo) // antes de la última revisión: puede tardar (Codex r4 #4)
                 // 🔴 Antes de CADA comanda, no una vez por pasada (Codex D1 r7 #1): si a media pasada cambian de sucursal y
                 // regresan, la config en memoria puede ser la de la otra; sin refresco, la siguiente comanda salía con
                 // ella (o, sin su estación, se daba por «sin impresora» y perdía su reintento). Tiene tope (falla abierto).
@@ -100,7 +101,7 @@ class ReplayDeComandasPendientes @Inject constructor(
                 val turno = store.tomarMarcha(trabajo.llavesDeMarcha) ?: continue
                 try {
                     if (!store.sigueVigente(trabajo)) continue
-                    ultimo = intentarUna(trabajo)
+                    ultimo = intentarUna(trabajo, canceladas)
                 } finally {
                     store.soltarMarcha(turno)
                 }
@@ -111,9 +112,9 @@ class ReplayDeComandasPendientes @Inject constructor(
         }
     }
 
-    private suspend fun intentarUna(trabajo: TrabajoPendiente): EstadoDeComanda {
+    private suspend fun intentarUna(trabajo: TrabajoPendiente, canceladas: Set<String>): EstadoDeComanda {
         Log.d(TAG, "Reintentando la comanda del pedido ${trabajo.orderNumber}")
-        val estado = comandaDispatcher.reintentar(trabajo, refrescar = false)
+        val estado = comandaDispatcher.reintentar(trabajo, refrescar = false, seDebia = true, canceladas = canceladas)
         if (estado is EstadoDeComanda.Salio || estado is EstadoDeComanda.SinComanda) {
             // 🔴 Se suelta SÓLO cuando ya no falta nada, y sólo ESTA comanda: las de otras ventas siguen (Codex D11 r1 #2).
             store.soltarSi(trabajo)

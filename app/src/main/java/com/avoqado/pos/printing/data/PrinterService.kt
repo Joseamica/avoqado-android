@@ -1488,37 +1488,6 @@ class PrinterService @Inject constructor(
         }
     }
 
-    /**
-     * Ticket de cocina del camino LEGADO (venue sin estaciones configuradas).
-     *
-     * 🔴 Devuelve las impresoras que TRONARON en vez de tragarse el fallo. Antes era `Unit` y
-     * cada error moría en un `Log.e`: ese camino se quedaba sin aviso al cajero, sin reintento
-     * y sin telemetría — o sea, EXACTAMENTE el fallo silencioso que este trabajo existe para
-     * matar, conservado en la rama que nadie miró (P1 #10 de la auditoría de Codex, 2026-09-07).
-     *
-     * 🔴 Devuelve TAMBIÉN cuántas se intentaron. Con sólo la lista de fallidas, «ninguna falló»
-     * y «no había ninguna impresora que intentarlo» se ven idénticos, y el despachador cantaba
-     * `Salio` sin haber mandado un solo byte (P2 #14 de la 2ª auditoría de Codex, 2026-09-07).
-     */
-    suspend fun autoPrintKitchenTicket(ticket: KitchenTicketData): ResultadoLegado {
-        val fallidas = mutableListOf<String>()
-        val candidatas = _savedPrinters.value
-            .filter { it.isEnabled && it.autoPrintKitchenTickets && it.hasRole(PrinterRole.KITCHEN) }
-        candidatas
-            .forEach { printer ->
-                try {
-                    repeat(printer.numberOfCopies) {
-                        printKitchenTicket(ticket, printer)
-                    }
-                    Log.d(TAG, "Auto-printed kitchen ticket on ${printer.name}")
-                } catch (e: Exception) {
-                    fallidas += printer.name
-                    Log.e(TAG, "Auto-print failed on ${printer.name}: ${e.message}")
-                }
-            }
-        return ResultadoLegado(intentadas = candidatas.size, fallidas = fallidas)
-    }
-
     // MARK: - Discovery
 
     fun startDiscovery() {
@@ -1973,16 +1942,6 @@ private class PrinterStorage(private val context: Context) {
  * descolgado" que se sospecha detrás del caso de Testarudo.
  */
 internal fun puedeSoltarseLaConexion(status: PrinterStatus?): Boolean = status != PrinterStatus.Printing
-
-/**
- * Qué pasó en el camino LEGADO de impresión (venue sin estaciones configuradas).
- *
- * `intentadas == 0` NO es éxito: significa que no había ninguna impresora con rol de cocina y
- * autoimpresión encendida, o sea que la comanda no salió por falta de configuración.
- */
-data class ResultadoLegado(val intentadas: Int, val fallidas: List<String>) {
-    val salio: Boolean get() = intentadas > 0 && fallidas.isEmpty()
-}
 
 /**
  * Un aviso al servidor pendiente de mandar. `previousAddress` es la dirección que el servidor tenía:

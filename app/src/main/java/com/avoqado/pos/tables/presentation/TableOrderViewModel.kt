@@ -1970,7 +1970,7 @@ class TableOrderViewModel @Inject constructor(
         comandaDispatcher.despacharEnFondo(
             venueId = vId,
             orderNumber = session.orderNumber,
-            pedidos = pedidos,
+            pedidos = pedidos.map { it.copy(hoja = comandasPendientesStore.hoja()) }, // una hoja por tiempo, en disco antes de imprimir
             // «La libreta» con el id REAL de la orden; una mesa provisional todavía no lo tiene.
             orderId = session.orderId.takeUnless { session.isProvisional },
             servidorLaTiene = servidorLaTiene,
@@ -1980,8 +1980,8 @@ class TableOrderViewModel @Inject constructor(
     }
 
     /**
-     * La comanda de una ronda que no salió se DICE en la mesa, nunca en silencio, y si hay qué reenviar queda en el
-     * almacén de comandas pendientes: el reloj de `ReplayDeComandasPendientes` la vuelve a mandar en cuanto la
+     * La comanda de una ronda que no salió se DICE en la mesa, nunca en silencio, y si hay qué reenviar ya está en el
+     * almacén de comandas pendientes (`ComandasPendientesStore.Hoja`): el reloj de `ReplayDeComandasPendientes` la vuelve a mandar en cuanto la
      * impresora conteste y Cobrar muestra el aviso con «Volver a imprimir». Mismo trato que la venta de mostrador.
      */
     private fun avisarComandaDeRonda(estado: com.avoqado.pos.printing.data.EstadoDeComanda) {
@@ -1991,15 +1991,10 @@ class TableOrderViewModel @Inject constructor(
         // racha dice fijo si la pantalla no se alcanza por el WiFi. (La marca D2 de «negocio sin cocina» NO calla la mesa:
         // Codex r1 #4, una caja sin la config descargada la pondría y perdería un aviso real.)
         if (estado.pantallaLaRecibe) return
-        // m-2 (Task 9 review, ronda 1): `despacharEnFondo` vive en el ámbito de la app y puede seguir insistiendo
-        // minutos después de que el mesero cambie de sucursal. 🔴 D1 (Codex r3 #3): la libreta ya separa por sucursal
-        // (un trabajo de la sucursal VIEJA queda suspendido: no se enseña ni se imprime en la nueva, y vuelve al
-        // regresar). Antes no se guardaba para no saltarse ese filtro, y la comanda se perdía.
-        if (estado.trabajo != null) comandasPendientesStore.guardar(estado)
         decirQueNoSalio(estado)
     }
 
-    /** Sólo el aviso en la mesa: para quien ya guardó la hoja (guardarla otra vez reviviría una que alguien acaba de resolver). */
+    /** Sólo el aviso en la mesa: la hoja ya la guardó el despachador (guardarla otra vez reviviría una que alguien acaba de resolver). */
     private fun decirQueNoSalio(estado: com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio) {
         // m-1 (Task 9 review, ronda 1): `showError` escribe tres StateFlow por separado y no es atómico;
         // `despacharEnFondo` llama esto desde `Dispatchers.Default`, así que sin saltar a Main un
@@ -3211,9 +3206,6 @@ class TableOrderViewModel @Inject constructor(
         }
         val negrita = com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
         val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
-        // Con esto sale sólo si no salió en el momento (la vuelve a mandar el reloj o la app al reabrirse).
-        val atrasada = listOf("${negrita}TIEMPO COMPLETO", "${negrita}ATRASADA · se pidió a las $hora")
-        val apartado = java.util.concurrent.atomic.AtomicReference<com.avoqado.pos.printing.data.TrabajoPendiente?>()
         comandaDispatcher.despacharEnFondo(
             venueId = vId,
             orderNumber = session.orderNumber,
@@ -3223,39 +3215,16 @@ class TableOrderViewModel @Inject constructor(
                     orderType = "${session.etiqueta} · ¡MARCHAR $tiempo!",
                     omitirSinComanda = true,
                     encabezado = listOf("${negrita}TIEMPO COMPLETO · $hora"),
-                    // En disco ANTES de imprimir: si la app se cierra mientras insiste, al reabrir sigue pendiente lo que falta.
-                    alFaltar = { t ->
-                        val hoja = t.copy(encabezado = atrasada, marcha = tiempo)
-                        comandasPendientesStore.apartar(hoja, reemplaza = apartado.getAndSet(hoja))
-                    },
+                    hoja = comandasPendientesStore.hoja(titulo = "TIEMPO COMPLETO", marcha = tiempo),
                 ),
             ),
             orderId = session.orderId.takeUnless { session.isProvisional },
             alCambiarEstado = { estado ->
-                var visto = estado
-                if (estado !is com.avoqado.pos.printing.data.EstadoDeComanda.Insistiendo) {
-                    visto = cerrarMarcha(apartado.get(), estado, atrasada)
-                    // Ya hay respuesta: otro toque vuelve a servir aunque el reporte al SERVIDOR siga en camino (hasta 5 s sin internet).
-                    comandasPendientesStore.soltarMarcha(turno)
-                }
-                avisarMarcha(session, tiempo, visto)
+                // Ya hay respuesta: otro toque vuelve a servir aunque el reporte al SERVIDOR siga en camino (hasta 5 s sin internet).
+                if (estado !is com.avoqado.pos.printing.data.EstadoDeComanda.Insistiendo) comandasPendientesStore.soltarMarcha(turno)
+                avisarMarcha(session, tiempo, estado)
             },
         ).invokeOnCompletion { comandasPendientesStore.soltarMarcha(turno) }
-    }
-
-    /** Deja en la libreta sólo lo que de verdad falta de la hoja [apartado]. @return el estado con el trabajo que quedó guardado. */
-    private fun cerrarMarcha(
-        apartado: com.avoqado.pos.printing.data.TrabajoPendiente?,
-        estado: com.avoqado.pos.printing.data.EstadoDeComanda,
-        atrasada: List<String>,
-    ): com.avoqado.pos.printing.data.EstadoDeComanda {
-        if (apartado == null) return estado
-        val falta = (estado as? com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio)
-            // Sin impresora no hay qué reintentar. Sin trabajo por otra causa (tronó a media hoja) se conserva la completa.
-            ?.takeIf { it.causa != com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SIN_IMPRESORA }
-            ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = atrasada, marcha = apartado.marcha) ?: apartado) }
-        if (falta == null) comandasPendientesStore.soltarSi(apartado) else comandasPendientesStore.reemplazar(apartado, falta)
-        return falta ?: estado
     }
 
     /** «¡Marchando!» sólo cuando el papel salió. Lo que no salió se avisa igual que la comanda de una ronda. */

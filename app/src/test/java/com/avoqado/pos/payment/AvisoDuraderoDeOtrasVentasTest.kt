@@ -29,7 +29,6 @@ import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.ReporteDeComandas
-import com.avoqado.pos.printing.data.ResultadoLegado
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -157,7 +156,7 @@ class AvisoDuraderoDeOtrasVentasTest {
             printConfigRepository,
             ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
             printerService,
-        )
+        ).enElHiloDeLaPrueba()
         return PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = mockk<CashPaymentRepository>(relaxed = true),
@@ -215,7 +214,6 @@ class AvisoDuraderoDeOtrasVentasTest {
             Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1")))
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
         coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null

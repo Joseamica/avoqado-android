@@ -59,6 +59,14 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **La comanda que no salió ya no se pierde (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D2).** En Cobrar y en Mesas, la comanda queda guardada en
+  el aparato antes del recibo y del primer intento. Si la app se cierra o alguien sale de la pantalla mientras insiste, sale al volver la
+  impresora, con «ATRASADA · se pidió a las 14:07» y sólo en las estaciones que faltaban. Si quitan la impresora para cambiarla, la hoja espera a
+  la nueva; y si esa estación también tiene pantalla y tampoco contesta, sale de respaldo en otra impresora. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Una comanda atrasada sale sin lo que ya se canceló (ANDROID y WINDOWS, tarjeta hz:ffa5d034:D6).** Antes de mandarla, la caja le pregunta al
+  SERVIDOR qué productos se cancelaron mientras tanto, en esa caja o en otra, y los quita del papel; si ya no queda nada, no sale y el aviso se
+  quita. Sin internet, o con un SERVIDOR viejo, sale completa como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cobrar · el aviso «No salió la comanda» ya no cambia solo (ANDROID y WINDOWS, tarjeta hz:4268d38a:D2).** Si otra comanda fallaba mientras
   la cajera leía una, el aviso cambiaba a la nueva y «Ya la canté» quitaba la que nadie había cantado. Ahora se queda la que está leyendo y
   dice «Hay otra comanda sin salir.»; si esa sale sola, dice «Ya no está pendiente la comanda de: En tienda · folio …» y la otra se ve al

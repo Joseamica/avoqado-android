@@ -340,6 +340,14 @@ interface ApiService {
 
     // MARK: - Offline-first sync (Corte B/D)
 
+    // hz:ffa5d034:D6: la pregunta sola el reintento de comandas, así que un 403 no abre el PIN de gerente.
+    @Headers("X-Avoqado-Background: 1")
+    @POST("mobile/venues/{venueId}/comandas/canceladas")
+    suspend fun comandasCanceladas(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.printing.data.ComandasCanceladasRequest,
+    ): com.avoqado.pos.printing.data.ComandasCanceladasResponse
+
     // Corre sola al reconectar: su rechazo va a cuarentena, no a un diálogo
     // encima de la pantalla del mesero.
     @Headers("X-Avoqado-Background: 1")

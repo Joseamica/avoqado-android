@@ -279,8 +279,8 @@ class GuardaDeLaVentaTest {
         coEvery { printerService.autoPrintReceipt(any()) } coAnswers { ticket.await() }
         val ordenDeLaComanda = slot<String?>()
         coEvery {
-            comandaDispatcher.dispatch(any(), any(), any(), any(), any(), any(), any(), captureNullable(ordenDeLaComanda), any(), any(), any(), any(), any(), any(), any(), omitirSinComanda = any())
-        } returns null
+            comandaDispatcher.despacharEnFondo(any(), any(), any(), captureNullable(ordenDeLaComanda), any(), any(), any(), any())
+        } returns kotlinx.coroutines.Job()
 
         vm.startPaymentFlow(dosCafes)
         vm.selectPaymentMethod(PaymentMethod.CASH)
@@ -299,7 +299,7 @@ class GuardaDeLaVentaTest {
     private fun foliosDelPapelDeCocina(): List<String> {
         val folios = mutableListOf<String>()
         coVerify(atLeast = 0) {
-            comandaDispatcher.dispatch(any(), any(), capture(folios), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), omitirSinComanda = any())
+            comandaDispatcher.despacharEnFondo(any(), capture(folios), any(), any(), any(), any(), any(), any())
         }
         return folios
     }

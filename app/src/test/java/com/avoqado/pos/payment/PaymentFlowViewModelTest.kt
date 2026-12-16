@@ -9,7 +9,6 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.payment.domain.CardChargeDecision
 import com.avoqado.pos.payment.domain.CardChargeOutcome
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
-import com.avoqado.pos.printing.data.ResultadoLegado
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.AlmacenDeTexto
 import com.avoqado.pos.printing.data.ComandasPendientesStore
@@ -89,6 +88,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -151,7 +152,18 @@ class PaymentFlowViewModelTest {
             colaDeMarcas,
             entregaPorWifi,
             estadoDePantallas,
+            // El ámbito de la app, sobre el reloj de la prueba: los reintentos no duermen de verdad.
+        ).also { it.fondo = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main) }
+    }
+
+    /** Un negocio sin estaciones con UNA impresora de cocina automática. */
+    private fun conImpresoraDeCocina() {
+        val cocina = com.avoqado.pos.printing.data.model.SavedPrinter(
+            id = "k1", name = "Cocina", connectionType = "wifi", address = "192.168.1.50", port = 9100,
+            roles = listOf("kitchen"), autoPrintKitchenTickets = true,
         )
+        every { printerService.savedPrinters } returns kotlinx.coroutines.flow.MutableStateFlow(listOf(cocina))
+        every { printerService.getPrinters(com.avoqado.pos.printing.data.model.PrinterRole.KITCHEN) } returns listOf(cocina)
     }
 
     private lateinit var viewModel: PaymentFlowViewModel
@@ -228,7 +240,6 @@ class PaymentFlowViewModelTest {
 
         coEvery { kdsOrderBus.publish(any()) } returns Unit
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
         coEvery { printerService.manualPrintReceipt(any()) } returns PrinterService.PrintOutcome.Printed(1)
         // D2 (Codex código r1 #2): el despachador lee las impresoras guardadas de la caja; un mock relajado no da una lista.
         every { printerService.savedPrinters } returns kotlinx.coroutines.flow.MutableStateFlow(emptyList())
@@ -254,6 +265,8 @@ class PaymentFlowViewModelTest {
         // exercising the legacy single-ticket path unless a test overrides this.
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
+        coEvery { printConfigRepository.savedConfig(any()) } coAnswers { printConfigRepository.getCurrentConfig() }
+        every { printerService.getPrinters(any()) } returns emptyList()
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
@@ -1078,7 +1091,6 @@ class PaymentFlowViewModelTest {
 
         assertEquals(deliveryCode, printedReceipt.captured.areaDeliveryCode)
         coVerify(exactly = 0) { kdsRepository.createOrder(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
     }
 
     // MARK: - Vales: lo que se cobra es lo que tiene el servidor (pendientes del 19-oct, Codex r5 y r6)
@@ -2266,6 +2278,7 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-legacy", receiptAccessKey = null))
         // Default from setup(): printConfigRepository.getCurrentConfig() returns PrintConfig() (no stations)
+        conImpresoraDeCocina()
 
         val cart = CartState(
             items = listOf(
@@ -2278,8 +2291,9 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        coVerify(exactly = 1) { printerService.autoPrintKitchenTicket(any()) }
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) {
+            comandaPrinter.printComandas(match { it.single().stationId == "impresora:k1" }, any(), any(), any(), any(), any(), any(), any(), any())
+        }
     }
 
     /**
@@ -2298,8 +2312,10 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-legacy-2", receiptAccessKey = null))
 
-        val ticketSlot = slot<KitchenTicketData>()
-        coEvery { printerService.autoPrintKitchenTicket(capture(ticketSlot)) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
+        conImpresoraDeCocina()
+        val planes = slot<List<TicketPlan>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), "1234", "En tienda", any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         val cart = CartState(
             items = listOf(
@@ -2330,13 +2346,9 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(2500)
         advanceUntilIdle()
 
-        val ticket = ticketSlot.captured
-        assertEquals("1234", ticket.orderNumber) // últimos 4 del orderId
-        assertEquals("En tienda", ticket.orderType)
-        assertEquals(
-            listOf(KitchenItem("Taco", 2, listOf("Sin cebolla"), "bien dorado", "Antojitos")),
-            ticket.items,
-        )
+        // «1234»: últimos 4 del orderId. El importe libre no va a cocina.
+        val renglon = planes.captured.single().lines.single()
+        assertEquals(listOf("Taco", 2, listOf("Sin cebolla"), "bien dorado"), listOf(renglon.productName, renglon.quantity, renglon.modifiers, renglon.notes))
     }
 
     @Test
@@ -2370,7 +2382,6 @@ class PaymentFlowViewModelTest {
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         coVerify(exactly = 1) { printConfigRepository.refreshConTope("venue-1", any()) }
         coVerify(exactly = 1) { comandaPrinter.printComandas(any(), config, any(), any(), any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
         assertEquals(listOf("Taco"), plansSlot.captured.single().lines.map { it.productName })
     }
 
@@ -2480,7 +2491,6 @@ class PaymentFlowViewModelTest {
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
         assertNull("lo de una estación sin comanda no avisa", avisoEnPantalla())
     }
 
@@ -2683,6 +2693,7 @@ class PaymentFlowViewModelTest {
         val sinImpresora = EstadoDeComanda.NoSalio(estaciones = listOf("Postres"), causa = "sin impresora", orderNumber = comandaX.orderNumber)
 
         viewModel.aplicarEstadoDeComanda(sinImpresora, comandaX.orderNumber)
+        assertTrue(storeDePendientes.guardar(comandaX)) // la deja el despachador, antes de avisar
         viewModel.aplicarEstadoDeComanda(comandaX, comandaX.orderNumber)
         advanceUntilIdle()
 
@@ -2752,7 +2763,6 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-tienda", receiptAccessKey = null))
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 0, fallidas = emptyList())
 
         val cart = CartState(
             items = listOf(
@@ -2777,7 +2787,13 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-resto", receiptAccessKey = null))
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = listOf("Cocina"))
+        conImpresoraDeCocina()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            ComandaPrinter.Result(
+                attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "sin papel",
+                failedStations = listOf("Cocina"), failedPlans = firstArg(),
+            )
+        }
 
         val cart = CartState(
             items = listOf(
@@ -3197,7 +3213,7 @@ class PaymentFlowViewModelTest {
     private fun laImpresoraFallaSiempre() {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -3246,11 +3262,40 @@ class PaymentFlowViewModelTest {
         assertTrue(avisoEnPantalla() is EstadoDeComanda.Insistiendo)
     }
 
+    /** hz:ffa5d034:D2: antes el reintento vivía en la pantalla del cobro: salir de ella lo cancelaba y la comanda se perdía. */
+    @Test
+    fun `salir del cobro mientras insiste no pierde la comanda`() = runTest {
+        laImpresoraFallaSiempre()
+        completarCobroEnEfectivo()
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.Insistiendo)
+
+        viewModel.viewModelScope.cancel()
+        advanceUntilIdle()
+
+        val hoja = storeDePendientes.pendiente.value?.trabajo
+        assertEquals(listOf("st_cocina"), hoja?.planes?.map { it.stationId })
+        assertTrue("la cocina tiene que leer que va tarde: ${hoja?.encabezado}", hoja?.encabezado.orEmpty().single().contains("ATRASADA · se pidió a las "))
+    }
+
+    /** hz:ffa5d034:D2: la impresora de recibos no contesta y la app se cierra: la comanda ya estaba en el disco. */
+    @Test
+    fun `la comanda queda en disco antes de que salga el recibo`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
+        coEvery { printerService.autoPrintReceipt(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+
+        completarCobroEnEfectivo()
+        testScheduler.runCurrent()
+
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        val alReabrir = ComandasPendientesStore(almacenDePendientes).also { it.cargar("venue-1") }
+        assertEquals(listOf("st_cocina"), alReabrir.pendiente.value?.trabajo?.planes?.map { it.stationId })
+    }
+
     @Test
     fun `una comanda que salio no deja aviso`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } returns ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         completarCobroEnEfectivo()
@@ -3367,7 +3412,7 @@ class PaymentFlowViewModelTest {
         var enManual = false
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             llamadas++
@@ -3403,7 +3448,7 @@ class PaymentFlowViewModelTest {
         var enManual = false
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             if (enManual) puertaDelManual.await()
@@ -3440,7 +3485,7 @@ class PaymentFlowViewModelTest {
         var llamadas = 0
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             llamadas++
@@ -3473,7 +3518,7 @@ class PaymentFlowViewModelTest {
         val planesMandados = mutableListOf<List<TicketPlan>>()
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             foliosMandados += thirdArg<String>()
@@ -3523,7 +3568,7 @@ class PaymentFlowViewModelTest {
     fun `P1 empezar otra venta NO borra una comanda que no salio`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -3558,7 +3603,7 @@ class PaymentFlowViewModelTest {
     fun `P1 una comanda que no salio queda guardada en el aparato, sin que nadie la guarde a mano`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -6723,7 +6768,7 @@ class PaymentFlowViewModelTest {
         )
         assertTrue(storeDePendientes.guardar(cursoQueNoSalio))
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
-        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
         coEvery {
             orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any())
@@ -6885,7 +6930,7 @@ class PaymentFlowViewModelTest {
     fun `P1 Ya la cante sobre el aviso de otra venta no resuelve la comanda de la libreta`() = runTest {
         assertTrue(storeDePendientes.guardar(comandaX))
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
-        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any()) } returns ComandaPrinter.Result(
+        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(
             attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null,
             skippedStations = listOf("Cocina"), failedPlans = emptyList(),
         )

@@ -258,6 +258,23 @@ class EntregaPorWifiTest {
         assertEquals(false, entrega.papelYaSalio(aMedias))
     }
 
+    /** hz:ffa5d034:D2 (Codex r4 #2): se pregunta por la fila de ese papel exacto. Si la base no deja leer, no hay quien lo rescate. */
+    @Test
+    fun `P1 tieneFila solo si la base trae ese mismo papel`() = runTest {
+        val plan = TicketPlan("st_barra", false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, listOf("oi_2"))))
+        coEvery { dao.delVenue("venue-1") } returns listOf(
+            EntregaKdsPendienteEntity(
+                entregaId = "e", sourceKey = "sale:ext-1:st_barra", venueId = "venue-1", stationId = "st_barra", mensajeJson = "{}",
+                trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(orderNumber = "1234", planes = listOf(plan))), creadaEnMillis = 1,
+            ),
+        )
+        assertTrue(entrega.tieneFila("venue-1", "1234", plan))
+        assertEquals(false, entrega.tieneFila("venue-1", "9999", plan))
+        assertEquals(false, entrega.tieneFila("venue-1", "1234", plan.copy(stationId = "st_cocina")))
+        coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
+        assertEquals(false, entrega.tieneFila("venue-1", "1234", plan))
+    }
+
     /** D28 (Codex código r1 #1): si la base no deja escribir (o leer), lo que salió queda en memoria para el replay. */
     @Test
     fun `P1 D28 si la base tropieza al quitar el papel lo cubre la memoria y dice que tropezo`() = runTest {

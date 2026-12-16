@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.data
 
+import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CompletableDeferred
@@ -249,6 +250,19 @@ class ReintentoDeComanda @Inject constructor(
         alFaltar: ((TrabajoPendiente) -> Unit)? = null,
         /** Ver [TrabajoPendiente.marcha]: un reintento no la pierde. */
         marcha: String? = null,
+        /**
+         * hz:ffa5d034:D2: [plans] ya se debía de antes. Si quitaron su impresora (para cambiarla), la hoja SIGUE debiéndose: queda en
+         * [EstadoDeComanda.NoSalio.trabajo] y sale en la nueva. Lo mismo pasa con lo que tronó en esta llamada y después se quedó sin
+         * impresora. Una estación que nunca la tuvo no entra: guardaría cada venta de un negocio mal configurado.
+         */
+        seDebia: Boolean = false,
+        /**
+         * La libreta: ¿la pantalla de esa estación todavía no recibe esta hoja (su fila sigue pendiente)? Entonces no puede esperar a
+         * la impresora nueva: la saca la misma libreta, de RESPALDO, en otra impresora de la caja; y si no hay ninguna, se sigue debiendo.
+         * 🔴 La libreta no le cede la hoja a la fila (Codex r9): tenerla en dos lugares por turnos la perdía, la repetía o la revivía.
+         * Excepción, como siempre: la «sólo pantalla» sin ninguna impresora es de su fila, que se la sigue ofreciendo a la pantalla.
+         */
+        suPantallaNoLaTiene: (suspend (TicketPlan) -> Boolean)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -265,23 +279,51 @@ class ReintentoDeComanda @Inject constructor(
             encabezado = encabezado,
             marcha = marcha,
         )
+        val debidas = LinkedHashMap<TicketPlan, String>() // plan → su estación
+        val copiasDebidas = mutableMapOf<String?, Int>()
+        val soloPantalla = config.stations.filter { it.respaldoLocal }.map { it.id }.toSet()
+        // Un «¡MARCHAR!» no manda a pantallas: su hoja nunca es la de una fila.
+        suspend fun esperaSuPantalla(plan: TicketPlan) = marcha == null && suPantallaNoLaTiene?.invoke(plan) == true
+        suspend fun seQuedoSinImpresora(r: ComandaPrinter.Result, copias: Map<String?, Int>) = r.skippedPlans.zip(r.skippedStations).forEach { (plan, estacion) ->
+            if (plan.stationId in soloPantalla && esperaSuPantalla(plan)) return@forEach
+            debidas[plan] = estacion
+            copias[plan.stationId]?.let { copiasDebidas[plan.stationId] = it }
+        }
         alFaltar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
         var pendientes = plans
         var ultimo = comandaPrinter.printComandas(
             pendientes, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
             turno?.ocupadasHoy().orEmpty(),
         )
+        if (seDebia) {
+            val deRespaldo = ultimo.skippedPlans.filter { it.stationId != null && it.stationId !in soloPantalla && esperaSuPantalla(it) }
+            // Si en este intento ya salió alguna hoja, antes de esperar a otra impresora hay que anotarlo: el respaldo va en la siguiente vuelta
+            // del reloj. Si no, al cerrarse la app en esa espera, la que ya salió saldría otra vez (Codex r10).
+            if (deRespaldo.isNotEmpty() && ultimo.hojas == 0) {
+                // Sólo para este intento: el trabajo conserva su estación tal cual, y en cuanto tenga impresora vuelve a salir en la suya.
+                ultimo = ultimo.sinSaltar(deRespaldo) + comandaPrinter.printComandas(
+                    deRespaldo, KitchenDeliveryPolicy.conRespaldo(config, deRespaldo.mapNotNull { it.stationId }), orderNumber, orderType,
+                    serverName, comboNames, copiasPendientesIniciales, encabezado,
+                )
+            }
+            seQuedoSinImpresora(ultimo, copiasPendientesIniciales)
+        }
         if (turno != null && (ultimo.failedPlans.isNotEmpty() || ultimo.detenidos.isNotEmpty())) {
             // Antes de esperar: si la app muere aquí, lo que ya salió no sale otra vez (hz:d97109a2:D4, Codex r12 #2).
             alFaltar?.invoke(
-                trabajo(ultimo.failedPlans + ultimo.detenidos, copiasPendientesIniciales + ultimo.copiasPendientes, saltadasPrevias + ultimo.skippedStations),
+                trabajo(
+                    ultimo.failedPlans + ultimo.detenidos + debidas.keys, copiasPendientesIniciales + ultimo.copiasPendientes,
+                    saltadasPrevias + (ultimo.skippedStations - debidas.values.toSet()),
+                ),
             )
             turno.esperar(ultimo.impresorasCaidas)
             // Lo detenido todavía no se intenta: éste es su primer intento, y ya nadie anterior espera esa impresora.
             if (ultimo.detenidos.isNotEmpty()) {
-                ultimo += comandaPrinter.printComandas(
+                val detenidos = comandaPrinter.printComandas(
                     ultimo.detenidos, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
                 )
+                seQuedoSinImpresora(detenidos, copiasPendientesIniciales)
+                ultimo += detenidos
             }
         }
         // 🔴 Las estaciones SALTADAS se acumulan entre intentos. Un intento posterior sólo lleva
@@ -292,6 +334,9 @@ class ReintentoDeComanda @Inject constructor(
         val saltadas = LinkedHashSet<String>(saltadasPrevias).apply { addAll(ultimo.skippedStations) }
         // D28: lo mismo, por plan (sólo los de ESTE despacho: los de un ciclo anterior ya no van en `plans`).
         val saltados = ultimo.skippedPlans.toMutableList()
+        // Lo que tronó más lo que se quedó sin impresora; esto último ya no cuenta como «saltado»: si por fin sale, no falta nada.
+        fun loQueFalta(tronaron: List<TicketPlan>, copias: Map<String?, Int>) =
+            trabajo(tronaron + debidas.keys, copiasDebidas + copias, (saltadas - debidas.values.toSet()).toList())
         var intentos = 1
         // Las HOJAS que salieron en cualquier intento (no planes: uno que muere en la copia 2 de 2 ya dejó papel): el veredicto sólo ve el último, que lleva únicamente lo que tronó.
         var hojas = ultimo.hojas
@@ -299,7 +344,7 @@ class ReintentoDeComanda @Inject constructor(
         while (ultimo.failedPlans.isNotEmpty() && intentos < maxIntentos) {
             val paso = PoliticaDeReintento.siguientePaso(intentos)
             if (paso is PasoDeReintento.Rendirse) break
-            alFaltar?.invoke(trabajo(ultimo.failedPlans, ultimo.copiasPendientes, saltadas.toList()))
+            alFaltar?.invoke(loQueFalta(ultimo.failedPlans, ultimo.copiasPendientes))
             alCambiarEstado(
                 EstadoDeComanda.Insistiendo(intentos + 1, maxIntentos, ultimo.failedStations, orderNumber),
             )
@@ -312,6 +357,7 @@ class ReintentoDeComanda @Inject constructor(
             ultimo = comandaPrinter.printComandas(
                 pendientes, config, orderNumber, orderType, serverName, comboNames, copiasQueFaltan, encabezado,
             )
+            seQuedoSinImpresora(ultimo, copiasQueFaltan)
             saltadas += ultimo.skippedStations
             saltados += ultimo.skippedPlans
             hojas += ultimo.hojas
@@ -330,9 +376,9 @@ class ReintentoDeComanda @Inject constructor(
                 causa = if (ultimo.failedPlans.isEmpty()) CAUSA_SIN_IMPRESORA else ultimo.lastError,
                 orderNumber = orderNumber,
                 algoSalio = hojas > 0,
-                // 🔴 SÓLO lo que TRONÓ. Un plan saltado no tiene impresora: reenviarlo no le
+                // 🔴 SÓLO lo que TRONÓ o ya se debía. Un plan que nunca tuvo impresora no: reenviarlo no le
                 // inventa una, y meterlo aquí haría que el botón prometa algo imposible.
-                trabajo = ultimo.failedPlans.takeIf { it.isNotEmpty() }?.let { trabajo(it, ultimo.copiasPendientes, saltadas.toList()) },
+                trabajo = if (ultimo.failedPlans.isEmpty() && debidas.isEmpty()) null else loQueFalta(ultimo.failedPlans, ultimo.copiasPendientes),
             ).let { if (it.trabajo == null && negocioSinCocina()) it.copy(sinImpresoraDeCocina = true) else it }
                 .let { if (it.trabajo == null && saltadasPrevias.isEmpty() && pantallaLaRecibe(saltados)) it.copy(pantallaLaRecibe = true) else it }
                 .also { it.saltados = saltados.toList() } // después del `copy`: el cuerpo no viaja en él
@@ -389,6 +435,9 @@ class ReintentoDeComanda @Inject constructor(
     suspend fun reintentar(
         trabajo: TrabajoPendiente,
         maxIntentos: Int = 1,
+        /** Ver [insistir]. */
+        seDebia: Boolean = false,
+        suPantallaNoLaTiene: (suspend (TicketPlan) -> Boolean)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda = insistir(
         plans = trabajo.planes,
@@ -405,5 +454,7 @@ class ReintentoDeComanda @Inject constructor(
         alCambiarEstado = alCambiarEstado,
         encabezado = trabajo.encabezado,
         marcha = trabajo.marcha,
+        seDebia = seDebia,
+        suPantallaNoLaTiene = suPantallaNoLaTiene,
     )
 }

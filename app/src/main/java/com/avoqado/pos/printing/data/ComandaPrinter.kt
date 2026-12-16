@@ -5,6 +5,7 @@ import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.printing.data.model.ComboPrintLines
 import com.avoqado.pos.printing.data.model.KitchenItem
 import com.avoqado.pos.printing.data.model.KitchenTicketData
+import com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
@@ -28,10 +29,10 @@ private const val POS_INTERNAL_TYPE = "POS_INTERNAL"
 const val UNROUTED_STATION_LABEL = "SIN ESTACIÓN"
 
 /** Cómo se nombra en un aviso la comanda de un negocio sin estaciones de cocina (su papel se titula «COCINA»). */
-private const val COCINA_SIN_ESTACIONES = "Cocina"
+internal const val COCINA_SIN_ESTACIONES = "Cocina"
 
 /** hz:d97109a2:D3: «estación» de una impresora de cocina de ESTA caja; nunca es un id del servidor. Ver [enCadaImpresoraDeCocina]. */
-private const val IMPRESORA_DE_LA_CAJA = "impresora:"
+internal const val IMPRESORA_DE_LA_CAJA = "impresora:"
 
 fun esImpresoraDeLaCaja(stationId: String?): Boolean = stationId?.startsWith(IMPRESORA_DE_LA_CAJA) == true
 
@@ -214,6 +215,15 @@ class ComandaPrinter @Inject constructor(
             hojas = hojas + otro.hojas,
         )
 
+        /** Esto mismo sin [planes], que se saltaron y se van a intentar aparte (el respaldo de la libreta). */
+        fun sinSaltar(planes: List<TicketPlan>): Result {
+            val quedan = skippedPlans.zip(skippedStations).filter { (plan, _) -> plan !in planes }
+            return copy(
+                attempted = attempted - planes.size, skippedNoPrinter = quedan.size,
+                skippedPlans = quedan.map { it.first }, skippedStations = quedan.map { it.second },
+            )
+        }
+
         val nothingPrinted: Boolean get() = printed == 0
         val partial: Boolean get() = printed in 1 until attempted
 
@@ -280,15 +290,23 @@ class ComandaPrinter @Inject constructor(
         val detenidos = mutableListOf<TicketPlan>()
         val impresorasCaidas = mutableSetOf<String>()
         // Un reintento (trae copias pendientes) ya sabe a cuál va, también el que guardó una versión anterior.
-        val planes = if (copiasPendientes.isEmpty()) enCadaImpresoraDeCocina(plans, config, printerService) else plans
+        val todos = if (copiasPendientes.isEmpty()) enCadaImpresoraDeCocina(plans, config, printerService) else plans
+        // hz:ffa5d034:D2 (Codex r6 #1 y r7): las impresoras de la caja se leen UNA vez por intento, y aquí se decide en cuál sale cada hoja.
+        // Lo que se debía a una que ya quitaron sale en la primera que quede, salvo que a ésa ya le toque la misma hoja.
+        val deLaCaja by lazy(LazyThreadSafetyMode.NONE) { printerService.getPrinters(PrinterRole.KITCHEN) }
+        fun suImpresora(plan: TicketPlan) = deLaCaja.firstOrNull { IMPRESORA_DE_LA_CAJA + it.id == plan.stationId }
+        fun laQuitaron(plan: TicketPlan) = esImpresoraDeLaCaja(plan.stationId) && suImpresora(plan) == null
+        val yaLesToca = todos.filter { esImpresoraDeLaCaja(it.stationId) }.mapNotNull { p -> suImpresora(p)?.let { it.id to p.lines } }.toMutableSet()
+        val planes = todos.filter { p -> !laQuitaron(p) || deLaCaja.firstOrNull()?.let { yaLesToca.add(it.id to p.lines) } ?: true }
         for (plan in planes) {
             // La etiqueta se conoce ANTES de intentar imprimir, para que un fallo también
             // sepa decir de QUÉ estación era la comanda que no salió.
             var stationLabel = UNROUTED_STATION_LABEL
             try {
-                val resolved = resolve(plan, config, orderNumber, orderType, serverName, comboNames, internalPrinter, encabezado)
+                val lineas = if (laQuitaron(plan)) encabezado.conAviso() else encabezado
+                val resolved = resolve(plan, config, orderNumber, orderType, serverName, comboNames, internalPrinter, lineas)
                 stationLabel = resolved.stationLabel
-                val printer = resolved.savedPrinter
+                val printer = if (esImpresoraDeLaCaja(plan.stationId)) suImpresora(plan) ?: deLaCaja.firstOrNull() else resolved.savedPrinter
                     ?: printerService.getDefaultPrinter(PrinterRole.KITCHEN)
                     // Etapa 3 del KDS (3.4): el respaldo es el ÚLTIMO papel que hay — sin default ni cocina local, sale en
                     // la impresora de la caja. Sólo el respaldo: una estación de impresora sin impresora se salta como hoy.
@@ -359,6 +377,11 @@ class ComandaPrinter @Inject constructor(
             detenidos = detenidos,
             impresorasCaidas = impresorasCaidas,
         )
+    }
+
+    /** La que queda pudo haber recibido ya su propia hoja de este pedido: la que hereda nunca parece un pedido nuevo (Codex r7 #2). */
+    private fun List<String>?.conAviso(): List<String> = orEmpty().let { lineas ->
+        if (lineas.any { "ATRASADA" in it }) lineas else lineas + (MARCA_NEGRITA_ENCABEZADO + "ATRASADA · era de otra impresora")
     }
 
     /**

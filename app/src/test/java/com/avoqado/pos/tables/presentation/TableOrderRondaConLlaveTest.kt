@@ -446,7 +446,7 @@ class TableOrderRondaConLlaveTest {
 
         assertEquals(false, ok)
         coVerify { syncOutbox.descartar("venue-1", ids.single()) }
-        verify(exactly = 0) { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+        verify(exactly = 0) { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -538,8 +538,8 @@ class TableOrderRondaConLlaveTest {
                 serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = null,
             ),
         )
-        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) } answers {
-            arg<(EstadoDeComanda) -> Unit>(6).invoke(noSalio)
+        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            arg<(EstadoDeComanda) -> Unit>(7).invoke(noSalio)
             Job()
         }
         val vm = vm(store)
@@ -548,7 +548,7 @@ class TableOrderRondaConLlaveTest {
         vm.sendRound { _, _ -> }
         advanceUntilIdle()
 
-        verify { store.guardar(noSalio, any()) }
+        verify(exactly = 1) { store.hoja(any(), any()) } // la guarda el despachador, desde antes de imprimir
         assertEquals("No salió la comanda de: Barra", vm.actionMessage.value)
         assertEquals(true, vm.actionIsError.value)
     }
@@ -581,8 +581,8 @@ class TableOrderRondaConLlaveTest {
     private fun kotlinx.coroutines.test.TestScope.rondaQueTermina(estado: EstadoDeComanda): Pair<TableOrderViewModel, ComandasPendientesStore> {
         coEvery { repository.addRound(any(), any(), any(), any()) } returns Result.success(UpdatedOrder(id = "o1", version = 4))
         val store = mockk<ComandasPendientesStore>(relaxed = true)
-        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) } answers {
-            arg<(EstadoDeComanda) -> Unit>(6).invoke(estado)
+        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            arg<(EstadoDeComanda) -> Unit>(7).invoke(estado)
             Job()
         }
         val vm = vm(store)
@@ -604,15 +604,21 @@ class TableOrderRondaConLlaveTest {
     @Test
     fun `P1 cerrar la pantalla de la mesa NO cancela la comanda de la ronda - la que no sale se guarda y se avisa`() = runTest {
         coEvery { repository.addRound(any(), any(), any(), any()) } returns Result.success(UpdatedOrder(id = "o1", version = 4))
-        val store = mockk<ComandasPendientesStore>(relaxed = true)
+        val store = ComandasPendientesStore(object : com.avoqado.pos.printing.data.AlmacenDeTexto {
+            @Volatile var texto: String? = null
+            override fun leer() = texto
+            override fun escribir(texto: String): Boolean { this.texto = texto; return true }
+            override fun borrar() { texto = null }
+        }).also { it.cargar("venue-1") }
         val configDeBarra = mockk<PrintConfigRepository>(relaxed = true)
         every { configDeBarra.getCurrentConfig() } returns PrintConfig(
             stations = listOf(StationInfo(id = "st_barra", name = "Barra", printerId = "pr_1", active = true)),
             defaultStationId = "st_barra",
         )
+        coEvery { configDeBarra.savedConfig(any()) } coAnswers { configDeBarra.getCurrentConfig() }
         val puerta = CompletableDeferred<Unit>()
         val impresora = mockk<ComandaPrinter>(relaxed = true)
-        coEvery { impresora.printComandas(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             puerta.await()
             ComandaPrinter.Result(
                 attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "offline",
@@ -622,7 +628,7 @@ class TableOrderRondaConLlaveTest {
         val despachadorReal = ComandaDispatcher(
             configDeBarra,
             ReintentoDeComanda(impresora, esperar = {}, reporteDeComandas = mockk(relaxed = true)),
-            mockk(relaxed = true),
+            mockk(relaxed = true) { every { savedPrinters } returns MutableStateFlow(emptyList()) },
         )
         val vm = vm(store = store, despachador = despachadorReal)
         vm.addProduct(cafe)
@@ -632,7 +638,9 @@ class TableOrderRondaConLlaveTest {
         vm.viewModelScope.cancel() // el mesero regresó al plano: la pantalla de la mesa ya no existe
         puerta.complete(Unit)
 
-        verify(timeout = 5_000) { store.guardar(match { it.estaciones == listOf("Barra") }, any()) }
+        val limite = System.currentTimeMillis() + 5_000
+        while (store.pendiente.value == null && System.currentTimeMillis() < limite) Thread.sleep(5)
+        assertEquals(listOf("Barra"), store.pendiente.value?.estaciones)
     }
 
     /**
@@ -658,10 +666,10 @@ class TableOrderRondaConLlaveTest {
                 serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = null,
             ),
         )
-        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) } answers {
+        every { dispatcher.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             // El mesero ya cambió de sucursal para cuando el despacho (en fondo) por fin reporta.
             venueActual = "venue-2"
-            arg<(EstadoDeComanda) -> Unit>(6).invoke(noSalioDeVenue1)
+            arg<(EstadoDeComanda) -> Unit>(7).invoke(noSalioDeVenue1)
             Job()
         }
         val vm = vm(store = store, secureStorage = secureStorage)
@@ -670,7 +678,7 @@ class TableOrderRondaConLlaveTest {
         vm.sendRound { _, _ -> }
         advanceUntilIdle()
 
-        verify(exactly = 1) { store.guardar(noSalioDeVenue1, any()) }
+        verify(exactly = 1) { store.hoja(any(), any()) } // la guarda el despachador, con la sucursal de la ronda
         // El aviso en pantalla SÍ sale — la mesa que sigue abierta no tiene por qué mentir del todo.
         assertEquals("No salió la comanda de: Barra", vm.actionMessage.value)
     }

@@ -114,6 +114,30 @@ class ReintentoDeComandaTest {
         job.cancel()
     }
 
+    /** Codex r5 #2: a Cocina le quitaron su impresora y Barra tronó. Mientras esperan su turno, en disco se siguen debiendo las dos. */
+    @Test
+    fun `P1 la hoja sin impresora no se borra del disco al esperar su turno`() = runTest {
+        val sut = queContesta(
+            ComandaPrinter.Result(
+                attempted = 2, printed = 0, skippedNoPrinter = 1, lastError = "apagada", failedStations = listOf("Barra"), failedPlans = listOf(planBarra),
+                skippedStations = listOf("Cocina"), skippedPlans = planes.filter { it.stationId == "st_cocina" },
+            ),
+        )
+        val guardado = mutableListOf<TrabajoPendiente>()
+
+        val job = launch {
+            sut.insistir(
+                planes, config, "ORD-1", "Mesa 5", null, emptyMap(), turno = TurnoDeTiempo(mutableSetOf()), seDebia = true,
+                alFaltar = { guardado += it },
+            )
+        }
+        testScheduler.runCurrent()
+
+        assertEquals(planes.toSet(), guardado.last().planes.toSet())
+        assertEquals(emptyList<String>(), guardado.last().saltadas)
+        job.cancel()
+    }
+
     @Test
     fun `algoSalio con una copia de dos`() = runTest {
         // Cocina sale en el primer intento; Barra truena las seis veces. El último resultado sólo lleva Barra (printed=0),
@@ -404,6 +428,104 @@ class ReintentoDeComandaTest {
                 printerId = null,
             )
         }
+    }
+
+    // MARK: - hz:ffa5d034:D2: quitan la impresora para cambiarla
+
+    private fun sinImpresora(vararg planes: Pair<TicketPlan, String>) = ComandaPrinter.Result(
+        attempted = planes.size, printed = 0, skippedNoPrinter = planes.size, lastError = null,
+        skippedStations = planes.map { it.second }, skippedPlans = planes.map { it.first },
+    )
+
+    private fun queContesta(vararg resultados: ComandaPrinter.Result) =
+        ReintentoDeComanda(ComandaPrinterFalso(resultados = resultados.toList()).comandaPrinter, esperar = { }, reporteDeComandas = reporteDeComandasFalso())
+
+    /** Tronó, y mientras insistía quitaron su impresora: se sigue debiendo, con la copia que faltaba. */
+    @Test
+    fun `lo que trono y se quedo sin impresora se sigue debiendo`() = runTest {
+        val trono = fallo("Barra", planesQueFallaron = listOf(planBarra)).copy(copiasPendientes = mapOf("st_barra" to 1))
+
+        val estado = queContesta(trono, sinImpresora(planBarra to "Barra"))
+            .insistir(planes, config, "ORD-1", "En tienda", null, emptyMap(), negocioSinCocina = { true }) as EstadoDeComanda.NoSalio
+
+        assertEquals(listOf(planBarra), estado.trabajo?.planes)
+        assertEquals(mapOf("st_barra" to 1), estado.trabajo?.copiasPendientes)
+        assertEquals("si por fin sale, no queda nada por decir", emptyList<String>(), estado.trabajo?.saltadas)
+        assertEquals(listOf("Barra"), estado.estaciones)
+        assertEquals("no es una tienda: se avisa", false, estado.sinImpresoraDeCocina)
+    }
+
+    /** El reloj encuentra la hoja sin impresora: no le quita el reintento. Una estación que NUNCA la tuvo sí se queda como hoy. */
+    @Test
+    fun `lo que ya se debia no pierde su reintento al quitar la impresora, lo que nunca tuvo impresora no se guarda`() = runTest {
+        val sinNada = sinImpresora(planBarra to "Barra")
+
+        val reloj = queContesta(sinNada).insistir(
+            listOf(planBarra), config, "ORD-1", "En tienda", null, emptyMap(), maxIntentos = 1,
+            copiasPendientesIniciales = mapOf("st_barra" to 2), seDebia = true,
+        ) as EstadoDeComanda.NoSalio
+        assertEquals(listOf(planBarra), reloj.trabajo?.planes)
+        assertEquals(mapOf("st_barra" to 2), reloj.trabajo?.copiasPendientes)
+
+        val primera = queContesta(sinNada).insistir(listOf(planBarra), config, "ORD-1", "En tienda", null, emptyMap()) as EstadoDeComanda.NoSalio
+        assertEquals(null, primera.trabajo)
+    }
+
+    /**
+     * Codex r9: la libreta no le cede la hoja a nadie. Si su pantalla tampoco la tiene, la saca ella misma de RESPALDO en otra impresora,
+     * con las copias que faltaban; si no hay ninguna, se sigue debiendo entera. Un «¡MARCHAR!» no va a pantallas: espera su impresora.
+     */
+    @Test
+    fun `sin impresora y sin pantalla la libreta saca el respaldo y si no puede la sigue debiendo`() = runTest {
+        val barra = StationInfo(id = "st_barra", name = "Barra", printerId = "pr_barra", hasKitchenDisplay = true)
+        val conBarra = config.copy(stations = config.stations + barra)
+        suspend fun intento(sinPantalla: Boolean, respaldo: ComandaPrinter.Result?, marcha: String? = null): Pair<EstadoDeComanda, List<Pair<Boolean, Map<String?, Int>>>> {
+            val llamadas = mutableListOf<Pair<Boolean, Map<String?, Int>>>()
+            val impresor = mockk<ComandaPrinter> {
+                coEvery { printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+                    val deRespaldo = secondArg<PrintConfig>().stations.any { it.respaldoLocal }
+                    llamadas += deRespaldo to arg<Map<String?, Int>>(6)
+                    if (deRespaldo) respaldo!! else sinImpresora(planBarra to "Barra")
+                }
+            }
+            val estado = ReintentoDeComanda(impresor, esperar = { }, reporteDeComandas = reporteDeComandasFalso()).reintentar(
+                TrabajoPendiente(
+                    planes = listOf(planBarra), copiasPendientes = mapOf("st_barra" to 2), config = conBarra, orderNumber = "ORD-1", orderType = "En tienda",
+                    serverName = null, comboNames = emptyMap(), venueId = null, orderId = null, marcha = marcha,
+                ),
+                seDebia = true, suPantallaNoLaTiene = { sinPantalla },
+            )
+            return estado to llamadas
+        }
+        val salio = ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null, hojas = 2)
+        val dos = mapOf<String?, Int>("st_barra" to 2)
+        assertEquals(EstadoDeComanda.Salio to listOf(false to dos, true to dos), intento(sinPantalla = true, respaldo = salio))
+
+        val trono = fallo("Barra", planesQueFallaron = listOf(planBarra)).copy(copiasPendientes = mapOf("st_barra" to 1))
+        for ((caso, faltan) in listOf(
+            intento(sinPantalla = true, respaldo = sinImpresora(planBarra to "Barra")) to 2,
+            intento(sinPantalla = true, respaldo = trono) to 1,
+            intento(sinPantalla = false, respaldo = null) to 2,
+            intento(sinPantalla = true, respaldo = null, marcha = "Postres") to 2,
+        )) {
+            val debe = (caso.first as EstadoDeComanda.NoSalio).trabajo!!
+            assertEquals(listOf(planBarra), debe.planes)
+            assertEquals(mapOf("st_barra" to faltan), debe.copiasPendientes)
+            assertEquals("la estación no se queda marcada de respaldo", conBarra, debe.config)
+        }
+    }
+
+    /** Como siempre: «sólo pantalla» y ni una impresora en la caja. Es de su fila, que se la sigue ofreciendo a la pantalla. */
+    @Test
+    fun `solo pantalla sin ninguna impresora no se queda en la libreta`() = runTest {
+        val estado = queContesta(sinImpresora(planBarra to "Barra")).reintentar(
+            TrabajoPendiente(
+                planes = listOf(planBarra), config = config.copy(stations = listOf(StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true, respaldoLocal = true))),
+                orderNumber = "ORD-1", orderType = "En tienda", serverName = null, comboNames = emptyMap(), venueId = null, orderId = null,
+            ),
+            seDebia = true, suPantallaNoLaTiene = { true },
+        ) as EstadoDeComanda.NoSalio
+        assertEquals(null, estado.trabajo)
     }
 }
 

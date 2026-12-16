@@ -101,7 +101,6 @@ import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.ComboPrintLines
-import com.avoqado.pos.printing.data.model.KitchenItem
 import com.avoqado.pos.printing.data.model.PagoDelTicket
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.printing.data.model.ReceiptItem
@@ -9755,6 +9754,13 @@ class PaymentFlowViewModel @Inject constructor(
         val folioDeLaComanda = createdOrderNumber?.takeIf { it.isNotBlank() }
         val negocioDeLaComanda = secureStorage.venueId
         val venta = ventaEnCurso
+        // hz:ffa5d034:D2: la comanda ya no vive en esta pantalla. Queda en disco desde aquí, espera al recibo y al cajón, y sigue
+        // insistiendo aunque la cajera salga del cobro. La venta de la máquina de efectivo no lleva comanda en la 1a (recorte R3).
+        val papelDelCliente = kotlinx.coroutines.Job()
+        if (maquinaDelTicket == null) {
+            if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta, papelDelCliente)
+            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, folioDeLaComanda, negocioDeLaComanda, venta, esAbono, papelDelCliente)
+        }
 
         viewModelScope.launch {
             if (maquinaDelTicket != null) {
@@ -9788,15 +9794,9 @@ class PaymentFlowViewModel @Inject constructor(
             // El cajón va DESPUÉS del ticket: los dos salen por la misma impresora.
             if (abrirCajon && (cuentaPorReleer == null || recibo == null)) abrirCajonDeDinero()
 
-            // 🔴 Sigue dentro de ESTE `viewModelScope.launch` — desligado del camino del cobro,
-            // que a esta altura ya resolvió `_state` (ver `autoPrintAfterPayment`, llamado
-            // DESPUÉS de `_state.value = Success`). Con el reintento esto puede tardar hasta
-            // ~1 minuto: si viviera en la coroutine del pago, congelaría la caja con el
-            // cliente enfrente. `PaymentFlowViewModelTest` fija que `state` llega a `Success`
-            // aunque la comanda siga reintentando.
-            if (cuentaQueSeLiquida != null) despacharComandaDeLaCuenta(cuentaQueSeLiquida, servidorLaTiene, negocioDeLaComanda, venta)
-            else if (conComanda) despacharComanda(cart, servidorLaTiene, origenDelFolio, ordenDeLaComanda, folioDeLaComanda, negocioDeLaComanda, venta, esAbono)
-        }
+            // El ticket releído va en su propio trabajo y la comanda no lo espera: por eso se avisa aquí, y no al terminar con él.
+            papelDelCliente.complete()
+        }.invokeOnCompletion { papelDelCliente.complete() } // también si cerraron la pantalla antes de que saliera el recibo
     }
 
     /** hz:d97109a2:D2: el ticket de toda la cuenta con la lectura del SERVIDOR de después del cobro (5 s como máximo); null = el de siempre. */
@@ -9812,66 +9812,70 @@ class PaymentFlowViewModel @Inject constructor(
      * la cuenta guardada (el carrito de este cobro es sólo «Saldo pendiente»), con la categoría del catálogo del aparato —de donde la saca el
      * carrito— para que rutee a la misma estación. El folio es el que arma el SERVIDOR al liquidar (`sale:giftpay:<llave>`).
      */
-    private suspend fun despacharComandaDeLaCuenta(
+    private fun despacharComandaDeLaCuenta(
         cuenta: com.avoqado.pos.giftcards.data.CuentaNacidaDeSaldo,
         servidorLaTiene: Boolean,
         venueId: String?,
         venta: Int,
+        despuesDe: kotlinx.coroutines.Job,
     ) {
         val categoriaPorProducto = productsRepository?.products?.value.orEmpty().associate { it.id to it.categoryId }
         val lineas = lineasDeCocinaDeLaCuenta(cuenta.detalle, categoriaPorProducto)
         if (lineas.isEmpty()) return
-        val orderNumber = cuenta.detalle.orderNumber.ifBlank { cuenta.detalle.id.takeLast(4) }
-        try {
-            // Codex r4 #6: con tiempos, por el mismo camino que el carrito (un tiempo retenido no sale en papel hasta liberarlo).
-            val porTiempo = com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas)
-            if (porTiempo != null) {
-                comandaDispatcher.despacharEnFondo(
-                    venueId = venueId, orderNumber = orderNumber, pedidos = porTiempo,
-                    orderId = cuenta.detalle.id, servidorLaTiene = servidorLaTiene, origenDelFolio = "sale:${cuenta.externalId}",
-                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, negocio = venueId) },
-                ).join()
-                return
-            }
-            comandaDispatcher.dispatch(
-                venueId = venueId,
-                lines = lineas,
-                orderNumber = orderNumber,
-                orderType = "En tienda",
-                orderId = cuenta.detalle.id,
-                // Codex r5 #5: sin estaciones, igual que el carrito: un ticket a TODAS las impresoras de cocina, con sus copias.
-                noStationsFallback = NoStationsFallback.LegacySingleTicket(
-                    ComboPrintLines.kitchen(
-                        lineas.map { l ->
-                            l.comboName?.let { ComboPrintLines.Tag(key = it, name = it) } to
-                                KitchenItem(name = l.productName, quantity = l.quantity, modifiers = l.modifiers.ifEmpty { null }, note = l.notes)
-                        },
-                    ),
-                ),
-                servidorLaTiene = servidorLaTiene,
-                origenDelFolio = "sale:${cuenta.externalId}",
-                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, negocio = venueId) },
-                omitirSinComanda = true,
-            )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e("🖨️", "❌ La comanda de la cuenta ${cuenta.detalle.id} reventó: ${e.message}", e)
-            aplicarEstadoDeComanda(EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber), orderNumber, venta, negocio = venueId)
-        }
+        // Codex r4 #6: con tiempos, por el mismo camino que el carrito (un tiempo retenido no sale en papel hasta liberarlo).
+        mandarACocina(
+            com.avoqado.pos.payment.domain.pedidosPorTiempo(lineas) ?: pedidoSinTiempos(lineas),
+            orderNumber = cuenta.detalle.orderNumber.ifBlank { cuenta.detalle.id.takeLast(4) }, orderId = cuenta.detalle.id, venueId = venueId, servidorLaTiene = servidorLaTiene,
+            origenDelFolio = "sale:${cuenta.externalId}", venta = venta, esAbono = false, despuesDe = despuesDe,
+        )
     }
 
+    /** Sin tiempos: una comanda. Sin estaciones, el ticket completo a TODAS las impresoras de cocina, con sus copias (Codex r5 #5). */
+    private fun pedidoSinTiempos(lineas: List<RoutableItem>) = listOf(
+        ComandaDispatcher.Pedido(
+            lines = lineas, orderType = "En tienda",
+            sinEstaciones = NoStationsFallback.CadaImpresoraDeCocina,
+            omitirSinComanda = true, // «No lleva comanda»: es una venta del POS.
+        ),
+    )
+
     /**
-     * Arma las líneas de la comanda automática post-cobro y llama a [ComandaDispatcher.dispatch].
-     * La comparten el disparo automático ([autoPrintAfterPayment]) y el botón manual del aviso
-     * ([AvisosDeComanda.volverAImprimir]) — así un reintento manda EXACTAMENTE la misma comanda, en vez de una
-     * reconstrucción aparte que se pueda desviar.
+     * La comanda de una venta de «Cobrar», en el ámbito de la app y con su hoja en disco (hz:ffa5d034:D2).
      *
-     * SUSPEND a propósito y SIN lanzar su propio `viewModelScope.launch`: quien llama decide en
-     * qué coroutine corre. [autoPrintAfterPayment] ya la corre dentro de la suya; el reintento
-     * abre una nueva. Nunca se llama desde el camino del cobro.
+     * Una comanda que sigue reintentando o que se rindió se DICE, con la estación por nombre y la CAUSA REAL que reportó la impresora.
+     * La regla de «de qué venta habla este aviso» vive en UN solo sitio: [aplicarEstadoDeComanda].
      */
-    private suspend fun despacharComanda(
+    private fun mandarACocina(
+        pedidos: List<ComandaDispatcher.Pedido>,
+        orderNumber: String,
+        orderId: String?,
+        venueId: String?,
+        servidorLaTiene: Boolean,
+        origenDelFolio: String?,
+        venta: Int,
+        esAbono: Boolean,
+        despuesDe: kotlinx.coroutines.Job,
+    ) {
+        comandaDispatcher.despacharEnFondo(
+            venueId = venueId,
+            orderNumber = orderNumber,
+            pedidos = pedidos.map { it.copy(hoja = comandasPendientesStore.hoja()) },
+            // «La libreta» (Task 16) — el id REAL de la orden, para que el reporte al servidor no dependa del `orderNumber` truncado.
+            orderId = orderId,
+            // Etapa 3 del KDS (3.4): la caja decide por estación — ver `KitchenDeliveryPolicy`.
+            servidorLaTiene = servidorLaTiene,
+            origenDelFolio = origenDelFolio,
+            despuesDe = despuesDe,
+            // Llega en el hilo del despachador: se decide y se pinta en el de la pantalla, o el «Reintentando…» de esta venta podía caer
+            // sobre la siguiente (Codex r2 #8). Con la pantalla cerrada no hay a quién decirle: la hoja ya está en la libreta.
+            alCambiarEstado = { estado ->
+                if (viewModelScope.isActive) viewModelScope.launch { aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono, negocio = venueId) }
+            },
+        )
+    }
+
+    /** Arma las líneas de la comanda automática post-cobro y la manda ([mandarACocina]). Sólo productos: un importe libre no va a cocina. */
+    private fun despacharComanda(
         cart: CartState,
         servidorLaTiene: Boolean,
         origenDelFolio: String?,
@@ -9882,98 +9886,33 @@ class PaymentFlowViewModel @Inject constructor(
         venueId: String?,
         venta: Int,
         /** D6 de Flautas: el cobro fue un abono conocido (el servidor aún no arma la comanda de pantalla). */
-        esAbono: Boolean = false,
+        esAbono: Boolean,
+        despuesDe: kotlinx.coroutines.Job,
     ) {
         val realItems = cart.items.filter {
             it.type is CartItemType.ProductItem && !it.locked
         }
-        // Sin productos reales (venta de importe libre) no hay comanda que mandar.
         if (realItems.isEmpty()) return
-        val orderNumber = folio ?: orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}"
-
-        // PRINT_STATIONS — el disparo POST-PAGO del mostrador. La secuencia (refrescar config →
-        // rutear → imprimir CON REINTENTO, o el ticket legado si el venue no tiene estaciones)
-        // vive en [ComandaDispatcher], que es la MISMA pieza que usa el disparo PRE-PAGO del
-        // vale de área (§5.6). Mover el mecanismo no cambió ni una llamada de este camino:
-        // mismos argumentos, mismo orden, mismo ticket legado (con su `category`) — lo fijan
-        // PaymentFlowViewModelTest y ComandaDispatcherTest.
-        // 🔴 Esto corre en un `viewModelScope.launch` suelto, DESPUÉS de cobrar: una excepción aquí
-        // (lectura de disco, bind de la impresora) no tenía quién la atrapara y cerraba la app con el
-        // cliente enfrente. Se dice como «No salió la comanda» —sin botón: no hay trabajo que reenviar—
-        // y sólo la cancelación se propaga.
-        try {
-            val coursePedidos = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(realItems)
-            if (coursePedidos != null) {
-                comandaDispatcher.despacharEnFondo(
-                    venueId = venueId, orderNumber = orderNumber, pedidos = coursePedidos,
-                    orderId = orderId, servidorLaTiene = servidorLaTiene, origenDelFolio = origenDelFolio,
-                    alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono, negocio = venueId) },
-                ).join()
-                return
-            }
-            comandaDispatcher.dispatch(
-                venueId = venueId,
-                lines = realItems.map { item ->
-                    RoutableItem(
-                        orderItemId = item.id,
-                        productId = (item.type as? CartItemType.ProductItem)?.productId,
-                        categoryId = item.categoryId,
-                        productName = item.nombreEnCocina,
-                        quantity = item.quantity,
-                        modifiers = item.selectedModifiers.etiquetasEnCocina(), // D40: con la nota de cada parte
-                        notes = item.itemNote,
-                        // COMBOS — el nombre viaja con la línea para que cada estación
-                        // pueda encabezar SUS productos con el combo al que pertenecen.
-                        comboName = item.promotionInstanceId?.let { item.promotionName ?: "Combo" },
-                    )
-                },
-                orderNumber = orderNumber,
-                orderType = "En tienda",
-                // «La libreta» (Task 16) — el id REAL de la orden, para que el reporte al servidor
-                // no dependa del `orderNumber` truncado/aleatorio de arriba.
-                orderId = orderId,
-                // Sin estaciones configuradas: EXACTAMENTE lo de antes — un solo ticket de cocina
-                // abanicado a todas las impresoras con rol KITCHEN.
-                noStationsFallback = NoStationsFallback.LegacySingleTicket(
-                    // COMBOS — en la comanda la llave es el NOMBRE (ver ComboPrintLines):
-                    // los productos del mismo combo van juntos bajo un encabezado.
-                    ComboPrintLines.kitchen(
-                        realItems.map { item ->
-                            val comboName = item.promotionInstanceId?.let { item.promotionName ?: "Combo" }
-                            val tag = comboName?.let { ComboPrintLines.Tag(key = it, name = it) }
-                            tag to KitchenItem(
-                                name = item.nombreEnCocina,
-                                quantity = item.quantity,
-                                modifiers = item.selectedModifiers.etiquetasEnCocina().ifEmpty { null }, // D40
-                                note = item.itemNote,
-                                category = item.subtitle,
-                            )
-                        },
-                    ),
-                ),
-                // Una comanda que sigue reintentando o que se rindió se DICE, con la estación por
-                // nombre y la CAUSA REAL que reportó la impresora — nunca un texto genérico.
-                // Una comanda que sigue reintentando o que se rindió se DICE, con la estación por
-                // nombre y la CAUSA REAL que reportó la impresora — nunca un texto genérico. La regla
-                // de "de qué venta habla este aviso" vive en UN solo sitio: [aplicarEstadoDeComanda].
-                // Etapa 3 del KDS (3.4): la caja decide por estación — ver `KitchenDeliveryPolicy`.
-                servidorLaTiene = servidorLaTiene,
-                origenDelFolio = origenDelFolio,
-                alCambiarEstado = { estado -> aplicarEstadoDeComanda(estado, orderNumber, venta, esAbono = esAbono, negocio = venueId) },
-                // «No lleva comanda»: el cobro de mostrador es una venta del POS.
-                omitirSinComanda = true,
-            )
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e("🍳", "❌ La comanda del pedido $orderNumber reventó al despacharse: ${e.message}", e)
-            aplicarEstadoDeComanda(
-                EstadoDeComanda.NoSalio(listOf("Cocina"), e.message, orderNumber, trabajo = null),
-                orderNumber,
-                venta,
-                negocio = venueId,
-            )
-        }
+        val pedidos = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(realItems) ?: pedidoSinTiempos(
+            realItems.map { item ->
+                RoutableItem(
+                    orderItemId = item.id,
+                    productId = (item.type as? CartItemType.ProductItem)?.productId,
+                    categoryId = item.categoryId,
+                    productName = item.nombreEnCocina,
+                    quantity = item.quantity,
+                    modifiers = item.selectedModifiers.etiquetasEnCocina(), // D40: con la nota de cada parte
+                    notes = item.itemNote,
+                    // COMBOS — el nombre viaja con la línea para que cada estación
+                    // pueda encabezar SUS productos con el combo al que pertenecen.
+                    comboName = item.promotionInstanceId?.let { item.promotionName ?: "Combo" },
+                )
+            },
+        )
+        mandarACocina(
+            pedidos, orderNumber = folio ?: orderId?.takeLast(4) ?: "Q-${(1000..9999).random()}", orderId = orderId, venueId = venueId,
+            servidorLaTiene = servidorLaTiene, origenDelFolio = origenDelFolio, venta = venta, esAbono = esAbono, despuesDe = despuesDe,
+        )
     }
 
     /**
@@ -10012,11 +9951,12 @@ class PaymentFlowViewModel @Inject constructor(
             val insistiendo = _comandaInsistiendo.value
             if (insistiendo?.orderNumber == orderNumber) _comandaInsistiendo.compareAndSet(insistiendo, null)
         } else if (estado is EstadoDeComanda.NoSalio) {
-            // El veredicto final. Con algo que reenviar va a la libreta, que es lo que ven TODAS las pantallas y lo que el reloj
-            // reintenta solo. Sin trabajo (camino legado, o todas las estaciones sin impresora) no se puede reimprimir, pero el cajero
-            // TIENE que enterarse: espera su turno en el aviso, sin tocar el disco.
+            // El veredicto final. Con algo que reenviar ya está en la libreta, que es lo que ven TODAS las pantallas y lo que el reloj
+            // reintenta solo: la guardó el despachador ([mandarACocina]); guardarla aquí reviviría una ya resuelta. Sin trabajo (todas
+            // las estaciones sin impresora) no se puede reimprimir, pero el cajero TIENE que enterarse: espera su turno en el aviso,
+            // sin tocar el disco.
             _comandaInsistiendo.value = null
-            if (estado.trabajo != null) comandasPendientesStore.guardar(estado) else comandasPendientesStore.avisarSinTrabajo(estado, negocio)
+            if (estado.trabajo == null) comandasPendientesStore.avisarSinTrabajo(estado, negocio)
         } else if (estado is EstadoDeComanda.Insistiendo) {
             _comandaInsistiendo.value = estado
         }
