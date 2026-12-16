@@ -659,10 +659,13 @@ class ComandaDispatcherTest {
     @Test
     fun `P1 sin ninguna impresora a la mano el respaldo se salta y no se marca`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns conBarraSoloPantalla
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(
-            attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null,
-            skippedStations = listOf("Barra"), failedPlans = emptyList(),
-        )
+        // Como `ComandaPrinter`: lo saltado va por nombre Y por plan.
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+            ComandaPrinter.Result(
+                attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null,
+                skippedStations = listOf("Barra"), skippedPlans = firstArg(), failedPlans = emptyList(),
+            )
+        }
 
         val estado = despachadorConCola().dispatch(
             venueId = "venue-1", lines = listOf(cafe), orderNumber = "1234", orderType = "En tienda",
@@ -1018,10 +1021,13 @@ class ComandaDispatcherTest {
     @Test
     fun `una estacion solo pantalla sin ninguna impresora a la mano se da por decidida y su fila se borra`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns conBarraSoloPantalla
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(
-            attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null,
-            skippedStations = listOf("Barra"), failedPlans = emptyList(),
-        )
+        // Como `ComandaPrinter`: lo saltado va por nombre Y por plan.
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+            ComandaPrinter.Result(
+                attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null,
+                skippedStations = listOf("Barra"), skippedPlans = firstArg(), failedPlans = emptyList(),
+            )
+        }
         val cerradas = slot<List<EntregaKds>>()
         coEvery { entrega.cerrar(capture(cerradas)) } returns Unit
 
@@ -1741,6 +1747,8 @@ class ComandaDispatcherTest {
         config: PrintConfig,
         val tabla: EntregasEnMemoria = EntregasEnMemoria(),
         val almacen: AlmacenEnMemoria = AlmacenEnMemoria(),
+        /** Lo que pasa cada vez que el despacho espera para insistir. */
+        alEsperar: () -> Unit = {},
     ) {
         var impresoraPrendida = false
         /** Estaciones cuya impresora «no existe» en este intento (la integrada desconectada): sus planes se SALTAN. */
@@ -1762,7 +1770,7 @@ class ComandaDispatcherTest {
         /** La ronda insiste lo de siempre (`despacharEnFondo` no acota los intentos), pero sin esperas reales. */
         val despachador = ComandaDispatcher(
             printConfigRepository,
-            ReintentoDeComanda(comandaPrinter, esperar = {}, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
+            ReintentoDeComanda(comandaPrinter, esperar = { alEsperar() }, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
             printerService, cola, wifi,
         )
         private val candado = com.avoqado.pos.printing.data.CandadoDeCierres()
@@ -1843,6 +1851,9 @@ class ComandaDispatcherTest {
 
         /** Un tic del reloj del replay de entregas (cada minuto). */
         suspend fun tic() = replay.reproducirAlAbrir("venue-1", arranqueDelProceso = 0L)
+
+        /** La primera pasada tras reiniciar: las filas que encuentra son del proceso anterior, también las que nadie soltó. */
+        suspend fun ticAlReabrir() = replay.reproducirAlAbrir("venue-1", arranqueDelProceso = Long.MAX_VALUE)
 
         /** ¿Cada fila de la tabla conserva su papel? */
         fun filasConPapel(): List<Boolean> = tabla.filas.values.sortedBy { it.entregaId }.map { f ->
@@ -2051,6 +2062,129 @@ class ComandaDispatcherTest {
 
         assertEquals("una hoja de RESPALDO de Barra", listOf("st_barra" to true), cocina.hojas)
         assertTrue(cocina.tabla.filas.isEmpty())
+    }
+
+    // MARK: - hz:ffa5d034:D7: la hoja de Barra ya salió y la caja se reinicia mientras insiste con Postres
+
+    private val barraDePantallaYPostres = conBarraSoloPantalla.copy(
+        stations = conBarraSoloPantalla.stations +
+            StationInfo(id = "st_postres", name = "Postres", printerId = "pr_3", active = true),
+        productOverrides = conBarraSoloPantalla.productOverrides + ProductOverride(productId = "prod_postre", printStationId = "st_postres"),
+    )
+    private val pastel = RoutableItem(orderItemId = "oi_5", productId = "prod_postre", categoryId = null, productName = "Pastel", quantity = 1)
+
+    /**
+     * La pantalla de Barra no contesta: su hoja sale de RESPALDO. Postres truena. En la primera espera la caja «se apaga»: se sacan
+     * copias de la tabla y de la libreta tal como están en disco en ese instante, y con ellas abre otra caja.
+     */
+    private fun reinicioMientrasInsisteConPostres(vararg tiempos: List<RoutableItem>): CocinaDelEnsayo {
+        val tablaAlApagarse = EntregasEnMemoria()
+        val discoAlApagarse = AlmacenEnMemoria()
+        var apagada = false
+        lateinit var antes: CocinaDelEnsayo
+        antes = CocinaDelEnsayo(barraDePantallaYPostres, alEsperar = {
+            if (!apagada) {
+                apagada = true
+                tablaAlApagarse.filas.putAll(antes.tabla.filas)
+                antes.almacen.leer()?.let { discoAlApagarse.escribir(it) }
+            }
+        })
+        antes.impresoraPrendida = true
+        antes.tronando = setOf("st_postres")
+        antes.despacharRonda(
+            tiempos.mapIndexed { i, renglones -> ComandaDispatcher.Pedido(renglones, "T${i + 1}", hoja = antes.libreta.hoja()) },
+        )
+        assertTrue("la caja tuvo que insistir con Postres", apagada)
+        assertEquals("antes de apagarse salió UNA hoja por tiempo en Barra", tiempos.size, antes.hojas.count { it.first == "st_barra" })
+        return CocinaDelEnsayo(barraDePantallaYPostres, tabla = tablaAlApagarse, almacen = discoAlApagarse)
+    }
+
+    @Test
+    fun `P1 D7 si la caja se reinicia mientras insiste con Postres, Barra no recibe otra vez su hoja y Postres si la recibe`() {
+        val despues = reinicioMientrasInsisteConPostres(listOf(cafe, pastel))
+        despues.impresoraPrendida = true
+
+        runBlocking {
+            despues.ticAlReabrir()
+            assertEquals(EstadoDeComanda.Salio, despues.laLibretaImprime())
+            despues.tic()
+        }
+
+        assertEquals("sólo Postres, que es la que faltaba", listOf("st_postres" to false), despues.hojas)
+    }
+
+    /** El segundo tiempo también sacó lo de Barra antes de ponerse a esperar a Postres (hz:d97109a2:D6). */
+    @Test
+    fun `P1 D7 en una ronda de dos tiempos el reinicio no repite ninguna hoja de Barra`() {
+        val despues = reinicioMientrasInsisteConPostres(listOf(cafe, pastel), listOf(cafe.copy(orderItemId = "oi_6"), pastel.copy(orderItemId = "oi_7")))
+        despues.impresoraPrendida = true
+
+        runBlocking {
+            despues.ticAlReabrir()
+            despues.laLibretaImprime()
+            despues.tic()
+        }
+
+        assertEquals("sólo Postres, una por tiempo", listOf("st_postres" to false, "st_postres" to false), despues.hojas)
+    }
+
+    /** Si fue Barra la que no salió, el reinicio la sigue debiendo: cerrar antes nunca puede perder papel. */
+    @Test
+    fun `P1 D7 si Barra es la que truena, tras el reinicio su hoja sale`() {
+        val tabla = EntregasEnMemoria()
+        val disco = AlmacenEnMemoria()
+        lateinit var antes: CocinaDelEnsayo
+        antes = CocinaDelEnsayo(barraDePantallaYPostres, alEsperar = {
+            if (tabla.filas.isEmpty()) {
+                tabla.filas.putAll(antes.tabla.filas)
+                antes.almacen.leer()?.let { disco.escribir(it) }
+            }
+        })
+        antes.impresoraPrendida = true
+        antes.tronando = setOf("st_barra")
+        antes.despacharRonda(listOf(ComandaDispatcher.Pedido(listOf(cafe, pastel), "T1", hoja = antes.libreta.hoja())))
+
+        val despues = CocinaDelEnsayo(barraDePantallaYPostres, tabla = tabla, almacen = disco)
+        despues.impresoraPrendida = true
+        runBlocking {
+            despues.ticAlReabrir()
+            despues.laLibretaImprime()
+            despues.tic()
+        }
+
+        assertEquals("UNA hoja de respaldo de Barra", listOf("st_barra" to true), despues.hojas)
+    }
+
+    /** La marca que esconde la tarjeta de la pantalla va con la hoja: si esperara a Postres, el reinicio la dejaría en papel Y en pantalla. */
+    @Test
+    fun `P1 D7 la marca de papel de Barra se encola antes de insistir con Postres y una sola vez`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns barraDePantallaYPostres
+        val pasos = mutableListOf<String>()
+        coEvery { cola.enqueue(any(), any(), any(), any(), any()) } answers {
+            pasos += "marca " + thirdArg<JsonObject>()["stationId"]!!.jsonPrimitive.content
+            "m-1"
+        }
+        coEvery { entrega.cerrar(any()) } answers { pasos += "cierra " + firstArg<List<EntregaKds>>().joinToString { it.mensaje.stationId } }
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+            val (truenan, salen) = firstArg<List<TicketPlan>>().partition { it.stationId == "st_postres" }
+            pasos += "imprime " + salen.joinToString { it.stationId!! }
+            ComandaPrinter.Result(
+                attempted = 2, printed = salen.size, skippedNoPrinter = 0, lastError = "offline",
+                failedStations = truenan.map { "Postres" }, failedPlans = truenan, hojas = salen.size,
+            )
+        }
+
+        ComandaDispatcher(
+            printConfigRepository,
+            ReintentoDeComanda(comandaPrinter, esperar = { pasos += "espera" }, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
+            printerService, cola, entrega,
+        ).dispatch(
+            venueId = "venue-1", lines = listOf(cafe, pastel), orderNumber = "1234", orderType = "En tienda",
+            maxIntentos = 2, servidorLaTiene = true, origenDelFolio = "sale:ext-1",
+        )
+
+        assertEquals(listOf("imprime st_barra", "marca st_barra", "cierra st_barra", "espera"), pasos.take(4))
+        assertEquals("una sola marca", 1, pasos.count { it.startsWith("marca") })
     }
 
     // Codex código r1 #2, #4 y #5: mientras la libreta no imprima la hoja, la fila conserva su papel y la rescata.

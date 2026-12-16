@@ -248,6 +248,12 @@ class ReintentoDeComanda @Inject constructor(
          * espera. Así, si la app muere mientras insiste, la estación que ya imprimió no recibe otra.
          */
         alFaltar: ((TrabajoPendiente) -> Unit)? = null,
+        /**
+         * hz:ffa5d034:D7: los planes cuya hoja YA salió, en cuanto salen: antes de apuntar lo que falta, de esperar a las demás
+         * impresoras y de reportar. Quien guarda esa hoja en otro lado la da por hecha aquí; hacerlo al terminar la repetía si la caja
+         * se reiniciaba mientras insistía con otra estación.
+         */
+        alSalir: (suspend (List<TicketPlan>) -> Unit)? = null,
         /** Ver [TrabajoPendiente.marcha]: un reintento no la pierde. */
         marcha: String? = null,
         /**
@@ -289,22 +295,25 @@ class ReintentoDeComanda @Inject constructor(
             debidas[plan] = estacion
             copias[plan.stationId]?.let { copiasDebidas[plan.stationId] = it }
         }
+        // Todo papel de aquí sale por esta función: así ninguno se queda sin avisar en [alSalir].
+        suspend fun imprimir(
+            planes: List<TicketPlan>, copias: Map<String?, Int>, ocupadas: Set<String> = emptySet(), con: PrintConfig = config,
+        ): ComandaPrinter.Result {
+            val r = comandaPrinter.printComandas(planes, con, orderNumber, orderType, serverName, comboNames, copias, encabezado, ocupadas)
+            val salieron = planes - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
+            if (salieron.isNotEmpty()) alSalir?.invoke(salieron)
+            return r
+        }
         alFaltar?.invoke(trabajo(plans, copiasPendientesIniciales, saltadasPrevias))
-        var pendientes = plans
-        var ultimo = comandaPrinter.printComandas(
-            pendientes, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
-            turno?.ocupadasHoy().orEmpty(),
-        )
+        var ultimo = imprimir(plans, copiasPendientesIniciales, turno?.ocupadasHoy().orEmpty())
         if (seDebia) {
             val deRespaldo = ultimo.skippedPlans.filter { it.stationId != null && it.stationId !in soloPantalla && esperaSuPantalla(it) }
             // Si en este intento ya salió alguna hoja, antes de esperar a otra impresora hay que anotarlo: el respaldo va en la siguiente vuelta
             // del reloj. Si no, al cerrarse la app en esa espera, la que ya salió saldría otra vez (Codex r10).
             if (deRespaldo.isNotEmpty() && ultimo.hojas == 0) {
                 // Sólo para este intento: el trabajo conserva su estación tal cual, y en cuanto tenga impresora vuelve a salir en la suya.
-                ultimo = ultimo.sinSaltar(deRespaldo) + comandaPrinter.printComandas(
-                    deRespaldo, KitchenDeliveryPolicy.conRespaldo(config, deRespaldo.mapNotNull { it.stationId }), orderNumber, orderType,
-                    serverName, comboNames, copiasPendientesIniciales, encabezado,
-                )
+                ultimo = ultimo.sinSaltar(deRespaldo) +
+                    imprimir(deRespaldo, copiasPendientesIniciales, con = KitchenDeliveryPolicy.conRespaldo(config, deRespaldo.mapNotNull { it.stationId }))
             }
             seQuedoSinImpresora(ultimo, copiasPendientesIniciales)
         }
@@ -319,9 +328,7 @@ class ReintentoDeComanda @Inject constructor(
             turno.esperar(ultimo.impresorasCaidas)
             // Lo detenido todavía no se intenta: éste es su primer intento, y ya nadie anterior espera esa impresora.
             if (ultimo.detenidos.isNotEmpty()) {
-                val detenidos = comandaPrinter.printComandas(
-                    ultimo.detenidos, config, orderNumber, orderType, serverName, comboNames, copiasPendientesIniciales, encabezado,
-                )
+                val detenidos = imprimir(ultimo.detenidos, copiasPendientesIniciales)
                 seQuedoSinImpresora(detenidos, copiasPendientesIniciales)
                 ultimo += detenidos
             }
@@ -350,13 +357,11 @@ class ReintentoDeComanda @Inject constructor(
             )
             esperar((paso as PasoDeReintento.Esperar).esperaMs)
             // 🔴 SÓLO lo que tronó — nunca `plans` (el lote original). Ver el KDoc de la clase.
-            pendientes = ultimo.failedPlans
+            val pendientes = ultimo.failedPlans
             // 🔴 Se arrastran las copias que FALTAN. Sin esto, una estación de 2 copias cuya
             // segunda falló recibía las dos otra vez al reintentar (P1 #4 de Codex).
             val copiasQueFaltan = ultimo.copiasPendientes
-            ultimo = comandaPrinter.printComandas(
-                pendientes, config, orderNumber, orderType, serverName, comboNames, copiasQueFaltan, encabezado,
-            )
+            ultimo = imprimir(pendientes, copiasQueFaltan)
             seQuedoSinImpresora(ultimo, copiasQueFaltan)
             saltadas += ultimo.skippedStations
             saltados += ultimo.skippedPlans

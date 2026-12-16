@@ -138,6 +138,27 @@ class ReintentoDeComandaTest {
         job.cancel()
     }
 
+    /** hz:ffa5d034:D7: cada hoja se avisa UNA vez, en cuanto sale y antes de esperar. Lo que tronó o se saltó no se avisa. */
+    @Test
+    fun `P1 alSalir dice solo lo que salio, antes de cada espera`() = runTest {
+        val planPostres = TicketPlan(stationId = "st_postres", unrouted = false, lines = listOf(ConsolidatedLine("Pastel", 1, emptyList(), null, listOf("oi_3"))))
+        val primero = ComandaPrinter.Result(
+            attempted = 3, printed = 1, hojas = 1, skippedNoPrinter = 1, lastError = "apagada",
+            failedStations = listOf("Barra"), failedPlans = listOf(planBarra),
+            skippedStations = listOf("Postres"), skippedPlans = listOf(planPostres),
+        )
+        val printer = ComandaPrinterFalso(resultados = listOf(primero, fallo("Barra", planesQueFallaron = listOf(planBarra)), exito()))
+        val pasos = mutableListOf<String>()
+        val sut = ReintentoDeComanda(printer.comandaPrinter, esperar = { pasos += "espera" }, reporteDeComandas = reporteDeComandasFalso())
+
+        sut.insistir(
+            planes + planPostres, config, "ORD-1", "En tienda", null, emptyMap(),
+            alSalir = { salieron -> pasos += "salió " + salieron.joinToString { it.stationId!! } },
+        )
+
+        assertEquals(listOf("salió st_cocina", "espera", "espera", "salió st_barra"), pasos)
+    }
+
     @Test
     fun `algoSalio con una copia de dos`() = runTest {
         // Cocina sale en el primer intento; Barra truena las seis veces. El último resultado sólo lleva Barra (printed=0),
