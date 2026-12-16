@@ -266,22 +266,18 @@ class VentanaSinDisparosDeLaPistolaTest {
         assertEquals(2, veces)
     }
 
-    /** «Pagar con saldo» del mostrador va en la pantalla principal, sin ventana encima (Codex r1 del código, #1). */
+    /**
+     * «Pagar con saldo» del mostrador va en la pantalla principal, sin ventana encima (Codex r1 del código, #1). Con vistas de Android:
+     * Robolectric no le da el foco a la de Compose (`currentFocus` es null); con un campo de Compose se vio en la D3 (cantidad del carrito).
+     */
     @Test fun `en la pantalla principal un Enter suelto solo llega a un campo`() {
-        var nombre by androidx.compose.runtime.mutableStateOf("")
-        rule.setContent {
-            AvoqadoTheme {
-                androidx.compose.material3.TextField(value = nombre, onValueChange = { nombre = it },
-                    modifier = androidx.compose.ui.Modifier.testTag("nombre"))
-            }
-        }
-        fun sePierde(tecla: Int) = rule.runOnIdle {
-            com.avoqado.pos.giftcards.presentation.enterParaUnBoton(KeyEvent(KeyEvent.ACTION_DOWN, tecla), rule.activity.currentFocus)
-        }
-        assertEquals(true, sePierde(KeyEvent.KEYCODE_ENTER))
-        assertEquals(false, sePierde(KeyEvent.KEYCODE_A))
-        rule.onNodeWithTag("nombre").performClick()
-        assertEquals(false, sePierde(KeyEvent.KEYCODE_ENTER))
+        fun sePierde(tecla: Int, conElFoco: android.view.View?) =
+            com.avoqado.pos.giftcards.presentation.enterParaUnBoton(KeyEvent(KeyEvent.ACTION_DOWN, tecla), conElFoco)
+        val boton = android.widget.Button(rule.activity)
+        assertEquals(true, sePierde(KeyEvent.KEYCODE_ENTER, boton))
+        assertEquals(true, sePierde(KeyEvent.KEYCODE_NUMPAD_ENTER, null))
+        assertEquals(false, sePierde(KeyEvent.KEYCODE_A, boton))
+        assertEquals(false, sePierde(KeyEvent.KEYCODE_ENTER, android.widget.EditText(rule.activity)))
     }
 
     /** Codex r1 #5: una pistola que termina con Tab + Enter, con el cursor en «Concepto»: Tab brinca a «Confirmar». */

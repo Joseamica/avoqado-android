@@ -167,14 +167,27 @@ class AtajosDelCobroEnLaEscenaTest {
         onNodeWithText("Mínimo \$137.00").assertExists()
     }
 
-    @Test fun `fuera de Windows Enter sigue cobrando lo tecleado`() = runComposeUiTest {
+    // hz:f28a005c:D9: en una tableta lo único que teclea es la pistola. Ni sus cifras ni su Enter son dinero: cobra el dedo.
+    @Test fun `fuera de Windows ni las cifras ni Enter cobran, el dedo si`() = runComposeUiTest {
         val cobro = Cobro()
         setContent { MaterialTheme { Selector(cobro) } }
         onNodeWithText("Personalizado").performClick()
         listOf("2", "0", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
         // Aquí «Personalizado» también conserva el foco en su ventana: el que importa es el «0» de la hoja.
-        onNode(isFocused() and hasText("0")).performKeyInput { pressKey(Key.Enter) }
+        onNode(isFocused() and hasText("0")).performKeyInput { pressKey(Key.Five); pressKey(Key.F5) }
+        onNodeWithText("Cambio: \$63.00").assertExists()
+        runOnIdle { assertNull(cobro.efectivo) }
+        onNodeWithText("Confirmar").performClick()
         runOnIdle { assertEquals(20_000, cobro.efectivo) }
+    }
+
+    @Test fun `fuera de Windows Enter no cobra lo tecleado con el dedo`() = runComposeUiTest {
+        val cobro = Cobro()
+        setContent { MaterialTheme { Selector(cobro) } }
+        onNodeWithText("Personalizado").performClick()
+        listOf("2", "0", "0", "0", "0").forEach { onNodeWithText(it, useUnmergedTree = true).performClick() }
+        onNode(isFocused() and hasText("0")).performKeyInput { pressKey(Key.Enter) }
+        runOnIdle { assertNull(cobro.efectivo) }
     }
 
     // Un botón con el foco se «pica» con Enter o Espacio, y la pistola termina cada código con Enter (Codex r5): en el
