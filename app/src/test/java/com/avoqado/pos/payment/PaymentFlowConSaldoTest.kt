@@ -2015,6 +2015,58 @@ class PaymentFlowConSaldoTest {
         assertEquals(10000,ticket.captured.total)
     }
 
+    /** hz:ea7cb746:D2: una cuenta de «Pagar después» sin abonos, cobrada de un solo pago, imprime sus productos y su folio, sin repetir la comanda. */
+    @Test fun unaCuentaCobradaDeUnSoloPagoImprimeSusProductosYSuFolio()=runTest {
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns (cuentaDeUnAbono.copy(orderNumber="ORD-160",paymentStatus="PAID",
+            preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
+            payments=listOf(com.avoqado.pos.tables.data.OrderDetailPayment("p",100.0,0.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true))))
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=10000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0).replace("\"amount\":80","\"amount\":100")))
+        assertTrue(subject.cobrarConSaldo(identified,10000) is DesenlaceDeCobro.Cobrado)
+        advanceUntilIdle()
+        assertTrue(lineasDeLaComanda().isEmpty())
+        val ticket=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coVerify(exactly=1) { impresora.autoPrintReceipt(capture(ticket)) }
+        assertEquals(listOf("Servicio"),ticket.captured.items.map { it.name })
+        assertEquals("ORD-160",ticket.captured.orderNumber)
+        assertEquals(10000,ticket.captured.total)
+        assertNull(ticket.captured.pagos)
+    }
+
+    /** Codex r1 #4: pedir el papel mientras la relectura va en camino espera el ticket completo; no manda el de «Saldo pendiente». */
+    @Test fun imprimirAManoMientrasSeReleeEsperaElTicketCompleto()=runTest {
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } coAnswers { kotlinx.coroutines.delay(3_000); cuentaDeUnAbono.copy(orderNumber="ORD-160",
+            paymentStatus="PAID",preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
+            payments=listOf(com.avoqado.pos.tables.data.OrderDetailPayment("p",100.0,0.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true))) }
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=10000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0).replace("\"amount\":80","\"amount\":100")))
+        assertTrue(subject.cobrarConSaldo(identified,10000) is DesenlaceDeCobro.Cobrado)
+        subject.reprintReceipt()
+        advanceUntilIdle()
+        val aMano=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coVerify(exactly=1) { impresora.manualPrintReceipt(capture(aMano)) }
+        assertEquals(listOf("Servicio"),aMano.captured.items.map { it.name })
+    }
+
+    /** Codex r2 #1: el papel ya pedido a la terminal sale aunque la cajera abra otra venta mientras se espera la relectura. */
+    @Test fun elPapelPedidoALaTerminalSaleAunqueEmpieceOtraVenta()=runTest {
+        coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } coAnswers { kotlinx.coroutines.delay(3_000); cuentaDeUnAbono.copy(orderNumber="ORD-160",
+            paymentStatus="PAID",preBillBalance=com.avoqado.pos.tables.data.PreBillBalance(10000,10000,0,0),
+            payments=listOf(com.avoqado.pos.tables.data.OrderDetailPayment("p",100.0,0.0,"COMPLETED","OTHER",esSaldoDeTarjeta=true))) }
+        val papel=slot<com.avoqado.pos.printing.data.model.ReceiptData>()
+        coEvery { terminal.printReceiptOnTerminal("terminal-1",capture(papel),any(),any()) } returns Result.success(Unit)
+        cart=CartState(items=listOf(CartItem(id="resto",type=CartItemType.CustomAmount,name="Saldo pendiente",unitPrice=10000)))
+        val subject=vm("o",setOf("lista"));server.enqueue(response(body=success(0).replace("\"amount\":80","\"amount\":100")))
+        assertTrue(subject.cobrarConSaldo(identified,10000) is DesenlaceDeCobro.Cobrado)
+        PaymentFlowViewModel::class.java.getDeclaredField("selectedTerminalId").apply { isAccessible=true }.set(subject,"terminal-1")
+        subject.printReceiptOnTerminal()
+        subject.startPaymentFlow(CartState(items=listOf(CartItem(id="b",type=CartItemType.CustomAmount,name="Otra venta",unitPrice=500))))
+        advanceUntilIdle()
+        coVerify(exactly=1) { terminal.printReceiptOnTerminal(any(),any(),any(),any()) }
+        assertEquals(listOf("Servicio"),papel.captured.items.map { it.name })
+        assertNull("el resultado de la venta anterior no se enseña en la nueva",subject.printResult.value)
+    }
+
     /** hz:d97109a2:D2: si la relectura falla (sin red, SERVIDOR colgado), sale el ticket de este cobro como siempre, no uno inventado. */
     @Test fun sinLaRelecturaSaleElTicketDeEsteCobro()=runTest {
         coEvery { mesas.cuentaEnSegundoPlano(any(),"o") } returns null

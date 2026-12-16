@@ -64,6 +64,11 @@
   dice «Hay otra comanda sin salir.»; si esa sale sola, dice «Ya no está pendiente la comanda de: En tienda · folio …» y la otra se ve al
   tocar «Ver la que falta», como en el plano de mesas. El aviso de una estación sin impresora espera su turno y ya no se pierde al empezar
   otra venta. Funciona sin internet. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El ticket de una cuenta cobrada de un solo pago trae sus productos y su folio (ANDROID y WINDOWS, tarjeta hz:ea7cb746:D2).** Al cobrar
+  desde Más › Cuentas (o un pedido en línea en caja) el papel decía «1 Saldo pendiente» y los últimos 4 del id. Ahora trae productos,
+  descuento, propina, folio, «Recibido» y «Cambio»; también si un premio o una cortesía la dejó en $0. Lo vendido por peso dice sus kilos,
+  también en la precuenta y en el ticket que imprime la terminal. «Imprimir ticket» espera hasta 5 s si el internet está lento. Sin red o
+  sin respuesta del SERVIDOR sale el ticket de ese cobro, como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una comanda con nombre largo ya sale en rollos de 58 y 80 mm (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Si «Mesa 10 · ¡MARCHAR
   Plato fuerte!» (o el nombre de una cuenta) no cabía en un renglón, la hoja completa fallaba en cada intento. Ahora baja al siguiente.
 - **«¡Marchando…!» ya no sale si la cocina no imprimió (ANDROID y WINDOWS, tarjeta hz:d97109a2:D4).** Al tocar «¡MARCHAR!» en un
