@@ -1251,7 +1251,11 @@ class OnlineOrdersViewModel internal constructor(
                 } catch (e: Exception) {
                     ResultadoImpresion.NoSalio
                 }
-                _aviso.value = if (resultado == ResultadoImpresion.Impresa) TextosPedidosEnLinea.REIMPRESA else TextosPedidosEnLinea.REIMPRESION_FALLO
+                _aviso.value = when (resultado) {
+                    ResultadoImpresion.Impresa -> TextosPedidosEnLinea.REIMPRESA
+                    is ResultadoImpresion.Parcial -> TextosPedidosEnLinea.noSalioEn(pedido.orderNumber, resultado.faltan)
+                    else -> TextosPedidosEnLinea.REIMPRESION_FALLO
+                }
             } finally {
                 _ocupados.value = _ocupados.value - orderId
             }
