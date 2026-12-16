@@ -224,8 +224,9 @@ data class MaximoDeLaClienta(val customerId: String, val paquetes: Set<String>?)
 /** El motivo de la ficha abierta para [customerId]: lo que se sabe de otra clienta no cuenta (Codex r4 #3). */
 internal fun motivoEnLaFicha(pack: CreditPack, customerId: String, maximo: MaximoDeLaClienta?, falloLaCarga: Boolean): String? {
     val deEsta = maximo?.takeIf { it.customerId == customerId }
-    val sinRevisar = deEsta != null && deEsta.paquetes == null
-    return motivoParaNoVender(pack, deEsta?.paquetes, sinRespuesta = falloLaCarga || sinRevisar)
+    // El SERVIDOR no pudo revisar: la copia de los paquetes puede no saber que la dueña le acaba de poner máximo (Codex r5 #3).
+    if (deEsta != null && deEsta.paquetes == null) return "No se pudo revisar si ya lo compró"
+    return motivoParaNoVender(pack, deEsta?.paquetes, sinRespuesta = falloLaCarga)
 }
 
 /** D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes. */

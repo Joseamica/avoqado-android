@@ -249,6 +249,33 @@ class PaqueteEnSuMaximoTest {
 
         val sinRevisar = MaximoDeLaClienta("ana", saldo.paquetesEnSuMaximo)
         assertEquals("No se pudo revisar si ya lo compró", motivoEnLaFicha(conMaximo, "ana", sinRevisar, falloLaCarga = false))
-        assertNull(motivoEnLaFicha(sinMaximo, "ana", sinRevisar, falloLaCarga = false))
+        // Codex r5 #3: la copia de los paquetes puede no saber que la DUEÑA le acaba de poner máximo; sin revisar, no se vende ninguno.
+        assertEquals("No se pudo revisar si ya lo compró", motivoEnLaFicha(sinMaximo, "ana", sinRevisar, falloLaCarga = false))
+    }
+
+    @Test
+    fun `P1 Codex r5 #2 - la lectura cancelada que termina con error de red no se vuelve sin respuesta`() = runBlocking {
+        // La llamada de OkHttp sigue corriendo tras cancelar; si termina con un error de red, antes se volvía null y escribía.
+        val llamada = CountDownLatch(1)
+        val soltar = CountDownLatch(1)
+        val lento = mockk<OkHttpClient> {
+            every { newCall(any()) } returns mockk<Call> {
+                every { execute() } answers { llamada.countDown(); soltar.await(); throw java.io.IOException("se cayó la red") }
+            }
+        }
+        val storage = mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue-1" }
+        val repo = ArticlesRepository(storage, lento, mockk(relaxed = true))
+
+        var escribio = false
+        val carga = launch(Dispatchers.Default) {
+            repo.fetchCustomerCredits("ana")
+            escribio = true
+        }
+        llamada.await()
+        carga.cancel()
+        soltar.countDown()
+        carga.join()
+
+        assertFalse(escribio)
     }
 }

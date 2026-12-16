@@ -20,6 +20,8 @@ import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.pos.data.model.Product
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -1135,6 +1137,8 @@ class ArticlesRepository @Inject constructor(
             // Codex r4 #2: la carga cancelada (se abrió otra clienta o «Vender») no es «sin respuesta» y no debe escribir nada.
             throw e
         } catch (e: Exception) {
+            // Codex r5 #2: OkHttp sigue corriendo tras cancelar; si después falla la red, la carga sigue siendo cancelada.
+            currentCoroutineContext().ensureActive()
             Log.e(TAG, "❌ fetchCustomerCredits exception: ${e.message}", e)
             null
         }
