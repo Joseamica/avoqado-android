@@ -613,9 +613,8 @@ class AuthRepository @Inject constructor(
         if (secureStorage.selloYSucursal() != (sello to venueId)) return
 
         // 3. Refetch essential data for the new venue
-        // Codex r4 #6: los descuentos van «de fondo»: un 403 no abre el PIN de gerente encima de la venta. El catálogo, como siempre (su
-        // error lo enseña «Cambio», Codex r5 #5).
-        productsRepository.fetchProducts(venueId)
+        // Codex r4 #6 y r6 #2: van «de fondo», con la venta quizá ya empezada: un 403 no abre el PIN de gerente encima de la caja.
+        productsRepository.fetchProducts(venueId, enSegundoPlano = true)
         discountsRepository.fetchDiscounts(venueId, enFondo = true)
         promotionsRepository.refresh(venueId)
         tpvSettingsRepository.refreshSettingsForVenue(venueId)

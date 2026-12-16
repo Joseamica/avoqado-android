@@ -94,6 +94,7 @@ class PromotionsRepository @Inject constructor(
         // hz:fa9f0001:D3 (dirección A): la identidad de ESTE refresco, sucursal y generación. Una respuesta de un cambio anterior (también
         // Centro → Norte → Centro: el primer Centro ya caducó) no toca nada; cada escritura se comprueba y publica en el mismo paso.
         val sello = secureStorage.generacion
+        val numero = pedidas.incrementAndGet()
         if (!publicar(sello, venueId) { _estado.value = EstadoCatalogo.CARGANDO }) return
         // Pesimista a propósito: si algo revienta por un camino que no previmos,
         // el estado que queda es "no sé", nunca "sé que no hay".
@@ -119,7 +120,7 @@ class PromotionsRepository @Inject constructor(
             when {
                 code in 200..299 -> {
                     val result = json.decodeFromString<PromotionsResponse>(body)
-                    if (!publicar(sello, venueId) { _promotions.value = result.data }) { ajena = true; return }
+                    if (!publicarRespuesta(sello, numero, venueId) { _promotions.value = result.data }) { ajena = true; return }
                     payloadCache.save(TYPE, venueId, body)
                     // El server contestó: éste es el único camino que puede
                     // afirmar "este local no tiene promociones".
@@ -129,7 +130,7 @@ class PromotionsRepository @Inject constructor(
 
                 // 🔴 El ÚNICO caso en que se borra el cache. Ver isPlanLock.
                 code == 403 && isPlanLock(body) -> {
-                    if (!publicar(sello, venueId) { _promotions.value = PromotionsPayload() }) { ajena = true; return }
+                    if (!publicarRespuesta(sello, numero, venueId) { _promotions.value = PromotionsPayload() }) { ajena = true; return }
                     payloadCache.clear(TYPE, venueId)
                     // También es una respuesta del server, no una falla: el panel
                     // pinta el candado de plan, no un error de conexión.
@@ -162,6 +163,17 @@ class PromotionsRepository @Inject constructor(
     private fun esDeOtraSucursal(venueId: String) = secureStorage.venueId.let { it != null && it != venueId }
 
     private fun vigente(sello: Long, venueId: String) = secureStorage.generacion == sello && !esDeOtraSucursal(venueId)
+
+    /**
+     * hz:fa9f0001:D3 (Codex r6 #3): cada consulta lleva su número, como los descuentos. La respuesta del SERVIDOR se publica (y se guarda) sólo
+     * si ninguna consulta más nueva ya publicó: la del cambio de sucursal que llega tarde no repone lo que «Cobrar» ya trajo.
+     */
+    private val pedidas = java.util.concurrent.atomic.AtomicLong()
+    private var publicada = 0L
+
+    private fun publicarRespuesta(sello: Long, numero: Long, venueId: String, escribir: () -> Unit): Boolean = synchronized(this) {
+        numero > publicada && publicar(sello, venueId) { publicada = numero; escribir() }
+    }
 
     /** Escribe sólo si el refresco sigue siendo el vigente, sin que un cambio de sucursal se cuele entre mirar y escribir. */
     private fun publicar(sello: Long, venueId: String, escribir: () -> Unit): Boolean {
