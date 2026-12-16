@@ -164,7 +164,13 @@ class EntregaPorWifi @Inject constructor(
      * @return `true` si la base TROPEZÓ (no dejó leer o borrar): nab17320, «Ya la canté» reintenta y sigue cubriendo esas filas
      *   en memoria. Al revés de lo natural a propósito: los dobles relajados de las pruebas devuelven `false` = «cerró».
      */
-    suspend fun cerrarPorPapel(venueId: String, orderNumber: String, planes: List<TicketPlan>): Boolean {
+    suspend fun cerrarPorPapel(
+        venueId: String,
+        orderNumber: String,
+        planes: List<TicketPlan>,
+        /** `false` = algo de la comanda se canceló mientras esperaba: su tarjeta guardada lo traería; se borra (Codex r2 #2). */
+        conservarPreparacion: Boolean = true,
+    ): Boolean {
         if (planes.isEmpty()) return false
         var cerrado = false
         sinTumbar("No se pudieron cerrar las entregas del papel de $orderNumber") {
@@ -172,7 +178,7 @@ class EntregaPorWifi @Inject constructor(
                 val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() ?: continue
                 if (trabajo.orderNumber == orderNumber && trabajo.planes.isNotEmpty() && trabajo.planes.all { it in planes }) {
                     // hz:811aac9b:D1: la de preparación por producto se queda sin papel para su pantalla, como en [cerrar].
-                    if (KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1) {
+                    if (conservarPreparacion && KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1) {
                         dao.soltarConTrabajo(fila.entregaId, sinPapel(trabajo), System.currentTimeMillis())
                     } else {
                         dao.borrar(fila.entregaId)

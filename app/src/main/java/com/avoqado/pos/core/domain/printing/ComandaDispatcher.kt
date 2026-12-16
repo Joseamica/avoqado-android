@@ -794,7 +794,7 @@ class ComandaDispatcher @Inject constructor(
                 alCambiarEstado = alCambiarEstado,
             ).conSusPlanes(originales)
         }
-        cerrarPapelQueSalio(trabajo, estado)
+        cerrarPapelQueSalio(trabajo, estado, huboCanceladas = quitar.isNotEmpty())
         return estado
     }
 
@@ -822,7 +822,7 @@ class ComandaDispatcher @Inject constructor(
      * RESPALDO después de la libreta. «Salió» es exacto, por plan: lo enviado menos lo que tronó y menos lo que se SALTÓ (sin
      * impresora, [EstadoDeComanda.NoSalio.saltados]). Un plan saltado conserva su fila con papel: es el rescate.
      */
-    private suspend fun cerrarPapelQueSalio(trabajo: TrabajoPendiente, estado: EstadoDeComanda) {
+    private suspend fun cerrarPapelQueSalio(trabajo: TrabajoPendiente, estado: EstadoDeComanda, huboCanceladas: Boolean) {
         val vId = trabajo.venueId ?: return
         val respaldo = trabajo.config.stations.filter { it.respaldoLocal }.map { it.id }.toSet()
         val noSalio = estado as? EstadoDeComanda.NoSalio
@@ -830,7 +830,7 @@ class ComandaDispatcher @Inject constructor(
         val saltados = noSalio?.saltados.orEmpty()
         val salieron = trabajo.planes.filter { it !in tronaron && it !in saltados }
         val deRespaldo = salieron.filter { it.stationId in respaldo }
-        if (deRespaldo.isNotEmpty()) entregaPorWifi?.cerrarPorPapel(vId, trabajo.orderNumber, deRespaldo)
+        if (deRespaldo.isNotEmpty()) entregaPorWifi?.cerrarPorPapel(vId, trabajo.orderNumber, deRespaldo, conservarPreparacion = !huboCanceladas)
         val propias = salieron.filter { it.stationId !in respaldo }
         if (propias.isNotEmpty()) entregaPorWifi?.quitarPapel(vId, trabajo.orderNumber, propias)
     }

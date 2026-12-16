@@ -135,9 +135,6 @@ class ReplayDeEntregasKds @Inject constructor(
                 Log.w(TAG, "No se pudieron leer las entregas pendientes: ${e.message}")
                 return
             }
-            // hz:811aac9b:D1 (Codex r1 #3): una estación cuya pantalla no contestó en esta pasada no se vuelve a esperar (hasta 3 s
-            // por fila); sus demás filas siguen como sin acuse. Así una pantalla quitada no atrasa las comandas de otra.
-            val calladas = mutableSetOf<String>()
             for (fila in filas) {
                 if (!sigueVigente(venueId)) return // las filas que faltan quedan SUSPENDIDAS: su sucursal las retoma
                 if (fila.creadaEnMillis >= arranqueDelProceso && fila.soltadaEnMillis == null) {
@@ -145,7 +142,7 @@ class ReplayDeEntregasKds @Inject constructor(
                     continue
                 }
                 try {
-                    reproducir(fila, venueId, ahora, calladas)
+                    reproducir(fila, venueId, ahora)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -157,7 +154,7 @@ class ReplayDeEntregasKds @Inject constructor(
         }
     }
 
-    private suspend fun reproducir(fila: EntregaKdsPendienteEntity, venueId: String, ahora: Long, calladas: MutableSet<String>) {
+    private suspend fun reproducir(fila: EntregaKdsPendienteEntity, venueId: String, ahora: Long) {
         if (fila.entregaId in yaSalieron) {
             dao.borrar(fila.entregaId) // si vuelve a tronar, se queda en el conjunto y el siguiente tic insiste
             yaSalieron.remove(fila.entregaId)
@@ -191,8 +188,10 @@ class ReplayDeEntregasKds @Inject constructor(
             return
         }
         val reciente = ahora - fila.creadaEnMillis < VENTANA_REINTENTO_MS
-        val intenta = (reciente || preparation) && fila.stationId !in calladas
-        if (intenta && entregaPorWifi.empujar(mensaje, ESPERA_PANTALLAS_MS)) {
+        // hz:811aac9b:D1 (Codex r1 #3, r2 #1): la fila sin papel no espera a su pantalla: si no está, en el siguiente minuto. Así una
+        // pantalla quitada no atrasa las comandas de las demás estaciones.
+        val espera = if (sinPapelGuardado(fila)) 0L else ESPERA_PANTALLAS_MS
+        if ((reciente || preparation) && entregaPorWifi.empujar(mensaje, espera)) {
             Log.i(TAG, "📡 ${fila.entregaId} llegó a la pantalla")
             // M1: SÓLO se registra el acuse — un empuje sin acuse del replay nunca cuenta como fallo (ya lo cuenta el
             // envío en vivo de EntregaPorWifi.entregar; contarlo aquí también duplicaría la racha).
@@ -200,7 +199,6 @@ class ReplayDeEntregasKds @Inject constructor(
             dao.borrar(fila.entregaId)
             return
         }
-        if (intenta) calladas += fila.stationId
         // A retained course is visible on KDS, but never becomes a preparation ticket on paper.
         if (preparation && trabajo.planes.isEmpty()) return
         // nab17320 (nube, 17-nov; Codex r1–r4): las filas se leyeron AL EMPEZAR la pasada, y empujar otra fila o refrescar la config

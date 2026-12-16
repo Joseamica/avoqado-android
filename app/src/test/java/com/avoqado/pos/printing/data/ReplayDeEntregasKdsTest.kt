@@ -387,7 +387,8 @@ class ReplayDeEntregasKdsTest {
 
         replay.reproducirAlAbrir("venue-1", ahora = 20 * 60_000)
 
-        coVerify(exactly = 1) { entregaPorWifi.empujar(any(), ReplayDeEntregasKds.ESPERA_PANTALLAS_MS) }
+        // hz:811aac9b:D1: sin papel no espera a la pantalla (0 ms): si no está, en el siguiente minuto.
+        coVerify(exactly = 1) { entregaPorWifi.empujar(any(), 0L) }
         coVerify(exactly = 0) { despachador.reintentar(any(), any(), any(), canceladas = any()) }
         coVerify(exactly = 0) { dao.borrar(any()) }
     }

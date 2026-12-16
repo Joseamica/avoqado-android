@@ -1759,14 +1759,12 @@ class ComandaDispatcherTest {
         var tronando: Set<String> = emptySet()
         var pantallaContesta = false
         val hojas = mutableListOf<Pair<String?, Boolean>>()
-        /** Cuántas veces se le habló a una pantalla por el WiFi. */
-        var empujes = 0
         /** Lo que pasa UNA vez, en el siguiente empuje a la pantalla (p. ej., la libreta imprime mientras la pasada avanza). */
         var alEmpujar: (suspend () -> Unit)? = null
         val wifi = EntregaPorWifi(
             transporteLan, tabla,
             mockk<ClienteDeComandas> {
-                coEvery { entregar(any(), any(), any()) } coAnswers { empujes++; alEmpujar?.also { alEmpujar = null }?.invoke(); pantallaContesta }
+                coEvery { entregar(any(), any(), any()) } coAnswers { alEmpujar?.also { alEmpujar = null }?.invoke(); pantallaContesta }
             },
         )
         /** La ronda insiste lo de siempre (`despacharEnFondo` no acota los intentos), pero sin esperas reales. */
@@ -1996,16 +1994,28 @@ class ComandaDispatcherTest {
         assertTrue(cocina.tabla.filas.isEmpty())
     }
 
-    /** Codex r1 #2 y #3: la fila sin papel vence a las 8 h, y una pantalla que no contesta se espera UNA vez por pasada. */
+    /** Codex r2 #2: lo que se anuló mientras esperaba no se guarda para la pantalla: su tarjeta lo traería. */
     @Test
-    fun `P1 D1 la fila sin papel vence a las 8 h y la pantalla callada se espera una vez por pasada`() = runTest {
+    fun `P1 D1 si se anulo lo que faltaba la fila se borra y la pantalla no lo recibe`() = runTest {
+        val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+        val pendiente = cocina.despachar()
+        cocina.impresoraPrendida = true
+        val antes = cocina.tabla.filas.keys.toList()
+        assertEquals("filas antes", listOf("sale:ext-1:st_barra|oi_2"), antes)
+        assertEquals(EstadoDeComanda.Salio, cocina.despachador.reintentar(pendiente.trabajo!!, canceladas = setOf("oi_2")))
+        assertEquals("ni papel ni tarjeta del producto anulado", emptyList<Boolean>(), cocina.filasConPapel())
+        assertEquals(emptyList<Pair<String?, Boolean>>(), cocina.hojas)
+    }
+
+    /** Codex r1 #2: la fila sin papel vence a las 8 h. */
+    @Test
+    fun `P1 D1 la fila sin papel vence a las 8 h`() = runTest {
         val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
         cocina.impresoraPrendida = true
         repeat(3) { n -> cocina.despacharConPapel(listOf(cafePorProducto.copy(orderItemId = "oi_d1_$n"))) }
         assertEquals(3, cocina.tabla.filas.size)
-        val antes = cocina.empujes
         cocina.tic()
-        assertEquals("una sola espera por Barra en la pasada", antes + 1, cocina.empujes)
+        assertEquals("sin pantalla siguen ahí", 3, cocina.tabla.filas.size)
 
         cocina.ticA(System.currentTimeMillis() + 9L * 60 * 60 * 1_000)
         assertTrue("a las 8 h ya no se guarda", cocina.tabla.filas.isEmpty())
