@@ -494,10 +494,10 @@ fun TablesScreen(
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
+                var enCola = 0
                 var sinConfirmar: Throwable? = null
-                viewModel.bulkCortesia(selectedOccupied, reason, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
-                    val msg = "$ok cuentas de cortesía" + (if (fail > 0) ", $fail fallaron" else "")
-                    viewModel.avisoDeLote(msg, fail, 0, sinConfirmar)
+                viewModel.bulkCortesia(selectedOccupied, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
+                    viewModel.avisoDeLote(textoDeCortesiaLote(ok, enCola, fail), fail, enCola, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -638,6 +638,11 @@ fun TablesScreen(
 /** D24: «2 asignadas a Ana, 1 se aplicará al sincronizar»; sin respuesta del SERVIDOR no se dice «asignadas». */
 internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int): String =
     listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
+/** hz:95925cb6:D2: el resultado de «Cortesía» en lote; lo encolado sin red se cuenta aparte, nunca como cortesía ya dada. */
+internal fun textoDeCortesiaLote(ok: Int, enCola: Int, fail: Int): String =
+    listOfNotNull("$ok cuentas de cortesía".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
 
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */

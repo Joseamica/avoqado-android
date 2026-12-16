@@ -383,12 +383,17 @@ class CreateReservationViewModel @Inject constructor(
     ) {
         if (_isCreatingCustomer.value) return
         _customerError.value = null
+        // D7 (hz:95925cb6): lo que tenía elegida la recepcionista al tocar «Guardar». Si al llegar la respuesta ya eligió a otra
+        // persona, la clienta nueva sólo entra a la lista: no le reemplaza a la que ella eligió.
+        val alTocar = _draft.value.let { Triple(it.customerId, it.isGuest, it.guestName) }
         viewModelScope.launch {
             _isCreatingCustomer.value = true
             customersRepository.createCustomer(request)
                 .onSuccess { customer ->
                     // Sin repetir: un alta confirmada al segundo toque puede ya venir en la lista, y `LazyColumn(key = id)` truena.
                     _customers.value = listOf(customer) + _customers.value.filterNot { it.id == customer.id }
+                    val ahora = _draft.value.let { Triple(it.customerId, it.isGuest, it.guestName) }
+                    if (ahora != alTocar) return@onSuccess
                     update { d ->
                         d.copy(
                             customerId = customer.id,

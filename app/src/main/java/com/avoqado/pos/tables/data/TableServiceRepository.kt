@@ -1210,11 +1210,11 @@ class TableServiceRepository @Inject constructor(
         Unit
     }.onFailure { Log.e(TAG, "❌ removeOrderDiscount failed: ${it.message}") }
 
-    /** "Cortesía en la cuenta": comps EVERY line of the open order with one reason. */
-    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String): Result<Unit> = runCatching {
+    /** "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola. */
+    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String): Result<Aplicado> = runCatching {
         apiService.compWholeOrder(venueId, orderId, CompItemRequest(reason))
-        Unit
-    }.orQueueOffline(venueId, "COMP_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
     }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
