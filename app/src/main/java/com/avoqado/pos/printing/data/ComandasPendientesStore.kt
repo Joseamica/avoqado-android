@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.data
 
 import android.content.Context
 import android.util.Log
+import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -298,15 +299,23 @@ class ComandasPendientesStore @Inject constructor(
      * todos sus renglones a las MISMAS estaciones. Si no (movieron un platillo a otra cuenta, o cambió de estación), la vieja se queda
      * ENTERA: puede repetir un platillo, con su «ATRASADA» y su hora, como si las dos hubieran salido a tiempo. No la recortes: los
      * platillos iguales van sumados en un renglón y el aviso hablaría sólo de una parte (Codex r10).
+     *
+     * @param destinos a dónde va HOY la hoja. Sin estaciones es cada impresora de cocina ([enCadaImpresoraDeCocina]): la que el gerente
+     * ya apagó no cuenta, y lo que le faltaba se queda (Codex r12 #1).
      */
-    fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
+    fun apartar(
+        trabajo: TrabajoPendiente,
+        reemplaza: TrabajoPendiente? = null,
+        destinos: List<TicketPlan> = emptyList(),
+        ahora: Long = System.currentTimeMillis(),
+    ) {
         synchronized(cerrojo) {
             asegurarLeido(ahora)
             if (reemplaza == null) {
-                val nuevas = renglonesPorEstacion(trabajo)
+                val nuevas = renglonesPorEstacion(trabajo.planes + destinos)
                 entradas = entradas.filterNot { e ->
                     val suya = e.estado.trabajo
-                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya))
+                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya.planes))
                 }
             }
             if (entradas.any { it.estado.trabajo == trabajo }) return
@@ -327,9 +336,8 @@ class ComandasPendientesStore @Inject constructor(
         }
     }
 
-    /** Sin estaciones, la hoja completa sale en cada impresora de cocina: cubre lo que le faltaba a una de ellas (hz:d97109a2:D3). */
-    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
-        plan.lines.flatMap { it.orderItemIds }.map { plan.stationId.takeUnless(::esImpresoraDeLaCaja) to it }
+    private fun renglonesPorEstacion(planes: List<TicketPlan>): Set<Pair<String?, String>> = planes.flatMap { plan ->
+        plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it }
     }.toSet()
 
     /**

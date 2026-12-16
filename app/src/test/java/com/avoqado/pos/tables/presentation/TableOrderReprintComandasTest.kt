@@ -759,17 +759,31 @@ class TableOrderReprintComandasTest {
         assertTrue("su aviso ya no se ve: va en camino", pendientes.pendientes.value.isEmpty())
     }
 
-    /** Sin estaciones y con dos impresoras de cocina, falló una: la hoja completa va a las dos. */
+    /** Negocio sin estaciones: a Barra le falta su hoja de «Plato fuerte» y el mesero vuelve a marchar. @return las hojas que quedan pendientes. */
+    private fun marcharOtraVezSinEstaciones(barraSigueImprimiendo: Boolean): List<List<String?>> {
+        fun cocina(id: String, auto: Boolean) = com.avoqado.pos.printing.data.model.SavedPrinter(
+            id = id, name = id, connectionType = "wifi", address = "192.168.1.5", roles = listOf("kitchen"), autoPrintKitchenTickets = auto,
+        )
+        every { printerService.getPrinters(PrinterRole.KITCHEN) } returns listOf(cocina("p1", true), cocina("p2", barraSigueImprimiendo))
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } returns ok(attempted = 1, printed = 1)
+        val pendientes = libreta()
+        val deBarra = hojaDeMarcha("i1").let { h -> h.copy(config = PrintConfig(), planes = h.planes.map { it.copy(stationId = "impresora:p2") }) }
+        pendientes.guardar(noSalio(deBarra))
+        val vm = buildVm(items = platoFuerte, config = PrintConfig(), comandasPendientes = pendientes)
+        vm.marcharCourse("Plato fuerte")
+        esperarAviso(vm, "¡Marchando Plato fuerte!")
+        return pendientes.vigentes().map { p -> p.trabajo!!.planes.map { it.stationId } }
+    }
+
     @Test
-    fun `sin estaciones, la hoja nueva ocupa el lugar de la que le faltaba a una impresora`() {
-        fun sinRuta(estacion: String?) = hojaDeMarcha("i1").let { h -> h.copy(config = PrintConfig(), planes = h.planes.map { it.copy(stationId = estacion) }) }
-        val disco = discoEnMemoria()
-        val pendientes = libreta(disco)
-        pendientes.guardar(noSalio(sinRuta("impresora:p2")))
+    fun `sin estaciones, la hoja nueva ocupa el lugar de la que le faltaba a una impresora`() = runTest {
+        assertEquals(emptyList<List<String?>>(), marcharOtraVezSinEstaciones(barraSigueImprimiendo = true))
+    }
 
-        pendientes.apartar(sinRuta(null))
-
-        assertEquals(sinRuta(null), libreta(disco).vigentes().single().trabajo)
+    /** Codex r12 #1: el gerente apagó las comandas de Barra; la hoja nueva no va ahí, así que la que le faltaba no se borra. */
+    @Test
+    fun `sin estaciones, la hoja nueva no borra la de una impresora a la que ya no va`() = runTest {
+        assertEquals(listOf(listOf<String?>("impresora:p2")), marcharOtraVezSinEstaciones(barraSigueImprimiendo = false))
     }
 
     @Test

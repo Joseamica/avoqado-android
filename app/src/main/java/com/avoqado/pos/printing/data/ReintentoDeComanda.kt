@@ -272,6 +272,10 @@ class ReintentoDeComanda @Inject constructor(
             turno?.ocupadasHoy().orEmpty(),
         )
         if (turno != null && (ultimo.failedPlans.isNotEmpty() || ultimo.detenidos.isNotEmpty())) {
+            // Antes de esperar: si la app muere aquí, lo que ya salió no sale otra vez (hz:d97109a2:D4, Codex r12 #2).
+            alFaltar?.invoke(
+                trabajo(ultimo.failedPlans + ultimo.detenidos, copiasPendientesIniciales + ultimo.copiasPendientes, saltadasPrevias + ultimo.skippedStations),
+            )
             turno.esperar(ultimo.impresorasCaidas)
             // Lo detenido todavía no se intenta: éste es su primer intento, y ya nadie anterior espera esa impresora.
             if (ultimo.detenidos.isNotEmpty()) {
