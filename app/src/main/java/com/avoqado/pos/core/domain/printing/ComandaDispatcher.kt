@@ -173,7 +173,7 @@ class ComandaDispatcher @Inject constructor(
         despuesDe: Job? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): Job = fondo.launch {
-        val alEmpezar = printConfigRepository.getCurrentConfig()
+        val alEmpezar = runCatching { printConfigRepository.getCurrentConfig() }
         val configCongelada = pedidos.firstNotNullOfOrNull { it.configCongelada }
         require(pedidos.all { it.configCongelada == configCongelada }) { "Los tiempos deben conservar el mismo destino de cocina" }
         // La libreta se cierra ANTES de avisar: quien recibe el aviso ya lee lo que de verdad quedó pendiente.
@@ -194,7 +194,7 @@ class ComandaDispatcher @Inject constructor(
         val configDeLaRonda = configCongelada ?: try {
             venueId?.let { printConfigRepository.refreshConTope(it) }
             venueId?.let { v ->
-                try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { alEmpezar }
+                try { printConfigRepository.savedConfig(v) } catch (e: CancellationException) { throw e } catch (_: Exception) { alEmpezar.getOrThrow() }
             } ?: printConfigRepository.getCurrentConfig()
         } catch (e: CancellationException) {
             throw e
