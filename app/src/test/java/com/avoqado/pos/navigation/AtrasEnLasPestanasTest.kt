@@ -111,6 +111,33 @@ class AtrasEnLasPestanasTest {
     }
 
     @Test
+    fun `tocar Cobrar y atras en el mismo instante tampoco la saca`() {
+        montar()
+        ventaAMedias()
+        // Sin esperar a que la pantalla se vuelva a pintar: el «atrás» tiene que leer el cobro en ese momento (Codex r1 #1).
+        rule.runOnUiThread {
+            cobrando = true
+            rule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        rule.waitForIdle()
+        assertEquals("cobrar", ruta())
+    }
+
+    @Test
+    fun `dos atras seguidos sin esperar dejan la venta viva`() {
+        montar()
+        ventaAMedias()
+        rule.runOnUiThread {
+            rule.activity.onBackPressedDispatcher.onBackPressed()
+            rule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        rule.waitForIdle()
+        assertFalse(rule.activity.isFinishing)
+        ir("cobrar")
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    @Test
     fun `lo que la pantalla tenga abierto se cierra primero`() {
         montar()
         ventaAMedias()

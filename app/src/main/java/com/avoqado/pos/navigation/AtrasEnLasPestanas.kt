@@ -29,9 +29,9 @@ internal fun NavGraphBuilder.pestana(
     contenido: @Composable () -> Unit,
 ) = composable(ruta) {
     val inicio = navController.graph.findStartDestination().route
-    val enCobro = cobrando()
-    BackHandler(enabled = enCobro || ruta != inicio) {
-        if (!enCobro && inicio != null) navController.irAPestana(inicio)
+    BackHandler(enabled = cobrando() || ruta != inicio) {
+        // Se vuelve a preguntar al tocar: entre abrir el cobro y repintar, lo de arriba todavía es lo viejo (Codex r1 #1).
+        if (!cobrando() && inicio != null) navController.irAPestana(inicio)
     }
     contenido()
 }

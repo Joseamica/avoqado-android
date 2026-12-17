@@ -566,8 +566,9 @@ private fun MainScaffold(
     }
 
     val isExchanging = currentDestination?.route == EXCHANGE_ROUTE
+    // El `.value` directo además del recolectado: éste se entera un cuadro después, y ahí «atrás» ya sacaba a la cajera (hz:7bbc2870:D1).
     fun cobrandoEn(ruta: String?) = PestanaDeLaBarra.cobrandoEnCobrar(
-        cobroDeCobrarAbierto, ruta, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
+        cobroDeCobrarAbierto || com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value, ruta, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
     val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
     // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
     fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
