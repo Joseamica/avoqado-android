@@ -244,7 +244,9 @@ fun IssueRefundSheet(
     val necesitaRed = aSaldo || soloCompleto || aSaldoAFavor
     val contexto = remember(transaction.id) { conexion.almacen.venueId to conexion.almacen.userId }
     val montada = remember(transaction.id) { java.util.concurrent.atomic.AtomicBoolean(true) }
-    DisposableEffect(montada) { onDispose { montada.set(false) } }
+    // hz:79185340:D3 (parada tras Codex r3): los 10 min del borrador cuentan desde que la hoja dejó de verse, no desde que se abrió.
+    // Girar o achicar la ventana la vuelve a montar al instante y conserva la llave aunque lleve una hora abierta.
+    DisposableEffect(montada) { onDispose { montada.set(false); BorradorDelReembolso.tocar(borrador) } }
     fun vigente() = montada.get() && (!necesitaRed || contexto == (conexion.almacen.venueId to conexion.almacen.userId))
 
     var tab by remember(transaction.id) {
@@ -1688,8 +1690,10 @@ internal object BorradorDelReembolso {
             .getOrPut(clave) { mutableStateOf(inicial()) as androidx.compose.runtime.MutableState<Any?> } as androidx.compose.runtime.MutableState<T>
 
     /**
-     * hz:79185340:D3: cada envío cuenta como uso. Así la llave dura 10 min desde el último toque y no desde que se abrió la hoja
-     * (Codex r1 #1), y un borrador abandonado con llave sigue caducando (Codex r2 #1).
+     * hz:79185340:D3: la hoja lo llama al desmontarse (y al enviar). Así los 10 min cuentan desde que dejó de verse: girar con la hoja
+     * abierta una hora conserva la llave (Codex r1 #1 y r3 #1), y una hoja abandonada sigue caducando (Codex r2 #1). Reabrirla antes
+     * enseña los mismos datos ya llenos (D12): es el mismo reembolso y por eso lleva la misma llave (Codex r3 #2, decisión en
+     * docs/audit/2026-12-17-reembolso-parcial-con-llave/direccion.md del workspace).
      */
     fun tocar(pagoId: String, ahora: Long = System.currentTimeMillis()) { porPago[pagoId]?.tocado = ahora }
 

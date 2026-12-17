@@ -60,6 +60,17 @@ class LlaveDelReembolsoTest {
         BorradorDelReembolso.olvidar(pago)
     }
 
+    @Test fun `con la hoja abierta una hora la llave sobrevive a girar porque cuenta desde que la hoja dejo de verse`() {
+        val pago = "pago-d3-hora"
+        BorradorDelReembolso.reanudar(pago, ahora = 0)
+        BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value = "firma" to "llave-1-abcdef"
+        BorradorDelReembolso.tocar(pago, ahora = 60_000L)            // envía al minuto
+        BorradorDelReembolso.tocar(pago, ahora = 60 * 60_000L)       // la hoja se desmonta al girar, una hora después
+        assertTrue(BorradorDelReembolso.reanudar(pago, ahora = 60 * 60_000L + 300))
+        assertEquals("llave-1-abcdef", BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value?.second)
+        BorradorDelReembolso.olvidar(pago)
+    }
+
     @Test fun `un borrador abandonado con llave caduca 10 minutos despues del ultimo envio`() {
         val pago = "pago-d3-caduca"
         BorradorDelReembolso.reanudar(pago, ahora = 0)
