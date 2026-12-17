@@ -71,6 +71,12 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Cuentas · «Abiertas» tocada mientras la lista carga ya enseña sólo las abiertas (ANDROID y WINDOWS, tarjeta hz:6745134d:D3).** Si se
+  elegía un filtro o se buscaba con la lista todavía en camino, se quedaban a la vista todas las cuentas hasta jalarla. Ahora, al terminar
+  la que venía en camino, se pide sola la que se eligió. Vale igual para Ventas (al terminar una devolución con la lista en
+  camino) e Informes. Además, si otra caja vende mientras se baja en la lista, la app ya no se cierra, ni mezcla dos listas, ni
+  se salta cuentas; al elegir otro filtro no se quedan a la vista las cuentas del anterior; y si el servidor falla al bajar, lo dice con
+  «Reintentar» (hz:e255fb63:D12). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Ventas ya no se cierra al bajar la lista mientras otra caja cobra (ANDROID y WINDOWS, tarjeta hz:85cc037f:D3).** Si entraba una venta
   de otra caja mientras se bajaba la lista, un cobro llegaba repetido y el POS se cerraba. Ahora lo que sigue se pide desde el último
   cobro a la vista: no se repite ni se salta ninguno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
