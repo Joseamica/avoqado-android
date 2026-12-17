@@ -77,6 +77,11 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Mesas · unir dos cuentas ya no deja avisos falsos ni cobra de menos (ANDROID y WINDOWS, tarjetas hz:b7db38c8:D1 y D2).** Si la unión
+  entró y se perdió la respuesta, el reenvío se confirma solo; antes salía «1 operación necesita revisión» aunque las cuentas sí se
+  juntaron. Y si el servidor rechazó una ronda de una de las cuentas unidas, «Pagar» y la pre-cuenta de la cuenta donde quedó todo lo
+  dicen y esperan al gerente, aunque la haya unido otra caja; antes se cobraba sin esos productos. Necesita el SERVIDOR nuevo; con uno
+  viejo sigue como antes. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Cuentas · «Abiertas» tocada mientras la lista carga ya enseña sólo las abiertas (ANDROID y WINDOWS, tarjeta hz:6745134d:D3).** Si se
   elegía un filtro o se buscaba con la lista todavía en camino, se quedaban a la vista todas las cuentas hasta jalarla. Ahora, al terminar
   la que venía en camino, se pide sola la que se eligió. Vale igual para Ventas (al terminar una devolución con la lista en

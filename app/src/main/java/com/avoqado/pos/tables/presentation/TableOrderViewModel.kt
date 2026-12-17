@@ -479,8 +479,9 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun cobrosEnColaDeCobros(s: TableSession.Active): Pair<com.avoqado.pos.payment.data.EfectivoDelPedido, Set<String>>? {
         val cola = efectivoEnColaDeCobros ?: return com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO to emptySet()
         return try {
-            val estados = s.idsDeLaOrden.map { cola.efectivoDelPedido(it) }
-            val cobros = s.idsDeLaOrden.flatMap { cola.cobrosDelPedido(it, venueId) }
+            val ids = idsEnLaCola(s)
+            val estados = ids.map { cola.efectivoDelPedido(it) }
+            val cobros = ids.flatMap { cola.cobrosDelPedido(it, venueId) }
             when {
                 EfectivoDelPedido.POR_REVISAR in estados -> EfectivoDelPedido.POR_REVISAR
                 EfectivoDelPedido.EN_COLA in estados || cobros.any { !it.confirmado } -> EfectivoDelPedido.EN_COLA
@@ -499,7 +500,7 @@ class TableOrderViewModel @Inject constructor(
     private suspend fun avisoDeColasDeLaMesa(vId: String?, s: TableSession.Active, trabajo: TrabajoSinResolver?,
         efectivo: EfectivoDelPedido?): String? {
         val avisoOutbox = if (vId != null && trabajo?.tipos?.contains(SyncIntentTypes.PAY_CASH) == true) {
-            avisoDelEfectivoDelOutbox(vId, s.idsDeLaOrden)
+            avisoDelEfectivoDelOutbox(vId, idsEnLaCola(s))
         } else null
         return when {
             avisoOutbox == MESA_COBRO_POR_REVISAR || efectivo == EfectivoDelPedido.POR_REVISAR -> MESA_COBRO_POR_REVISAR
@@ -510,13 +511,21 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * hz:b7db38c8:D2: los ids con que la COLA nombra lo de esta cuenta: los suyos y los de las cuentas que se juntaron en ella, las haya
+     * unido esta tablet u otra caja. Una ronda que el SERVIDOR rechazó de la cuenta unida falta en ésta: sin ellos, «Pagar» la cobraba sin
+     * esos productos y sin avisar. Sólo para PREGUNTARLE a la cola, nunca para cerrar ni promover la sesión.
+     */
+    private fun idsEnLaCola(s: TableSession.Active, detalle: OrderDetail? = _check.value): Set<String> =
+        s.idsDeLaOrden + detalle?.takeIf { it.id == s.orderId }?.cuentasUnidas.orEmpty()
+
     /** D62: dónde se lee el borrador al revisar la cuenta que se fusiona (las pruebas lo corren en su propio hilo). */
     internal var discoParaFusionar: kotlin.coroutines.CoroutineContext = kotlinx.coroutines.Dispatchers.IO
 
     private suspend fun leerTrabajo(s: TableSession.Active): TrabajoSinResolver? {
         val vId = venueId ?: return null
         val epoch = generacion
-        val result = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, s.idsDeLaOrden) }
+        val result = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, idsEnLaCola(s)) }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (_: Exception) { null }
         if (tableSession.contextoActual() == contextoDeSesion && venueId == vId && tableSession.current()?.orderId == s.orderId && generacion == epoch) {
@@ -590,9 +599,13 @@ class TableOrderViewModel @Inject constructor(
             val (canonical, snapshot) = store.loadResolved(vId, s.orderId)
             if (canonical != s.orderId) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
             val foto = fotos.foto(vId, s.orderId)
-            val filas = syncOutbox.filasDeLaOrdenDesde(vId, s.idsDeLaOrden, foto?.seq ?: Long.MAX_VALUE)
+            // hz:b7db38c8:D2 (Codex r3 #2): una foto de antes de actualizar no dice qué cuentas se juntaron. Si a esta tablet le rechazaron
+            // algo que nadie ha revisado, podría ser de ellas: sin internet no se cobra a ciegas.
+            if (foto != null && foto.detalle.cuentasUnidas == null && syncOutbox.hayCambiosDeCuentaRechazados(vId)) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
+            val ids = idsEnLaCola(s, foto?.detalle)
+            val filas = syncOutbox.filasDeLaOrdenDesde(vId, ids, foto?.seq ?: Long.MAX_VALUE)
             // Sólo aquí se excluye la cola de mesas: su efectivo ya lo cuenta la fórmula (acuerdo (b): el saldo de regalo no).
-            val fueraDeLaCola = cobrosLocales?.let { c -> s.idsDeLaOrden.any { c.hayPendiente(vId, it, incluirColaDeMesas = false) } } ?: true
+            val fueraDeLaCola = cobrosLocales?.let { c -> ids.any { c.hayPendiente(vId, it, incluirColaDeMesas = false) } } ?: true
             saldoDeMesaDelServidor(foto, snapshot.rounds.mapValues { (_, lines) -> lines.map { it.item } }, filas, recuperandoBorrador > 0,
                 snapshot.tomadaAqui, snapshot.cachedCheck, fueraDeLaCola)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { SaldoSinRed.EnGris(SALDO_NO_RECUPERADO) }
@@ -2260,7 +2273,7 @@ class TableOrderViewModel @Inject constructor(
                 // Codex r2 #2: una fila ya RECHAZADA no va a subir ni cambia la cuenta: no frena el cupón (la cuarentena se atiende aparte).
                 // Codex r3 #2: salvo un EFECTIVO (rechazado o por revisar): ese dinero ya se recibió y el cupón no va encima de él.
                 val filas = try {
-                    syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden)
+                    syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(session))
                 } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
                 // Codex r4 #3: un efectivo rechazado o por revisar no se arregla esperando: lo resuelve un gerente.
                 val efectivoPorRevisar = filas?.any {
@@ -3354,7 +3367,7 @@ class TableOrderViewModel @Inject constructor(
         if (workBefore.intents > 0) return reject(avisoDePreCuentaConCambios(workBefore))
         val detail = repository.getOrderDetail(vId, session.orderId).getOrNull()
         if (detail == null || detail.id != session.orderId) return reject("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
-        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
+        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.cuentasUnidas.orEmpty()) } // hz:b7db38c8:D2
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
         if (!vigente()) return reject("La cuenta se está actualizando. Intenta en un momento.")

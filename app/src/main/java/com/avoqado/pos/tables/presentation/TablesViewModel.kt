@@ -134,7 +134,7 @@ class TablesViewModel @Inject constructor(
             _actionState.value = TableActionState.Error("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
             return null
         }
-        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids) }
+        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.cuentasUnidas.orEmpty()) } // hz:b7db38c8:D2
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
         if (tableSession.revisionParaPreCuenta(vId, ids) != revisionAlSalir || tableSession.contextoActual() != contextoAlSalir || venueId != vId || generacion != epoch || mutacionesEnVuelo > 0 || cuentaVigente(table) != order.id) {
