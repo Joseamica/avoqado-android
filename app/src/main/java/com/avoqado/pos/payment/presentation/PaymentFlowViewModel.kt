@@ -447,7 +447,10 @@ class PaymentFlowViewModel @Inject constructor(
     /** D7 (hz:ca384958:D7): la corrección del 409 `ORDER_TOTAL_CHANGED` que espera al CARRITO. Se entrega una vez ([tomarTotalCambiado]). */
     private var totalCambiadoPorEntregar: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro? = null
 
-    /** D7: el cobro se cerró por ese 409: ningún toque tardío elige, crea, cobra ni registra hasta el siguiente `startPaymentFlow`. */
+    /**
+     * D7: el cobro se cerró por ese 409: ningún toque tardío elige, crea, cobra ni registra hasta el siguiente `startPaymentFlow`.
+     * También con el aviso temprano de la cita (hz:62375354:D2): «Volver al carrito» es la única salida.
+     */
     private var cerradoPorElTotal = false
 
     /** D7: lo que `CheckoutScreen` le pasa a `CartViewModel.cerrarCobro`, en cada salida del cobro. */
@@ -4645,7 +4648,7 @@ class PaymentFlowViewModel @Inject constructor(
         filaDeSaldo.value = fila
         if (!fila.habilitada || !tarjeta.tarjeta.usable || venueDelSaldo != secureStorage.venueId) return false
         // D7 v18: [desde] es el número de antes del refresco; si la cajera tocó otra forma mientras tanto, la preselección no se abre.
-        if (desde != generacionDeToques || isProcessingPayment) return false
+        if (desde != generacionDeToques || isProcessingPayment || cerradoPorElTotal) return false
         toqueDeLaCajera()
         onAbrir(tarjeta)
         return true
@@ -4659,7 +4662,7 @@ class PaymentFlowViewModel @Inject constructor(
     suspend fun abrirHojaDeSaldo(): Boolean {
         if (aplazarCobroHastaLeerLaMesa()) return false
         // D7 v17 (r18 #3): «Tarjeta de regalo» es otra forma de pago, también en el mostrador (sin cobro mixto).
-        if (isProcessingPayment) return false
+        if (isProcessingPayment || cerradoPorElTotal) return false
         toqueDeLaCajera()
         val mio = generacionDeToques
         val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
@@ -5342,8 +5345,8 @@ class PaymentFlowViewModel @Inject constructor(
      * «Efectivo», recibía el billete y hasta el final se enteraba. Se pregunta al abrir el cobro y un «no» sale como «No se cobró».
      *
      * Corre aparte: el cobro no la espera. Se suelta cuando la cajera toca una forma de pago ([toqueDeLaCajera]: desde ahí puede haber
-     * una hoja, un PIN o un cobro en camino que el aviso no debe pisar), al salir o al empezar otra venta. Espera a que este aparato
-     * termine de borrar una venta cancelada: la cuenta que vería el SERVIDOR puede ser ésa. Quien decide de verdad es crear la venta.
+     * una hoja, un PIN o un cobro en camino que el aviso no debe pisar), al salir o al empezar otra venta. Con el aviso en pantalla
+     * el cobro queda cerrado y no se ha recibido, creado ni apartado nada. Quien decide de verdad es crear la venta.
      */
     private fun revisarLaCitaAntesDeCobrar(cart: CartState) {
         val reserva = cart.reservationId?.takeIf { it.isNotBlank() } ?: return
@@ -5351,14 +5354,18 @@ class PaymentFlowViewModel @Inject constructor(
         if (connectivityMonitor?.isFullyConnected == false) return
         val venta = ventaEnCurso
         revisionDeLaCita = viewModelScope.launch {
-            cancelacionDeCobro.pendientes.firstOrNull { p -> p.none { it.borrarOrden } } ?: return@launch
-            val motivo = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
+            val cancelandoAlAbrir = cancelacionDeCobro.pendientes.value
+            val no = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
+            // La cuenta que estorba es la de una venta que este aparato apenas está cancelando: en un momento ya no va a estorbar. Si el
+            // primer intento de borrarla no pudo (sin permiso, terminal muda), sigue viva y el aviso es cierto.
+            if ((cancelandoAlAbrir + cancelacionDeCobro.pendientes.value).any { it.borrarOrden && it.intentos == 0 && it.orderId == no.orderId }) return@launch
             val estado = _state.value
             val sinElegir = estado is PaymentFlowState.CollectingRating || estado is PaymentFlowState.CollectingTip ||
                 estado is PaymentFlowState.SelectingPaymentMethod
             if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
-            Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
-            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO)
+            Log.w("💳", "La cita $reserva ya no se cobra: ${no.motivo}")
+            cerradoPorElTotal = true
+            _state.value = PaymentFlowState.Error(message = no.motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
         }
     }
 

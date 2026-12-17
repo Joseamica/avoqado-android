@@ -47,23 +47,31 @@ class RevisarCitaAntesDeCobrarHttpTest {
     @After
     fun tearDown() = server.shutdown()
 
-    private fun revisar(respuesta: MockResponse): String? = runBlocking {
+    private fun revisar(respuesta: MockResponse): OrderRepository.CitaQueNoSeCobra? = runBlocking {
         server.enqueue(respuesta)
         repository.motivoParaNoCobrarLaCita("res-1", esperaMs = 400)
     }
 
     @Test
-    fun `un no del SERVIDOR trae su texto`() {
+    fun `un no del SERVIDOR trae su texto y la cuenta que estorba`() {
         val texto = "Esta cita ya se pagó en la cuenta RES-1: no se cobra otra vez. Si vendes algo más, hazlo en una venta nueva."
         assertEquals(
-            texto,
-            revisar(MockResponse().setBody("""{"success":true,"chargeable":false,"code":"RESERVATION_ORDER_EXISTS","message":"$texto"}""")),
+            OrderRepository.CitaQueNoSeCobra(texto, "ord-1"),
+            revisar(
+                MockResponse().setBody("""{"success":true,"chargeable":false,"code":"RESERVATION_ORDER_EXISTS","message":"$texto","orderId":"ord-1"}"""),
+            ),
         )
         val pedido = server.takeRequest()
         assertEquals("/api/v1/mobile/venues/venue-1/orders/reservation-check/res-1", pedido.path)
         // Es de fondo: un 403 no abre el aviso de «sin permiso» ni el teclado del PIN encima del cobro.
         assertEquals("1", pedido.getHeader(ForbiddenInterceptor.BACKGROUND_HEADER))
     }
+
+    @Test
+    fun `un anticipo en linea no trae cuenta`() = assertEquals(
+        OrderRepository.CitaQueNoSeCobra("Marca la llegada", null),
+        revisar(MockResponse().setBody("""{"success":true,"chargeable":false,"message":"Marca la llegada"}""")),
+    )
 
     @Test
     fun `la cita se puede cobrar`() = assertNull(revisar(MockResponse().setBody("""{"success":true,"chargeable":true}""")))
