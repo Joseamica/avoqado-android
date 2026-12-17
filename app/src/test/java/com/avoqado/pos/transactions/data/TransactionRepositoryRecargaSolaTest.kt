@@ -57,6 +57,8 @@ class TransactionRepositoryRecargaSolaTest {
     private fun cobraOtraCaja(cuantos: Int) {
         ventas = (1..cuantos).map { Venta("nueva$it", hora(it - cuantos)) } + ventas
     }
+    /** hz:db9d6bcf:D3: el SERVIDOR nuevo entiende `despuesDe`; el de siempre (false) lo ignora, como el que ya está publicado. */
+    @Volatile private var servidorConCursor = false
     private var retenerPagina1: CompletableDeferred<Unit>? = null
     private var codigoPagina1 = 200
     private var cuerpoDelError = ""
@@ -83,6 +85,13 @@ class TransactionRepositoryRecargaSolaTest {
                         if (codigoPagina1 != 200) return MockResponse().setResponseCode(codigoPagina1).setBody(cuerpoDelError)
                     }
                     val tamano = url.queryParameter("pageSize")!!.toInt()
+                    val despuesDe = url.queryParameter("despuesDe")
+                    if (servidorConCursor && hasta != null && despuesDe != null) {
+                        // El orden de `ventas` es (hora, id) desc: lo que sigue es lo que va después de ese renglón.
+                        val siguen = ventas.dropWhile { it.id != despuesDe }.drop(1)
+                        val datos = siguen.take(tamano).joinToString(",") { """{"id":"${it.id}","createdAt":"${it.createdAt}"}""" }
+                        return MockResponse().setBody("""{"success":true,"data":[$datos],"meta":{"total":${siguen.size},"pageCount":1,"porCursor":true}}""")
+                    }
                     val encontradas = ventas.filter { hasta == null || !Instant.parse(it.createdAt).isAfter(hasta) }
                     val datos = encontradas.drop((url.queryParameter("page")!!.toInt() - 1) * tamano).take(tamano)
                         .joinToString(",") { """{"id":"${it.id}","createdAt":"${it.createdAt}"}""" }
@@ -147,6 +156,20 @@ class TransactionRepositoryRecargaSolaTest {
             assertTrue("cada vuelta trae algo: si no, la pantalla no vuelve a pedir", repo.transactions.value.size > antes)
         }
         assertEquals((1..70).map { "p$it" }, repo.transactions.value.map { it.id })
+    }
+
+    @Test fun `Codex r1 4 - con el servidor nuevo, un cobro subido a media lista con la misma hora no salta a nadie`() = runBlocking<Unit> {
+        servidorConCursor = true
+        ventas = (1..70).map { Venta("p$it", if (it in 11..55) hora(11) else hora(it)) }
+        val originales = ventas.map { it.id }
+        assertTrue(repo.fetchTransactions(page = 1).isSuccess)
+        // «Subir ventas fuera de TPV» agrega otra del mismo día: id más nuevo, va al principio del empate (arriba de lo visto).
+        ventas = ventas.take(10) + Venta("subida", hora(11)) + ventas.drop(10)
+        var vueltas = 0
+        while (repo.canLoadMore() && vueltas++ < 10) assertTrue(repo.fetchTransactions(page = repo.getNextPage()).isSuccess)
+        assertEquals(originales, repo.transactions.value.map { it.id })
+        assertEquals(originales[19], pedidas[1].requestUrl!!.queryParameter("despuesDe"))
+        assertEquals("ya no hay más", false, repo.canLoadMore())
     }
 
     @Test fun `D3 - con la busqueda puesta, lo que sigue tambien la lleva`() = runBlocking<Unit> {

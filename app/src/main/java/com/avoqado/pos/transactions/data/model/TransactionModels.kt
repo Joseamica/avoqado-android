@@ -481,6 +481,8 @@ data class PaginationMeta(
     val page: Int = 1,
     val pageSize: Int = 20,
     val pageCount: Int = 1,
+    /** hz:db9d6bcf:D3: el SERVIDOR siguió desde `despuesDe`; `total` es lo que queda desde ese renglón. */
+    val porCursor: Boolean = false,
 )
 
 // MARK: - Filter Models

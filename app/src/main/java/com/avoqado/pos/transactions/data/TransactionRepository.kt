@@ -153,6 +153,7 @@ class TransactionRepository @Inject constructor(
     ): Result<Unit> {
         val page: Int
         var hasta: String? = null
+        var despuesDe: String? = null // hz:db9d6bcf:D3: el id del último renglón (el SERVIDOR nuevo sigue desde él)
         var parte = 1 // qué página de [hasta] se pide
         var cuantos = pageSize
         if (pedida == 1) {
@@ -165,6 +166,7 @@ class TransactionRepository @Inject constructor(
             // D3 (hz:85cc037f): lo que sigue se pide desde el último renglón a la vista (`dateTo` lo incluye), no por número de
             // página: si otra caja cobra en medio, el número se recorre, repite cobros y el POS se cerraba («Key … was already used»).
             hasta = _transactions.value.lastOrNull()?.createdAt ?: return Result.success(Unit)
+            despuesDe = _transactions.value.last().id
             // Muchos con la misma hora («Subir ventas fuera de TPV» las pone todas al mediodía) van primero: se brincan las que ya están.
             cuantos = pageSize + 1 // el último vuelve a venir: así trae una página entera de nuevos
             parte = _transactions.value.count { it.createdAt == hasta } / cuantos + 1
@@ -177,6 +179,9 @@ class TransactionRepository @Inject constructor(
                 "$baseUrl/mobile/venues/$venueId/transactions?page=$parte&pageSize=$cuantos",
             )
             hasta?.let { urlBuilder.append("&dateTo=${URLEncoder.encode(it, "UTF-8")}") }
+            // Codex r1 #4: un cobro nuevo con la misma hora recorría la cuenta por número de página. Con el id, el SERVIDOR
+            // nuevo sigue justo después de este renglón (contesta `porCursor`); el viejo lo ignora y vale lo de arriba.
+            despuesDe?.let { urlBuilder.append("&despuesDe=${URLEncoder.encode(it, "UTF-8")}") }
             if (!search.isNullOrBlank()) {
                 urlBuilder.append("&search=${URLEncoder.encode(search, "UTF-8")}")
             }
@@ -202,7 +207,7 @@ class TransactionRepository @Inject constructor(
                     _transactions.value = (_transactions.value + result.data).distinctBy { it.id }
                 }
                 currentPage = page
-                hasMore = result.meta?.let { parte < it.pageCount } ?: false
+                hasMore = result.meta?.let { if (it.porCursor) it.total > result.data.size else parte < it.pageCount } ?: false
                 _paginasCargadas.value = currentPage
                 Log.d("📦", "✅ Loaded ${result.data.size} transactions (page $page)")
                 Result.success(Unit)
