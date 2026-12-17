@@ -791,19 +791,25 @@ class TransactionsViewModel @Inject constructor(
     /** Con un filtro puesto, ya se buscaron varias páginas sin nada nuevo que enseñar: se ofrece seguir con un toque. */
     val ofrecerBuscarMas: StateFlow<Boolean> = _ofrecerBuscarMas.asStateFlow()
 
-    /** Para que el pie vuelva a intentar en cuanto regresa la red (Codex r1 #2). */
-    val conRed: StateFlow<Boolean> = connectivityMonitor.isConnected
+    /**
+     * Para que el pie vuelva a intentar en cuanto regresa la red (Codex r1 #2) o el SERVIDOR vuelve a contestar con el WiFi
+     * arriba (Codex r2 #2): las dos cosas, igual que [ConnectivityMonitor.isOnline] que decide si se pide.
+     */
+    val conRed: StateFlow<Boolean> = combine(connectivityMonitor.isConnected, connectivityMonitor.isServerReachable) { red, servidor ->
+        red && servidor
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, connectivityMonitor.isOnline())
 
     /** La pantalla lo llama con el final de la lista a la vista (o la lista vacía). Ver [BusquedaConFiltro]. */
     fun seguirConElFiltro() {
         // Codex r1 #3: si el SERVIDOR contestó mal esa página (con red), no se reintenta en bucle: se ofrece el botón.
-        if (falloConRedEnPagina == repository.paginasCargadas.value && _filters.value.hasActiveFilters) {
+        val consulta = _filters.value to _searchText.value.trim()
+        if (falloConRedEn == (consulta to repository.paginasCargadas.value) && _filters.value.hasActiveFilters) {
             _ofrecerBuscarMas.value = true
             return
         }
         val paso = busquedaConFiltro.siguiente(
             filtros = _filters.value,
-            consulta = _filters.value to _searchText.value.trim(),
+            consulta = consulta,
             visibles = filteredTransactions.size,
             paginas = repository.paginasCargadas.value,
             puedeMas = repository.canLoadMore(),
@@ -816,20 +822,21 @@ class TransactionsViewModel @Inject constructor(
             val r = repository.fetchTransactions(page = repository.getNextPage(), search = _searchText.value.ifBlank { null })
             // Sin red no: al volver, el pie sigue solo.
             if (r.isFailure && connectivityMonitor.isOnline()) {
-                falloConRedEnPagina = paginas
+                falloConRedEn = consulta to paginas
                 _ofrecerBuscarMas.value = true
             }
         }
     }
 
-    private var falloConRedEnPagina: Int? = null
+    /** Consulta y página donde el SERVIDOR contestó mal: otra consulta no la hereda (Codex r2 #3). */
+    private var falloConRedEn: Pair<Any, Int>? = null
 
     /** Con un filtro y nada a la vista: ¿todavía queda historial por revisar? (para no decir «no se encontraron» antes de tiempo) */
     fun quedanVentasPorRevisar(): Boolean = repository.canLoadMore()
 
     /** «Buscar en ventas anteriores»: otra tanda de páginas con el mismo filtro. */
     fun buscarEnVentasAnteriores() {
-        falloConRedEnPagina = null
+        falloConRedEn = null
         busquedaConFiltro.otraTanda(repository.paginasCargadas.value)
         seguirConElFiltro()
     }

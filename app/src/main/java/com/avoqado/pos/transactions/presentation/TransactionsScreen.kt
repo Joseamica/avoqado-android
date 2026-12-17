@@ -450,7 +450,7 @@ private fun TransactionListPanel(
                     (isLoadingMore || viewModel.quedanVentasPorRevisar()),
                 pieConFiltro = {
                     PieDeLaBusquedaConFiltro(
-                        claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas),
+                        claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar()),
                         buscando = isLoadingMore,
                         ofrecerMas = ofrecerBuscarMas,
                         onSeguir = viewModel::seguirConElFiltro,
@@ -512,7 +512,7 @@ private fun TransactionListPanel(
                         if (filters.hasActiveFilters) {
                             item(key = "pie_con_filtro") {
                                 PieDeLaBusquedaConFiltro(
-                                    claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas),
+                                    claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar()),
                                     buscando = isLoadingMore,
                                     ofrecerMas = ofrecerBuscarMas,
                                     onSeguir = viewModel::seguirConElFiltro,
@@ -704,7 +704,16 @@ private fun PieDeLaBusquedaConFiltro(
         contentAlignment = Alignment.Center,
     ) {
         when {
-            buscando -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+            // Codex r2 #4: también con ventas a la vista se dice qué está pasando, no sólo la rueda.
+            buscando -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
+                Text(
+                    BusquedaConFiltro.BUSCANDO_EN_ANTERIORES,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             ofrecerMas -> OutlinedButton(onClick = onBuscarMas, shape = RoundedCornerShape(50)) {
                 Text(BusquedaConFiltro.BUSCAR_EN_ANTERIORES)
             }

@@ -592,6 +592,37 @@ class TransactionsViewModelRecargaSolaTest {
         assertEquals("el pie sí", antes + 1, pedidas.size)
     }
 
+    @Test fun `D2 Codex r2 3 - el fallo de una busqueda no frena a la siguiente`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { repository.canLoadMore() } returns true
+        every { monitor.isOnline() } returns true
+        ventas.value = listOf(Transaction(id = "tarjeta", method = "CREDIT_CARD"))
+        vm.updateFilters(TransactionFilters(methods = setOf("CASH")))
+        contesta = { RuntimeException("500") }
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("con red, el fallo ofrece el botón", true, vm.ofrecerBuscarMas.value)
+
+        contesta = null
+        val antes = pedidas.size
+        vm.setSearchText("otra")
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("otra búsqueda sí pide", antes + 1, pedidas.size)
+        assertEquals(false, vm.ofrecerBuscarMas.value)
+    }
+
+    @Test fun `D2 Codex r2 2 - conRed espera tambien al SERVIDOR`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { monitor.isOnline() } answers { red.value && servidor.value }
+        servidor.value = false
+        runCurrent()
+        assertEquals("WiFi arriba pero el SERVIDOR no contesta", false, vm.conRed.value)
+        servidor.value = true
+        runCurrent()
+        assertEquals("vuelve el SERVIDOR: el pie despierta", true, vm.conRed.value)
+    }
+
     // MARK: - La píldora (más de una página)
 
     @Test fun `r1-3 - con varias paginas no recarga sola - aparece la pildora y tocarla es jalar`() = runTest(scheduler) {
