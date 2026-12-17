@@ -1230,6 +1230,33 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    @Test fun `hz cf2c4372 D1 ronda confirmada sin cuenta aparte que la cuenta releida no trae sale de por sincronizar`() = runTest {
+        val subject = mesaConFoto()
+        conInternet = false
+        ronda(subject, 2000)
+        val llave = cola.single { it.tipo == "ADD_ITEMS" }.id
+        assertEquals(1, subject.queued.value.size)
+        // Se perdió la respuesta de la ronda; sin red, otra caja juntó la cuenta F con otra (sus renglones ya no están en F) y el
+        // SERVIDOR confirma la ronda SIN `cuentaAparte` (repartida o ya fuera del plano). Vuelve la red.
+        conInternet = true
+        estado(llave, "ACKED")
+        acks.emit(SyncAck(llave, "ACKED", result = kotlinx.serialization.json.buildJsonObject {
+            put("orderId", kotlinx.serialization.json.JsonPrimitive("order-F")); put("version", kotlinx.serialization.json.JsonPrimitive(4))
+        }, contextoDeSesion = session.contextoActual()))
+        advanceUntilIdle()
+
+        assertTrue("el SERVIDOR ya la guardó y la cuenta leída después no la trae: no se queda «por sincronizar»", subject.queued.value.isEmpty())
+        assertTrue("ni en el borrador de esta cuenta", drafts.load(venue, "order-F").rounds.isEmpty())
+        assertEquals("el saldo es el de la cuenta, sin la ronda que no está en ella", 2500, subject.saldoDeMesa.porPagarCents)
+        assertEquals(TableOrderViewModel.RONDA_EN_OTRA_CUENTA, subject.actionMessage.value)
+        subject.viewModelScope.cancel()
+    }
+
+    @Test fun `hz cf2c4372 D1 el aviso de cuenta aparte no dice que se cobro`() {
+        assertEquals("La ronda quedó en la cuenta #G-7. Ábrela desde el plano.", TableOrderViewModel.textoDeCuentaAparte("G-7"))
+        assertEquals("La ronda quedó en otra cuenta. Ábrela desde el plano.", TableOrderViewModel.textoDeCuentaAparte(null))
+    }
+
     @Test fun `nac50984 un ACK de ronda sin cuenta aparte se queda como hoy hasta leer sus renglones`() = runTest {
         val subject = mesaConFoto()
         conInternet = false

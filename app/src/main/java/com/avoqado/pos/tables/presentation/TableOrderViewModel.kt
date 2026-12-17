@@ -838,10 +838,15 @@ class TableOrderViewModel @Inject constructor(
         /** Leer la versión fresca de la cuenta tras un 409. */
         const val PRESUPUESTO_VERSION_MS = 5_000L
 
-        /** nac50984 (0199df): la ronda sin red cayó en una cuenta aparte porque otra caja ya cobró esta. */
+        /**
+         * nac50984 (0199df): la ronda sin red cayó en otra cuenta. hz:cf2c4372:D1: el SERVIDOR también la manda ahí cuando otra caja juntó
+         * o separó la cuenta (no sólo cuando la cobró): el aviso no dice el porqué.
+         */
         fun textoDeCuentaAparte(folio: String?): String =
-            "La ronda quedó en la cuenta aparte" + (folio?.takeIf { it.isNotBlank() }?.let { " #$it" } ?: "") +
-                ": esta cuenta ya estaba cobrada. Ábrela desde el plano."
+            "La ronda quedó en " + (folio?.takeIf { it.isNotBlank() }?.let { "la cuenta #$it" } ?: "otra cuenta") + ". Ábrela desde el plano."
+
+        /** hz:cf2c4372:D1: el SERVIDOR confirmó la ronda, pero la cuenta leída después ya no la trae (otra caja la juntó, separó o anuló). */
+        const val RONDA_EN_OTRA_CUENTA = "La ronda ya está guardada, pero ya no está en esta cuenta: otra caja la movió o la anuló."
 
         fun mensajeComandaNoSalio(estaciones: List<String>): String = "No salió la comanda de: ${estaciones.joinToString(", ")}"
 
@@ -886,9 +891,15 @@ class TableOrderViewModel @Inject constructor(
     private fun reconcileDraftRounds(detail: OrderDetail) {
         val acknowledged = detail.items.mapNotNull { it.externalId }.toSet()
         draftRounds.toMap().forEach { (key, lines) ->
-            if (lines.isNotEmpty() && com.avoqado.pos.tables.data.stampTableRoundLines(lines, key).all { it.externalId in acknowledged }) {
+            if (lines.isEmpty()) return@forEach
+            val llaves = com.avoqado.pos.tables.data.stampTableRoundLines(lines, key).map { it.externalId }
+            // hz:cf2c4372:D1: confirmada por el SERVIDOR antes de una lectura buena de esta cuenta que no la trae entera: otra caja la
+            // juntó, separó o anuló, y el ACK no nombró dónde quedó. Está guardada una sola vez allá; aquí ya no se suma ni se reenvía.
+            val enOtraCuenta = key in tableSession.rondasYaLeidas && !llaves.all { it in acknowledged }
+            if (llaves.all { it in acknowledged } || enOtraCuenta) {
                 finishDraftRound(key)
                 _queued.value = _queued.value.filterNot { it.externalId?.startsWith("sync:$key:") == true }
+                if (enOtraCuenta && llaves.none { it in acknowledged }) showMessage(RONDA_EN_OTRA_CUENTA)
             }
         }
     }

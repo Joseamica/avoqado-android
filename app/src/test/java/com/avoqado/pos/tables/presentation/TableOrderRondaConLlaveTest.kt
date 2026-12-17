@@ -220,12 +220,14 @@ class TableOrderRondaConLlaveTest {
             acknowledgedCold.loadCheck(); advanceUntilIdle()
             assertEquals("An ack alone cannot replace the previous cached bill", 4900, acknowledgedCold.payableTotalCents)
             assertEquals(false, acknowledgedCold.preparePagar())
+            val llavesDeLaRonda = acknowledgedCold.queued.value
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(acknowledgedCold.check.value!!)
             acknowledgedCold.loadCheck(); advanceUntilIdle()
-            assertEquals("A detail without the round preserves it without adding it to the server balance", 4900, acknowledgedCold.payableTotalCents)
-            assertEquals(2, acknowledgedCold.queued.value.size)
+            assertEquals("A detail without the round never adds it to the server balance", 4900, acknowledgedCold.payableTotalCents)
+            // hz:cf2c4372:D1: confirmed before a good read that does not carry it ⇒ it lives in another check: it leaves «por sincronizar».
+            assertEquals(0, acknowledgedCold.queued.value.size)
             val complete = acknowledgedCold.check.value!!.copy(total = 184.0,
-                items = acknowledgedCold.queued.value.mapIndexed { index, line -> com.avoqado.pos.tables.data.OrderDetailItem(id = "sent-$index", externalId = line.externalId) })
+                items = llavesDeLaRonda.mapIndexed { index, line -> com.avoqado.pos.tables.data.OrderDetailItem(id = "sent-$index", externalId = line.externalId) })
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(complete)
             acknowledgedCold.loadCheck(); advanceUntilIdle()
             assertEquals(12400, acknowledgedCold.payableTotalCents)
