@@ -1262,7 +1262,7 @@ class TableServiceRepository @Inject constructor(
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */
     suspend fun cancelarEnLinea(venueId: String, orderId: String, reason: String): Result<Unit> = runCatching {
-        apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason))
+        apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason))
         Unit
     }
 

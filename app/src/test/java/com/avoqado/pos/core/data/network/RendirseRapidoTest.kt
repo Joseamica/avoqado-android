@@ -447,6 +447,18 @@ class RendirseRapidoTest {
         assertTrue("el lote tardó $ms ms", ms < 5_000)
     }
 
+    /** Codex r1 #4: la cuenta de tarjetas de regalo no tiene cola; si se rinde antes diría «no se canceló» de una que sí se canceló. */
+    @Test fun `la anulacion de una cuenta de tarjetas no hereda el plazo corto ni el recuerdo`() = runBlocking {
+        val api = apiReal()
+        mudo()
+        runCatching { api.cancelOrder("v-1", "o1", com.avoqado.pos.tables.data.CancelOrderRequest("x")) }
+        server.enqueue(MockResponse().setBodyDelay(900, TimeUnit.MILLISECONDS).setBody("""{"success":true}"""))
+
+        api.cancelOrderEsperando("v-1", "o2", com.avoqado.pos.tables.data.CancelOrderRequest("x"))
+
+        assertEquals("las dos salieron por el cable", 2, server.requestCount)
+    }
+
     @Test fun `P1 abrir mesa lleva la marca y se rinde al plazo corto`() = runBlocking {
         val api = apiReal()
         mudo()

@@ -586,6 +586,17 @@ interface ApiService {
         @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
+    /**
+     * La misma anulación SIN la marca: la cuenta de tarjetas de regalo no tiene cola y, si se rinde, dice «la cuenta no se canceló». Con el
+     * plazo corto lo diría de una que sí se canceló y tardó más de 10 s en contestar (hz:95925cb6:D16, Codex r1 #4).
+     */
+    @retrofit2.http.HTTP(method = "DELETE", path = "mobile/venues/{venueId}/orders/{orderId}", hasBody = true)
+    suspend fun cancelOrderEsperando(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,
+    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
     // MARK: - Huella (hz:45c542ef:D1)
     // Las siete rutas presentan su propio error (`X-Avoqado-Local-Error`): un 403 vuelve como respuesta y la página pide la autorización
     // del gerente; nunca un teclado por su cuenta. El secreto de la caja va en `X-Dactilar-Caja` en todas menos al activar (todavía
