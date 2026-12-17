@@ -25,6 +25,7 @@ import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.ReceiptData
+import com.avoqado.pos.printing.data.model.ComboPrintLines
 import com.avoqado.pos.printing.data.model.ReceiptItem
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
@@ -100,9 +101,16 @@ internal fun renglonesDePreCuenta(items: List<OrderDetailItem>): List<ReceiptIte
         // mientras iOS ya imprimía «CORTESÍA» para la MISMA cuenta.
         isCortesia = it.isCortesia,
         // hz:ea7cb746:D2: lo vendido por peso dice sus kilos, como en el ticket del mostrador (`CartItem.weightSummary`).
-        weightSummary = it.weightQuantity?.let { kg ->
-            "${com.avoqado.pos.pos.data.model.formatWeightKg(kg)} kg × $${String.format(java.util.Locale.US, "%.2f", it.unitPrice)}/kg"
-        },
+        weightSummary = it.weightQuantity?.let { kg -> com.avoqado.pos.pos.data.model.resumenDelPeso(kg, it.unitPrice) },
+    )
+}
+
+/** hz:eee2741e:D2: esos renglones en el PAPEL, con cada combo como en el ticket del cobro: su nombre y su precio, y sus piezas sin precio. */
+internal fun renglonesDelPapel(cuenta: OrderDetail): List<ReceiptItem> {
+    val nombres = cuenta.promotions.mapNotNull { p -> p.id?.let { it to (p.name?.takeIf(String::isNotBlank) ?: "Combo") } }.toMap()
+    return ComboPrintLines.receipt(
+        cuenta.items.map { i -> i.orderPromotionId?.let { id -> nombres[id]?.let { ComboPrintLines.Tag(id, it) } } }
+            .zip(renglonesDePreCuenta(cuenta.items)),
     )
 }
 
@@ -3368,7 +3376,7 @@ class TableOrderViewModel @Inject constructor(
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
                     orderType = "${session.etiqueta} - PRECUENTA",
-                    items = renglonesDePreCuenta(order.items),
+                    items = renglonesDelPapel(order),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
                     discountAmount = cents(order.discountAmount).coerceIn(0, subtotal.coerceAtLeast(0)).takeIf { it > 0 },

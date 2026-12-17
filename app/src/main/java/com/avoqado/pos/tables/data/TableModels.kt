@@ -489,6 +489,8 @@ data class OrderDetail(
     /** Dueño del cheque — read-only de propiedad de mesa (aditivo del server). */
     val waiter: TableWaiter? = null,
     val items: List<OrderDetailItem> = emptyList(),
+    /** hz:eee2741e:D2: los combos de la cuenta con el nombre con que se vendieron; el papel agrupa sus piezas (`orderPromotionId`). */
+    val promotions: List<com.avoqado.pos.payment.data.model.OrderPromotionData> = emptyList(),
     /** IVA cobrado aparte, en pesos; ausencia en servidores antiguos conserva 0. */
     val addedTaxAmount: Double = 0.0,
     /** Saldo autoritativo opcional; importes en centavos, propina ausente conserva cero. */
@@ -533,6 +535,8 @@ data class AppliedOrderDiscount(
     val id: String,
     val name: String = "",
     val amount: Double = 0.0,
+    /** hz:eee2741e:D3: el nombre para el papel del cliente ([name] puede ser una razón interna vieja). Un SERVIDOR viejo no lo manda. */
+    val ticketName: String? = null,
     /**
      * D15 (18-nov): la rebaja quedó FIJA al cobrar los vales (la del vale y la del suelto de esa venta): el SERVIDOR no la deja
      * quitar. El diálogo «Descuentos» enseña su «Quitar» en gris con la razón. Un SERVIDOR viejo no lo manda: queda `false`, como hoy.
@@ -540,7 +544,10 @@ data class AppliedOrderDiscount(
     val congeladoPorVales: Boolean = false,
     /** hz:39c8d06e:D2: el del catálogo (null en el manual, o con un SERVIDOR viejo). Con él «Disponibles» quita lo ya puesto. */
     val discountId: String? = null,
-)
+) {
+    /** Lo que lee el CLIENTE (papel y su pantalla): nunca la razón interna que un descuento viejo guardó como nombre. */
+    val nombreParaElCliente: String get() = ticketName ?: name
+}
 
 @Serializable
 data class OrderDetailItem(
