@@ -64,11 +64,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.avoqado.pos.loyalty.data.avisoDelPremio
 import com.avoqado.pos.loyalty.data.comoPremioPorAplicar
-import com.avoqado.pos.loyalty.data.puedeDejarSinSello
 import com.avoqado.pos.loyalty.data.queFaltaAlPremio
 import com.avoqado.pos.loyalty.data.tituloDelPremio
-import com.avoqado.pos.loyalty.data.ventaCalifica
-import com.avoqado.pos.loyalty.domain.TextosDelSello
 import com.avoqado.pos.areatickets.presentation.AreaTicketOperationsViewModel
 import com.avoqado.pos.core.util.formatMoney
 
@@ -2003,15 +2000,12 @@ fun CheckoutScreen(
         // Rumbo A (hz:ca384958:D3): con un combo (el que se ofrece o el aplicado) lo que regala lo sabe el SERVIDOR al cobrar: no se promete
         // sello ni se dice qué falta (eso lo dice la cotización en el carrito).
         val conCombo = premios.any { com.avoqado.pos.loyalty.data.esCombo(it.parts) } || cartState.premioEsCombo
-        val estaCompra = if (!puedeCambiarPremio || conCombo) {
+        // hz:797e1cc9:D4: una cuenta que ya no cobra nada no suma sello, haya o no regla (SERVIDOR, D3); detalle en la función.
+        val estaCompra = if (!puedeCambiarPremio) {
             ""
         } else {
-            val sinSello = puedeDejarSinSello(
-                tarjeta.earnRule, cartState.items, premio?.comoPremioPorAplicar() ?: cartState.pendingStampReward,
-                cartState.orderDiscount, cartState.orderDiscountCents,
-            )
-            TextosDelSello.estaCompra(
-                tarjeta.stampThisSale, califica = ventaCalifica(tarjeta.earnRule, cartState.items), puedeQuedarSinSello = sinSello,
+            com.avoqado.pos.loyalty.data.estaCompraAlEscanear(
+                tarjeta.stampThisSale, tarjeta.earnRule, cartState, premio?.comoPremioPorAplicar(), conCombo,
             )?.let { " · $it" } ?: ""
         }
         val detalle = if (leyendo) {
