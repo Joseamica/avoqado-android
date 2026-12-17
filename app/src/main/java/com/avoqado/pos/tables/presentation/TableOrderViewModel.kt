@@ -1079,7 +1079,8 @@ class TableOrderViewModel @Inject constructor(
                     chequeLeidoEn = vId to detail.id
                     firmaDeCobrosDeLaLectura = firmaAlLeer ?: setOf(FIRMA_SIN_LEER)
                     _chequeAlDia.value = true
-                    tableSession.rondasYaLeidas += confirmadasAlPedir
+                    // hz:6e59ff68:D3: sólo las rondas de ESTA cuenta (su borrador); la lectura de otra no dice nada de lo que ésta trae.
+                    tableSession.rondasYaLeidas += confirmadasAlPedir.filter { it in draftRounds }
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
                     reconcileDraftRounds(detail, confirmadasAlPedir)

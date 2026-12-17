@@ -1227,6 +1227,30 @@ class TableOrderReprintComandasTest {
         noSeMarcha(vm)
     }
 
+    /**
+     * hz:6e59ff68:D3: la ronda de A se confirmó y el MESERO cambió a la cuenta B antes de que A se releyera. Leer B no dice nada de lo
+     * que A trae: al volver a A sin internet, el Flan sigue «Por sincronizar» y se marcha.
+     */
+    @Test
+    fun `leer otra cuenta no saca de marchar lo por sincronizar de esta`() = runTest {
+        hojasImpresas()
+        var leer: suspend () -> Result<OrderDetail> = { kotlinx.coroutines.awaitCancellation() }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED", readOrder = { leer() })
+        val cuentaA = tableSession.current()!!
+
+        leer = { Result.success(OrderDetail(id = "o2", orderNumber = "ORD-2", items = listOf(linea("i2", "Agua")))) }
+        tableSession.start(cuentaA.copy(orderId = "o2", orderNumber = "ORD-2"))
+        vm.loadCheck()
+
+        leer = { Result.failure(java.io.IOException("sin internet")) }
+        tableSession.start(cuentaA)
+        vm.loadCheck()
+
+        assertEquals(1, vm.porSincronizarDelTiempo("Postres").size)
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
+    }
+
     @Test
     fun `repetir un tiempo por sincronizar lo deja por enviar, sin la cortesia`() = runTest {
         val regalado = enCola("c1", "Flan").let { it.copy(item = it.item.copy(quantity = 2, itemNote = "sin nuez", isCortesia = true, cortesiaReason = "Cumpleaños",
