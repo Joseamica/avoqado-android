@@ -896,6 +896,109 @@ class CashDrawerRetiroTest {
         assertTrue("«Ya lo vi» dejó el papel", store.pendientes(VENUE_ID).isEmpty())
     }
 
+    // MARK: - Lo que el servidor rechaza al volver la red deja de contar (hz:da5edf63:D1)
+
+    private val sinPermiso = 403 to """{"error":"Forbidden","message":"No tienes permiso","required":"payments:create"}"""
+    private fun esperado() = runBlocking { repo(servidor { null }).computeExpectedAmount("srv-1", FONDO_CENTS) }
+    private fun tipos() = dao.events.values.filter { it.sessionId == "srv-1" }.map { it.type to it.amountCents }
+
+    @Test fun `una entrada rechazada por el replay deja de sumar y su renglon se queda como no registrada`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        assertEquals("sin red sí cuenta", FONDO_CENTS + PAY_IN_CENTS, esperado())
+
+        val r = repo(servidor { sinPermiso })
+        r.reproducirPendientes()
+        assertEquals("sigue sumando lo que el servidor rechazó", FONDO_CENTS, esperado())
+        assertEquals(listOf("PAY_IN_NO_REGISTRADA" to PAY_IN_CENTS), tipos())
+
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertEquals("«Ya lo vi» la volvió a sumar", FONDO_CENTS, esperado())
+        assertEquals(listOf("PAY_IN_NO_REGISTRADA" to PAY_IN_CENTS), tipos())
+    }
+
+    @Test fun `un retiro rechazado por el replay deja de restar y su renglon se queda como no registrado`() = runBlocking {
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+        assertEquals("sin red sí cuenta", FONDO_CENTS - 5_000, esperado())
+
+        val r = repo(servidor { sinPermiso })
+        r.reproducirPendientes()
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+
+        assertEquals(FONDO_CENTS, esperado())
+        assertEquals(listOf("PAY_OUT_NO_REGISTRADO" to 5_000), tipos())
+    }
+
+    /** Sin la marca en el disco la operación sigue viva y va a subir: su renglón sigue contando. */
+    @Test fun `si la marca del rechazo no se guarda, el movimiento sigue contando`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        repo(servidor { fallarAlEscribirLaCola = true; sinPermiso }).reproducirPendientes()
+        fallarAlEscribirLaCola = false
+
+        assertNull(cola().single().rechazadaEn)
+        assertEquals(FONDO_CENTS + PAY_IN_CENTS, esperado())
+    }
+
+    /** La app murió entre la marca y el renglón, o el rechazo es de antes de actualizar: al entrar a Caja, o con «Ya lo vi», se aparta. */
+    @Test fun `un rechazo que ya estaba marcado con su renglon sumando se aparta al entrar a Caja y con Ya lo vi`() = runBlocking {
+        suspend fun comoAntes() = dao.events.values.toList().forEach { dao.insertEvent(it.copy(type = "PAY_IN")) }
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        val r = repo(servidor { sinPermiso })
+        r.reproducirPendientes()
+
+        comoAntes()
+        r.reponerEntradasEncoladas()
+        assertEquals("al entrar a Caja", FONDO_CENTS, esperado())
+
+        comoAntes()
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertEquals("con «Ya lo vi»", FONDO_CENTS, esperado())
+    }
+
+    /** Si Room no deja apartar el renglón, la tarjeta se queda: quitarla dejaría el movimiento contando para siempre y sin aviso. */
+    @Test fun `si el renglon no se puede apartar, Ya lo vi deja el aviso`() = runBlocking {
+        var roto = false
+        val sinDisco = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { if (roto) throw IOException("disco lleno"); super.insertEvent(event) }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        repoCon(sinDisco, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        roto = true
+        val r = repoCon(sinDisco, servidor { sinPermiso })
+        r.reproducirPendientes()
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertEquals(1, r.operacionesRechazadas().size)
+
+        roto = false
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertTrue(r.operacionesRechazadas().isEmpty())
+        assertEquals(FONDO_CENTS, r.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    /** El servidor SÍ la tenía (se perdió la respuesta y el reenvío dio 403): su renglón reemplaza al del aparato y vuelve a contar una vez. */
+    @Test fun `si el servidor si tenia la entrada rechazada, al sincronizar vuelve a contar una sola vez`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        val id = cola().single().localId!!
+        repo(servidor { sinPermiso }).reproducirPendientes()
+
+        val caja = sesionJson("srv-1", eventoJson("srv-in", "PAY_IN", "100.00", localId = id))
+        repo(servidor { if (it.url.encodedPath.endsWith("/cash-drawer/current")) 200 to caja else null }).syncFromApi()
+
+        assertEquals(listOf("PAY_IN" to PAY_IN_CENTS), tipos())
+        assertEquals(FONDO_CENTS + PAY_IN_CENTS, esperado())
+    }
+
+    /** La caja también se cerró sin red: su cierre espera a «Ya lo vi», y mientras tanto su diferencia ya no cuenta lo rechazado. */
+    @Test fun `la diferencia de una caja cerrada sin red se vuelve a sacar sin la entrada rechazada`() = runBlocking {
+        val sinRed = repo(servidor { null })
+        sinRed.addPayIn(PAY_IN_CENTS, "Cambio")
+        sinRed.closeSession("srv-1", FONDO_CENTS + PAY_IN_CENTS, null)
+        assertEquals(0, dao.getSession("srv-1")!!.overShortCents)
+
+        repo(servidor { if (it.url.encodedPath.endsWith("/pay-in")) sinPermiso else null }).reproducirPendientes()
+
+        assertEquals("sobra lo que se contó y el servidor no tiene", PAY_IN_CENTS, dao.getSession("srv-1")!!.overShortCents)
+    }
+
     /** H6: la sucursal y su URL se fijan al empezar. Si a media operación cambia la sucursal, el retiro sigue siendo de la de antes. */
     @Test fun `el POST y la cola son de la sucursal donde empezo el retiro aunque cambie a mitad`() = runBlocking {
         var sucursal = VENUE_ID

@@ -267,5 +267,12 @@ class CajaAbreSinEsperarAlServidorTest {
         vm.esperarSuTrabajo()
 
         assertEquals("la tarjeta del rechazo no salió con Caja abierta", listOf("PAY_IN"), vm.rechazadas.value.map { it.kind })
+        // hz:da5edf63:D1: y lo rechazado deja de contar en esa misma pantalla, antes y después de «Ya lo vi».
+        assertEquals("el esperado sigue sumando lo rechazado", 50_000, vm.expectedAmountCents.value)
+        assertEquals("«Entradas» sigue sumando lo rechazado", 0, vm.payInsTotal())
+        vm.descartarRechazada(vm.rechazadas.value.single())
+        vm.esperarSuTrabajo()
+        assertEquals(50_000, vm.expectedAmountCents.value)
+        assertEquals(listOf("PAY_IN_NO_REGISTRADA"), vm.events.value.map { it.type })
     }
 }

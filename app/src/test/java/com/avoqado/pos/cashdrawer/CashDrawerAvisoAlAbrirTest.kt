@@ -290,4 +290,18 @@ class CashDrawerAvisoAlAbrirTest {
         assertEquals("Un movimiento no se registró", encabezadoDeRechazos(listOf("PAY_OUT")).first)
         assertEquals("2 movimientos no se registraron", encabezadoDeRechazos(listOf("PAY_OUT", "PAY_IN")).first)
     }
+
+    /** hz:da5edf63:D1: lo rechazado ya no cuenta, y el aviso dice qué va a pasar al cerrar: una entrada sobra y un retiro falta. */
+    @Test
+    fun `el aviso de un movimiento rechazado dice que no cuenta y si al cerrar sobra o falta`() {
+        val entrada = encabezadoDeRechazos(listOf("PAY_IN")).second
+        val retiro = encabezadoDeRechazos(listOf("PAY_OUT", "OPEN")).second
+        val varios = encabezadoDeRechazos(listOf("PAY_IN", "PAY_OUT")).second
+
+        assertTrue(entrada, entrada.contains("no cuenta en esta caja") && entrada.contains("te va a sobrar") && !entrada.contains("faltar"))
+        assertTrue(retiro, retiro.contains("no cuenta en esta caja") && retiro.contains("te va a faltar") && !retiro.contains("sobrar"))
+        assertTrue(varios, varios.contains("no cuentan en esta caja") && varios.contains("sobrar") && varios.contains("faltar"))
+        // Un cierre rechazado no es un movimiento que deje de contar: conserva su texto.
+        assertTrue(!encabezadoDeRechazos(listOf("CLOSE")).second.contains("no cuenta"))
+    }
 }
