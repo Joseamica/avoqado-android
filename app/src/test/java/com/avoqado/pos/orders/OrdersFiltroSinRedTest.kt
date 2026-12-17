@@ -727,6 +727,29 @@ class OrdersFiltroSinRedTest {
         }
     }
 
+    // hz:6745134d:D3 (Codex r8): se borra el texto tras un 500 y la red se va antes de los 400 ms de la búsqueda.
+    @Test fun `borrar la búsqueda justo antes de irse la red enseña las guardadas`() = runTest {
+        conPendienteEnLaCopia()
+        contesta = { _, search, _ -> if (search == null) pagina(cuenta("A1")) else Result.failure(Exception("Orders HTTP 500")) }
+        val pedidos = vm()
+        backgroundScope.launch { pedidos.copiaAlPerderLaRed() }
+        pedidos.autoRefresh()
+        runCurrent()
+        pedidos.updateSearch("folio")
+        advanceTimeBy(500)
+        runCurrent()
+        assertEquals(noSeCargaron, pedidos.lista.value)
+
+        contesta = { _, _, _ -> sinRed }
+        pedidos.updateSearch("")
+        conectado.value = false
+        runCurrent()
+        advanceTimeBy(500) // la búsqueda vacía sale y la compuerta, en su espera tras el 500, se la salta
+        runCurrent()
+
+        assertEquals(listOf("A1"), pedidos.pintadas())
+    }
+
     // l
     @Test fun `la regla de lo que se pinta`() {
         val filas = listOf(cuenta("A1"))

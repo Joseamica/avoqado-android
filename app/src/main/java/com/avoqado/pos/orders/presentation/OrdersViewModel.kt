@@ -344,7 +344,10 @@ class OrdersViewModel @Inject constructor(
         viewModelScope.launch {
             repository.quitarLasDeOtraConsulta(_searchText.value, _statusFilter.value)
             val salida = gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
-            if (salida == RefreshOutcome.SkippedCooldown) repository.noSePidio()
+            if (salida == RefreshOutcome.SkippedCooldown) {
+                repository.noSePidio()
+                verLoGuardadoSinRed() // la red se pudo ir entre lo que se eligió y esto (los 400 ms de la búsqueda, Codex r8)
+            }
         }
     }
 
