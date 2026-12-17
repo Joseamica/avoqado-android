@@ -588,6 +588,8 @@ private fun TransactionRow(
                 text = transaction.methodDescription,
                 style = if (dense) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, // el nombre lo pone el negocio y puede ser largo (hz:9509ef76:D6)
+                overflow = TextOverflow.Ellipsis,
             )
         }
 

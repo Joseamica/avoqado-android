@@ -174,7 +174,10 @@ data class Transaction(
     val refundOnTerminal: Boolean? = null,
     /** ¿El cajero puede escoger con qué devolver? (servidor, aditivo, 30-sep-2026). `null` = servidor anterior. */
     val canChooseRefundMethod: Boolean? = null,
-    /** Nombre del método del negocio («Vale de despensa»), para la pastilla «mismo medio». */
+    /**
+     * Nombre de la forma de pago («Vale de despensa», «Rappi»): para la pastilla «mismo medio» y, en un `OTHER`, para la lista, el
+     * detalle y la reimpresión (hz:9509ef76:D6). La lista lo trae desde el 16-dic; un SERVIDOR anterior no.
+     */
     val tenderLabel: String? = null,
     val customerName: String? = null,
     val customerId: String? = null,
@@ -289,13 +292,16 @@ data class Transaction(
     /** Por qué «Emitir reembolso» y «Cambio» salen apagados. Nulo en el reverso (importe negativo): ahí no hay nada que devolver. */
     val motivoSinReembolso: String? get() = refundBlockedReason?.takeIf { it.isNotBlank() && totalAmount > 0 }
 
-    /** Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro». */
+    /**
+     * Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro»;
+     * lo pagado con Rappi, Uber o una forma del negocio dice su nombre, como en Cuentas (hz:9509ef76:D6).
+     */
     val methodDescription: String
         get() = when {
             esSaldoDeTarjeta == true -> "Tarjeta de regalo"
             esPagadoEnLinea == true -> PAGADO_EN_LINEA
             storeCredit != null -> com.avoqado.pos.transactions.presentation.exchange.TextosCambio.SALDO_A_FAVOR
-            else -> PaymentMethodDisplay.label(method, cardBrand, maskedPan)
+            else -> tenderLabel?.trim()?.takeIf { method == "OTHER" && it.isNotEmpty() } ?: PaymentMethodDisplay.label(method, cardBrand, maskedPan)
         }
 
     /** W-3 (A5): la clienta que se ve. En una devolución a saldo a favor, a quién se abonó (la destinataria), no «Sin cliente». */
