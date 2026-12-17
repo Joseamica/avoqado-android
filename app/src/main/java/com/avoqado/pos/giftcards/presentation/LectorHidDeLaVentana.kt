@@ -19,6 +19,7 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.timeclock.presentation.PinEnPantalla
 import java.util.WeakHashMap
+import kotlinx.coroutines.delay
 
 @Composable
 fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) {
@@ -55,12 +56,21 @@ fun SinDisparosDeLaPistola() {
 @Composable
 fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composable () -> Unit) {
     val cerrar by rememberUpdatedState(alCerrar)
-    BackHandler(enabled = pasajero) { cerrar() }
+    val caja = LocalView.current
+    // Si otra ventana (un diálogo) sigue con el foco, la pistola tampoco va a la caja: el aviso lo toma como antes y «atrás» lo cierra a
+    // él, no al diálogo de abajo con lo escrito (Codex r3 #5). Se espera un poco: un diálogo que se cierra le devuelve el foco a la caja.
+    var otraConElFoco by remember { mutableStateOf(false) }
+    if (pasajero) LaunchedEffect(Unit) {
+        delay(300)
+        otraConElFoco = !caja.hasWindowFocus()
+    }
+    val sinFoco = pasajero && !otraConElFoco
+    BackHandler(enabled = sinFoco) { cerrar() }
     Dialog(onDismissRequest = { cerrar() }) {
         val ventana = (LocalView.current.parent as? DialogWindowProvider)?.window
         // En la composición y no en un efecto: antes de que la ventana se muestre (como `ImmersiveWindow`).
-        remember(ventana, pasajero) {
-            ventana?.setFlags(if (pasajero) FLAG_NOT_FOCUSABLE else 0, FLAG_NOT_FOCUSABLE)
+        remember(ventana, sinFoco) {
+            ventana?.setFlags(if (sinFoco) FLAG_NOT_FOCUSABLE else 0, FLAG_NOT_FOCUSABLE)
             // Con `usePlatformDefaultWidth = false` Compose le pone la medida sin las barras del sistema: sobraban 126 px de la caja (D3).
             ventana?.setLayout(MATCH_PARENT, MATCH_PARENT)
         }

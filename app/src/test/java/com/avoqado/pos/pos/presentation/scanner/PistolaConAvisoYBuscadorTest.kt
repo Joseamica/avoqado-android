@@ -98,6 +98,36 @@ class PistolaConAvisoYBuscadorTest {
         }
     }
 
+    /**
+     * Codex r3 #5: si al salir el aviso otra ventana sigue con el foco («Nombre y notas», «Ordenar»), la pistola no va a la caja y el aviso
+     * lo toma como antes: así «atrás» cierra el aviso y no la ventana de abajo con lo que tenía escrito.
+     */
+    @Test fun `P1 con otra ventana con el foco el aviso lo toma como antes`() {
+        lateinit var caja: android.view.View
+        pintar { caja = androidx.compose.ui.platform.LocalView.current; AvoqadoWarningToast(message = "Ronda enviada a cocina", onDismiss = {}) }
+        rule.runOnIdle { focoDeLaCaja(caja, false) }
+        rule.mainClock.advanceTimeBy(400)
+        rule.runOnIdle { assertTrue(tomaElFoco()) }
+    }
+
+    /** Un diálogo que se está cerrando le devuelve el foco a la caja enseguida: el aviso no se lo quita. */
+    @Test fun `un dialogo que se cierra al salir el aviso no le quita la pistola a la caja`() {
+        lateinit var caja: android.view.View
+        pintar { caja = androidx.compose.ui.platform.LocalView.current; AvoqadoSuccessToast(message = "¡Cliente guardado!", onDismiss = {}) }
+        rule.runOnIdle { focoDeLaCaja(caja, false) }
+        rule.mainClock.advanceTimeBy(100)
+        rule.runOnIdle { focoDeLaCaja(caja, true) }
+        rule.mainClock.advanceTimeBy(400)
+        rule.runOnIdle { assertFalse(tomaElFoco()) }
+    }
+
+    /** Android lo avisa en un mensaje: se procesa aquí mismo, como en el aparato antes del siguiente cuadro. */
+    private fun focoDeLaCaja(caja: android.view.View, tiene: Boolean) {
+        org.robolectric.shadow.api.Shadow.extract<org.robolectric.shadows.ShadowViewRootImpl>(caja.rootView.parent).callWindowFocusChanged(tiene)
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        assertEquals(tiene, caja.hasWindowFocus())
+    }
+
     /** Con botones ya no es un aviso pasajero: pide decidir (la comanda que no salió) y el disparo se queda fuera, como en un diálogo. */
     @Test fun `un aviso con botones si lo toma, aunque haya empezado sin ellos`() {
         var boton by mutableStateOf<String?>(null)
