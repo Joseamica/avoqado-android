@@ -116,8 +116,6 @@ class PaymentSyncService @Inject constructor(
 
         private val RESPONSE_JSON = Json { ignoreUnknownKeys = true }
 
-        private const val PLAZO_DE_LA_SALUD_MS = 3_000L
-
         /** Lo que se espera a que la ruta suba antes de mandar nada. Ver [alReconectar]. */
         internal const val ESPERA_DE_ESTABILIZACION_MS = 2000L
 
@@ -1053,7 +1051,8 @@ class PaymentSyncService @Inject constructor(
      * pregunta a la salud, SIN prender la bandera (eso despertaría a todas las colas cada 2–3 s).
      */
     private suspend fun elServidorRecibeCobros(): Boolean = connectivityMonitor.isServerReachable.value ||
-        (dao.getPendingPayments(1).isNotEmpty() && connectivityMonitor.elServidorContestaEn(PLAZO_DE_LA_SALUD_MS, prenderLaBandera = false))
+        (dao.getPendingPayments(1).isNotEmpty() && connectivityMonitor.elServidorContestaEn(
+            ConnectivityMonitor.PLAZO_DE_LA_SALUD_DE_FONDO_MS, prenderLaBandera = false))
 
     /**
      * La cola de cobros, FIFO, con las barreras de siempre más la de la caja de CADA fila ([elCobroPuedeSalir]). [esperan] y

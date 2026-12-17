@@ -4890,7 +4890,23 @@ class PaymentFlowViewModel @Inject constructor(
     }
     private fun bloqueoDeEntregaDeSaldo(): Boolean = aperturaInvalidadaPorFoto || (!desdeCuentasDeSaldo && mesaDelCobro == null &&
         SolicitudesDeTarjeta.reservas(secureStorage.giftCardRequestsJson).any { it.venueId == secureStorage.venueId })
+    /** hz:83064746:D5: renglones de esta venta que al abrir el cobro no constaban pagados con tarjeta, y cuándo se abrió. */
+    private var renglonesSinPagar: Set<String> = emptySet()
+    private var cobroAbiertoEn = 0L
+
+    /**
+     * 🔴 DINERO. hz:83064746:D5: la tarjeta que ya se había mandado por esta venta se aprobó con este cobro abierto: no se recibe otro pago.
+     * Lo que ya constaba al abrir (el saldo de una venta partida) y lo que pague este mismo cobro no cuentan.
+     */
+    private fun yaLaPagoOtraTarjeta(): Boolean {
+        if (!terminalPaymentService.yaLosPagoUnaTarjeta(renglonesSinPagar, cobroAbiertoEn)) return false
+        _state.value = PaymentFlowState.Error("El cobro anterior con tarjeta sí pasó: esta venta ya está pagada. No recibas otro pago; " +
+            "búscala en Ventas.", PaymentErrorSource.RECHAZADO, sinReintentar = true) // gris, «No se cobró» y «Volver al carrito»
+        return true
+    }
+
     private fun bloqueoDelSaldoActual(): Boolean {
+        if (yaLaPagoOtraTarjeta()) return true
         if (bloqueoDeEntregaDeSaldo()) {
             _state.value = PaymentFlowState.Error(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR, PaymentErrorSource.SERVER)
             return true
@@ -5072,6 +5088,9 @@ class PaymentFlowViewModel @Inject constructor(
             tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
         }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
+        cobroAbiertoEn = System.currentTimeMillis()
+        renglonesSinPagar = if (mesaDelCobro != null) emptySet()
+            else cart.items.map { it.id }.filterNot { terminalPaymentService.yaLosPagoUnaTarjeta(setOf(it), cobroAbiertoEn) }.toSet()
         nombreDelNegocioDelCobro = secureStorage.venueName ?: "Avoqado"
         nombreDeLaSesionDelCobro = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim()
             .ifEmpty { secureStorage.userEmail.orEmpty() }.takeIf { it.isNotBlank() }
@@ -6662,9 +6681,9 @@ class PaymentFlowViewModel @Inject constructor(
                     cartState = venta.copy(intentoConTarjeta = true)
                     onIntentoConTarjeta(venta.identidadDeVenta)
                 }
-                // hz:83064746:D5: qué renglones del carrito paga esta tarjeta, por si se aprueba cuando la cajera ya se fue de aquí.
+                // hz:83064746:D5: los renglones de la venta de esta tarjeta, por si se aprueba cuando la cajera ya se fue de aquí. Todos,
+                // aunque pague sólo una parte: lo que falte sigue en SU orden (Pedidos), no en el carrito.
                 if (mesaDelCobro == null) terminalPaymentService.renglonesDelProximoEnvio = cartState?.items?.map { it.id }.orEmpty()
-                    .filter { _splitType.value != "BYPRODUCT" || it in splitSelectedItemIds }
                 val terminalResult = terminalPaymentService.sendPaymentToTerminal(
                     terminalId = terminalId,
                     amountCents = currentBaseAmount(),

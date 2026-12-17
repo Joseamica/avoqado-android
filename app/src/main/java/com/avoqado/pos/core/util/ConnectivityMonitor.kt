@@ -349,5 +349,8 @@ class ConnectivityMonitor @Inject constructor(
 
         private const val RETRY_INTERVAL_MS = 10_000L
         private const val PING_TIMEOUT_MS = 5_000
+
+        /** hz:83064746:D4: para quien pregunta en segundo plano. Con la red lenta (3 s ± 1 por respuesta) la salud sana tarda más de 3 s. */
+        const val PLAZO_DE_LA_SALUD_DE_FONDO_MS = 10_000L
     }
 }

@@ -70,9 +70,17 @@ class ConnectivityInterceptorCancelacionTest {
         cliente().newCall(p).execute().close()
     }
 
-    @Test fun `D4 el 500 de una cola con reloj propio no apaga a toda la caja`() {
+    @Test fun `D4 el 500 de una cola con reloj propio no apaga a toda la caja si el servidor esta sano`() {
+        io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), prenderLaBandera = false) } returns true
         contesta(500, deUnaCola = true)
         verify(exactly = 0) { monitor.reportServerError() }
+    }
+
+    /** Codex r1 #2: con la base del SERVIDOR caída ese 500 sí es de todos; ignorarlo gastaba intentos del efectivo en cola. */
+    @Test fun `D4 el 500 de esa cola con el servidor enfermo si apaga la bandera`() {
+        io.mockk.coEvery { monitor.elServidorContestaEn(any(), any(), any()) } returns false
+        contesta(500, deUnaCola = true)
+        verify(exactly = 1) { monitor.reportServerError() }
     }
 
     @Test fun `D4 un 503 de esa cola y un 500 de cualquier otra peticion si cuentan`() {

@@ -4344,6 +4344,25 @@ class CartViewModel @Inject constructor(
         if (hayVentaAMedias()) null // lo que falta de una venta partida sigue en SU orden: ahí manda el pendiente de esa orden
         else savedCartsRepository.cobradoEn(renglonesEnPantalla())
 
+    /** Por qué no se puede cobrar este carrito y qué hacer; null = sí se puede. Con mercancía nueva dice qué quitar, para cobrar lo demás. */
+    fun avisoDeYaCobrado(): String? {
+        val en = yaCobradoConTarjeta() ?: return null
+        val (pagados, nuevos) = _cartState.value.items.partition { savedCartsRepository.cobradoEn(listOf(it.id)) != null }
+        if (nuevos.isEmpty()) return textoYaCobrado(en) + " Para vender lo mismo otra vez, vacía el carrito."
+        val nombres = pagados.joinToString(", ") { "«${it.name}»" }
+        return "$nombres: ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Quítalo del carrito para cobrar lo demás."
+    }
+
+    /**
+     * hz:83064746:D6: con tu PROPIO PIN la pantalla ya no se rehace, pero sigue valiendo «al entrar alguien, vende él» (D66): sin venta a
+     * medias, «Vendiendo» vuelve a ser quien entró. La venta a medias conserva al vendedor que se le eligió.
+     */
+    fun venderComoLaSesion() {
+        if (!_cartState.value.isEmpty || hayVentaAMedias() || cobroAbierto) return
+        val nueva = defaultCartState()
+        _cartState.update { it.copy(selectedStaffId = nueva.selectedStaffId, selectedStaffName = nueva.selectedStaffName) }
+    }
+
     private fun renglonesEnPantalla() = _cartState.value.items.map { it.id }.toSet()
 
     /** hz:83064746:D5: la tarjeta de este carrito sigue sin respuesta: antes de abrir otro cobro se pregunta ([revisarCobroEnDuda]). */
@@ -4365,8 +4384,10 @@ class CartViewModel @Inject constructor(
 
     private fun preguntarPor(renglones: Set<String>) = viewModelScope.launch { terminalPaymentService?.revisarDudasDe(renglones) }
 
-    fun restoreSavedCart(savedCart: SavedCart, confirmado: Boolean = false): Restauracion {
+    fun restoreSavedCart(copia: SavedCart, confirmado: Boolean = false): Restauracion {
         if (cobroLoImpide()) return Restauracion.CobroAbierto
+        // hz:83064746:D5: la de AHORA. La del aviso «¿Restaurar este carrito?» abierto no sabe que la tarjeta se aprobó mientras tanto.
+        val savedCart = savedCartsRepository.savedCarts.value.firstOrNull { it.id == copia.id } ?: copia
         savedCart.cobradoConTarjetaEn?.let { return Restauracion.YaCobrado(it) }
         // 27-oct (Codex A-5): la copia de una cuenta de «Pagar después» viva no se vende otra vez, ni confirmando: el cobro
         // normal crearía otra venta por la misma mercancía (la llave sólo protege otro «Pagar después»).

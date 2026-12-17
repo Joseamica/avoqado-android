@@ -168,7 +168,8 @@ class PaymentSyncServiceInternetAMediasTest {
     fun `D4 con la bandera apagada y el servidor sano el efectivo sube`() = runTest {
         conLaBanderaApagada(contestaLaSalud = true, cola = listOf(cobro()))
         io.mockk.verify(timeout = 5_000, atLeast = 1) { client.newCall(match { it.url.encodedPath.endsWith("/fast") }) }
-        coVerify(atLeast = 1) { connectivityMonitor.elServidorContestaEn(any(), any(), prenderLaBandera = false) }
+        // Codex r1 #1: con la red lenta (3 s ± 1) la salud tarda más de 3 s: ese plazo dejaba el efectivo sin subir otra vez.
+        coVerify(atLeast = 1) { connectivityMonitor.elServidorContestaEn(match { it >= 10_000 }, any(), prenderLaBandera = false) }
     }
 
     @Test

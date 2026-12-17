@@ -42,7 +42,14 @@ class SavedCartsRepository @Inject constructor(
     private fun loadCarts() {
         val raw = prefs.getString("carts", null) ?: return
         try {
-            publicar(json.decodeFromString(raw))
+            val leidos = json.decodeFromString<List<SavedCart>>(raw)
+            // hz:83064746:D5: uno de una versión anterior no traía el id de sus renglones y cada restauración estrenaba otros: la tarjeta
+            // que lo pagó no lo encontraba. Se le pone uno, en el disco, al abrir.
+            val conRenglon = leidos.map { c ->
+                c.copy(items = c.items.map { if (it.lineId != null) it else it.copy(lineId = java.util.UUID.randomUUID().toString()) })
+            }
+            publicar(conRenglon)
+            if (conRenglon != leidos) escribir(conRenglon)
         } catch (_: Exception) {
             // Ignore corrupt data
         }
@@ -87,15 +94,17 @@ class SavedCartsRepository @Inject constructor(
 
     /**
      * hz:83064746:D5: el cobro con tarjeta que salió a las [enMs] con estos [renglones] SÍ pasó, aunque la cajera ya se hubiera ido de esa
-     * pantalla. Toda copia que traiga uno de ellos, guardada antes o DESPUÉS, queda marcada y ya no se restaura. Por renglón y no por
-     * venta: un carrito al que le cambiaron toda la mercancía no está cobrado.
-     * ponytail: recuerda los últimos [TOPE_COBRADOS] renglones; sólo hacen falta mientras ese carrito siga en pantalla sin guardar.
+     * pantalla. La copia que sólo trae renglones pagados, guardada antes o DESPUÉS, queda marcada y ya no se restaura. La que además trae
+     * mercancía nueva sí se restaura (si no, quedaba atrapada); «Cobrar» dice qué quitar ([cobradoEn]).
+     * ponytail: recuerda los de los carritos guardados y los últimos [TOPE_COBRADOS] (por si el carrito sigue en pantalla), en el orden en
+     * que se supo y no en el que salieron: una aprobación de hace horas es la más nueva.
      */
     @Synchronized
     fun marcarCobrados(renglones: Set<String>, enMs: Long): Boolean {
         if (cobrados.keys.containsAll(renglones)) return true
-        val todos = (renglones.associateWith { enMs } + cobrados).entries.sortedByDescending { it.value }.take(TOPE_COBRADOS)
-            .associate { it.key to it.value }
+        val guardados = _savedCarts.value.flatMap { c -> c.items.mapNotNull { it.lineId } }.toSet()
+        val lista = (cobrados + (renglones - cobrados.keys).associateWith { enMs }).toList()
+        val todos = lista.filterIndexed { i, (renglon, _) -> i >= lista.size - TOPE_COBRADOS || renglon in guardados }.toMap()
         return escribir(_savedCarts.value.map { it.conSuCobro(todos) }, todos)
     }
 
@@ -104,7 +113,8 @@ class SavedCartsRepository @Inject constructor(
     fun cobradoEn(renglones: Collection<String>): Long? = renglones.firstNotNullOfOrNull { cobrados[it] }
 
     private fun SavedCart.conSuCobro(pagados: Map<String, Long>): SavedCart =
-        if (cobradoConTarjetaEn != null) this else copy(cobradoConTarjetaEn = items.firstNotNullOfOrNull { pagados[it.lineId] })
+        if (cobradoConTarjetaEn != null || items.any { it.lineId !in pagados }) this
+        else copy(cobradoConTarjetaEn = items.firstNotNullOfOrNull { pagados[it.lineId] })
 
     @Synchronized
     fun marcarCobroIniciado(cartId: String, ahora: Long = System.currentTimeMillis()): Boolean {

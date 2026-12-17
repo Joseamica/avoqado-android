@@ -207,6 +207,7 @@ fun CheckoutScreen(
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
     LaunchedEffect(Unit) {
+        cartViewModel.venderComoLaSesion()
         cartViewModel.consumePendingClassSeed()
         cartViewModel.restoreAreaTicketSession()
     }
@@ -685,8 +686,8 @@ fun CheckoutScreen(
             return
         }
         // Se aprobó tarde. Cobrarla otra vez sería un doble cargo.
-        if (!isTablePaying) cartViewModel.yaCobradoConTarjeta()?.let {
-            savedCartError = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(it) + " Para vender lo mismo otra vez, vacía el carrito."
+        if (!isTablePaying) cartViewModel.avisoDeYaCobrado()?.let {
+            savedCartError = it
             return
         }
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
@@ -1758,11 +1759,11 @@ fun CheckoutScreen(
     // exactamente el defecto que tuvo el servidor con los sellos (tarjeta sí, efectivo no).
     val manejarLectura: (String, String?) -> Unit = manejar@{ barcode, lecturaUs ->
         if (com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@manejar
-        if (!codigoEntraALaVenta(cobroAbierto = showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
+        if (!codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
         showBarcodeScanner = false
         checkoutScope.launch {
             val entra = {
-                codigoEntraALaVenta(cobroAbierto = showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
+                codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
             }
             // El cliente de ANTES de la consulta: si el cajero lo quitó o eligió otro mientras respondía, su toque gana
             // y la tarjeta escaneada no se vuelve a ligar (Codex, cliente en cobrar r3 #1).

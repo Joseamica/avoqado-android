@@ -474,12 +474,112 @@ class CarritoGuardadoDurableTest {
         io.mockk.coVerify(exactly = 1) { terminal.revisarDudasDe(renglones) }
     }
 
+    // ── Codex r1 ──
+
+    @Test
+    fun `D5 r1-8 la mercancia nueva no se queda atrapada con la ya cobrada`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val vm = createViewModel(repo)
+        vm.addCustomAmount(name = "Café", amountCents = 2500)
+        val cafe = vm.renglones().single()
+        vm.addCustomAmount(name = "Pan", amountCents = 1000) // después de salir con el cobro del café en duda
+        assertTrue(vm.saveCurrentCart())
+        repo.marcarCobrados(setOf(cafe), enMs = 1_000L)
+
+        assertNull("el pan nunca se cobró", repo.savedCarts.value.single().cobradoConTarjetaEn)
+        assertEquals(Restauracion.Hecha, vm.restoreSavedCart(repo.savedCarts.value.single()))
+        assertTrue("dice qué quitar", vm.avisoDeYaCobrado()!!.contains("«Café»"))
+        assertTrue(vm.avisoDeYaCobrado()!!.contains("Quítalo"))
+        vm.removeItem(cafe)
+        assertNull("ya sólo queda el pan", vm.avisoDeYaCobrado())
+
+        repo.marcarCobrados(vm.renglones(), enMs = 2_000L)
+        assertFalse("todo cobrado: no hay nada que rescatar", vm.avisoDeYaCobrado()!!.contains("Quítalo"))
+    }
+
+    @Test
+    fun `D5 r1-7 Restaurar de todos modos lee la copia de hoy, no la del aviso abierto`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val vm = createViewModel(repo)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val renglones = vm.renglones()
+        assertTrue(vm.saveCurrentCart())
+        repo.marcarCobroIniciado(repo.savedCarts.value.single().id, 500L)
+        val laDelAviso = repo.savedCarts.value.single()
+        repo.marcarCobrados(renglones, enMs = 500L) // se aprueba con el aviso abierto
+        assertEquals(Restauracion.YaCobrado(500L), vm.restoreSavedCart(laDelAviso, confirmado = true))
+        assertTrue(vm.cartState.value.isEmpty)
+    }
+
+    @Test
+    fun `D5 r1-9 el tope nunca descarta lo recien aprobado ni lo que sigue guardado`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val vm = createViewModel(repo)
+        vm.addCustomAmount(name = "Café", amountCents = 2500)
+        val cafe = vm.renglones().single()
+        vm.addCustomAmount(name = "Pan", amountCents = 1000)
+        val pan = (vm.renglones() - cafe).single()
+        assertTrue(vm.saveCurrentCart())
+        repo.marcarCobrados(setOf(cafe), enMs = 1L) // pagado a medias: sigue guardado
+        repo.marcarCobrados((1..600).map { "venta-$it" }.toSet(), enMs = 9_000L)
+        repo.marcarCobrados(setOf("tardio"), enMs = 2L) // una tarjeta de hace horas se confirma hasta ahora
+        val tras = SavedCartsRepository(prefs.reiniciarProceso().context)
+        assertEquals(1L, tras.cobradoEn(listOf(cafe)))
+        assertEquals(2L, tras.cobradoEn(listOf("tardio")))
+        assertNull("lo viejo sí se olvida", tras.cobradoEn(listOf("venta-1")))
+        tras.marcarCobrados(setOf(pan), enMs = 3L)
+        assertEquals(1L, tras.savedCarts.value.single().cobradoConTarjetaEn)
+    }
+
+    @Test
+    fun `D5 r1-4 un carrito de una version anterior recibe su renglon al abrir y lo conserva`() {
+        val prefs = PrefsDeDosCapas()
+        val vm = createViewModel(SavedCartsRepository(prefs.context))
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        assertTrue(vm.saveCurrentCart())
+        val viejo = prefs.context.getSharedPreferences("saved_carts", 0)
+        viejo.edit().putString("carts", viejo.getString("carts", null)!!.replace(Regex("\"lineId\":\"[^\"]+\""), "\"lineId\":null")).commit()
+
+        fun PrefsDeDosCapas.renglon() = SavedCartsRepository(context).savedCarts.value.single().items.single().lineId
+        val actualizada = prefs.reiniciarProceso()
+        val primero = actualizada.renglon()
+        org.junit.Assert.assertNotNull(primero)
+        assertEquals("el mismo en cada apertura", primero, actualizada.reiniciarProceso().renglon())
+    }
+
+    @Test
+    fun `D6 r1-10 con tu propio PIN y sin venta vuelves a vender tu, y la venta a medias conserva a su vendedor`() {
+        val arnes = CartPromotionTest().apply { setup() }
+        val vm = arnes.createViewModel(SavedCartsRepository(PrefsDeDosCapas().context))
+        vm.selectStaff("maria", "María")
+        io.mockk.every { arnes.secureStorage.selectedStaffIdForCurrentVenue } returns "yo"
+        io.mockk.every { arnes.secureStorage.selectedStaffNameForCurrentVenue } returns "Ana"
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        vm.venderComoLaSesion()
+        assertEquals("la venta a medias sigue como estaba", "maria", vm.cartState.value.selectedStaffId)
+        vm.clearCart()
+        vm.selectStaff("maria", "María")
+        vm.venderComoLaSesion()
+        assertEquals("yo", vm.cartState.value.selectedStaffId)
+        assertEquals("Ana", vm.cartState.value.selectedStaffName)
+    }
+
+    /** Estática a propósito: mientras se revisa el cobro anterior, la pistola no agrega nada a la venta que se va a cobrar. */
+    @Test
+    fun `D5 r1-6 el lector no entra mientras se revisa el cobro anterior`() {
+        val fuente = java.io.File(raizDelRepo(), "app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
+        val lectura = fuente.substringAfter("val manejarLectura:").substringBefore("val manejarCodigo:")
+        val usos = Regex("codigoEntraALaVenta\\(([^\n]*)").findAll(lectura).map { it.groupValues[1] }.toList()
+        assertEquals(2, usos.size)
+        usos.forEach { assertTrue(it, it.contains("revisionDelCobroAnterior != null")) }
+    }
+
     /** Estática a propósito, como la de arriba: la puerta común revisa lo ya cobrado ANTES de armar el cobro. */
     @Test
     fun `D5 la puerta comun del cobro revisa lo ya pagado con tarjeta`() {
         val fuente = java.io.File(raizDelRepo(), "app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
         val cuerpo = fuente.substringAfter("fun proceedToPayment(")
-        val guarda = cuerpo.indexOf("yaCobradoConTarjeta()")
+        val guarda = cuerpo.indexOf("avisoDeYaCobrado()")
         assertTrue("falta la guarda en proceedToPayment", guarda >= 0)
         assertTrue(guarda < cuerpo.indexOf("prepararCobroDelCarritoGuardado()"))
         assertTrue("primero se pregunta por la duda", cuerpo.indexOf("tieneCobroEnDuda()") in 0 until guarda)

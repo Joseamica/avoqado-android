@@ -390,10 +390,10 @@ class TerminalPaymentService @Inject constructor(
     }
 
     private fun guardarMarca(marca: CobroPendiente): Boolean =
-        // hz:83064746:D5: las dos se escriben siempre (la del dinero no espera a la del carrito); si una falla, la lectura siguiente
-        // repite las dos, que son idempotentes.
-        (secureStorage.persistCobroQueSiPaso(marca.requestId, marca.orderId, marca.contexto, marca.cobradoEn ?: System.currentTimeMillis()) and
-            marcarSuCarrito(marca))
+        // hz:83064746:D5: el carrito va PRIMERO: si la app muere entre las dos, la duda sigue abierta y al volver se pregunta otra vez (al
+        // revés quedaba «sí se cobró» con el carrito libre). Las dos se escriben siempre; si una falla, la lectura siguiente las repite.
+        (marcarSuCarrito(marca) and
+            secureStorage.persistCobroQueSiPaso(marca.requestId, marca.orderId, marca.contexto, marca.cobradoEn ?: System.currentTimeMillis()))
             .also { guardada ->
                 if (guardada) {
                     marcasSinGuardar.remove(marca.requestId)
@@ -476,6 +476,10 @@ class TerminalPaymentService @Inject constructor(
 
     /** hz:83064746:D5: ¿algún cobro con tarjeta de estos [renglones] del carrito sigue sin respuesta? */
     fun hayDudaDe(renglones: Set<String>): Boolean = dudasDe(renglones).isNotEmpty()
+
+    /** hz:83064746:D5: ¿una tarjeta mandada antes de [antesDeMs] ya pagó alguno de estos [renglones]? Lo pregunta quien va a recibir otro pago. */
+    fun yaLosPagoUnaTarjeta(renglones: Set<String>, antesDeMs: Long): Boolean =
+        renglones.any { r -> carritosGuardados?.cobradoEn(listOf(r))?.let { it < antesDeMs } == true }
 
     /**
      * 🔴 DINERO. hz:83064746:D5: le pregunta al SERVIDOR cómo terminaron esos cobros, ANTES de volver a cobrar esos renglones. Quien salió con

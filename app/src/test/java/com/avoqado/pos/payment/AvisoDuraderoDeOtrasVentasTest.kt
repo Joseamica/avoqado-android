@@ -769,6 +769,7 @@ class AvisoDuraderoDeOtrasVentasTest {
 
     private val carritos = mockk<com.avoqado.pos.pos.data.SavedCartsRepository>(relaxed = true) {
         every { marcarCobrados(any(), any()) } returns true
+        every { cobradoEn(any()) } returns null
     }
 
     private fun conCarritos() = TerminalPaymentService(
@@ -856,5 +857,52 @@ class AvisoDuraderoDeOtrasVentasTest {
         advanceUntilIdle()
         val contexto = JSONObject(PendientesDeTarjeta.leer(disco).single().contexto)
         assertEquals("[\"cuenta\"]", contexto.getJSONArray("renglones").toString())
+    }
+
+    @Test
+    fun `D5 r1-3 el carrito se marca ANTES de cerrar la duda, por si la app muere en medio`() = runTest {
+        val s = conCarritos()
+        s.mandar()
+        var dudaAlMarcar: List<Boolean>? = null
+        every { carritos.marcarCobrados(any(), any()) } answers { dudaAlMarcar = marcas(); true }
+        assertTrue(s.aplicarDesenlaceTardio(postsEnviados.single(), CardChargeOutcome.Charged("pay-1")))
+        assertEquals("la duda seguía abierta: al volver se pregunta otra vez", listOf(false), dudaAlMarcar)
+        assertEquals(listOf(true), marcas())
+    }
+
+    @Test
+    fun `D5 r1-5 la tarjeta anterior se aprueba con el cobro ya abierto y no se recibe otro pago`() = runTest {
+        servicio = conCarritos()
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(cuenta())
+        advanceUntilIdle()
+        every { carritos.cobradoEn(any()) } returns System.currentTimeMillis() - 60_000 // salió antes de abrir este cobro
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        advanceUntilIdle()
+        val error = vm.state.value as PaymentFlowState.Error
+        assertTrue(error.message, error.message.contains("ya está pagada"))
+        assertTrue(error.sinReintentar)
+    }
+
+    @Test
+    fun `D5 r1-5 lo que ya constaba al abrir o lo pago este mismo cobro no frena el resto`() = runTest {
+        servicio = conCarritos()
+        val antes = System.currentTimeMillis() - 60_000
+        every { carritos.cobradoEn(any()) } returns antes // el saldo de una venta partida
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(cuenta())
+        advanceUntilIdle()
+        vm.selectPaymentMethod(PaymentMethod.CASH)
+        advanceUntilIdle()
+        assertFalse(vm.state.value.toString(), vm.state.value is PaymentFlowState.Error)
+
+        every { carritos.cobradoEn(any()) } returns null
+        val otra = nuevaVenta()
+        otra.startPaymentFlow(cuenta())
+        advanceUntilIdle()
+        every { carritos.cobradoEn(any()) } returns System.currentTimeMillis() + 1 // una parte pagada en ESTE cobro
+        otra.selectPaymentMethod(PaymentMethod.CASH)
+        advanceUntilIdle()
+        assertFalse(otra.state.value.toString(), otra.state.value is PaymentFlowState.Error)
     }
 }
