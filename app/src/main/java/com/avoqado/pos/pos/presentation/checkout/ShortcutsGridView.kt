@@ -1620,6 +1620,7 @@ private fun SavedCartsSubView(
     onBack: () -> Unit,
 ) {
     val savedCarts by cartViewModel.savedCarts.collectAsState()
+    val revision by cartViewModel.revisionDeTarjetas.collectAsState()
     LaunchedEffect(Unit) { cartViewModel.revisarCarritosEnDuda() }
     var confirmarRestauracion by remember { mutableStateOf<SavedCart?>(null) }
     // Por qué no se puede restaurar (vales con abono, o una copia ya dejada para pagar después); null = nada que decir.
@@ -1662,6 +1663,7 @@ private fun SavedCartsSubView(
                 savedCarts.forEach { cart ->
                     SavedCartCard(
                         cart = cart,
+                        cobradoConTarjetaEn = remember(cart, revision) { cartViewModel.yaCobradoConTarjeta(cart) },
                         onRestore = {
                             when (val r = cartViewModel.restoreSavedCart(cart)) {
                                 Restauracion.Hecha -> onBack()
@@ -1747,6 +1749,8 @@ private fun SavedCartsSubView(
 @Composable
 private fun SavedCartCard(
     cart: SavedCart,
+    /** hz:83064746:D5: una tarjeta ya pagó esta venta (aprobada tarde); null = no. */
+    cobradoConTarjetaEn: Long?,
     onRestore: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1775,7 +1779,7 @@ private fun SavedCartCard(
             )
         }
 
-        cart.cobradoConTarjetaEn?.let {
+        cobradoConTarjetaEn?.let {
             Text("Ya se cobró con tarjeta el ${com.avoqado.pos.pos.presentation.cart.horaDelCobro(it)}: búscalo en Ventas.",
                 style = MaterialTheme.typography.bodySmall, color = Warning)
         } ?: cart.cobroIniciadoEn?.let { inicio ->

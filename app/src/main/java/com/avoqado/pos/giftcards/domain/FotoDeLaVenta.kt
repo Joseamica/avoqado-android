@@ -39,6 +39,8 @@ data class FotoDeLaVenta(
      * nuevo del panel no toca una venta empezada). Falso en una foto de la app de antes, que viene sin el mínimo y lo toma del catálogo.
      */
     val minimoConocido: Boolean = false,
+    /** hz:83064746:D5: la venta que vuelve es la MISMA para la tarjeta y la máquina ([CartState.llaveParaLaMaquina]). Nula en fotos viejas. */
+    val llaveDeLaMaquina: String? = null,
 )
 
 fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = FotoDeLaVenta(
@@ -53,7 +55,7 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues, clienteId = cliente?.id, clienteNombre = cliente?.name,
     clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
-    minimoConocido = true,
+    minimoConocido = true, llaveDeLaMaquina = llaveParaLaMaquina,
 )
 
 fun FotoDeLaVenta.aCartState(): CartState = CartState(
@@ -67,5 +69,5 @@ fun FotoDeLaVenta.aCartState(): CartState = CartState(
     descuentoDeCuentaCongelado = descuentoDeCuentaCongelado?.copy(huellas = descuentoDeCuentaCongelado.huellas.toMap()),
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues,
     autorizacionDelDescuento = autorizacionDelDescuento, descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(),
-    intentoConTarjeta = intentoConTarjeta,
+    intentoConTarjeta = intentoConTarjeta, llaveDeLaMaquina = llaveDeLaMaquina,
 )

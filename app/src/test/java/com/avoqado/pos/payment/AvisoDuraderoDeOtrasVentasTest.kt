@@ -20,6 +20,7 @@ import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.domain.CardChargeOutcome
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
+import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -81,6 +82,8 @@ class AvisoDuraderoDeOtrasVentasTest {
     // MARK: - El «disco»: la lista durable, con la MISMA lógica pura de producción
 
     private var disco: String? = null
+    /** hz:83064746:D5: la lista de ventas que una tarjeta ya pagó, en el MISMO commit que su «SÍ pasó» (como `SecureStorage`). */
+    private var ventas: String? = null
     private val secureStorage = mockk<SecureStorage>(relaxed = true)
     private fun ids() = PendientesDeTarjeta.leer(disco).map { it.requestId }
     private fun marcas() = PendientesDeTarjeta.leer(disco).map { it.cobrado }
@@ -204,8 +207,14 @@ class AvisoDuraderoDeOtrasVentasTest {
             disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg()); true
         }
         every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
-            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3)); true
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            PendientesDeTarjeta.ventaDe(thirdArg())?.let {
+                ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), it, PendientesDeTarjeta.creadoEn(thirdArg()) ?: arg(3))
+            }
+            true
         }
+        every { secureStorage.ventasCobradasConTarjetaJson } answers { ventas }
+        every { secureStorage.olvidarVentaCobrada(any()) } answers { ventas = VentasCobradasConTarjeta.quitar(ventas, firstArg()); true }
         every { secureStorage.removePendingCardCharge(any()) } answers { disco = PendientesDeTarjeta.quitar(disco, firstArg()) }
 
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
@@ -765,144 +774,126 @@ class AvisoDuraderoDeOtrasVentasTest {
         assertEquals("su duda sigue guardada", listOf("r-de-esta-tablet"), ids())
     }
 
-    // MARK: - hz:83064746:D5: la aprobación que llega tarde marca su carrito guardado
+    // MARK: - hz:83064746:D5: la aprobación que llega tarde deja SU venta pagada (por venta, nunca por producto)
 
-    private val carritos = mockk<com.avoqado.pos.pos.data.SavedCartsRepository>(relaxed = true) {
-        every { marcarCobrados(any(), any()) } returns true
-        every { cobradoEn(any()) } returns null
-    }
-
-    private fun conCarritos() = TerminalPaymentService(
-        secureStorage, OkHttpClient.Builder().addInterceptor(servidor).build(), carritosGuardados = carritos,
-    ).also { it.io = Dispatchers.Unconfined }
-
-    private suspend fun TerminalPaymentService.mandar(): TerminalPaymentResult {
-        renglonesDelProximoEnvio = listOf("linea-1", "linea-2")
+    private suspend fun TerminalPaymentService.mandar(venta: String? = "venta-1"): TerminalPaymentResult {
+        ventaDelProximoEnvio = venta
         return sendPaymentToTerminal(terminalId = "t1", amountCents = 1500)
     }
 
     @Test
-    fun `D5 la tarjeta en duda que se aprueba tarde marca los renglones de SU carrito, aun tras reiniciar la app`() = runTest {
-        conCarritos().mandar() // el POST no dice cómo quedó
-        io.mockk.verify(exactly = 0) { carritos.marcarCobrados(any(), any()) }
+    fun `D5 la tarjeta en duda que se aprueba tarde deja SU venta pagada, aun tras reiniciar la app`() = runTest {
+        servicio.mandar() // el POST no dice cómo quedó
         val id = postsEnviados.single()
+        assertNull(servicio.ventaCobradaEn("venta-1"))
         val salio = JSONObject(PendientesDeTarjeta.leer(disco).single().contexto).getLong("creadoEn")
 
-        assertTrue(conCarritos().aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))) // otro proceso, el mismo disco
+        assertTrue(nuevoServicio().aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))) // otro proceso, el mismo disco
 
-        io.mockk.verify(exactly = 1) { carritos.marcarCobrados(setOf("linea-1", "linea-2"), salio) }
-        assertEquals(listOf(true), marcas())
+        val tras = nuevoServicio()
+        assertEquals(salio, tras.ventaCobradaEn("venta-1"))
+        assertTrue(tras.ventaYaCobrada("venta-1"))
+        assertFalse("otra venta se cobra normal", tras.ventaYaCobrada("venta-2"))
     }
 
     @Test
-    fun `D5 si la copia no se pudo marcar, el SI paso queda escrito y la marca se reintenta`() = runTest {
-        val s = conCarritos()
-        s.mandar()
+    fun `D5 Entendido no suelta la venta, su propio cobro al aplicarla si, y la venta es de un solo envio`() = runTest {
+        servicio.mandar()
         val id = postsEnviados.single()
-        every { carritos.marcarCobrados(any(), any()) } returns false
-        assertFalse(s.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1")))
-        assertEquals("el dinero probado no espera al carrito", listOf(true), marcas())
-        every { carritos.marcarCobrados(any(), any()) } returns true
-        assertTrue(s.yaCobrado(id)) // cualquier lectura reintenta
-        assertTrue(s.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1")))
-        io.mockk.verify(atLeast = 2) { carritos.marcarCobrados(setOf("linea-1", "linea-2"), any()) }
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        servicio.reconocerCobro(id) // «Entendido»
+        assertTrue(ids().isEmpty())
+        assertTrue("el aviso se fue, la protección no", servicio.ventaYaCobrada("venta-1"))
+        servicio.adoptarCobro(id) // su cobro lo aplicó
+        assertFalse(servicio.ventaYaCobrada("venta-1"))
+
+        servicio.sendPaymentToTerminal(terminalId = "t1", amountCents = 900) // la venta es de UN envío (y en mesa no hay)
+        servicio.aplicarDesenlaceTardio(postsEnviados.last(), CardChargeOutcome.Charged("pay-2"))
+        assertTrue(VentasCobradasConTarjeta.leer(ventas).isEmpty())
     }
 
     @Test
-    fun `D5 antes de volver a cobrar se le pregunta al SERVIDOR por la duda de ESE carrito`() = runTest {
-        conCarritos().mandar()
+    fun `D5 abono A aplicado, B aprobado tarde y C pendiente - sólo A suelta la venta`() = runTest {
+        repeat(3) { servicio.mandar() }
+        val (a, b, c) = postsEnviados
+        servicio.aplicarDesenlaceTardio(a, CardChargeOutcome.Charged("pay-a"))
+        servicio.adoptarCobro(a)
+        servicio.aplicarDesenlaceTardio(b, CardChargeOutcome.Charged("pay-b"))
+        assertTrue("B sigue frenando la venta", servicio.ventaYaCobrada("venta-1"))
+        assertTrue("C sigue en duda", servicio.hayDudaDe("venta-1"))
+        assertEquals(listOf(b), VentasCobradasConTarjeta.leer(ventas).map { it.requestId })
+        assertTrue(c in ids())
+    }
+
+    @Test
+    fun `D5 antes de volver a cobrar se le pregunta al SERVIDOR por la duda de ESA venta`() = runTest {
+        servicio.mandar()
         val id = postsEnviados.single()
         consultados.clear()
-        val tras = conCarritos() // la app se reinició: nadie ha vuelto a preguntar
+        val tras = nuevoServicio() // la app se reinició: nadie ha vuelto a preguntar
 
-        assertFalse("otro carrito no tiene dudas", tras.hayDudaDe(setOf("linea-9")))
-        tras.revisarDudasDe(setOf("linea-9"))
+        assertFalse("otra venta no tiene dudas", tras.hayDudaDe("venta-9"))
+        tras.revisarDudasDe(setOf("venta-9"))
         assertTrue(consultados.isEmpty())
 
         estados[id] = cobrado("pay-1") // la terminal aprobó con la caja ya en otra pantalla
-        assertTrue(tras.hayDudaDe(setOf("linea-2")))
-        tras.revisarDudasDe(setOf("linea-2"))
+        assertTrue(tras.hayDudaDe("venta-1"))
+        tras.revisarDudasDe(setOf("venta-1"))
 
-        io.mockk.verify(exactly = 1) { carritos.marcarCobrados(setOf("linea-1", "linea-2"), any()) }
-        assertFalse("ya consta: no se vuelve a preguntar", tras.hayDudaDe(setOf("linea-2")))
+        assertTrue(tras.ventaYaCobrada("venta-1"))
+        assertFalse("ya consta: no se vuelve a preguntar", tras.hayDudaDe("venta-1"))
     }
 
     @Test
     fun `D5 sin red la duda sigue guardada y preguntar no truena`() = runTest {
-        val s = conCarritos()
-        s.mandar()
+        servicio.mandar()
         sinRed = true
-        s.revisarDudasDe(setOf("linea-1"))
-        assertTrue(s.hayDudaDe(setOf("linea-1")))
-        io.mockk.verify(exactly = 0) { carritos.marcarCobrados(any(), any()) }
+        servicio.revisarDudasDe(setOf("venta-1"))
+        assertTrue(servicio.hayDudaDe("venta-1"))
+        assertFalse(servicio.ventaYaCobrada("venta-1"))
     }
 
     @Test
-    fun `D5 los renglones son de un solo envio`() = runTest {
-        val s = conCarritos()
-        s.mandar()
-        s.sendPaymentToTerminal(terminalId = "t1", amountCents = 900) // otra venta, sin renglones
-        s.aplicarDesenlaceTardio(postsEnviados[1], CardChargeOutcome.Charged("pay-2"))
-        io.mockk.verify(exactly = 0) { carritos.marcarCobrados(match { it.isNotEmpty() }, any()) }
-    }
-
-    @Test
-    fun `D5 la pantalla manda los renglones del carrito que cobra`() = runTest {
-        servicio = conCarritos()
+    fun `D5 la pantalla manda la venta del carrito y, al aplicar su propio cobro, la suelta`() = runTest {
+        val venta = cuenta()
         val vm = nuevaVenta()
-        vm.startPaymentFlow(cuenta())
+        vm.startPaymentFlow(venta)
         vm.selectPaymentMethod(PaymentMethod.CARD)
         advanceUntilIdle()
         vm.selectTerminalAndPay("t1")
         advanceUntilIdle()
-        val contexto = JSONObject(PendientesDeTarjeta.leer(disco).single().contexto)
-        assertEquals("[\"cuenta\"]", contexto.getJSONArray("renglones").toString())
+        assertEquals(venta.llaveParaLaMaquina, PendientesDeTarjeta.ventaDe(PendientesDeTarjeta.leer(disco).single().contexto))
+
+        disco = null // otra venta, sin la duda de la primera (las dos usan la misma orden del doble)
+        respuestaDelPost = """{"success":true,"status":"success","paymentId":"pay-directo"}"""
+        val otra = cuenta()
+        val cobro = nuevaVenta()
+        cobro.startPaymentFlow(otra)
+        cobro.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        cobro.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue(cobro.state.value.toString(), cobro.state.value is PaymentFlowState.Success)
+        assertFalse("su propio cobro la aplicó", servicio.ventaYaCobrada(otra.llaveParaLaMaquina))
     }
 
     @Test
-    fun `D5 r1-3 el carrito se marca ANTES de cerrar la duda, por si la app muere en medio`() = runTest {
-        val s = conCarritos()
-        s.mandar()
-        var dudaAlMarcar: List<Boolean>? = null
-        every { carritos.marcarCobrados(any(), any()) } answers { dudaAlMarcar = marcas(); true }
-        assertTrue(s.aplicarDesenlaceTardio(postsEnviados.single(), CardChargeOutcome.Charged("pay-1")))
-        assertEquals("la duda seguía abierta: al volver se pregunta otra vez", listOf(false), dudaAlMarcar)
-        assertEquals(listOf(true), marcas())
-    }
-
-    @Test
-    fun `D5 r1-5 la tarjeta anterior se aprueba con el cobro ya abierto y no se recibe otro pago`() = runTest {
-        servicio = conCarritos()
-        val vm = nuevaVenta()
-        vm.startPaymentFlow(cuenta())
-        advanceUntilIdle()
-        every { carritos.cobradoEn(any()) } returns System.currentTimeMillis() - 60_000 // salió antes de abrir este cobro
-        vm.selectPaymentMethod(PaymentMethod.CASH)
-        advanceUntilIdle()
-        val error = vm.state.value as PaymentFlowState.Error
-        assertTrue(error.message, error.message.contains("ya está pagada"))
-        assertTrue(error.sinReintentar)
-    }
-
-    @Test
-    fun `D5 r1-5 lo que ya constaba al abrir o lo pago este mismo cobro no frena el resto`() = runTest {
-        servicio = conCarritos()
-        val antes = System.currentTimeMillis() - 60_000
-        every { carritos.cobradoEn(any()) } returns antes // el saldo de una venta partida
-        val vm = nuevaVenta()
-        vm.startPaymentFlow(cuenta())
-        advanceUntilIdle()
-        vm.selectPaymentMethod(PaymentMethod.CASH)
-        advanceUntilIdle()
-        assertFalse(vm.state.value.toString(), vm.state.value is PaymentFlowState.Error)
-
-        every { carritos.cobradoEn(any()) } returns null
-        val otra = nuevaVenta()
-        otra.startPaymentFlow(cuenta())
-        advanceUntilIdle()
-        every { carritos.cobradoEn(any()) } returns System.currentTimeMillis() + 1 // una parte pagada en ESTE cobro
-        otra.selectPaymentMethod(PaymentMethod.CASH)
-        advanceUntilIdle()
-        assertFalse(otra.state.value.toString(), otra.state.value is PaymentFlowState.Error)
+    fun `D5 la tarjeta anterior se aprueba con el cobro ya abierto y no se recibe otro pago, ni efectivo ni tarjeta`() = runTest {
+        for (metodo in listOf(PaymentMethod.CASH, PaymentMethod.CARD)) {
+            val venta = cuenta()
+            val vm = nuevaVenta()
+            vm.startPaymentFlow(venta)
+            advanceUntilIdle()
+            ventas = VentasCobradasConTarjeta.anotar(ventas, "r-antes-$metodo", venta.llaveParaLaMaquina, 1_000L) // salió antes
+            val enviados = postsEnviados.size
+            vm.selectPaymentMethod(metodo)
+            advanceUntilIdle()
+            if (metodo == PaymentMethod.CARD) { vm.selectTerminalAndPay("t1"); advanceUntilIdle() }
+            val error = vm.state.value as PaymentFlowState.Error
+            assertEquals(metodo.name, com.avoqado.pos.payment.presentation.VENTA_YA_PAGADA_CON_TARJETA, error.message)
+            assertEquals("Esta venta ya se cobró", error.titulo)
+            assertTrue(error.sinReintentar)
+            assertEquals("no salió otra tarjeta", enviados, postsEnviados.size)
+        }
     }
 }

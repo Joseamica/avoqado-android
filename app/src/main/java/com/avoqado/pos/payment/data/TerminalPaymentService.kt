@@ -12,6 +12,7 @@ import com.avoqado.pos.payment.domain.CobroPendiente
 import com.avoqado.pos.payment.domain.CreationRejection
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.domain.ProbeDecision
+import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.printing.data.model.ReceiptData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -38,8 +39,6 @@ class TerminalPaymentService @Inject constructor(
      * pasan; null sólo en las pruebas que no tratan de la copia (entonces un positivo sale como antes).
      */
     private val cuentasCobradas: com.avoqado.pos.orders.data.CuentasCobradasAqui? = null,
-    /** hz:83064746:D5: los «Carritos guardados»: un cobro que SÍ pasó, aunque llegue tarde, marca el suyo. Null sólo en las pruebas que no lo tratan. */
-    private val carritosGuardados: com.avoqado.pos.pos.data.SavedCartsRepository? = null,
 ) {
     // Terminal payments need extended timeout since the server waits through TPV retries.
     private val client = baseClient.newBuilder()
@@ -289,6 +288,16 @@ class TerminalPaymentService @Inject constructor(
     }
 
     /**
+     * hz:83064746:D5: el flujo que mandó este cobro lo aplica como SU pago: sale de la lista y su venta deja de constar «ya pagada»
+     * ([ventaCobradaEn]), para que el saldo que quede se cobre. En ese orden: si la app muere entre los dos, la venta sigue frenada, que
+     * es lo correcto (la tarjeta sí pagó). «Entendido» ([reconocerCobro]) sólo quita el aviso.
+     */
+    fun adoptarCobro(requestId: String) {
+        reconocerCobro(requestId)
+        if (!secureStorage.olvidarVentaCobrada(requestId)) Log.e("💳", "❌ No se pudo soltar en disco la venta del cobro $requestId")
+    }
+
+    /**
      * N2 (Codex r2): lo que ESTE proceso reconoció, adoptó o purgó por vencido. Sólo eso impide que un positivo tardío
      * vuelva a poner el cobro: una entrada AUSENTE por un negativo independiente (declaración, cancelación) no es «Entendido».
      * ponytail: sólo en memoria — tras reiniciar, un positivo tardío puede repetir un «SÍ pasó» ya visto (avisa de más, dura
@@ -383,17 +392,8 @@ class TerminalPaymentService @Inject constructor(
         )
     }
 
-    private fun marcarSuCarrito(marca: CobroPendiente): Boolean {
-        val renglones = PendientesDeTarjeta.renglones(marca.contexto)
-        if (carritosGuardados == null || renglones.isEmpty()) return true
-        return carritosGuardados.marcarCobrados(renglones, contextoDeEntrada(marca)?.desdeMillis ?: System.currentTimeMillis())
-    }
-
     private fun guardarMarca(marca: CobroPendiente): Boolean =
-        // hz:83064746:D5: el carrito va PRIMERO: si la app muere entre las dos, la duda sigue abierta y al volver se pregunta otra vez (al
-        // revés quedaba «sí se cobró» con el carrito libre). Las dos se escriben siempre; si una falla, la lectura siguiente las repite.
-        (marcarSuCarrito(marca) and
-            secureStorage.persistCobroQueSiPaso(marca.requestId, marca.orderId, marca.contexto, marca.cobradoEn ?: System.currentTimeMillis()))
+        secureStorage.persistCobroQueSiPaso(marca.requestId, marca.orderId, marca.contexto, marca.cobradoEn ?: System.currentTimeMillis())
             .also { guardada ->
                 if (guardada) {
                     marcasSinGuardar.remove(marca.requestId)
@@ -471,23 +471,25 @@ class TerminalPaymentService @Inject constructor(
     private val revisadoEn = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val turnoDeRevision = java.util.concurrent.atomic.AtomicLong()
 
-    private fun dudasDe(renglones: Set<String>): List<String> = vigentes()
-        .filter { !it.cobrado && PendientesDeTarjeta.renglones(it.contexto).any(renglones::contains) }.map { it.requestId }
+    private fun dudasDe(ventas: Set<String>): List<String> = vigentes()
+        .filter { !it.cobrado && PendientesDeTarjeta.ventaDe(it.contexto) in ventas }.map { it.requestId }
 
-    /** hz:83064746:D5: ¿algún cobro con tarjeta de estos [renglones] del carrito sigue sin respuesta? */
-    fun hayDudaDe(renglones: Set<String>): Boolean = dudasDe(renglones).isNotEmpty()
+    /** hz:83064746:D5: ¿algún cobro con tarjeta de esa [venta] de mostrador sigue sin respuesta? */
+    fun hayDudaDe(venta: String): Boolean = dudasDe(setOf(venta)).isNotEmpty()
 
-    /** hz:83064746:D5: ¿una tarjeta mandada antes de [antesDeMs] ya pagó alguno de estos [renglones]? Lo pregunta quien va a recibir otro pago. */
-    fun yaLosPagoUnaTarjeta(renglones: Set<String>, antesDeMs: Long): Boolean =
-        renglones.any { r -> carritosGuardados?.cobradoEn(listOf(r))?.let { it < antesDeMs } == true }
+    /** 🔴 DINERO. hz:83064746:D5: cuándo salió la tarjeta que YA pagó esa [venta] sin que su cobro lo aplicara; null = se puede cobrar. */
+    fun ventaCobradaEn(venta: String): Long? = VentasCobradasConTarjeta.en(secureStorage.ventasCobradasConTarjetaJson, venta)
+
+    /** Lo mismo como sí o no: es lo que consulta quien va a recibir un pago (y lo que contesta «no» en un doble de prueba relajado). */
+    fun ventaYaCobrada(venta: String): Boolean = ventaCobradaEn(venta) != null
 
     /**
-     * 🔴 DINERO. hz:83064746:D5: le pregunta al SERVIDOR cómo terminaron esos cobros, ANTES de volver a cobrar esos renglones. Quien salió con
-     * «queda pendiente» ya no tiene pantalla que pregunte: sin esto la caja no se enteraba de que la terminal aprobó y ofrecía cobrar
-     * otra vez en efectivo (visto en la tableta, 17-dic). Lo que sí pasó marca su carrito; lo que no, se suelta; sin respuesta, sigue en duda.
+     * 🔴 DINERO. hz:83064746:D5: le pregunta al SERVIDOR cómo terminaron los cobros de esas [ventas], ANTES de volver a cobrarlas. Quien salió
+     * con «queda pendiente» ya no tiene pantalla que pregunte: sin esto la caja no se enteraba de que la terminal aprobó y ofrecía cobrar
+     * otra vez en efectivo (visto en la tableta, 17-dic). Lo que sí pasó marca su venta; lo que no, se suelta; sin respuesta, sigue en duda.
      */
-    suspend fun revisarDudasDe(renglones: Set<String>): Unit = kotlinx.coroutines.coroutineScope {
-        dudasDe(renglones).forEach { launch { resolveOutcome(it, enSegundoPlano = true) } }
+    suspend fun revisarDudasDe(ventas: Set<String>): Unit = kotlinx.coroutines.coroutineScope {
+        dudasDe(ventas).forEach { launch { resolveOutcome(it, enSegundoPlano = true) } }
     }
 
     /**
@@ -690,11 +692,11 @@ class TerminalPaymentService @Inject constructor(
     var antesDelProximoEnvio: ((String) -> Boolean)? = null
 
     /**
-     * hz:83064746:D5: los renglones del carrito que cobra el próximo envío (se usan una vez, igual que [antesDelProximoEnvio]). Se guardan
-     * con el cobro: si pasa, aunque sea tarde o tras reiniciar la app, su carrito queda marcado «ya se cobró».
+     * 🔴 hz:83064746:D5: la venta de mostrador que cobra el próximo envío (la llave del carrito; se usa una vez, igual que
+     * [antesDelProximoEnvio]). Viaja en su contexto: si la tarjeta pasa, aunque sea tarde, esa venta ya no se cobra otra vez.
      */
     @Volatile
-    var renglonesDelProximoEnvio: List<String> = emptyList()
+    var ventaDelProximoEnvio: String? = null
 
     suspend fun sendPaymentToTerminal(
         terminalId: String,
@@ -726,8 +728,8 @@ class TerminalPaymentService @Inject constructor(
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
-        val renglones = renglonesDelProximoEnvio
-        renglonesDelProximoEnvio = emptyList()
+        val ventaLocal = ventaDelProximoEnvio
+        ventaDelProximoEnvio = null
         // 🔴 Founder, 25-sep: sólo espera la MISMA venta. El pendiente de OTRA venta ya no frena este cobro
         // (la pantalla lo avisa); al de esta venta, sí: consultar y declarar, como siempre.
         pendienteDeLaVenta(orderId)?.let { return TerminalPaymentResult.Undetermined(CardChargeDecision.UNDETERMINED_MESSAGE, it, inherited = true) }
@@ -742,7 +744,7 @@ class TerminalPaymentService @Inject constructor(
             .put("amountCents", amountCents).put("tipCents", tipCents)
             .put("creadoEn", System.currentTimeMillis())
             .apply {
-                if (renglones.isNotEmpty()) put("renglones", org.json.JSONArray(renglones))
+                ventaLocal?.let { put("ventaLocal", it) }
                 deLaBandeja?.let {
                     put(BANDEJA_SALDO, it.saldoAntesCents).put(BANDEJA_FOLIO, it.esFolio)
                     if (it.fueraDeLaBandeja) put(BANDEJA_FUERA, true)

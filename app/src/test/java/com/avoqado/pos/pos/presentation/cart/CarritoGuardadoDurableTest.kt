@@ -3,6 +3,8 @@ package com.avoqado.pos.pos.presentation.cart
 import com.avoqado.pos.pos.data.SavedCartsRepository
 import com.avoqado.pos.pos.data.model.SavedCart
 import com.avoqado.pos.pos.data.model.SavedCartItem
+import com.avoqado.pos.payment.domain.PendientesDeTarjeta
+import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import org.junit.Assert.*
 import org.junit.Test
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -359,93 +361,156 @@ class CarritoGuardadoDurableTest {
         assertEquals(total, otra.cartState.value.totalCents)
     }
 
-    // ── hz:83064746:D5: la tarjeta se aprobó TARDE, con la cajera ya fuera del cobro. Ese carrito no se cobra dos veces. ──
+    // ── hz:83064746:D5: la tarjeta se aprobó TARDE, con la cajera ya fuera del cobro. Esa VENTA no se cobra dos veces. ──
 
-    private fun CartViewModel.renglones() = cartState.value.items.map { it.id }.toSet()
+    /** El disco de los cobros con tarjeta (la lógica pura de producción) y el servicio REAL encima, como en la tableta. */
+    private class Tarjetas(ss: com.avoqado.pos.core.data.local.SecureStorage) {
+        var pendientes: String? = null
+        var ventas: String? = null
+        val servicio: com.avoqado.pos.payment.data.TerminalPaymentService
+        init {
+            io.mockk.every { ss.pendingCardChargesJson } answers { pendientes }
+            io.mockk.every { ss.ventasCobradasConTarjetaJson } answers { ventas }
+            io.mockk.every { ss.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
+                pendientes = PendientesDeTarjeta.agregar(pendientes, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+                PendientesDeTarjeta.ventaDe(thirdArg())?.let {
+                    ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), it, PendientesDeTarjeta.creadoEn(thirdArg()) ?: arg(3))
+                }
+                true
+            }
+            io.mockk.every { ss.removePendingCardCharge(any()) } answers { pendientes = PendientesDeTarjeta.quitar(pendientes, firstArg()) }
+            io.mockk.every { ss.olvidarVentaCobrada(any()) } answers { ventas = VentasCobradasConTarjeta.quitar(ventas, firstArg()); true }
+            servicio = com.avoqado.pos.payment.data.TerminalPaymentService(ss, okhttp3.OkHttpClient())
+        }
+
+        /** La cajera mandó la tarjeta de esa [venta] y salió con «queda pendiente». */
+        fun mandada(id: String, venta: String, en: Long = 1_000L) {
+            pendientes = PendientesDeTarjeta.agregar(pendientes, id, null,
+                org.json.JSONObject().put("requestId", id).put("ventaLocal", venta).put("creadoEn", en).toString())
+        }
+
+        fun aprobadaTarde(id: String) =
+            assertTrue(servicio.aplicarDesenlaceTardio(id, com.avoqado.pos.payment.domain.CardChargeOutcome.Charged("pay-$id")))
+    }
+
+    private fun arnes() = CartPromotionTest().apply { setup() }
+    private fun CartPromotionTest.conTarjetas(repo: SavedCartsRepository, t: Tarjetas = Tarjetas(secureStorage)) =
+        t to createViewModel(repo, terminal = t.servicio)
+    private fun CartViewModel.venta() = cartState.value.llaveParaLaMaquina
 
     @Test
-    fun `D5 el carrito que la tarjeta ya pago no se restaura ni confirmando, tampoco tras reiniciar`() {
+    fun `D5 la venta que la tarjeta pago tarde no se restaura ni confirmando, guardada antes o despues y tras reiniciar`() {
         val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val vm = createViewModel(repo)
+        val arnes = arnes()
+        val (t, vm) = arnes.conTarjetas(repo)
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        val pagados = vm.renglones()
+        t.mandada("r1", vm.venta())
+        assertTrue(vm.saveCurrentCart()) // guardada ANTES de que se apruebe
+        vm.addCustomAmount(name = "Pan", amountCents = 900)
+        t.mandada("r2", vm.venta())
+        t.aprobadaTarde("r2")
+        assertTrue(vm.saveCurrentCart()) // guardada DESPUÉS
+        vm.addCustomAmount(name = "Otra venta", amountCents = 700)
         assertTrue(vm.saveCurrentCart())
-        vm.addCustomAmount(name = "Otra venta", amountCents = 900)
-        assertTrue(vm.saveCurrentCart())
-
-        assertTrue(repo.marcarCobrados(pagados, enMs = 1_000L))
+        t.aprobadaTarde("r1")
 
         val tras = SavedCartsRepository(prefs.reiniciarProceso().context)
-        val (ajeno, pagado) = tras.savedCarts.value
-        assertEquals(1_000L, pagado.cobradoConTarjetaEn)
-        assertNull("la otra venta no está cobrada", ajeno.cobradoConTarjetaEn)
-        val otra = createViewModel(tras)
-        for (confirmado in listOf(false, true)) {
-            assertEquals(Restauracion.YaCobrado(1_000L), otra.restoreSavedCart(pagado, confirmado = confirmado))
+        val otra = arnes.createViewModel(tras, terminal = t.servicio)
+        val (ajena, despues, antes) = tras.savedCarts.value
+        for (copia in listOf(antes, despues)) for (confirmado in listOf(false, true)) {
+            assertEquals(Restauracion.YaCobrado(1_000L), otra.restoreSavedCart(copia, confirmado = confirmado))
             assertTrue(otra.cartState.value.isEmpty)
         }
-        assertEquals(Restauracion.Hecha, otra.restoreSavedCart(ajeno))
+        assertEquals("la otra venta no se cobró", Restauracion.Hecha, otra.restoreSavedCart(ajena))
     }
 
     @Test
-    fun `D5 guardar el carrito DESPUES de que la tarjeta paso tambien nace cobrado`() {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val vm = createViewModel(repo)
+    fun `D5 la venta en pantalla no vuelve a abrir el cobro ni se deja para despues, y otra venta con lo mismo si`() =
+        kotlinx.coroutines.test.runTest {
+            val (t, vm) = arnes().conTarjetas(SavedCartsRepository(PrefsDeDosCapas().context))
+            vm.addCustomAmount(name = "Agua", amountCents = 2500)
+            t.mandada("rechazada", vm.venta())
+            assertTrue(t.servicio.aplicarDesenlaceTardio("rechazada", com.avoqado.pos.payment.domain.CardChargeOutcome.NotCharged("Rechazada por el banco")))
+            assertNull("un rechazo no frena", vm.avisoDeYaCobrado())
+            t.mandada("r1", vm.venta())
+            t.aprobadaTarde("r1")
+            assertTrue(vm.avisoDeYaCobrado()!!.contains("ya se cobró con tarjeta"))
+            assertEquals(ResultadoPagarDespues.Error(vm.avisoDeYaCobrado()!!), vm.createPayLaterOrder("cliente-1"))
+            vm.clearCart()
+            vm.addCustomAmount(name = "Agua", amountCents = 2500)
+            assertNull("la misma mercancía en otra venta sí se cobra", vm.avisoDeYaCobrado())
+        }
+
+    @Test
+    fun `D5 Entendido y los 10 minutos solo quitan el aviso, la venta sigue pagada`() {
+        val (t, vm) = arnes().conTarjetas(SavedCartsRepository(PrefsDeDosCapas().context))
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        assertTrue(repo.marcarCobrados(vm.renglones(), enMs = 1_000L))
-        assertTrue(vm.saveCurrentCart())
-        assertEquals(1_000L, SavedCartsRepository(prefs.reiniciarProceso().context).savedCarts.value.single().cobradoConTarjetaEn)
+        t.mandada("r1", vm.venta(), en = System.currentTimeMillis() - 11 * 60_000) // salió hace 11 min
+        t.aprobadaTarde("r1")
+        t.servicio.reconocerCobro("r1") // «Entendido»
+        assertTrue(t.servicio.cobrosConTarjetaDelNegocio(null).isEmpty())
+        assertNotNull(vm.yaCobradoConTarjeta())
     }
 
     @Test
-    fun `D5 el carrito en pantalla que la tarjeta ya pago no vuelve a abrir el cobro`() {
+    fun `D5 el saldo de una venta partida es la misma venta, y al terminarla la siguiente es otra`() {
         val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val vm = createViewModel(repo)
-        vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        assertNull(vm.yaCobradoConTarjeta())
-        repo.marcarCobrados(vm.renglones(), enMs = 1_000L)
-        assertEquals(1_000L, vm.yaCobradoConTarjeta())
-        vm.clearCart()
-        vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        assertNull("la misma mercancía en otra venta sí se cobra", vm.yaCobradoConTarjeta())
-    }
-
-    @Test
-    fun `D5 el saldo de una venta partida se sigue cobrando`() {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val vm = createViewModel(repo)
+        val (t, vm) = arnes().conTarjetas(repo)
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
         vm.addCustomAmount(name = "Pan", amountCents = 1000)
-        val agua = vm.cartState.value.items.first { it.name == "Agua" }.id
-        repo.marcarCobrados(setOf(agua), enMs = 1_000L) // «Por producto»: la tarjeta pagó el agua, a tiempo
-        vm.aplicarCobroConfirmado("BYPRODUCT", setOf(agua), remainingBalanceCents = 1000)
+        val venta = vm.venta()
+        assertTrue(vm.saveCurrentCart())
+        vm.restoreSavedCart(repo.savedCarts.value.single())
+        assertEquals("restaurar no abre otra venta", venta, vm.venta())
+        vm.aplicarCobroConfirmado(null, emptySet(), remainingBalanceCents = 1500) // abono A, aplicado por su cobro
+        assertEquals("el saldo sigue siendo esa venta", venta, vm.venta())
         assertNull(vm.yaCobradoConTarjeta())
-        assertEquals(1000, vm.cartState.value.totalCents)
+        t.mandada("rB", venta)
+        t.aprobadaTarde("rB") // abono B: la cajera ya se había ido
+        assertNotNull("C no se cobra encima de B", vm.avisoDeYaCobrado())
+
+        vm.aplicarCobroConfirmado(null, emptySet(), remainingBalanceCents = 0)
+        assertNotEquals("la venta siguiente es otra", venta, vm.venta())
+        vm.addCustomAmount(name = "Café", amountCents = 3000)
+        assertNull(vm.avisoDeYaCobrado())
+    }
+
+    @Test
+    fun `D5 la venta que vuelve de la tarjeta de regalo es la misma`() {
+        val (t, vm) = arnes().conTarjetas(SavedCartsRepository(PrefsDeDosCapas().context))
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val venta = vm.venta()
+        val foto = vm.fotoDeLaVenta()
+        vm.clearCart()
+        assertTrue(vm.restaurarFoto(foto))
+        assertEquals(venta, vm.venta())
+        t.mandada("r1", venta)
+        t.aprobadaTarde("r1")
+        assertNotNull(vm.avisoDeYaCobrado())
     }
 
     @Test
     fun `D5 guardado con la tarjeta todavia en duda avisa al restaurarlo`() {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val arnes = CartPromotionTest().apply { setup() }
-        val vm = arnes.createViewModel(repo)
+        val repo = SavedCartsRepository(PrefsDeDosCapas().context)
+        val (t, vm) = arnes().conTarjetas(repo)
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        val contexto = org.json.JSONObject().put("requestId", "r1").put("creadoEn", 1_000L)
-            .put("renglones", org.json.JSONArray(vm.renglones()))
-        io.mockk.every { arnes.secureStorage.pendingCardChargesJson } returns
-            com.avoqado.pos.payment.domain.PendientesDeTarjeta.agregar(null, "r1", null, contexto.toString())
+        t.mandada("r1", vm.venta())
         assertTrue(vm.saveCurrentCart())
         assertEquals(Restauracion.PideConfirmacion(1_000L), vm.restoreSavedCart(repo.savedCarts.value.single()))
     }
 
     @Test
-    fun `D5 cobrar un carrito en duda pregunta primero y encuentra lo aprobado tarde`() = kotlinx.coroutines.test.runTest {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+    fun `D5 cobrar una venta en duda pregunta primero y encuentra lo aprobado tarde`() = kotlinx.coroutines.test.runTest {
         val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
-        val vm = CartPromotionTest().apply { setup() }.createViewModel(repo, terminal = terminal)
+        val vm = arnes().createViewModel(SavedCartsRepository(PrefsDeDosCapas().context), terminal = terminal)
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val venta = vm.venta()
         assertFalse("sin duda no hay espera", vm.tieneCobroEnDuda())
-        io.mockk.every { terminal.hayDudaDe(vm.renglones()) } returns true
-        io.mockk.coEvery { terminal.revisarDudasDe(vm.renglones()) } answers { repo.marcarCobrados(vm.renglones(), enMs = 1_000L); Unit }
+        io.mockk.every { terminal.hayDudaDe(venta) } returns true
+        io.mockk.every { terminal.ventaCobradaEn(venta) } returns 1_000L
+        io.mockk.coEvery { terminal.revisarDudasDe(setOf(venta)) } answers {
+            io.mockk.every { terminal.ventaYaCobrada(venta) } returns true; Unit
+        }
         assertTrue(vm.tieneCobroEnDuda())
         vm.revisarCobroEnDuda()
         assertEquals(1_000L, vm.yaCobradoConTarjeta())
@@ -455,7 +520,7 @@ class CarritoGuardadoDurableTest {
     fun `D5 con el SERVIDOR mudo la caja espera 5 segundos y no mas`() = kotlinx.coroutines.test.runTest {
         val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
         io.mockk.coEvery { terminal.revisarDudasDe(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
-        val vm = CartPromotionTest().apply { setup() }.createViewModel(SavedCartsRepository(PrefsDeDosCapas().context), terminal = terminal)
+        val vm = arnes().createViewModel(SavedCartsRepository(PrefsDeDosCapas().context), terminal = terminal)
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
         vm.revisarCobroEnDuda()
         assertEquals(5_000L, testScheduler.currentTime)
@@ -463,88 +528,16 @@ class CarritoGuardadoDurableTest {
     }
 
     @Test
-    fun `D5 al abrir Carritos guardados se pregunta por los que siguen en duda`() {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+    fun `D5 al abrir Carritos guardados se pregunta por sus ventas y la lista se vuelve a pintar`() {
+        val repo = SavedCartsRepository(PrefsDeDosCapas().context)
         val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
-        val vm = CartPromotionTest().apply { setup() }.createViewModel(repo, terminal = terminal)
+        val vm = arnes().createViewModel(repo, terminal = terminal)
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        val renglones = vm.renglones()
+        val venta = vm.venta()
         assertTrue(vm.saveCurrentCart())
         vm.revisarCarritosEnDuda()
-        io.mockk.coVerify(exactly = 1) { terminal.revisarDudasDe(renglones) }
-    }
-
-    // ── Codex r1 ──
-
-    @Test
-    fun `D5 r1-8 la mercancia nueva no se queda atrapada con la ya cobrada`() {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val vm = createViewModel(repo)
-        vm.addCustomAmount(name = "Café", amountCents = 2500)
-        val cafe = vm.renglones().single()
-        vm.addCustomAmount(name = "Pan", amountCents = 1000) // después de salir con el cobro del café en duda
-        assertTrue(vm.saveCurrentCart())
-        repo.marcarCobrados(setOf(cafe), enMs = 1_000L)
-
-        assertNull("el pan nunca se cobró", repo.savedCarts.value.single().cobradoConTarjetaEn)
-        assertEquals(Restauracion.Hecha, vm.restoreSavedCart(repo.savedCarts.value.single()))
-        assertTrue("dice qué quitar", vm.avisoDeYaCobrado()!!.contains("«Café»"))
-        assertTrue(vm.avisoDeYaCobrado()!!.contains("Quítalo"))
-        vm.removeItem(cafe)
-        assertNull("ya sólo queda el pan", vm.avisoDeYaCobrado())
-
-        repo.marcarCobrados(vm.renglones(), enMs = 2_000L)
-        assertFalse("todo cobrado: no hay nada que rescatar", vm.avisoDeYaCobrado()!!.contains("Quítalo"))
-    }
-
-    @Test
-    fun `D5 r1-7 Restaurar de todos modos lee la copia de hoy, no la del aviso abierto`() {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val vm = createViewModel(repo)
-        vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        val renglones = vm.renglones()
-        assertTrue(vm.saveCurrentCart())
-        repo.marcarCobroIniciado(repo.savedCarts.value.single().id, 500L)
-        val laDelAviso = repo.savedCarts.value.single()
-        repo.marcarCobrados(renglones, enMs = 500L) // se aprueba con el aviso abierto
-        assertEquals(Restauracion.YaCobrado(500L), vm.restoreSavedCart(laDelAviso, confirmado = true))
-        assertTrue(vm.cartState.value.isEmpty)
-    }
-
-    @Test
-    fun `D5 r1-9 el tope nunca descarta lo recien aprobado ni lo que sigue guardado`() {
-        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
-        val vm = createViewModel(repo)
-        vm.addCustomAmount(name = "Café", amountCents = 2500)
-        val cafe = vm.renglones().single()
-        vm.addCustomAmount(name = "Pan", amountCents = 1000)
-        val pan = (vm.renglones() - cafe).single()
-        assertTrue(vm.saveCurrentCart())
-        repo.marcarCobrados(setOf(cafe), enMs = 1L) // pagado a medias: sigue guardado
-        repo.marcarCobrados((1..600).map { "venta-$it" }.toSet(), enMs = 9_000L)
-        repo.marcarCobrados(setOf("tardio"), enMs = 2L) // una tarjeta de hace horas se confirma hasta ahora
-        val tras = SavedCartsRepository(prefs.reiniciarProceso().context)
-        assertEquals(1L, tras.cobradoEn(listOf(cafe)))
-        assertEquals(2L, tras.cobradoEn(listOf("tardio")))
-        assertNull("lo viejo sí se olvida", tras.cobradoEn(listOf("venta-1")))
-        tras.marcarCobrados(setOf(pan), enMs = 3L)
-        assertEquals(1L, tras.savedCarts.value.single().cobradoConTarjetaEn)
-    }
-
-    @Test
-    fun `D5 r1-4 un carrito de una version anterior recibe su renglon al abrir y lo conserva`() {
-        val prefs = PrefsDeDosCapas()
-        val vm = createViewModel(SavedCartsRepository(prefs.context))
-        vm.addCustomAmount(name = "Agua", amountCents = 2500)
-        assertTrue(vm.saveCurrentCart())
-        val viejo = prefs.context.getSharedPreferences("saved_carts", 0)
-        viejo.edit().putString("carts", viejo.getString("carts", null)!!.replace(Regex("\"lineId\":\"[^\"]+\""), "\"lineId\":null")).commit()
-
-        fun PrefsDeDosCapas.renglon() = SavedCartsRepository(context).savedCarts.value.single().items.single().lineId
-        val actualizada = prefs.reiniciarProceso()
-        val primero = actualizada.renglon()
-        org.junit.Assert.assertNotNull(primero)
-        assertEquals("el mismo en cada apertura", primero, actualizada.reiniciarProceso().renglon())
+        io.mockk.coVerify(exactly = 1) { terminal.revisarDudasDe(setOf(venta)) }
+        assertEquals(1, vm.revisionDeTarjetas.value)
     }
 
     @Test

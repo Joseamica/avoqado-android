@@ -224,6 +224,10 @@ const val PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS = 8_000L
 const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
     "No se sabe si el pago entró. Toca «Reintentar» con conexión: si ya había entrado, no se cobra otra vez."
 
+/** hz:83064746:D5: una tarjeta anterior de esta venta se aprobó con el cobro abierto. */
+const val VENTA_YA_PAGADA_CON_TARJETA =
+    "El cobro anterior con tarjeta sí pasó. No recibas otro pago: busca la venta en Ventas y, si falta una parte, cóbrala desde Pedidos."
+
 /** Mismo texto en iOS (`AreaTicketPaymentError.ventaConAbono`) y en «Vaciar» (D5, 20-oct). */
 const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su saldo pendiente para terminarla."
 
@@ -4690,6 +4694,8 @@ class PaymentFlowViewModel @Inject constructor(
             return DesenlaceDeCobro.NoSalio(com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA).also { resultadoDeSaldo.value = it }
         }
         if (bloqueoDeEntregaDeSaldo()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR).also { resultadoDeSaldo.value = it }
+        // 🔴 hz:83064746:D5: también con saldo de una tarjeta de regalo.
+        if (ventaYaPagadaConTarjeta()) return DesenlaceDeCobro.NoSalio(VENTA_YA_PAGADA_CON_TARJETA).also { resultadoDeSaldo.value = it }
         if (preparacionDeMesa.value.pagos.isNotEmpty() || preparacionDeMesa.value.intento != null) {
             return DesenlaceDeCobro.NoSalio("Quita los pagos preparados antes de canjear una tarjeta de regalo.")
                 .also { resultadoDeSaldo.value = it }
@@ -4890,23 +4896,22 @@ class PaymentFlowViewModel @Inject constructor(
     }
     private fun bloqueoDeEntregaDeSaldo(): Boolean = aperturaInvalidadaPorFoto || (!desdeCuentasDeSaldo && mesaDelCobro == null &&
         SolicitudesDeTarjeta.reservas(secureStorage.giftCardRequestsJson).any { it.venueId == secureStorage.venueId })
-    /** hz:83064746:D5: renglones de esta venta que al abrir el cobro no constaban pagados con tarjeta, y cuándo se abrió. */
-    private var renglonesSinPagar: Set<String> = emptySet()
-    private var cobroAbiertoEn = 0L
+    /** hz:83064746:D5: la venta de mostrador de este cobro (la llave del carrito); null en mesas. */
+    private var ventaDelCobro: String? = null
 
     /**
-     * 🔴 DINERO. hz:83064746:D5: la tarjeta que ya se había mandado por esta venta se aprobó con este cobro abierto: no se recibe otro pago.
-     * Lo que ya constaba al abrir (el saldo de una venta partida) y lo que pague este mismo cobro no cuentan.
+     * 🔴 DINERO. hz:83064746:D5: una tarjeta mandada antes por esta venta se aprobó y nadie la aplicó (la cajera ya se había ido de ese
+     * cobro): no se recibe otro pago, con ninguna forma. Los pagos de este mismo cobro no cuentan: al aplicarlos salen de la lista.
      */
-    private fun yaLaPagoOtraTarjeta(): Boolean {
-        if (!terminalPaymentService.yaLosPagoUnaTarjeta(renglonesSinPagar, cobroAbiertoEn)) return false
-        _state.value = PaymentFlowState.Error("El cobro anterior con tarjeta sí pasó: esta venta ya está pagada. No recibas otro pago; " +
-            "búscala en Ventas.", PaymentErrorSource.RECHAZADO, sinReintentar = true) // gris, «No se cobró» y «Volver al carrito»
-        return true
-    }
+    private fun ventaYaPagadaConTarjeta(): Boolean = ventaDelCobro?.let(terminalPaymentService::ventaYaCobrada) == true
 
     private fun bloqueoDelSaldoActual(): Boolean {
-        if (yaLaPagoOtraTarjeta()) return true
+        if (ventaYaPagadaConTarjeta()) {
+            // Gris y sin reintentar: lo único es «Volver al carrito», donde «Cobrar» dice lo mismo.
+            _state.value = PaymentFlowState.Error(VENTA_YA_PAGADA_CON_TARJETA, PaymentErrorSource.RECHAZADO, sinReintentar = true,
+                titulo = "Esta venta ya se cobró")
+            return true
+        }
         if (bloqueoDeEntregaDeSaldo()) {
             _state.value = PaymentFlowState.Error(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR, PaymentErrorSource.SERVER)
             return true
@@ -5088,9 +5093,7 @@ class PaymentFlowViewModel @Inject constructor(
             tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
         }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
-        cobroAbiertoEn = System.currentTimeMillis()
-        renglonesSinPagar = if (mesaDelCobro != null) emptySet()
-            else cart.items.map { it.id }.filterNot { terminalPaymentService.yaLosPagoUnaTarjeta(setOf(it), cobroAbiertoEn) }.toSet()
+        ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
         nombreDelNegocioDelCobro = secureStorage.venueName ?: "Avoqado"
         nombreDeLaSesionDelCobro = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim()
             .ifEmpty { secureStorage.userEmail.orEmpty() }.takeIf { it.isNotBlank() }
@@ -6681,9 +6684,7 @@ class PaymentFlowViewModel @Inject constructor(
                     cartState = venta.copy(intentoConTarjeta = true)
                     onIntentoConTarjeta(venta.identidadDeVenta)
                 }
-                // hz:83064746:D5: los renglones de la venta de esta tarjeta, por si se aprueba cuando la cajera ya se fue de aquí. Todos,
-                // aunque pague sólo una parte: lo que falte sigue en SU orden (Pedidos), no en el carrito.
-                if (mesaDelCobro == null) terminalPaymentService.renglonesDelProximoEnvio = cartState?.items?.map { it.id }.orEmpty()
+                terminalPaymentService.ventaDelProximoEnvio = ventaDelCobro
                 val terminalResult = terminalPaymentService.sendPaymentToTerminal(
                     terminalId = terminalId,
                     amountCents = currentBaseAmount(),
@@ -8383,7 +8384,7 @@ class PaymentFlowViewModel @Inject constructor(
         undeterminedRequestId = null // el desenlace ya consta
         // H2: ESTE flujo lo aplica como SU pago: la entrada (marcada por la consulta que lo probó) sale de la lista, sin
         // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro.
-        charged.requestId?.takeIf { it.isNotBlank() }?.let { terminalPaymentService.reconocerCobro(it) }
+        charged.requestId?.takeIf { it.isNotBlank() }?.let { terminalPaymentService.adoptarCobro(it) }
         lastPaymentId = charged.paymentId
         lastReceiptAccessKey = charged.receiptAccessKey
         lastReceiptUrl = charged.receiptUrl
