@@ -30,7 +30,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -72,7 +71,6 @@ class AvisoDeCitaAntesDeCobrarTest {
     private val roles = mockk<RoleManager>(relaxed = true)
     private val cancelaciones = mockk<CancelacionDeCobroCoordinator>(relaxed = true)
     private val porCancelar = MutableStateFlow<List<IntencionDeCancelarCobro>>(emptyList())
-    private val cancelandoAhora = MutableStateFlow<Set<String>>(emptySet())
     private var aperturas = 0
 
     /** La respuesta de la revisión, cuando la prueba la suelte. */
@@ -93,7 +91,6 @@ class AvisoDeCitaAntesDeCobrarTest {
         every { roles.canCompOrders } returns true
         every { roles.canApproveDiscounts } returns true
         every { cancelaciones.pendientes } returns porCancelar
-        every { cancelaciones.enCurso } returns cancelandoAhora
         coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } coAnswers { respuesta.await() }
         vm = PaymentFlowViewModel(
             orderRepository = ordenes,
@@ -267,35 +264,14 @@ class AvisoDeCitaAntesDeCobrarTest {
         noSePregunto()
     }
 
+    /**
+     * Decisión A (17-dic, Codex r4): si la cuenta que estorba es la de una venta que esta caja está cancelando en ese momento, el aviso
+     * sale igual. Es cierto en ese instante, no mueve dinero y la cajera vuelve a cobrar con un toque; callarlo trajo 4 rondas de huecos.
+     */
     @Test
-    fun `P1 pregunta cuando esta caja termina de cancelar, para no ver su propia venta a medio borrar`() = runTest {
-        cancelandoAhora.value = setOf("c1")
-        abrir(clase)
-        advanceTimeBy(6_000)
-        noSePregunto()
-        assertTrue("el cobro no espera", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
-
-        cancelandoAhora.value = emptySet() // se canceló o no se pudo: el SERVIDOR dice cómo quedó
-        respuesta.complete(no)
-        advanceUntilIdle()
-        assertEquals(aviso, vm.state.value)
-    }
-
-    @Test
-    fun `si la cancelacion no termina en 10 s se cobra como siempre`() = runTest {
-        cancelandoAhora.value = setOf("c1")
-        abrir(clase)
-        advanceTimeBy(10_001)
-        cancelandoAhora.value = emptySet()
-        respuesta.complete(no)
-        advanceUntilIdle()
-        assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
-    }
-
-    @Test
-    fun `una cancelacion que ya fallo y espera su siguiente intento no calla el aviso`() = runTest {
+    fun `una cancelacion de esta caja en curso no calla el aviso (aceptado)`() = runTest {
         porCancelar.value = listOf(
-            IntencionDeCancelarCobro(id = "c1", venueId = "venue-1", orderId = laOtraCuenta, borrarOrden = true, creadaEn = 0L, intentos = 1),
+            IntencionDeCancelarCobro(id = "c1", venueId = "venue-1", orderId = laOtraCuenta, borrarOrden = true, creadaEn = 0L, intentos = 0),
         )
         abrir(clase)
         respuesta.complete(no)

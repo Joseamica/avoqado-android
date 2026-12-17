@@ -4648,7 +4648,7 @@ class PaymentFlowViewModel @Inject constructor(
         filaDeSaldo.value = fila
         if (!fila.habilitada || !tarjeta.tarjeta.usable || venueDelSaldo != secureStorage.venueId) return false
         // D7 v18: [desde] es el número de antes del refresco; si la cajera tocó otra forma mientras tanto, la preselección no se abre.
-        if (desde != generacionDeToques || isProcessingPayment) return false
+        if (desde != generacionDeToques || isProcessingPayment || cerradoPorElTotal) return false
         toqueDeLaCajera()
         onAbrir(tarjeta)
         return true
@@ -5355,12 +5355,9 @@ class PaymentFlowViewModel @Inject constructor(
         if (connectivityMonitor?.isFullyConnected == false) return
         val venta = ventaEnCurso
         revisionDeLaCita = viewModelScope.launch {
-            val motivo = kotlinx.coroutines.withTimeoutOrNull(OrderRepository.ESPERA_DE_LA_REVISION_MS) {
-                // La cuenta que estorba puede ser la de una venta que esta caja está cancelando AHORA: se pregunta cuando termine. Si no
-                // se pudo borrar (sin permiso, terminal muda), esa corrida termina igual y el aviso es cierto.
-                cancelacionDeCobro.enCurso.firstOrNull { it.isEmpty() }
-                orderRepository.motivoParaNoCobrarLaCita(reserva)
-            } ?: return@launch
+            // Si la cuenta que estorba es la de una venta que esta caja está cancelando en este momento, el aviso es cierto en ese
+            // instante y la cajera vuelve a cobrar en cuanto termine: no se filtra (decisión A del 17-dic, ver la promesa).
+            val motivo = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
             val estado = _state.value
             val sinElegir = estado is PaymentFlowState.CollectingRating || estado is PaymentFlowState.CollectingTip ||
                 estado is PaymentFlowState.SelectingPaymentMethod

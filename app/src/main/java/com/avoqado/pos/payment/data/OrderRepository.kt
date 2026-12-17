@@ -301,7 +301,7 @@ class OrderRepository @Inject constructor(
         private const val CODIGO_PRECIO_CAMBIADO = "ORDER_PRICE_CHANGED"
 
         /** hz:62375354:D2: pasado esto la cajera ya está cobrando; la revisión de la cita se cancela. */
-        internal const val ESPERA_DE_LA_REVISION_MS = 10_000L
+        private const val ESPERA_DE_LA_REVISION_MS = 10_000L
 
         /**
          * Los cambios de precio de un rechazo al crear la orden. PURA. Sólo un 409 ESTRUCTURADO (`code == "ORDER_PRICE_CHANGED"`,
