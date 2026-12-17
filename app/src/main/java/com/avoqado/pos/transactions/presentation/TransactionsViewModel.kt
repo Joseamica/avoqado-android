@@ -722,16 +722,17 @@ class TransactionsViewModel @Inject constructor(
     }
 
     fun manualRefresh() {
-        // Codex r4 #1: jalar la lista empieza otra tanda y despierta al pie aunque la página 1 vuelva igual.
-        busquedaConFiltro.reiniciar()
-        _ofrecerBuscarMas.value = false
-        _recargasAMano.value++
         viewModelScope.launch {
             _isManualRefreshing.value = true
             try {
                 gate.run(workInProgress = ::workInProgress, manual = true, block = ::refreshNow)
             } finally {
                 _isManualRefreshing.value = false
+                // Codex r4 #1: jalar la lista empieza otra tanda y despierta al pie aunque la página 1 vuelva igual. Va al
+                // terminar la recarga: antes, el pie pedía una página más de la lista vieja (visto en la SAMSUNG, 17-dic).
+                busquedaConFiltro.reiniciar()
+                _ofrecerBuscarMas.value = false
+                _recargasAMano.value++
             }
         }
     }
