@@ -1418,7 +1418,7 @@ private fun ItemsBody(
                                 style = MaterialTheme.typography.bodyMedium,
                             )
                             Text(
-                                text = "Cantidad seleccionada: ${refundQty[id] ?: item.quantity}",
+                                text = textoDelReabasto(item.weightQuantity, refundQty[id] ?: item.quantity),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1429,6 +1429,11 @@ private fun ItemsBody(
         }
     }
 }
+
+/** Una pesada es UN renglón de cantidad 1: al inventario regresan sus kilos, no «1» (hz:79185340:D1). */
+internal fun textoDelReabasto(kilos: Double?, piezas: Int): String =
+    kilos?.let { "Regresan ${com.avoqado.pos.pos.data.model.formatWeightKg(it)} kg" }
+        ?: "Cantidad seleccionada: $piezas"
 
 @Composable
 private fun QtyStepper(
