@@ -553,6 +553,11 @@ fun PaymentFlowScreen(
             }
         }
     }
+    // hz:62375354:D2 (Codex plan r1 #4): la cita ya se cobró en otra cuenta y con esta hoja todavía no se mandó nada: se quita, para que
+    // se vea «No se cobró» antes de confirmar el pago con la tarjeta de regalo.
+    val citaYaCobrada = (state as? PaymentFlowState.Error)?.source == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO &&
+        resultadoDeSaldo == null && !ocupadoDeSaldo
+    LaunchedEffect(citaYaCobrada) { if (citaYaCobrada) hojaDelSaldo = null }
     if (muestraSaldo && !hojaVigente && resultadoDeSaldo !is DesenlaceDeCobro.Cobrado) return
     if (hojaMostrada != null && hojaVigente) {
         val tarjeta = hojaMostrada.tarjeta

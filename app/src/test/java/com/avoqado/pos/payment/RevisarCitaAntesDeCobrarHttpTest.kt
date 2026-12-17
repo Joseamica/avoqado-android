@@ -30,13 +30,17 @@ class RevisarCitaAntesDeCobrarHttpTest {
     private lateinit var repository: OrderRepository
     private val secureStorage = mockk<SecureStorage>(relaxed = true)
     private val conexion = mockk<ConnectivityMonitor>(relaxed = true)
+    private var renovaciones = 0
 
     @Before
     fun setUp() {
         server = MockWebServer().apply { start() }
         every { secureStorage.venueId } returns "venue-1"
         every { secureStorage.accessToken } returns "token-1"
-        repository = OrderRepository(secureStorage, OkHttpClient.Builder().addInterceptor(ConnectivityInterceptor(conexion)).build())
+        repository = OrderRepository(
+            secureStorage,
+            OkHttpClient.Builder().addInterceptor(ConnectivityInterceptor(conexion)).authenticator { _, _ -> renovaciones++; null }.build(),
+        )
         repository.baseUrl = server.url("/api/v1").toString().trimEnd('/')
     }
 
@@ -77,12 +81,21 @@ class RevisarCitaAntesDeCobrarHttpTest {
     }
 
     @Test
-    fun `P1 sin respuesta se rinde sola y NO marca al SERVIDOR como caido - el cobro de esa venta sigue su camino de siempre`() {
+    fun `sin respuesta se rinde sola`() {
         val inicio = System.nanoTime()
         assertNull(revisar(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)))
         val ms = (System.nanoTime() - inicio) / 1_000_000
         assertTrue("tardó $ms ms", ms < 3_000)
+    }
+
+    @Test
+    fun `P1 su falla no le estorba al cobro - ni SERVIDOR caido ni renovar la sesion (Codex plan r1 #1 y #2)`() {
+        revisar(MockResponse().setSocketPolicy(SocketPolicy.DISCONNECT_AFTER_REQUEST))
+        revisar(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        revisar(MockResponse().setResponseCode(500))
+        revisar(MockResponse().setResponseCode(401))
         Thread.sleep(300) // la llamada cancelada termina en el hilo de OkHttp
         verify(exactly = 0) { conexion.reportServerError() }
+        assertEquals("un 401 no renueva la sesión", 0, renovaciones)
     }
 }

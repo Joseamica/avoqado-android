@@ -51,6 +51,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private val yaPagada = "Esta cita ya se pagó en la cuenta RES-1: no se cobra otra vez. Si vendes algo más, hazlo en una venta nueva."
+    private val regresalo = "Si ya recibiste el dinero, regrésaselo."
     private val aviso = PaymentFlowState.Error(yaPagada, PaymentErrorSource.RECHAZADO)
     private val yoga = CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Yoga", unitPrice = 10000)
     private val propina = CartItem(id = "l2", type = CartItemType.CustomAmount, name = "Importe", unitPrice = 10000)
@@ -142,7 +143,9 @@ class AvisoDeCitaAntesDeCobrarTest {
         vm.selectPaymentMethod(PaymentMethod.CASH)
         respuesta.complete(yaPagada)
         advanceUntilIdle()
-        assertEquals(aviso, vm.state.value)
+        assertTrue(vm.state.value is PaymentFlowState.Error)
+        // Con el importe recibido a medio teclear, el billete ya puede estar en la mano de la cajera.
+        assertEquals("$yaPagada $regresalo", (vm.state.value as PaymentFlowState.Error).message)
     }
 
     @Test
@@ -217,13 +220,30 @@ class AvisoDeCitaAntesDeCobrarTest {
         noSePregunto()
     }
 
+    private fun porCancelar(borraLaVenta: Boolean) =
+        IntencionDeCancelarCobro(id = "c1", requestId = "c1", venueId = "venue-1", terminalId = "t1", orderId = "orden-vieja", borrarOrden = borraLaVenta, creadaEn = 0L)
+
     @Test
-    fun `P1 mientras este aparato cancela una venta no se pregunta - la cuenta que veria el SERVIDOR puede ser esa`() = runTest {
-        porCancelar.value = listOf(mockk(relaxed = true))
+    fun `P1 mientras este aparato borra una venta cancelada espera - la cuenta que veria el SERVIDOR puede ser esa - y luego pregunta`() = runTest {
+        porCancelar.value = listOf(porCancelar(borraLaVenta = true))
         vm.startPaymentFlow(clase)
         advanceUntilIdle()
         noSePregunto()
         assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+
+        porCancelar.value = emptyList()
+        respuesta.complete(yaPagada)
+        advanceUntilIdle()
+        assertEquals(aviso, vm.state.value)
+    }
+
+    @Test
+    fun `una cancelacion que no borra ninguna venta no la detiene - Codex plan r1 #5`() = runTest {
+        porCancelar.value = listOf(porCancelar(borraLaVenta = false))
+        vm.startPaymentFlow(clase)
+        respuesta.complete(yaPagada)
+        advanceUntilIdle()
+        assertEquals(aviso, vm.state.value)
     }
 
     // MARK: - El rechazo que llega tarde (otra caja ganó en ese segundo)
@@ -242,7 +262,7 @@ class AvisoDeCitaAntesDeCobrarTest {
                 cobrar(metodo)
                 advanceUntilIdle()
                 // En efectivo la cajera ya tiene el billete en la mano; con tarjeta la terminal nunca llegó a pedirla.
-                val texto = if (metodo == PaymentMethod.CASH) "$yaPagada Si ya recibiste el dinero, regrésaselo." else yaPagada
+                val texto = if (metodo == PaymentMethod.CASH) "$yaPagada $regresalo" else yaPagada
                 assertEquals("$codigo · $metodo", PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO), vm.state.value)
             }
         }

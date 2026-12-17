@@ -5346,24 +5346,26 @@ class PaymentFlowViewModel @Inject constructor(
      * «Efectivo», recibía el billete y hasta el final se enteraba. Se pregunta al abrir el cobro y un «no» sale como «No se cobró».
      *
      * Corre aparte: el cobro no la espera. Se suelta en cuanto empieza un intento de cobro ([sessionIdempotencyKey], [cobrarConSaldo]),
-     * al salir o al empezar otra venta, porque desde ahí la cuenta que vería el SERVIDOR puede ser la de ESTA venta. Por lo mismo no se
-     * pregunta mientras este aparato termina de cancelar una venta. Quien decide de verdad es crear la venta.
+     * al salir o al empezar otra venta, porque desde ahí la cuenta que vería el SERVIDOR puede ser la de ESTA venta. Por lo mismo espera
+     * a que este aparato termine de borrar una venta cancelada. Quien decide de verdad es crear la venta.
      */
     private fun revisarLaCitaAntesDeCobrar(cart: CartState) {
         val reserva = cart.reservationId?.takeIf { it.isNotBlank() } ?: return
         if (createdOrderId != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return
-        if (connectivityMonitor?.isFullyConnected == false || cancelacionDeCobro.pendientes.value.isNotEmpty()) return
+        if (connectivityMonitor?.isFullyConnected == false) return
         val venta = ventaEnCurso
         revisionDeLaCita = viewModelScope.launch {
+            cancelacionDeCobro.pendientes.firstOrNull { p -> p.none { it.borrarOrden } } ?: return@launch
             val motivo = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
-            val sinCobrar = when (_state.value) {
+            val estado = _state.value
+            val sinCobrar = when (estado) {
                 is PaymentFlowState.CollectingRating, is PaymentFlowState.CollectingTip, is PaymentFlowState.SelectingPaymentMethod,
                 is PaymentFlowState.CollectingCashAmount, is PaymentFlowState.Confirming, is PaymentFlowState.SelectingTerminal -> true
                 else -> false
             }
             if (otraVenta(venta) || !sinCobrar || isProcessingPayment) return@launch
             Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
-            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO)
+            _state.value = noSeCobroLaCita(motivo, conDineroEnMano = estado is PaymentFlowState.CollectingCashAmount)
         }
     }
 
@@ -5375,12 +5377,13 @@ class PaymentFlowViewModel @Inject constructor(
     private fun errorAlCrearLaOrden(error: Throwable, conDineroEnMano: Boolean): PaymentFlowState.Error {
         val texto = error.message ?: "Error al crear la orden"
         val porLaCita = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo in CODIGOS_DE_CITA_YA_COBRADA
-        if (!porLaCita) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
-        return PaymentFlowState.Error(
-            message = if (conDineroEnMano) "$texto $REGRESA_EL_DINERO" else texto,
-            source = PaymentErrorSource.RECHAZADO,
-        )
+        return if (porLaCita) noSeCobroLaCita(texto, conDineroEnMano) else PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
     }
+
+    private fun noSeCobroLaCita(motivo: String, conDineroEnMano: Boolean) = PaymentFlowState.Error(
+        message = if (conDineroEnMano) "$motivo $REGRESA_EL_DINERO" else motivo,
+        source = PaymentErrorSource.RECHAZADO,
+    )
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
     private fun enterInitialState(amount: Int) {
