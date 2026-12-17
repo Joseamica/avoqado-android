@@ -24,6 +24,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.net.UnknownHostException
+import java.time.Instant
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -45,8 +46,17 @@ class TransactionRepositoryRecargaSolaTest {
     private val enCurso = AtomicInteger(0)
     private val maximoAlMismoTiempo = AtomicInteger(0)
 
-    /** Lo que contesta el servidor a cada página (ids por página) y cuántas páginas hay. */
-    private var paginas: Map<Int, List<String>> = mapOf(1 to (1..20).map { "p$it" }, 2 to (21..40).map { "p$it" }, 3 to (41..60).map { "p$it" })
+    private data class Venta(val id: String, val createdAt: String)
+
+    /** La hora del cobro [n]: entre mayor, más viejo. */
+    private fun hora(n: Int): String = Instant.parse("2026-12-16T18:00:00.123Z").minusSeconds(60L * n).toString()
+
+    /** Los cobros del negocio, del más nuevo al más viejo; el servidor de prueba los pagina como el de verdad. */
+    @Volatile private var ventas: List<Venta> = (1..70).map { Venta("p$it", hora(it)) }
+
+    private fun cobraOtraCaja(cuantos: Int) {
+        ventas = (1..cuantos).map { Venta("nueva$it", hora(it - cuantos)) } + ventas
+    }
     private var retenerPagina1: CompletableDeferred<Unit>? = null
     private var codigoPagina1 = 200
     private var cuerpoDelError = ""
@@ -66,13 +76,17 @@ class TransactionRepositoryRecargaSolaTest {
                 val ahora = enCurso.incrementAndGet()
                 maximoAlMismoTiempo.accumulateAndGet(ahora) { a, b -> maxOf(a, b) }
                 try {
-                    val pagina = request.requestUrl!!.queryParameter("page")!!.toInt()
-                    if (pagina == 1) {
+                    val url = request.requestUrl!!
+                    val hasta = url.queryParameter("dateTo")?.let(Instant::parse)
+                    if (hasta == null) {
                         retenerPagina1?.let { runBlocking { it.await() } }
                         if (codigoPagina1 != 200) return MockResponse().setResponseCode(codigoPagina1).setBody(cuerpoDelError)
                     }
-                    val ids = paginas[pagina].orEmpty().joinToString(",") { """{"id":"$it"}""" }
-                    return MockResponse().setBody("""{"success":true,"data":[$ids],"meta":{"pageCount":${paginas.size}}}""")
+                    val tamano = url.queryParameter("pageSize")!!.toInt()
+                    val encontradas = ventas.filter { hasta == null || !Instant.parse(it.createdAt).isAfter(hasta) }
+                    val datos = encontradas.drop((url.queryParameter("page")!!.toInt() - 1) * tamano).take(tamano)
+                        .joinToString(",") { """{"id":"${it.id}","createdAt":"${it.createdAt}"}""" }
+                    return MockResponse().setBody("""{"success":true,"data":[$datos],"meta":{"pageCount":${(encontradas.size + tamano - 1) / tamano}}}""")
                 } finally {
                     enCurso.decrementAndGet()
                 }
@@ -82,7 +96,7 @@ class TransactionRepositoryRecargaSolaTest {
 
     @After fun apagar() = server.shutdown()
 
-    private fun paginaDe(request: RecordedRequest) = request.requestUrl!!.queryParameter("page")!!.toInt()
+    private fun esLaPrimera(request: RecordedRequest) = request.requestUrl!!.queryParameter("dateTo") == null
 
     private suspend fun tresPaginas() {
         assertTrue(repo.fetchTransactions(page = 1).isSuccess)
@@ -92,49 +106,41 @@ class TransactionRepositoryRecargaSolaTest {
     }
 
     @Test fun `r2-A - un Actualizar que falla no toca la paginacion`() = runBlocking<Unit> {
-        paginas = paginas + (4 to listOf("p61"))
         tresPaginas()
 
         sinRed = true
         assertTrue(repo.fetchTransactions(page = 1).isFailure)
 
         assertEquals(3, repo.paginasCargadas.value)
-        assertEquals(60, repo.transactions.value.size)
+        assertEquals(58, repo.transactions.value.size) // 20 + 19 + 19: cada una trae otra vez el último renglón
         assertTrue("sigue pudiendo cargar más", repo.canLoadMore())
         assertEquals(4, repo.getNextPage())
     }
 
-    @Test fun `D3 - si entra una venta de otra caja, la que se recorrio a la pagina 2 no sale dos veces`() = runBlocking<Unit> {
+    @Test fun `D3 - si otra caja cobra en medio, ningun cobro sale dos veces ni se salta`() = runBlocking<Unit> {
         assertTrue(repo.fetchTransactions(page = 1).isSuccess)
-        paginas = mapOf(1 to listOf("nueva") + (1..19).map { "p$it" }, 2 to (20..39).map { "p$it" }, 3 to listOf("p40"))
+        cobraOtraCaja(21) // más de una página: por número, la 2 traería una nueva y 19 repetidas
 
         assertTrue(repo.fetchTransactions(page = 2).isSuccess)
+        assertTrue(repo.fetchTransactions(page = 3).isSuccess)
 
-        assertEquals((1..39).map { "p$it" }, repo.transactions.value.map { it.id })
-        assertEquals(2, repo.paginasCargadas.value)
-    }
-
-    @Test fun `D3 - si la pagina siguiente solo trae repetidas, sigue hasta traer algo`() = runBlocking<Unit> {
-        assertTrue(repo.fetchTransactions(page = 1).isSuccess)
-        paginas = mapOf(1 to (1..20).map { "nueva$it" }, 2 to (1..20).map { "p$it" }, 3 to (21..40).map { "p$it" }, 4 to listOf("p41"))
-
-        assertTrue(repo.fetchTransactions(page = 2).isSuccess)
-
-        assertEquals((1..40).map { "p$it" }, repo.transactions.value.map { it.id })
-        assertEquals(listOf(1, 2, 3), pedidas.map(::paginaDe))
+        assertEquals((1..58).map { "p$it" }, repo.transactions.value.map { it.id })
         assertEquals(3, repo.paginasCargadas.value)
-        assertEquals(false, repo.isLoadingMore.value)
     }
 
-    @Test fun `D3 - si hasta la ultima pagina son repetidas, para`() = runBlocking<Unit> {
+    @Test fun `D3 - dos cobros del mismo instante en el corte salen los dos`() = runBlocking<Unit> {
+        ventas = (1..30).map { Venta("p$it", if (it == 21) hora(20) else hora(it)) }
         assertTrue(repo.fetchTransactions(page = 1).isSuccess)
-        paginas = mapOf(1 to (1..20).map { "nueva$it" }, 2 to (1..20).map { "p$it" })
-
         assertTrue(repo.fetchTransactions(page = 2).isSuccess)
+        assertEquals((1..30).map { "p$it" }, repo.transactions.value.map { it.id })
+        assertEquals("ya no hay más", false, repo.canLoadMore())
+    }
 
-        assertEquals(20, repo.transactions.value.size)
-        assertEquals(listOf(1, 2), pedidas.map(::paginaDe))
-        assertEquals(false, repo.canLoadMore())
+    @Test fun `D3 - con la busqueda puesta, lo que sigue tambien la lleva`() = runBlocking<Unit> {
+        assertTrue(repo.fetchTransactions(page = 1, search = "ana").isSuccess)
+        assertTrue(repo.fetchTransactions(page = 2, search = "ana").isSuccess)
+        assertEquals("ana", pedidas[1].requestUrl!!.queryParameter("search"))
+        assertEquals(hora(20), pedidas[1].requestUrl!!.queryParameter("dateTo"))
     }
 
     @Test fun `un reemplazo bueno de la pagina 1 regresa a una pagina`() = runBlocking<Unit> {
@@ -157,8 +163,8 @@ class TransactionRepositoryRecargaSolaTest {
 
         assertTrue(primera.await().isSuccess)
         assertTrue(siguiente.await().isSuccess)
-        assertEquals(listOf(1, 1, 2), pedidas.map(::paginaDe))
-        assertEquals(40, repo.transactions.value.size)
+        assertEquals(listOf(true, true, false), pedidas.map(::esLaPrimera))
+        assertEquals(39, repo.transactions.value.size)
         assertEquals(2, repo.paginasCargadas.value)
     }
 

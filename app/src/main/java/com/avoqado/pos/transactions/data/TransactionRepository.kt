@@ -152,6 +152,7 @@ class TransactionRepository @Inject constructor(
         consulta: ConsultaDeVentas,
     ): Result<Unit> {
         val page: Int
+        var hasta: String? = null
         if (pedida == 1) {
             page = 1
             // D22 (diseño r3 §A): `currentPage` y `hasMore` no cambian al EMPEZAR: sólo al reemplazar la lista con éxito.
@@ -159,14 +160,18 @@ class TransactionRepository @Inject constructor(
         } else {
             // La página siguiente de OTRA consulta no se pega a esta lista (D18); sin más, no hay nada que pedir.
             if (_consultaDeLaLista.value != consulta || !hasMore) return Result.success(Unit)
+            // D3 (hz:85cc037f): lo que sigue se pide desde el último renglón a la vista (`dateTo` lo incluye), no por número de
+            // página: si otra caja cobra en medio, el número se recorre, repite cobros y el POS se cerraba («Key … was already used»).
+            hasta = _transactions.value.lastOrNull()?.createdAt ?: return Result.success(Unit)
             page = currentPage + 1
             _isLoadingMore.value = true
         }
 
         return try {
             val urlBuilder = StringBuilder(
-                "$baseUrl/mobile/venues/$venueId/transactions?page=$page&pageSize=$pageSize",
+                "$baseUrl/mobile/venues/$venueId/transactions?page=1&pageSize=$pageSize",
             )
+            hasta?.let { urlBuilder.append("&dateTo=${URLEncoder.encode(it, "UTF-8")}") }
             if (!search.isNullOrBlank()) {
                 urlBuilder.append("&search=${URLEncoder.encode(search, "UTF-8")}")
             }
@@ -182,24 +187,18 @@ class TransactionRepository @Inject constructor(
 
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<TransactionsResponse>(body)
-                val antes = _transactions.value
                 if (page == 1) {
                     _transactions.value = result.data
                     _consultaDeLaLista.value = consulta
                     _falloDeCarga.value = null
                 } else {
                     if (_consultaDeLaLista.value != consulta) return Result.success(Unit)
-                    // D3: si otra caja cobró desde la página anterior, el servidor recorre la lista y repite renglones. Con el
-                    // mismo id dos veces, la lista de la pantalla truena («Key … was already used»).
-                    _transactions.value = (antes + result.data).distinctBy { it.id }
+                    // El último renglón vuelve a venir (y los de su mismo instante): con un id repetido la pantalla truena.
+                    _transactions.value = (_transactions.value + result.data).distinctBy { it.id }
                 }
                 currentPage = page
-                hasMore = result.meta?.let { page < it.pageCount } ?: false
+                hasMore = result.meta?.let { it.pageCount > 1 } ?: false // siempre se pide la primera de lo que falta
                 _paginasCargadas.value = currentPage
-                // D3: si todo venía repetido, el último renglón no cambia y la pantalla no volvería a pedir: se sigue de largo.
-                if (page > 1 && hasMore && _transactions.value.size == antes.size) {
-                    return cargar(pedida, search, enFondo, venueId, token, consulta)
-                }
                 Log.d("📦", "✅ Loaded ${result.data.size} transactions (page $page)")
                 Result.success(Unit)
             } else {

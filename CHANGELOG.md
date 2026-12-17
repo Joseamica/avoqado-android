@@ -72,8 +72,8 @@
 
 ### Fixed
 - **Ventas ya no se cierra al bajar la lista mientras otra caja cobra (ANDROID y WINDOWS, tarjeta hz:85cc037f:D3).** Si entraba una venta
-  de otra caja entre una página y la siguiente, un cobro llegaba repetido y el POS se cerraba. Ahora sale una sola vez, y si entran muchas
-  ventas la lista sigue bajando. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  de otra caja mientras se bajaba la lista, un cobro llegaba repetido y el POS se cerraba. Ahora lo que sigue se pide desde el último
+  cobro a la vista: no se repite ni se salta ninguno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · el paquete de clases ya no sale en la comanda (ANDROID y WINDOWS, tarjeta hz:3a184f5b:D7).** Un pedido con un
   paquete y algo que preparar imprime sólo lo que se prepara; si trae puros paquetes no sale papel.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
