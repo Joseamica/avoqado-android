@@ -513,6 +513,19 @@ class PartesDelPremioTest {
     }
 
     @Test
+    fun `D4 r9 sin la foto de la categoria la cuenta que puede quedar en 0 tampoco promete el sello`() {
+        // La regla da sello por categoría pero su foto pasó de 500 productos (null) y el café se movió a «Temporada»: la caja no lo
+        // reconoce, `ventaCalifica` da el beneficio de la duda y el 2×1 con «Café gratis» puede quedar en $0.
+        val porCategoria = ReglaDeSello(categoryIds = listOf("c-bebidas"), categoryProductIds = null)
+        val dosPorUno = carrito(
+            renglon("r1", "p-cafe", "c-temporada", precio = 2500).copy(promotionInstanceId = "promo-1"),
+            renglon("r2", "p-cafe", "c-temporada", precio = 2500).copy(promotionInstanceId = "promo-1"),
+        )
+        assertTrue("premisa: la caja le da el beneficio de la duda", ventaCalifica(porCategoria, dosPorUno.items))
+        assertNull(estaCompraAlEscanear(null, porCategoria, dosPorUno, premioCafeGratis, conCombo = false))
+    }
+
+    @Test
     fun `D4 el cafe gratis que deja la cuenta en 0 sin regla no promete el sello`() {
         val soloCafe = carrito(renglon("r1", "p-cafe", precio = 4500))
         assertNull(estaCompraAlEscanear(null, null, soloCafe, premioCafeGratis, conCombo = false))

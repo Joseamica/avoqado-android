@@ -276,8 +276,8 @@ fun estaCompraAlEscanear(
  *    sello, lo deja en $0;
  *  - un descuento de la cuenta que cubre todo, o uno dirigido a todo lo que da sello.
  * Sin regla de qué da sello, «lo que da sello» es todo lo que cobra: desde hz:797e1cc9:D4 el SERVIDOR (D3) no sella una venta que
- * no cobra nada, haya o no regla. Una cuenta con renglones que ya no cobra nada, `true`; una cuenta vacía o, con regla, sin renglón que
- * dé sello, `false` (eso lo dice `ventaCalifica`).
+ * no cobra nada, haya o no regla. Una cuenta con renglones que ya no cobra nada, o que el premio y el descuento pueden dejar en $0, `true`
+ * (r9: antes de mirar la regla); una cuenta vacía o, con regla, sin renglón que dé sello, `false` (eso lo dice `ventaCalifica`).
  */
 fun puedeDejarSinSello(
     regla: ReglaDeSello?,
@@ -287,30 +287,10 @@ fun puedeDejarSinSello(
     descuentoCents: Int,
 ): Boolean {
     if (items.isNotEmpty() && items.none { !it.isCortesia && it.totalPrice > 0 }) return true
-    val sinRegla = regla == null || (regla.productIds.isEmpty() && regla.categoryIds.isEmpty())
-    val foto = regla?.categoryProductIds?.toSet()
-    val califican = items.filter { item ->
-        val productId = (item.type as? CartItemType.ProductItem)?.productId
-        !item.isCortesia && item.totalPrice > 0 && (
-            sinRegla || (productId != null && regla != null && (productId in regla.productIds ||
-                (item.categoryId != null && item.categoryId in regla.categoryIds) || (foto != null && productId in foto)))
-            )
-    }
-    if (califican.isEmpty()) return false
     // Codex D4 r1 #2: el carrito sólo resta el premio si lleva un producto (`CartState.premioAplica`); «Otro importe» o un vale no.
     val premio = premioOfrecido?.takeIf { items.any { it.type is CartItemType.ProductItem } }
 
     val escenarios = if (premio?.tipo == "FREE_PRODUCT") regaloDelPremio(premio, items) else null
-    if (premio?.tipo == "FREE_PRODUCT") {
-        if (escenarios == null) {
-            // No se sabe qué pieza regalará el SERVIDOR: si lo único que da sello es UNA unidad, podría ser esa.
-            if (califican.size == 1 && califican[0].totalPrice <= califican[0].unitPrice) return true
-        } else if (escenarios.any { regalo -> califican.all { (regalo[it.id] ?: 0) >= it.totalPrice } }) {
-            // Ronda 2, D5: basta UN escenario posible (un empate de piezas incluido) que deje en $0 todo lo que da sello.
-            return true
-        }
-    }
-
     val neto = items.sumOf { it.totalPrice.coerceAtLeast(0) }
     val deLaCuenta = when {
         premio == null -> 0
@@ -321,7 +301,28 @@ fun puedeDejarSinSello(
         items.any { it.promotionInstanceId != null } -> neto
         else -> items.filter { it.type is CartItemType.ProductItem }.maxOfOrNull { it.unitPrice } ?: 0
     }
+    // r9: si TODA la cuenta puede quedar en $0, no hay sello con regla o sin ella (aunque la caja no reconozca qué da sello).
     if (neto > 0 && descuentoCents + deLaCuenta >= neto) return true
+    val sinRegla = regla == null || (regla.productIds.isEmpty() && regla.categoryIds.isEmpty())
+    val foto = regla?.categoryProductIds?.toSet()
+    val califican = items.filter { item ->
+        val productId = (item.type as? CartItemType.ProductItem)?.productId
+        !item.isCortesia && item.totalPrice > 0 && (
+            sinRegla || (productId != null && regla != null && (productId in regla.productIds ||
+                (item.categoryId != null && item.categoryId in regla.categoryIds) || (foto != null && productId in foto)))
+            )
+    }
+    if (califican.isEmpty()) return false
+    if (premio?.tipo == "FREE_PRODUCT") {
+        if (escenarios == null) {
+            // No se sabe qué pieza regalará el SERVIDOR: si lo único que da sello es UNA unidad, podría ser esa.
+            if (califican.size == 1 && califican[0].totalPrice <= califican[0].unitPrice) return true
+        } else if (escenarios.any { regalo -> califican.all { (regalo[it.id] ?: 0) >= it.totalPrice } }) {
+            // Ronda 2, D5: basta UN escenario posible (un empate de piezas incluido) que deje en $0 todo lo que da sello.
+            return true
+        }
+    }
+
     if (descuento != null && descuentoCents > 0) {
         val dirigidos = descuento.targetItemIds.orEmpty().toSet()
         val categorias = descuento.targetCategoryIds.orEmpty().toSet()
