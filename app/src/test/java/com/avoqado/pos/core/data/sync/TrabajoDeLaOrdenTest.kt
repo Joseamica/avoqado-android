@@ -105,7 +105,8 @@ class TrabajoDeLaOrdenTest {
     @Test fun `hay cambios de cuenta rechazados no cuenta liberar mesa ni lo pendiente`() = runTest {
         val dao = mockk<SyncIntentDao>(relaxed = true)
         coEvery { dao.sinResolver("v1") } returns listOf(
-            fila("CLEAR_TABLE", "REJECTED", """{"orderId":"o9"}"""), fila("ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""))
+            fila("CLEAR_TABLE", "REJECTED", """{"orderId":"o9"}"""), fila("KDS_ITEM_PROGRESS", "REJECTED", """{"orderId":"o9"}"""),
+            fila("ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""))
         assertEquals(false, outbox(dao).hayCambiosDeCuentaRechazados("v1"))
         coEvery { dao.sinResolver("v1") } returns listOf(fila("ADD_ITEMS", "REJECTED", """{"orderId":"o9"}"""))
         assertEquals(true, outbox(dao).hayCambiosDeCuentaRechazados("v1"))

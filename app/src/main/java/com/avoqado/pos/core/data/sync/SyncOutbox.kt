@@ -911,9 +911,9 @@ class SyncOutbox @Inject constructor(
         resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }))
     }
 
-    /** hz:b7db38c8:D2: ¿a esta tablet le rechazaron algo de CUALQUIER cuenta que nadie ha revisado? «Liberar mesa» no cuenta: no pesa en un saldo. */
+    /** hz:b7db38c8:D2: ¿a esta tablet le rechazaron algo de CUALQUIER cuenta que nadie ha revisado? «Liberar mesa» y las marcas de cocina no pesan en un saldo. */
     suspend fun hayCambiosDeCuentaRechazados(venueId: String): Boolean = withContext(Dispatchers.IO) {
-        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.liberaLaMesa() }
+        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.liberaLaMesa() && !it.type.startsWith("KDS_") }
     }
 
     /**

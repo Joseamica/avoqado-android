@@ -3288,8 +3288,8 @@ class PaymentFlowViewModel @Inject constructor(
             // la tablet adopta B, el intento conserva A y el cobro se detiene con «Cambió el turno de caja»: nunca se registra en B.
             val turnoDelToque = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
             val fresca = if (sinConexionDePagoMixto()) cuenta else kotlinx.coroutines.withTimeoutOrNull(5_000) {
-                leerCuentaACobrar(apertura)
-            }
+                tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
+            }?.conLoRechazado(apertura.venueId) // fuera de los 5 s del SERVIDOR (Codex r6 #2)
             if (!sigue()) return@launch
             if (fresca == null) {
                 detenerPreparacion("No se pudo consultar la cuenta. Revisa la conexión antes de registrar.")
