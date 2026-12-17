@@ -187,6 +187,7 @@ class QuarantineResolveGateTest {
         assertEquals("Si ya se cobró, la mesa se libera sola al subir el cobro. Si sigue ocupada en el plano, cobra lo que falta y libérala.",
             vm.resolutionHint("BUSINESS_RULE", "CLEAR_TABLE", texto))
         assertEquals("Producto agotado", vm.describeMessage("ADD_ITEMS", "Producto agotado"))
+        assertEquals("Unir cuentas", vm.describeType("MERGE_ORDERS")) // hz:b7db38c8:D1: el gerente leía «MERGE_ORDERS»
         assertEquals(texto, vm.describeMessage("ADD_ITEMS", texto))
         assertEquals(vm.resolutionHint("BUSINESS_RULE", "CLEAR_TABLE"), vm.resolutionHint("BUSINESS_RULE", "CLEAR_TABLE", "Table not found"))
     }
