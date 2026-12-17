@@ -162,6 +162,7 @@ class LlegoDespuesTest {
         val renglon = MovimientoQueLlegoDespues("PAY_OUT", -5_000, cobro, llave = "loc-retiro", eventoId = "srv-ev-9")
         val conEventoId = LlegoDespuesGuardado(LoQueLlegoDespues(listOf(renglon), totalCents = -5_000))
         assertTrue(conEventoId.quedoFuera(retiro))
+        assertTrue("el que aquí quedó no registrado sale dos veces", conEventoId.quedoFuera(retiro.copy(type = CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name)))
         val servidorViejo = LlegoDespuesGuardado(LoQueLlegoDespues(listOf(renglon.copy(eventoId = null)), totalCents = -5_000))
         assertFalse("sin eventoId ni lista del corte no se adivina", servidorViejo.quedoFuera(retiro))
         assertFalse("la apertura nunca sale", conEventoId.quedoFuera(eventoLocal("srv-ev-9", "srv-1", CashDrawerEventType.OPEN.name, 1)))

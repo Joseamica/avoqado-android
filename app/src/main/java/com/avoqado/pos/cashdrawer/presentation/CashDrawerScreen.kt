@@ -66,6 +66,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -1260,8 +1261,12 @@ private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? =
         CashDrawerEventType.PAY_IN.name -> Triple("Entrada de efectivo", Success, "+")
         CashDrawerEventType.PAY_OUT.name -> Triple("Retiro de efectivo", Error, "-")
         CashDrawerEventType.CLOSE.name -> Triple("Cierre de caja", MaterialTheme.colorScheme.onSurface, "")
+        CashDrawerEventType.PAY_IN_NO_REGISTRADA.name -> Triple("Entrada no registrada", MaterialTheme.colorScheme.onSurfaceVariant, "")
+        CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name -> Triple("Retiro no registrado", MaterialTheme.colorScheme.onSurfaceVariant, "")
         else -> Triple("Apertura", MaterialTheme.colorScheme.onSurface, "")
     }
+    // hz:da5edf63:D1: el servidor lo rechazó. Se ve, pero no suma ni resta.
+    val noCuenta = event.type == CashDrawerEventType.PAY_IN_NO_REGISTRADA.name || event.type == CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name
 
     Row(
         modifier = Modifier
@@ -1273,8 +1278,15 @@ private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? =
             Text(
                 text = label,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = if (noCuenta) color else MaterialTheme.colorScheme.onSurface,
             )
+            if (noCuenta) {
+                Text(
+                    text = "El servidor no lo aceptó: no cuenta en esta caja.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = color,
+                )
+            }
             if (!event.note.isNullOrBlank()) {
                 Text(
                     text = event.note,
@@ -1293,6 +1305,7 @@ private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? =
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold,
             color = color,
+            textDecoration = if (noCuenta) TextDecoration.LineThrough else null,
         )
         if (onReimprimir != null) {
             IconButton(onClick = onReimprimir, enabled = !reimprimiendo) {
@@ -1643,7 +1656,7 @@ private fun AvisoDeMovimientosRechazados(
 internal fun encabezadoDeRechazos(kinds: List<String>): Pair<String, String> {
     val primeroEsApertura = kinds.firstOrNull() == "OPEN"
     val cuantos = kinds.count { (it == "OPEN") == primeroEsApertura }
-    return tituloDeRechazos(cuantos, primeroEsApertura) to explicacionDeRechazos(primeroEsApertura)
+    return tituloDeRechazos(cuantos, primeroEsApertura) to explicacionDeRechazos(kinds.filter { (it == "OPEN") == primeroEsApertura })
 }
 
 /**
@@ -1657,11 +1670,22 @@ internal fun tituloDeRechazos(cuantos: Int, soloAperturas: Boolean): String = wh
     else -> "$cuantos movimientos no se registraron"
 }
 
-internal fun explicacionDeRechazos(soloAperturas: Boolean): String = if (soloAperturas) {
-    "El servidor no aceptó la apertura de esta caja. Sus cobros van a quedar fuera de la caja: " +
-        "toca Reintentar, y si sigue fallando avísale a tu administrador antes de seguir cobrando."
-} else {
-    "El dinero ya se movió en el cajón, pero el servidor no lo aceptó. Anótalo antes de cerrar la caja."
+/**
+ * hz:da5edf63:D1: dice que NO cuenta y qué va a pasar en el corte, que es lo que la cajera puede anotar. Sólo habla de lo que sobra o
+ * falta por ESE movimiento, nunca del esperado (conteo ciego). Y nunca de «esta caja»: la tarjeta junta los rechazos de la sucursal, y
+ * uno puede ser de la caja anterior (Codex r1 #6).
+ */
+internal fun explicacionDeRechazos(kinds: List<String>): String = when {
+    kinds.all { it == "OPEN" } ->
+        "El servidor no aceptó la apertura de esta caja. Sus cobros van a quedar fuera de la caja: " +
+            "toca Reintentar, y si sigue fallando avísale a tu administrador antes de seguir cobrando."
+    kinds.all { it == "PAY_IN" } ->
+        "El servidor no lo aceptó, así que no cuenta en el corte. Si ya metiste ese dinero al cajón, en ese corte te va a sobrar: anótalo."
+    kinds.all { it == "PAY_OUT" } ->
+        "El servidor no lo aceptó, así que no cuenta en el corte. Si ya sacaste ese dinero del cajón, en ese corte te va a faltar: anótalo."
+    kinds.all { it == "PAY_IN" || it == "PAY_OUT" } ->
+        "El servidor no los aceptó, así que no cuentan en el corte. Si ya moviste ese dinero en el cajón, en ese corte te va a sobrar o a faltar: anótalo."
+    else -> "El dinero ya se movió en el cajón, pero el servidor no lo aceptó. Anótalo antes de cerrar la caja."
 }
 
 /**
