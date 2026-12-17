@@ -888,14 +888,18 @@ class TableOrderViewModel @Inject constructor(
         draftDates = snapshot?.createdAtLocal ?: emptyMap()
         draftRouting = snapshot?.preparationRouting ?: emptyMap()
     }
-    private fun reconcileDraftRounds(detail: OrderDetail) {
+    /**
+     * @param confirmadasAntesDeLeer hz:cf2c4372:D1: las rondas que el SERVIDOR confirmó ANTES de pedir [detail], sólo cuando [detail] es
+     * una lectura fresca de ESTA cuenta (`loadCheck`). Con la cuenta guardada en disco va vacía: esa foto puede ser de antes del ACK.
+     */
+    private fun reconcileDraftRounds(detail: OrderDetail, confirmadasAntesDeLeer: Set<String> = emptySet()) {
         val acknowledged = detail.items.mapNotNull { it.externalId }.toSet()
         draftRounds.toMap().forEach { (key, lines) ->
             if (lines.isEmpty()) return@forEach
             val llaves = com.avoqado.pos.tables.data.stampTableRoundLines(lines, key).map { it.externalId }
-            // hz:cf2c4372:D1: confirmada por el SERVIDOR antes de una lectura buena de esta cuenta que no la trae entera: otra caja la
+            // hz:cf2c4372:D1: confirmada por el SERVIDOR antes de una lectura fresca de esta cuenta que no la trae entera: otra caja la
             // juntó, separó o anuló, y el ACK no nombró dónde quedó. Está guardada una sola vez allá; aquí ya no se suma ni se reenvía.
-            val enOtraCuenta = key in tableSession.rondasYaLeidas && !llaves.all { it in acknowledged }
+            val enOtraCuenta = key in confirmadasAntesDeLeer && !llaves.all { it in acknowledged }
             if (llaves.all { it in acknowledged } || enOtraCuenta) {
                 finishDraftRound(key)
                 _queued.value = _queued.value.filterNot { it.externalId?.startsWith("sync:$key:") == true }
@@ -1054,7 +1058,7 @@ class TableOrderViewModel @Inject constructor(
                     tableSession.rondasYaLeidas += confirmadasAlPedir
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
-                    reconcileDraftRounds(detail)
+                    reconcileDraftRounds(detail, confirmadasAlPedir)
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
