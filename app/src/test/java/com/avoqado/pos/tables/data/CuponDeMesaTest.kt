@@ -77,7 +77,7 @@ class CuponDeMesaTest {
 
     @Test fun `Codex r1 3 - con cambios o cobros de la cuenta por subir no se adelanta a la cola`() {
         val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
-        val cola = cuerpo.indexOf("syncOutbox.filasSinResolverDeLaOrden(vId, session.idsDeLaOrden)")
+        val cola = cuerpo.indexOf("syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(session))")
         val cobros = cuerpo.indexOf("cobrosEnColaDeCobros(session)")
         val llamada = cuerpo.indexOf("repository.applyOrderCoupon(")
         assertTrue(cola in 0 until llamada && cobros in 0 until llamada)
