@@ -584,11 +584,8 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var pagoDeValesSinRespuesta: Pair<Int, suspend () -> Unit>? = null
 
-    /** La llave de cada intento de cobro (efectivo y los demás medios). hz:62375354:D2: pedirla es empezar a cobrar; la revisión se suelta. */
-    private fun sessionIdempotencyKey(): String {
-        soltarLaRevisionDeLaCita()
-        return paymentIdempotencyKey ?: java.util.UUID.randomUUID().toString().also { paymentIdempotencyKey = it }
-    }
+    private fun sessionIdempotencyKey(): String =
+        paymentIdempotencyKey ?: java.util.UUID.randomUUID().toString().also { paymentIdempotencyKey = it }
 
     /**
      * 🔴 D2 v7 (24-oct): las llaves de efectivo que ESTA venta guardó en el aparato ANTES de mandarlas (ver `reservarEfectivo`):
@@ -4700,7 +4697,6 @@ class PaymentFlowViewModel @Inject constructor(
         if (!otrosDuenosPermitenCobrar()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COMPROBANDO_COBRO).also { resultadoDeSaldo.value = it }
         if (cobrandoSaldo || llaveDelSaldo != null) return resultadoDeSaldo.value ?: DesenlaceDeCobro.Incierto
         cobrandoSaldo = true; saldoEnVuelo.value = true
-        soltarLaRevisionDeLaCita()
         val venue = venueDelSaldo
         val epoch = paymentGeneration
         val cajaDelSaldo = cajaDelAparatoDelCobro
