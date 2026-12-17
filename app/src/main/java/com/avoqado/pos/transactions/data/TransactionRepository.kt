@@ -153,6 +153,7 @@ class TransactionRepository @Inject constructor(
     ): Result<Unit> {
         val page: Int
         var hasta: String? = null
+        var parte = 1 // qué página de [hasta] se pide
         if (pedida == 1) {
             page = 1
             // D22 (diseño r3 §A): `currentPage` y `hasMore` no cambian al EMPEZAR: sólo al reemplazar la lista con éxito.
@@ -163,13 +164,15 @@ class TransactionRepository @Inject constructor(
             // D3 (hz:85cc037f): lo que sigue se pide desde el último renglón a la vista (`dateTo` lo incluye), no por número de
             // página: si otra caja cobra en medio, el número se recorre, repite cobros y el POS se cerraba («Key … was already used»).
             hasta = _transactions.value.lastOrNull()?.createdAt ?: return Result.success(Unit)
+            // Muchos con la misma hora («Subir ventas fuera de TPV» las pone todas al mediodía) van primero: se brincan las que ya están.
+            parte = _transactions.value.count { it.createdAt == hasta } / pageSize + 1
             page = currentPage + 1
             _isLoadingMore.value = true
         }
 
         return try {
             val urlBuilder = StringBuilder(
-                "$baseUrl/mobile/venues/$venueId/transactions?page=1&pageSize=$pageSize",
+                "$baseUrl/mobile/venues/$venueId/transactions?page=$parte&pageSize=$pageSize",
             )
             hasta?.let { urlBuilder.append("&dateTo=${URLEncoder.encode(it, "UTF-8")}") }
             if (!search.isNullOrBlank()) {
@@ -197,7 +200,7 @@ class TransactionRepository @Inject constructor(
                     _transactions.value = (_transactions.value + result.data).distinctBy { it.id }
                 }
                 currentPage = page
-                hasMore = result.meta?.let { it.pageCount > 1 } ?: false // siempre se pide la primera de lo que falta
+                hasMore = result.meta?.let { parte < it.pageCount } ?: false
                 _paginasCargadas.value = currentPage
                 Log.d("📦", "✅ Loaded ${result.data.size} transactions (page $page)")
                 Result.success(Unit)

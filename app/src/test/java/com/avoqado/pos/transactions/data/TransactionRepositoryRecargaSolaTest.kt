@@ -136,6 +136,19 @@ class TransactionRepositoryRecargaSolaTest {
         assertEquals("ya no hay más", false, repo.canLoadMore())
     }
 
+    /** «Subir ventas fuera de TPV» le pone la misma hora (mediodía) a todas las ventas de un día y una sucursal. */
+    @Test fun `D3 - mas de una pagina de cobros con la misma hora tambien baja entera`() = runBlocking<Unit> {
+        ventas = (1..70).map { Venta("p$it", if (it in 11..55) hora(11) else hora(it)) }
+        assertTrue(repo.fetchTransactions(page = 1).isSuccess)
+        var vueltas = 0
+        while (repo.canLoadMore() && vueltas++ < 10) {
+            val antes = repo.transactions.value.size
+            assertTrue(repo.fetchTransactions(page = repo.getNextPage()).isSuccess)
+            assertTrue("cada vuelta trae algo: si no, la pantalla no vuelve a pedir", repo.transactions.value.size > antes)
+        }
+        assertEquals((1..70).map { "p$it" }, repo.transactions.value.map { it.id })
+    }
+
     @Test fun `D3 - con la busqueda puesta, lo que sigue tambien la lleva`() = runBlocking<Unit> {
         assertTrue(repo.fetchTransactions(page = 1, search = "ana").isSuccess)
         assertTrue(repo.fetchTransactions(page = 2, search = "ana").isSuccess)
