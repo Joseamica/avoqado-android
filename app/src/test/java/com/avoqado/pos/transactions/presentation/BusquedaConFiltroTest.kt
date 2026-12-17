@@ -37,6 +37,28 @@ class BusquedaConFiltroTest {
         repeat(5) { assertEquals(Paso.PEDIR, b.paso(visibles = 0, paginas = 1)) }
     }
 
+    @Test fun `Codex r3 - una pagina que falla detiene la tanda hasta el boton, otra consulta o una recarga`() {
+        val b = BusquedaConFiltro(tope = 5)
+        assertEquals(Paso.PEDIR, b.paso(visibles = 0, paginas = 1))
+        b.falloLaPagina()
+        // con red (un 500, una respuesta cortada) no repite la misma página
+        repeat(3) { assertEquals(Paso.OFRECER_MAS, b.paso(visibles = 0, paginas = 1)) }
+        // sin red o al volver la red, igual: el botón es el reintento
+        assertEquals(Paso.OFRECER_MAS, b.paso(visibles = 0, paginas = 1, conRed = false))
+        b.otraTanda(paginas = 1)
+        assertEquals(Paso.PEDIR, b.paso(visibles = 0, paginas = 1))
+
+        b.falloLaPagina()
+        assertEquals("otra búsqueda no hereda el fallo", Paso.PEDIR, b.paso(visibles = 0, paginas = 1, busqueda = "x"))
+        b.falloLaPagina()
+        assertEquals("volver a la original tampoco", Paso.PEDIR, b.paso(visibles = 0, paginas = 1))
+        b.falloLaPagina()
+        b.reiniciar()
+        assertEquals("jalar la lista lo borra", Paso.PEDIR, b.paso(visibles = 0, paginas = 1))
+        b.falloLaPagina()
+        assertEquals("sin más páginas no ofrece", Paso.NADA, b.paso(visibles = 0, paginas = 1, puedeMas = false))
+    }
+
     @Test fun `aparece algo nuevo, cambia el filtro o la busqueda, o se recarga la pagina 1 - empieza otra tanda`() {
         val b = BusquedaConFiltro(tope = 1)
         assertEquals(Paso.PEDIR, b.paso(0, 1))

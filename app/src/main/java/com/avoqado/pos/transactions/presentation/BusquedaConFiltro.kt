@@ -23,17 +23,39 @@ internal class BusquedaConFiltro(private val tope: Int = PAGINAS_POR_TANDA) {
     private var visiblesAntes = -1
     private var consultaAntes: Any? = null
 
+    // Codex r3: una página que falla (sin red, error del SERVIDOR, corte a media respuesta) detiene la tanda y ofrece el botón.
+    // Adivinar cuándo reintentar solo según la red dejaba bucles y pausas heredadas; el botón es el reintento. Sólo se reanuda
+    // sola si no se pidió por falta de red (ver [siguiente]). La borra lo mismo que reinicia la tanda.
+    private var fallo = false
+
     /** [consulta]: filtros + texto buscado; [paginas]: las que ya están en la lista. */
     fun siguiente(filtros: TransactionFilters, consulta: Any, visibles: Int, paginas: Int, puedeMas: Boolean, conRed: Boolean): Paso {
         if (!filtros.hasActiveFilters) return Paso.NADA
-        if (consulta != consultaAntes || visibles != visiblesAntes || paginas < desdePagina) desdePagina = paginas
+        if (consulta != consultaAntes || visibles != visiblesAntes || paginas < desdePagina) {
+            desdePagina = paginas
+            fallo = false
+        }
         consultaAntes = consulta; visiblesAntes = visibles
-        if (!puedeMas || !conRed) return Paso.NADA
+        if (!puedeMas) return Paso.NADA
+        if (fallo) return Paso.OFRECER_MAS
+        if (!conRed) return Paso.NADA
         return if (paginas - desdePagina >= tope) Paso.OFRECER_MAS else Paso.PEDIR
     }
 
     /** «Buscar en ventas anteriores»: cuenta otra vez desde aquí. */
-    fun otraTanda(paginas: Int) { desdePagina = paginas }
+    fun otraTanda(paginas: Int) {
+        desdePagina = paginas
+        fallo = false
+    }
+
+    /** La página pedida no llegó: se detiene hasta el botón, otra consulta o una recarga. */
+    fun falloLaPagina() { fallo = true }
+
+    /** Recarga a mano (jalar la lista): empieza otra tanda. */
+    fun reiniciar() {
+        consultaAntes = null
+        fallo = false
+    }
 
     companion object {
         const val PAGINAS_POR_TANDA = 5

@@ -601,7 +601,11 @@ class TransactionsViewModelRecargaSolaTest {
         contesta = { RuntimeException("500") }
         vm.seguirConElFiltro()
         runCurrent()
-        assertEquals("con red, el fallo ofrece el botón", true, vm.ofrecerBuscarMas.value)
+        assertEquals("el fallo ofrece el botón", true, vm.ofrecerBuscarMas.value)
+        val tras = pedidas.size
+        vm.seguirConElFiltro() // p. ej. el ping volvió a salir bien (Codex r3 #1)
+        runCurrent()
+        assertEquals("no repite la página que falló", tras, pedidas.size)
 
         contesta = null
         val antes = pedidas.size

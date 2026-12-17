@@ -452,6 +452,7 @@ private fun TransactionListPanel(
                     PieDeLaBusquedaConFiltro(
                         claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar()),
                         buscando = isLoadingMore,
+                        girando = isLoadingMore && conRed,
                         ofrecerMas = ofrecerBuscarMas,
                         onSeguir = viewModel::seguirConElFiltro,
                         onBuscarMas = viewModel::buscarEnVentasAnteriores,
@@ -514,6 +515,7 @@ private fun TransactionListPanel(
                                 PieDeLaBusquedaConFiltro(
                                     claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar()),
                                     buscando = isLoadingMore,
+                                    girando = isLoadingMore && conRed,
                                     ofrecerMas = ofrecerBuscarMas,
                                     onSeguir = viewModel::seguirConElFiltro,
                                     onBuscarMas = viewModel::buscarEnVentasAnteriores,
@@ -694,6 +696,7 @@ internal fun ContenidoDeVentas(
 private fun PieDeLaBusquedaConFiltro(
     claves: List<Any>,
     buscando: Boolean,
+    girando: Boolean,
     ofrecerMas: Boolean,
     onSeguir: () -> Unit,
     onBuscarMas: () -> Unit,
@@ -705,7 +708,8 @@ private fun PieDeLaBusquedaConFiltro(
     ) {
         when {
             // Codex r2 #4: también con ventas a la vista se dice qué está pasando, no sólo la rueda.
-            buscando -> Row(verticalAlignment = Alignment.CenterVertically) {
+            // Codex r3 #3: sin red no gira (la franja «Sin conexión» ya lo dice); la petición en curso termina en el botón.
+            girando -> Row(verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(modifier = Modifier.size(24.dp))
                 Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
                 Text(
@@ -714,7 +718,7 @@ private fun PieDeLaBusquedaConFiltro(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            ofrecerMas -> OutlinedButton(onClick = onBuscarMas, shape = RoundedCornerShape(50)) {
+            !buscando && ofrecerMas -> OutlinedButton(onClick = onBuscarMas, shape = RoundedCornerShape(50)) {
                 Text(BusquedaConFiltro.BUSCAR_EN_ANTERIORES)
             }
         }

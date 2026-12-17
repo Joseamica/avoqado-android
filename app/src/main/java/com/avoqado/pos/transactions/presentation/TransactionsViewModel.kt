@@ -722,6 +722,7 @@ class TransactionsViewModel @Inject constructor(
     }
 
     fun manualRefresh() {
+        busquedaConFiltro.reiniciar()
         viewModelScope.launch {
             _isManualRefreshing.value = true
             try {
@@ -801,12 +802,7 @@ class TransactionsViewModel @Inject constructor(
 
     /** La pantalla lo llama con el final de la lista a la vista (o la lista vacía). Ver [BusquedaConFiltro]. */
     fun seguirConElFiltro() {
-        // Codex r1 #3: si el SERVIDOR contestó mal esa página (con red), no se reintenta en bucle: se ofrece el botón.
         val consulta = _filters.value to _searchText.value.trim()
-        if (falloConRedEn == (consulta to repository.paginasCargadas.value) && _filters.value.hasActiveFilters) {
-            _ofrecerBuscarMas.value = true
-            return
-        }
         val paso = busquedaConFiltro.siguiente(
             filtros = _filters.value,
             consulta = consulta,
@@ -820,23 +816,20 @@ class TransactionsViewModel @Inject constructor(
         val paginas = repository.paginasCargadas.value
         viewModelScope.launch {
             val r = repository.fetchTransactions(page = repository.getNextPage(), search = _searchText.value.ifBlank { null })
-            // Sin red no: al volver, el pie sigue solo.
-            if (r.isFailure && connectivityMonitor.isOnline()) {
-                falloConRedEn = consulta to paginas
+            // Codex r3: cualquier fallo detiene la tanda y ofrece el botón (también sin red o con la respuesta cortada).
+            if (r.isFailure) {
+                busquedaConFiltro.falloLaPagina()
                 _ofrecerBuscarMas.value = true
             }
         }
     }
 
-    /** Consulta y página donde el SERVIDOR contestó mal: otra consulta no la hereda (Codex r2 #3). */
-    private var falloConRedEn: Pair<Any, Int>? = null
 
     /** Con un filtro y nada a la vista: ¿todavía queda historial por revisar? (para no decir «no se encontraron» antes de tiempo) */
     fun quedanVentasPorRevisar(): Boolean = repository.canLoadMore()
 
     /** «Buscar en ventas anteriores»: otra tanda de páginas con el mismo filtro. */
     fun buscarEnVentasAnteriores() {
-        falloConRedEn = null
         busquedaConFiltro.otraTanda(repository.paginasCargadas.value)
         seguirConElFiltro()
     }
