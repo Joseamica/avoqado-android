@@ -974,6 +974,26 @@ class CashDrawerRetiroTest {
         assertEquals(FONDO_CENTS, r.computeExpectedAmount("srv-1", FONDO_CENTS))
     }
 
+    /** La marca avisa a la pantalla antes de que cambie el renglón: si lee en medio, sólo un aviso DESPUÉS del renglón la saca de la cifra vieja. */
+    @Test fun `la pantalla se entera tambien despues de que el renglon dejo de contar`() = runBlocking {
+        lateinit var r: CashDrawerRepository
+        var avisosAlApartar = -1
+        val conAviso = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                super.insertEvent(event)
+                if (event.type == "PAY_IN_NO_REGISTRADA") avisosAlApartar = r.cambiosDelCajon.value
+            }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        repoCon(conAviso, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        r = repoCon(conAviso, servidor { sinPermiso })
+        r.reponerEntradasEncoladas()
+        r.reproducirPendientes()
+
+        assertTrue("no se apartó", avisosAlApartar >= 0)
+        assertTrue("nadie avisó después de apartar el renglón", r.cambiosDelCajon.value > avisosAlApartar)
+    }
+
     /** El servidor SÍ la tenía (se perdió la respuesta y el reenvío dio 403): su renglón reemplaza al del aparato y vuelve a contar una vez. */
     @Test fun `si el servidor si tenia la entrada rechazada, al sincronizar vuelve a contar una sola vez`() = runBlocking {
         repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
