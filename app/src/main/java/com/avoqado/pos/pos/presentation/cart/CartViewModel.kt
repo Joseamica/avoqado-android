@@ -712,7 +712,15 @@ sealed interface Restauracion {
     data object YaDejadaParaDespues : Restauracion
     /** D9: con el cobro abierto no se sustituye la venta que se cobra. */
     data object CobroAbierto : Restauracion
+    /** hz:83064746:D5: un cobro con tarjeta de este carrito, que salió a las [en], SÍ pasó. Ni confirmando. */
+    data class YaCobrado(val en: Long) : Restauracion
 }
+
+/** hz:83064746:D5: el cobro con tarjeta de este carrito, que salió a las [en], sí pasó (aprobado tarde). */
+fun textoYaCobrado(en: Long): String =
+    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala desde Pedidos."
+
+fun horaDelCobro(en: Long): String = java.text.SimpleDateFormat("d 'de' MMMM 'a las' HH:mm", java.util.Locale("es", "MX")).format(java.util.Date(en))
 
 /** Mismo texto en iOS (`AreaTicketCartError.noPagarDespues`). */
 const val VALES_NO_PAGAR_DESPUES = "Los vales se cobran en la caja: no se pueden dejar para pagar después."
@@ -2912,7 +2920,11 @@ class CartViewModel @Inject constructor(
             cobroIniciadoEn = savedCartsRepository.savedCarts.value.firstOrNull { it.id == state.carritoGuardadoId }?.cobroIniciadoEn
                 ?: System.currentTimeMillis().takeIf {
                     secureStorage.venueId?.let { v -> lineasDeValeEnPantalla()?.let { secureStorage.mercanciaDeValeEnDuda(v, it) } } == true
-                },
+                }
+                // hz:83064746:D5: se guarda con un cobro con tarjeta de estos renglones todavía en duda.
+                ?: com.avoqado.pos.payment.domain.PendientesDeTarjeta.enDudaDesde(
+                    secureStorage.pendingCardChargesJson, state.items.map { it.id }.toSet(),
+                ),
             items = state.items.map { item ->
                 SavedCartItem(
                     lineId = item.id,
@@ -4325,8 +4337,14 @@ class CartViewModel @Inject constructor(
     fun prepararCobroDelCarritoGuardado(): Boolean =
         _cartState.value.carritoGuardadoId?.let { savedCartsRepository.marcarCobroIniciado(it) } ?: true
 
+    /** hz:83064746:D5: a qué hora salió el cobro con tarjeta que ya pagó algo de este carrito (aprobado tarde). null = se puede cobrar. */
+    fun yaCobradoConTarjeta(): Long? =
+        if (hayVentaAMedias()) null // lo que falta de una venta partida sigue en SU orden: ahí manda el pendiente de esa orden
+        else savedCartsRepository.cobradoEn(_cartState.value.items.map { it.id })
+
     fun restoreSavedCart(savedCart: SavedCart, confirmado: Boolean = false): Restauracion {
         if (cobroLoImpide()) return Restauracion.CobroAbierto
+        savedCart.cobradoConTarjetaEn?.let { return Restauracion.YaCobrado(it) }
         // 27-oct (Codex A-5): la copia de una cuenta de «Pagar después» viva no se vende otra vez, ni confirmando: el cobro
         // normal crearía otra venta por la misma mercancía (la llave sólo protege otro «Pagar después»).
         if (savedCart.pagarDespuesSinDesenlace || payLaterQueue?.copiaLigada(savedCart.id) == true) {

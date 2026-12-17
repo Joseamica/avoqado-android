@@ -4,6 +4,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -69,6 +70,16 @@ object PendientesDeTarjeta {
 
     fun quitar(crudo: String?, requestId: String): String =
         json.encodeToString(serializer, leer(crudo).filterNot { it.requestId == requestId })
+
+    /** hz:83064746:D5: los renglones del carrito que cobraba ese contexto; vacío en uno de una versión anterior. */
+    fun renglones(contexto: String): Set<String> = runCatching {
+        Json.parseToJsonElement(contexto).jsonObject["renglones"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }?.toSet()
+    }.getOrNull().orEmpty()
+
+    /** A qué hora salió el cobro que sigue EN DUDA y lleva alguno de estos renglones; null = no hay. */
+    fun enDudaDesde(crudo: String?, renglones: Set<String>): Long? = leer(crudo)
+        .lastOrNull { !it.cobrado && renglones(it.contexto).any(renglones::contains) }
+        ?.let { campo(it.contexto, "creadoEn")?.toLongOrNull() }
 
     /**
      * La llave ÚNICA de versiones anteriores, pasada a la lista. null = no había nada que migrar.

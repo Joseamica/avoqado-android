@@ -23,6 +23,10 @@ class SavedCartsRepository @Inject constructor(
     /** D8: la sucursal de la sesión. La pone al día [alCambiarLaSesion]. */
     private var sucursal: String? = secureStorage?.venueId
 
+    /** hz:83064746:D5: renglón que una tarjeta ya pagó → a qué hora salió ese cobro. */
+    private var cobrados: Map<String, Long> = prefs.getString(LLAVE_COBRADOS, null)
+        ?.let { runCatching { json.decodeFromString<Map<String, Long>>(it) }.getOrNull() }.orEmpty()
+
     private val _savedCarts = MutableStateFlow<List<SavedCart>>(emptyList())
     /** TODOS los del aparato, de cualquier sucursal: las búsquedas por id (la copia de una venta, la cola de «Pagar después»). */
     val savedCarts: StateFlow<List<SavedCart>> = _savedCarts.asStateFlow()
@@ -53,8 +57,11 @@ class SavedCartsRepository @Inject constructor(
     }
 
     // commit=false may have changed the process cache; publish only a confirmed disk write.
-    private fun escribir(lista: List<SavedCart>): Boolean {
-        if (!prefs.edit().putString("carts", json.encodeToString(lista)).commit()) return false
+    private fun escribir(lista: List<SavedCart>, pagados: Map<String, Long> = cobrados): Boolean {
+        val editor = prefs.edit().putString("carts", json.encodeToString(lista))
+        if (pagados != cobrados) editor.putString(LLAVE_COBRADOS, json.encodeToString(pagados))
+        if (!editor.commit()) return false
+        cobrados = pagados
         publicar(lista)
         return true
     }
@@ -72,11 +79,32 @@ class SavedCartsRepository @Inject constructor(
         val conSucursal = cart.venueId?.let { cart }
             ?: cart.copy(venueId = _savedCarts.value.firstOrNull { it.id == cart.id }?.venueId ?: sucursal)
         if (conSucursal.venueId == null && secureStorage != null) return false
-        return escribir(listOf(conSucursal) + _savedCarts.value.filterNot { it.id == cart.id })
+        return escribir(listOf(conSucursal.conSuCobro(cobrados)) + _savedCarts.value.filterNot { it.id == cart.id })
     }
 
     @Synchronized
     fun deleteCart(cartId: String): Boolean = escribir(_savedCarts.value.filterNot { it.id == cartId })
+
+    /**
+     * hz:83064746:D5: el cobro con tarjeta que salió a las [enMs] con estos [renglones] SÍ pasó, aunque la cajera ya se hubiera ido de esa
+     * pantalla. Toda copia que traiga uno de ellos, guardada antes o DESPUÉS, queda marcada y ya no se restaura. Por renglón y no por
+     * venta: un carrito al que le cambiaron toda la mercancía no está cobrado.
+     * ponytail: recuerda los últimos [TOPE_COBRADOS] renglones; sólo hacen falta mientras ese carrito siga en pantalla sin guardar.
+     */
+    @Synchronized
+    fun marcarCobrados(renglones: Set<String>, enMs: Long): Boolean {
+        if (cobrados.keys.containsAll(renglones)) return true
+        val todos = (renglones.associateWith { enMs } + cobrados).entries.sortedByDescending { it.value }.take(TOPE_COBRADOS)
+            .associate { it.key to it.value }
+        return escribir(_savedCarts.value.map { it.conSuCobro(todos) }, todos)
+    }
+
+    /** A qué hora salió el cobro con tarjeta que ya pagó alguno de estos [renglones]; null = ninguno. */
+    @Synchronized
+    fun cobradoEn(renglones: Collection<String>): Long? = renglones.firstNotNullOfOrNull { cobrados[it] }
+
+    private fun SavedCart.conSuCobro(pagados: Map<String, Long>): SavedCart =
+        if (cobradoConTarjetaEn != null) this else copy(cobradoConTarjetaEn = items.firstNotNullOfOrNull { pagados[it.lineId] })
 
     @Synchronized
     fun marcarCobroIniciado(cartId: String, ahora: Long = System.currentTimeMillis()): Boolean {
@@ -136,4 +164,8 @@ class SavedCartsRepository @Inject constructor(
         if (!escribir(anotados)) publicar(anotados)
     }
 
+    private companion object {
+        const val LLAVE_COBRADOS = "renglones_cobrados"
+        const val TOPE_COBRADOS = 500
+    }
 }

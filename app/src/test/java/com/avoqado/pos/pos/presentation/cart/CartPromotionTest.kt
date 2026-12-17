@@ -61,7 +61,7 @@ class CartPromotionTest {
     private val discountsRepository = mockk<DiscountsRepository>(relaxed = true)
     private val savedCartsRepository = mockk<SavedCartsRepository>(relaxed = true)
     private val authRepository = mockk<AuthRepository>(relaxed = true)
-    private val secureStorage = mockk<SecureStorage>(relaxed = true)
+    internal val secureStorage = mockk<SecureStorage>(relaxed = true)
     private val activeCartState = mockk<ActiveCartState>(relaxed = true)
     private val orderRepository = mockk<OrderRepository>(relaxed = true)
     private val staffRepository = mockk<StaffRepository>(relaxed = true)

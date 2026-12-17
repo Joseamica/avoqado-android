@@ -359,4 +359,91 @@ class CarritoGuardadoDurableTest {
         assertEquals(total, otra.cartState.value.totalCents)
     }
 
+    // ── hz:83064746:D5: la tarjeta se aprobó TARDE, con la cajera ya fuera del cobro. Ese carrito no se cobra dos veces. ──
+
+    private fun CartViewModel.renglones() = cartState.value.items.map { it.id }.toSet()
+
+    @Test
+    fun `D5 el carrito que la tarjeta ya pago no se restaura ni confirmando, tampoco tras reiniciar`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val vm = createViewModel(repo)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val pagados = vm.renglones()
+        assertTrue(vm.saveCurrentCart())
+        vm.addCustomAmount(name = "Otra venta", amountCents = 900)
+        assertTrue(vm.saveCurrentCart())
+
+        assertTrue(repo.marcarCobrados(pagados, enMs = 1_000L))
+
+        val tras = SavedCartsRepository(prefs.reiniciarProceso().context)
+        val (ajeno, pagado) = tras.savedCarts.value
+        assertEquals(1_000L, pagado.cobradoConTarjetaEn)
+        assertNull("la otra venta no está cobrada", ajeno.cobradoConTarjetaEn)
+        val otra = createViewModel(tras)
+        for (confirmado in listOf(false, true)) {
+            assertEquals(Restauracion.YaCobrado(1_000L), otra.restoreSavedCart(pagado, confirmado = confirmado))
+            assertTrue(otra.cartState.value.isEmpty)
+        }
+        assertEquals(Restauracion.Hecha, otra.restoreSavedCart(ajeno))
+    }
+
+    @Test
+    fun `D5 guardar el carrito DESPUES de que la tarjeta paso tambien nace cobrado`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val vm = createViewModel(repo)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        assertTrue(repo.marcarCobrados(vm.renglones(), enMs = 1_000L))
+        assertTrue(vm.saveCurrentCart())
+        assertEquals(1_000L, SavedCartsRepository(prefs.reiniciarProceso().context).savedCarts.value.single().cobradoConTarjetaEn)
+    }
+
+    @Test
+    fun `D5 el carrito en pantalla que la tarjeta ya pago no vuelve a abrir el cobro`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val vm = createViewModel(repo)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        assertNull(vm.yaCobradoConTarjeta())
+        repo.marcarCobrados(vm.renglones(), enMs = 1_000L)
+        assertEquals(1_000L, vm.yaCobradoConTarjeta())
+        vm.clearCart()
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        assertNull("la misma mercancía en otra venta sí se cobra", vm.yaCobradoConTarjeta())
+    }
+
+    @Test
+    fun `D5 el saldo de una venta partida se sigue cobrando`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val vm = createViewModel(repo)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        vm.addCustomAmount(name = "Pan", amountCents = 1000)
+        val agua = vm.cartState.value.items.first { it.name == "Agua" }.id
+        repo.marcarCobrados(setOf(agua), enMs = 1_000L) // «Por producto»: la tarjeta pagó el agua, a tiempo
+        vm.aplicarCobroConfirmado("BYPRODUCT", setOf(agua), remainingBalanceCents = 1000)
+        assertNull(vm.yaCobradoConTarjeta())
+        assertEquals(1000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `D5 guardado con la tarjeta todavia en duda avisa al restaurarlo`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val arnes = CartPromotionTest().apply { setup() }
+        val vm = arnes.createViewModel(repo)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val contexto = org.json.JSONObject().put("requestId", "r1").put("creadoEn", 1_000L)
+            .put("renglones", org.json.JSONArray(vm.renglones()))
+        io.mockk.every { arnes.secureStorage.pendingCardChargesJson } returns
+            com.avoqado.pos.payment.domain.PendientesDeTarjeta.agregar(null, "r1", null, contexto.toString())
+        assertTrue(vm.saveCurrentCart())
+        assertEquals(Restauracion.PideConfirmacion(1_000L), vm.restoreSavedCart(repo.savedCarts.value.single()))
+    }
+
+    /** Estática a propósito, como la de arriba: la puerta común revisa lo ya cobrado ANTES de armar el cobro. */
+    @Test
+    fun `D5 la puerta comun del cobro revisa lo ya pagado con tarjeta`() {
+        val fuente = java.io.File(raizDelRepo(), "app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt").readText()
+        val cuerpo = fuente.substringAfter("fun proceedToPayment(")
+        val guarda = cuerpo.indexOf("yaCobradoConTarjeta()")
+        assertTrue("falta la guarda en proceedToPayment", guarda >= 0)
+        assertTrue(guarda < cuerpo.indexOf("prepararCobroDelCarritoGuardado()"))
+    }
 }

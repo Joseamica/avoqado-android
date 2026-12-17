@@ -48,6 +48,11 @@ data class SavedCart(
     val llaveDeLaMaquina: String? = null,
     /** Codex código POS r7 #1: esta venta ya mandó un cobro con tarjeta a la terminal (`CartState.intentoConTarjeta`). False en copias viejas. */
     val intentoConTarjeta: Boolean = false,
+    /**
+     * hz:83064746:D5: un cobro con tarjeta que llevaba renglones de este carrito SÍ pasó (a qué hora salió). Ya no se restaura: cobrarlo
+     * otra vez sería un doble cargo. La pone el almacén ([com.avoqado.pos.pos.data.SavedCartsRepository]). Nula en copias viejas.
+     */
+    val cobradoConTarjetaEn: Long? = null,
 ) {
     val itemCount: Int get() = items.sumOf { it.quantity }
 }

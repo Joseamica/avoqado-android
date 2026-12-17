@@ -671,6 +671,11 @@ fun CheckoutScreen(
         // 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3b: un premio combo sin su importe del SERVIDOR no abre el cobro: el carrito lo cotiza
         // (una sola vez aunque toquen dos) y la cajera vuelve a tocar con el total nuevo. Va al final para cotizar la venta ya completa.
         if (!isTablePaying && cartViewModel.comboDetieneElCobro()) return
+        // 🔴 DINERO. hz:83064746:D5: la tarjeta de esta venta se aprobó tarde. Cobrarla otra vez sería un doble cargo.
+        if (!isTablePaying) cartViewModel.yaCobradoConTarjeta()?.let {
+            savedCartError = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(it) + " Para vender lo mismo otra vez, vacía el carrito."
+            return
+        }
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
             savedCartError = "No se pudo preparar el cobro del carrito guardado. Intenta de nuevo."
             return

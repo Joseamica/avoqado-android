@@ -6662,6 +6662,9 @@ class PaymentFlowViewModel @Inject constructor(
                     cartState = venta.copy(intentoConTarjeta = true)
                     onIntentoConTarjeta(venta.identidadDeVenta)
                 }
+                // hz:83064746:D5: qué renglones del carrito paga esta tarjeta, por si se aprueba cuando la cajera ya se fue de aquí.
+                if (mesaDelCobro == null) terminalPaymentService.renglonesDelProximoEnvio = cartState?.items?.map { it.id }.orEmpty()
+                    .filter { _splitType.value != "BYPRODUCT" || it in splitSelectedItemIds }
                 val terminalResult = terminalPaymentService.sendPaymentToTerminal(
                     terminalId = terminalId,
                     amountCents = currentBaseAmount(),

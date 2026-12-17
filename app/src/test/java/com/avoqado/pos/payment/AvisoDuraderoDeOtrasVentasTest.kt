@@ -764,4 +764,68 @@ class AvisoDuraderoDeOtrasVentasTest {
         assertEquals("su declaración sin red, lo mismo", estaVenta, (vm.state.value as PaymentFlowState.Undetermined).message)
         assertEquals("su duda sigue guardada", listOf("r-de-esta-tablet"), ids())
     }
+
+    // MARK: - hz:83064746:D5: la aprobación que llega tarde marca su carrito guardado
+
+    private val carritos = mockk<com.avoqado.pos.pos.data.SavedCartsRepository>(relaxed = true) {
+        every { marcarCobrados(any(), any()) } returns true
+    }
+
+    private fun conCarritos() = TerminalPaymentService(
+        secureStorage, OkHttpClient.Builder().addInterceptor(servidor).build(), carritosGuardados = carritos,
+    ).also { it.io = Dispatchers.Unconfined }
+
+    private suspend fun TerminalPaymentService.mandar(): TerminalPaymentResult {
+        renglonesDelProximoEnvio = listOf("linea-1", "linea-2")
+        return sendPaymentToTerminal(terminalId = "t1", amountCents = 1500)
+    }
+
+    @Test
+    fun `D5 la tarjeta en duda que se aprueba tarde marca los renglones de SU carrito, aun tras reiniciar la app`() = runTest {
+        conCarritos().mandar() // el POST no dice cómo quedó
+        io.mockk.verify(exactly = 0) { carritos.marcarCobrados(any(), any()) }
+        val id = postsEnviados.single()
+        val salio = JSONObject(PendientesDeTarjeta.leer(disco).single().contexto).getLong("creadoEn")
+
+        assertTrue(conCarritos().aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))) // otro proceso, el mismo disco
+
+        io.mockk.verify(exactly = 1) { carritos.marcarCobrados(setOf("linea-1", "linea-2"), salio) }
+        assertEquals(listOf(true), marcas())
+    }
+
+    @Test
+    fun `D5 si la copia no se pudo marcar, el SI paso queda escrito y la marca se reintenta`() = runTest {
+        val s = conCarritos()
+        s.mandar()
+        val id = postsEnviados.single()
+        every { carritos.marcarCobrados(any(), any()) } returns false
+        assertFalse(s.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1")))
+        assertEquals("el dinero probado no espera al carrito", listOf(true), marcas())
+        every { carritos.marcarCobrados(any(), any()) } returns true
+        assertTrue(s.yaCobrado(id)) // cualquier lectura reintenta
+        assertTrue(s.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1")))
+        io.mockk.verify(atLeast = 2) { carritos.marcarCobrados(setOf("linea-1", "linea-2"), any()) }
+    }
+
+    @Test
+    fun `D5 los renglones son de un solo envio`() = runTest {
+        val s = conCarritos()
+        s.mandar()
+        s.sendPaymentToTerminal(terminalId = "t1", amountCents = 900) // otra venta, sin renglones
+        s.aplicarDesenlaceTardio(postsEnviados[1], CardChargeOutcome.Charged("pay-2"))
+        io.mockk.verify(exactly = 0) { carritos.marcarCobrados(match { it.isNotEmpty() }, any()) }
+    }
+
+    @Test
+    fun `D5 la pantalla manda los renglones del carrito que cobra`() = runTest {
+        servicio = conCarritos()
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(cuenta())
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        val contexto = JSONObject(PendientesDeTarjeta.leer(disco).single().contexto)
+        assertEquals("[\"cuenta\"]", contexto.getJSONArray("renglones").toString())
+    }
 }

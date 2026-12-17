@@ -38,6 +38,8 @@ class TerminalPaymentService @Inject constructor(
      * pasan; null sólo en las pruebas que no tratan de la copia (entonces un positivo sale como antes).
      */
     private val cuentasCobradas: com.avoqado.pos.orders.data.CuentasCobradasAqui? = null,
+    /** hz:83064746:D5: los «Carritos guardados»: un cobro que SÍ pasó, aunque llegue tarde, marca el suyo. Null sólo en las pruebas que no lo tratan. */
+    private val carritosGuardados: com.avoqado.pos.pos.data.SavedCartsRepository? = null,
 ) {
     // Terminal payments need extended timeout since the server waits through TPV retries.
     private val client = baseClient.newBuilder()
@@ -381,8 +383,17 @@ class TerminalPaymentService @Inject constructor(
         )
     }
 
+    private fun marcarSuCarrito(marca: CobroPendiente): Boolean {
+        val renglones = PendientesDeTarjeta.renglones(marca.contexto)
+        if (carritosGuardados == null || renglones.isEmpty()) return true
+        return carritosGuardados.marcarCobrados(renglones, contextoDeEntrada(marca)?.desdeMillis ?: System.currentTimeMillis())
+    }
+
     private fun guardarMarca(marca: CobroPendiente): Boolean =
-        secureStorage.persistCobroQueSiPaso(marca.requestId, marca.orderId, marca.contexto, marca.cobradoEn ?: System.currentTimeMillis())
+        // hz:83064746:D5: las dos se escriben siempre (la del dinero no espera a la del carrito); si una falla, la lectura siguiente
+        // repite las dos, que son idempotentes.
+        (secureStorage.persistCobroQueSiPaso(marca.requestId, marca.orderId, marca.contexto, marca.cobradoEn ?: System.currentTimeMillis()) and
+            marcarSuCarrito(marca))
             .also { guardada ->
                 if (guardada) {
                     marcasSinGuardar.remove(marca.requestId)
@@ -659,6 +670,13 @@ class TerminalPaymentService @Inject constructor(
     @Volatile
     var antesDelProximoEnvio: ((String) -> Boolean)? = null
 
+    /**
+     * hz:83064746:D5: los renglones del carrito que cobra el próximo envío (se usan una vez, igual que [antesDelProximoEnvio]). Se guardan
+     * con el cobro: si pasa, aunque sea tarde o tras reiniciar la app, su carrito queda marcado «ya se cobró».
+     */
+    @Volatile
+    var renglonesDelProximoEnvio: List<String> = emptyList()
+
     suspend fun sendPaymentToTerminal(
         terminalId: String,
         amountCents: Int,
@@ -689,6 +707,8 @@ class TerminalPaymentService @Inject constructor(
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
+        val renglones = renglonesDelProximoEnvio
+        renglonesDelProximoEnvio = emptyList()
         // 🔴 Founder, 25-sep: sólo espera la MISMA venta. El pendiente de OTRA venta ya no frena este cobro
         // (la pantalla lo avisa); al de esta venta, sí: consultar y declarar, como siempre.
         pendienteDeLaVenta(orderId)?.let { return TerminalPaymentResult.Undetermined(CardChargeDecision.UNDETERMINED_MESSAGE, it, inherited = true) }
@@ -703,6 +723,7 @@ class TerminalPaymentService @Inject constructor(
             .put("amountCents", amountCents).put("tipCents", tipCents)
             .put("creadoEn", System.currentTimeMillis())
             .apply {
+                if (renglones.isNotEmpty()) put("renglones", org.json.JSONArray(renglones))
                 deLaBandeja?.let {
                     put(BANDEJA_SALDO, it.saldoAntesCents).put(BANDEJA_FOLIO, it.esFolio)
                     if (it.fueraDeLaBandeja) put(BANDEJA_FUERA, true)

@@ -1662,12 +1662,14 @@ private fun SavedCartsSubView(
                     SavedCartCard(
                         cart = cart,
                         onRestore = {
-                            when (cartViewModel.restoreSavedCart(cart)) {
+                            when (val r = cartViewModel.restoreSavedCart(cart)) {
                                 Restauracion.Hecha -> onBack()
                                 is Restauracion.PideConfirmacion -> confirmarRestauracion = cart
                                 Restauracion.BloqueadaPorAbono -> restauracionBloqueada = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
                                 Restauracion.YaDejadaParaDespues ->
                                     restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.YA_SE_DEJO_PARA_PAGAR_DESPUES
+                                is Restauracion.YaCobrado ->
+                                    restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(r.en)
                                 // D9: el cobro se abrió; el carrito ya avisó encima del cobro.
                                 Restauracion.CobroAbierto -> Unit
                             }
@@ -1716,12 +1718,17 @@ private fun SavedCartsSubView(
             onDismiss = { confirmarRestauracion = null },
             actionButton = {
                 PrimaryButton(text = "Restaurar de todos modos", fullWidth = true, onClick = {
-                    when (cartViewModel.restoreSavedCart(copia, confirmado = true)) {
+                    when (val r = cartViewModel.restoreSavedCart(copia, confirmado = true)) {
                         Restauracion.Hecha -> { confirmarRestauracion = null; onBack() }
                         // Ni confirmando: la copia es de una cuenta de «Pagar después» viva.
                         Restauracion.YaDejadaParaDespues -> {
                             confirmarRestauracion = null
                             restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.YA_SE_DEJO_PARA_PAGAR_DESPUES
+                        }
+                        // La tarjeta se aprobó con este aviso abierto.
+                        is Restauracion.YaCobrado -> {
+                            confirmarRestauracion = null
+                            restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(r.en)
                         }
                         Restauracion.CobroAbierto -> confirmarRestauracion = null
                         else -> Unit
@@ -1767,7 +1774,10 @@ private fun SavedCartCard(
             )
         }
 
-        cart.cobroIniciadoEn?.let { inicio ->
+        cart.cobradoConTarjetaEn?.let {
+            Text("Ya se cobró con tarjeta el ${com.avoqado.pos.pos.presentation.cart.horaDelCobro(it)}: búscalo en Ventas.",
+                style = MaterialTheme.typography.bodySmall, color = Warning)
+        } ?: cart.cobroIniciadoEn?.let { inicio ->
             val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(inicio))
             Text("Cobro iniciado a las $hora: revisa Ventas antes de cobrarlo otra vez.",
                 style = MaterialTheme.typography.bodySmall, color = Warning)
