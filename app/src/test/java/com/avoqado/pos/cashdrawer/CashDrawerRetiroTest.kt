@@ -1018,7 +1018,10 @@ class CashDrawerRetiroTest {
             "closedByStaffId":"staff-2","closedByName":"Otro","closedAt":"${isoDe(haceMinutos(1))}",
             "actualAmount":4990.00,"overShort":-10.00,"closingNote":null,
             "events":[$aperturaDelServer,${eventoJson("srv-cierre", "CLOSE", "4990.00")}]}]}"""
-        repo(servidor { if (it.url.encodedPath.endsWith("/cash-drawer/history")) 200 to firmada else null }).syncFromApi()
+        repo(servidor {
+            val ruta = it.url.encodedPath
+            when { ruta.endsWith("/cash-drawer/history") -> 200 to firmada; ruta.endsWith("/cash-drawer/current") -> 200 to """{"success":true,"data":null}"""; else -> null }
+        }).syncFromApi()
         assertEquals("el historial no trajo el corte del servidor", -1_000, dao.getSession("srv-1")!!.overShortCents)
         assertTrue("el cierre local ya no está en la cola: la prueba no prueba nada", cola().any { it.kind == "CLOSE" })
 
