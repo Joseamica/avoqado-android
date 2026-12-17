@@ -37,10 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import kotlinx.coroutines.delay
 
 /**
@@ -126,15 +125,7 @@ fun AvoqadoWarningToast(
 
     // Un aviso ámbar se lee antes de seguir: con él encima, las teclas de la pantalla esperan (Windows).
     BarreraDeAtajos(cuentaComoVentana = !dejaBloquear)
-    Dialog(
-        onDismissRequest = { (onCerrarSinResolver ?: onDismiss)() },
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false,
-        ),
-    ) {
-        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
+    VentanaDeAviso(pasajero = !esAccionable, alCerrar = onCerrarSinResolver ?: onDismiss) {
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)

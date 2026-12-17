@@ -751,6 +751,7 @@ fun TableOrderScreen(
                 viewModel = catalogViewModel,
                 onProductTap = { handleProductTap(it); catalogViewModel.updateSearchQuery(""); showSearch = false },
                 onDismiss = { showSearch = false },
+                llevas = pendingLines.takeIf { it.isNotEmpty() }?.let { "Sin mandar (${viewModel.pendingCount})" },
             )
         } else {
             Column(modifier = Modifier.fillMaxSize()) {

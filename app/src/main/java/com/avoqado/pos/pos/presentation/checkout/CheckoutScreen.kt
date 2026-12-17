@@ -343,6 +343,7 @@ fun CheckoutScreen(
     }
     // D13: el choque con otra reserva ya no tira la clase: queda en «Clase pendiente» (`ClasePendiente`).
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
+    var fichaAMedias by remember { mutableStateOf(false) }   // la nota, la cortesía o el motivo de esa ficha, a medio escribir
     // Venta por peso (báscula): producto por peso pendiente de capturar peso.
     // D7: cada apertura de la captura de peso lleva su número ([CapturaDePeso]).
     var capturaDePeso by remember { mutableStateOf<CapturaDePeso?>(null) }
@@ -1145,6 +1146,7 @@ fun CheckoutScreen(
                             }
                         } else null,
                         onDismiss = { showSearch = false },
+                        llevas = cartState.takeIf { !it.isEmpty }?.let { "Carrito (${it.itemCount})" },
                     )
                 } else {
                     // Search bar
@@ -1297,6 +1299,7 @@ fun CheckoutScreen(
                 selectedProduct = null
             },
             onDismiss = { selectedProduct = null },
+            aMedias = { fichaAMedias = it },
             // Encargo 1afe04: se lee al abrir el producto (otra persona pudo entrar con su PIN).
             ajusteDePrecio = remember(product.id) { cartViewModel.accesoAlAjusteDePrecio() },
             // En el teléfono la ficha es otra ventana: sin esto, la pistola no llegaba con ella abierta (D5).
@@ -1741,6 +1744,7 @@ fun CheckoutScreen(
     val manejarLectura: (String, String?) -> Unit = manejar@{ barcode, lecturaUs ->
         if (com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@manejar
         if (!codigoEntraALaVenta(cobroAbierto = showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
+        if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha = false)) return@manejar
         showBarcodeScanner = false
         checkoutScope.launch {
             val entra = {
@@ -1776,6 +1780,7 @@ fun CheckoutScreen(
             // «Agregar» vivo (D5/D6, Codex r1 #1 y r2). Se cierran aquí, al APLICAR el código: uno que el cobro descartó arriba no
             // cierra nada. Sólo un producto que abre la ficha la deja: cambia a él, o sigue igual si es el mismo (D3).
             val abreLaFicha = result is ScannedBarcodeResult.ProductFound && !result.product.soldByWeight && result.product.hasModifiers
+            if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha)) return@launch
             // La tarjeta de un cliente leída antes de que el cajero eligiera otro no se aplica (abajo): no cierra nada (Codex r3 #1).
             val seAplica = result !is ScannedBarcodeResult.CustomerCardFound || tarjetaSigueVigente()
             if (seAplica) {
@@ -3795,6 +3800,13 @@ private fun AvisoBuscandoCliente() {
 }
 
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
+
+/**
+ * hz:bddf63f4:D1: con la nota, la cortesía o el motivo de la ficha a medio escribir, este disparo los borraría: en el teléfono la ficha
+ * tapa la caja y se cierra; en tableta la cambia otro producto con opciones. No entra, como en la cuenta de la mesa. PURA.
+ */
+internal fun borraLoEscrito(fichaAMedias: Boolean, isTablet: Boolean, abreLaFicha: Boolean): Boolean =
+    fichaAMedias && (!isTablet || abreLaFicha)
 
 /** hz:797e1cc9:D2: de quién es el premio que la cajera tocó, en qué venta estaba y qué contestó el SERVIDOR (null = leyendo). */
 internal data class PremioTocado(

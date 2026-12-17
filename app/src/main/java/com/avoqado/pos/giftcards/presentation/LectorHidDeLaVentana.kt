@@ -1,18 +1,29 @@
 package com.avoqado.pos.giftcards.presentation
 
-import android.app.Dialog
+import android.app.Dialog as DialogoDeAndroid
 import android.view.KeyEvent
 import android.view.View
+import android.view.WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+import android.view.WindowManager.LayoutParams.MATCH_PARENT
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogWindowProvider
+import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.timeclock.presentation.PinEnPantalla
 import java.util.WeakHashMap
 
 @Composable
 fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) {
     val actual by rememberUpdatedState(procesar)
-    val dialogo = (LocalView.current.parent as? DialogWindowProvider)?.window?.callback as? Dialog
+    val dialogo = (LocalView.current.parent as? DialogWindowProvider)?.window?.callback as? DialogoDeAndroid
     DisposableEffect(dialogo) {
         val soltar = dialogo?.let { escucharLectorEnDialogo(it) { evento -> actual(evento) } }
         onDispose { soltar?.invoke() }
@@ -33,15 +44,43 @@ fun SinDisparosDeLaPistola() {
     LectorHidDeLaVentana { e -> enterParaUnBoton(e, vista) }
 }
 
+/**
+ * La ventana de los avisos de la casa. Uno [pasajero] (se quita solo, sin botones) NO toma el foco: al tomarlo a media ráfaga, Android le
+ * daba unas letras del código a la caja y otras al aviso, o las tiraba, y el disparo se perdía (hz:bddf63f4:D1, Sunmi D3). Así la pistola
+ * sigue entrando en la ventana que ya la tenía, con la regla de esa ventana.
+ *
+ * Sin el foco, lo que se toca fuera pasaría a la pantalla de abajo (cerrar el aviso apretaría «Cobrar») y «atrás» también: por eso ocupa
+ * toda la pantalla y los dos se atienden aquí. Con botones es un diálogo como los demás.
+ */
+@Composable
+fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composable () -> Unit) {
+    val cerrar by rememberUpdatedState(alCerrar)
+    BackHandler(enabled = pasajero) { cerrar() }
+    Dialog(onDismissRequest = { cerrar() }) {
+        val ventana = (LocalView.current.parent as? DialogWindowProvider)?.window
+        // En la composición y no en un efecto: antes de que la ventana se muestre (como `ImmersiveWindow`).
+        remember(ventana, pasajero) {
+            ventana?.setFlags(if (pasajero) FLAG_NOT_FOCUSABLE else 0, FLAG_NOT_FOCUSABLE)
+            // Con `usePlatformDefaultWidth = false` Compose le pone la medida sin las barras del sistema: sobraban 126 px de la caja (D3).
+            ventana?.setLayout(MATCH_PARENT, MATCH_PARENT)
+        }
+        ImmersiveWindow()   // a toda la pantalla sacaba el dock y las barras de Android; trae también el filtro de la pistola
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { cerrar() } })
+            contenido()
+        }
+    }
+}
+
 /** La misma regla para las ventanas y para la pantalla principal (`MainActivity`), donde va el cobro del mostrador: «Pagar con saldo». */
 internal fun enterParaUnBoton(e: KeyEvent, conElFoco: View?): Boolean =
     (e.keyCode == KeyEvent.KEYCODE_ENTER || e.keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) &&
         (conElFoco == null || !conElFoco.onCheckIsTextEditor() && conElFoco !in PinEnPantalla.ventanas)
 
 /** Android guarda UN oyente por ventana y el segundo borraba al primero: aquí caben el lector de la hoja y el filtro de la pistola. */
-private val oyentes = WeakHashMap<Dialog, MutableList<(KeyEvent) -> Boolean>>()
+private val oyentes = WeakHashMap<DialogoDeAndroid, MutableList<(KeyEvent) -> Boolean>>()
 
-internal fun escucharLectorEnDialogo(dialogo: Dialog, procesar: (KeyEvent) -> Boolean): () -> Unit {
+internal fun escucharLectorEnDialogo(dialogo: DialogoDeAndroid, procesar: (KeyEvent) -> Boolean): () -> Unit {
     val deEstaVentana = oyentes.getOrPut(dialogo) { mutableListOf() }
     deEstaVentana += procesar
     // Todos ven cada tecla, aunque otro ya se la haya quedado: el lector necesita el Enter que cierra el código.

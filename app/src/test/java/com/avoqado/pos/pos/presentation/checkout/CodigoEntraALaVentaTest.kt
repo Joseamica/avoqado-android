@@ -24,4 +24,18 @@ class CodigoEntraALaVentaTest {
 
     @Test fun `si eligieron otro cliente mientras se leia, gana su toque`() =
         assertFalse(tarjetaLeidaSeAplica(clienteAlEscanear = null, ventaAlEscanear = "v1", clienteAhora = "beto", ventaAhora = "v1"))
+
+    // hz:bddf63f4:D1: la nota, la cortesía o el motivo a medio escribir no se borran por un disparo (en la mesa ya se frenaba).
+    @Test fun `en el telefono un disparo no cierra la ficha con algo a medias`() =
+        assertTrue(borraLoEscrito(fichaAMedias = true, isTablet = false, abreLaFicha = false))
+
+    @Test fun `en tableta solo lo borraria otro producto con opciones`() {
+        assertTrue(borraLoEscrito(fichaAMedias = true, isTablet = true, abreLaFicha = true))
+        assertFalse(borraLoEscrito(fichaAMedias = true, isTablet = true, abreLaFicha = false))
+    }
+
+    @Test fun `sin nada a medias el disparo entra como siempre`() {
+        assertFalse(borraLoEscrito(fichaAMedias = false, isTablet = false, abreLaFicha = false))
+        assertFalse(borraLoEscrito(fichaAMedias = false, isTablet = true, abreLaFicha = true))
+    }
 }
