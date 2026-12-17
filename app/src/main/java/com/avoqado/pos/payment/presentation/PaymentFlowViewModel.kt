@@ -4648,7 +4648,7 @@ class PaymentFlowViewModel @Inject constructor(
         filaDeSaldo.value = fila
         if (!fila.habilitada || !tarjeta.tarjeta.usable || venueDelSaldo != secureStorage.venueId) return false
         // D7 v18: [desde] es el número de antes del refresco; si la cajera tocó otra forma mientras tanto, la preselección no se abre.
-        if (desde != generacionDeToques || isProcessingPayment || cerradoPorElTotal) return false
+        if (desde != generacionDeToques || isProcessingPayment) return false
         toqueDeLaCajera()
         onAbrir(tarjeta)
         return true
@@ -5330,7 +5330,8 @@ class PaymentFlowViewModel @Inject constructor(
         // `CollectingRating`, el StateFlow no emitía y el cliente nunca veía las estrellas mientras la caja decía «El cliente está
         // calificando». El espejo sólo traduce el estado: repetirlo no toca nada más.
         mirrorToCustomerDisplay(_state.value)
-        revisarLaCitaAntesDeCobrar(cart)
+        // Sin apertura es «Consultar» una tarjeta de regalo: la pantalla del cobro no está y el aviso la dejaría sin respuesta.
+        if (apertura != null) revisarLaCitaAntesDeCobrar(cart)
     }
 
     private var revisionDeLaCita: kotlinx.coroutines.Job? = null
@@ -5354,18 +5355,19 @@ class PaymentFlowViewModel @Inject constructor(
         if (connectivityMonitor?.isFullyConnected == false) return
         val venta = ventaEnCurso
         revisionDeLaCita = viewModelScope.launch {
-            val cancelandoAlAbrir = cancelacionDeCobro.pendientes.value
-            val no = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
-            // La cuenta que estorba es la de una venta que este aparato apenas está cancelando: en un momento ya no va a estorbar. Si el
-            // primer intento de borrarla no pudo (sin permiso, terminal muda), sigue viva y el aviso es cierto.
-            if ((cancelandoAlAbrir + cancelacionDeCobro.pendientes.value).any { it.borrarOrden && it.intentos == 0 && it.orderId == no.orderId }) return@launch
+            val motivo = kotlinx.coroutines.withTimeoutOrNull(OrderRepository.ESPERA_DE_LA_REVISION_MS) {
+                // La cuenta que estorba puede ser la de una venta que esta caja está cancelando AHORA: se pregunta cuando termine. Si no
+                // se pudo borrar (sin permiso, terminal muda), esa corrida termina igual y el aviso es cierto.
+                cancelacionDeCobro.enCurso.firstOrNull { it.isEmpty() }
+                orderRepository.motivoParaNoCobrarLaCita(reserva)
+            } ?: return@launch
             val estado = _state.value
             val sinElegir = estado is PaymentFlowState.CollectingRating || estado is PaymentFlowState.CollectingTip ||
                 estado is PaymentFlowState.SelectingPaymentMethod
             if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
-            Log.w("💳", "La cita $reserva ya no se cobra: ${no.motivo}")
+            Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
             cerradoPorElTotal = true
-            _state.value = PaymentFlowState.Error(message = no.motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
+            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
         }
     }
 

@@ -301,7 +301,7 @@ class OrderRepository @Inject constructor(
         private const val CODIGO_PRECIO_CAMBIADO = "ORDER_PRICE_CHANGED"
 
         /** hz:62375354:D2: pasado esto la cajera ya está cobrando; la revisión de la cita se cancela. */
-        private const val ESPERA_DE_LA_REVISION_MS = 10_000L
+        internal const val ESPERA_DE_LA_REVISION_MS = 10_000L
 
         /**
          * Los cambios de precio de un rechazo al crear la orden. PURA. Sólo un 409 ESTRUCTURADO (`code == "ORDER_PRICE_CHANGED"`,
@@ -2046,9 +2046,6 @@ class OrderRepository @Inject constructor(
             .build()
     }
 
-    /** El «no» del SERVIDOR a cobrar una cita: su texto y la cuenta que estorba (null si lo que estorba es un anticipo en línea). */
-    data class CitaQueNoSeCobra(val motivo: String, val orderId: String?)
-
     /**
      * hz:62375354:D2: ¿por qué NO se puede cobrar la cita [reservationId]? Se pregunta al abrir el cobro, antes de recibir el dinero:
      * ya tiene su cuenta (abierta, pagada o junta con otra) o trae un anticipo en línea sin aplicar. Trae el texto del SERVIDOR.
@@ -2056,7 +2053,7 @@ class OrderRepository @Inject constructor(
      * 🔴 Es sólo un aviso temprano: quien decide es crear la venta. Nunca lanza, y todo lo que no sea un «no» claro es null («sigue
      * como siempre»): sin red, SERVIDOR viejo (404), sin permiso, error o respuesta rara. A los [esperaMs] se cancela.
      */
-    suspend fun motivoParaNoCobrarLaCita(reservationId: String, esperaMs: Long = ESPERA_DE_LA_REVISION_MS): CitaQueNoSeCobra? {
+    suspend fun motivoParaNoCobrarLaCita(reservationId: String, esperaMs: Long = ESPERA_DE_LA_REVISION_MS): String? {
         val venueId = secureStorage.venueId ?: return null
         val token = secureStorage.accessToken ?: return null
         return try {
@@ -2071,7 +2068,6 @@ class OrderRepository @Inject constructor(
             val respuesta = Json.parseToJsonElement(body).jsonObject
             if (respuesta["chargeable"]?.jsonPrimitive?.contentOrNull != "false") return null
             respuesta["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
-                ?.let { CitaQueNoSeCobra(motivo = it, orderId = respuesta["orderId"]?.jsonPrimitive?.contentOrNull) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

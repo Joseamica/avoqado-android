@@ -256,7 +256,6 @@ class PaymentFlowViewModelMaquinaTest {
      */
     @Test
     fun `P1 Codex POS r6 la reserva deja la fila de la maquina en gris con su razon`() = runTest {
-        coEvery { orderRepository.motivoParaNoCobrarLaCita(any(), any()) } returns null // hz:62375354:D2: la cita se puede cobrar
         val vm = vm()
 
         vm.startPaymentFlow(CartState(nacioEnEstaCaja = true, items = listOf(cafe), reservationId = "res-1"))

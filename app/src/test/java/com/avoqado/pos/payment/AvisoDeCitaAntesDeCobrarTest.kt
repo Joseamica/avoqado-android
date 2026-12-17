@@ -30,6 +30,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -54,7 +55,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     private val yaPagada = "Esta cita ya se pagó en la cuenta RES-1: no se cobra otra vez. Si vendes algo más, hazlo en una venta nueva."
     private val noQuedo = "Si ya recibiste el dinero, no quedó registrado."
     private val laOtraCuenta = "ord-otra"
-    private val no = OrderRepository.CitaQueNoSeCobra(yaPagada, laOtraCuenta)
+    private val no = yaPagada
 
     /** El aviso temprano: sin nada que reintentar, cancelar ni perder. */
     private val aviso = PaymentFlowState.Error(yaPagada, PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
@@ -71,9 +72,11 @@ class AvisoDeCitaAntesDeCobrarTest {
     private val roles = mockk<RoleManager>(relaxed = true)
     private val cancelaciones = mockk<CancelacionDeCobroCoordinator>(relaxed = true)
     private val porCancelar = MutableStateFlow<List<IntencionDeCancelarCobro>>(emptyList())
+    private val cancelandoAhora = MutableStateFlow<Set<String>>(emptySet())
+    private var aperturas = 0
 
     /** La respuesta de la revisión, cuando la prueba la suelte. */
-    private val respuesta = CompletableDeferred<OrderRepository.CitaQueNoSeCobra?>()
+    private val respuesta = CompletableDeferred<String?>()
     private lateinit var vm: PaymentFlowViewModel
 
     @Before
@@ -90,6 +93,7 @@ class AvisoDeCitaAntesDeCobrarTest {
         every { roles.canCompOrders } returns true
         every { roles.canApproveDiscounts } returns true
         every { cancelaciones.pendientes } returns porCancelar
+        every { cancelaciones.enCurso } returns cancelandoAhora
         coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } coAnswers { respuesta.await() }
         vm = PaymentFlowViewModel(
             orderRepository = ordenes,
@@ -124,13 +128,17 @@ class AvisoDeCitaAntesDeCobrarTest {
     private fun altaDice(code: Int, codigo: String?, texto: String) =
         altaContesta(Result.failure(OrderRepository.ServerException(code, texto, codigo = codigo)))
 
+    /** «Cobrar»: cada toque trae su propia apertura. */
+    private fun abrir(carrito: CartState, resumeOrderId: String? = null) =
+        vm.startPaymentFlow(carrito, resumeOrderId = resumeOrderId, apertura = "apertura-${++aperturas}")
+
     private fun noSePregunto() = coVerify(exactly = 0) { ordenes.motivoParaNoCobrarLaCita(any(), any()) }
 
     // MARK: - El aviso temprano
 
     @Test
     fun `P1 la cita ya se pago en otra cuenta - sale No se cobro sin crear la venta ni recibir dinero`() = runTest {
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         advanceUntilIdle()
         assertTrue("el cobro abre sin esperar la respuesta", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
 
@@ -144,7 +152,7 @@ class AvisoDeCitaAntesDeCobrarTest {
 
     @Test
     fun `Volver al carrito cierra el aviso sin cancelar ninguna cuenta, y el siguiente Cobrar vuelve a preguntar`() = runTest {
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         respuesta.complete(no)
         advanceUntilIdle()
 
@@ -153,14 +161,14 @@ class AvisoDeCitaAntesDeCobrarTest {
 
         assertTrue(vm.debeSalir.value)
         io.mockk.verify(exactly = 0) { cancelaciones.registrar(any()) }
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         advanceUntilIdle()
         coVerify(exactly = 2) { ordenes.motivoParaNoCobrarLaCita("res-1", any()) }
     }
 
     @Test
     fun `P1 con el aviso en pantalla ningun toque que venia en camino elige, abre una hoja ni cobra (Codex r2 #1)`() = runTest {
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         respuesta.complete(no)
         advanceUntilIdle()
 
@@ -177,13 +185,13 @@ class AvisoDeCitaAntesDeCobrarTest {
         assertEquals("la hoja ni siquiera contó como toque", antes, vm.toqueActual)
         coVerify(exactly = 0) { ordenes.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
 
-        vm.startPaymentFlow(CartState(items = listOf(yoga)))
+        abrir(CartState(items = listOf(yoga)))
         assertTrue("la siguiente venta se cobra normal", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
     }
 
     @Test
     fun `una cita que se puede cobrar, o sin respuesta clara, se queda donde iba`() = runTest {
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         respuesta.complete(null)
         advanceUntilIdle()
         assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
@@ -195,7 +203,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     fun `P1 con el cobro ya en camino la respuesta tardia no lo pisa - podria estar viendo SU propia cuenta`() = runTest {
         val alta = CompletableDeferred<Result<CreateOrderResponse>>()
         coEvery { ordenes.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { alta.await() }
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         vm.selectPaymentMethod(PaymentMethod.CASH)
         vm.processCashPayment(10000)
         advanceUntilIdle()
@@ -212,9 +220,9 @@ class AvisoDeCitaAntesDeCobrarTest {
     @Test
     fun `P1 desde que la cajera toca una forma de pago ya no sale encima - hoja, PIN de gerente o importe a medias (Codex r1 #1 y #2)`() = runTest {
         for (toque in listOf<() -> Unit>({ vm.toqueDeLaCajera() }, { vm.selectPaymentMethod(PaymentMethod.CASH) }, { vm.selectPaymentMethod(PaymentMethod.CARD) })) {
-            val contesta = CompletableDeferred<OrderRepository.CitaQueNoSeCobra?>()
+            val contesta = CompletableDeferred<String?>()
             coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } coAnswers { contesta.await() }
-            vm.startPaymentFlow(clase)
+            abrir(clase)
             toque()
             advanceUntilIdle()
             val eligiendo = vm.state.value
@@ -226,8 +234,8 @@ class AvisoDeCitaAntesDeCobrarTest {
 
     @Test
     fun `la respuesta de una venta no se pinta en la siguiente ni en un cobro que ya se cerro`() = runTest {
-        vm.startPaymentFlow(clase)
-        vm.startPaymentFlow(CartState(items = listOf(yoga)))
+        abrir(clase)
+        abrir(CartState(items = listOf(yoga)))
         respuesta.complete(no)
         advanceUntilIdle()
         assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
@@ -235,7 +243,7 @@ class AvisoDeCitaAntesDeCobrarTest {
 
     @Test
     fun `la X cierra el cobro y la respuesta tardia ya no cambia nada (ni la pantalla del cliente)`() = runTest {
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         val alSalir = vm.state.value
         vm.alSalirSinCobrar()
         respuesta.complete(no)
@@ -245,43 +253,60 @@ class AvisoDeCitaAntesDeCobrarTest {
 
     @Test
     fun `sin cita, contra una cuenta que ya existe o un importe suelto no se pregunta - ninguno crea la venta de la cita`() = runTest {
-        vm.startPaymentFlow(CartState(items = listOf(yoga)))
-        vm.startPaymentFlow(clase, resumeOrderId = "orden-1")
-        vm.startPaymentFlow(CartState(items = listOf(propina), reservationId = "res-1"))
+        abrir(CartState(items = listOf(yoga)))
+        abrir(clase, resumeOrderId = "orden-1")
+        abrir(CartState(items = listOf(propina), reservationId = "res-1"))
         advanceUntilIdle()
         noSePregunto()
     }
 
-    private fun cancelando(orden: String, borraLaVenta: Boolean = true, intentos: Int = 0) = IntencionDeCancelarCobro(
-        id = "c1", requestId = "c1", venueId = "venue-1", orderId = orden, borrarOrden = borraLaVenta, creadaEn = 0L, intentos = intentos,
-    )
+    @Test
+    fun `consultar una tarjeta de regalo no es abrir el cobro - no pregunta ni cierra Cobrar con esta (Codex r3 #3)`() = runTest {
+        vm.startPaymentFlow(clase) // sin apertura: así arranca «Consultar» desde el carrito
+        advanceUntilIdle()
+        noSePregunto()
+    }
 
     @Test
-    fun `P1 la cuenta que estorba es la de una venta que este aparato apenas esta cancelando - no avisa`() = runTest {
-        porCancelar.value = listOf(cancelando(laOtraCuenta))
-        vm.startPaymentFlow(clase)
+    fun `P1 pregunta cuando esta caja termina de cancelar, para no ver su propia venta a medio borrar`() = runTest {
+        cancelandoAhora.value = setOf("c1")
+        abrir(clase)
+        advanceTimeBy(6_000)
+        noSePregunto()
+        assertTrue("el cobro no espera", vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+
+        cancelandoAhora.value = emptySet() // se canceló o no se pudo: el SERVIDOR dice cómo quedó
+        respuesta.complete(no)
         advanceUntilIdle()
-        porCancelar.value = emptyList() // se terminó de borrar después de que el SERVIDOR la leyó
+        assertEquals(aviso, vm.state.value)
+    }
+
+    @Test
+    fun `si la cancelacion no termina en 10 s se cobra como siempre`() = runTest {
+        cancelandoAhora.value = setOf("c1")
+        abrir(clase)
+        advanceTimeBy(10_001)
+        cancelandoAhora.value = emptySet()
         respuesta.complete(no)
         advanceUntilIdle()
         assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
     }
 
     @Test
-    fun `P1 ninguna otra cancelacion calla el aviso - de otra venta, sin borrar nada o que ya no pudo borrar (Codex r1 #4 y r2 #2)`() = runTest {
-        for (otra in listOf(cancelando("otra-venta"), cancelando(laOtraCuenta, borraLaVenta = false), cancelando(laOtraCuenta, intentos = 1))) {
-            porCancelar.value = listOf(otra)
-            vm.startPaymentFlow(clase)
-            respuesta.complete(no)
-            advanceUntilIdle()
-            assertEquals("$otra", aviso, vm.state.value)
-        }
+    fun `una cancelacion que ya fallo y espera su siguiente intento no calla el aviso`() = runTest {
+        porCancelar.value = listOf(
+            IntencionDeCancelarCobro(id = "c1", venueId = "venue-1", orderId = laOtraCuenta, borrarOrden = true, creadaEn = 0L, intentos = 1),
+        )
+        abrir(clase)
+        respuesta.complete(no)
+        advanceUntilIdle()
+        assertEquals(aviso, vm.state.value)
     }
 
     // MARK: - El rechazo que llega tarde (otra caja ganó en ese segundo)
 
     private fun cobrar(metodo: PaymentMethod) {
-        vm.startPaymentFlow(clase)
+        abrir(clase)
         vm.selectPaymentMethod(metodo)
         if (metodo == PaymentMethod.CARD) vm.selectTerminalAndPay("t1") else vm.processCashPayment(10000)
     }
