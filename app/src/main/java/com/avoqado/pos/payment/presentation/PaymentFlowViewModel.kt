@@ -5351,10 +5351,27 @@ class PaymentFlowViewModel @Inject constructor(
         // calificando». El espejo sólo traduce el estado: repetirlo no toca nada más.
         mirrorToCustomerDisplay(_state.value)
         // Sin apertura es «Consultar» una tarjeta de regalo: la pantalla del cobro no está y el aviso la dejaría sin respuesta.
-        if (apertura != null) revisarLaCitaAntesDeCobrar(cart)
+        reservaDelCobro = cart.reservationId?.takeIf { it.isNotBlank() }
+        if (apertura != null) {
+            _citaEnOtraCuenta.value = null
+            revisarLaCitaAntesDeCobrar(cart)
+        }
     }
 
     private var revisionDeLaCita: kotlinx.coroutines.Job? = null
+
+    /**
+     * hz:62375354:D5: la cita de este cobro que el SERVIDOR dijo que se cobra en otra cuenta (el aviso temprano o el rechazo del alta),
+     * con su texto. Sigue tras «Volver al carrito»: la ventana «¿Vaciar carrito?» no debe decir que la clase queda SIN cobro. El
+     * siguiente «Cobrar» la borra y vuelve a preguntar.
+     */
+    data class CitaEnOtraCuenta(val reservationId: String, val motivo: String)
+
+    private val _citaEnOtraCuenta = MutableStateFlow<CitaEnOtraCuenta?>(null)
+    val citaEnOtraCuenta: StateFlow<CitaEnOtraCuenta?> = _citaEnOtraCuenta.asStateFlow()
+
+    /** La cita del carrito de este cobro, para saber de quién es un rechazo del alta por la cita. */
+    private var reservaDelCobro: String? = null
 
     private fun soltarLaRevisionDeLaCita() {
         revisionDeLaCita?.cancel()
@@ -5384,6 +5401,7 @@ class PaymentFlowViewModel @Inject constructor(
             if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
             Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
             cerradoPorElTotal = true
+            _citaEnOtraCuenta.value = CitaEnOtraCuenta(reserva, motivo)
             _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
         }
     }
@@ -5397,6 +5415,7 @@ class PaymentFlowViewModel @Inject constructor(
         val texto = error.message ?: "Error al crear la orden"
         val porLaCita = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo in CODIGOS_DE_CITA_YA_COBRADA
         if (!porLaCita) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
+        reservaDelCobro?.let { _citaEnOtraCuenta.value = CitaEnOtraCuenta(it, texto) } // D5: también para «¿Vaciar carrito?»
         return PaymentFlowState.Error(
             message = if (conDineroEnMano) "$texto $NO_QUEDO_REGISTRADO" else texto,
             source = PaymentErrorSource.RECHAZADO,
