@@ -27,7 +27,7 @@ fun descuentosDelTicket(cart: CartState, premioCents: Int): List<ReceiptDiscount
 
 /** El ticket final y la precuenta de una mesa: las filas de la cuenta que leyó del SERVIDOR. */
 fun descuentosDelTicket(detalle: OrderDetail): List<ReceiptDiscount> =
-    juntarPorNombre(detalle.discounts.map { it.name to it.amount.aCentavos() })
+    juntarPorNombre(detalle.discounts.map { it.nombreParaElCliente to it.amount.aCentavos() })
 
 /** El mismo descuento en varios productos es UN renglón con su suma. Lo que rebaja $0 no sale. */
 internal fun juntarPorNombre(descuentos: List<Pair<String, Int>>): List<ReceiptDiscount> =

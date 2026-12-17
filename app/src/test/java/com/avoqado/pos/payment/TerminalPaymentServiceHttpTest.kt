@@ -1408,6 +1408,41 @@ class TerminalPaymentServiceHttpTest {
         assertEquals("Arrachera", items.getJSONObject(0).getString("name"))
     }
 
+    /** hz:eee2741e:D2: la terminal no sabe de combos: las piezas van en la nota del combo y nunca como renglones de $0.00. */
+    @Test
+    fun `receipt HTTP carries the combo pieces in its note`() = runBlocking {
+        fun renglon(nombre: String, cents: Int) = com.avoqado.pos.printing.data.model.ReceiptItem(nombre, 1, cents, cents)
+        val pieza = renglon("Papas", 0).copy(isComboComponent = true)
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A", com.avoqado.pos.printing.data.model.ReceiptData(orderNumber = "A-1", orderType = "En tienda",
+            items = listOf(renglon("Combo", 9000).copy(isComboHeader = true),
+                pieza.copy(name = "Hamburguesa", modifiers = listOf("Queso"), note = "sin cebolla"), pieza.copy(quantity = 2), renglon("Agua", 2000)),
+            subtotal = 11000, taxAmount = 0, total = 11000, venueName = "Negocio A"))
+        val items = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
+            .getJSONObject("receipt").getJSONArray("items")
+        assertEquals(listOf("Combo|9000|1x Hamburguesa [Queso,\n       sin cebolla]\n       2x Papas", "Agua|2000|"), (0 until items.length()).map {
+            val i = items.getJSONObject(it); "${i.getString("name")}|${i.getInt("totalPrice")}|${i.optString("note")}" })
+        // La PAX sin actualizar imprime «      (nota)» de un jalón y corta a 32 letras: ningún renglón puede pasarse.
+        assertTrue("      (${items.getJSONObject(0).getString("note")})".lines().all { it.length <= 32 })
+    }
+
+    /** hz:eee2741e:D3: los nombres de los descuentos viajan a la terminal en centavos; sin ellos, la llave no existe. */
+    @Test
+    fun `receipt HTTP carries the discount names`() = runBlocking {
+        val base = com.avoqado.pos.printing.data.model.ReceiptData(orderNumber = "A-1", orderType = "En tienda", items = emptyList(),
+            subtotal = 12000, taxAmount = 0, discountAmount = 1500, total = 10500, venueName = "Negocio A")
+        fun enviado() = org.json.JSONObject(requireNotNull(server.takeRequest(3, java.util.concurrent.TimeUnit.SECONDS)).body.readUtf8())
+            .getJSONObject("receipt")
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A",
+            base.copy(discounts = listOf(com.avoqado.pos.printing.receiptlayout.ReceiptDiscount("Martes 2x1", 1500))))
+        val uno = enviado().getJSONArray("discounts").getJSONObject(0)
+        assertEquals("Martes 2x1" to 1500L, uno.getString("name") to uno.getLong("amount"))
+        enqueue(200, "{}")
+        service.printReceiptOnTerminal("terminal-A", base)
+        assertFalse(enviado().has("discounts"))
+    }
+
     @Test
     fun `exchange card body uses exact reserved amount zero tip and skips terminal review`() = runBlocking {
         enqueue(200, """{"success":true,"paymentId":"pay-exchange","status":"completed"}""")
