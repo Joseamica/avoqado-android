@@ -17,33 +17,27 @@ import com.avoqado.pos.transactions.data.model.TransactionFilters
 internal class BusquedaConFiltro(private val tope: Int = PAGINAS_POR_TANDA) {
     enum class Paso { PEDIR, OFRECER_MAS, NADA }
 
-    private var pedidasSinNada = 0
+    // Codex r1 #2: cuenta páginas que LLEGARON (no pedidos) desde la última vez que cambió lo que se ve, la consulta o la
+    // búsqueda. Un pedido que falla no cuenta; una recarga a la página 1 o una búsqueda nueva empiezan otra tanda.
+    private var desdePagina = -1
     private var visiblesAntes = -1
-    private var filtrosAntes: TransactionFilters? = null
+    private var consultaAntes: Any? = null
 
-    /**
-     * Qué hacer ahora, con el final de la lista a la vista (o la lista vacía). [visibles] = ventas que pasan el filtro;
-     * [puedeMas] = hay más páginas y ninguna en camino.
-     */
-    fun siguiente(filtros: TransactionFilters, visibles: Int, puedeMas: Boolean, conRed: Boolean): Paso {
-        if (!filtros.hasActiveFilters || !puedeMas || !conRed) return Paso.NADA
-        // Apareció algo nuevo, o es otro filtro: empieza otra tanda.
-        if (filtros != filtrosAntes || visibles != visiblesAntes) pedidasSinNada = 0
-        filtrosAntes = filtros
-        visiblesAntes = visibles
-        if (pedidasSinNada >= tope) return Paso.OFRECER_MAS
-        pedidasSinNada++
-        return Paso.PEDIR
+    /** [consulta]: filtros + texto buscado; [paginas]: las que ya están en la lista. */
+    fun siguiente(filtros: TransactionFilters, consulta: Any, visibles: Int, paginas: Int, puedeMas: Boolean, conRed: Boolean): Paso {
+        if (!filtros.hasActiveFilters) return Paso.NADA
+        if (consulta != consultaAntes || visibles != visiblesAntes || paginas < desdePagina) desdePagina = paginas
+        consultaAntes = consulta; visiblesAntes = visibles
+        if (!puedeMas || !conRed) return Paso.NADA
+        return if (paginas - desdePagina >= tope) Paso.OFRECER_MAS else Paso.PEDIR
     }
 
-    /** La cajera tocó «Buscar en ventas anteriores»: otra tanda. */
-    fun otraTanda() {
-        pedidasSinNada = 0
-    }
+    /** «Buscar en ventas anteriores»: cuenta otra vez desde aquí. */
+    fun otraTanda(paginas: Int) { desdePagina = paginas }
 
     companion object {
-        /** 5 páginas de 20 = 100 ventas por tanda. */
         const val PAGINAS_POR_TANDA = 5
         const val BUSCAR_EN_ANTERIORES = "Buscar en ventas anteriores"
+        const val BUSCANDO_EN_ANTERIORES = "Buscando en ventas anteriores…"
     }
 }

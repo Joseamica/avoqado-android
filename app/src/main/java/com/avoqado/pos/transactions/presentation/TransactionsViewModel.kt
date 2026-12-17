@@ -119,6 +119,7 @@ class TransactionsViewModel @Inject constructor(
     val transactions = repository.transactions
     val isLoading = repository.isLoading
     val isLoadingMore = repository.isLoadingMore
+    val paginasCargadas = repository.paginasCargadas
 
     /** D18: por qué falló la última carga (`null` si salió bien). Sin lista de la consulta vigente, la pantalla lo dice. */
     val falloDeCarga = repository.falloDeCarga
@@ -770,6 +771,8 @@ class TransactionsViewModel @Inject constructor(
 
     fun loadMoreIfNeeded(currentItem: Transaction) {
         if (currentItem.id != filteredTransactions.lastOrNull()?.id) return // el último que se VE: un filtro puede esconder el de la lista
+        // Codex r1 #1: con un filtro, lo que sigue lo pide sólo el pie ([seguirConElFiltro]), que respeta la tanda y la red.
+        if (_filters.value.hasActiveFilters) return
         if (!repository.canLoadMore()) return
 
         viewModelScope.launch {
@@ -788,24 +791,46 @@ class TransactionsViewModel @Inject constructor(
     /** Con un filtro puesto, ya se buscaron varias páginas sin nada nuevo que enseñar: se ofrece seguir con un toque. */
     val ofrecerBuscarMas: StateFlow<Boolean> = _ofrecerBuscarMas.asStateFlow()
 
+    /** Para que el pie vuelva a intentar en cuanto regresa la red (Codex r1 #2). */
+    val conRed: StateFlow<Boolean> = connectivityMonitor.isConnected
+
     /** La pantalla lo llama con el final de la lista a la vista (o la lista vacía). Ver [BusquedaConFiltro]. */
     fun seguirConElFiltro() {
+        // Codex r1 #3: si el SERVIDOR contestó mal esa página (con red), no se reintenta en bucle: se ofrece el botón.
+        if (falloConRedEnPagina == repository.paginasCargadas.value && _filters.value.hasActiveFilters) {
+            _ofrecerBuscarMas.value = true
+            return
+        }
         val paso = busquedaConFiltro.siguiente(
             filtros = _filters.value,
+            consulta = _filters.value to _searchText.value.trim(),
             visibles = filteredTransactions.size,
+            paginas = repository.paginasCargadas.value,
             puedeMas = repository.canLoadMore(),
             conRed = connectivityMonitor.isOnline(),
         )
         _ofrecerBuscarMas.value = paso == BusquedaConFiltro.Paso.OFRECER_MAS
         if (paso != BusquedaConFiltro.Paso.PEDIR) return
+        val paginas = repository.paginasCargadas.value
         viewModelScope.launch {
-            repository.fetchTransactions(page = repository.getNextPage(), search = _searchText.value.ifBlank { null })
+            val r = repository.fetchTransactions(page = repository.getNextPage(), search = _searchText.value.ifBlank { null })
+            // Sin red no: al volver, el pie sigue solo.
+            if (r.isFailure && connectivityMonitor.isOnline()) {
+                falloConRedEnPagina = paginas
+                _ofrecerBuscarMas.value = true
+            }
         }
     }
 
+    private var falloConRedEnPagina: Int? = null
+
+    /** Con un filtro y nada a la vista: ¿todavía queda historial por revisar? (para no decir «no se encontraron» antes de tiempo) */
+    fun quedanVentasPorRevisar(): Boolean = repository.canLoadMore()
+
     /** «Buscar en ventas anteriores»: otra tanda de páginas con el mismo filtro. */
     fun buscarEnVentasAnteriores() {
-        busquedaConFiltro.otraTanda()
+        falloConRedEnPagina = null
+        busquedaConFiltro.otraTanda(repository.paginasCargadas.value)
         seguirConElFiltro()
     }
 

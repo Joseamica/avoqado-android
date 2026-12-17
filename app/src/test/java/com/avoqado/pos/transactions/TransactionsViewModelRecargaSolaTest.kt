@@ -573,21 +573,23 @@ class TransactionsViewModelRecargaSolaTest {
         assertEquals("ca", pedidas.last().busqueda)
     }
 
-    @Test fun `D3 - con un filtro puesto, el ultimo que se ve pide lo que sigue`() = runTest(scheduler) {
+    @Test fun `D3 - con un filtro puesto, lo que sigue lo pide el pie y no el ultimo renglon`() = runTest(scheduler) {
         val vm = conLaLista()
         every { repository.canLoadMore() } returns true
+        every { monitor.isOnline() } returns true
         val efectivo = Transaction(id = "efectivo", method = "CASH")
         ventas.value = listOf(Transaction(id = "arriba", method = "CASH"), efectivo, Transaction(id = "tarjeta", method = "CREDIT_CARD"))
         vm.updateFilters(TransactionFilters(methods = setOf("CASH"))) // esconde justo el último que se bajó
         val antes = pedidas.size
 
-        vm.loadMoreIfNeeded(ventas.value.first())
-        runCurrent()
-        assertEquals("a media lista no pide", antes, pedidas.size)
-
+        // hz:db9d6bcf:D2 (Codex r1 #1): con filtro, el último renglón ya no pide por su cuenta (se saltaba la tanda y la red).
         vm.loadMoreIfNeeded(efectivo)
         runCurrent()
-        assertEquals(antes + 1, pedidas.size)
+        assertEquals("el renglón no pide", antes, pedidas.size)
+
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("el pie sí", antes + 1, pedidas.size)
     }
 
     // MARK: - La píldora (más de una página)

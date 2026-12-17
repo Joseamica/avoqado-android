@@ -275,6 +275,8 @@ private fun TransactionListPanel(
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
     val ofrecerBuscarMas by viewModel.ofrecerBuscarMas.collectAsState()
+    val conRed by viewModel.conRed.collectAsState()
+    val paginasCargadas by viewModel.paginasCargadas.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val selectedTransactionId by viewModel.selectedTransactionId.collectAsState()
@@ -444,9 +446,11 @@ private fun TransactionListPanel(
                 searchText = searchText,
                 onReintentar = viewModel::manualRefresh,
                 onActualizar = viewModel::manualRefresh,
+                buscandoConFiltro = filters.hasActiveFilters && !ofrecerBuscarMas && conRed &&
+                    (isLoadingMore || viewModel.quedanVentasPorRevisar()),
                 pieConFiltro = {
                     PieDeLaBusquedaConFiltro(
-                        claves = listOf(filteredTransactions.size, filters, isLoadingMore),
+                        claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas),
                         buscando = isLoadingMore,
                         ofrecerMas = ofrecerBuscarMas,
                         onSeguir = viewModel::seguirConElFiltro,
@@ -508,7 +512,7 @@ private fun TransactionListPanel(
                         if (filters.hasActiveFilters) {
                             item(key = "pie_con_filtro") {
                                 PieDeLaBusquedaConFiltro(
-                                    claves = listOf(filteredTransactions.size, filters, isLoadingMore),
+                                    claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas),
                                     buscando = isLoadingMore,
                                     ofrecerMas = ofrecerBuscarMas,
                                     onSeguir = viewModel::seguirConElFiltro,
@@ -649,6 +653,7 @@ internal fun ContenidoDeVentas(
     searchText: String,
     onReintentar: () -> Unit,
     onActualizar: () -> Unit,
+    buscandoConFiltro: Boolean = false,
     pieConFiltro: @Composable () -> Unit = {},
     lista: @Composable () -> Unit,
 ) {
@@ -662,8 +667,13 @@ internal fun ContenidoDeVentas(
         )
         EstadoDeLaListaDeVentas.Vacia -> Column(Modifier.fillMaxSize()) {
             if (hayVentasNuevas) PildoraDeVentasNuevas(onActualizar = onActualizar)
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                ListaDeVentasVacia(
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                // Codex r1 #3: con un filtro, «no se encontraron» sólo cuando ya no queda qué revisar (o se ofrece seguir).
+                if (buscandoConFiltro) Text(
+                    BusquedaConFiltro.BUSCANDO_EN_ANTERIORES,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) else ListaDeVentasVacia(
                     fallo = null,
                     hasFilters = hasFilters,
                     searchText = searchText,
