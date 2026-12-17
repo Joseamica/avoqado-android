@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
@@ -340,6 +341,8 @@ class PendingGrantQueueTest {
             every { newCall(any()) } answers {
                 val pedido = firstArg<okhttp3.Request>()
                 cuerpos += okio.Buffer().also { pedido.body!!.writeTo(it) }.readUtf8()
+                // hz:83064746:D4: un 500 de la entrega es de la entrega; no apaga la bandera de toda la caja.
+                assertNotNull(pedido.tag(com.avoqado.pos.core.data.network.ColaConReloj::class.java))
                 mockk { every { execute() } throws java.io.IOException("sin respuesta") }
             }
         }

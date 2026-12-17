@@ -116,6 +116,8 @@ class PaymentSyncService @Inject constructor(
 
         private val RESPONSE_JSON = Json { ignoreUnknownKeys = true }
 
+        private const val PLAZO_DE_LA_SALUD_MS = 3_000L
+
         /** Lo que se espera a que la ruta suba antes de mandar nada. Ver [alReconectar]. */
         internal const val ESPERA_DE_ESTABILIZACION_MS = 2000L
 
@@ -1046,6 +1048,14 @@ class PaymentSyncService @Inject constructor(
     internal var servidorContesta: suspend () -> Boolean = { connectivityMonitor.elServidorContesta() }
 
     /**
+     * hz:83064746:D4: la bandera del servidor la apaga el 5xx de CUALQUIER petición, y una cola que siempre recibe 500 la vuelve a apagar
+     * en cada reconexión, antes de que ésta llegue aquí: el efectivo no subía nunca. Con la bandera apagada y algo por subir se le
+     * pregunta a la salud, SIN prender la bandera (eso despertaría a todas las colas cada 2–3 s).
+     */
+    private suspend fun elServidorRecibeCobros(): Boolean = connectivityMonitor.isServerReachable.value ||
+        (dao.getPendingPayments(1).isNotEmpty() && connectivityMonitor.elServidorContestaEn(PLAZO_DE_LA_SALUD_MS, prenderLaBandera = false))
+
+    /**
      * La cola de cobros, FIFO, con las barreras de siempre más la de la caja de CADA fila ([elCobroPuedeSalir]). [esperan] y
      * [bloqueadas] duran toda la sincronización (no la vuelta): cada retenida pide `/sync/recovery` a lo más una vez.
      */
@@ -1067,7 +1077,7 @@ class PaymentSyncService @Inject constructor(
         var lotes = 0
         repeat(MAX_DRAIN_BATCHES) {
             // Cortada antes de recorrer nada en esta pasada (el primer lote): no corrió, no es un intento para el tope del cierre.
-            if (!isStarted || !connectivityMonitor.isServerReachable.value) return Drenado(resueltos, cortada = true, corrio = lotes > 0)
+            if (!isStarted || !elServidorRecibeCobros()) return Drenado(resueltos, cortada = true, corrio = lotes > 0)
             lotes++
 
             // ponytail: cada lote lee y decodifica toda la cola local (decenas de filas; la prueba usa 1,000). Techo:

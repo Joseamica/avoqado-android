@@ -154,4 +154,35 @@ class PaymentSyncServiceInternetAMediasTest {
         coVerify(exactly = 0) { dao.updateStatusWithError(any(), any(), any()) }
     }
 
+    // ── hz:83064746:D4: la bandera del servidor la apaga un 500 de CUALQUIER petición; el efectivo no espera por eso. ──
+
+    private fun conLaBanderaApagada(contestaLaSalud: Boolean, cola: List<PendingPaymentEntity>) {
+        every { connectivityMonitor.isServerReachable } returns MutableStateFlow(false)
+        coEvery { connectivityMonitor.elServidorContestaEn(any(), any(), any()) } returns contestaLaSalud
+        coEvery { dao.getPendingPayments(any()) } returns cola
+        laRedContesta { throw IOException("unexpected end of stream") }
+        service.start()
+    }
+
+    @Test
+    fun `D4 con la bandera apagada y el servidor sano el efectivo sube`() = runTest {
+        conLaBanderaApagada(contestaLaSalud = true, cola = listOf(cobro()))
+        io.mockk.verify(timeout = 5_000, atLeast = 1) { client.newCall(match { it.url.encodedPath.endsWith("/fast") }) }
+        coVerify(atLeast = 1) { connectivityMonitor.elServidorContestaEn(any(), any(), prenderLaBandera = false) }
+    }
+
+    @Test
+    fun `D4 con el servidor caido de verdad no se manda nada ni se gastan intentos`() = runTest {
+        conLaBanderaApagada(contestaLaSalud = false, cola = listOf(cobro()))
+        coVerify(timeout = 5_000, atLeast = 1) { connectivityMonitor.elServidorContestaEn(any(), any(), any()) }
+        io.mockk.verify(exactly = 0) { client.newCall(any()) }
+        coVerify(exactly = 0) { dao.incrementRetry(any(), any()) }
+    }
+
+    @Test
+    fun `D4 sin nada por subir no se le pregunta al servidor`() = runTest {
+        conLaBanderaApagada(contestaLaSalud = true, cola = emptyList())
+        coVerify(timeout = 5_000, atLeast = 1) { dao.getPendingPayments(any()) }
+        coVerify(exactly = 0) { connectivityMonitor.elServidorContestaEn(any(), any(), any()) }
+    }
 }
