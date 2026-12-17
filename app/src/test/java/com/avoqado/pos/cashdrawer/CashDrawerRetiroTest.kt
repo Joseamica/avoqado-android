@@ -1005,6 +1005,27 @@ class CashDrawerRetiroTest {
 
         assertEquals(listOf("PAY_IN" to PAY_IN_CENTS), tipos())
         assertEquals(FONDO_CENTS + PAY_IN_CENTS, esperado())
+        assertTrue("sigue diciendo «no cuenta» de una entrada que sí cuenta: ${cola()}", cola().isEmpty())
+    }
+
+    /** Codex r1 #2: el corte que el SERVIDOR ya firmó (lo cerró otro aparato) no se vuelve a sacar, aunque aquí siga un cierre en la cola. */
+    @Test fun `la diferencia de un corte que ya firmo el servidor no se toca al apartar un rechazo`() = runBlocking {
+        val sinRed = repo(servidor { null })
+        sinRed.addPayIn(PAY_IN_CENTS, "Cambio")
+        sinRed.closeSession("srv-1", FONDO_CENTS + PAY_IN_CENTS, null)
+        val firmada = """{"success":true,"sessions":[{"id":"srv-1","venueId":"$VENUE_ID","deviceName":"Otra caja","status":"CLOSED",
+            "openedByStaffId":"staff-1","openedByName":"Ana Ruiz","openedAt":"${isoDe(haceMinutos(60))}","startingAmount":5000.00,
+            "closedByStaffId":"staff-2","closedByName":"Otro","closedAt":"${isoDe(haceMinutos(1))}",
+            "actualAmount":4990.00,"overShort":-10.00,"closingNote":null,
+            "events":[$aperturaDelServer,${eventoJson("srv-cierre", "CLOSE", "4990.00")}]}]}"""
+        repo(servidor { if (it.url.encodedPath.endsWith("/cash-drawer/history")) 200 to firmada else null }).syncFromApi()
+        assertEquals("el historial no trajo el corte del servidor", -1_000, dao.getSession("srv-1")!!.overShortCents)
+        assertTrue("el cierre local ya no está en la cola: la prueba no prueba nada", cola().any { it.kind == "CLOSE" })
+
+        repo(servidor { if (it.url.encodedPath.endsWith("/pay-in")) sinPermiso else null }).reproducirPendientes()
+
+        assertNotNull(cola().single { it.kind == "PAY_IN" }.rechazadaEn)
+        assertEquals("cambió un corte ya firmado", -1_000, dao.getSession("srv-1")!!.overShortCents)
     }
 
     /** La caja también se cerró sin red: su cierre espera a «Ya lo vi», y mientras tanto su diferencia ya no cuenta lo rechazado. */

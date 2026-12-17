@@ -298,9 +298,11 @@ class CashDrawerAvisoAlAbrirTest {
         val retiro = encabezadoDeRechazos(listOf("PAY_OUT", "OPEN")).second
         val varios = encabezadoDeRechazos(listOf("PAY_IN", "PAY_OUT")).second
 
-        assertTrue(entrada, entrada.contains("no cuenta en esta caja") && entrada.contains("te va a sobrar") && !entrada.contains("faltar"))
-        assertTrue(retiro, retiro.contains("no cuenta en esta caja") && retiro.contains("te va a faltar") && !retiro.contains("sobrar"))
-        assertTrue(varios, varios.contains("no cuentan en esta caja") && varios.contains("sobrar") && varios.contains("faltar"))
+        assertTrue(entrada, entrada.contains("no cuenta en el corte") && entrada.contains("te va a sobrar") && !entrada.contains("faltar"))
+        assertTrue(retiro, retiro.contains("no cuenta en el corte") && retiro.contains("te va a faltar") && !retiro.contains("sobrar"))
+        assertTrue(varios, varios.contains("no cuentan en el corte") && varios.contains("sobrar") && varios.contains("faltar"))
+        // Codex r1 #6: la tarjeta junta los rechazos de la sucursal; el de la caja anterior no es de «esta caja».
+        listOf(entrada, retiro, varios).forEach { assertTrue(it, !it.contains("esta caja")) }
         // Un cierre rechazado no es un movimiento que deje de contar: conserva su texto.
         assertTrue(!encabezadoDeRechazos(listOf("CLOSE")).second.contains("no cuenta"))
     }

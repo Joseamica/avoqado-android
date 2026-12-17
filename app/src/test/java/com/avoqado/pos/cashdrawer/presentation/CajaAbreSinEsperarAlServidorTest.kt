@@ -5,6 +5,7 @@ import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.conectividadDePrueba
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
+import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.esperarSuTrabajo
 import com.avoqado.pos.cashdrawer.eventoJson
 import com.avoqado.pos.cashdrawer.haceMinutos
@@ -15,6 +16,11 @@ import com.avoqado.pos.cashdrawer.sinCobrosEnCola
 import com.avoqado.pos.core.data.local.SecureStorage
 import io.mockk.every
 import io.mockk.mockk
+import java.io.IOException
+import java.net.UnknownHostException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -29,10 +35,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.fail
 import org.junit.Rule
 import org.junit.Test
-import java.io.IOException
-import java.net.UnknownHostException
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * hz:bac4f430:D9 — la pantalla «Caja» con WiFi malo o el SERVIDOR colgado (medido el 9-dic: 4 s y 30 s diciendo «No hay turno de
@@ -274,5 +276,72 @@ class CajaAbreSinEsperarAlServidorTest {
         vm.esperarSuTrabajo()
         assertEquals(50_000, vm.expectedAmountCents.value)
         assertEquals(listOf("PAY_IN_NO_REGISTRADA"), vm.events.value.map { it.type })
+    }
+
+    /** Codex r1 #5: una relectura que empezó antes de apartar el renglón y termina después no puede volver a pintarlo como bueno. */
+    @Test
+    fun `P1 una lectura vieja de la caja no tapa a la que ya vio el rechazo`() {
+        val soltarLaVieja = CompletableDeferred<Unit>()
+        var lecturaLenta = false
+        val dao = object : FakeCashDrawerDao() {
+            override suspend fun getSessionEvents(sessionId: String): List<CashDrawerEventEntity> {
+                val leido = super.getSessionEvents(sessionId)
+                if (lecturaLenta) { lecturaLenta = false; soltarLaVieja.await() }
+                return leido
+            }
+        }.apply { runBlocking { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60), startingAmountCents = 50_000)) } }
+        var hayRed = false
+        val repo = repositorio("/pay-in", dao) {
+            if (!hayRed) throw UnknownHostException("sin red")
+            403 to """{"success":false,"message":"No tienes permiso para registrar entradas."}"""
+        }
+        val vm = pantalla(repo)
+        vm.esperarSuTrabajo()
+        vm.addPayIn(1_000, "Cambio")
+        vm.esperarSuTrabajo()
+        hayRed = true
+        runBlocking { repo.reproducirPendientes() }
+        val apartada = dao.events.values.single { it.type == "PAY_IN_NO_REGISTRADA" }
+
+        runBlocking { dao.insertEvent(apartada.copy(type = "PAY_IN")) } // la foto de antes de apartarla
+        lecturaLenta = true
+        vm.alCambiarLasMarcas()
+        runBlocking { dao.insertEvent(apartada) }
+        vm.alCambiarLasMarcas()
+        soltarLaVieja.complete(Unit)
+        vm.esperarSuTrabajo()
+
+        assertEquals(listOf("PAY_IN_NO_REGISTRADA"), vm.events.value.map { it.type })
+        assertEquals(50_000, vm.expectedAmountCents.value)
+    }
+
+    /** Codex r1 #1 (visto en la D3): el SERVIDOR sí la tenía. Al traerla, la tarjeta se va y la entrada vuelve a contar, sin salir de Caja. */
+    @Test
+    fun `P1 si el servidor si tenia la entrada, la pantalla vuelve a contarla y quita el aviso`() {
+        val dao = conCajaAbierta()
+        val almacen = almacen()
+        var hayRed = false
+        val repo = repositorio("/pay-in", dao, almacen) {
+            if (!hayRed) throw UnknownHostException("sin red")
+            403 to """{"success":false,"message":"No tienes permiso para registrar entradas."}"""
+        }
+        val vm = pantalla(repo)
+        vm.esperarSuTrabajo()
+        vm.addPayIn(1_000, "Cambio")
+        vm.esperarSuTrabajo()
+        hayRed = true
+        runBlocking { repo.reproducirPendientes() }
+        vm.alCambiarLasMarcas()
+        vm.esperarSuTrabajo()
+        assertEquals(50_000, vm.expectedAmountCents.value)
+
+        val mia = dao.events.values.single { it.type == "PAY_IN_NO_REGISTRADA" }
+        val caja = sesionJson(mia.sessionId, eventoJson("srv-in", "PAY_IN", "10.00", localId = mia.id), startingAmount = 500.00)
+        runBlocking { repositorio("/cash-drawer/current", dao, almacen) { 200 to caja }.syncFromApi() }
+        vm.alCambiarLasMarcas()
+        vm.esperarSuTrabajo()
+
+        assertEquals("la tarjeta sigue diciendo que no cuenta", emptyList<Any>(), vm.rechazadas.value)
+        assertEquals("la pantalla se quedó sin contarla", 51_000, vm.expectedAmountCents.value)
     }
 }

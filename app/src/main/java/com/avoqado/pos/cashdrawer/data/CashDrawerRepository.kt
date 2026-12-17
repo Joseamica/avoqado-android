@@ -2128,9 +2128,15 @@ class CashDrawerRepository @Inject constructor(
         val ventasNuevasDelServer = mutableListOf<VentaConfirmadaPorPrimeraVez>()
         var servidorConfirmaVentas = false
         var servidorConfirmaCierre = false
+        val rechazados = pendientesDe(sucursal).filter { it.rechazadaEn != null && (it.kind == "PAY_IN" || it.kind == "PAY_OUT") }
         val confirmedIds = eventsArray.orEmpty().map { eventJson ->
             val obj = eventJson.jsonObject
             val event = parseEventFromApi(obj, server.id, server.venueId)
+            // hz:da5edf63:D1 (Codex r1 #1, visto en la D3): el SERVIDOR sí tenía este movimiento (se perdió su respuesta y el reenvío dio
+            // 403). Ya no está rechazado: sin esto la tarjeta decía «no cuenta» de algo que sí cuenta, y frenaba el cierre.
+            obj["localId"]?.jsonPrimitive?.contentOrNull?.let { llave ->
+                rechazados.firstOrNull { it.localId == llave && it.kind == event.type }?.let { quitar(it, sucursal) }
+            }
             // 🔴 Se pregunta ANTES de tocar Room: después de insertar, TODA fila
             // "ya estaba". Es justo la diferencia entre la venta que el server acaba de
             // confirmar y la que trae en cada payload desde hace tres syncs.
@@ -2925,10 +2931,13 @@ class CashDrawerRepository @Inject constructor(
             enTransaccion {
                 val fila = dao.getEvent(id)?.takeIf { it.type == op.kind } ?: return@enTransaccion
                 dao.insertEvent(fila.copy(type = tipo.name))
-                // Cerrada aquí sin red: su diferencia salió con este movimiento y el SERVIDOR todavía no la firma.
+                // Cerrada aquí sin red: su diferencia salió con este movimiento. Sólo mientras el corte sea el de ESTE aparato: con el del
+                // SERVIDOR (lo cerró otro aparato) ya no está el renglón local del cierre, y lo firmado no se toca (Codex r1 #2).
                 val caja = dao.getSession(fila.sessionId) ?: return@enTransaccion
                 val contado = caja.actualAmountCents ?: return@enTransaccion
-                if (tieneCierrePendiente(caja.id)) {
+                val ids = idsRelacionados(caja.id)
+                val cierre = pendientes().firstOrNull { it.kind == "CLOSE" && it.sessionId in ids }?.localId ?: return@enTransaccion
+                if (dao.getEvent(cierre) != null) {
                     dao.updateSession(caja.copy(overShortCents = contado - computeExpectedAmount(caja.id, caja.startingAmountCents)))
                 }
             }

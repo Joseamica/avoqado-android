@@ -1671,19 +1671,20 @@ internal fun tituloDeRechazos(cuantos: Int, soloAperturas: Boolean): String = wh
 }
 
 /**
- * hz:da5edf63:D1: dice que NO cuenta y qué va a pasar al cerrar, que es lo que la cajera puede anotar. Sólo habla de lo que sobra o
- * falta por ESE movimiento, nunca del esperado (conteo ciego).
+ * hz:da5edf63:D1: dice que NO cuenta y qué va a pasar en el corte, que es lo que la cajera puede anotar. Sólo habla de lo que sobra o
+ * falta por ESE movimiento, nunca del esperado (conteo ciego). Y nunca de «esta caja»: la tarjeta junta los rechazos de la sucursal, y
+ * uno puede ser de la caja anterior (Codex r1 #6).
  */
 internal fun explicacionDeRechazos(kinds: List<String>): String = when {
     kinds.all { it == "OPEN" } ->
         "El servidor no aceptó la apertura de esta caja. Sus cobros van a quedar fuera de la caja: " +
             "toca Reintentar, y si sigue fallando avísale a tu administrador antes de seguir cobrando."
     kinds.all { it == "PAY_IN" } ->
-        "El servidor no lo aceptó, así que no cuenta en esta caja. Si ya metiste ese dinero al cajón, al cerrar te va a sobrar: anótalo."
+        "El servidor no lo aceptó, así que no cuenta en el corte. Si ya metiste ese dinero al cajón, en ese corte te va a sobrar: anótalo."
     kinds.all { it == "PAY_OUT" } ->
-        "El servidor no lo aceptó, así que no cuenta en esta caja. Si ya sacaste ese dinero del cajón, al cerrar te va a faltar: anótalo."
+        "El servidor no lo aceptó, así que no cuenta en el corte. Si ya sacaste ese dinero del cajón, en ese corte te va a faltar: anótalo."
     kinds.all { it == "PAY_IN" || it == "PAY_OUT" } ->
-        "El servidor no los aceptó, así que no cuentan en esta caja. Si ya moviste ese dinero en el cajón, al cerrar te va a sobrar o a faltar: anótalo."
+        "El servidor no los aceptó, así que no cuentan en el corte. Si ya moviste ese dinero en el cajón, en ese corte te va a sobrar o a faltar: anótalo."
     else -> "El dinero ya se movió en el cajón, pero el servidor no lo aceptó. Anótalo antes de cerrar la caja."
 }
 
