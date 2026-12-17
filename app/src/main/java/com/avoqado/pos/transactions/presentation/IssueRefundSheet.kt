@@ -1052,6 +1052,7 @@ fun IssueRefundSheet(
                                     if (tab == RefundTab.ITEMS) listOf(itemsParaEnvio, restockParaEnvio, propinaArticulosCents)
                                     else listOf(centavosDelImporte(parsedAmount), tipRefundCentsParaEnvio(paymentTipAmount, includeTip)),
                                 ).toString()).also { llaveDelEnvio = it }.second
+                                BorradorDelReembolso.tocar(borrador)
                                 val result = conexion.iniciar(necesitaRed, ::vigente) { if (tab == RefundTab.ITEMS) {
                                     refundRepository.issueAssociatedRefund(
                                         paymentId = transaction.id,
@@ -1674,8 +1675,7 @@ internal object BorradorDelReembolso {
 
     /** Al montar la hoja: `true` si ya había uno vivo de este pago (la hoja se volvió a montar); si no, empieza uno vacío. */
     fun reanudar(pagoId: String, ahora: Long = System.currentTimeMillis()): Boolean {
-        // hz:79185340:D3 (Codex r1 #1): uno que ya mandó un reembolso no caduca hasta cerrarse, o la llave se perdería al girar.
-        val vivo = porPago[pagoId]?.takeIf { ahora - it.tocado <= VIGENCIA_MS || it.estados["llave"]?.value != null }
+        val vivo = porPago[pagoId]?.takeIf { ahora - it.tocado <= VIGENCIA_MS }
         if (vivo != null) { vivo.tocado = ahora; return true }
         porPago[pagoId] = Borrador(ahora)
         return false
@@ -1686,6 +1686,12 @@ internal object BorradorDelReembolso {
     fun <T> estado(pagoId: String, clave: String, inicial: () -> T): androidx.compose.runtime.MutableState<T> =
         porPago.getOrPut(pagoId) { Borrador(System.currentTimeMillis()) }.estados
             .getOrPut(clave) { mutableStateOf(inicial()) as androidx.compose.runtime.MutableState<Any?> } as androidx.compose.runtime.MutableState<T>
+
+    /**
+     * hz:79185340:D3: cada envío cuenta como uso. Así la llave dura 10 min desde el último toque y no desde que se abrió la hoja
+     * (Codex r1 #1), y un borrador abandonado con llave sigue caducando (Codex r2 #1).
+     */
+    fun tocar(pagoId: String, ahora: Long = System.currentTimeMillis()) { porPago[pagoId]?.tocado = ahora }
 
     /** Al cerrar la hoja o terminar el reembolso: la siguiente vez empieza de cero. */
     fun olvidar(pagoId: String) { porPago.remove(pagoId) }

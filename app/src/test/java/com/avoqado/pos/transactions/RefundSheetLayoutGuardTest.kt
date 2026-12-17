@@ -165,9 +165,11 @@ class RefundSheetLayoutGuardTest {
         assertTrue(
             "El envío no pasa `refundMethod = devolverCon` (sólo si hay opciones; un crédito de cambio lo omite, RE-9).",
             piezas.cierre.contains(
-                "refundMethod = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })",
+                "val metodo = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })",
             ),
         )
+        // hz:79185340:D3: el medio va en `metodo` (también decide la llave del reembolso) y las dos ramas del envío lo pasan.
+        assertEquals(2, Regex("""refundMethod = metodo,""").findAll(piezas.cierre).count())
     }
 
     /**

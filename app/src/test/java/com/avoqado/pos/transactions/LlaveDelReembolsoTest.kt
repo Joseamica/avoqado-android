@@ -50,19 +50,23 @@ class LlaveDelReembolsoTest {
         } finally { server.shutdown() }
     }
 
-    @Test fun `la llave sobrevive a girar la tableta aunque pasen mas de 10 minutos`() {
+    @Test fun `la llave sobrevive a girar la tableta 10 minutos despues del ultimo envio aunque la hoja lleve mas abierta`() {
         val pago = "pago-d3-gira"
         BorradorDelReembolso.reanudar(pago, ahora = 0)
         BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value = "firma" to "llave-1-abcdef"
-        assertTrue(BorradorDelReembolso.reanudar(pago, ahora = BorradorDelReembolso.VIGENCIA_MS + 1))
+        BorradorDelReembolso.tocar(pago, ahora = 15 * 60_000L)   // envía a los 15 min de abrir la hoja
+        assertTrue(BorradorDelReembolso.reanudar(pago, ahora = 20 * 60_000L))   // gira 5 min después
         assertEquals("llave-1-abcdef", BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value?.second)
         BorradorDelReembolso.olvidar(pago)
     }
 
-    @Test fun `sin llave el borrador sigue caducando a los 10 minutos`() {
+    @Test fun `un borrador abandonado con llave caduca 10 minutos despues del ultimo envio`() {
         val pago = "pago-d3-caduca"
         BorradorDelReembolso.reanudar(pago, ahora = 0)
-        assertEquals(false, BorradorDelReembolso.reanudar(pago, ahora = BorradorDelReembolso.VIGENCIA_MS + 1))
+        BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value = "firma" to "llave-1-abcdef"
+        BorradorDelReembolso.tocar(pago, ahora = 60_000L)
+        assertEquals(false, BorradorDelReembolso.reanudar(pago, ahora = 60_000L + BorradorDelReembolso.VIGENCIA_MS + 1))
+        assertEquals(null, BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value)
         BorradorDelReembolso.olvidar(pago)
     }
 }
