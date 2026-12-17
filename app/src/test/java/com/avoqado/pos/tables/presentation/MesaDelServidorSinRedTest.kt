@@ -47,6 +47,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -1271,6 +1272,31 @@ class MesaDelServidorSinRedTest {
         assertTrue("la confirmación leída del disco al reabrir la retira con una lectura nueva", subject.queued.value.isEmpty())
         assertTrue(drafts.load(venue, "order-F").rounds.isEmpty())
         assertEquals(TableOrderViewModel.RONDA_EN_OTRA_CUENTA, subject.actionMessage.value)
+        subject.viewModelScope.cancel()
+    }
+
+    @Test fun `hz cf2c4372 D1 Codex r2 2 al reabrir la ronda que la cuenta ya trae no pide otra lectura`() = runTest {
+        var subject = mesaConFoto()
+        conInternet = false
+        ronda(subject, 2000)
+        val llave = cola.single { it.tipo == "ADD_ITEMS" }.id
+        // Lo normal: el SERVIDOR la guardó en ESTA cuenta y la confirma.
+        conInternet = true
+        estado(llave, "ACKED")
+        cuenta = cuenta.copy(items = cuenta.items + OrderDetailItem("i-r", total = 20.0, externalId = "sync:$llave:0"), total = cuenta.total + 20.0)
+        subject = reiniciar(subject)
+        every { outbox.observarEstado(any()) } answers {
+            val id = firstArg<String>()
+            kotlinx.coroutines.flow.flow { kotlinx.coroutines.delay(50); emit(cola.firstOrNull { it.id == id }?.estado) }
+        }
+        var lecturas = 0
+        antesDelGet = { lecturas++ }
+        subject.loadCheck(); runCurrent()
+        val alAbrir = lecturas
+        advanceUntilIdle()
+
+        assertTrue(subject.queued.value.isEmpty())
+        assertEquals("la lectura que abrió la mesa ya la retiró: sin otra que mueva la cuenta con «Pagar» abierto", alAbrir, lecturas)
         subject.viewModelScope.cancel()
     }
 

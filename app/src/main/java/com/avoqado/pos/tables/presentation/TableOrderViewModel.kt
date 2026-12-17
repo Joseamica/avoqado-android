@@ -894,6 +894,8 @@ class TableOrderViewModel @Inject constructor(
      */
     private fun reconcileDraftRounds(detail: OrderDetail, confirmadasAntesDeLeer: Set<String> = emptySet()) {
         val acknowledged = detail.items.mapNotNull { it.externalId }.toSet()
+        var avisarOtraCuenta = false
+        var fallaDelDisco = false
         draftRounds.toMap().forEach { (key, lines) ->
             if (lines.isEmpty()) return@forEach
             val llaves = com.avoqado.pos.tables.data.stampTableRoundLines(lines, key).map { it.externalId }
@@ -903,10 +905,12 @@ class TableOrderViewModel @Inject constructor(
             if (llaves.all { it in acknowledged } || enOtraCuenta) {
                 val quitada = finishDraftRound(key)
                 _queued.value = _queued.value.filterNot { it.externalId?.startsWith("sync:$key:") == true }
-                // Codex r1 #2: si el disco no la dejó quitar, se queda el aviso de ese fallo.
-                if (quitada && enOtraCuenta && llaves.none { it in acknowledged }) showMessage(RONDA_EN_OTRA_CUENTA)
+                if (!quitada) fallaDelDisco = true
+                else if (enOtraCuenta && llaves.none { it in acknowledged }) avisarOtraCuenta = true
             }
         }
+        // Codex r1 #2 y r2 #1: si el disco no dejó quitar alguna ronda, se queda el aviso de ese fallo.
+        if (avisarOtraCuenta && !fallaDelDisco) showMessage(RONDA_EN_OTRA_CUENTA)
     }
     private suspend fun stageDraftRound(vId: String, orderId: String, key: String, lines: List<PendingLine>) {
         val config = if (draftStore != null && lines.any { it.item.serviceCourse?.preparationVersion == 1 })
@@ -986,13 +990,13 @@ class TableOrderViewModel @Inject constructor(
             // D5 · B2b (r4 #3): mientras se re-encola el borrador, el saldo sin red queda en gris y no se toma foto.
             recuperandoBorrador++
             viewModelScope.launch {
-                var confirmadaAlReabrir = false
+                val confirmadasAlReabrir = mutableSetOf<String>()
                 try { for ((key, lines) in ordered) {
                     if (draftScope != scope || venueId != vId) break
                     try {
                         when (syncOutbox.observarEstado(key).first()) {
                             // Retire the draft only after its lines are present in the check (or a fresh read after this ACK lacks them).
-                            "ACKED" -> { rondasConfirmadas += key; confirmadaAlReabrir = true }
+                            "ACKED" -> { rondasConfirmadas += key; confirmadasAlReabrir += key }
                             "REJECTED" -> showError("Una ronda guardada necesita revisión", "Abre la cola de sincronización para ver el motivo.")
                             "HELD" -> syncOutbox.soltar(vId, key)
                             null -> {
@@ -1008,8 +1012,9 @@ class TableOrderViewModel @Inject constructor(
                     } catch (_: Exception) { showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
                 } } finally { recuperandoBorrador-- }
                 // hz:cf2c4372:D1 (Codex r1 #1): la lectura que abrió la mesa se pidió antes de saber que esta ronda ya estaba confirmada, así
-                // que no la puede retirar. Una lectura nueva sí (si su cuenta ya no la trae, quedó en otra).
-                if (confirmadaAlReabrir && draftScope == scope && venueId == vId && tableSession.current()?.orderId == scope.second) loadCheck()
+                // que no la puede retirar. Una lectura nueva sí (si su cuenta ya no la trae, quedó en otra). Sólo si alguna sigue en el
+                // borrador (Codex r2 #2: si ya salió, releer sólo movería la revisión de la cuenta con «Pagar» abierto).
+                if (confirmadasAlReabrir.any { it in draftRounds } && draftScope == scope && venueId == vId && tableSession.current()?.orderId == scope.second) loadCheck()
             }
         } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
     }
