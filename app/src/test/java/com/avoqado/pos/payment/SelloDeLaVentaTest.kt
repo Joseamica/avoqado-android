@@ -434,6 +434,28 @@ class SelloDeLaVentaTest {
     }
 
     @Test
+    fun `D4 r7 venta en 0 con propina encolada sin red dice que no suma - la propina no es venta`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
+        every { orderRepository.programaDeSellosActivo("venue-1") } returns true
+        coEvery {
+            orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any())
+        } returns Result.failure(java.net.UnknownHostException("sin red"))
+        val enCero = otroImporte().copy(
+            orderDiscount = com.avoqado.pos.pos.data.model.Discount(id = "d-toda", name = "Toda la cuenta", value = 100.0),
+        )
+
+        viewModel.startPaymentFlow(enCero, customerId = "cm-dany", customerName = "Dany")
+        viewModel.submitTip(500)
+        viewModel.confirmCashCustom(500)
+        advanceUntilIdle()
+
+        val exito = viewModel.state.value as PaymentFlowState.Success
+        assertTrue(exito.isQueued)
+        assertEquals("premisa: se cobró la propina", 500, exito.totalAmount)
+        assertEquals(RenglonDelSello.NO_SUMA_SELLO, viewModel.renglonDelSello.value)
+    }
+
+    @Test
     fun `encolada en un negocio del que no se sabe si tiene sellos no promete nada`() = runTest {
         every { orderRepository.programaDeSellosActivo(any()) } returns null
         coEvery {

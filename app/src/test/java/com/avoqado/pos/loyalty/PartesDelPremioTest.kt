@@ -486,6 +486,20 @@ class PartesDelPremioTest {
     }
 
     @Test
+    fun `D4 r7 2 el cafe gratis ofrecido y un descuento fijo que juntos dejan 0 no prometen el sello`() {
+        val dosCafes = carrito(
+            renglon("r1", "p-cafe", precio = 5000), renglon("r2", "p-cafe", precio = 5000),
+            descuento = elDeLaClienta.copy(source = null),
+        )
+        assertEquals("premisa: el descuento fijo deja $50", 5000, dosCafes.totalCents)
+        assertNull(estaCompraAlEscanear(null, reglaDeCafeSolo, dosCafes, premioCafeGratis, conCombo = false))
+        assertNull(estaCompraAlEscanear(null, null, dosCafes, premioCafeGratis, conCombo = false))
+        // Sin el descuento, el otro café sigue cobrando y se promete.
+        val sinDescuento = dosCafes.copy(orderDiscount = null)
+        assertEquals(TextosDelSello.ESTA_COMPRA_SUMA, estaCompraAlEscanear(null, reglaDeCafeSolo, sinDescuento, premioCafeGratis, conCombo = false))
+    }
+
+    @Test
     fun `D4 el cafe gratis que deja la cuenta en 0 sin regla no promete el sello`() {
         val soloCafe = carrito(renglon("r1", "p-cafe", precio = 4500))
         assertNull(estaCompraAlEscanear(null, null, soloCafe, premioCafeGratis, conCombo = false))

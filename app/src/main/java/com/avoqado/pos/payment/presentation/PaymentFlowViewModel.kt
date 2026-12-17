@@ -2699,7 +2699,9 @@ class PaymentFlowViewModel @Inject constructor(
                     RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
                 } else {
                     com.avoqado.pos.loyalty.data.renglonDelSelloSinRed(
-                        cart.items, cart.totalCents, cart.stampRewardCents, premioConfirmadoCents, exito.totalAmount - exito.roundingCents,
+                        cart.items, cart.totalCents, cart.stampRewardCents, premioConfirmadoCents,
+                        // r7 #1: sin propina (el SERVIDOR la excluye), como la manda la cola.
+                        exito.totalAmount - exito.roundingCents - currentTipCents,
                     )
                 }
                 cambiarLaPromesaAlSincronizar(cola, clave)

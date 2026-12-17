@@ -300,8 +300,8 @@ fun puedeDejarSinSello(
     // Codex D4 r1 #2: el carrito sólo resta el premio si lleva un producto (`CartState.premioAplica`); «Otro importe» o un vale no.
     val premio = premioOfrecido?.takeIf { items.any { it.type is CartItemType.ProductItem } }
 
+    val escenarios = if (premio?.tipo == "FREE_PRODUCT") regaloDelPremio(premio, items) else null
     if (premio?.tipo == "FREE_PRODUCT") {
-        val escenarios = regaloDelPremio(premio, items)
         if (escenarios == null) {
             // No se sabe qué pieza regalará el SERVIDOR: si lo único que da sello es UNA unidad, podría ser esa.
             if (califican.size == 1 && califican[0].totalPrice <= califican[0].unitPrice) return true
@@ -312,9 +312,13 @@ fun puedeDejarSinSello(
     }
 
     val neto = items.sumOf { it.totalPrice.coerceAtLeast(0) }
-    val deLaCuenta = if (premio != null && premio.tipo != "FREE_PRODUCT") {
-        premioEstimadoCents(premio, items, (neto - descuentoCents).coerceAtLeast(0))
-    } else 0
+    val deLaCuenta = when {
+        premio == null -> 0
+        premio.tipo != "FREE_PRODUCT" -> premioEstimadoCents(premio, items, (neto - descuentoCents).coerceAtLeast(0))
+        // r7 #2: la pieza regalada junto con un descuento de la cuenta también la puede dejar en $0 (cota alta: el regalo más caro posible).
+        escenarios != null -> escenarios.maxOfOrNull { it.values.sum() } ?: 0
+        else -> items.filter { it.type is CartItemType.ProductItem }.maxOfOrNull { it.unitPrice } ?: 0
+    }
     if (neto > 0 && descuentoCents + deLaCuenta >= neto) return true
     if (descuento != null && descuentoCents > 0) {
         val dirigidos = descuento.targetItemIds.orEmpty().toSet()
