@@ -3656,6 +3656,19 @@ class PaymentFlowViewModel @Inject constructor(
         else -> null
     }
 
+    /**
+     * hz:b7db38c8:D2 (Codex r3 #1): otra caja juntó una cuenta en ésta con el cobro ya abierto, y el SERVIDOR le había rechazado a ESTE
+     * aparato algo de aquélla (una ronda): lo que falta no lo trae. El mismo aviso que «Pagar» de la mesa. Sin poder leer la cola, sigue:
+     * «Pagar» ya la leyó al abrir.
+     */
+    private suspend fun rechazoDeUnaCuentaUnida(venueId: String, cuenta: EstadoDeLaCuenta): String? {
+        if (cuenta.cuentasUnidas.isEmpty()) return null
+        val trabajo = try { syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuenta.cuentasUnidas.toSet()) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de las cuentas unidas: ${e.message}"); return null }
+        return if (trabajo.rechazados > 0) com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado) else null
+    }
+
     val pagoMixtoDisponible: StateFlow<Boolean> by lazy {
         combine(estadoDeLaCuenta, sinRedEnElCobro) { cuenta, sinRed ->
             cuenta?.esRepartible() == true && !sinRed
@@ -3773,12 +3786,13 @@ class PaymentFlowViewModel @Inject constructor(
                 return@launch
             }
             val cuentaConDatosLocales = cuenta.conDatosLocales(apertura)
+            val rechazoDeUnida = rechazoDeUnaCuentaUnida(apertura.venueId, cuenta)
             if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
             _estadoDeLaCuenta.value = cuentaConDatosLocales
             apertura.saldoLocal = false
             if (recuperarPreparacionDeMesa && resolverPreparadoAnterior(apertura, cuentaConDatosLocales, leyendo)) return@launch
             lecturaMixtaPendiente = null
-            cuenta.motivoParaNoCobrar()?.let { mensaje ->
+            (cuenta.motivoParaNoCobrar() ?: rechazoDeUnida)?.let { mensaje ->
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
                 // su salida («Volver a la cuenta»); el error rojo dejaba un «Reintentar» que no hacía nada. Ese cobro no se registró.
                 _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null)

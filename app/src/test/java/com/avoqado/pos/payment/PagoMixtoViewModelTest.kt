@@ -138,6 +138,25 @@ class PagoMixtoViewModelTest {
         reservas[llave] = reserva.copy(syncStatus = "SYNCED")
     }
 
+    // hz:b7db38c8:D2 (Codex r3 #1): otra caja juntó una cuenta en ésta mientras se abría el cobro; a este aparato el SERVIDOR le había
+    // rechazado una ronda de aquélla, así que lo que falta no la trae.
+    @Test fun `D2 si la cuenta unida trae una ronda rechazada no se cobra, y sin rechazos si`() = runTest {
+        simularDiscoDePreparacion()
+        fun trabajo(rechazados: Int) = com.avoqado.pos.core.data.sync.TrabajoSinResolver(rechazados, rechazados, setOf("ADD_ITEMS"), 0)
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } returns trabajo(1)
+        val conRechazo = modelo()
+        abrir(conRechazo, detalle = cuenta().copy(cuentasUnidas = listOf("orden-unida")), prepararMedios = true)
+        runCurrent()
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, (conRechazo.state.value as PaymentFlowState.Error).message)
+
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } returns trabajo(0)
+        val limpia = modelo()
+        abrir(limpia, detalle = cuenta().copy(cuentasUnidas = listOf("orden-unida")), prepararMedios = true)
+        runCurrent()
+        assertFalse(limpia.state.value is PaymentFlowState.Error)
+        assertEquals(100_000, limpia.estadoDeLaCuenta.value?.faltaCents)
+    }
+
     @Test fun `PREPARAR efectivo parcial y elegir terminal no inicia un cobro`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
@@ -2568,6 +2587,8 @@ class PagoMixtoViewModelTest {
     private fun abono(id: String, centavos: Int) =
         OrderDetailPayment(id = id, amount = centavos / 100.0, status = "COMPLETED", method = "CASH")
 
+    private val colaDeMesas = mockk<com.avoqado.pos.core.data.sync.SyncOutbox>(relaxed = true)
+
     private fun modelo(
         pideRevision: Boolean = false,
         pidePropina: Boolean = false,
@@ -2601,7 +2622,7 @@ class PagoMixtoViewModelTest {
             replayDeComandas = mockk(relaxed = true),
             comandaDispatcher = mockk(relaxed = true),
             tableSession = sesion,
-            syncOutbox = mockk(relaxed = true),
+            syncOutbox = colaDeMesas,
             customerDisplay = CustomerDisplayState().also { pantallaDelCliente = it },
             areaTicketRepository = area,
             cancelacionDeCobro = cancelacion,
