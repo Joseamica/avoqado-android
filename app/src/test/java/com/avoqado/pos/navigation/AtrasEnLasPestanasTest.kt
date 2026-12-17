@@ -1,0 +1,152 @@
+package com.avoqado.pos.navigation
+
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.avoqado.pos.atrasNoCierraLaCaja
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** hz:7bbc2870:D1: «atrás» en una pestaña que no es la de inicio borraba lo capturado (la venta a medias de Cobrar en modo Mesas). */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [30, 34], application = android.app.Application::class)
+class AtrasEnLasPestanasTest {
+
+    class Carrito : ViewModel() {
+        var piezas by mutableIntStateOf(0)
+    }
+
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private lateinit var nav: NavHostController
+    private lateinit var carrito: Carrito
+    private var cobrando by mutableStateOf(false)
+    private var ventanaAbierta by mutableStateOf(false)
+
+    private fun montar(inicio: String = "mesas") {
+        rule.activity.runOnUiThread { rule.activity.atrasNoCierraLaCaja() }
+        rule.setContent {
+            nav = rememberNavController()
+            NavHostDelPos(navController = nav, startDestination = inicio, modifier = Modifier) {
+                pestana(nav, "mesas") { Text("Plano") }
+                pestana(nav, "cobrar", cobrando = { cobrando }) {
+                    carrito = viewModel()
+                    Text("Piezas: ${carrito.piezas}")
+                    if (ventanaAbierta) BackHandler { ventanaAbierta = false }
+                }
+                composable("detalle") { Text("Detalle") }
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun ir(ruta: String) = rule.runOnUiThread { nav.irAPestana(ruta) }.also { rule.waitForIdle() }
+    private fun atras() = rule.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }.also { rule.waitForIdle() }
+    private fun ruta() = rule.runOnIdle { nav.currentDestination?.route }
+
+    private fun ventaAMedias() {
+        ir("cobrar")
+        rule.runOnIdle { carrito.piezas = 3 }
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    @Test
+    fun `atras en Cobrar lleva al plano y la venta sigue ahi al volver`() {
+        montar()
+        ventaAMedias()
+
+        atras()
+        rule.onNodeWithText("Plano").assertExists()
+
+        ir("cobrar")
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    @Test
+    fun `tambien despues de mandar la app al fondo y traerla`() {
+        montar()
+        ventaAMedias()
+        rule.activityRule.scenario.moveToState(Lifecycle.State.CREATED)
+        rule.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+
+        atras()
+        ir("cobrar")
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    @Test
+    fun `con el cobro abierto atras no saca a la cajera`() {
+        montar()
+        ventaAMedias()
+        rule.runOnIdle { cobrando = true }
+        rule.waitForIdle()
+
+        atras()
+        assertEquals("cobrar", ruta())
+
+        rule.runOnIdle { cobrando = false }
+        rule.waitForIdle()
+        atras()
+        assertEquals("mesas", ruta())
+    }
+
+    @Test
+    fun `lo que la pantalla tenga abierto se cierra primero`() {
+        montar()
+        ventaAMedias()
+        rule.runOnIdle { ventanaAbierta = true }
+        rule.waitForIdle()
+
+        atras()
+        assertFalse(ventanaAbierta)
+        assertEquals("cobrar", ruta())
+    }
+
+    @Test
+    fun `desde una pantalla encima atras regresa a la pestana con su venta`() {
+        montar()
+        ventaAMedias()
+        rule.runOnUiThread { nav.navigate("detalle") }
+        rule.waitForIdle()
+
+        atras()
+        rule.onNodeWithText("Piezas: 3").assertExists()
+    }
+
+    @Test
+    fun `atras en la pestana de inicio manda la app al fondo sin cerrarla`() {
+        montar(inicio = "cobrar")
+        rule.runOnIdle { carrito.piezas = 3 }
+
+        atras()
+        assertFalse(rule.activity.isFinishing)
+        assertEquals(3, rule.runOnIdle { carrito.piezas })
+    }
+
+    @Test
+    fun `todas las pestanas del grafo se registran con pestana`() {
+        val fuente = File("src/main/java/com/avoqado/pos/navigation/AvoqadoNavGraph.kt").readText()
+        assertFalse("usa pestana(MainTab.X): con composable a secas, «atrás» borra lo capturado", "composable(MainTab." in fuente)
+        assertTrue("pestana(MainTab.CHECKOUT" in fuente)
+    }
+}
