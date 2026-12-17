@@ -317,6 +317,8 @@ fun puedeDejarSinSello(
         premio.tipo != "FREE_PRODUCT" -> premioEstimadoCents(premio, items, (neto - descuentoCents).coerceAtLeast(0))
         // r7 #2: la pieza regalada junto con un descuento de la cuenta también la puede dejar en $0 (cota alta: el regalo más caro posible).
         escenarios != null -> escenarios.maxOfOrNull { it.values.sum() } ?: 0
+        // r8: con una promoción la caja ve el precio rebajado y el SERVIDOR regala al de lista (hasta lo que falte): no se sabe, calla.
+        items.any { it.promotionInstanceId != null } -> neto
         else -> items.filter { it.type is CartItemType.ProductItem }.maxOfOrNull { it.unitPrice } ?: 0
     }
     if (neto > 0 && descuentoCents + deLaCuenta >= neto) return true

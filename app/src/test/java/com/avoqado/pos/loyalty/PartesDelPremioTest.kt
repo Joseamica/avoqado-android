@@ -500,6 +500,19 @@ class PartesDelPremioTest {
     }
 
     @Test
+    fun `D4 r8 cafe gratis ofrecido sobre un 2x1 con descuento no promete el sello`() {
+        // La caja ve los cafés del 2×1 a $25; el SERVIDOR regala al precio de lista ($50) hasta lo que falte: puede quedar en $0.
+        val dosPorUno = carrito(
+            renglon("r1", "p-cafe", precio = 2500).copy(promotionInstanceId = "promo-1"),
+            renglon("r2", "p-cafe", precio = 2500).copy(promotionInstanceId = "promo-1"),
+            descuento = elDeLaClienta.copy(source = null, value = 10.0),
+        )
+        assertEquals("premisa: quedan $40", 4000, dosPorUno.totalCents)
+        assertNull(estaCompraAlEscanear(null, reglaDeCafeSolo, dosPorUno, premioCafeGratis, conCombo = false))
+        assertNull(estaCompraAlEscanear(null, null, dosPorUno, premioCafeGratis, conCombo = false))
+    }
+
+    @Test
     fun `D4 el cafe gratis que deja la cuenta en 0 sin regla no promete el sello`() {
         val soloCafe = carrito(renglon("r1", "p-cafe", precio = 4500))
         assertNull(estaCompraAlEscanear(null, null, soloCafe, premioCafeGratis, conCombo = false))
