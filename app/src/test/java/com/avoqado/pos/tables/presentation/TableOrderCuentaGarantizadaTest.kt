@@ -546,7 +546,8 @@ class TableOrderCuentaGarantizadaTest {
             assertFalse(subject.saldoDeMesaConocido)
             acks.emit(SyncAck(llaves.last(), "ACKED", result = buildJsonObject { put("orderId", "o1") }))
             advanceUntilIdle()
-            assertEquals("La tarjeta sigue: su renglón no está en esta cuenta", 1, subject.queued.value.size)
+            // hz:cf2c4372:D1: confirmada y la cuenta leída después no la trae ⇒ está guardada en otra cuenta; aquí ya no se pinta.
+            assertEquals("La tarjeta sale: el SERVIDOR la guardó en otra cuenta", 0, subject.queued.value.size)
             assertTrue("Confirmada y con la cuenta recién leída, el saldo sí se conoce", subject.saldoDeMesaConocido)
         } finally { subject.viewModelScope.cancel() }
     }

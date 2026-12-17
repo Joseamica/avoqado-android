@@ -851,10 +851,15 @@ class TableOrderViewModel @Inject constructor(
         /** Leer la versión fresca de la cuenta tras un 409. */
         const val PRESUPUESTO_VERSION_MS = 5_000L
 
-        /** nac50984 (0199df): la ronda sin red cayó en una cuenta aparte porque otra caja ya cobró esta. */
+        /**
+         * nac50984 (0199df): la ronda sin red cayó en otra cuenta. hz:cf2c4372:D1: el SERVIDOR también la manda ahí cuando otra caja juntó
+         * o separó la cuenta (no sólo cuando la cobró): el aviso no dice el porqué.
+         */
         fun textoDeCuentaAparte(folio: String?): String =
-            "La ronda quedó en la cuenta aparte" + (folio?.takeIf { it.isNotBlank() }?.let { " #$it" } ?: "") +
-                ": esta cuenta ya estaba cobrada. Ábrela desde el plano."
+            "La ronda quedó en " + (folio?.takeIf { it.isNotBlank() }?.let { "la cuenta #$it" } ?: "otra cuenta") + ". Ábrela desde el plano."
+
+        /** hz:cf2c4372:D1: el SERVIDOR confirmó la ronda, pero la cuenta leída después ya no la trae (otra caja la juntó, separó o anuló). */
+        const val RONDA_EN_OTRA_CUENTA = "La ronda ya está guardada, pero ya no está en esta cuenta: otra caja la movió o la anuló."
 
         fun mensajeComandaNoSalio(estaciones: List<String>): String = "No salió la comanda de: ${estaciones.joinToString(", ")}"
 
@@ -896,14 +901,29 @@ class TableOrderViewModel @Inject constructor(
         draftDates = snapshot?.createdAtLocal ?: emptyMap()
         draftRouting = snapshot?.preparationRouting ?: emptyMap()
     }
-    private fun reconcileDraftRounds(detail: OrderDetail) {
+    /**
+     * @param confirmadasAntesDeLeer hz:cf2c4372:D1: las rondas que el SERVIDOR confirmó ANTES de pedir [detail], sólo cuando [detail] es
+     * una lectura fresca de ESTA cuenta (`loadCheck`). Con la cuenta guardada en disco va vacía: esa foto puede ser de antes del ACK.
+     */
+    private fun reconcileDraftRounds(detail: OrderDetail, confirmadasAntesDeLeer: Set<String> = emptySet()) {
         val acknowledged = detail.items.mapNotNull { it.externalId }.toSet()
+        var avisarOtraCuenta = false
+        var fallaDelDisco = false
         draftRounds.toMap().forEach { (key, lines) ->
-            if (lines.isNotEmpty() && com.avoqado.pos.tables.data.stampTableRoundLines(lines, key).all { it.externalId in acknowledged }) {
-                finishDraftRound(key)
+            if (lines.isEmpty()) return@forEach
+            val llaves = com.avoqado.pos.tables.data.stampTableRoundLines(lines, key).map { it.externalId }
+            // hz:cf2c4372:D1: confirmada por el SERVIDOR antes de una lectura fresca de esta cuenta que no la trae entera: otra caja la
+            // juntó, separó o anuló, y el ACK no nombró dónde quedó. Está guardada una sola vez allá; aquí ya no se suma ni se reenvía.
+            val enOtraCuenta = key in confirmadasAntesDeLeer && !llaves.all { it in acknowledged }
+            if (llaves.all { it in acknowledged } || enOtraCuenta) {
+                val quitada = finishDraftRound(key)
                 _queued.value = _queued.value.filterNot { it.externalId?.startsWith("sync:$key:") == true }
+                if (!quitada) fallaDelDisco = true
+                else if (enOtraCuenta && llaves.none { it in acknowledged }) avisarOtraCuenta = true
             }
         }
+        // Codex r1 #2 y r2 #1: si el disco no dejó quitar alguna ronda, se queda el aviso de ese fallo.
+        if (avisarOtraCuenta && !fallaDelDisco) showMessage(RONDA_EN_OTRA_CUENTA)
     }
     private suspend fun stageDraftRound(vId: String, orderId: String, key: String, lines: List<PendingLine>) {
         val config = if (draftStore != null && lines.any { it.item.serviceCourse?.preparationVersion == 1 })
@@ -983,11 +1003,13 @@ class TableOrderViewModel @Inject constructor(
             // D5 · B2b (r4 #3): mientras se re-encola el borrador, el saldo sin red queda en gris y no se toma foto.
             recuperandoBorrador++
             viewModelScope.launch {
+                val confirmadasAlReabrir = mutableSetOf<String>()
                 try { for ((key, lines) in ordered) {
                     if (draftScope != scope || venueId != vId) break
                     try {
                         when (syncOutbox.observarEstado(key).first()) {
-                            "ACKED" -> rondasConfirmadas += key // Retire the draft only after its lines are present in the check.
+                            // Retire the draft only after its lines are present in the check (or a fresh read after this ACK lacks them).
+                            "ACKED" -> { rondasConfirmadas += key; confirmadasAlReabrir += key }
                             "REJECTED" -> showError("Una ronda guardada necesita revisión", "Abre la cola de sincronización para ver el motivo.")
                             "HELD" -> syncOutbox.soltar(vId, key)
                             null -> {
@@ -1002,6 +1024,10 @@ class TableOrderViewModel @Inject constructor(
                         }
                     } catch (_: Exception) { showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
                 } } finally { recuperandoBorrador-- }
+                // hz:cf2c4372:D1 (Codex r1 #1): la lectura que abrió la mesa se pidió antes de saber que esta ronda ya estaba confirmada, así
+                // que no la puede retirar. Una lectura nueva sí (si su cuenta ya no la trae, quedó en otra). Sólo si alguna sigue en el
+                // borrador (Codex r2 #2: si ya salió, releer sólo movería la revisión de la cuenta con «Pagar» abierto).
+                if (confirmadasAlReabrir.any { it in draftRounds } && draftScope == scope && venueId == vId && tableSession.current()?.orderId == scope.second) loadCheck()
             }
         } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
     }
@@ -1056,7 +1082,7 @@ class TableOrderViewModel @Inject constructor(
                     tableSession.rondasYaLeidas += confirmadasAlPedir
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
-                    reconcileDraftRounds(detail)
+                    reconcileDraftRounds(detail, confirmadasAlPedir)
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
