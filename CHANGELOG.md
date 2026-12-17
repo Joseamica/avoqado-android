@@ -71,6 +71,9 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Ventas ya no se cierra al bajar la lista mientras otra caja cobra (ANDROID y WINDOWS, tarjeta hz:85cc037f:D3).** Si entraba una venta
+  de otra caja mientras se bajaba la lista, un cobro llegaba repetido y el POS se cerraba. Ahora lo que sigue se pide desde el último
+  cobro a la vista: no se repite ni se salta ninguno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · el paquete de clases ya no sale en la comanda (ANDROID y WINDOWS, tarjeta hz:3a184f5b:D7).** Un pedido con un
   paquete y algo que preparar imprime sólo lo que se prepara; si trae puros paquetes no sale papel.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
