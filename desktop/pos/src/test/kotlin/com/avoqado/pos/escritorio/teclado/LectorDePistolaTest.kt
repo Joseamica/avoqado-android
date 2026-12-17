@@ -1,5 +1,6 @@
 package com.avoqado.pos.escritorio.teclado
 
+import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
 import java.awt.Component
 import java.awt.event.InputEvent
 import java.awt.event.KeyEvent
@@ -315,5 +316,77 @@ class LectorDePistolaTest {
 
         assertEquals(listOf("7501055310838"), codigos)
         assertTrue(reenviadas.isEmpty())
+    }
+
+    // ── Con el cursor en «Buscar» (hz:bddf63f4:D1): el disparo entra a la venta y lo que la cajera había escrito se queda ──
+
+    private var buscar = ""
+    private val campoDeBuscar = BuscadorConElCursor.Campo({ buscar }, { buscar = it })
+
+    /** Como en la ventana: lo que el lector no se queda (o devuelve) lo recibe el campo, si [conLasTeclas] es él. */
+    private fun teclear(eventos: List<KeyEvent>, escribiendo: Boolean = true, conLasTeclas: Boolean = true) = eventos.forEach { e ->
+        val antes = reenviadas.size
+        val suya = lector.procesar(e, escribiendo, campoDeBuscar)
+        val llegan = reenviadas.drop(antes) + listOfNotNull(e.takeUnless { suya })
+        if (conLasTeclas) llegan.filter { it.id == KeyEvent.KEY_TYPED && !it.keyChar.isISOControl() }.forEach { buscar += it.keyChar }
+    }
+
+    @Test fun `P1 con el cursor en Buscar el disparo se lee y la busqueda se queda como estaba`() {
+        buscar = "agua"
+        teclear(pistola("9040586673", desdeMs = 1_000) + pistola("ABC-123", desdeMs = 1_300) + conShift("PIZZAS-001\n", desdeMs = 2_000))
+
+        assertEquals(listOf("9040586673", "ABC-123", "PIZZAS-001"), codigos)
+        assertEquals("agua", buscar)
+    }
+
+    @Test fun `P1 una persona escribe en Buscar sin demora ni perdida y su Enter sigue su camino`() {
+        val (_, todas) = persona("Coca 600", cadaMs = 61, enterMs = 10, shiftPorLetra = false, desdeMs = 1_000)
+        val respuestas = todas.map { e ->
+            lector.procesar(e, true, campoDeBuscar).also { suya -> if (!suya && e.id == KeyEvent.KEY_TYPED && !e.keyChar.isISOControl()) buscar += e.keyChar }
+        }
+
+        assertTrue(respuestas.none { it }, "nada se retiene: cada letra se ve al teclearla")
+        assertEquals("Coca 600", buscar)
+        assertTrue(codigos.isEmpty())
+        assertTrue(reenviadas.isEmpty())
+    }
+
+    @Test fun `P1 disparar mientras la persona escribe en Buscar no se lleva sus letras`() {
+        val (_, letras) = persona("agu", cadaMs = 90, enterMs = 500, shiftPorLetra = false, desdeMs = 1_000)
+        teclear(letras.dropLast(3))                                  // sin su Enter
+        teclear(pistola("9040586673", desdeMs = 1_300))
+
+        assertEquals(listOf("9040586673"), codigos)
+        assertEquals("agu", buscar)
+    }
+
+    // El aviso «Producto sin existencias» del disparo anterior se abre o se cierra a media ráfaga: con él encima las teclas ya no van al
+    // campo (el lector las retiene) y sin él sí. En ANDROID esto partía el código (D3, 17-dic).
+    @Test fun `P1 un aviso que se abre o se cierra a media rafaga no parte el codigo`() {
+        for (corte in listOf(3, 12, 30)) {
+            codigos.clear(); reenviadas.clear(); buscar = "agua"
+            val alAbrirse = pistola("BEBIDAS-003", desdeMs = 1_000L + corte * 10_000)
+            teclear(alAbrirse.take(corte), escribiendo = true)
+            teclear(alAbrirse.drop(corte), escribiendo = false)
+            assertEquals(listOf("BEBIDAS-003"), codigos, "se abre en el evento $corte")
+            assertEquals("agua", buscar)
+
+            codigos.clear(); reenviadas.clear()
+            val alCerrarse = pistola("BEBIDAS-003", desdeMs = 5_000L + corte * 10_000)
+            teclear(alCerrarse.take(corte), escribiendo = false)
+            teclear(alCerrarse.drop(corte), escribiendo = true)
+            assertEquals(listOf("BEBIDAS-003"), codigos, "se cierra en el evento $corte")
+            assertEquals("agua", buscar)
+        }
+    }
+
+    @Test fun `P1 si las letras cayeron en otro campo el lector no se las queda`() {
+        // «Buscar» quedó marcado detrás de una ventana con su propio campo (un vale, un PIN): ahí la pistola teclea, con su Enter.
+        buscar = "agua"
+        val respuestas = pistola("9040586673").map { lector.procesar(it, true, campoDeBuscar) }
+
+        assertTrue(respuestas.none { it })
+        assertTrue(codigos.isEmpty())
+        assertEquals("agua", buscar)
     }
 }

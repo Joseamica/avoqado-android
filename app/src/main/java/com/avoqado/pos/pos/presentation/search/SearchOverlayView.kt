@@ -60,6 +60,7 @@ import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import com.avoqado.pos.pos.presentation.product.variantes.TextosVariantes
 import com.avoqado.pos.pos.presentation.product.variantes.textoDePrecio
 import com.avoqado.pos.pos.presentation.scanner.LocalLectorHid
+import com.avoqado.pos.pos.presentation.scanner.avisaAlLectorDeWindows
 import com.avoqado.pos.pos.presentation.scanner.teclasParaElLector
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -87,7 +88,7 @@ fun SearchOverlayView(
     val marcadaVigente = marcada.takeIf { it in results.indices } ?: -1
     val lista = rememberLazyListState()
     // Un disparo con el cursor aquí se escribía y no agregaba nada (hz:bddf63f4:D1): sus teclas van al lector general y la pantalla lo mete
-    // a la venta o a la mesa como siempre. La búsqueda se queda, como con el lector integrado.
+    // a la venta o a la mesa como siempre. La búsqueda se queda, como con el lector integrado. En WINDOWS, `avisaAlLectorDeWindows`.
     val lector = LocalLectorHid.current
     val elegir: (ResultadoDeBusqueda) -> Unit = { resultado ->
         when (resultado) {
@@ -156,7 +157,7 @@ fun SearchOverlayView(
                             total = { if (viewModel.searchQuery.value == consultaPintada) results.size else 0 },
                             marcada = { marcada.takeIf { it in results.indices } ?: -1 },
                             onMarcada = { marcada = it },
-                        ) { elegir(results[it]) }
+                        ) { elegir(results[it]) }.avisaAlLectorDeWindows({ viewModel.searchQuery.value }, viewModel::updateSearchQuery)
                     } else if (lector != null) {
                         Modifier.teclasParaElLector(lector)
                     } else Modifier,

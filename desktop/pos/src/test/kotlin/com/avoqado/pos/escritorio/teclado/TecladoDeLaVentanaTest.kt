@@ -57,6 +57,21 @@ class TecladoDeLaVentanaTest {
         assertTrue(TecladoDeLaVentana.visible.value)
     }
 
+    // La pistola (hz:bddf63f4:D1): con un aviso encima, el campo de «Buscar» sigue en sesión pero ya no recibe las teclas.
+    @Test fun `con un dialogo encima el campo de atras ya no esta escribiendo`() {
+        assertFalse(TecladoDeLaVentana.escribiendo())
+        solicitud = solicitudNueva()
+        assertTrue(TecladoDeLaVentana.escribiendo(), "en el acto, sin esperar la revisión de cada 100 ms")
+        TecladoDeLaVentana.revisar()
+        assertTrue(TecladoDeLaVentana.escribiendo())
+        capa = Any()                                     // se abre el aviso
+        assertFalse(TecladoDeLaVentana.escribiendo())
+        solicitud = solicitudNueva()                     // el diálogo trae su propio campo
+        assertTrue(TecladoDeLaVentana.escribiendo())
+        capa = null; solicitud = null
+        assertFalse(TecladoDeLaVentana.escribiendo())
+    }
+
     @Test fun `campo activo tras el mouse no se ve`() {
         TecladoDeLaVentana.alPuntero(Puntero.MOUSE)
         solicitud = solicitudNueva()
