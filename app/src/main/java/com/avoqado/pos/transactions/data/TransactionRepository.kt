@@ -154,6 +154,7 @@ class TransactionRepository @Inject constructor(
         val page: Int
         var hasta: String? = null
         var parte = 1 // qué página de [hasta] se pide
+        var cuantos = pageSize
         if (pedida == 1) {
             page = 1
             // D22 (diseño r3 §A): `currentPage` y `hasMore` no cambian al EMPEZAR: sólo al reemplazar la lista con éxito.
@@ -165,14 +166,15 @@ class TransactionRepository @Inject constructor(
             // página: si otra caja cobra en medio, el número se recorre, repite cobros y el POS se cerraba («Key … was already used»).
             hasta = _transactions.value.lastOrNull()?.createdAt ?: return Result.success(Unit)
             // Muchos con la misma hora («Subir ventas fuera de TPV» las pone todas al mediodía) van primero: se brincan las que ya están.
-            parte = _transactions.value.count { it.createdAt == hasta } / pageSize + 1
+            cuantos = pageSize + 1 // el último vuelve a venir: así trae una página entera de nuevos
+            parte = _transactions.value.count { it.createdAt == hasta } / cuantos + 1
             page = currentPage + 1
             _isLoadingMore.value = true
         }
 
         return try {
             val urlBuilder = StringBuilder(
-                "$baseUrl/mobile/venues/$venueId/transactions?page=$parte&pageSize=$pageSize",
+                "$baseUrl/mobile/venues/$venueId/transactions?page=$parte&pageSize=$cuantos",
             )
             hasta?.let { urlBuilder.append("&dateTo=${URLEncoder.encode(it, "UTF-8")}") }
             if (!search.isNullOrBlank()) {

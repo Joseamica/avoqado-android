@@ -112,7 +112,7 @@ class TransactionRepositoryRecargaSolaTest {
         assertTrue(repo.fetchTransactions(page = 1).isFailure)
 
         assertEquals(3, repo.paginasCargadas.value)
-        assertEquals(58, repo.transactions.value.size) // 20 + 19 + 19: cada una trae otra vez el último renglón
+        assertEquals(60, repo.transactions.value.size) // cada página trae 20 nuevos, aunque el último renglón vuelva a venir
         assertTrue("sigue pudiendo cargar más", repo.canLoadMore())
         assertEquals(4, repo.getNextPage())
     }
@@ -124,7 +124,7 @@ class TransactionRepositoryRecargaSolaTest {
         assertTrue(repo.fetchTransactions(page = 2).isSuccess)
         assertTrue(repo.fetchTransactions(page = 3).isSuccess)
 
-        assertEquals((1..58).map { "p$it" }, repo.transactions.value.map { it.id })
+        assertEquals((1..60).map { "p$it" }, repo.transactions.value.map { it.id })
         assertEquals(3, repo.paginasCargadas.value)
     }
 
@@ -177,7 +177,7 @@ class TransactionRepositoryRecargaSolaTest {
         assertTrue(primera.await().isSuccess)
         assertTrue(siguiente.await().isSuccess)
         assertEquals(listOf(true, true, false), pedidas.map(::esLaPrimera))
-        assertEquals(39, repo.transactions.value.size)
+        assertEquals(40, repo.transactions.value.size)
         assertEquals(2, repo.paginasCargadas.value)
     }
 
