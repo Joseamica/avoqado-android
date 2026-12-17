@@ -7,10 +7,12 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.tables.data.Aplicado
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR
+import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -45,7 +47,7 @@ class TableOrderAvisoSinRedTest {
 
     private fun vm(permisos: List<String> = emptyList()): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
-        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(Aplicado.AHORA)
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IllegalStateException("sin detalle en esta prueba"))
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { syncOutbox.acks } returns MutableSharedFlow()
@@ -116,6 +118,28 @@ class TableOrderAvisoSinRedTest {
         conPermiso.applyDiscount("d-10")
         advanceUntilIdle()
         coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", false, null) }
+    }
+
+    /** hz:95925cb6:D12: sin red quedan en la cola; la cuenta decía «Descuento aplicado» y «Cobro por servicio aplicado» con palomita. */
+    @Test
+    fun `descuento y cobro por servicio que quedan en la cola - Se aplicara al sincronizar en gris, en linea como siempre`() = runTest {
+        val s = vm(permisos = listOf("discounts:apply"))
+        relecturaSinRed()
+        for ((quedo, gris) in listOf(Aplicado.AL_SINCRONIZAR to true, Aplicado.AHORA to false)) {
+            coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(quedo)
+            coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(quedo)
+            for ((hecho, accion) in listOf<Pair<String, () -> Unit>>(
+                "Descuento aplicado" to { s.applyDiscount("d-10") },
+                "Cobro por servicio aplicado" to { s.applyServiceCharge("sc-1") },
+            )) {
+                advanceUntilIdle()
+                accion()
+                advanceUntilIdle()
+                assertEquals(if (gris) SE_APLICARA_AL_SINCRONIZAR else hecho, s.actionMessage.value)
+                assertEquals("gris con el wifi ($hecho, $quedo)", gris, sinRed(s))
+                assertFalse(s.actionIsError.value)
+            }
+        }
     }
 
     @Test

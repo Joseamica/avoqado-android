@@ -200,6 +200,7 @@ fun TablesScreen(
     val actionIsError by viewModel.actionIsError.collectAsState()
     val actionHint by viewModel.actionHint.collectAsState()
     val actionEsAviso by viewModel.actionEsAviso.collectAsState()
+    val loteEnCurso by viewModel.loteEnCurso.collectAsState()
     val bulkCtx = androidx.compose.ui.platform.LocalContext.current
     fun exitSelection() { selectionMode = false; selectedIds = emptySet() }
 
@@ -405,9 +406,11 @@ fun TablesScreen(
                 }
             }
 
+            loteEnCurso?.let { LoteEnCurso(it) }
             if (selectionMode) {
                 BulkActionBar(
                     selectedCount = selectedOccupied.size,
+                    enabled = loteEnCurso == null,
                     onUnir = { seleccionDelDialogo = selectedOccupied; showBulkUnir = true },
                     onMover = { showBulkMover = true },
                     onAsignar = { showBulkAsignar = true },
@@ -794,6 +797,22 @@ private fun TablesHeader(
 
 // MARK: - Acciones masivas
 
+/** hz:95925cb6:D16: lo que dice el plano mientras corre un lote; con una sola cuenta, sin conteo. */
+internal fun textoDeLoteEnCurso(i: Int, total: Int): String = if (total <= 1) "Procesando…" else "Procesando $i de $total…"
+
+@Composable
+private fun LoteEnCurso(texto: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+        Text(text = texto, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 /**
  * Acciones masivas del plano (estilo Square): abajo, con icono y etiqueta, no
  * apretadas contra el título. Cada acción dice POR QUÉ está deshabilitada en
@@ -803,13 +822,15 @@ private fun TablesHeader(
 @Composable
 private fun BulkActionBar(
     selectedCount: Int,
+    /** hz:95925cb6:D16: false mientras corre un lote. */
+    enabled: Boolean,
     onUnir: () -> Unit,
     onMover: () -> Unit,
     onAsignar: () -> Unit,
     onAnular: () -> Unit,
     onCortesia: () -> Unit,
 ) {
-    val hasSel = selectedCount > 0
+    val hasSel = enabled && selectedCount > 0
     Column {
         HorizontalDivider()
         Row(
@@ -819,8 +840,8 @@ private fun BulkActionBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BulkAction("Unir", Icons.AutoMirrored.Filled.CallMerge, selectedCount >= 2, onUnir)
-            BulkAction("Mover", Icons.AutoMirrored.Filled.DriveFileMove, selectedCount == 1, onMover)
+            BulkAction("Unir", Icons.AutoMirrored.Filled.CallMerge, enabled && selectedCount >= 2, onUnir)
+            BulkAction("Mover", Icons.AutoMirrored.Filled.DriveFileMove, enabled && selectedCount == 1, onMover)
             BulkAction("Asignar", Icons.Filled.Person, hasSel, onAsignar)
             BulkAction("Cortesía", Icons.Filled.CardGiftcard, hasSel, onCortesia)
             BulkAction("Cancelar", Icons.Filled.Cancel, hasSel, onAnular, destructive = true)

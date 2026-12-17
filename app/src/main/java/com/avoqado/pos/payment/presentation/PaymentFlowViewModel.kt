@@ -2695,7 +2695,17 @@ class PaymentFlowViewModel @Inject constructor(
             val venueId = secureStorage.venueId
             val cola = exito.colaDelCobro as? ColaDelCobro.Pagos
             if (cola != null && laColaLlevaAlCliente(exito) && venueId != null && orderRepository.programaDeSellosActivo(venueId) == true) {
-                _renglonDelSello.value = RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
+                // hz:797e1cc9:D4: la venta que no cobró nada no suma sello (SERVIDOR, D3): no se promete; al sincronizar, lo que diga él.
+                val cart = cartState
+                _renglonDelSello.value = if (cart == null) {
+                    RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
+                } else {
+                    com.avoqado.pos.loyalty.data.renglonDelSelloSinRed(
+                        cart.items, cart.totalCents, cart.stampRewardCents, premioConfirmadoCents,
+                        // r7 #1: sin propina (el SERVIDOR la excluye), como la manda la cola.
+                        exito.totalAmount - exito.roundingCents - currentTipCents,
+                    )
+                }
                 cambiarLaPromesaAlSincronizar(cola, clave)
             }
             return

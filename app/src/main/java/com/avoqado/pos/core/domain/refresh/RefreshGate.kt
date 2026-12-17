@@ -10,7 +10,7 @@ import kotlin.time.Duration.Companion.seconds
 enum class RefreshOutcome {
     /** block corrió y terminó en éxito */
     Completed,
-    /** había petición en vuelo; esta llamada esperó su resultado */
+    /** había petición en vuelo, posterior a la última invalidación; esta llamada esperó su resultado */
     Joined,
     /** dentro del TTL — no se pidió */
     SkippedFresh,
@@ -40,10 +40,11 @@ class RefreshGate(
     private var lastFailureAt: Duration? = null
     private var consecutiveFailures = 0
     private var invalidationVersion = 0L
-    private var inFlight: CompletableDeferred<Result<Unit>>? = null
+    private var inFlight: Decision.Launch? = null
 
     private sealed interface Decision {
-        data class Join(val flight: CompletableDeferred<Result<Unit>>) : Decision
+        /** [vieja]: esa petición salió antes de la última invalidación, así que no trae lo que se eligió después. */
+        data class Join(val flight: CompletableDeferred<Result<Unit>>, val vieja: Boolean) : Decision
         data class Skip(val outcome: RefreshOutcome) : Decision
         data class Launch(val flight: CompletableDeferred<Result<Unit>>, val version: Long) : Decision
     }
@@ -53,8 +54,25 @@ class RefreshGate(
         manual: Boolean,
         block: suspend () -> Result<Unit>,
     ): RefreshOutcome {
+        // hz:6745134d:D3: unirse ahorra pedir dos veces LO MISMO. Si la que va en camino salió antes de invalidar (otro filtro,
+        // otra búsqueda, antes de cobrar), se espera y se pide la de ahora: si no, «Abiertas» se quedaba enseñando todas.
+        var trasUnaVieja = false
+        while (true) {
+            val salida = intentar(workInProgress, manual, trasUnaVieja, block)
+            if (salida != null) return salida
+            trasUnaVieja = true
+        }
+    }
+
+    /** `null` = esperó una petición vieja: hay que volver a decidir. [trasUnaVieja]: el fallo de aquélla no enfría ésta. */
+    private suspend fun intentar(
+        workInProgress: () -> Boolean,
+        manual: Boolean,
+        trasUnaVieja: Boolean,
+        block: suspend () -> Result<Unit>,
+    ): RefreshOutcome? {
         val decision: Decision = synchronized(lock) {
-            inFlight?.let { return@synchronized Decision.Join(it) }
+            inFlight?.let { return@synchronized Decision.Join(it.flight, vieja = it.version != invalidationVersion) }
             // El guard se evalúa AQUÍ, en el instante de decidir (spec §4.3 inv. 6),
             // y aplica también al manual (inv. 5).
             if (workInProgress()) return@synchronized Decision.Skip(RefreshOutcome.SkippedBusy)
@@ -63,19 +81,17 @@ class RefreshGate(
                 lastSuccessAt?.let {
                     if (nowAt - it < ttl) return@synchronized Decision.Skip(RefreshOutcome.SkippedFresh)
                 }
-                lastFailureAt?.let {
+                if (!trasUnaVieja) lastFailureAt?.let {
                     if (nowAt - it < currentCooldown()) return@synchronized Decision.Skip(RefreshOutcome.SkippedCooldown)
                 }
             }
-            val flight = CompletableDeferred<Result<Unit>>()
-            inFlight = flight
-            Decision.Launch(flight, invalidationVersion)
+            Decision.Launch(CompletableDeferred(), invalidationVersion).also { inFlight = it }
         }
         return when (decision) {
             is Decision.Skip -> decision.outcome
             is Decision.Join -> {
                 decision.flight.await()
-                RefreshOutcome.Joined
+                if (decision.vieja) null else RefreshOutcome.Joined
             }
             is Decision.Launch -> {
                 val result = try {

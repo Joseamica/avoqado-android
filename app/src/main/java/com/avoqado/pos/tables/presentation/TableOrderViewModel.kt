@@ -1650,6 +1650,10 @@ class TableOrderViewModel @Inject constructor(
         else -> showMessage(msg)
     }
 
+    /** hz:95925cb6:D2 y D12: sólo un 2xx del SERVIDOR dice [hecho]; lo que quedó en la cola, el aviso gris. */
+    private fun avisarAplicado(aplicado: com.avoqado.pos.tables.data.Aplicado, hecho: String) = mostrarResultado(
+        true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) hecho else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+
     fun showError(text: String, hint: String? = null,
         /**
          * hz:a3cf9914:D28: el fallo de la operación. Si se mandó con el PIN del gerente y perdió la respuesta, no se sabe si el SERVIDOR
@@ -2144,8 +2148,7 @@ class TableOrderViewModel @Inject constructor(
             mutarCuenta(vId, session) { mutar { repository.compWholeOrder(vId, session.orderId, reason)  }}.fold(
                 onSuccess = { aplicado ->
                     // hz:95925cb6:D2: sólo un 2xx es «de cortesía»; sin red quedó en la cola (aviso gris).
-                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) showMessage("Cuenta de cortesía — $reason")
-                    else mostrarResultado(true, com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
+                    avisarAplicado(aplicado, "Cuenta de cortesía — $reason")
                     repository.refresh(vId)
                 },
                 onFailure = { e ->
@@ -2215,8 +2218,8 @@ class TableOrderViewModel @Inject constructor(
         // hz:39c8d06e:D2: un toque, un envío, y «Aplicando…» mientras el SERVIDOR contesta (colgado, tarda más de un minuto en rendirse).
         unSoloEnvio(discountId) {
             mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo) }}.fold(
-                onSuccess = {
-                    showMessage("Descuento aplicado")
+                onSuccess = { aplicado ->
+                    avisarAplicado(aplicado, "Descuento aplicado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
                 },
                 onFailure = { e ->
@@ -2492,8 +2495,8 @@ class TableOrderViewModel @Inject constructor(
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         unSoloEnvio(serviceChargeId) {
             mutarCuenta(vId, session) { mutar { repository.applyServiceCharge(vId, session.orderId, serviceChargeId)  }}.fold(
-                onSuccess = {
-                    showMessage("Cobro por servicio aplicado")
+                onSuccess = { aplicado ->
+                    avisarAplicado(aplicado, "Cobro por servicio aplicado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
                 },
                 onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cobro"), causa = e) },

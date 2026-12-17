@@ -163,6 +163,48 @@ class PlanoSinConfirmarTest {
         } finally { subject.viewModelScope.cancel() }
     }
 
+    /** hz:95925cb6:D16: con el SERVIDOR colgado el plano se veía normal y el mesero repetía la cortesía. */
+    @Test fun `lote con el servidor colgado - dice Procesando y no corre otro, y su aviso no espera a releer el plano`() = runTest {
+        val primera = CompletableDeferred<Result<Aplicado>>()
+        val segunda = CompletableDeferred<Result<Aplicado>>()
+        coEvery { repository.compWholeOrder(venue, "o1", any()) } coAnswers { primera.await() }
+        coEvery { repository.compWholeOrder(venue, "o2", any()) } coAnswers { segunda.await() }
+        coEvery { repository.refresh(venue) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val subject = vm()
+        try {
+            var enCola = -1
+            var resultado: Pair<Int, Int>? = null
+            assertNull(subject.loteEnCurso.value)
+            subject.bulkCortesia(listOf(mesa1, mesa2), "cumpleaños", alEncolar = { enCola = it }) { ok, fail -> resultado = ok to fail }
+            runCurrent()
+            assertEquals("Procesando 1 de 2…", subject.loteEnCurso.value)
+            subject.bulkCortesia(listOf(mesa1), "otra vez") { _, _ -> error("no corre un segundo lote") }
+            subject.bulkAsignar(listOf(mesa1), "s-2") { _, _ -> error("no corre un segundo lote") }
+            runCurrent()
+            coVerify(exactly = 1) { repository.compWholeOrder(venue, "o1", any()) }
+            coVerify(exactly = 0) { repository.assignOrder(any(), any(), any()) }
+            primera.complete(Result.success(Aplicado.AL_SINCRONIZAR)); runCurrent()
+            assertEquals("Procesando 2 de 2…", subject.loteEnCurso.value)
+            segunda.complete(Result.success(Aplicado.AL_SINCRONIZAR)); runCurrent()
+            assertEquals("el aviso sale aunque releer el plano tampoco conteste", 0 to 0, resultado)
+            assertEquals(2, enCola)
+            assertNull(subject.loteEnCurso.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
+    @Test fun `mover una cuenta dice Procesando sin conteo y se apaga aunque falle`() = runTest {
+        val movida = CompletableDeferred<Result<Aplicado>>()
+        coEvery { repository.moveOrder(venue, "o1", "t7") } coAnswers { movida.await() }
+        val subject = vm()
+        try {
+            subject.bulkMover(mesa1, "t7") { _, _ -> }
+            runCurrent()
+            assertEquals("Procesando…", subject.loteEnCurso.value)
+            movida.complete(Result.failure(rechazo())); advanceUntilIdle()
+            assertNull(subject.loteEnCurso.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `el texto de la cortesia en lote no cuenta lo encolado como cortesia dada`() {
         assertEquals("3 cuentas de cortesía", textoDeCortesiaLote(3, 0, 0))
         assertEquals("1 cuentas de cortesía, 1 se aplicarán al sincronizar, 1 fallaron", textoDeCortesiaLote(1, 1, 1))

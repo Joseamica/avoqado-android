@@ -81,7 +81,7 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `mutacion invalida al empezar y el GET durante ella no garantiza la cuenta`() = runTest {
         val subject = vm()
-        val write = CompletableDeferred<Result<Unit>>()
+        val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()
         val during = CompletableDeferred<Result<OrderDetail>>()
         val after = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -96,7 +96,7 @@ class TableOrderCuentaGarantizadaTest {
             subject.loadCheck(); runCurrent(); during.complete(Result.success(detail(105.0))); runCurrent()
             assertFalse(subject.chequeAlDia.value)
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { after.await() }
-            write.complete(Result.success(Unit)); runCurrent()
+            write.complete(Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)); runCurrent()
             assertFalse(subject.chequeAlDia.value)
             assertFalse(subject.hayMutacionEnVuelo)
             after.complete(Result.success(detail(110.0))); advanceUntilIdle()
@@ -113,7 +113,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             subject.loadCheck(); advanceUntilIdle()
             coEvery { repository.removeServiceCharge(any(), any(), any()) } coAnswers { write.await() }
-            coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
             subject.removeServiceCharge("c1"); subject.removeServiceCharge("c1"); runCurrent()
             subject.applyServiceCharge("s1"); runCurrent()
@@ -156,7 +156,7 @@ class TableOrderCuentaGarantizadaTest {
         val subject = vm()
         val plano = CompletableDeferred<Result<List<DiningTable>>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
-        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repository.refresh(any()) } coAnswers { plano.await() }
         try {
             subject.loadCheck(); advanceUntilIdle()
@@ -188,7 +188,7 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `hz-39c8d06e-D2 dos toques en Aplicar un descuento mandan uno, hasta releer la cuenta`() = runTest {
         val subject = vm()
-        val write = CompletableDeferred<Result<Unit>>()
+        val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()
         val reread = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
         try {
@@ -197,7 +197,7 @@ class TableOrderCuentaGarantizadaTest {
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
             subject.applyDiscount("d1"); subject.applyDiscount("d1"); runCurrent()
             assertEquals("d1", subject.botonEnCurso.value)
-            write.complete(Result.success(Unit)); runCurrent()
+            write.complete(Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)); runCurrent()
             // El SERVIDOR ya contestó, pero la hoja todavía lo ofrece: tampoco sale otro.
             subject.applyDiscount("d1"); runCurrent()
             coVerify(exactly = 1) { repository.applyOrderDiscount(any(), any(), any(), any(), any()) }
@@ -210,7 +210,7 @@ class TableOrderCuentaGarantizadaTest {
         val subject = vm()
         val plano = CompletableDeferred<Result<List<DiningTable>>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
-        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repository.refresh(any()) } coAnswers { plano.await() }
         try {
             subject.loadCheck(); advanceUntilIdle()
@@ -265,7 +265,7 @@ class TableOrderCuentaGarantizadaTest {
         val old = CompletableDeferred<Result<OrderDetail>>()
         val fresh = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } coAnswers { old.await() }
-        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         try {
             subject.loadCheck(); runCurrent()
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { fresh.await() }

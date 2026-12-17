@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -17,6 +18,7 @@ import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
 import org.junit.Test
@@ -43,15 +45,22 @@ class CuentasSubenAlInicioTest {
     private fun cuenta(folio: String, creada: String) =
         OrderSummary(id = folio, orderNumber = folio, status = "PENDING", paymentStatus = "PENDING", total = 45.0, createdAt = creada)
 
+    private val lecturaEn = MutableStateFlow<Long?>(null)
+    private val fallo = MutableStateFlow(false)
+    private val hayMas = MutableStateFlow(true)
+    private lateinit var cuentas: OrdersViewModel
+
     private fun pintar() {
-        val cuentas = mockk<OrdersViewModel>(relaxed = true) {
+        cuentas = mockk<OrdersViewModel>(relaxed = true) {
             every { lista } returns this@CuentasSubenAlInicioTest.lista
             every { isLoading } returns MutableStateFlow(false)
             every { isLoadingMore } returns MutableStateFlow(false)
+            every { falloAlCargarMas } returns fallo
+            every { hasMore } returns hayMas
             every { searchText } returns MutableStateFlow("")
             every { statusFilter } returns MutableStateFlow(null)
             every { selectedOrderId } returns MutableStateFlow(null)
-            every { lecturaDelServidorEn } returns MutableStateFlow(null)
+            every { lecturaDelServidorEn } returns lecturaEn
             every { isManualRefreshing } returns MutableStateFlow(false)
             every { groupOrdersByDate(any()) } answers { callOriginal() }
         }
@@ -88,6 +97,37 @@ class CuentasSubenAlInicioTest {
 
         rule.onNodeWithText("2 DE ENERO").assertIsDisplayed()
         rule.onNodeWithText("#HOY-1").assertIsDisplayed()
+    }
+
+    /** hz:6745134d:D3: «Abiertas» puede acabar en el mismo renglón que «Todos»; sin volver a pedir, se quedaba en la primera página. */
+    @Test
+    fun `con el ultimo renglon a la vista, una lista nueva que acaba igual vuelve a pedir mas`() {
+        lista.value = ListaDePedidos(deAyer.take(3), aviso = null)
+        lecturaEn.value = 1L
+        pintar()
+        verify(exactly = 1) { cuentas.loadMore() }
+
+        lecturaEn.value = 2L // llegó la primera página de «Abiertas», con las mismas cuentas
+        rule.waitForIdle()
+
+        verify(exactly = 2) { cuentas.loadMore() }
+    }
+
+    @Test
+    fun `si no se pudieron cargar mas, lo dice al final y Reintentar las pide`() {
+        lista.value = ListaDePedidos(deAyer.take(3), aviso = null)
+        pintar()
+        fallo.value = true
+        rule.waitForIdle()
+
+        rule.onNodeWithText("No se pudieron cargar más cuentas").assertIsDisplayed()
+        rule.onNodeWithText("Reintentar").performClick()
+
+        verify(exactly = 2) { cuentas.loadMore() } // la de llegar al final y la del botón
+
+        hayMas.value = false // se fue la red: se ven las guardadas y no hay más que pedir
+        rule.waitForIdle()
+        rule.onNodeWithText("Reintentar").assertDoesNotExist()
     }
 
     @Test

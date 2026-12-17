@@ -769,9 +769,7 @@ class TransactionsViewModel @Inject constructor(
     }
 
     fun loadMoreIfNeeded(currentItem: Transaction) {
-        val list = listaVigente()
-        if (list.isEmpty()) return
-        if (currentItem.id != list.last().id) return
+        if (currentItem.id != filteredTransactions.lastOrNull()?.id) return // el último que se VE: un filtro puede esconder el de la lista
         if (!repository.canLoadMore()) return
 
         viewModelScope.launch {
