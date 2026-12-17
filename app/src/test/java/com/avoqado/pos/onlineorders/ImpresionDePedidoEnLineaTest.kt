@@ -243,6 +243,28 @@ class ImpresionDePedidoEnLineaTest {
         assertEquals(setOf("Taco", "Viejo"), planes["cocina"])
     }
 
+    private fun paquete() = OnlineOrderItem(null, null, "5 clases", 1, null, emptyList(), creditPackId = "pack-1")
+
+    @Test
+    fun `D7 a class pack never goes to the kitchen, the rest of the order does`() = runTest {
+        coEvery { repo.reclamarComanda(any(), any()) } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint(any(), any()) } returns true
+        val despacho = Despacho()
+        armar(despacho).imprimirSiToca(pedido(listOf(paquete(), renglon("Taco", 2))), "dev-1")
+        assertEquals(listOf("Taco"), despacho.lineas.map { it.productName })
+        val otra = Despacho()
+        armar(otra).reimprimir(pedido(listOf(paquete(), renglon("Taco", 2))))
+        assertEquals(listOf("Taco"), otra.lineas.map { it.productName })
+    }
+
+    @Test
+    fun `D7 an order with only class packs neither claims nor prints`() = runTest {
+        val despacho = Despacho()
+        assertEquals(ResultadoImpresion.NoSalio, armar(despacho).imprimirSiToca(pedido(listOf(paquete())), "dev-1"))
+        assertEquals(0, despacho.llamadas)
+        coVerify(exactly = 0) { repo.reclamarComanda(any(), any()) }
+    }
+
     @Test
     fun `no kitchen printer means no claim`() = runTest {
         val despacho = Despacho()

@@ -71,6 +71,9 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Pedidos en línea · el paquete de clases ya no sale en la comanda (ANDROID y WINDOWS, tarjeta hz:3a184f5b:D7).** Un pedido con un
+  paquete y algo que preparar imprime sólo lo que se prepara; si trae puros paquetes no sale papel.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al entrar otra persona, la venta de la anterior ya no se queda en pantalla (ANDROID y WINDOWS, tarjeta hz:83064746:D3).** Si la hoja de
   «Cambiar usuario» se cerraba justo cuando el PIN ya había pasado, entraba la otra persona pero seguían la pantalla y la venta abierta de la
   anterior. Ahora la pantalla se rehace en cuanto queda instalada la sesión nueva, pase lo que pase con esa hoja o con la pantalla bloqueada.
