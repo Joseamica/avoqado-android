@@ -3663,7 +3663,8 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private suspend fun EstadoDeLaCuenta.conLoRechazado(venueId: String): EstadoDeLaCuenta {
         if (cuentasUnidas.isEmpty()) return this
-        val trabajo = try { syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuentasUnidas.toSet()) }
+        // Codex r7 #2: con tope propio; si el disco no contesta, sigue como si no se pudiera leer.
+        val trabajo = try { kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuentasUnidas.toSet()) } ?: return this }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
         catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de las cuentas unidas: ${e.message}"); return this }
         return if (trabajo.rechazados == 0) this
