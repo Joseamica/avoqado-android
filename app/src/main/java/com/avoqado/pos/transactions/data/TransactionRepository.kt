@@ -152,6 +152,9 @@ class TransactionRepository @Inject constructor(
         consulta: ConsultaDeVentas,
     ): Result<Unit> {
         val page: Int
+        var hasta: String? = null
+        var parte = 1 // qué página de [hasta] se pide
+        var cuantos = pageSize
         if (pedida == 1) {
             page = 1
             // D22 (diseño r3 §A): `currentPage` y `hasMore` no cambian al EMPEZAR: sólo al reemplazar la lista con éxito.
@@ -159,14 +162,21 @@ class TransactionRepository @Inject constructor(
         } else {
             // La página siguiente de OTRA consulta no se pega a esta lista (D18); sin más, no hay nada que pedir.
             if (_consultaDeLaLista.value != consulta || !hasMore) return Result.success(Unit)
+            // D3 (hz:85cc037f): lo que sigue se pide desde el último renglón a la vista (`dateTo` lo incluye), no por número de
+            // página: si otra caja cobra en medio, el número se recorre, repite cobros y el POS se cerraba («Key … was already used»).
+            hasta = _transactions.value.lastOrNull()?.createdAt ?: return Result.success(Unit)
+            // Muchos con la misma hora («Subir ventas fuera de TPV» las pone todas al mediodía) van primero: se brincan las que ya están.
+            cuantos = pageSize + 1 // el último vuelve a venir: así trae una página entera de nuevos
+            parte = _transactions.value.count { it.createdAt == hasta } / cuantos + 1
             page = currentPage + 1
             _isLoadingMore.value = true
         }
 
         return try {
             val urlBuilder = StringBuilder(
-                "$baseUrl/mobile/venues/$venueId/transactions?page=$page&pageSize=$pageSize",
+                "$baseUrl/mobile/venues/$venueId/transactions?page=$parte&pageSize=$cuantos",
             )
+            hasta?.let { urlBuilder.append("&dateTo=${URLEncoder.encode(it, "UTF-8")}") }
             if (!search.isNullOrBlank()) {
                 urlBuilder.append("&search=${URLEncoder.encode(search, "UTF-8")}")
             }
@@ -188,10 +198,11 @@ class TransactionRepository @Inject constructor(
                     _falloDeCarga.value = null
                 } else {
                     if (_consultaDeLaLista.value != consulta) return Result.success(Unit)
-                    _transactions.value = _transactions.value + result.data
+                    // El último renglón vuelve a venir (y los de su mismo instante): con un id repetido la pantalla truena.
+                    _transactions.value = (_transactions.value + result.data).distinctBy { it.id }
                 }
                 currentPage = page
-                hasMore = result.meta?.let { page < it.pageCount } ?: false
+                hasMore = result.meta?.let { parte < it.pageCount } ?: false
                 _paginasCargadas.value = currentPage
                 Log.d("📦", "✅ Loaded ${result.data.size} transactions (page $page)")
                 Result.success(Unit)

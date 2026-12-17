@@ -65,7 +65,8 @@ class OnlineOrdersRepositoryTest {
         "customerName":"Ana","customerPhone":null,"note":null,"createdAt":"2026-10-21T12:00:00.000Z",
         "acceptDeadlineAt":"2026-10-21T12:05:00.000Z","estimatedReadyAt":null,"total":$total,"remaining":$remaining,
         "paymentStatus":"PENDING","needsPrint":true,
-        "items":[{"productId":"p1","categoryId":null,"name":"Taco","quantity":2,"note":"sin cebolla","modifiers":[{"name":"Queso","quantity":1}]}]}"""
+        "items":[{"productId":"p1","categoryId":null,"name":"Taco","quantity":2,"note":"sin cebolla","modifiers":[{"name":"Queso","quantity":1}]},
+        {"productId":null,"creditPackId":"pack-1","categoryId":null,"name":"5 clases","quantity":1,"note":null,"modifiers":[]}]}"""
 
     private fun bandeja(orders: String = pedido(), store: String = """{"status":"OPEN"}""", extra: String = "") =
         """{"success":true,"data":{"serverTime":"2026-10-21T12:00:30.000Z","counts":{"pending":3,"active":2,"done":7,"accepted":1,"ready":1},
@@ -82,9 +83,13 @@ class OnlineOrdersRepositoryTest {
         val o = inbox.orders.single()
         assertEquals(18550L, o.totalCents)
         assertEquals(29L, o.remainingCents)
-        assertEquals("Taco", o.items.single().name)
-        assertEquals("Queso", o.items.single().modifiers.single().name)
-        assertNull(o.items.single().categoryId)
+        val taco = o.items.first()
+        assertEquals("Taco", taco.name)
+        assertEquals("Queso", taco.modifiers.single().name)
+        assertNull(taco.categoryId)
+        // hz:3a184f5b:D7: un paquete de clases se reconoce por `creditPackId`; un producto no lo trae.
+        assertNull(taco.creditPackId)
+        assertEquals("pack-1", o.items.last().creditPackId)
         assertTrue(o.needsPrint)
         assertEquals(OnlineOrderStatus.PENDING_ACCEPTANCE, o.status)
         assertEquals(3, inbox.pending); assertEquals(2, inbox.active); assertEquals(7, inbox.done)
@@ -313,7 +318,7 @@ class OnlineOrdersRepositoryTest {
         val o = repo.pedidoEnLinea("o1").getOrThrow()
         assertEquals("o1", o.orderId)
         assertEquals(OnlineOrderStatus.COMPLETED, o.status)
-        assertEquals("Taco", o.items.single().name)
+        assertEquals("Taco", o.items.first().name)
         assertTrue(o.needsPrint)
         val r = server.takeRequest(1, TimeUnit.SECONDS)!!
         assertEquals("GET", r.method)

@@ -1341,7 +1341,7 @@ class TablesViewModel @Inject constructor(
                 val receipt = ReceiptData(
                     orderNumber = order.orderNumber,
                     orderType = "${table.etiqueta} - PRECUENTA",
-                    items = renglonesDePreCuenta(order.items),
+                    items = renglonesDelPapel(order),
                     subtotal = subtotal,
                     taxAmount = cents(order.addedTaxAmount),
                     discountAmount = cents(order.discountAmount).coerceIn(0, subtotal.coerceAtLeast(0)).takeIf { it > 0 },

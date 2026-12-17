@@ -190,5 +190,8 @@ data class RenglonDelSello(val texto: String, val positivo: Boolean, val tarjeta
 
         /** Venta en efectivo encolada sin red, con cliente: el servidor da el sello al reproducirla. */
         val SE_SUMA_AL_SINCRONIZAR = RenglonDelSello(TextosDelSello.SE_SUMA_AL_SINCRONIZAR, positivo = false)
+
+        /** hz:797e1cc9:D4: venta encolada sin red que no cobró nada: el servidor no la sella (D3), no se promete. */
+        val NO_SUMA_SELLO = RenglonDelSello(TextosDelSello.NO_SUMA_SELLO, positivo = false)
     }
 }

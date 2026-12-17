@@ -98,7 +98,7 @@ class NombreDelDescuentoTest {
 
     @Test
     fun `la mesa usa las filas de su cuenta`() {
-        val detalle = OrderDetail(id = "o1", discounts = listOf(AppliedOrderDiscount("a", "Cumpleaños", 12.5), AppliedOrderDiscount("b", "Cumpleaños", 7.5)))
+        val detalle = OrderDetail(id = "o1", discounts = listOf(AppliedOrderDiscount("a", "Cumpleaños", 12.5), AppliedOrderDiscount("b", "Se quejó", 7.5, ticketName = "Cumpleaños")))
         assertEquals(listOf(ReceiptDiscount("Cumpleaños", 2_000)), descuentosDelTicket(detalle))
     }
 

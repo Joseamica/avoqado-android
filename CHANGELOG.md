@@ -3,6 +3,14 @@
 ## [Unreleased]
 
 ### Changed
+- **Un paquete sale como paquete en la pre-cuenta y en el ticket reimpreso (ANDROID y WINDOWS, hz:eee2741e:D2).** Antes cada
+  pieza salía suelta («1 × Café $50.00» junto a $30.00) y no se entendía por qué costaba menos. Ahora sale el nombre del paquete con
+  su precio y debajo sus piezas sin importe, como ya salía al cobrar. Aplica a la pre-cuenta, al ticket de una mesa y a
+  «Reimprimir». Si el SERVIDOR no manda el nombre del paquete, sale como antes. Lo pesado dice sus kilos también al reimprimir.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **El recibo que se manda a la terminal lleva el nombre de cada descuento (hz:eee2741e:D3).** La terminal imprime «Martes 2x1» en
+  vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. Las piezas de un paquete van en la nota de su
+  renglón, no como renglones de «$0.00». El papel nunca dice la razón interna de un descuento viejo. iOS: en la misma ficha.
 - **Estrellas de la calificación redondas y con su palabra (ANDROID y WINDOWS).** En «¿Cómo fue tu experiencia?» las 5 estrellas
   salen rellenas en gris suave y con las puntas redondeadas (antes: contorno delgado y picudas). Al tocar una se pintan en ámbar
   hasta esa, con un brinquito, y abajo dice qué significa: «Mala», «Regular», «Buena», «Muy buena» o «¡Excelente!» («Toca una
@@ -66,6 +74,12 @@
 - **Mesas sin red dice la verdad (ANDROID y WINDOWS, tarjetas hz:95925cb6:D12 y D16).** Sin internet, un descuento del catálogo o un cobro
   por servicio dice en gris «Se aplicará al sincronizar» en vez de «aplicado» en verde. Y cancelar, asignar, dar de cortesía, mover o unir
   varias mesas enseña «Procesando 1 de 2…»: si el servidor no contesta, la primera espera ~10 s y las demás se guardan de una vez.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Ventas ya no se cierra al bajar la lista mientras otra caja cobra (ANDROID y WINDOWS, tarjeta hz:85cc037f:D3).** Si entraba una venta
+  de otra caja mientras se bajaba la lista, un cobro llegaba repetido y el POS se cerraba. Ahora lo que sigue se pide desde el último
+  cobro a la vista: no se repite ni se salta ninguno. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Pedidos en línea · el paquete de clases ya no sale en la comanda (ANDROID y WINDOWS, tarjeta hz:3a184f5b:D7).** Un pedido con un
+  paquete y algo que preparar imprime sólo lo que se prepara; si trae puros paquetes no sale papel.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al entrar otra persona, la venta de la anterior ya no se queda en pantalla (ANDROID y WINDOWS, tarjeta hz:83064746:D3).** Si la hoja de
   «Cambiar usuario» se cerraba justo cuando el PIN ya había pasado, entraba la otra persona pero seguían la pantalla y la venta abierta de la

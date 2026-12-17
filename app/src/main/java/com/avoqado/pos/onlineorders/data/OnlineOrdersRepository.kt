@@ -294,6 +294,7 @@ class OnlineOrdersRepository @Inject constructor(
                 val m = mods!!.getJSONObject(it)
                 OnlineOrderModifier(m.optString("name"), m.optInt("quantity", 1))
             },
+            creditPackId = i.textoONulo("creditPackId"),
         )
     }
 
