@@ -71,6 +71,25 @@ jobs:
           # envenenar la caché de todos.
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
+      # hz:8d44b903:D2 (17-dic): Robolectric baja SUS piezas de Android (android-all-instrumented, cientos de MB) de Maven Central
+      # por su cuenta, fuera de la caché de Gradle. Si Maven Central no las entrega, caen de golpe todas las pruebas de pantalla
+      # («Failed to fetch maven artifact …», 2 de 60 corridas al 16-dic). Guardadas aquí, ya no las pide. Copiado de la TPV
+      # (hz:a001a134:D1 y D4): se restaura y se guarda aparte, y sólo se guarda una caja COMPLETA (abajo). La llave cambia con la
+      # versión de Robolectric o con los SDK que piden las pruebas.
+      - name: Llave de las piezas de Robolectric
+        id: robolectric
+        run: |
+          echo "llave=$( { grep -ohE 'org\.robolectric:robolectric:[0-9.]+' */build.gradle.kts; git grep -hoE 'sdk *= *\[[^]]*\]' -- '*/src/test/*'; } | sort -u | sha256sum | cut -c1-16)" >> "$GITHUB_OUTPUT"
+
+      - name: Piezas de Robolectric guardadas
+        id: piezas
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: robolectric-ci-v1-${{ steps.robolectric.outputs.llave }}
+          restore-keys: |
+            robolectric-ci-v1-
+
       # Guarda propia del repo: un emoji en el nombre de un test rompe la caché de
       # Gradle con un error que no menciona el emoji (costó una investigación entera
       # el 2026-08-20). Va primero porque tarda segundos y falla claro.
@@ -89,6 +108,26 @@ jobs:
 
       - name: Tests unitarios
         run: ./gradlew testDebugUnitTest
+
+      # hz:8d44b903:D2: sólo se guarda una caja con un Android por cada SDK que piden las pruebas. Si las pruebas salieron de la
+      # caché de Gradle, Robolectric no bajó nada y la caja queda incompleta: no se guarda (la siguiente lo intenta). También si
+      # una prueba falló por el código: las piezas ya bajaron y sirven igual.
+      - name: ¿Las piezas de Robolectric están completas?
+        id: completas
+        if: ${{ !cancelled() && steps.piezas.outputs.cache-hit != 'true' }}
+        run: |
+          piden=$(git grep -hoE 'sdk *= *\[[^]]*\]' -- '*/src/test/*' | grep -oE '[0-9]+' | sort -u | wc -l)
+          [ "$piden" -lt 1 ] && piden=1
+          hay=$(find ~/.m2/repository/org/robolectric/android-all-instrumented -name '*.jar' 2>/dev/null | wc -l)
+          echo "SDK que piden las pruebas: $piden · Android guardados: $hay"
+          if [ "$hay" -ge "$piden" ]; then echo "si=true" >> "$GITHUB_OUTPUT"; else echo "::warning::Caja de Robolectric incompleta: no se guarda."; fi
+
+      - name: Guardar piezas de Robolectric
+        if: ${{ !cancelled() && steps.completas.outputs.si == 'true' }}
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ steps.piezas.outputs.cache-primary-key }}
 
       - name: Compilar APK de depuración
         run: ./gradlew assembleDebug

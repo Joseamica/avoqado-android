@@ -955,13 +955,23 @@ class TableOrderReprintComandasTest {
     @Test
     fun `cerrar la mesa no cancela el marchar`() = runTest {
         val puerta = kotlinx.coroutines.CompletableDeferred<Unit>()
-        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); fallo(firstArg()) }
+        val enLaImpresora = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            enLaImpresora.complete(Unit)
+            puerta.await()
+            fallo(firstArg())
+        }
         val pendientes = libreta()
         val despachador = despachadorReal()
         val vm = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
 
         vm.marcharCourse("Plato fuerte")
         vm.viewModelScope.cancel()
+        // hz:8d44b903:D1: el segundo buildVm vuelve a armar los simulados que el despacho lee en otro hilo, y MockK truena si se
+        // arma uno mientras otro hilo lo usa («Bad recording sequence»): el despacho caía y soltaba su turno antes de tiempo.
+        val limiteDeEntrada = System.currentTimeMillis() + 5_000
+        while (!enLaImpresora.isCompleted && System.currentTimeMillis() < limiteDeEntrada) Thread.sleep(5)
+        assertTrue("el primer papel ya está en la impresora", enLaImpresora.isCompleted)
         // Vuelve a entrar a la mesa (otra pantalla) y toca otra vez: el primero sigue en camino.
         val otraVez = buildVm(items = platoFuerte, comandasPendientes = pendientes, despachador = despachador)
         otraVez.marcharCourse("Plato fuerte")
