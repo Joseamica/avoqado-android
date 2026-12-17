@@ -188,6 +188,10 @@
   propina». Además, con un cupón, una promoción o un premio, la propina quitada ya no se queda sumada como venta. Sin propina no cambia
   nada. Y con un premio de varios productos, si el total cambió, el carrito también dice que el vale que entra al cajón sigue sin
   registrarse. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Mesas sin red dice la verdad (ANDROID y WINDOWS, tarjetas hz:95925cb6:D12 y D16).** Sin internet, un descuento del catálogo o un cobro
+  por servicio dice en gris «Se aplicará al sincronizar» en vez de «aplicado» en verde. Y cancelar, asignar, dar de cortesía, mover o unir
+  varias mesas enseña «Procesando 1 de 2…»: si el servidor no contesta, la primera espera ~10 s y las demás se guardan de una vez.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 
 ## [2.18.2] - 2026-09-08
 

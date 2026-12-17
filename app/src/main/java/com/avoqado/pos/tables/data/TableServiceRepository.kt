@@ -949,13 +949,14 @@ class TableServiceRepository @Inject constructor(
      * Aplica un cobro por servicio. hz:6d7988af:D4, la misma llave: el POST lleva la llave del toque y, si falla por red, la cola lo
      * encola con ESE id. Si el POST sí entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el
      * cargo, aunque la cajera ya lo haya quitado (como Square y Stripe: una llave por operación).
+     * hz:95925cb6:D12: dice si el SERVIDOR ya lo puso o quedó en la cola.
      */
-    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Unit> {
+    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Aplicado> {
         val toque = java.util.UUID.randomUUID().toString()
         return runCatching {
             apiService.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId, llaveDelCanje(toque, syncOutbox.deviceId)))
-            Unit
-        }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Unit, id = toque) {
+            Aplicado.AHORA
+        }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
             putOrderRef(orderId)
             put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
         }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
@@ -1127,6 +1128,7 @@ class TableServiceRepository @Inject constructor(
      * D4 (hz:f34960c5:D4): uno que pide la aprobación de un gerente ([pideAprobacion]) NUNCA se encola: sin red no hay PIN y la cola
      * lo subiría sin aprobar. Si la red falla, el fallo sube tal cual (la pantalla lo dice); en línea, el 403 `overridable` abre el
      * teclado del PIN en el `ForbiddenInterceptor` y reintenta.
+     * hz:95925cb6:D12: dice si el SERVIDOR ya lo aplicó o quedó en la cola.
      */
     suspend fun applyOrderDiscount(
         venueId: String,
@@ -1136,16 +1138,16 @@ class TableServiceRepository @Inject constructor(
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
-    ): Result<Unit> {
+    ): Result<Aplicado> {
         val enLinea = runCatching {
             apiService.applyOrderDiscount(
                 venueId,
                 orderId,
                 ApplyOrderDiscountRequest(discountId, reason = motivo?.motivo, reasonComment = motivo?.comentario),
             )
-            Unit
+            Aplicado.AHORA
         }
-        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Unit) {
+        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR) {
             putOrderRef(orderId)
             put("discountId", kotlinx.serialization.json.JsonPrimitive(discountId))
             // f998c8: ADITIVO. Sin motivo el payload queda byte a byte igual (un servidor viejo lo ignora).
@@ -1260,7 +1262,7 @@ class TableServiceRepository @Inject constructor(
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */
     suspend fun cancelarEnLinea(venueId: String, orderId: String, reason: String): Result<Unit> = runCatching {
-        apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason))
+        apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason))
         Unit
     }
 
