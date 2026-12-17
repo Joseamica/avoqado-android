@@ -51,7 +51,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     val mainDispatcherRule = MainDispatcherRule()
 
     private val yaPagada = "Esta cita ya se pagó en la cuenta RES-1: no se cobra otra vez. Si vendes algo más, hazlo en una venta nueva."
-    private val regresalo = "Si ya recibiste el dinero, regrésaselo."
+    private val noQuedo = "Si ya recibiste el dinero, no quedó registrado."
     private val aviso = PaymentFlowState.Error(yaPagada, PaymentErrorSource.RECHAZADO)
     private val yoga = CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Yoga", unitPrice = 10000)
     private val propina = CartItem(id = "l2", type = CartItemType.CustomAmount, name = "Importe", unitPrice = 10000)
@@ -138,17 +138,6 @@ class AvisoDeCitaAntesDeCobrarTest {
     }
 
     @Test
-    fun `P1 tambien con la ventana del efectivo abierta, antes de confirmar lo recibido`() = runTest {
-        vm.startPaymentFlow(clase)
-        vm.selectPaymentMethod(PaymentMethod.CASH)
-        respuesta.complete(yaPagada)
-        advanceUntilIdle()
-        assertTrue(vm.state.value is PaymentFlowState.Error)
-        // Con el importe recibido a medio teclear, el billete ya puede estar en la mano de la cajera.
-        assertEquals("$yaPagada $regresalo", (vm.state.value as PaymentFlowState.Error).message)
-    }
-
-    @Test
     fun `Volver al carrito cierra el aviso sin cancelar ninguna cuenta, y el siguiente Cobrar vuelve a preguntar`() = runTest {
         vm.startPaymentFlow(clase)
         respuesta.complete(yaPagada)
@@ -193,6 +182,21 @@ class AvisoDeCitaAntesDeCobrarTest {
     }
 
     @Test
+    fun `P1 desde que la cajera toca una forma de pago ya no sale encima - hoja, PIN de gerente o importe a medias (Codex r1 #1 y #2)`() = runTest {
+        for (toque in listOf<() -> Unit>({ vm.toqueDeLaCajera() }, { vm.selectPaymentMethod(PaymentMethod.CASH) }, { vm.selectPaymentMethod(PaymentMethod.CARD) })) {
+            val contesta = CompletableDeferred<String?>()
+            coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } coAnswers { contesta.await() }
+            vm.startPaymentFlow(clase)
+            toque()
+            advanceUntilIdle()
+            val eligiendo = vm.state.value
+            contesta.complete(yaPagada)
+            advanceUntilIdle()
+            assertEquals(eligiendo, vm.state.value)
+        }
+    }
+
+    @Test
     fun `la respuesta de una venta no se pinta en la siguiente ni en un cobro que ya se cerro`() = runTest {
         vm.startPaymentFlow(clase)
         vm.startPaymentFlow(CartState(items = listOf(yoga)))
@@ -221,7 +225,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     }
 
     private fun porCancelar(borraLaVenta: Boolean) =
-        IntencionDeCancelarCobro(id = "c1", requestId = "c1", venueId = "venue-1", terminalId = "t1", orderId = "orden-vieja", borrarOrden = borraLaVenta, creadaEn = 0L)
+        IntencionDeCancelarCobro(id = "c1", requestId = "c1", venueId = "venue-1", orderId = "orden-vieja", borrarOrden = borraLaVenta, creadaEn = 0L)
 
     @Test
     fun `P1 mientras este aparato borra una venta cancelada espera - la cuenta que veria el SERVIDOR puede ser esa - y luego pregunta`() = runTest {
@@ -261,8 +265,8 @@ class AvisoDeCitaAntesDeCobrarTest {
                 altaDice(409, codigo, yaPagada)
                 cobrar(metodo)
                 advanceUntilIdle()
-                // En efectivo la cajera ya tiene el billete en la mano; con tarjeta la terminal nunca llegó a pedirla.
-                val texto = if (metodo == PaymentMethod.CASH) "$yaPagada $regresalo" else yaPagada
+                // En efectivo el billete ya puede estar en la mano de la cajera; con tarjeta la terminal nunca llegó a pedirla.
+                val texto = if (metodo == PaymentMethod.CASH) "$yaPagada $noQuedo" else yaPagada
                 assertEquals("$codigo · $metodo", PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO), vm.state.value)
             }
         }
