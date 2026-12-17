@@ -1252,6 +1252,28 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    @Test fun `hz cf2c4372 D1 Codex r1 1 al reabrir la mesa la ronda ya confirmada que la cuenta no trae sale de por sincronizar`() = runTest {
+        var subject = mesaConFoto()
+        conInternet = false
+        ronda(subject, 2000)
+        val llave = cola.single { it.tipo == "ADD_ITEMS" }.id
+        // El MESERO se va al plano; mientras, vuelve la red y el SERVIDOR confirma la ronda SIN `cuentaAparte` (otra caja juntó la cuenta).
+        conInternet = true
+        estado(llave, "ACKED")
+        subject = reiniciar(subject)
+        // Como en la tablet: el estado de la cola sale del disco (Room) y tarda; la lectura de la cuenta que abre la mesa ya salió.
+        every { outbox.observarEstado(any()) } answers {
+            val id = firstArg<String>()
+            kotlinx.coroutines.flow.flow { kotlinx.coroutines.delay(50); emit(cola.firstOrNull { it.id == id }?.estado) }
+        }
+        leer(subject)
+
+        assertTrue("la confirmación leída del disco al reabrir la retira con una lectura nueva", subject.queued.value.isEmpty())
+        assertTrue(drafts.load(venue, "order-F").rounds.isEmpty())
+        assertEquals(TableOrderViewModel.RONDA_EN_OTRA_CUENTA, subject.actionMessage.value)
+        subject.viewModelScope.cancel()
+    }
+
     @Test fun `hz cf2c4372 D1 el aviso de cuenta aparte no dice que se cobro`() {
         assertEquals("La ronda quedó en la cuenta #G-7. Ábrela desde el plano.", TableOrderViewModel.textoDeCuentaAparte("G-7"))
         assertEquals("La ronda quedó en otra cuenta. Ábrela desde el plano.", TableOrderViewModel.textoDeCuentaAparte(null))

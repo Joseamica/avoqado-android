@@ -901,9 +901,10 @@ class TableOrderViewModel @Inject constructor(
             // juntó, separó o anuló, y el ACK no nombró dónde quedó. Está guardada una sola vez allá; aquí ya no se suma ni se reenvía.
             val enOtraCuenta = key in confirmadasAntesDeLeer && !llaves.all { it in acknowledged }
             if (llaves.all { it in acknowledged } || enOtraCuenta) {
-                finishDraftRound(key)
+                val quitada = finishDraftRound(key)
                 _queued.value = _queued.value.filterNot { it.externalId?.startsWith("sync:$key:") == true }
-                if (enOtraCuenta && llaves.none { it in acknowledged }) showMessage(RONDA_EN_OTRA_CUENTA)
+                // Codex r1 #2: si el disco no la dejó quitar, se queda el aviso de ese fallo.
+                if (quitada && enOtraCuenta && llaves.none { it in acknowledged }) showMessage(RONDA_EN_OTRA_CUENTA)
             }
         }
     }
@@ -985,11 +986,13 @@ class TableOrderViewModel @Inject constructor(
             // D5 · B2b (r4 #3): mientras se re-encola el borrador, el saldo sin red queda en gris y no se toma foto.
             recuperandoBorrador++
             viewModelScope.launch {
+                var confirmadaAlReabrir = false
                 try { for ((key, lines) in ordered) {
                     if (draftScope != scope || venueId != vId) break
                     try {
                         when (syncOutbox.observarEstado(key).first()) {
-                            "ACKED" -> rondasConfirmadas += key // Retire the draft only after its lines are present in the check.
+                            // Retire the draft only after its lines are present in the check (or a fresh read after this ACK lacks them).
+                            "ACKED" -> { rondasConfirmadas += key; confirmadaAlReabrir = true }
                             "REJECTED" -> showError("Una ronda guardada necesita revisión", "Abre la cola de sincronización para ver el motivo.")
                             "HELD" -> syncOutbox.soltar(vId, key)
                             null -> {
@@ -1004,6 +1007,9 @@ class TableOrderViewModel @Inject constructor(
                         }
                     } catch (_: Exception) { showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
                 } } finally { recuperandoBorrador-- }
+                // hz:cf2c4372:D1 (Codex r1 #1): la lectura que abrió la mesa se pidió antes de saber que esta ronda ya estaba confirmada, así
+                // que no la puede retirar. Una lectura nueva sí (si su cuenta ya no la trae, quedó en otra).
+                if (confirmadaAlReabrir && draftScope == scope && venueId == vId && tableSession.current()?.orderId == scope.second) loadCheck()
             }
         } catch (_: Exception) { draftRecoveryFailed = true; showError("No se pudo recuperar la cuenta guardada", "No se borró. Reabre la cuenta para intentarlo de nuevo.") }
     }
