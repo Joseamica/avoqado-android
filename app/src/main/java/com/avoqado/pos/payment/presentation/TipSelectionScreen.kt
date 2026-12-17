@@ -120,6 +120,9 @@ fun TipSelectionSheet(
         conXPropia = true,
         onDismissRequest = { /* explicit choice required — see confirmValueChange */ },
         sheetState = sheetState,
+        // «Atrás» (o Esc) no elige por la cajera. Sin esto Material la escondía sin cerrarla: quedaba invisible encima del cobro,
+        // se tragaba todos los toques (también la ✕) y sólo se salía matando la app, con la venta perdida (hz:7bbc2870:D1).
+        alAtras = {},
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(

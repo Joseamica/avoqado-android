@@ -77,7 +77,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.navigation.NavDestination.Companion.hierarchy
-import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -397,15 +397,7 @@ private fun MainScaffold(
     // Los avisos con dinero que se abren solos esperan con la caja tapada y mientras el arranque decide (hz:5e806e4b, hz:d1835da2:D1).
     val avisosEsperan by com.avoqado.pos.bloqueo.PantallaDelPos.avisosEsperan.collectAsState()
 
-    fun navigateToTab(tab: MainTab) {
-        navController.navigate(tab.route) {
-            popUpTo(navController.graph.findStartDestination().id) {
-                saveState = true
-            }
-            launchSingleTop = true
-            restoreState = true
-        }
-    }
+    fun navigateToTab(tab: MainTab) = navController.irAPestana(tab.route)
 
     // D3 (Codex final #2): tras guardar el papel del aparato se va a SU pestaña de inicio, también si la llave no cambió
     // (sólo otra área, o el mismo papel). Se consume una vez: girar la pantalla no vuelve a moverla.
@@ -574,8 +566,14 @@ private fun MainScaffold(
     }
 
     val isExchanging = currentDestination?.route == EXCHANGE_ROUTE
-    val cobrandoEnCobrar = PestanaDeLaBarra.cobrandoEnCobrar(
-        cobroDeCobrarAbierto, currentDestination?.route, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
+    // El `.value` directo además del recolectado: éste se entera un cuadro después, y ahí «atrás» ya sacaba a la cajera (hz:7bbc2870:D1).
+    fun cobrandoEn(ruta: String?) = PestanaDeLaBarra.cobrandoEnCobrar(
+        cobroDeCobrarAbierto || com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value, ruta, sucursalSinVentas = !almacenDeTarjetas.avisoSinVentas.isNullOrBlank())
+    val cobrandoEnCobrar = cobrandoEn(currentDestination?.route)
+    // Toda pestaña se registra con ésta y no con `composable` a secas: ver `AtrasEnLasPestanas.kt`.
+    fun NavGraphBuilder.pestana(tab: MainTab, contenido: @Composable () -> Unit) {
+        pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, contenido = contenido)
+    }
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     var cuentaConSaldoDeArranque by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
@@ -659,17 +657,17 @@ private fun MainScaffold(
                 modifier = Modifier.padding(innerPadding),
             ) {
                 if (MainTab.CHECKOUT in registeredTabs) {
-                    composable(MainTab.CHECKOUT.route) {
+                    pestana(MainTab.CHECKOUT) {
                         // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
                         SideEffect { carritoVivo = carrito }
                         CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
-                    composable(MainTab.TABLES.route) {
+                    pestana(MainTab.TABLES) {
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         com.avoqado.pos.tables.presentation.TablesScreen(
                             // Same save/restore discipline the bottom bar uses —
                             // a plain navigate() here corrupts the per-tab stacks.
@@ -691,32 +689,28 @@ private fun MainScaffold(
                     }
                 }
                 if (MainTab.INVENTORY in registeredTabs) {
-                    composable(MainTab.INVENTORY.route) { InventoryScreen(isTablet = true) }
+                    pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = true) }
                 }
                 if (MainTab.TRANSACTIONS in registeredTabs) {
-                    composable(MainTab.TRANSACTIONS.route) {
+                    pestana(MainTab.TRANSACTIONS) {
                         TransactionsScreen(isTablet = true, openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
                     }
                     composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 }
-                composable(MainTab.NOTIFICATIONS.route) {
+                pestana(MainTab.NOTIFICATIONS) {
                     NotificationsScreen(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
                             // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
                             // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
-                            if (tab in registeredTabs) navController.navigate(tab.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                            if (tab in registeredTabs) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                     )
                 }
-                composable(MainTab.MORE.route) {
+                pestana(MainTab.MORE) {
                     MoreMenuScreen(
                         onLogout = onLogout,
                         moreTabReselectionTick = moreTabReselectionTick,
@@ -726,7 +720,7 @@ private fun MainScaffold(
                         onTabsShouldRefresh = onTabsShouldRefresh,
                     )
                 }
-                composable(MainTab.CALENDAR.route) {
+                pestana(MainTab.CALENDAR) {
                     com.avoqado.pos.reservations.presentation.calendar.CalendarTabHost(
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                         onOpenClassSession = { id -> navController.navigate("class-sessions/$id") },
@@ -1021,17 +1015,17 @@ private fun MainScaffold(
                 modifier = Modifier.padding(innerPadding),
             ) {
                 if (MainTab.CHECKOUT in registeredTabs) {
-                    composable(MainTab.CHECKOUT.route) {
+                    pestana(MainTab.CHECKOUT) {
                         // hz:ddfcd1d0:D5: en una sucursal que no vende, el aviso en lugar de la caja (también sin red: dato guardado).
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
                         SideEffect { carritoVivo = carrito }
                         CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
-                    composable(MainTab.TABLES.route) {
+                    pestana(MainTab.TABLES) {
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
-                        if (!sinVentas.isNullOrBlank()) return@composable SucursalSinVentas(sinVentas)
+                        if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         com.avoqado.pos.tables.presentation.TablesScreen(
                             // Same save/restore discipline the bottom bar uses —
                             // a plain navigate() here corrupts the per-tab stacks.
@@ -1053,32 +1047,28 @@ private fun MainScaffold(
                     }
                 }
                 if (MainTab.INVENTORY in registeredTabs) {
-                    composable(MainTab.INVENTORY.route) { InventoryScreen(isTablet = false) }
+                    pestana(MainTab.INVENTORY) { InventoryScreen(isTablet = false) }
                 }
                 if (MainTab.TRANSACTIONS in registeredTabs) {
-                    composable(MainTab.TRANSACTIONS.route) {
+                    pestana(MainTab.TRANSACTIONS) {
                         TransactionsScreen(openPendingsRequest = pendingSalesRequest, reviewCourtesyPaymentId = pendingCourtesyId, onCourtesyNavigationConsumed = { pendingCourtesyId=null }, onOpenExchange = { navController.navigate(EXCHANGE_ROUTE) { launchSingleTop = true } })
                     }
                     composable(EXCHANGE_ROUTE) { ExchangeDestination(navController, it) }
                 }
-                composable(MainTab.NOTIFICATIONS.route) {
+                pestana(MainTab.NOTIFICATIONS) {
                     NotificationsScreen(
                         // El aviso lleva a su pestaña: antes tocarlo sólo lo
                         // marcaba como leído y la acción no iba a ninguna parte.
                         onOpenTab = { tab ->
                             // hz:a3cf9914:D28 (4c): sin la casilla de esa sección su ruta no está registrada y navegar ahí
                             // tronaba la app; el aviso queda sólo como leído (como uno sin destino).
-                            if (tab in registeredTabs) navController.navigate(tab.route) {
-                                popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
+                            if (tab in registeredTabs) navigateToTab(tab)
                         },
                         // «Ver reserva»: la misma ruta del detalle que abre el calendario.
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                     )
                 }
-                composable(MainTab.MORE.route) {
+                pestana(MainTab.MORE) {
                     MoreMenuScreen(
                         onLogout = onLogout,
                         moreTabReselectionTick = moreTabReselectionTick,
@@ -1088,7 +1078,7 @@ private fun MainScaffold(
                         onTabsShouldRefresh = onTabsShouldRefresh,
                     )
                 }
-                composable(MainTab.CALENDAR.route) {
+                pestana(MainTab.CALENDAR) {
                     com.avoqado.pos.reservations.presentation.calendar.CalendarTabHost(
                         onOpenReservation = { id -> navController.navigate("reservations/$id") },
                         onOpenClassSession = { id -> navController.navigate("class-sessions/$id") },
