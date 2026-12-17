@@ -421,6 +421,51 @@ class OrdersFiltroSinRedTest {
         assertEquals(listOf("R123"), pedidos.pintadas())
     }
 
+    // hz:e255fb63:D12: las páginas van por posición; si otra caja cobra una de arriba, la 21 se iba a la página ya leída y no salía nunca.
+    @Test fun `si otra caja cobra mientras se baja, no se salta ninguna cuenta`() = runTest {
+        var abiertas = (41 downTo 1).map { cuenta("A$it") }
+        val tamanos = mutableListOf<Int>()
+        coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            val page = firstArg<Int>(); val n = secondArg<Int>(); tamanos += n
+            Result.success(OrderPage(abiertas.drop((page - 1) * n).take(n), abiertas.size, page, (abiertas.size + n - 1) / n))
+        }
+        repository.loadOrders(1, null, OPEN_ORDERS_STATUS_FILTER)
+        abiertas = abiertas.filterNot { it.id == "A38" } // otra caja la cobró
+        repository.loadOrders(2, null, OPEN_ORDERS_STATUS_FILTER, append = true)
+        assertEquals(abiertas.map { it.id }, repository.orders.value.map { it.id })
+        assertFalse(repository.hasMore.value)
+        assertEquals("sólo se relee cuando se movió", listOf(20, 20, 40), tamanos)
+    }
+
+    @Test fun `si el servidor falla al cargar mas, se dice y se puede reintentar`() = runTest {
+        contesta = { page, _, _ -> if (page == 2) Result.failure(Exception("Orders HTTP 500")) else pagina(cuenta("T1"), pageCount = 2) }
+        repository.loadOrders(1, null, null)
+        repository.loadOrders(2, null, null, append = true)
+        assertEquals(listOf("T1"), repository.orders.value.map { it.id })
+        assertTrue(repository.falloAlCargarMas.value)
+
+        contesta = { page, _, _ -> pagina(cuenta("T$page"), page = page, pageCount = 2) }
+        repository.loadOrders(2, null, null, append = true)
+        assertEquals(listOf("T1", "T2"), repository.orders.value.map { it.id })
+        assertFalse(repository.falloAlCargarMas.value)
+    }
+
+    // Visto en la SAMSUNG con el servidor colgado: «Completados» y luego «Abiertas» tardaba dos esperas en enseñar las guardadas.
+    @Test fun `servidor colgado - al agotarse el filtro anterior se ensenan ya las guardadas del elegido`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("X")) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        val completados = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, status -> if (status == "COMPLETED") completados.await() else CompletableDeferred<Result<OrderPage>>().await() }
+        pedidos.setStatusFilter("COMPLETED")
+        runCurrent()
+        pedidos.setStatusFilter(OPEN_ORDERS_STATUS_FILTER)
+        completados.complete(sinRed)
+        runCurrent()
+        assertEquals(listOf("X"), pedidos.pintadas())
+    }
+
     @Test fun `un espacio al final de la busqueda no detiene Cargar mas`() = runTest {
         contesta = { page, _, _ -> pagina(cuenta("B$page"), page = page, pageCount = 3) }
         repository.loadOrders(1, "ORD", null)

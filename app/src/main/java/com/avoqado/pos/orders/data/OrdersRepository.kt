@@ -40,6 +40,13 @@ import okhttp3.Response
 import java.io.IOException
 
 private const val TAG = "🧾 OrdersRepo"
+private const val POR_PAGINA = 20
+
+/**
+ * Hasta qué página se relee la lista entera si se movió (200 cuentas en una petición).
+ * ponytail: más abajo de eso sólo se quitan las repetidas; si hace falta, el SERVIDOR pagina con marca en vez de por número.
+ */
+private const val PAGINAS_A_RELEER = 10
 
 /** D22: un pedido que no se pudo abrir porque nadie contestó. Con «Pedidos» a la vista, [com.avoqado.pos.orders.presentation.OrdersViewModel.reabrirAlVolverLaRed] lo vuelve a pedir. */
 internal const val TEXTO_PEDIDO_SIN_RED = "Sin conexión: para ver esta cuenta necesitas internet. Se abre solo al volver la conexión."
@@ -77,6 +84,10 @@ class OrdersRepository(
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     private val _isLoadingMore = MutableStateFlow(false)
+
+    /** «Cargar más» falló con internet: sin decirlo, la lista se quedaba a medias al fondo como si no hubiera más. */
+    private val _falloAlCargarMas = MutableStateFlow(false)
+    val falloAlCargarMas: StateFlow<Boolean> = _falloAlCargarMas.asStateFlow()
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
 
 
@@ -145,6 +156,9 @@ class OrdersRepository(
 
     /** La búsqueda y el filtro que contestan las filas del SERVIDOR a la vista. */
     private var consultaDeLaLista: Pair<String, String?>? = null
+
+    /** Cuántas cuentas contestaban esa consulta al leer su última página: si baja, otra caja cobró o canceló en medio. */
+    private var totalDeLaLista = 0
     private var listaVistaA: Long? = null
 
     private fun ahora(): Long = copia?.ahora?.invoke() ?: System.currentTimeMillis()
@@ -169,7 +183,7 @@ class OrdersRepository(
 
     suspend fun fetchOrders(
         page: Int = 1,
-        pageSize: Int = 20,
+        pageSize: Int = POR_PAGINA,
         search: String? = null,
         status: String? = null,
         enFondo: Boolean = false,
@@ -294,6 +308,7 @@ class OrdersRepository(
         fun sigueDeLoQueSeVe() = (consultaDeLaLista ?: pedida) == pedida && page == _currentPage.value + 1
         if (append && !sigueDeLoQueSeVe()) return Result.success(Unit)
         val consulta = if (append) consultaVigente else ++consultaVigente
+        _falloAlCargarMas.value = false
         if (append) {
             _isLoadingMore.value = true
         } else {
@@ -309,7 +324,15 @@ class OrdersRepository(
         val turno = copia?.abrirLectura()
         // Revisión r1: la copia sólo sin búsqueda ni otro filtro (no es el resultado de lo que se buscó).
         val conBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
-        val result = fetchOrders(page = page, search = search, status = status, enFondo = enFondo)
+        var result = fetchOrders(page = page, search = search, status = status, enFondo = enFondo)
+        // hz:e255fb63:D12: las páginas van por posición. Si otra caja cobró una de arriba («Abiertas»), todo sube un lugar y la primera de
+        // esta página se quedó en la anterior: nunca se vería. Se relee desde el principio hasta aquí, de una vez.
+        val seMovio = append && page <= PAGINAS_A_RELEER && consulta == consultaVigente && sigueDeLoQueSeVe() &&
+            result.getOrNull()?.let { it.total < totalDeLaLista } == true
+        if (seMovio) {
+            result = fetchOrders(page = 1, pageSize = page * POR_PAGINA, search = search, status = status, enFondo = enFondo)
+                .map { it.copy(page = page, pageCount = (it.total + POR_PAGINA - 1) / POR_PAGINA) }
+        }
         // Codex r6 #2: la lectura lleva la hora en que LLEGÓ la respuesta, no la de después de guardar la copia (su candado y su disco): un
         // «cobrada» que la dueña supo mientras tanto es más nuevo que esta lista.
         val llegoEn = ahora()
@@ -331,7 +354,9 @@ class OrdersRepository(
                 return result.map { }
             }
             if (secureStorage.venueId == venueId) {
-                if (append) {
+                if (seMovio) {
+                    _orders.value = pageData.orders
+                } else if (append) {
                     // Si otra caja vendió en medio, el servidor repite las últimas: una cuenta dos veces en la lista cierra la app.
                     _orders.value = (_orders.value + pageData.orders).distinctBy { it.id }
                 } else {
@@ -343,6 +368,7 @@ class OrdersRepository(
                 }
                 venueDeLaLista = venueId
                 _currentPage.value = pageData.page
+                totalDeLaLista = pageData.total
                 _hasMore.value = pageData.hasMore
                 listaDeLas(null, sinRed = false)
             }
@@ -402,6 +428,7 @@ class OrdersRepository(
                 listaDeLas(_copiaVistaA.value, sinRed)
             }
             // T12b ronda 1 (I1): el servidor contestó mal y no hay nada que enseñar: la razón, nunca «No hay pedidos». No se repite solo.
+            if (append && !sinRed) _falloAlCargarMas.value = _hasMore.value
             if (actual != null && !append && !sinRed && _orders.value.isEmpty() && _avisoDeLaLista.value == null &&
                 secureStorage.venueId == actual) {
                 _avisoDeLaLista.value = TextosDeCuentaSinRed.NO_SE_CARGARON

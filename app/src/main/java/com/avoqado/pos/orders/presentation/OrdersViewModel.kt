@@ -178,6 +178,7 @@ class OrdersViewModel @Inject constructor(
     val selectedOrder: StateFlow<com.avoqado.pos.orders.data.model.OrderDetail?> get() = libretaPropia?.selectedOrder ?: repository.selectedOrder
     val isLoading = repository.isLoading
     val isLoadingMore = repository.isLoadingMore
+    val falloAlCargarMas = repository.falloAlCargarMas
     val isLoadingDetail: StateFlow<Boolean> get() = libretaPropia?.isLoadingDetail ?: repository.isLoadingDetail
     val errorMessage: StateFlow<String?> get() = libretaPropia?.errorMessage ?: repository.errorMessage
     val hasMore = repository.hasMore
@@ -264,11 +265,13 @@ class OrdersViewModel @Inject constructor(
         necesidad.update { if (sucursal in it.avisosAtendidos) it else it.alTerminarBien(inst) }
         val lectura = ++lecturas
         enCurso.update { it + 1 }
+        val texto = _searchText.value
+        val filtro = _statusFilter.value
         val resultado = try {
             repository.loadOrders(
                 page = 1,
-                search = _searchText.value.takeIf { it.isNotBlank() },
-                status = _statusFilter.value,
+                search = texto.takeIf { it.isNotBlank() },
+                status = filtro,
                 append = false,
                 enFondo = sola,
             )
@@ -277,6 +280,9 @@ class OrdersViewModel @Inject constructor(
         }
         if (lectura != lecturas) return resultado
         val error = resultado.exceptionOrNull()
+        // hz:6745134d:D3: falló la de antes y ya se eligió otra cosa. Si lo elegido lo contestan las guardadas, se enseñan ya, sin esperar
+        // a que también se agote su consulta (con el servidor colgado eran ~30 s más con el aviso del otro filtro).
+        if (error != null && (texto != _searchText.value || filtro != _statusFilter.value)) verLoGuardadoSinRed()
         necesidad.update {
             when {
                 error == null -> it.alTerminarBien(inst)

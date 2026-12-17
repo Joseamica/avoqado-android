@@ -6,6 +6,7 @@ import androidx.compose.ui.test.hasScrollToIndexAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -45,6 +46,7 @@ class CuentasSubenAlInicioTest {
         OrderSummary(id = folio, orderNumber = folio, status = "PENDING", paymentStatus = "PENDING", total = 45.0, createdAt = creada)
 
     private val lecturaEn = MutableStateFlow<Long?>(null)
+    private val fallo = MutableStateFlow(false)
     private lateinit var cuentas: OrdersViewModel
 
     private fun pintar() {
@@ -52,6 +54,7 @@ class CuentasSubenAlInicioTest {
             every { lista } returns this@CuentasSubenAlInicioTest.lista
             every { isLoading } returns MutableStateFlow(false)
             every { isLoadingMore } returns MutableStateFlow(false)
+            every { falloAlCargarMas } returns fallo
             every { searchText } returns MutableStateFlow("")
             every { statusFilter } returns MutableStateFlow(null)
             every { selectedOrderId } returns MutableStateFlow(null)
@@ -106,6 +109,19 @@ class CuentasSubenAlInicioTest {
         rule.waitForIdle()
 
         verify(exactly = 2) { cuentas.loadMore() }
+    }
+
+    @Test
+    fun `si no se pudieron cargar mas, lo dice al final y Reintentar las pide`() {
+        lista.value = ListaDePedidos(deAyer.take(3), aviso = null)
+        pintar()
+        fallo.value = true
+        rule.waitForIdle()
+
+        rule.onNodeWithText("No se pudieron cargar más cuentas").assertIsDisplayed()
+        rule.onNodeWithText("Reintentar").performClick()
+
+        verify(exactly = 2) { cuentas.loadMore() } // la de llegar al final y la del botón
     }
 
     @Test

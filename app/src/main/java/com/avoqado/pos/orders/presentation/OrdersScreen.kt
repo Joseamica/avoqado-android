@@ -51,6 +51,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -416,6 +417,7 @@ internal fun OrderListView(
     val orders = lista.filas
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
+    val falloAlCargarMas by viewModel.falloAlCargarMas.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedOrderId by viewModel.selectedOrderId.collectAsState()
@@ -532,6 +534,24 @@ internal fun OrderListView(
                                 LaunchedEffect(order.id, lecturaDelServidorEn) {
                                     viewModel.loadMore()
                                 }
+                            }
+                        }
+                    }
+
+                    if (falloAlCargarMas) {
+                        item(key = "fallo_al_cargar_mas") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "No se pudieron cargar más cuentas",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = viewModel::loadMore) { Text("Reintentar") }
                             }
                         }
                     }
