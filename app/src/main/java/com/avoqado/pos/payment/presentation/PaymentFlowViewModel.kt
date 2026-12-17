@@ -584,8 +584,11 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private var pagoDeValesSinRespuesta: Pair<Int, suspend () -> Unit>? = null
 
-    private fun sessionIdempotencyKey(): String =
-        paymentIdempotencyKey ?: java.util.UUID.randomUUID().toString().also { paymentIdempotencyKey = it }
+    /** La llave de cada intento de cobro (efectivo y los demás medios). hz:62375354:D2: pedirla es empezar a cobrar; la revisión se suelta. */
+    private fun sessionIdempotencyKey(): String {
+        soltarLaRevisionDeLaCita()
+        return paymentIdempotencyKey ?: java.util.UUID.randomUUID().toString().also { paymentIdempotencyKey = it }
+    }
 
     /**
      * 🔴 D2 v7 (24-oct): las llaves de efectivo que ESTA venta guardó en el aparato ANTES de mandarlas (ver `reservarEfectivo`):
@@ -4697,6 +4700,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (!otrosDuenosPermitenCobrar()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.COMPROBANDO_COBRO).also { resultadoDeSaldo.value = it }
         if (cobrandoSaldo || llaveDelSaldo != null) return resultadoDeSaldo.value ?: DesenlaceDeCobro.Incierto
         cobrandoSaldo = true; saldoEnVuelo.value = true
+        soltarLaRevisionDeLaCita()
         val venue = venueDelSaldo
         val epoch = paymentGeneration
         val cajaDelSaldo = cajaDelAparatoDelCobro
@@ -5229,6 +5233,7 @@ class PaymentFlowViewModel @Inject constructor(
         _customerAttachResult.value = null
         _customerAttachSending.value = false
         _renglonDelSello.value = null
+        soltarLaRevisionDeLaCita()
         // La consulta del sello de la venta ANTERIOR no puede pintar sobre ésta.
         consultaDelSello?.cancel()
         consultaDelSello = null
@@ -5326,6 +5331,55 @@ class PaymentFlowViewModel @Inject constructor(
         // `CollectingRating`, el StateFlow no emitía y el cliente nunca veía las estrellas mientras la caja decía «El cliente está
         // calificando». El espejo sólo traduce el estado: repetirlo no toca nada más.
         mirrorToCustomerDisplay(_state.value)
+        revisarLaCitaAntesDeCobrar(cart)
+    }
+
+    private var revisionDeLaCita: kotlinx.coroutines.Job? = null
+
+    private fun soltarLaRevisionDeLaCita() {
+        revisionDeLaCita?.cancel()
+        revisionDeLaCita = null
+    }
+
+    /**
+     * 🔴 DINERO (hz:62375354:D2). La cita de este carrito pudo cobrarse en otra cuenta con el carrito abierto. Antes la cajera elegía
+     * «Efectivo», recibía el billete y hasta el final se enteraba. Se pregunta al abrir el cobro y un «no» sale como «No se cobró».
+     *
+     * Corre aparte: el cobro no la espera. Se suelta en cuanto empieza un intento de cobro ([sessionIdempotencyKey], [cobrarConSaldo]),
+     * al salir o al empezar otra venta, porque desde ahí la cuenta que vería el SERVIDOR puede ser la de ESTA venta. Por lo mismo no se
+     * pregunta mientras este aparato termina de cancelar una venta. Quien decide de verdad es crear la venta.
+     */
+    private fun revisarLaCitaAntesDeCobrar(cart: CartState) {
+        val reserva = cart.reservationId?.takeIf { it.isNotBlank() } ?: return
+        if (createdOrderId != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return
+        if (connectivityMonitor?.isFullyConnected == false || cancelacionDeCobro.pendientes.value.isNotEmpty()) return
+        val venta = ventaEnCurso
+        revisionDeLaCita = viewModelScope.launch {
+            val motivo = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
+            val sinCobrar = when (_state.value) {
+                is PaymentFlowState.CollectingRating, is PaymentFlowState.CollectingTip, is PaymentFlowState.SelectingPaymentMethod,
+                is PaymentFlowState.CollectingCashAmount, is PaymentFlowState.Confirming, is PaymentFlowState.SelectingTerminal -> true
+                else -> false
+            }
+            if (otraVenta(venta) || !sinCobrar || isProcessingPayment) return@launch
+            Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
+            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO)
+        }
+    }
+
+    /**
+     * hz:62375354:D2: el SERVIDOR no creó la venta. Si fue porque la cita ya se cobró o se cobra en otra cuenta (otra caja ganó en ese
+     * segundo), nada falló: «No se cobró», sin «Reintentar» (daría lo mismo). [conDineroEnMano]: aquí la cajera pudo haber recibido ya
+     * el dinero y el texto le dice que lo regrese.
+     */
+    private fun errorAlCrearLaOrden(error: Throwable, conDineroEnMano: Boolean): PaymentFlowState.Error {
+        val texto = error.message ?: "Error al crear la orden"
+        val porLaCita = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo in CODIGOS_DE_CITA_YA_COBRADA
+        if (!porLaCita) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
+        return PaymentFlowState.Error(
+            message = if (conDineroEnMano) "$texto $REGRESA_EL_DINERO" else texto,
+            source = PaymentErrorSource.RECHAZADO,
+        )
     }
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
@@ -6484,10 +6538,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     } else {
                                         if (otra) return@fold
                                         estrenarLlaveTrasRechazoDeOrden(error)
-                                        _state.value = PaymentFlowState.Error(
-                                            message = error.message ?: "Error al crear la orden",
-                                            source = PaymentErrorSource.SERVER,
-                                        )
+                                        _state.value = errorAlCrearLaOrden(error, conDineroEnMano = true)
                                     }
                                 } else if (otra) {
                                     return@fold // tarjeta: nada que conservar aquí; la venta nueva no se toca
@@ -6503,10 +6554,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     )
                                 } else {
                                     estrenarLlaveTrasRechazoDeOrden(error)
-                                    _state.value = PaymentFlowState.Error(
-                                        message = error.message ?: "Error al crear la orden",
-                                        source = PaymentErrorSource.SERVER,
-                                    )
+                                    _state.value = errorAlCrearLaOrden(error, conDineroEnMano = false)
                                 }
                             },
                         )
@@ -7649,10 +7697,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     } else {
                                         // Non-queueable error (validation, auth, etc.)
                                         estrenarLlaveTrasRechazoDeOrden(error)
-                                        _state.value = PaymentFlowState.Error(
-                                            message = error.message ?: "Error al crear la orden",
-                                            source = PaymentErrorSource.SERVER,
-                                        )
+                                        _state.value = errorAlCrearLaOrden(error, conDineroEnMano = true)
                                     }
                                 },
                             )
@@ -9514,6 +9559,7 @@ class PaymentFlowViewModel @Inject constructor(
      */
     /** El cajero salió sin cobrar sin pasar por «Cancelar»: una cuenta de vales que armó ESTE cobro se suelta (Codex r4 #6). */
     fun alSalirSinCobrar() {
+        soltarLaRevisionDeLaCita()
         entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3: la X también es salir
         borrarLaVentaConservada() // D1: la X también es salir
         cerrarEntradaDePagoMixto()
@@ -9603,6 +9649,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     private fun salirDelFlujo() {
+        soltarLaRevisionDeLaCita()
         // Codex r7 §2 y §3: toda salida del cobro con la llave de un alta con combo en duda se la encarga al coordinador (el siguiente
         // «Cobrar» estrena llave y nadie más preguntaría por ésta). «Cancelar» ya lo hizo antes, y ahí sí frena si el disco no guarda.
         entregarLaLlaveDelAltaEnDudaAlSalir()
@@ -11011,6 +11058,11 @@ class PaymentFlowViewModel @Inject constructor(
         private const val PERMISO_DE_CORTESIA = "orders:comp"
         /** D4: el que aprueba un % o fijo con «Requiere aprobación» («Aplicar descuentos en TPV»). */
         private const val PERMISO_DE_APROBACION = "tpv-orders:discount"
+
+        /** hz:62375354:D2: los «no» del SERVIDOR que dicen que la cita se cobra en otra cuenta o que falta marcar su llegada. */
+        private val CODIGOS_DE_CITA_YA_COBRADA =
+            setOf("RESERVATION_ORDER_EXISTS", "RESERVATION_ORDER_MERGED", "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN")
+        private const val REGRESA_EL_DINERO = "Si ya recibiste el dinero, regrésaselo."
 
         /** Encargo 1afe04: el nombre del ajuste en el teclado del encargado («Descuento: Ajuste de precio»). */
         private const val AJUSTE_DE_PRECIO = "Ajuste de precio"
