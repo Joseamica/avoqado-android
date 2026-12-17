@@ -2128,15 +2128,9 @@ class CashDrawerRepository @Inject constructor(
         val ventasNuevasDelServer = mutableListOf<VentaConfirmadaPorPrimeraVez>()
         var servidorConfirmaVentas = false
         var servidorConfirmaCierre = false
-        val rechazados = pendientesDe(sucursal).filter { it.rechazadaEn != null && (it.kind == "PAY_IN" || it.kind == "PAY_OUT") }
         val confirmedIds = eventsArray.orEmpty().map { eventJson ->
             val obj = eventJson.jsonObject
             val event = parseEventFromApi(obj, server.id, server.venueId)
-            // hz:da5edf63:D1 (Codex r1 #1, visto en la D3): el SERVIDOR sí tenía este movimiento (se perdió su respuesta y el reenvío dio
-            // 403). Ya no está rechazado: sin esto la tarjeta decía «no cuenta» de algo que sí cuenta, y frenaba el cierre.
-            obj["localId"]?.jsonPrimitive?.contentOrNull?.let { llave ->
-                rechazados.firstOrNull { it.localId == llave && it.kind == event.type }?.let { quitar(it, sucursal) }
-            }
             // 🔴 Se pregunta ANTES de tocar Room: después de insertar, TODA fila
             // "ya estaba". Es justo la diferencia entre la venta que el server acaba de
             // confirmar y la que trae en cada payload desde hace tres syncs.
@@ -2217,7 +2211,22 @@ class CashDrawerRepository @Inject constructor(
             )
         }
         server
-        }
+        }.also { quitarRechazosQueElServidorTiene(sessionObj, fallbackEvents, it.venueId) }
+    }
+
+    /**
+     * hz:da5edf63:D1 (visto en la D3): el SERVIDOR sí tenía el movimiento rechazado (se perdió su respuesta y el reenvío dio 403), en la
+     * caja o en «Llegó después». Su rechazo sale de la cola: sin esto la tarjeta decía «no cuenta» de algo que sí cuenta, y frenaba el
+     * cierre. Va DESPUÉS de guardar la caja: si la app muere en medio, el aviso sigue y la siguiente lectura lo quita (Codex r2 #1).
+     */
+    private fun quitarRechazosQueElServidorTiene(sesion: JsonObject, otrosEventos: JsonArray?, sucursal: String) {
+        val rechazados = pendientesDe(sucursal).filter { it.rechazadaEn != null && (it.kind == "PAY_IN" || it.kind == "PAY_OUT") }
+        if (rechazados.isEmpty()) return
+        fun llaves(lista: JsonArray?, llave: String, tipo: String) = lista.orEmpty().mapNotNull { it as? JsonObject }
+            .map { it[tipo]?.jsonPrimitive?.contentOrNull to it[llave]?.jsonPrimitive?.contentOrNull }
+        val confirmados = (llaves(sesion["events"] as? JsonArray ?: otrosEventos, "localId", "type") +
+            llaves(sesion["llegoDespues"] as? JsonArray, "llave", "tipo")).toSet()
+        rechazados.filter { it.localId != null && (it.kind to it.localId) in confirmados }.forEach { quitar(it, sucursal) }
     }
 
     private suspend fun <T> enTransaccion(bloque: suspend () -> T): T = try {
@@ -2311,7 +2320,7 @@ class CashDrawerRepository @Inject constructor(
         dao.promoverEvento(localId, promoted) // una transacción: nunca dos filas del mismo movimiento
         Log.d(TAG, "⬆️ Movimiento confirmado $localId → $serverId")
         // El papel del retiro sigue a su fila, para que «Reimprimir» lo encuentre con el id nuevo. Nunca tumba la confirmación.
-        if (local.type == CashDrawerEventType.PAY_OUT.name) {
+        if (local.type == CashDrawerEventType.PAY_OUT.name || local.type == CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name) {
             runCatching { comprobantes?.ligarAlServidor(local.venueId, localId, serverId) }
                 .onFailure { Log.e(TAG, "❌ No se pudo ligar el comprobante del retiro: ${it.message}") }
         }
@@ -2393,6 +2402,7 @@ class CashDrawerRepository @Inject constructor(
                         adoptServerSession(obj, sucursalPedida = sucursal, cajaSiNoLaDice = cajaLocal)
                     } else {
                         dao.insertSession(session)
+                        quitarRechazosQueElServidorTiene(obj, null, sucursal)
                     }
                     // Codex llave r3 #2: ya está el corte oficial de esta caja; deja de estar «por confirmar».
                     if (session.status == CashDrawerStatus.CLOSED.name) quitarCortePorVerificar(session.id)
@@ -2931,15 +2941,6 @@ class CashDrawerRepository @Inject constructor(
             enTransaccion {
                 val fila = dao.getEvent(id)?.takeIf { it.type == op.kind } ?: return@enTransaccion
                 dao.insertEvent(fila.copy(type = tipo.name))
-                // Cerrada aquí sin red: su diferencia salió con este movimiento. Sólo mientras el corte sea el de ESTE aparato: con el del
-                // SERVIDOR (lo cerró otro aparato) ya no está el renglón local del cierre, y lo firmado no se toca (Codex r1 #2).
-                val caja = dao.getSession(fila.sessionId) ?: return@enTransaccion
-                val contado = caja.actualAmountCents ?: return@enTransaccion
-                val ids = idsRelacionados(caja.id)
-                val cierre = pendientes().firstOrNull { it.kind == "CLOSE" && it.sessionId in ids }?.localId ?: return@enTransaccion
-                if (dao.getEvent(cierre) != null) {
-                    dao.updateSession(caja.copy(overShortCents = contado - computeExpectedAmount(caja.id, caja.startingAmountCents)))
-                }
             }
             true
         }.getOrElse { Log.e(TAG, "❌ No se pudo apartar el movimiento rechazado $id: ${it.message}"); false }
