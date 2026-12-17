@@ -997,6 +997,28 @@ class TablesViewModel @Inject constructor(
     // MARK: - Acciones masivas del plano (Square: "Seleccionar cheques")
 
     /**
+     * hz:95925cb6:D16: lo que dice el plano mientras corre un lote (null = ninguno). Con el SERVIDOR colgado la primera cuenta espera su
+     * plazo (10 s) y el plano se veía normal: el mesero repetía la acción. Mientras haya uno, los botones de lote se apagan.
+     */
+    private val _loteEnCurso = MutableStateFlow<String?>(null)
+    val loteEnCurso: StateFlow<String?> = _loteEnCurso.asStateFlow()
+
+    /** Un lote a la vez. [lote] llama a su parámetro con la posición (desde 1) y el total antes de cada cuenta. */
+    private fun correrLote(lote: suspend (paso: (Int, Int) -> Unit) -> Unit) {
+        if (_loteEnCurso.value != null) return
+        _loteEnCurso.value = textoDeLoteEnCurso(1, 1)
+        viewModelScope.launch {
+            try { lote { i, total -> _loteEnCurso.value = textoDeLoteEnCurso(i, total) } }
+            finally { _loteEnCurso.value = null }
+        }
+    }
+
+    /** El plano tras un lote. Si algo quedó en la cola, quizá nadie contesta: el aviso no espera otros 30 s a que se relea. */
+    private suspend fun refrescarTrasLote(vId: String, enCola: Int) {
+        if (enCola > 0) viewModelScope.launch { repository.refresh(vId) } else repository.refresh(vId)
+    }
+
+    /**
      * Codex r5 (antes de unir) y r8 #1: el diálogo de «Unir» o «Anular» guarda su foto al abrirse; si mientras tanto llegó el acuse de una
      * apertura sin red, su id local ya es el del SERVIDOR. La petición va con el id de AHORA (mapeo del borrador), en fichas y en mesas.
      */
@@ -1032,7 +1054,7 @@ class TablesViewModel @Inject constructor(
         onDone: (Int, Int, String?) -> Unit) {
         val vId = venueId ?: return
         val sessionEpoch = tableSession.contextoActual()
-        viewModelScope.launch {
+        correrLote { paso ->
             var ok = 0
             var fail = 0
             // El MOTIVO de la primera que falló: "3 anuladas, 1 falló" sin decir por qué deja al
@@ -1040,14 +1062,15 @@ class TablesViewModel @Inject constructor(
             var primerMotivo: String? = null
             var enCola = 0
             var sinConfirmar: Throwable? = null
-            seleccion.forEach { foto ->
+            seleccion.forEachIndexed { i, foto ->
+                paso(i + 1, seleccion.size)
                 val table = conIdVigente(vId, foto)
-                val order = table.primaryCheck ?: return@forEach
+                val order = table.primaryCheck ?: return@forEachIndexed
                 // r7: justo antes de su petición; si cambió de lugar no se anula ni se libera su mesa de origen.
                 if (!sigueEnSuLugar(foto, order.id, foto.primaryCheck?.id)) {
-                    if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEach
+                    if (primerMotivo == null) primerMotivo = CUENTA_CAMBIO_DE_LUGAR; fail++; return@forEachIndexed
                 }
-                bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEach }
+                bloqueoDeSaldo(vId, setOf(order.id))?.let { if (primerMotivo == null) primerMotivo = it; fail++; return@forEachIndexed }
                 // Ola 4: el SERVIDOR anula sólo si la cuenta sigue en esa mesa o ficha (si no, 409 `ORDER_MOVED` y se sigue con las demás).
                 val esperado = com.avoqado.pos.tables.data.EsperadoDeAnular(foto.id)
                 // Ola 8 (r12 #1): sin liberar la mesa aparte (el SERVIDOR la libera al anular; ver [anularCuenta]).
@@ -1068,7 +1091,7 @@ class TablesViewModel @Inject constructor(
                     },
                 )
             }
-            repository.refresh(vId)
+            refrescarTrasLote(vId, enCola)
             alEncolar(enCola)
             sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail, primerMotivo)
@@ -1080,19 +1103,20 @@ class TablesViewModel @Inject constructor(
         /** hz:a3cf9914:D28: como en [bulkAnular]. */
         alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
         val vId = venueId ?: return
-        viewModelScope.launch {
+        correrLote { paso ->
             var ok = 0
             var fail = 0
             var enCola = 0
             var sinConfirmar: Throwable? = null
-            tables.forEach { table ->
-                val order = table.primaryCheck ?: return@forEach
+            tables.forEachIndexed { i, table ->
+                paso(i + 1, tables.size)
+                val order = table.primaryCheck ?: return@forEachIndexed
                 mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.assignOrder(vId, order.id, staffId) }.fold(
                     onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
                     onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
                 )
             }
-            repository.refresh(vId)
+            refrescarTrasLote(vId, enCola)
             alEncolar(enCola)
             sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail)
@@ -1104,20 +1128,21 @@ class TablesViewModel @Inject constructor(
         /** hz:a3cf9914:D28: como en [bulkAnular]. */
         alNoConfirmar: (Throwable) -> Unit = {}, onDone: (Int, Int) -> Unit) {
         val vId = venueId ?: return
-        viewModelScope.launch {
+        correrLote { paso ->
             var ok = 0
             var fail = 0
             var enCola = 0
             var sinConfirmar: Throwable? = null
-            tables.forEach { table ->
-                val order = table.primaryCheck ?: return@forEach
-                bloqueoDeSaldo(vId, setOf(order.id))?.let { fail++; return@forEach }
+            tables.forEachIndexed { i, table ->
+                paso(i + 1, tables.size)
+                val order = table.primaryCheck ?: return@forEachIndexed
+                bloqueoDeSaldo(vId, setOf(order.id))?.let { fail++; return@forEachIndexed }
                 mutarCuenta(vId, setOf(order.id)) { repository.compWholeOrder(vId, order.id, reason) }.fold(
                     onSuccess = { aplicado -> if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) ok++ else enCola++ },
                     onFailure = { e -> if (e.sinConfirmarTrasAutorizar()) { if (sinConfirmar == null) sinConfirmar = e } else fail++ },
                 )
             }
-            repository.refresh(vId)
+            refrescarTrasLote(vId, enCola)
             alEncolar(enCola)
             sinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail)
@@ -1131,11 +1156,11 @@ class TablesViewModel @Inject constructor(
         val vId = venueId ?: return
         val order = source.primaryCheck ?: return
         val sessionEpoch = tableSession.contextoActual()
-        viewModelScope.launch {
+        correrLote { paso ->
             mutarCuenta(vId, setOf(order.id), revisarSaldo = false) { repository.moveOrder(vId, order.id, targetTableId) }.fold(
                 onSuccess = { aplicado ->
                     tableSession.finalizar(vId, setOf(order.id), sessionEpoch)
-                    repository.refresh(vId)
+                    refrescarTrasLote(vId, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) 0 else 1)
                     // D19: sólo un 2xx es «movida»; sin red quedó en la cola.
                     onDone(true, if (aplicado == com.avoqado.pos.tables.data.Aplicado.AHORA) "Cuenta movida"
                         else com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR)
@@ -1171,11 +1196,11 @@ class TablesViewModel @Inject constructor(
         val vId = venueId ?: return
         if (destino.primaryCheck == null) return
         val sessionEpoch = tableSession.contextoActual()
-        viewModelScope.launch {
+        correrLote { paso ->
             val target = conIdVigente(vId, destino)
             val pares = origenes.map { it to conIdVigente(vId, it) }
             val sources = pares.map { it.second }
-            val targetOrder = target.primaryCheck ?: return@launch
+            val targetOrder = target.primaryCheck ?: return@correrLote
             // r7: de qué mesa o ficha de la foto es cada cuenta, y con qué id estaba ahí (se revisa justo antes de su fusión).
             val fotoDe = (pares + (destino to target)).flatMap { (foto, alDia) ->
                 openOrderIds(alDia).zip(openOrderIds(foto)).map { (ahora, enLaFoto) -> ahora to (foto to enLaFoto) }
@@ -1199,7 +1224,7 @@ class TablesViewModel @Inject constructor(
                 .filter { it != targetOrder.id }
             // r8 #2: primero dónde está cada cuenta: la que ya cambió de lugar se excluye (sin frenar a las demás) ANTES de revisar efectivo.
             // Si el destino cambió de lugar, no se une nada.
-            if (!sigue(targetOrder.id)) { onDone(0, todas.size, CUENTA_CAMBIO_DE_LUGAR); return@launch }
+            if (!sigue(targetOrder.id)) { onDone(0, todas.size, CUENTA_CAMBIO_DE_LUGAR); return@correrLote }
             val (orderIds, movidas) = todas.partition { sigue(it) }
             fail = movidas.size
             if (movidas.isNotEmpty()) firstError = CUENTA_CAMBIO_DE_LUGAR
@@ -1208,9 +1233,10 @@ class TablesViewModel @Inject constructor(
             // se une ninguna (no queda una unión a medias por algo que ya se sabía).
             for (sourceOrderId in orderIds) {
                 motivoParaFusionar(efectivoDeLaCuentaEnColaDeCobros(efectivoEnColaDeCobros, draftStore, tableSession, vId, sourceOrderId,
-                    discoParaFusionar))?.let { onDone(0, todas.size, it); return@launch }
+                    discoParaFusionar))?.let { onDone(0, todas.size, it); return@correrLote }
             }
-            for (sourceOrderId in orderIds) {
+            for ((i, sourceOrderId) in orderIds.withIndex()) {
+                paso(i + 1, orderIds.size)
                 // r7 (Codex r6 R4): el destino y esta cuenta siguen vivos donde estaban en la foto; si no, ésta no se une.
                 if (!sigue(targetOrder.id) || !sigue(sourceOrderId)) {
                     fail++
@@ -1224,11 +1250,11 @@ class TablesViewModel @Inject constructor(
                     discoParaFusionar))?.let { motivo ->
                     fail = todas.size - ok - enCola - sinConfirmar
                     if (firstError == null) firstError = motivo
-                    repository.refresh(vId)
+                    refrescarTrasLote(vId, enCola)
                     alEncolar(enCola)
                     primeraSinConfirmar?.let(alNoConfirmar)
                     onDone(ok, fail, firstError)
-                    return@launch
+                    return@correrLote
                 }
                 // Ola 4: el SERVIDOR une sólo si el destino y el origen siguen donde estaban en la foto (si no, 409 `ORDER_MOVED`).
                 val esperado = com.avoqado.pos.tables.data.EsperadoDeUnir(
@@ -1257,7 +1283,7 @@ class TablesViewModel @Inject constructor(
                     },
                 )
             }
-            repository.refresh(vId)
+            refrescarTrasLote(vId, enCola)
             alEncolar(enCola)
             primeraSinConfirmar?.let(alNoConfirmar)
             onDone(ok, fail, firstError)

@@ -431,6 +431,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // "Asignar" (TABLE_SERVICE) — reassigns the OPEN check to another waiter.
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @POST("mobile/venues/{venueId}/orders/{orderId}/assign")
     suspend fun assignOrder(
         @Path("venueId") venueId: String,
@@ -539,6 +540,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // "Cortesía en la cuenta" (TABLE_SERVICE) — comps EVERY line with one reason.
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @POST("mobile/venues/{venueId}/orders/{orderId}/comp")
     suspend fun compWholeOrder(
         @Path("venueId") venueId: String,
@@ -576,6 +578,7 @@ interface ApiService {
 
     // "Anular cuenta" (TABLE_SERVICE) — cancels the open order with a required
     // reason; the server releases the bound table (Square's void-check flow).
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @retrofit2.http.HTTP(method = "DELETE", path = "mobile/venues/{venueId}/orders/{orderId}", hasBody = true)
     suspend fun cancelOrder(
         @Path("venueId") venueId: String,

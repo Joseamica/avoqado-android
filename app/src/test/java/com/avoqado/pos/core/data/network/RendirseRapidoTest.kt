@@ -421,13 +421,34 @@ class RendirseRapidoTest {
         assertTrue("el segundo es ${principal.interceptors.getOrNull(1)}", principal.interceptors[1] is RendirseRapido)
     }
 
+    private fun apiReal() = Retrofit.Builder()
+        .baseUrl(server.url("/api/v1/"))
+        .client(cliente)
+        .addConverterFactory(Json { ignoreUnknownKeys = true }.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(ApiService::class.java)
+
+    /** hz:95925cb6:D16: cada mesa del lote esperaba sus 30 s con el SERVIDOR colgado; ahora la primera espera el plazo corto y las demás, nada. */
+    @Test fun `lote de mesas - la primera sin respuesta se rinde rapido y las demas no tocan la red`() = runBlocking {
+        val api = apiReal()
+        mudo()
+        val inicio = System.nanoTime()
+        val fallas = listOf<suspend () -> Unit>(
+            { api.compWholeOrder("v-1", "o1", com.avoqado.pos.tables.data.CompItemRequest("x")) },
+            { api.compWholeOrder("v-1", "o2", com.avoqado.pos.tables.data.CompItemRequest("x")) },
+            { api.assignOrder("v-1", "o3", com.avoqado.pos.tables.data.AssignOrderRequest("s")) },
+            { api.cancelOrder("v-1", "o4", com.avoqado.pos.tables.data.CancelOrderRequest("x")) },
+        ).map { accion -> runCatching { accion() }.exceptionOrNull() }
+        val ms = (System.nanoTime() - inicio) / 1_000_000
+
+        assertTrue("la primera se rinde por tiempo: ${fallas[0]}", fallas[0] is SocketTimeoutException)
+        assertTrue("las demás salen como sin red: $fallas", fallas.drop(1).all { it is RendirseRapido.SinRespuestaReciente })
+        assertEquals("sólo la primera salió por el cable", 1, server.requestCount)
+        assertTrue("el lote tardó $ms ms", ms < 5_000)
+    }
+
     @Test fun `P1 abrir mesa lleva la marca y se rinde al plazo corto`() = runBlocking {
-        val api = Retrofit.Builder()
-            .baseUrl(server.url("/api/v1/"))
-            .client(cliente)
-            .addConverterFactory(Json { ignoreUnknownKeys = true }.asConverterFactory("application/json".toMediaType()))
-            .build()
-            .create(ApiService::class.java)
+        val api = apiReal()
         mudo()
 
         val inicio = System.nanoTime()

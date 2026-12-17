@@ -44,7 +44,7 @@ class CargoConLaMismaLlaveTest {
         val m = mundo()
         val cuerpo = slot<ApplyServiceChargeRequest>()
         coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpo)) } returns SimpleSuccessResponse(success = true)
-        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
+        assertEquals(Aplicado.AHORA, m.repo.applyServiceCharge(venue, "orden-1", "sc-1").getOrThrow())
         val llave = cuerpo.captured.httpOperation!!
         assertEquals(1, llave.version)
         assertEquals(aparato, llave.deviceId)
@@ -57,7 +57,7 @@ class CargoConLaMismaLlaveTest {
         val m = mundo()
         val cuerpo = slot<ApplyServiceChargeRequest>()
         coEvery { m.api.applyServiceCharge(venue, "orden-1", capture(cuerpo)) } throws java.net.SocketTimeoutException("sin respuesta")
-        assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
+        assertEquals(Aplicado.AL_SINCRONIZAR, m.repo.applyServiceCharge(venue, "orden-1", "sc-1").getOrThrow()) // hz:95925cb6:D12
         val (tipo, payload, id) = m.encolados.single()
         assertEquals("APPLY_SERVICE_CHARGE", tipo)
         assertEquals(cuerpo.captured.httpOperation!!.id, id)
