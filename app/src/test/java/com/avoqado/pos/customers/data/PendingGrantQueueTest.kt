@@ -15,6 +15,7 @@ import com.avoqado.pos.payment.data.TerminalPaymentService
 import com.avoqado.pos.payment.domain.ChargeStatusProbe
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -37,7 +38,10 @@ class PendingGrantQueueTest {
 
     private val disco = PrefsEnMemoria()
     private val venue = "venue-A"
-    private val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue }
+    private var enLaSesion: String? = "ana"
+    private val storage = mockk<SecureStorage>(relaxed = true).also { every { it.venueId } returns venue
+        every { it.userId } answers { enLaSesion }
+    }
     private val articulos = mockk<ArticlesRepository>(relaxed = true).also {
         every { it.creditPacks } returns MutableStateFlow(
             listOf(CreditPack(id = "pack-1", name = "10 clases", price = 500.0, saleProof = "firma-1")),
@@ -66,7 +70,7 @@ class PendingGrantQueueTest {
     }
 
     private fun entrega(code: Int?, mensaje: String? = null) {
-        coEvery { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) } returns RespuestaDeEntrega(code, mensaje)
+        coEvery { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) } returns RespuestaDeEntrega(code, mensaje)
     }
 
     private fun tarjeta(status: String, paymentId: String? = null) {
@@ -205,7 +209,7 @@ class PendingGrantQueueTest {
         val desenlaces = q.entregarVenta("venta-1")
 
         assertEquals(listOf(DesenlaceDeEntrega.ENTREGADA), desenlaces)
-        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true, "ana") }
         assertTrue(q.filas.value.isEmpty())
     }
 
@@ -224,7 +228,7 @@ class PendingGrantQueueTest {
         entrega(201)
         otra.drenar()
 
-        coVerify(exactly = 2) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true) }
+        coVerify(exactly = 2) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true, "ana") }
         assertTrue(otra.filas.value.isEmpty())
     }
 
@@ -237,7 +241,7 @@ class PendingGrantQueueTest {
 
         q.drenar()
 
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
         assertEquals(1, q.porEntregar.first())
     }
 
@@ -246,7 +250,7 @@ class PendingGrantQueueTest {
         val q = cola()
         val fila = q.armada()
         q.marcarCobrada("venta-1")
-        coEvery { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) } coAnswers {
+        coEvery { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) } coAnswers {
             q.borrarParaPruebas(fila.id)
             RespuestaDeEntrega(503, null)
         }
@@ -254,6 +258,98 @@ class PendingGrantQueueTest {
         q.entregarVenta("venta-1")
 
         assertTrue(q.filas.value.isEmpty())
+    }
+
+    // MARK: - Quién vendió (hz:1f4cd856:D1)
+
+    private fun vendedorEnviado(vararg esperado: String?) =
+        coVerifyOrder { esperado.forEach { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), it) } }
+
+    @Test
+    fun `vende Ana sin red y entra Luis - la entrega dice que vendio Ana, tambien si la app se cerro en medio`() = runTest {
+        val q = cola()
+        q.armada()
+        q.marcarCobrada("venta-1")
+        entrega(null)
+        q.entregarVenta("venta-1")
+
+        enLaSesion = "luis"
+        val otra = reiniciar()
+        entrega(201)
+        otra.drenar()
+
+        vendedorEnviado("ana", "ana")
+        assertTrue(otra.filas.value.isEmpty())
+    }
+
+    @Test
+    fun `el cobro se confirma tarde, ya con otra persona - la venta es de quien cobro`() = runTest {
+        val q = cola()
+        q.armada()
+        q.anotarIntento("venta-1", IntentoDeCobro(IntentoDeCobro.Tipo.TARJETA, "req-1"))
+        enLaSesion = "luis"
+        val otra = reiniciar()
+        tarjeta("COMPLETED", paymentId = "pay-1")
+        entrega(201)
+
+        otra.drenar()
+
+        vendedorEnviado("ana")
+    }
+
+    @Test
+    fun `la ficha del cliente tambien guarda a quien vendio`() = runTest {
+        val q = cola()
+        val fila = q.guardarVentaDeFicha(CreditPack(id = "pack-1", name = "10 clases", price = 500.0), "cli-1", "Clienta")!!
+        enLaSesion = "luis"
+        entrega(201)
+
+        q.entregarDeFicha(fila.id)
+
+        vendedorEnviado("ana")
+    }
+
+    @Test
+    fun `reabrir la venta - sin cobro intentado es de quien la reabre, con cobro intentado sigue siendo de quien lo intento`() {
+        val q = cola()
+        q.armada()
+        enLaSesion = "luis"
+        assertEquals("luis", q.armada().vendedorId)
+
+        q.anotarIntento("venta-1", IntentoDeCobro(IntentoDeCobro.Tipo.EFECTIVO, "cobro-1"))
+        enLaSesion = "ana"
+        assertEquals("luis", q.armada().vendedorId)
+    }
+
+    @Test
+    fun `una fila de la app de antes no dice quien vendio - no se inventa`() = runTest {
+        disco.enDisco["queue"] =
+            """[{"id":"vieja","venueId":"$venue","packId":"pack-1","customerId":"cli-1","createdAt":1}]"""
+        val q = reiniciar()
+        entrega(201)
+
+        q.drenar()
+
+        vendedorEnviado(null)
+    }
+
+    @Test
+    fun `lo que sale al servidor lleva a quien vendio, y sin saberlo no manda el campo`() = runTest {
+        val cuerpos = mutableListOf<String>()
+        val http = mockk<okhttp3.OkHttpClient> {
+            every { newCall(any()) } answers {
+                val pedido = firstArg<okhttp3.Request>()
+                cuerpos += okio.Buffer().also { pedido.body!!.writeTo(it) }.readUtf8()
+                mockk { every { execute() } throws java.io.IOException("sin respuesta") }
+            }
+        }
+        val repo = ArticlesRepository(storage, http, mockk(relaxed = true))
+
+        repo.sellPackToCustomer("pack-1", "cli-1", deliveryKey = "llave-1", soldByStaffId = "ana")
+        repo.sellPackToCustomer("pack-1", "cli-1", deliveryKey = "llave-2")
+
+        assertEquals("""{"customerId":"cli-1","deliveryKey":"llave-1","soldByStaffId":"ana"}""", cuerpos[0])
+        assertEquals("""{"customerId":"cli-1","deliveryKey":"llave-2"}""", cuerpos[1])
     }
 
     // MARK: - Los tres desenlaces, por código
@@ -282,7 +378,7 @@ class PendingGrantQueueTest {
         assertEquals(Estado.RECHAZADA, fila.estado)
         assertEquals("El paquete no está activo", fila.motivo)
         assertEquals(1, q.porRevisar.first())
-        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -296,7 +392,7 @@ class PendingGrantQueueTest {
 
         assertEquals(DesenlaceDeEntrega.ENTREGADA, q.reintentar(fila.id))
 
-        coVerify(exactly = 2) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true) }
+        coVerify(exactly = 2) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true, "ana") }
         assertTrue(q.filas.value.isEmpty())
     }
 
@@ -334,7 +430,7 @@ class PendingGrantQueueTest {
         otra.drenar()
 
         assertTrue(otra.filas.value.isEmpty())
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -366,7 +462,7 @@ class PendingGrantQueueTest {
         otra.drenar()
 
         assertEquals(Estado.POR_COBRAR, otra.filas.value.single().estado)
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -394,7 +490,7 @@ class PendingGrantQueueTest {
         otra.drenar()
 
         assertTrue(otra.filas.value.isEmpty())
-        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -436,7 +532,7 @@ class PendingGrantQueueTest {
         otra.drenar()
 
         assertTrue(otra.filas.value.isEmpty())
-        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -450,7 +546,7 @@ class PendingGrantQueueTest {
         otra.drenar()
 
         assertTrue(otra.filas.value.isEmpty())
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -480,7 +576,7 @@ class PendingGrantQueueTest {
         otra.drenar()
 
         assertTrue(otra.filas.value.isEmpty())
-        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -532,7 +628,7 @@ class PendingGrantQueueTest {
         q.drenar()
 
         assertTrue(q.filas.value.isEmpty())
-        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -569,7 +665,7 @@ class PendingGrantQueueTest {
 
         assertTrue(q.entregarVenta("venta-1").isEmpty())
 
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // MARK: - Codex r1
@@ -704,7 +800,7 @@ class PendingGrantQueueTest {
         entrega(201)
         q.drenar()
         assertTrue(q.filas.value.isEmpty())
-        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -798,7 +894,7 @@ class PendingGrantQueueTest {
 
         assertNull(q.siSeCobro(fila.id))
 
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     // MARK: - En duda: lo decide una persona
@@ -847,7 +943,7 @@ class PendingGrantQueueTest {
 
         assertEquals(DesenlaceDeEntrega.ENTREGADA, q.siSeCobro(fila.id))
 
-        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", true, fila.id, "firma-1", true, "ana") }
         assertTrue(q.filas.value.isEmpty())
     }
 
@@ -859,7 +955,7 @@ class PendingGrantQueueTest {
         assertTrue(q.descartar(fila.id))
 
         assertTrue(q.filas.value.isEmpty())
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -899,7 +995,7 @@ class PendingGrantQueueTest {
 
         q.entregarDeFicha(fila.id)
 
-        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", false, fila.id, "firma-1", false) }
+        coVerify(exactly = 1) { articulos.sellPackToCustomer("pack-1", "cli-1", false, fila.id, "firma-1", false, "ana") }
     }
 
     @Test
@@ -968,7 +1064,7 @@ class PendingGrantQueueTest {
 
         q.drenar()
 
-        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { articulos.sellPackToCustomer(any(), any(), any(), any(), any(), any(), any()) }
         assertEquals(1, q.filas.value.size)
         assertEquals(0, q.porEntregar.first())
     }

@@ -573,6 +573,23 @@ class TransactionsViewModelRecargaSolaTest {
         assertEquals("ca", pedidas.last().busqueda)
     }
 
+    @Test fun `D3 - con un filtro puesto, el ultimo que se ve pide lo que sigue`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { repository.canLoadMore() } returns true
+        val efectivo = Transaction(id = "efectivo", method = "CASH")
+        ventas.value = listOf(Transaction(id = "arriba", method = "CASH"), efectivo, Transaction(id = "tarjeta", method = "CREDIT_CARD"))
+        vm.updateFilters(TransactionFilters(methods = setOf("CASH"))) // esconde justo el último que se bajó
+        val antes = pedidas.size
+
+        vm.loadMoreIfNeeded(ventas.value.first())
+        runCurrent()
+        assertEquals("a media lista no pide", antes, pedidas.size)
+
+        vm.loadMoreIfNeeded(efectivo)
+        runCurrent()
+        assertEquals(antes + 1, pedidas.size)
+    }
+
     // MARK: - La píldora (más de una página)
 
     @Test fun `r1-3 - con varias paginas no recarga sola - aparece la pildora y tocarla es jalar`() = runTest(scheduler) {

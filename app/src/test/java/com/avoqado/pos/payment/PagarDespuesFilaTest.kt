@@ -65,6 +65,26 @@ class PagarDespuesFilaTest {
     private fun creada(total: String? = "100.0") =
         """{"success":true,"order":{"id":"ord-1"${total?.let { ""","total":$it""" } ?: ""}}}"""
 
+    // MARK: - hz:6745134d:D2: avisa cuando la cuenta existe en el servidor, nunca antes
+
+    @Test
+    fun `avisa al confirmarse la cuenta, no al mandarla ni al fallar`() = runTest {
+        val avisos = com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas()
+        val q = PayLaterQueue(disco.context, ordenes, storage, SavedCartsRepository(copias.context), mockk(relaxed = true), avisosDeVentas = avisos)
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila())
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } throws java.io.IOException("sin red")
+        q.drenar()
+        assertEquals(0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } coAnswers {
+            assertEquals("todavía no contesta", 0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+            OrderRepository.RespuestaCruda(201, "application/json", null, creada(), "cid")
+        }
+        q.drenar()
+        assertEquals(1L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+    }
+
     // MARK: - Cómo se lee la respuesta
 
     private fun lee(code: Int, body: String, ct: String = "application/json", cid: String? = "cid") =

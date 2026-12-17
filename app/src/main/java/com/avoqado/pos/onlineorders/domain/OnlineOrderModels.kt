@@ -21,6 +21,8 @@ data class OnlineOrderItem(
     val quantity: Int,
     val note: String?,
     val modifiers: List<OnlineOrderModifier>,
+    /** Sólo en un paquete de clases: se cobra y se ve en el pedido, pero la cocina no lo prepara (hz:3a184f5b:D7). */
+    val creditPackId: String? = null,
 )
 
 /** Dinero en centavos enteros: la bandeja manda pesos y se convierten con decimal exacto. */

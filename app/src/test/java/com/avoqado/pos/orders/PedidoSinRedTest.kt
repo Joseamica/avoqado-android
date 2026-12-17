@@ -622,7 +622,7 @@ class PedidoSinRedTest {
     private suspend fun dosPaginasYSoloLaPrimeraEnMemoria(): OrdersRepository {
         val p1 = paginaDe(1, 2, fila("A", creada = "2026-11-10T19:00:00Z"))
         val p2 = paginaDe(2, 2, fila("Z", creada = "2026-11-10T10:00:00Z"))
-        lista = { http(it, 200, if (it.request().url.queryParameter("page") == "2") p2 else p1) }
+        lista = { http(it, 200, if (it.request().url.queryParameter("pageSize") == "40") p2 else p1) }
         val r = repoConRutas()
         r.loadOrders(1, null, null)
         r.loadOrders(2, null, null, append = true)
@@ -689,7 +689,7 @@ class PedidoSinRedTest {
         val entro = CompletableDeferred<Unit>()
         val suelta = CompletableDeferred<Unit>()
         lista = { chain ->
-            if (chain.request().url.queryParameter("page") == "2") {
+            if (chain.request().url.queryParameter("pageSize") == "40") {
                 entro.complete(Unit)
                 runBlocking { suelta.await() }
             }
@@ -713,7 +713,7 @@ class PedidoSinRedTest {
         val entro = CompletableDeferred<Unit>()
         val suelta = CompletableDeferred<Unit>()
         lista = { chain ->
-            if (chain.request().url.queryParameter("page") == "2") {
+            if (chain.request().url.queryParameter("pageSize") == "40") {
                 entro.complete(Unit)
                 runBlocking { suelta.await() }
                 http(chain, 200, paginaDe(2, 2, fila("Z", creada = "2026-11-10T10:00:00Z")))
@@ -1208,20 +1208,23 @@ class PedidoSeAbreAlVolverLaRedTest {
         io.mockk.coVerify(exactly = 0) { repository.alPerderLaRed() }
     }
 
-    // MARK: - Final fix ronda 2 (R2-3): una búsqueda o recarga nueva corta el «Cargar más» en vuelo
+    // MARK: - Final fix ronda 2 (R2-3): una búsqueda o recarga nueva no enseña el «Cargar más» en vuelo
 
-    @Test fun `una busqueda nueva corta el Cargar mas en vuelo`() = runTest {
-        var cortada = false
-        io.mockk.coEvery { repository.fetchOrders(1, any(), any(), any()) } returns Result.success(
-            com.avoqado.pos.orders.data.model.OrderPage(orders = listOf(com.avoqado.pos.orders.data.model.OrderSummary("A")), total = 2, page = 1, pageCount = 2))
-        io.mockk.coEvery { repository.fetchOrders(2, any(), any(), any()) } coAnswers {
-            try { kotlinx.coroutines.awaitCancellation() } finally { cortada = true }
+    /** hz:6745134d:D3: ya no se corta, para que la copia sin red se entere de lo que trae; sólo no se pinta. */
+    @Test fun `una busqueda nueva no espera ni ensena el Cargar mas en vuelo`() = runTest {
+        fun pagina(id: String, n: Int) = Result.success(
+            com.avoqado.pos.orders.data.model.OrderPage(orders = listOf(com.avoqado.pos.orders.data.model.OrderSummary(id)), total = 2, page = n, pageCount = 2))
+        val vieja = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.orders.data.model.OrderPage>>()
+        io.mockk.coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            if (secondArg<Int>() == 40) vieja.await() else pagina(if (thirdArg<String?>() == null) "A" else "Z1", 1)
         }
         vm.refreshNow(); runCurrent()
         assertEquals(true, vm.hasMore.value)
         vm.loadMore(); runCurrent()
-        assertEquals(false, cortada)
         vm.updateSearch("Z"); advanceTimeBy(500); runCurrent()
-        assertEquals("la búsqueda nueva cortó la página vieja", true, cortada)
+        assertEquals("la búsqueda no espera a la página vieja", listOf("Z1"), repository.orders.value.map { it.id })
+        assertEquals(false, vm.isLoadingMore.value)
+        vieja.complete(pagina("A2", 2)); runCurrent()
+        assertEquals("y la vieja no se pinta", listOf("Z1"), repository.orders.value.map { it.id })
     }
 }

@@ -10,10 +10,12 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import kotlin.time.Duration
@@ -133,5 +135,34 @@ class OrdersViewModelRefreshTest {
         vm.autoRefresh()
         vm.setStatusFilter("OPEN") // Codex r1 #1: applyInitialStatusFilter, no un toque
         coVerify(exactly = 0) { repository.loadOrders(page = 1, search = null, status = "OPEN", append = false) }
+    }
+
+    /** hz:6745134d:D3: la lista sale y se queda en camino; lo que [toca] la persona mientras tanto se pide al terminar ésa. */
+    private fun pedidasSiTocaConLaListaEnCamino(toca: (OrdersViewModel) -> Unit): List<Pair<String?, String?>> {
+        val vm = buildViewModel()
+        val enCamino = CompletableDeferred<Unit>()
+        val pedidas = mutableListOf<Pair<String?, String?>>()
+        coEvery { repository.loadOrders(any(), any(), any(), any()) } coAnswers {
+            pedidas += secondArg<String?>() to thirdArg<String?>()
+            if (pedidas.size == 1) enCamino.await()
+            Result.success(Unit)
+        }
+        vm.autoRefresh()
+        toca(vm)
+        scheduler.advanceTimeBy(500)
+        scheduler.runCurrent()
+        enCamino.complete(Unit)
+        scheduler.advanceUntilIdle()
+        return pedidas
+    }
+
+    @Test
+    fun `tocar Abiertas con la lista en camino pide las abiertas al terminar`() = runTest(scheduler) {
+        assertEquals(listOf(null to null, null to "OPEN"), pedidasSiTocaConLaListaEnCamino { it.setStatusFilter("OPEN") })
+    }
+
+    @Test
+    fun `buscar con la lista en camino pide la busqueda al terminar`() = runTest(scheduler) {
+        assertEquals(listOf(null to null, "mesa 4" to null), pedidasSiTocaConLaListaEnCamino { it.updateSearch("mesa 4") })
     }
 }

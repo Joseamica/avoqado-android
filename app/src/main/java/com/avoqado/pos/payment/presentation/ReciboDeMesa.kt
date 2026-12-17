@@ -7,7 +7,7 @@ import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.printing.data.model.PagoDelTicket
 import com.avoqado.pos.printing.data.model.ReceiptData
 import com.avoqado.pos.tables.data.OrderDetail
-import com.avoqado.pos.tables.presentation.renglonesDePreCuenta
+import com.avoqado.pos.tables.presentation.renglonesDelPapel
 import com.avoqado.pos.transactions.data.model.PAGADO_EN_LINEA
 
 internal fun ReceiptData.conDatosDeLaMesa(
@@ -20,7 +20,7 @@ internal fun ReceiptData.conDatosDeLaMesa(
         orderNumber = detalle.orderNumber.takeIf { it.isNotBlank() } ?: orderNumber,
         // Codex r7 #4: en una mesa «Atendió» es su mesero según esta misma lectura; así el ticket y su copia dicen el mismo nombre.
         cashierName = detalle.waiter?.name?.takeIf { detalle.esDeMesa == true && it.isNotBlank() } ?: cashierName,
-        items = renglonesDePreCuenta(detalle.items),
+        items = renglonesDelPapel(detalle),
         subtotal = bruto,
         taxAmount = detalle.addedTaxAmount.aCentavos(),
         tipAmount = cuenta.propinaPagadaCents.takeIf { it > 0 },
