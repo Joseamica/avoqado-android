@@ -254,6 +254,8 @@ fun IssueRefundSheet(
     var refundQtyByItem by remember(transaction.id) { elegido("cantidades") { emptyMap<String, Int>() } }
     var restockItemIds by remember(transaction.id) { elegido("aInventario") { emptySet<String>() } }
     var amountStr by remember(transaction.id) { elegido("importe") { "" } }
+    // hz:79185340:D3: la llave del reembolso común vive con el borrador (girar la tableta o achicar la ventana no la cambia).
+    var llaveDelEnvio by remember(transaction.id) { elegido<Pair<String, String>?>("llave") { null } }
     var reasonMenuOpen by remember(transaction.id) { mutableStateOf(false) }
     var submitting by remember(transaction.id) { mutableStateOf(false) }
     var errorMsg by remember(transaction.id) { mutableStateOf<String?>(null) }
@@ -1040,6 +1042,16 @@ fun IssueRefundSheet(
                                     }
                                     return@launch
                                 }
+                                // hz:79185340:D3: si la respuesta se pierde, OkHttp lo reenvía solo y la cajera puede volver a tocar; con la
+                                // misma llave el SERVIDOR devuelve el reembolso que ya hizo. Otro importe, artículos, motivo o medio = otra llave.
+                                val metodo = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })
+                                val defecto = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto)
+                                val llave = llaveDelReembolso(llaveDelEnvio, listOf(
+                                    // Lo mismo que el SERVIDOR mete en su huella; «Es por defecto» no entra (Codex r1 #2).
+                                    conexion.almacen.userId, tab, chosenReason.code, metodo,
+                                    if (tab == RefundTab.ITEMS) listOf(itemsParaEnvio, restockParaEnvio, propinaArticulosCents)
+                                    else listOf(centavosDelImporte(parsedAmount), tipRefundCentsParaEnvio(paymentTipAmount, includeTip)),
+                                ).toString()).also { llaveDelEnvio = it }.second
                                 val result = conexion.iniciar(necesitaRed, ::vigente) { if (tab == RefundTab.ITEMS) {
                                     refundRepository.issueAssociatedRefund(
                                         paymentId = transaction.id,
@@ -1048,8 +1060,9 @@ fun IssueRefundSheet(
                                         restockItemIds = restockParaEnvio,
                                         // null ⇒ el campo no viaja (casilla desmarcada): sólo artículos.
                                         tipRefundCents = propinaArticulosCents,
-                                        refundMethod = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() }),
-                                        defective = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto),
+                                        refundMethod = metodo,
+                                        defective = defecto,
+                                        idempotencyKey = llave,
                                     )
                                 } else {
                                     // When the user unchecks "Incluir propina" and
@@ -1063,8 +1076,9 @@ fun IssueRefundSheet(
                                         reason = chosenReason.code,
                                         amountCents = centavosDelImporte(parsedAmount),
                                         tipRefundCents = tipRefundCentsParaEnvio(paymentTipAmount, includeTip),
-                                        refundMethod = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() }),
-                                        defective = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto),
+                                        refundMethod = metodo,
+                                        defective = defecto,
+                                        idempotencyKey = llave,
                                     )
                                 } }
 
@@ -1581,7 +1595,8 @@ internal fun formatRefundError(throwable: Throwable, refundMethod: String?): Str
 }
 
 /**
- * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). Un reembolso común no lleva llave, y
+ * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). La llave del reembolso común (hz:79185340:D3) sólo
+ * dura con la hoja, y
  * ningún fallo de red prueba que no se aplicó: OkHttp reintenta, así que el primer POST pudo aplicarse y perder su respuesta,
  * y lo último que falla es la reconexión (Codex r3). Por eso nunca se dice «no se hizo» ni se invita a repetirlo a ciegas.
  */
@@ -1659,7 +1674,8 @@ internal object BorradorDelReembolso {
 
     /** Al montar la hoja: `true` si ya había uno vivo de este pago (la hoja se volvió a montar); si no, empieza uno vacío. */
     fun reanudar(pagoId: String, ahora: Long = System.currentTimeMillis()): Boolean {
-        val vivo = porPago[pagoId]?.takeIf { ahora - it.tocado <= VIGENCIA_MS }
+        // hz:79185340:D3 (Codex r1 #1): uno que ya mandó un reembolso no caduca hasta cerrarse, o la llave se perdería al girar.
+        val vivo = porPago[pagoId]?.takeIf { ahora - it.tocado <= VIGENCIA_MS || it.estados["llave"]?.value != null }
         if (vivo != null) { vivo.tocado = ahora; return true }
         porPago[pagoId] = Borrador(ahora)
         return false
@@ -1674,6 +1690,17 @@ internal object BorradorDelReembolso {
     /** Al cerrar la hoja o terminar el reembolso: la siguiente vez empieza de cero. */
     fun olvidar(pagoId: String) { porPago.remove(pagoId) }
 }
+
+/**
+ * hz:79185340:D3: la llave de un reembolso común. Mientras lo que se manda sea lo mismo ([firma]), la misma llave; si cambia, otra.
+ * ponytail: vive en memoria con el borrador (como la hoja): si la app muere con la respuesta perdida, el siguiente toque lleva otra
+ * llave. Lo cubre el aviso «Antes de repetirlo, revisa en Ventas»; guardarla en disco como el saldo a favor si llega a pasar.
+ */
+internal fun llaveDelReembolso(
+    guardada: Pair<String, String>?,
+    firma: String,
+    nueva: () -> String = { java.util.UUID.randomUUID().toString() },
+): Pair<String, String> = if (guardada?.first == firma) guardada else firma to nueva()
 
 internal fun esAvisoSinRed(texto: String): Boolean = texto == TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RED
 

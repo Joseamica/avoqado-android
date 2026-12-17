@@ -1,0 +1,68 @@
+package com.avoqado.pos.transactions
+
+import com.avoqado.pos.transactions.data.RefundRepository
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.transactions.presentation.BorradorDelReembolso
+import com.avoqado.pos.transactions.presentation.llaveDelReembolso
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * hz:79185340:D3: un reembolso por importe (o 1 de varias piezas) se registraba dos o tres veces si se perdía la respuesta: OkHttp
+ * lo reenviaba solo y la cajera podía volver a tocar. Con la misma llave, el SERVIDOR devuelve el reembolso que ya existe.
+ */
+class LlaveDelReembolsoTest {
+    @Test fun `el mismo reembolso vuelve a salir con la misma llave`() {
+        val primera = llaveDelReembolso(null, "pago|$50") { "llave-1-abcdef" }
+        val otraVez = llaveDelReembolso(primera, "pago|$50") { "llave-2-abcdef" }
+        assertEquals("llave-1-abcdef", primera.second)
+        assertEquals(primera, otraVez)
+    }
+
+    @Test fun `si la cajera cambia el importe es otro reembolso y lleva otra llave`() {
+        val primera = llaveDelReembolso(null, "pago|$50") { "llave-1-abcdef" }
+        val otra = llaveDelReembolso(primera, "pago|$40") { "llave-2-abcdef" }
+        assertEquals("llave-2-abcdef", otra.second)
+        assertNotEquals(primera.second, otra.second)
+    }
+
+    @Test fun `la llave de fabrica la acepta el servidor`() {
+        val (_, llave) = llaveDelReembolso(null, "x")
+        assertTrue(llave, Regex("^[A-Za-z0-9_-]{8,64}$").matches(llave))
+    }
+
+    @Test fun `el reembolso comun manda la llave en el cuerpo`() = runBlocking {
+        val server = MockWebServer().apply { start() }
+        try {
+            val repo = RefundRepository(mockk<SecureStorage>(relaxed = true) { every { venueId } returns "venue" }, OkHttpClient())
+            repo.baseUrl = server.url("/api/v1").toString().trimEnd('/')
+            server.enqueue(MockResponse().setResponseCode(201).setBody("""{"success":true,"data":{"refundId":"r","amount":50.0,"remainingRefundable":130.0,"status":"COMPLETED"}}"""))
+            repo.issueAssociatedRefund("payment", "RETURNED_GOODS", amountCents = 5000, refundMethod = "CASH", idempotencyKey = "llave-1-abcdef")
+            assertTrue(server.takeRequest().body.readUtf8().contains(""""idempotencyKey":"llave-1-abcdef""""))
+        } finally { server.shutdown() }
+    }
+
+    @Test fun `la llave sobrevive a girar la tableta aunque pasen mas de 10 minutos`() {
+        val pago = "pago-d3-gira"
+        BorradorDelReembolso.reanudar(pago, ahora = 0)
+        BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value = "firma" to "llave-1-abcdef"
+        assertTrue(BorradorDelReembolso.reanudar(pago, ahora = BorradorDelReembolso.VIGENCIA_MS + 1))
+        assertEquals("llave-1-abcdef", BorradorDelReembolso.estado<Pair<String, String>?>(pago, "llave") { null }.value?.second)
+        BorradorDelReembolso.olvidar(pago)
+    }
+
+    @Test fun `sin llave el borrador sigue caducando a los 10 minutos`() {
+        val pago = "pago-d3-caduca"
+        BorradorDelReembolso.reanudar(pago, ahora = 0)
+        assertEquals(false, BorradorDelReembolso.reanudar(pago, ahora = BorradorDelReembolso.VIGENCIA_MS + 1))
+        BorradorDelReembolso.olvidar(pago)
+    }
+}
