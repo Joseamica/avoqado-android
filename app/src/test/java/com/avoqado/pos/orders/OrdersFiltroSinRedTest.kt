@@ -28,6 +28,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -342,6 +343,58 @@ class OrdersFiltroSinRedTest {
         pedidos.loadMore()
         runCurrent()
         assertEquals("con la suya a la vista, sí", listOf("C1", "C2"), pedidos.pintadas())
+    }
+
+    // hz:6745134d:D3 (Codex r4): a la lista sólo se le pega la página que sigue de lo que se ve, también si cambió mientras llegaba.
+    @Test fun `Cargar mas que llega cuando ya se ve otra lista no se le pega`() = runTest {
+        val busqueda = CompletableDeferred<Result<OrderPage>>()
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, search, _ ->
+            if (search != null) busqueda.await() else if (page == 2) segunda.await() else pagina(cuenta("T1"), pageCount = 3)
+        }
+        repository.loadOrders(1, null, null)
+        val buscar = launch { repository.loadOrders(1, "B", null) }
+        runCurrent()
+        val mas = launch { repository.loadOrders(2, null, null, append = true) } // borró el texto y bajó con «Todos» todavía a la vista
+        runCurrent()
+        busqueda.complete(pagina(cuenta("B1"), pageCount = 3))
+        runCurrent()
+        segunda.complete(pagina(cuenta("T2"), page = 2, pageCount = 3))
+        listOf(buscar, mas).joinAll()
+        assertEquals(listOf("B1"), repository.orders.value.map { it.id })
+        assertFalse(repository.isLoadingMore.value)
+    }
+
+    @Test fun `la misma pagina pedida dos veces se pega una sola vez`() = runTest {
+        val segunda = CompletableDeferred<Result<OrderPage>>()
+        contesta = { page, _, _ -> if (page == 2) segunda.await() else pagina(cuenta("T1"), pageCount = 3) }
+        repository.loadOrders(1, null, null)
+        val dos = List(2) { launch { repository.loadOrders(2, null, null, append = true) } }
+        runCurrent()
+        segunda.complete(pagina(cuenta("T2"), page = 2, pageCount = 3))
+        dos.joinAll()
+        assertEquals(listOf("T1", "T2"), repository.orders.value.map { it.id })
+    }
+
+    // Visto en la SAMSUNG (16-dic): otra caja vende entre la página 1 y la 2, el servidor repite la última cuenta y la app se cerraba
+    // («Key … was already used»).
+    @Test fun `una venta nueva entre dos paginas no repite una cuenta en la lista`() = runTest {
+        contesta = { page, _, _ ->
+            if (page == 1) pagina(cuenta("A"), cuenta("B"), pageCount = 2) else pagina(cuenta("B"), cuenta("C"), page = 2, pageCount = 2)
+        }
+        repository.loadOrders(1, null, null)
+        repository.loadOrders(2, null, null, append = true)
+        assertEquals(listOf("A", "B", "C"), repository.orders.value.map { it.id })
+    }
+
+    @Test fun `un espacio al final de la busqueda no detiene Cargar mas`() = runTest {
+        contesta = { page, _, _ -> pagina(cuenta("B$page"), page = page, pageCount = 3) }
+        repository.loadOrders(1, "ORD", null)
+        contesta = { _, _, _ -> Result.failure(Exception("Orders HTTP 503")) }
+        repository.loadOrders(1, "ORD ", null)
+        contesta = { page, _, _ -> pagina(cuenta("B$page"), page = page, pageCount = 3) }
+        repository.loadOrders(2, "ORD ", null, append = true)
+        assertEquals(listOf("B1", "B2"), repository.orders.value.map { it.id })
     }
 
     // hz:6745134d:D3 (Codex r2 #1): la página vieja falló sin red y leía el disco cuando la cajera tocó otro filtro.

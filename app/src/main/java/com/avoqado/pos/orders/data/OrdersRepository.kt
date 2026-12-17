@@ -144,7 +144,7 @@ class OrdersRepository(
     private var venueDeLaLista: String? = null
 
     /** La búsqueda y el filtro que contestan las filas del SERVIDOR a la vista. */
-    private var consultaDeLaLista: Pair<String?, String?>? = null
+    private var consultaDeLaLista: Pair<String, String?>? = null
     private var listaVistaA: Long? = null
 
     private fun ahora(): Long = copia?.ahora?.invoke() ?: System.currentTimeMillis()
@@ -287,9 +287,12 @@ class OrdersRepository(
         /** La pidió la recarga automática (D22, hz:6745134d:D2): un 403 no abre el PIN de gerente ni el aviso de permisos. */
         enFondo: Boolean = false,
     ): Result<Unit> {
-        // hz:6745134d:D3: «más» sólo de lo que se ve. Con otro filtro o búsqueda ya elegidos, su primera página viene en camino (o falló) y
-        // pegarle otra mezclaba dos listas; al llegar la suya, el último renglón vuelve a pedir.
-        if (append && consultaDeLaLista.let { it != null && it != (search to status) }) return Result.success(Unit)
+        // hz:6745134d:D3: a la lista sólo se le pega la página que sigue de lo que se ve: misma búsqueda, mismo filtro y la siguiente. Se
+        // revisa al pedirla y al llegar: en medio pudo cambiar la lista, o pegarse ya esa página (mezclaba dos listas o repetía folios).
+        // `trim`: así viaja la búsqueda.
+        val pedida = search?.trim().orEmpty() to status
+        fun sigueDeLoQueSeVe() = (consultaDeLaLista ?: pedida) == pedida && page == _currentPage.value + 1
+        if (append && !sigueDeLoQueSeVe()) return Result.success(Unit)
         val consulta = if (append) consultaVigente else ++consultaVigente
         if (append) {
             _isLoadingMore.value = true
@@ -323,12 +326,17 @@ class OrdersRepository(
                 if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId) { consulta == consultaVigente }
                 return result.map { }
             }
+            if (append && !sigueDeLoQueSeVe()) {
+                _isLoadingMore.value = false
+                return result.map { }
+            }
             if (secureStorage.venueId == venueId) {
                 if (append) {
-                    _orders.value = _orders.value + pageData.orders
+                    // Si otra caja vendió en medio, el servidor repite las últimas: una cuenta dos veces en la lista cierra la app.
+                    _orders.value = (_orders.value + pageData.orders).distinctBy { it.id }
                 } else {
                     _orders.value = pageData.orders
-                    consultaDeLaLista = search to status
+                    consultaDeLaLista = pedida
                     listaVistaA = llegoEn
                     _lecturaDelServidorEn.value = listaVistaA
                     listaConBusqueda = conBusqueda
