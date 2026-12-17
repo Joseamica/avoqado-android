@@ -1001,6 +1001,8 @@ class TableServiceRepository @Inject constructor(
      * "Fusionar cuentas": vuelca [sourceOrderId] en [orderId] y cierra el origen.
      * Sin red cae al outbox: el reducer resuelve ambos cheques y valida propiedad
      * de mesa en los DOS — absorber el cheque de otro mesero es modificar el suyo.
+     * hz:b7db38c8:D1, la misma llave (como [applyServiceCharge]): si la unión sí entró y se perdió la respuesta, el reenvío recibe ese
+     * mismo desenlace y ya no sale «1 operación necesita revisión».
      */
     suspend fun mergeOrders(venueId: String, destinoElegido: String, origenElegido: String,
         /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
@@ -1015,11 +1017,13 @@ class TableServiceRepository @Inject constructor(
         val esperado = esperadoElegido?.copy(origenes = esperadoElegido.origenes.map {
             if (it.orderId == origenElegido) it.copy(orderId = origen.id) else it
         })
+        val toque = java.util.UUID.randomUUID().toString()
         return runCatching {
         if (porCola) throw PorLaCola()
-        apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado))
+        apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado,
+            httpOperation = llaveDelCanje(toque, syncOutbox.deviceId)))
         Aplicado.AHORA
-    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR) {
+    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR, id = toque) {
         put(if (destino.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(destino.id))
         // Ola 5 (r9 #3): el origen local va en su campo local (el SERVIDOR lo traduce con el mapa de aperturas).
         put(if (origen.local) "sourceLocalOrderId" else "sourceOrderId", kotlinx.serialization.json.JsonPrimitive(origen.id))

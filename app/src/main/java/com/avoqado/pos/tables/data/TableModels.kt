@@ -358,6 +358,9 @@ data class MergeOrdersRequest(
     /** Ola 4: dónde estaban el destino y el origen cuando se eligieron (409 `ORDER_MOVED` si cambiaron). Null = no viaja. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val esperado: EsperadoDeUnir? = null,
+    /** hz:b7db38c8:D1: la llave del toque, la misma con que la cola lo reenvía. Null (aparato sin UUID) = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val httpOperation: HttpOperationToken? = null,
 )
 
 /** POST .../orders/:orderId/split body — separar artículos en cuenta nueva. */
@@ -460,6 +463,8 @@ data class OrderDetail(
     val pagadoEnLineaCents: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
+    /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta («Fusionar cuentas»). Vacío con un SERVIDOR que no lo manda. */
+    val cuentasUnidas: List<String> = emptyList(),
     val orderNumber: String = "",
     val status: String = "",
     val paymentStatus: String = "",
