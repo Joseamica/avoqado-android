@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.waitUntilDoesNotExist
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -127,6 +129,9 @@ class BuscadorEncuentraLoDeAdentroTest {
 
     /** Escribe en el buscador cada texto de la página abierta; devuelve los que no la traen. */
     private fun ComposeUiTest.revisar(donde: String, id: String, impresoras: PrinterService): List<String> {
+        // «Máquina de efectivo» abre diciendo «Revisando…» mientras lee lo guardado: es de paso y nadie lo busca. Con la máquina
+        // lenta (el CI) la prueba la leía antes de tiempo (hz:83064746:D2). Si nunca se quita, truena aquí.
+        waitUntilDoesNotExist(hasText("Revisando…"), timeoutMillis = 30_000)
         val vistos = textosDeLaPagina().filterNot { variable(it, impresoras) }
         assertTrue(vistos.isNotEmpty(), "$donde: la página no pintó nada, la prueba no prueba nada")
         val faltan = vistos.filterNot { texto ->
