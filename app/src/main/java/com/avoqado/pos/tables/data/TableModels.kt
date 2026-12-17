@@ -463,8 +463,8 @@ data class OrderDetail(
     val pagadoEnLineaCents: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
-    /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta («Fusionar cuentas»). Vacío con un SERVIDOR que no lo manda. */
-    val cuentasUnidas: List<String> = emptyList(),
+    /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta («Fusionar cuentas»). Null = no se sabe (SERVIDOR o foto de antes). */
+    val cuentasUnidas: List<String>? = null,
     val orderNumber: String = "",
     val status: String = "",
     val paymentStatus: String = "",

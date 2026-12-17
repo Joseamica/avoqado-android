@@ -599,6 +599,9 @@ class TableOrderViewModel @Inject constructor(
             val (canonical, snapshot) = store.loadResolved(vId, s.orderId)
             if (canonical != s.orderId) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
             val foto = fotos.foto(vId, s.orderId)
+            // hz:b7db38c8:D2 (Codex r3 #2): una foto de antes de actualizar no dice qué cuentas se juntaron. Si a esta tablet le rechazaron
+            // algo que nadie ha revisado, podría ser de ellas: sin internet no se cobra a ciegas.
+            if (foto != null && foto.detalle.cuentasUnidas == null && syncOutbox.rechazadasCount(vId) > 0) return SaldoSinRed.EnGris(SALDO_NO_RECUPERADO)
             val ids = idsEnLaCola(s, foto?.detalle)
             val filas = syncOutbox.filasDeLaOrdenDesde(vId, ids, foto?.seq ?: Long.MAX_VALUE)
             // Sólo aquí se excluye la cola de mesas: su efectivo ya lo cuenta la fórmula (acuerdo (b): el saldo de regalo no).
@@ -3364,7 +3367,7 @@ class TableOrderViewModel @Inject constructor(
         if (workBefore.intents > 0) return reject(avisoDePreCuentaConCambios(workBefore))
         val detail = repository.getOrderDetail(vId, session.orderId).getOrNull()
         if (detail == null || detail.id != session.orderId) return reject("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión.")
-        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.cuentasUnidas) } // hz:b7db38c8:D2
+        val work = try { syncOutbox.trabajoSinResolverDeLaOrden(vId, ids + detail.cuentasUnidas.orEmpty()) } // hz:b7db38c8:D2
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { null }
         if (!vigente()) return reject("La cuenta se está actualizando. Intenta en un momento.")

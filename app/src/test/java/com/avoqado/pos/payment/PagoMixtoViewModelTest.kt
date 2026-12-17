@@ -147,13 +147,16 @@ class PagoMixtoViewModelTest {
         val conRechazo = modelo()
         abrir(conRechazo, detalle = cuenta().copy(cuentasUnidas = listOf("orden-unida")), prepararMedios = true)
         runCurrent()
-        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, (conRechazo.state.value as PaymentFlowState.Error).message)
+        // Codex r4 #1: cerrada, con «Volver a la cuenta» como única salida; un error dejaba volver a las formas de pago.
+        val frenada = conRechazo.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, frenada.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, frenada.aviso)
 
         coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } returns trabajo(0)
         val limpia = modelo()
         abrir(limpia, detalle = cuenta().copy(cuentasUnidas = listOf("orden-unida")), prepararMedios = true)
         runCurrent()
-        assertFalse(limpia.state.value is PaymentFlowState.Error)
+        assertFalse(limpia.state.value is PaymentFlowState.LeyendoLaCuenta)
         assertEquals(100_000, limpia.estadoDeLaCuenta.value?.faltaCents)
     }
 

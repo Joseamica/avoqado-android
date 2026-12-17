@@ -278,6 +278,21 @@ class MesaDelServidorSinRedTest {
         subject.viewModelScope.cancel()
     }
 
+    // hz:b7db38c8:D2 (Codex r3 #2): la foto de antes de actualizar no sabe qué cuentas se juntaron; con un rechazo sin revisar no se cobra.
+    @Test fun `D2 una foto que no dice sus cuentas unidas no se cobra sin internet si hay un rechazo sin revisar`() = runTest {
+        for ((unidas, rechazadas, seCobra) in listOf(Triple(null, 1, false), Triple(null, 0, true), Triple(emptyList<String>(), 1, true))) {
+            conInternet = true; cola.clear(); session.clear()
+            cuenta = OrderDetail("order-F", status = "PENDING", total = 0.0, version = 3, cuentasUnidas = unidas)
+            val subject = mesaConFoto()
+            coEvery { outbox.rechazadasCount(venue) } returns rechazadas
+            conInternet = false
+            leer(subject)
+            assertEquals("unidas=$unidas rechazadas=$rechazadas", seCobra, subject.preparePagar())
+            if (!seCobra) assertEquals(SALDO_NO_RECUPERADO, subject.blockedNotice.value)
+            subject.viewModelScope.cancel()
+        }
+    }
+
     // MARK: - D19 + D17 (16-nov): el internet se cae con el mesero DENTRO de la mesa
 
     @Test fun `P1 Venta nueva tras un abono de Dividir exige verificar la cuenta aunque haya foto del piloto`() = runTest {
