@@ -22,6 +22,7 @@ import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RecargaSola
 import com.avoqado.pos.core.domain.refresh.RelojDeRecarga
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.orders.data.Lectura
@@ -178,6 +179,7 @@ class OrdersViewModel @Inject constructor(
     val selectedOrder: StateFlow<com.avoqado.pos.orders.data.model.OrderDetail?> get() = libretaPropia?.selectedOrder ?: repository.selectedOrder
     val isLoading = repository.isLoading
     val isLoadingMore = repository.isLoadingMore
+    val falloAlCargarMas = repository.falloAlCargarMas
     val isLoadingDetail: StateFlow<Boolean> get() = libretaPropia?.isLoadingDetail ?: repository.isLoadingDetail
     val errorMessage: StateFlow<String?> get() = libretaPropia?.errorMessage ?: repository.errorMessage
     val hasMore = repository.hasMore
@@ -235,7 +237,7 @@ class OrdersViewModel @Inject constructor(
         viewModelScope.launch { repository.ensenarLoGuardadoSinRed() }
     }
 
-    /** Final fix ronda 2 (R2-3): el «Cargar más» en vuelo; una lectura nueva de la página 1 lo corta. */
+    /** El «Cargar más» de la lista a la vista. Una lectura nueva de la página 1 lo suelta, sin cortarlo (hz:6745134d:D3). */
     private var cargandoMas: kotlinx.coroutines.Job? = null
 
     /** Contrato §4.2: sin launch interno; el gate decide y sella el reloj. */
@@ -255,18 +257,22 @@ class OrdersViewModel @Inject constructor(
      * lectura salió después, la respuesta de ésta se descarta sin pintarse (`consultaVigente`) y no cuenta como vista.
      */
     private suspend fun cargarPrimeraPagina(sola: Boolean): Result<Unit> {
-        cargandoMas?.cancel() // R2-3: otra búsqueda, filtro o recarga: la página vieja ya no es de lo que se ve
+        // Un «Cargar más» ya en camino no se corta: el repositorio no lo pinta (`consultaVigente`, R2-3) y sí guarda lo que trae, p. ej.
+        // que otra caja ya cobró una cuenta (hz:6745134d:D3). Se suelta para que no detenga el «Cargar más» de la lista nueva.
+        cargandoMas = null
         val sucursal = secureStorage.venueId.orEmpty()
         val inst = necesidad.value.instantanea(sucursal, avisosDe(sucursal))
         // Lo que suba desde la primera lectura cuenta aunque ella falle (una sucursal nunca cargada no pide nada).
         necesidad.update { if (sucursal in it.avisosAtendidos) it else it.alTerminarBien(inst) }
         val lectura = ++lecturas
         enCurso.update { it + 1 }
+        val texto = _searchText.value
+        val filtro = _statusFilter.value
         val resultado = try {
             repository.loadOrders(
                 page = 1,
-                search = _searchText.value.takeIf { it.isNotBlank() },
-                status = _statusFilter.value,
+                search = texto.takeIf { it.isNotBlank() },
+                status = filtro,
                 append = false,
                 enFondo = sola,
             )
@@ -275,6 +281,9 @@ class OrdersViewModel @Inject constructor(
         }
         if (lectura != lecturas) return resultado
         val error = resultado.exceptionOrNull()
+        // hz:6745134d:D3: falló la de antes y ya se eligió otra cosa. Si lo elegido lo contestan las guardadas, se enseñan ya, sin esperar
+        // a que también se agote su consulta (con el servidor colgado eran ~30 s más con el aviso del otro filtro).
+        if (error != null && (texto != _searchText.value || filtro != _statusFilter.value)) verLoGuardadoSinRed()
         necesidad.update {
             when {
                 error == null -> it.alTerminarBien(inst)
@@ -333,7 +342,12 @@ class OrdersViewModel @Inject constructor(
     fun invalidateAndRefresh() {
         gate.invalidate()
         viewModelScope.launch {
-            gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            repository.quitarLasDeOtraConsulta(_searchText.value, _statusFilter.value)
+            val salida = gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            if (salida == RefreshOutcome.SkippedCooldown) {
+                repository.noSePidio()
+                verLoGuardadoSinRed() // la red se pudo ir entre lo que se eligió y esto (los 400 ms de la búsqueda, Codex r8)
+            }
         }
     }
 
@@ -712,7 +726,6 @@ class OrdersViewModel @Inject constructor(
                 // primera búsqueda).
                 .drop(1)
                 .debounce(400)
-                .distinctUntilChanged()
                 .collect { invalidateAndRefresh() }
         }
     }
