@@ -224,10 +224,6 @@ const val PLAZO_DE_LA_PREGUNTA_AL_SERVIDOR_MS = 8_000L
 const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
     "No se sabe si el pago entró. Toca «Reintentar» con conexión: si ya había entrado, no se cobra otra vez."
 
-/** hz:83064746:D5: una tarjeta anterior de esta venta se aprobó con el cobro abierto. */
-const val VENTA_YA_PAGADA_CON_TARJETA =
-    "El cobro anterior con tarjeta sí pasó. No recibas otro pago: busca la venta en Ventas y, si falta una parte, cóbrala desde Pedidos."
-
 /** Mismo texto en iOS (`AreaTicketPaymentError.ventaConAbono`) y en «Vaciar» (D5, 20-oct). */
 const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su saldo pendiente para terminarla."
 
@@ -4695,7 +4691,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         if (bloqueoDeEntregaDeSaldo()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR).also { resultadoDeSaldo.value = it }
         // 🔴 hz:83064746:D5: también con saldo de una tarjeta de regalo.
-        if (ventaYaPagadaConTarjeta()) return DesenlaceDeCobro.NoSalio(VENTA_YA_PAGADA_CON_TARJETA).also { resultadoDeSaldo.value = it }
+        ventaPagadaConTarjetaEn()?.let { return DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(it)).also { resultadoDeSaldo.value = it } }
         if (preparacionDeMesa.value.pagos.isNotEmpty() || preparacionDeMesa.value.intento != null) {
             return DesenlaceDeCobro.NoSalio("Quita los pagos preparados antes de canjear una tarjeta de regalo.")
                 .also { resultadoDeSaldo.value = it }
@@ -4903,13 +4899,15 @@ class PaymentFlowViewModel @Inject constructor(
      * 🔴 DINERO. hz:83064746:D5: una tarjeta mandada antes por esta venta se aprobó y nadie la aplicó (la cajera ya se había ido de ese
      * cobro): no se recibe otro pago, con ninguna forma. Los pagos de este mismo cobro no cuentan: al aplicarlos salen de la lista.
      */
-    private fun ventaYaPagadaConTarjeta(): Boolean = ventaDelCobro?.let(terminalPaymentService::ventaYaCobrada) == true
+    /** hz:83064746:D5: cuándo salió la tarjeta anterior que YA pagó esta venta (aprobada con el cobro abierto); null = se puede cobrar. */
+    private fun ventaPagadaConTarjetaEn(): Long? =
+        ventaDelCobro?.takeIf(terminalPaymentService::ventaYaCobrada)?.let(terminalPaymentService::ventaCobradaEn)
 
     private fun bloqueoDelSaldoActual(): Boolean {
-        if (ventaYaPagadaConTarjeta()) {
-            // Gris y sin reintentar: lo único es «Volver al carrito», donde «Cobrar» dice lo mismo.
-            _state.value = PaymentFlowState.Error(VENTA_YA_PAGADA_CON_TARJETA, PaymentErrorSource.RECHAZADO, sinReintentar = true,
-                titulo = "Esta venta ya se cobró")
+        ventaPagadaConTarjetaEn()?.let {
+            // Gris y sin reintentar: lo único es «Volver al carrito», donde «Cobrar» dice lo mismo (Codex r3 #7: con la hora).
+            _state.value = PaymentFlowState.Error(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(it), PaymentErrorSource.RECHAZADO,
+                sinReintentar = true, titulo = "Esta venta ya se cobró")
             return true
         }
         if (bloqueoDeEntregaDeSaldo()) {

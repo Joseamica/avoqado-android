@@ -3158,6 +3158,9 @@ class CartViewModel @Inject constructor(
         val conTarjeta = _cartState.value.intentoConTarjeta
         val nacioAqui = _cartState.value.nacioEnEstaCaja   // Codex código POS r8 #2: el saldo de una venta restaurada sigue siendo restaurado
         val llaveOriginal = _cartState.value.llaveDeLaMaquina // hz:83064746:D5: el saldo es la misma venta para la tarjeta y la máquina
+        // hz:83064746:D6 (Codex r3 #6): y conserva a su vendedor, aunque entretanto haya entrado otra sesión (tu propio PIN).
+        val vendedorOriginal = _cartState.value.selectedStaffId
+        val nombreDelVendedor = _cartState.value.selectedStaffName
         // El recibo retira su copia; una respuesta tardía no puede tocar la venta siguiente.
         carritoGuardadoDelCobro?.let {
             if (!savedCartsRepository.deleteCart(it)) Log.w("🛒", "No se confirmó el retiro de la copia marcada $it")
@@ -3208,7 +3211,7 @@ class CartViewModel @Inject constructor(
                 // un descuento fijo de toda la cuenta se quedaría entero en los renglones que quedan.
                 if (remainingBalanceCents > 0 && _cartState.value.totalCents != remainingBalanceCents) {
                     clearCart()
-                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal) }
+                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor) }
                     addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 }
                 RamaCobro.RENGLONES_PAGADOS
@@ -3216,7 +3219,7 @@ class CartViewModel @Inject constructor(
             remainingBalanceCents > 0 -> {
                 // El cliente sobrevive: `clearCart()` no lo toca, a propósito.
                 clearCart()
-                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, restoDeLaDivision = restoDeLaDivision) }
+                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, restoDeLaDivision = restoDeLaDivision) }
                 addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 RamaCobro.QUEDA_SALDO
             }
@@ -4360,17 +4363,11 @@ class CartViewModel @Inject constructor(
 
     /**
      * hz:83064746:D6: con tu PROPIO PIN la pantalla ya no se rehace, pero sigue valiendo «al entrar alguien, vende él» (D66): sin venta a
-     * medias, «Vendiendo» vuelve a ser quien entró. La venta a medias conserva al vendedor que se le eligió, y sigue ELEGIDO (entrar lo
-     * había soltado): si no, al cobrar una parte, el saldo pasaba a nombre de quien entró.
+     * medias, «Vendiendo» vuelve a ser quien entró. La venta a medias conserva al vendedor que se le eligió (también su saldo, en
+     * [aplicarCobroConfirmado]), y la siguiente ya es de quien entró (Codex r3 #6: volverlo a elegir lo heredaba la siguiente).
      */
     fun venderComoLaSesion() {
-        val venta = _cartState.value
-        if (!venta.isEmpty || hayVentaAMedias() || cobroAbierto) {
-            if (venta.selectedStaffId.isNotBlank() && venta.selectedStaffId != secureStorage.selectedStaffIdForCurrentVenue) {
-                secureStorage.saveSelectedStaffForCurrentVenue(venta.selectedStaffId, venta.selectedStaffName)
-            }
-            return
-        }
+        if (!_cartState.value.isEmpty || hayVentaAMedias() || cobroAbierto) return
         val (id, nombre) = vendedorDeLaSesion()
         _cartState.update { it.copy(selectedStaffId = id, selectedStaffName = nombre) }
     }
@@ -4816,6 +4813,10 @@ class CartViewModel @Inject constructor(
         try {
             // Como el cobro (`hayConsultasDeCodigo`): lo leído antes del toque entra ANTES de capturar la venta.
             consultasDeCodigo.first { it == 0 }
+            // 🔴 hz:83064746:D5 (Codex r3 #1): como «Cobrar», con la tarjeta de esta venta sin respuesta se le pregunta primero al SERVIDOR
+            // (hasta 5 s) y se vuelve a mirar justo antes de capturarla: una aprobación que llegó mientras tanto también la frena.
+            if (tieneCobroEnDuda()) revisarCobroEnDuda()
+            avisoDeYaCobrado()?.let { return ResultadoPagarDespues.Error(it) }
             pagarDespuesTomoLaFoto = true
             // Fase 2 (hz:ca384958:D3, r5 #5): el premio combo se usa al cobrar. «Pagar después» y «Usar puntos» deciden, mandan y
             // comparan con la venta sin él (el premio sigue en la tarjeta del cliente); un premio de una parte, como hoy.

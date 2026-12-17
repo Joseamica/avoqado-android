@@ -294,7 +294,24 @@ class TerminalPaymentService @Inject constructor(
      */
     fun adoptarCobro(requestId: String) {
         reconocerCobro(requestId)
-        if (!secureStorage.olvidarVentaCobrada(requestId)) Log.e("💳", "❌ No se pudo soltar en disco la venta del cobro $requestId")
+        synchronized(attemptLock) {
+            ventasSinGuardar.remove(requestId)
+            ventasPorSoltar += requestId
+            soltarVentas()
+        }
+    }
+
+    /**
+     * hz:83064746:D5 (Codex r3 #3 y #5): lo que el disco no aceptó de la lista de ventas ya pagadas, como N4 con las marcas: las ventas
+     * por anotar (frenan aunque «Entendido» quite su aviso) y los cobros ya aplicados por soltar (no frenan el saldo). Cada lectura reintenta
+     * soltar. ponytail: sólo en memoria — tras reiniciar con el disco fallando, una venta por anotar se olvida; la cajera ya vio «SÍ pasó».
+     */
+    private val ventasSinGuardar = mutableMapOf<String, VentasCobradasConTarjeta.Venta>()
+    private val ventasPorSoltar = mutableSetOf<String>()
+
+    private fun soltarVentas() {
+        ventasPorSoltar.removeAll { secureStorage.olvidarVentaCobrada(it) }
+        if (ventasPorSoltar.isNotEmpty()) Log.e("💳", "❌ No se pudo soltar en disco la venta de ${ventasPorSoltar.size} cobro(s): se suelta en memoria")
     }
 
     /**
@@ -397,8 +414,13 @@ class TerminalPaymentService @Inject constructor(
             .also { guardada ->
                 if (guardada) {
                     marcasSinGuardar.remove(marca.requestId)
+                    ventasSinGuardar.remove(marca.requestId)
                 } else {
                     marcasSinGuardar[marca.requestId] = marca
+                    PendientesDeTarjeta.ventaDe(marca.contexto)?.let {
+                        ventasSinGuardar[marca.requestId] = VentasCobradasConTarjeta.Venta(marca.requestId, it,
+                            PendientesDeTarjeta.creadoEn(marca.contexto) ?: marca.cobradoEn ?: System.currentTimeMillis())
+                    }
                     Log.e("💳", "❌ No se pudo marcar en disco que el cobro ${marca.requestId} SÍ pasó: se conserva en memoria y se reintenta")
                 }
             }
@@ -478,7 +500,11 @@ class TerminalPaymentService @Inject constructor(
     fun hayDudaDe(venta: String): Boolean = dudasDe(setOf(venta)).isNotEmpty()
 
     /** 🔴 DINERO. hz:83064746:D5: cuándo salió la tarjeta que YA pagó esa [venta] sin que su cobro lo aplicara; null = se puede cobrar. */
-    fun ventaCobradaEn(venta: String): Long? = VentasCobradasConTarjeta.en(secureStorage.ventasCobradasConTarjetaJson, venta)
+    fun ventaCobradaEn(venta: String): Long? = synchronized(attemptLock) {
+        soltarVentas()
+        (VentasCobradasConTarjeta.leer(secureStorage.ventasCobradasConTarjetaJson).filter { it.requestId !in ventasPorSoltar } + ventasSinGuardar.values)
+            .firstOrNull { it.venta == venta }?.en
+    }
 
     /** Lo mismo como sí o no: es lo que consulta quien va a recibir un pago (y lo que contesta «no» en un doble de prueba relajado). */
     fun ventaYaCobrada(venta: String): Boolean = ventaCobradaEn(venta) != null
@@ -1039,7 +1065,7 @@ class TerminalPaymentService @Inject constructor(
         val token = secureStorage.accessToken
             ?: return ConsultaDeEstado(ChargeStatusProbe.Unreachable, sinRespuesta = true)
 
-        return try {
+        val consulta = try {
             val request = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venue/terminal-payment/$requestId")
                 .header("Authorization", "Bearer $token")
@@ -1075,6 +1101,13 @@ class TerminalPaymentService @Inject constructor(
             Log.e("💳", "Error fetching payment status: ${e.message}")
             ConsultaDeEstado(ChargeStatusProbe.Unreachable, sinRespuesta = true)
         }
+        // 🔴 DINERO. hz:83064746:D5 (Codex r3 #2): quien pregunte (la cola de paquetes, la cancelación, el cobro) y sepa así que un cobro que
+        // ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. Uno ajeno no está
+        // en la lista: no entra.
+        if ((CardChargeDecision.decide(consulta.probe, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome is CardChargeOutcome.Charged &&
+            pendientes().any { it.requestId == requestId && !it.cobrado }
+        ) marcarCobrado(requestId)
+        return consulta
     }
 
     /**

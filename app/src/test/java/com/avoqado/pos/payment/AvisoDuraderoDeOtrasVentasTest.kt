@@ -845,6 +845,48 @@ class AvisoDuraderoDeOtrasVentasTest {
     }
 
     @Test
+    fun `D5 r3-2 quien consulte el estado y sepa que SI paso deja SU venta pagada, y un cobro ajeno no entra`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        estados[id] = cobrado("pay-1")
+        estados["ajeno"] = cobrado("pay-x")
+        nuevoServicio().consultarEstado(id, "venue-1", enSegundoPlano = true) // la cola de paquetes, la cancelación…
+        nuevoServicio().consultarEstado("ajeno", "venue-1", enSegundoPlano = true)
+        sinRed = true // y luego el SERVIDOR ya no contesta
+        assertTrue(nuevoServicio().ventaYaCobrada("venta-1"))
+        assertFalse("ajeno", "ajeno" in ids())
+    }
+
+    @Test
+    fun `D5 r3-3 y r3-5 con el disco fallando la venta se frena y se suelta en memoria`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        assertTrue("sólo en memoria, pero frena", servicio.ventaYaCobrada("venta-1"))
+        servicio.reconocerCobro(id) // «Entendido»
+        assertTrue("el aviso se fue, la protección no", servicio.ventaYaCobrada("venta-1"))
+        servicio.adoptarCobro(id)
+        assertFalse(servicio.ventaYaCobrada("venta-1"))
+
+        // r3-5: el cobro ya aplicado no se puede soltar en disco: el saldo de esa venta igual se cobra, y la lectura siguiente lo reintenta.
+        servicio.mandar("venta-2")
+        val otro = postsEnviados.last()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), PendientesDeTarjeta.ventaDe(thirdArg())!!, arg(3)); true
+        }
+        servicio.aplicarDesenlaceTardio(otro, CardChargeOutcome.Charged("pay-2"))
+        every { secureStorage.olvidarVentaCobrada(any()) } returns false
+        servicio.adoptarCobro(otro)
+        assertFalse(servicio.ventaYaCobrada("venta-2"))
+        assertEquals("sigue en disco", listOf(otro), VentasCobradasConTarjeta.leer(ventas).map { it.requestId })
+        every { secureStorage.olvidarVentaCobrada(any()) } answers { ventas = VentasCobradasConTarjeta.quitar(ventas, firstArg()); true }
+        assertFalse(servicio.ventaYaCobrada("venta-2"))
+        assertTrue("al volver el disco se soltó", VentasCobradasConTarjeta.leer(ventas).isEmpty())
+    }
+
+    @Test
     fun `D5 sin red la duda sigue guardada y preguntar no truena`() = runTest {
         servicio.mandar()
         sinRed = true
@@ -890,7 +932,7 @@ class AvisoDuraderoDeOtrasVentasTest {
             advanceUntilIdle()
             if (metodo == PaymentMethod.CARD) { vm.selectTerminalAndPay("t1"); advanceUntilIdle() }
             val error = vm.state.value as PaymentFlowState.Error
-            assertEquals(metodo.name, com.avoqado.pos.payment.presentation.VENTA_YA_PAGADA_CON_TARJETA, error.message)
+            assertEquals(metodo.name, com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(1_000L), error.message) // r3 #7: con la hora
             assertEquals("Esta venta ya se cobró", error.titulo)
             assertTrue(error.sinReintentar)
             assertEquals("no salió otra tarjeta", enviados, postsEnviados.size)

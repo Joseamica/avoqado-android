@@ -247,8 +247,9 @@ class PaymentFlowConSaldoTest {
     @Test fun laVentaQueYaPagoUnaTarjetaNoSeCobraConSaldo()=runTest {
         val subject=vm(null)
         every { terminal.ventaYaCobrada(cart.llaveParaLaMaquina) } returns true
+        every { terminal.ventaCobradaEn(cart.llaveParaLaMaquina) } returns 1_000L
         val antes=server.requestCount
-        assertEquals(DesenlaceDeCobro.NoSalio(com.avoqado.pos.payment.presentation.VENTA_YA_PAGADA_CON_TARJETA),subject.cobrarConSaldo(identified,8000))
+        assertEquals(DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(1_000L)),subject.cobrarConSaldo(identified,8000))
         assertEquals(antes,server.requestCount)
         subject.viewModelScope.cancel()
     }

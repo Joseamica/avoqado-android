@@ -517,6 +517,23 @@ class CarritoGuardadoDurableTest {
     }
 
     @Test
+    fun `D5 r3-1 Pagar despues de una venta en duda pregunta primero y la frena si la tarjeta si paso`() = kotlinx.coroutines.test.runTest {
+        val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = arnes().createViewModel(SavedCartsRepository(PrefsDeDosCapas().context), terminal = terminal)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val venta = vm.venta()
+        io.mockk.every { terminal.hayDudaDe(venta) } returns true
+        io.mockk.every { terminal.ventaCobradaEn(venta) } returns 1_000L
+        io.mockk.coEvery { terminal.revisarDudasDe(setOf(venta)) } answers {
+            io.mockk.every { terminal.ventaYaCobrada(venta) } returns true; Unit
+        }
+        assertEquals(ResultadoPagarDespues.Error(textoVentaYaCobrada(1_000L)), vm.createPayLaterOrder("cliente-1"))
+        io.mockk.coVerify(exactly = 1) { terminal.revisarDudasDe(setOf(venta)) }
+        assertEquals("la venta sigue en pantalla", venta, vm.venta())
+        assertFalse(vm.cartState.value.isEmpty)
+    }
+
+    @Test
     fun `D5 con el SERVIDOR mudo la caja espera 5 segundos y no mas`() = kotlinx.coroutines.test.runTest {
         val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
         io.mockk.coEvery { terminal.revisarDudasDe(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
@@ -541,22 +558,32 @@ class CarritoGuardadoDurableTest {
     }
 
     @Test
-    fun `D6 r1-10 con tu propio PIN y sin venta vuelves a vender tu, y la venta a medias conserva a su vendedor`() {
+    fun `D6 r1-10 con tu propio PIN la venta a medias y su saldo conservan a su vendedor, y la siguiente ya es tuya`() {
         val arnes = CartPromotionTest().apply { setup() }
+        var elegido: Pair<String, String>? = null // «Vendiendo» de la sesión, como en `SecureStorage`
+        io.mockk.every { arnes.secureStorage.selectedStaffIdForCurrentVenue } answers { elegido?.first }
+        io.mockk.every { arnes.secureStorage.selectedStaffNameForCurrentVenue } answers { elegido?.second }
+        io.mockk.every { arnes.secureStorage.saveSelectedStaffForCurrentVenue(any(), any()) } answers {
+            elegido = firstArg<String>() to secondArg<String>()
+        }
+        io.mockk.every { arnes.secureStorage.userFirstName } returns "Ana"
+        io.mockk.every { arnes.secureStorage.userLastName } returns null
         val vm = arnes.createViewModel(SavedCartsRepository(PrefsDeDosCapas().context))
         vm.selectStaff("maria", "María")
-        io.mockk.every { arnes.secureStorage.selectedStaffIdForCurrentVenue } returns "yo"
-        io.mockk.every { arnes.secureStorage.selectedStaffNameForCurrentVenue } returns "Ana"
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        elegido = null // ANA vuelve a entrar con SU PIN: entrar suelta lo elegido (D66)
         vm.venderComoLaSesion()
         assertEquals("la venta a medias sigue como estaba", "maria", vm.cartState.value.selectedStaffId)
-        // r2-10: y sigue elegida; si no, al cobrar una parte el saldo pasaba a nombre de Ana.
-        io.mockk.verify(exactly = 2) { arnes.secureStorage.saveSelectedStaffForCurrentVenue("maria", "María") } // al elegirla y al entrar
-        vm.clearCart()
-        vm.selectStaff("maria", "María")
-        vm.venderComoLaSesion()
-        assertEquals("yo", vm.cartState.value.selectedStaffId)
+        assertNull("r3-6: y no vuelve a quedar elegida", elegido)
+        vm.aplicarCobroConfirmado(splitType = "EQUALPARTS", paidItemIds = emptySet(), remainingBalanceCents = 1_000)
+        assertEquals("r2-10: el saldo sigue a su nombre", "maria", vm.cartState.value.selectedStaffId)
+        vm.aplicarCobroConfirmado(splitType = "EQUALPARTS", paidItemIds = emptySet(), remainingBalanceCents = 0)
+        assertEquals("la siguiente venta es de quien entró", "user-1", vm.cartState.value.selectedStaffId)
         assertEquals("Ana", vm.cartState.value.selectedStaffName)
+        vm.selectStaff("maria", "María")
+        elegido = null
+        vm.venderComoLaSesion()
+        assertEquals("sin venta, vuelves a vender tú", "user-1", vm.cartState.value.selectedStaffId)
     }
 
     /** Estática a propósito: mientras se revisa el cobro anterior, la pistola no agrega nada a la venta que se va a cobrar. */

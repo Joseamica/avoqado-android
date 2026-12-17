@@ -900,7 +900,7 @@ fun PaymentErrorView(
                 noSeCobro -> Icons.Filled.Info
                 else -> Icons.Filled.Error
             },
-            contentDescription = when {
+            contentDescription = titleLabel ?: when {
                 sinRed -> "Sin conexión"
                 pideGerente -> "Lo autoriza un gerente"
                 noSeCobro -> "No se cobró"
