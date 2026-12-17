@@ -277,6 +277,7 @@ private fun TransactionListPanel(
     val ofrecerBuscarMas by viewModel.ofrecerBuscarMas.collectAsState()
     val conRed by viewModel.conRed.collectAsState()
     val paginasCargadas by viewModel.paginasCargadas.collectAsState()
+    val recargasAMano by viewModel.recargasAMano.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val selectedTransactionId by viewModel.selectedTransactionId.collectAsState()
@@ -450,7 +451,7 @@ private fun TransactionListPanel(
                     (isLoadingMore || viewModel.quedanVentasPorRevisar()),
                 pieConFiltro = {
                     PieDeLaBusquedaConFiltro(
-                        claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar()),
+                        claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar(), recargasAMano),
                         buscando = isLoadingMore,
                         girando = isLoadingMore && conRed,
                         ofrecerMas = ofrecerBuscarMas,
@@ -513,7 +514,7 @@ private fun TransactionListPanel(
                         if (filters.hasActiveFilters) {
                             item(key = "pie_con_filtro") {
                                 PieDeLaBusquedaConFiltro(
-                                    claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar()),
+                                    claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar(), recargasAMano),
                                     buscando = isLoadingMore,
                                     girando = isLoadingMore && conRed,
                                     ofrecerMas = ofrecerBuscarMas,

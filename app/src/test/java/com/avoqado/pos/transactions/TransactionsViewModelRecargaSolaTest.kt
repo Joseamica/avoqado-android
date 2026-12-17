@@ -616,6 +616,30 @@ class TransactionsViewModelRecargaSolaTest {
         assertEquals(false, vm.ofrecerBuscarMas.value)
     }
 
+    @Test fun `D2 Codex r4 1 - jalar la lista tras un fallo vuelve a buscar`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { repository.canLoadMore() } returns true
+        every { monitor.isOnline() } returns true
+        ventas.value = listOf(Transaction(id = "tarjeta", method = "CREDIT_CARD"))
+        vm.updateFilters(TransactionFilters(methods = setOf("CASH")))
+        contesta = { RuntimeException("500") }
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals(true, vm.ofrecerBuscarMas.value)
+
+        contesta = null
+        val recargas = vm.recargasAMano.value
+        vm.manualRefresh()
+        runCurrent()
+        assertEquals("quita el botón", false, vm.ofrecerBuscarMas.value)
+        assertEquals("despierta al pie", recargas + 1, vm.recargasAMano.value)
+        ventas.value = listOf(Transaction(id = "tarjeta", method = "CREDIT_CARD")) // la página 1 vuelve igual
+        val antes = pedidas.size
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("y vuelve a pedir", antes + 1, pedidas.size)
+    }
+
     @Test fun `D2 Codex r2 2 - conRed espera tambien al SERVIDOR`() = runTest(scheduler) {
         val vm = conLaLista()
         every { monitor.isOnline() } answers { red.value && servidor.value }

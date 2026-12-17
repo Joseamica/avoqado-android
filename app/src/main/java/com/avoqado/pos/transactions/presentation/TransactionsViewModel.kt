@@ -722,7 +722,10 @@ class TransactionsViewModel @Inject constructor(
     }
 
     fun manualRefresh() {
+        // Codex r4 #1: jalar la lista empieza otra tanda y despierta al pie aunque la página 1 vuelva igual.
         busquedaConFiltro.reiniciar()
+        _ofrecerBuscarMas.value = false
+        _recargasAMano.value++
         viewModelScope.launch {
             _isManualRefreshing.value = true
             try {
@@ -788,6 +791,10 @@ class TransactionsViewModel @Inject constructor(
 
     private val busquedaConFiltro = BusquedaConFiltro()
     private val _ofrecerBuscarMas = MutableStateFlow(false)
+    private val _recargasAMano = MutableStateFlow(0)
+
+    /** Cuántas veces se jaló la lista: clave del pie para que vuelva a buscar (Codex r4 #1). */
+    val recargasAMano: StateFlow<Int> = _recargasAMano.asStateFlow()
 
     /** Con un filtro puesto, ya se buscaron varias páginas sin nada nuevo que enseñar: se ofrece seguir con un toque. */
     val ofrecerBuscarMas: StateFlow<Boolean> = _ofrecerBuscarMas.asStateFlow()
