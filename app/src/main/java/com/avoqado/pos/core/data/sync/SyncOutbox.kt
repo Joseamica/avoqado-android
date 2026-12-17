@@ -911,6 +911,11 @@ class SyncOutbox @Inject constructor(
         resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }))
     }
 
+    /** hz:b7db38c8:D2: ¿a esta tablet le rechazaron algo de CUALQUIER cuenta que nadie ha revisado? «Liberar mesa» no cuenta: no pesa en un saldo. */
+    suspend fun hayCambiosDeCuentaRechazados(venueId: String): Boolean = withContext(Dispatchers.IO) {
+        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.liberaLaMesa() }
+    }
+
     /**
      * Ola 7 (Codex r11): ¿hay trabajo de la cola EN CAMINO (pendiente, en vuelo o retenido; no lo rechazado) que nombre esta cuenta, por
      * cualquiera de [ids] o por el id local que la cola ya le mapeó? Entonces su Anular / Unir sale por la cola, detrás de él.

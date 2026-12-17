@@ -101,6 +101,16 @@ class TrabajoDeLaOrdenTest {
         coVerify(exactly = 1) { dao.sinResolver("v1") }
     }
 
+    /** hz:b7db38c8:D2 (Codex r5 #3): «Liberar mesa» rechazado no pesa en un saldo; una ronda rechazada, de cualquier cuenta, sí. */
+    @Test fun `hay cambios de cuenta rechazados no cuenta liberar mesa ni lo pendiente`() = runTest {
+        val dao = mockk<SyncIntentDao>(relaxed = true)
+        coEvery { dao.sinResolver("v1") } returns listOf(
+            fila("CLEAR_TABLE", "REJECTED", """{"orderId":"o9"}"""), fila("ADD_ITEMS", "PENDING", """{"orderId":"o1"}"""))
+        assertEquals(false, outbox(dao).hayCambiosDeCuentaRechazados("v1"))
+        coEvery { dao.sinResolver("v1") } returns listOf(fila("ADD_ITEMS", "REJECTED", """{"orderId":"o9"}"""))
+        assertEquals(true, outbox(dao).hayCambiosDeCuentaRechazados("v1"))
+    }
+
     @Test fun `un fallo de disco se propaga y no dice que la cuenta esta limpia`() = runTest {
         val dao = mockk<SyncIntentDao>(relaxed = true)
         coEvery { dao.sinResolver(any()) } throws IllegalStateException("disco")

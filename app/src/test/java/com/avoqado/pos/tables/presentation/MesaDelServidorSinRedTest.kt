@@ -284,7 +284,7 @@ class MesaDelServidorSinRedTest {
             conInternet = true; cola.clear(); session.clear()
             cuenta = OrderDetail("order-F", status = "PENDING", total = 0.0, version = 3, cuentasUnidas = unidas)
             val subject = mesaConFoto()
-            coEvery { outbox.rechazadasCount(venue) } returns rechazadas
+            coEvery { outbox.hayCambiosDeCuentaRechazados(venue) } returns (rechazadas > 0)
             conInternet = false
             leer(subject)
             assertEquals("unidas=$unidas rechazadas=$rechazadas", seCobra, subject.preparePagar())
