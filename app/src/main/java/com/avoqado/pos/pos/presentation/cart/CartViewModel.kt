@@ -4355,10 +4355,17 @@ class CartViewModel @Inject constructor(
 
     /**
      * hz:83064746:D6: con tu PROPIO PIN la pantalla ya no se rehace, pero sigue valiendo «al entrar alguien, vende él» (D66): sin venta a
-     * medias, «Vendiendo» vuelve a ser quien entró. La venta a medias conserva al vendedor que se le eligió.
+     * medias, «Vendiendo» vuelve a ser quien entró. La venta a medias conserva al vendedor que se le eligió, y sigue ELEGIDO (entrar lo
+     * había soltado): si no, al cobrar una parte, el saldo pasaba a nombre de quien entró.
      */
     fun venderComoLaSesion() {
-        if (!_cartState.value.isEmpty || hayVentaAMedias() || cobroAbierto) return
+        val venta = _cartState.value
+        if (!venta.isEmpty || hayVentaAMedias() || cobroAbierto) {
+            if (venta.selectedStaffId.isNotBlank() && venta.selectedStaffId != secureStorage.selectedStaffIdForCurrentVenue) {
+                secureStorage.saveSelectedStaffForCurrentVenue(venta.selectedStaffId, venta.selectedStaffName)
+            }
+            return
+        }
         val nueva = defaultCartState()
         _cartState.update { it.copy(selectedStaffId = nueva.selectedStaffId, selectedStaffName = nueva.selectedStaffName) }
     }

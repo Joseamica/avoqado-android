@@ -557,6 +557,8 @@ class CarritoGuardadoDurableTest {
         vm.addCustomAmount(name = "Agua", amountCents = 2500)
         vm.venderComoLaSesion()
         assertEquals("la venta a medias sigue como estaba", "maria", vm.cartState.value.selectedStaffId)
+        // r2-10: y sigue elegida; si no, al cobrar una parte el saldo pasaba a nombre de Ana.
+        io.mockk.verify(exactly = 2) { arnes.secureStorage.saveSelectedStaffForCurrentVenue("maria", "María") } // al elegirla y al entrar
         vm.clearCart()
         vm.selectStaff("maria", "María")
         vm.venderComoLaSesion()
