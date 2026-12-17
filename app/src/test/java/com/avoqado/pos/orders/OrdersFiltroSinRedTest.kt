@@ -87,7 +87,8 @@ class OrdersFiltroSinRedTest {
 
     /** Lo que contesta el servidor a cada consulta (página, búsqueda, filtro). Por default, nadie contesta. */
     private var contesta: suspend (page: Int, search: String?, status: String?) -> Result<OrderPage> = { _, _, _ -> sinRed }
-    private val repository = spyk(OrdersRepository(storage, OkHttpClient(), copia)).also { r ->
+    private var repository = repositorio()
+    private fun repositorio() = spyk(OrdersRepository(storage, OkHttpClient(), copia)).also { r ->
         coEvery { r.fetchOrders(any(), any(), any(), any()) } coAnswers {
             // «Cargar más» pide de corrido hasta la página N (hz:e255fb63:D12): se arma con lo que ya se veía y lo que contesta la N.
             val hasta = if (firstArg<Int>() == 1) secondArg<Int>() / 20 else firstArg()
@@ -684,31 +685,44 @@ class OrdersFiltroSinRedTest {
         assertFalse(pedidos.isLoading.value)
     }
 
-    // hz:6745134d:D3 (Codex r6 #1): el filtro no se cargó, se va la red y vuelve: lo elegido se pide solo.
-    @Test fun `tras un fallo del servidor, irse la red y volver pide solo el filtro elegido`() = runTest {
+    // hz:6745134d:D3 (Codex r6 #1 y r7): el servidor falla con un filtro, se toca otro en la espera, se va la red y vuelve. Todas las
+    // combinaciones: sin red, «Todos» y «Abiertas» son las guardadas y lo demás se tapa; al volver se pide solo lo último elegido.
+    @Test fun `tras un fallo del servidor y con cualquier filtro, irse la red y volver enseña lo elegido`() = runTest {
         conPendienteEnLaCopia()
-        for ((filtro, sinRedSeVe) in listOf(OPEN_ORDERS_STATUS_FILTER to listOf("A1"), "CANCELLED" to emptyList())) {
-            conectado.value = true
-            contesta = { _, _, _ -> pagina(cuenta("C1", "COMPLETED", "PAID")) }
+        val filtros = listOf(null, OPEN_ORDERS_STATUS_FILTER, "COMPLETED", "CANCELLED")
+        for (alEmpezarSinRed in listOf(false, true)) for (falla in filtros) for (luego in filtros) {
+            val caso = "empieza sin red=$alEmpezarSinRed · falla=$falla · luego=$luego"
+            repository = repositorio()
+            conectado.value = !alEmpezarSinRed
+            contesta = { _, _, _ -> if (alEmpezarSinRed) sinRed else pagina(cuenta("S1")) }
             val pedidos = vm()
             val mirando = backgroundScope.launch { pedidos.copiaAlPerderLaRed() }
-            pedidos.setStatusFilter("COMPLETED")
+            pedidos.autoRefresh()
             runCurrent()
             contesta = { _, _, _ -> Result.failure(Exception("Orders HTTP 500")) }
+            pedidos.setStatusFilter(falla)
+            conectado.value = true
+            runCurrent()
             pedidos.manualRefresh()
             runCurrent()
-            pedidos.setStatusFilter(filtro) // la compuerta se la salta
+            pedidos.setStatusFilter(luego) // la compuerta, en su espera, puede saltársela
             runCurrent()
-            assertEquals(noSeCargaron, pedidos.lista.value)
+            assertFalse("$caso: el indicador no se queda", pedidos.isLoading.value)
 
+            val copiadas = enLaCopia()
+            assertTrue(caso, copiadas.isNotEmpty())
+            contesta = { _, _, _ -> sinRed }
             conectado.value = false
             runCurrent()
-            assertEquals(sinRedSeVe, pedidos.pintadas())
+            val guardadas = luego == null || luego == OPEN_ORDERS_STATUS_FILTER
+            assertEquals("$caso: sin red", if (guardadas) copiadas else emptyList<String>(), pedidos.pintadas())
+            if (!guardadas) assertEquals("$caso: sin red", tapada, pedidos.lista.value)
+
             contesta = { _, _, _ -> pagina(cuenta("NUEVA")) }
             conectado.value = true
             runCurrent()
-            assertEquals(listOf("NUEVA"), pedidos.pintadas())
-            assertEquals(null, pedidos.lista.value.aviso)
+            assertEquals("$caso: al volver", listOf("NUEVA"), pedidos.pintadas())
+            assertEquals("$caso: al volver", null, pedidos.lista.value.aviso)
             mirando.cancel()
         }
     }

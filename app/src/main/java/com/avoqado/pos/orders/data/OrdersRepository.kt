@@ -461,10 +461,13 @@ class OrdersRepository(
      */
     fun quitarLasDeOtraConsulta(search: String?, status: String?) {
         val elegida = search?.trim().orEmpty() to status
+        // Si se va la red, ¿lo elegido lo contestan las guardadas? También si ya no había filas que quitar (Codex r7).
+        val conBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
+        if (_orders.value.isEmpty()) listaConBusqueda = conBusqueda
         if (_lecturaDelServidorEn.value == null || (consultaDeLaLista ?: elegida) == elegida) return
         _orders.value = emptyList()
         _lecturaDelServidorEn.value = null
-        listaConBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA // si se va la red: ¿la contestan las guardadas?
+        listaConBusqueda = conBusqueda
         consultaDeLaLista = elegida // una página de la de antes que venga en camino ya no se pega
         _hasMore.value = false
         _isLoading.value = true
