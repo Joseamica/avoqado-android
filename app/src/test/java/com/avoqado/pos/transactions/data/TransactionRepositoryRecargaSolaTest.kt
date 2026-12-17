@@ -104,6 +104,39 @@ class TransactionRepositoryRecargaSolaTest {
         assertEquals(4, repo.getNextPage())
     }
 
+    @Test fun `D3 - si entra una venta de otra caja, la que se recorrio a la pagina 2 no sale dos veces`() = runBlocking<Unit> {
+        assertTrue(repo.fetchTransactions(page = 1).isSuccess)
+        paginas = mapOf(1 to listOf("nueva") + (1..19).map { "p$it" }, 2 to (20..39).map { "p$it" }, 3 to listOf("p40"))
+
+        assertTrue(repo.fetchTransactions(page = 2).isSuccess)
+
+        assertEquals((1..39).map { "p$it" }, repo.transactions.value.map { it.id })
+        assertEquals(2, repo.paginasCargadas.value)
+    }
+
+    @Test fun `D3 - si la pagina siguiente solo trae repetidas, sigue hasta traer algo`() = runBlocking<Unit> {
+        assertTrue(repo.fetchTransactions(page = 1).isSuccess)
+        paginas = mapOf(1 to (1..20).map { "nueva$it" }, 2 to (1..20).map { "p$it" }, 3 to (21..40).map { "p$it" }, 4 to listOf("p41"))
+
+        assertTrue(repo.fetchTransactions(page = 2).isSuccess)
+
+        assertEquals((1..40).map { "p$it" }, repo.transactions.value.map { it.id })
+        assertEquals(listOf(1, 2, 3), pedidas.map(::paginaDe))
+        assertEquals(3, repo.paginasCargadas.value)
+        assertEquals(false, repo.isLoadingMore.value)
+    }
+
+    @Test fun `D3 - si hasta la ultima pagina son repetidas, para`() = runBlocking<Unit> {
+        assertTrue(repo.fetchTransactions(page = 1).isSuccess)
+        paginas = mapOf(1 to (1..20).map { "nueva$it" }, 2 to (1..20).map { "p$it" })
+
+        assertTrue(repo.fetchTransactions(page = 2).isSuccess)
+
+        assertEquals(20, repo.transactions.value.size)
+        assertEquals(listOf(1, 2), pedidas.map(::paginaDe))
+        assertEquals(false, repo.canLoadMore())
+    }
+
     @Test fun `un reemplazo bueno de la pagina 1 regresa a una pagina`() = runBlocking<Unit> {
         tresPaginas()
         assertTrue(repo.fetchTransactions(page = 1).isSuccess)

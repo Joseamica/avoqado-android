@@ -182,17 +182,24 @@ class TransactionRepository @Inject constructor(
 
             if (responseCode in 200..299 && body.isNotEmpty()) {
                 val result = json.decodeFromString<TransactionsResponse>(body)
+                val antes = _transactions.value
                 if (page == 1) {
                     _transactions.value = result.data
                     _consultaDeLaLista.value = consulta
                     _falloDeCarga.value = null
                 } else {
                     if (_consultaDeLaLista.value != consulta) return Result.success(Unit)
-                    _transactions.value = _transactions.value + result.data
+                    // D3: si otra caja cobró desde la página anterior, el servidor recorre la lista y repite renglones. Con el
+                    // mismo id dos veces, la lista de la pantalla truena («Key … was already used»).
+                    _transactions.value = (antes + result.data).distinctBy { it.id }
                 }
                 currentPage = page
                 hasMore = result.meta?.let { page < it.pageCount } ?: false
                 _paginasCargadas.value = currentPage
+                // D3: si todo venía repetido, el último renglón no cambia y la pantalla no volvería a pedir: se sigue de largo.
+                if (page > 1 && hasMore && _transactions.value.size == antes.size) {
+                    return cargar(pedida, search, enFondo, venueId, token, consulta)
+                }
                 Log.d("📦", "✅ Loaded ${result.data.size} transactions (page $page)")
                 Result.success(Unit)
             } else {
