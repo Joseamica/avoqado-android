@@ -2941,6 +2941,12 @@ class CashDrawerRepository @Inject constructor(
             enTransaccion {
                 val fila = dao.getEvent(id)?.takeIf { it.type == op.kind } ?: return@enTransaccion
                 dao.insertEvent(fila.copy(type = tipo.name))
+                // Se cerró AQUÍ y su cierre no ha subido: la diferencia guardada contaba este movimiento. Se borra, como al sincronizar; el
+                // detalle la calcula y el SERVIDOR la firma. Su corte ya firmado (sin el renglón local del cierre) no se toca.
+                val caja = dao.getSession(fila.sessionId) ?: return@enTransaccion
+                val ids = idsRelacionados(caja.id)
+                val cierre = pendientes().firstOrNull { it.kind == "CLOSE" && it.sessionId in ids }?.localId
+                if (cierre != null && dao.getEvent(cierre) != null) dao.updateSession(caja.copy(overShortCents = null))
             }
             true
         }.getOrElse { Log.e(TAG, "❌ No se pudo apartar el movimiento rechazado $id: ${it.message}"); false }
