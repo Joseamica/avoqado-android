@@ -662,7 +662,7 @@ class OrdersFiltroSinRedTest {
     }
 
     // Codex código r8 #4: la regla sólo aplica SIN RED; un 500 enseña lo de develop.
-    @Test fun `vuelve la red y el servidor contesta 500 bajo Completados - como estaba, como en develop`() = runTest {
+    @Test fun `vuelve la red y el servidor contesta 500 bajo Completados - nunca las guardadas de otro filtro`() = runTest {
         conPendienteEnLaCopia()
         val pedidos = vm()
         backgroundScope.launch { pedidos.copiaAlPerderLaRed() }
@@ -680,9 +680,37 @@ class OrdersFiltroSinRedTest {
         conectado.value = true // vuelve la red: se vuelve a pedir y el servidor contesta mal
         runCurrent()
 
-        assertEquals(listOf("A1"), pedidos.pintadas())
-        assertEquals(TextosDeCuentaSinRed.noSeCargaronDeLas(horaDeLaCopia(1_000_000_000L, storage.venueTimezone)), pedidos.lista.value.aviso)
-        assertEquals(ListaDePedidos(repository.orders.value, repository.avisoDeLaLista.value), pedidos.lista.value)
+        assertEquals(noSeCargaron, pedidos.lista.value)
+        assertFalse(pedidos.isLoading.value)
+    }
+
+    // hz:6745134d:D3 (Codex r6 #1): el filtro no se cargó, se va la red y vuelve: lo elegido se pide solo.
+    @Test fun `tras un fallo del servidor, irse la red y volver pide solo el filtro elegido`() = runTest {
+        conPendienteEnLaCopia()
+        for ((filtro, sinRedSeVe) in listOf(OPEN_ORDERS_STATUS_FILTER to listOf("A1"), "CANCELLED" to emptyList())) {
+            conectado.value = true
+            contesta = { _, _, _ -> pagina(cuenta("C1", "COMPLETED", "PAID")) }
+            val pedidos = vm()
+            val mirando = backgroundScope.launch { pedidos.copiaAlPerderLaRed() }
+            pedidos.setStatusFilter("COMPLETED")
+            runCurrent()
+            contesta = { _, _, _ -> Result.failure(Exception("Orders HTTP 500")) }
+            pedidos.manualRefresh()
+            runCurrent()
+            pedidos.setStatusFilter(filtro) // la compuerta se la salta
+            runCurrent()
+            assertEquals(noSeCargaron, pedidos.lista.value)
+
+            conectado.value = false
+            runCurrent()
+            assertEquals(sinRedSeVe, pedidos.pintadas())
+            contesta = { _, _, _ -> pagina(cuenta("NUEVA")) }
+            conectado.value = true
+            runCurrent()
+            assertEquals(listOf("NUEVA"), pedidos.pintadas())
+            assertEquals(null, pedidos.lista.value.aviso)
+            mirando.cancel()
+        }
     }
 
     // l

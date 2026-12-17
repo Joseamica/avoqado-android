@@ -417,6 +417,13 @@ class OrdersRepository(
                 } else {
                     listaDeLas(null, sinRed) // T12b: un aviso de antes (la búsqueda sin red) no se queda con otra razón
                 }
+            } else if (!append && conBusqueda && _lecturaDelServidorEn.value == null) {
+                // Las filas son las guardadas (abiertas) y lo elegido es otro filtro: nunca bajo él, tampoco si el servidor contestó mal
+                // (hz:6745134d:D3, Codex r6 #2). Abajo se dice que no se cargaron.
+                _orders.value = emptyList()
+                listaConBusqueda = true
+                _hasMore.value = false
+                listaDeLas(null, sinRed = false)
             } else if (!append && _copiaVistaA.value != null) {
                 // T12b (punto 2): lo que se ve ya era «como estaba»; el aviso dice la razón de ESTA lectura (un 5xx no es «Sin conexión»).
                 listaDeLas(_copiaVistaA.value, sinRed)
@@ -457,6 +464,7 @@ class OrdersRepository(
         if (_lecturaDelServidorEn.value == null || (consultaDeLaLista ?: elegida) == elegida) return
         _orders.value = emptyList()
         _lecturaDelServidorEn.value = null
+        listaConBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA // si se va la red: ¿la contestan las guardadas?
         consultaDeLaLista = elegida // una página de la de antes que venga en camino ya no se pega
         _hasMore.value = false
         _isLoading.value = true
@@ -496,6 +504,10 @@ class OrdersRepository(
                 // T12b: un aviso que ya está (la búsqueda sin red) no se pisa, llegue esto antes o después de la lectura.
                 _hasMore.value = false
                 listaDeLas(listaVistaA, sinRed = true)
+            } else if (_avisoDeLaLista.value == TextosDeCuentaSinRed.NO_SE_CARGARON) {
+                // El filtro no se cargó y además se fue la red: se dice, y al volver se pide solo (hz:6745134d:D3, Codex r6 #1).
+                listaDeLas(null, sinRed = true)
+                _avisoDeLaLista.value = TextosDeCuentaSinRed.BUSQUEDA_SIN_RED
             }
         }
         respaldarConLaCopia(principal, actual)
