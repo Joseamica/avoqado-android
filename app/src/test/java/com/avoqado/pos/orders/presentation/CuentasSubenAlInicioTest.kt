@@ -47,6 +47,7 @@ class CuentasSubenAlInicioTest {
 
     private val lecturaEn = MutableStateFlow<Long?>(null)
     private val fallo = MutableStateFlow(false)
+    private val hayMas = MutableStateFlow(true)
     private lateinit var cuentas: OrdersViewModel
 
     private fun pintar() {
@@ -55,6 +56,7 @@ class CuentasSubenAlInicioTest {
             every { isLoading } returns MutableStateFlow(false)
             every { isLoadingMore } returns MutableStateFlow(false)
             every { falloAlCargarMas } returns fallo
+            every { hasMore } returns hayMas
             every { searchText } returns MutableStateFlow("")
             every { statusFilter } returns MutableStateFlow(null)
             every { selectedOrderId } returns MutableStateFlow(null)
@@ -122,6 +124,10 @@ class CuentasSubenAlInicioTest {
         rule.onNodeWithText("Reintentar").performClick()
 
         verify(exactly = 2) { cuentas.loadMore() } // la de llegar al final y la del botón
+
+        hayMas.value = false // se fue la red: se ven las guardadas y no hay más que pedir
+        rule.waitForIdle()
+        rule.onNodeWithText("Reintentar").assertDoesNotExist()
     }
 
     @Test

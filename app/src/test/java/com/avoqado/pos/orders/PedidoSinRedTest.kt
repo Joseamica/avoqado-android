@@ -622,7 +622,7 @@ class PedidoSinRedTest {
     private suspend fun dosPaginasYSoloLaPrimeraEnMemoria(): OrdersRepository {
         val p1 = paginaDe(1, 2, fila("A", creada = "2026-11-10T19:00:00Z"))
         val p2 = paginaDe(2, 2, fila("Z", creada = "2026-11-10T10:00:00Z"))
-        lista = { http(it, 200, if (it.request().url.queryParameter("page") == "2") p2 else p1) }
+        lista = { http(it, 200, if (it.request().url.queryParameter("pageSize") == "40") p2 else p1) }
         val r = repoConRutas()
         r.loadOrders(1, null, null)
         r.loadOrders(2, null, null, append = true)
@@ -689,7 +689,7 @@ class PedidoSinRedTest {
         val entro = CompletableDeferred<Unit>()
         val suelta = CompletableDeferred<Unit>()
         lista = { chain ->
-            if (chain.request().url.queryParameter("page") == "2") {
+            if (chain.request().url.queryParameter("pageSize") == "40") {
                 entro.complete(Unit)
                 runBlocking { suelta.await() }
             }
@@ -713,7 +713,7 @@ class PedidoSinRedTest {
         val entro = CompletableDeferred<Unit>()
         val suelta = CompletableDeferred<Unit>()
         lista = { chain ->
-            if (chain.request().url.queryParameter("page") == "2") {
+            if (chain.request().url.queryParameter("pageSize") == "40") {
                 entro.complete(Unit)
                 runBlocking { suelta.await() }
                 http(chain, 200, paginaDe(2, 2, fila("Z", creada = "2026-11-10T10:00:00Z")))
@@ -1216,7 +1216,7 @@ class PedidoSeAbreAlVolverLaRedTest {
             com.avoqado.pos.orders.data.model.OrderPage(orders = listOf(com.avoqado.pos.orders.data.model.OrderSummary(id)), total = 2, page = n, pageCount = 2))
         val vieja = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.orders.data.model.OrderPage>>()
         io.mockk.coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
-            if (firstArg<Int>() == 2) vieja.await() else pagina(if (thirdArg<String?>() == null) "A" else "Z1", 1)
+            if (secondArg<Int>() == 40) vieja.await() else pagina(if (thirdArg<String?>() == null) "A" else "Z1", 1)
         }
         vm.refreshNow(); runCurrent()
         assertEquals(true, vm.hasMore.value)

@@ -66,7 +66,9 @@
 - **Cuentas · «Abiertas» tocada mientras la lista carga ya enseña sólo las abiertas (ANDROID y WINDOWS, tarjeta hz:6745134d:D3).** Si se
   elegía un filtro o se buscaba con la lista todavía en camino, se quedaban a la vista todas las cuentas hasta jalarla. Ahora, al terminar
   la que venía en camino, se pide sola la que se eligió. Vale igual para Ventas (al terminar una devolución con la lista en
-  camino) e Informes. Además, si otra caja vende mientras se baja en la lista, la app ya no se cierra ni mezcla dos listas. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  camino) e Informes. Además, si otra caja vende mientras se baja en la lista, la app ya no se cierra, ni mezcla dos listas, ni
+  se salta cuentas; al elegir otro filtro no se quedan a la vista las cuentas del anterior; y si el servidor falla al bajar, lo dice con
+  «Reintentar» (hz:e255fb63:D12). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Al entrar otra persona, la venta de la anterior ya no se queda en pantalla (ANDROID y WINDOWS, tarjeta hz:83064746:D3).** Si la hoja de
   «Cambiar usuario» se cerraba justo cuando el PIN ya había pasado, entraba la otra persona pero seguían la pantalla y la venta abierta de la
   anterior. Ahora la pantalla se rehace en cuanto queda instalada la sesión nueva, pase lo que pase con esa hoja o con la pantalla bloqueada.

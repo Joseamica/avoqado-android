@@ -43,10 +43,11 @@ private const val TAG = "🧾 OrdersRepo"
 private const val POR_PAGINA = 20
 
 /**
- * Hasta qué página se relee la lista entera si se movió (200 cuentas en una petición).
- * ponytail: más abajo de eso sólo se quitan las repetidas; si hace falta, el SERVIDOR pagina con marca en vez de por número.
+ * hz:e255fb63:D12: hasta esta página, «Cargar más» pide la lista de corrido, de la primera cuenta hasta ahí (200 en una petición). Las
+ * páginas van por posición: si otra caja cobra o vende en medio, pedir sólo la 2 se salta cuentas o las repite (y repetida cierra la app).
+ * ponytail: más abajo se pide sólo la página, sin repetidas; si hace falta, el SERVIDOR pagina con marca en vez de por número.
  */
-private const val PAGINAS_A_RELEER = 10
+private const val PAGINAS_DE_CORRIDO = 10
 
 /** D22: un pedido que no se pudo abrir porque nadie contestó. Con «Pedidos» a la vista, [com.avoqado.pos.orders.presentation.OrdersViewModel.reabrirAlVolverLaRed] lo vuelve a pedir. */
 internal const val TEXTO_PEDIDO_SIN_RED = "Sin conexión: para ver esta cuenta necesitas internet. Se abre solo al volver la conexión."
@@ -156,9 +157,6 @@ class OrdersRepository(
 
     /** La búsqueda y el filtro que contestan las filas del SERVIDOR a la vista. */
     private var consultaDeLaLista: Pair<String, String?>? = null
-
-    /** Cuántas cuentas contestaban esa consulta al leer su última página: si baja, otra caja cobró o canceló en medio. */
-    private var totalDeLaLista = 0
     private var listaVistaA: Long? = null
 
     private fun ahora(): Long = copia?.ahora?.invoke() ?: System.currentTimeMillis()
@@ -307,6 +305,7 @@ class OrdersRepository(
         val pedida = search?.trim().orEmpty() to status
         fun sigueDeLoQueSeVe() = (consultaDeLaLista ?: pedida) == pedida && page == _currentPage.value + 1
         if (append && !sigueDeLoQueSeVe()) return Result.success(Unit)
+        if (!append) quitarLasDeOtraConsulta(search, status)
         val consulta = if (append) consultaVigente else ++consultaVigente
         _falloAlCargarMas.value = false
         if (append) {
@@ -324,14 +323,12 @@ class OrdersRepository(
         val turno = copia?.abrirLectura()
         // Revisión r1: la copia sólo sin búsqueda ni otro filtro (no es el resultado de lo que se buscó).
         val conBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
-        var result = fetchOrders(page = page, search = search, status = status, enFondo = enFondo)
-        // hz:e255fb63:D12: las páginas van por posición. Si otra caja cobró una de arriba («Abiertas»), todo sube un lugar y la primera de
-        // esta página se quedó en la anterior: nunca se vería. Se relee desde el principio hasta aquí, de una vez.
-        val seMovio = append && page <= PAGINAS_A_RELEER && consulta == consultaVigente && sigueDeLoQueSeVe() &&
-            result.getOrNull()?.let { it.total < totalDeLaLista } == true
-        if (seMovio) {
-            result = fetchOrders(page = 1, pageSize = page * POR_PAGINA, search = search, status = status, enFondo = enFondo)
+        val deCorrido = append && page <= PAGINAS_DE_CORRIDO
+        val result = if (deCorrido) {
+            fetchOrders(page = 1, pageSize = page * POR_PAGINA, search = search, status = status, enFondo = enFondo)
                 .map { it.copy(page = page, pageCount = (it.total + POR_PAGINA - 1) / POR_PAGINA) }
+        } else {
+            fetchOrders(page = page, search = search, status = status, enFondo = enFondo)
         }
         // Codex r6 #2: la lectura lleva la hora en que LLEGÓ la respuesta, no la de después de guardar la copia (su candado y su disco): un
         // «cobrada» que la dueña supo mientras tanto es más nuevo que esta lista.
@@ -354,9 +351,7 @@ class OrdersRepository(
                 return result.map { }
             }
             if (secureStorage.venueId == venueId) {
-                if (seMovio) {
-                    _orders.value = pageData.orders
-                } else if (append) {
+                if (append && !deCorrido) {
                     // Si otra caja vendió en medio, el servidor repite las últimas: una cuenta dos veces en la lista cierra la app.
                     _orders.value = (_orders.value + pageData.orders).distinctBy { it.id }
                 } else {
@@ -368,7 +363,6 @@ class OrdersRepository(
                 }
                 venueDeLaLista = venueId
                 _currentPage.value = pageData.page
-                totalDeLaLista = pageData.total
                 _hasMore.value = pageData.hasMore
                 listaDeLas(null, sinRed = false)
             }
@@ -453,6 +447,27 @@ class OrdersRepository(
         _hasMore.value = false // la copia es todo lo que hay: nada que pedir «más» encima
     }
 
+
+    /**
+     * hz:6745134d:D3: las cuentas de «Todos» no se quedan a la vista bajo «Abiertas» mientras llega lo elegido ni si el servidor falla:
+     * se ve el indicador, como en Ventas y en Square. Lo guardado sin red no se toca: tiene su propia regla (D6/D9).
+     */
+    fun quitarLasDeOtraConsulta(search: String?, status: String?) {
+        val elegida = search?.trim().orEmpty() to status
+        if (_lecturaDelServidorEn.value == null || (consultaDeLaLista ?: elegida) == elegida) return
+        _orders.value = emptyList()
+        _lecturaDelServidorEn.value = null
+        consultaDeLaLista = elegida // una página de la de antes que venga en camino ya no se pega
+        _hasMore.value = false
+        _isLoading.value = true
+        if (!listaEsperaLaRed) listaDeLas(null, sinRed = false)
+    }
+
+    /** La compuerta se saltó la consulta (en su espera tras un fallo): sin filas, se dice; nunca el indicador para siempre. */
+    fun noSePidio() {
+        _isLoading.value = false
+        if (_orders.value.isEmpty() && _avisoDeLaLista.value == null) _avisoDeLaLista.value = TextosDeCuentaSinRed.NO_SE_CARGARON
+    }
 
     /**
      * D9 (hz:e255fb63:D9): la persona eligió «Todos» o «Abiertas», o borró el texto, con la lista SIN RED: se enseñan las guardadas sin

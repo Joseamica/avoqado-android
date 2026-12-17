@@ -88,7 +88,13 @@ class OrdersFiltroSinRedTest {
     /** Lo que contesta el servidor a cada consulta (página, búsqueda, filtro). Por default, nadie contesta. */
     private var contesta: suspend (page: Int, search: String?, status: String?) -> Result<OrderPage> = { _, _, _ -> sinRed }
     private val repository = spyk(OrdersRepository(storage, OkHttpClient(), copia)).also { r ->
-        coEvery { r.fetchOrders(any(), any(), any(), any()) } coAnswers { contesta(firstArg(), thirdArg(), arg(3)) }
+        coEvery { r.fetchOrders(any(), any(), any(), any()) } coAnswers {
+            // «Cargar más» pide de corrido hasta la página N (hz:e255fb63:D12): se arma con lo que ya se veía y lo que contesta la N.
+            val hasta = if (firstArg<Int>() == 1) secondArg<Int>() / 20 else firstArg()
+            contesta(hasta, thirdArg(), arg(3)).map {
+                if (hasta == 1) it else it.copy(orders = (r.orders.value + it.orders).distinctBy { o -> o.id }, total = maxOf(it.total, it.pageCount * 20))
+            }
+        }
     }
 
     private val conectado = MutableStateFlow(true)
@@ -330,13 +336,13 @@ class OrdersFiltroSinRedTest {
         pedidos.setStatusFilter("COMPLETED")
         pedidos.loadMore()
         runCurrent()
-        assertEquals("todavía no llega la primera de «Completados»", listOf("A1"), pedidos.pintadas())
+        assertEquals("todavía no llega la primera de «Completados»", emptyList<String>(), pedidos.pintadas())
 
         completados.complete(Result.failure(Exception("Orders HTTP 503")))
         runCurrent()
         pedidos.loadMore()
         runCurrent()
-        assertEquals("falló: se queda lo de antes, sin mezclar", listOf("A1"), pedidos.pintadas())
+        assertEquals("falló: lo dice, sin mezclar", noSeCargaron, pedidos.lista.value)
 
         contesta = { page, _, _ -> pagina(cuenta("C$page", "COMPLETED", "PAID"), page = page, pageCount = 3) }
         pedidos.manualRefresh()
@@ -422,19 +428,37 @@ class OrdersFiltroSinRedTest {
     }
 
     // hz:e255fb63:D12: las páginas van por posición; si otra caja cobra una de arriba, la 21 se iba a la página ya leída y no salía nunca.
-    @Test fun `si otra caja cobra mientras se baja, no se salta ninguna cuenta`() = runTest {
-        var abiertas = (41 downTo 1).map { cuenta("A$it") }
-        val tamanos = mutableListOf<Int>()
-        coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
-            val page = firstArg<Int>(); val n = secondArg<Int>(); tamanos += n
-            Result.success(OrderPage(abiertas.drop((page - 1) * n).take(n), abiertas.size, page, (abiertas.size + n - 1) / n))
-        }
+    private var abiertas = (41 downTo 1).map { cuenta("A$it") }
+    private fun elServidorPaginaPorPosicion() = coEvery { repository.fetchOrders(any(), any(), any(), any()) } coAnswers {
+        val page = firstArg<Int>(); val n = secondArg<Int>()
+        Result.success(OrderPage(abiertas.drop((page - 1) * n).take(n), abiertas.size, page, (abiertas.size + n - 1) / n))
+    }
+
+    @Test fun `si entran muchas cuentas nuevas mientras se baja, se ven y se puede seguir bajando`() = runTest {
+        elServidorPaginaPorPosicion()
+        var hora = 1L
+        copia.ahora = { ++hora }
         repository.loadOrders(1, null, OPEN_ORDERS_STATUS_FILTER)
-        abiertas = abiertas.filterNot { it.id == "A38" } // otra caja la cobró
+        val leida = repository.lecturaDelServidorEn.value
+        abiertas = (61 downTo 42).map { cuenta("A$it") } + abiertas // justo una página: el último renglón sigue siendo el mismo
         repository.loadOrders(2, null, OPEN_ORDERS_STATUS_FILTER, append = true)
+        assertTrue("con esto la pantalla vuelve a pedir más", repository.lecturaDelServidorEn.value != leida)
+        assertEquals(abiertas.take(40).map { it.id }, repository.orders.value.map { it.id })
+        repository.loadOrders(3, null, OPEN_ORDERS_STATUS_FILTER, append = true)
+        repository.loadOrders(4, null, OPEN_ORDERS_STATUS_FILTER, append = true)
         assertEquals(abiertas.map { it.id }, repository.orders.value.map { it.id })
         assertFalse(repository.hasMore.value)
-        assertEquals("sólo se relee cuando se movió", listOf(20, 20, 40), tamanos)
+    }
+
+    @Test fun `si otra caja cobra mientras se baja, no se salta ninguna cuenta`() = runTest {
+        elServidorPaginaPorPosicion()
+        repository.loadOrders(1, null, OPEN_ORDERS_STATUS_FILTER)
+        // Otra caja cobró una de arriba y se reabrió una vieja: el total queda igual.
+        abiertas = abiertas.filterNot { it.id == "A38" } + cuenta("VIEJA")
+        repository.loadOrders(2, null, OPEN_ORDERS_STATUS_FILTER, append = true)
+        repository.loadOrders(3, null, OPEN_ORDERS_STATUS_FILTER, append = true)
+        assertEquals(abiertas.map { it.id }, repository.orders.value.map { it.id })
+        assertFalse(repository.hasMore.value)
     }
 
     @Test fun `si el servidor falla al cargar mas, se dice y se puede reintentar`() = runTest {
@@ -489,15 +513,72 @@ class OrdersFiltroSinRedTest {
         pedidos.loadMore() // falla sin red y se pone a leer la copia
         runCurrent()
         assertEquals("empezó a leer el disco", true, entro.isCompleted)
-        pedidos.setStatusFilter("COMPLETED") // contesta 503 antes de que termine la lectura: se queda lo que se veía
+        pedidos.setStatusFilter("COMPLETED") // contesta 503 antes de que termine la lectura
         runCurrent()
         val antes = pedidos.lista.value
         soltar.complete(Unit)
         runCurrent()
 
         assertEquals("con red, nunca «Sin conexión…» por culpa de la vieja", antes, pedidos.lista.value)
-        assertEquals(listOf("A1"), pedidos.pintadas())
-        assertEquals(true, pedidos.hasMore.value)
+        assertEquals(noSeCargaron, pedidos.lista.value)
+    }
+
+    private val noSeCargaron = ListaDePedidos(emptyList(), TextosDeCuentaSinRed.NO_SE_CARGARON)
+
+    // Square (visto 16-dic) y Ventas: al elegir otro filtro no se quedan las filas del anterior; sale el indicador.
+    @Test fun `al elegir otro filtro no se ven las del anterior mientras llega ni si ya venia otra en camino`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("PAGADA")) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        val todos = CompletableDeferred<Result<OrderPage>>()
+        val abiertas = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, _, status -> if (status == null) todos.await() else abiertas.await() }
+        pedidos.manualRefresh() // «Todos» en camino
+        runCurrent()
+        assertEquals("recargar lo mismo no quita nada", listOf("PAGADA"), pedidos.pintadas())
+
+        pedidos.setStatusFilter(OPEN_ORDERS_STATUS_FILTER)
+        runCurrent()
+        assertEquals(emptyList<String>(), pedidos.pintadas())
+        assertTrue(pedidos.isLoading.value)
+
+        todos.complete(pagina(cuenta("PAGADA"))) // llega la de antes
+        runCurrent()
+        assertEquals(emptyList<String>(), pedidos.pintadas())
+        assertTrue(pedidos.isLoading.value)
+
+        abiertas.complete(pagina(cuenta("ABIERTA")))
+        runCurrent()
+        assertEquals(listOf("ABIERTA"), pedidos.pintadas())
+        assertFalse(pedidos.isLoading.value)
+    }
+
+    @Test fun `si el filtro elegido falla en el servidor lo dice, sin las del anterior ni el indicador para siempre`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("PAGADA")) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        contesta = { _, _, _ -> Result.failure(Exception("Orders HTTP 500")) }
+        pedidos.setStatusFilter(OPEN_ORDERS_STATUS_FILTER)
+        runCurrent()
+        assertEquals(noSeCargaron, pedidos.lista.value)
+        assertFalse(pedidos.isLoading.value)
+    }
+
+    @Test fun `si la compuerta se salta la consulta tras un fallo, no se queda el indicador`() = runTest {
+        contesta = { _, _, _ -> pagina(cuenta("PAGADA")) }
+        val pedidos = vm()
+        pedidos.autoRefresh()
+        runCurrent()
+        contesta = { _, _, _ -> Result.failure(Exception("Orders HTTP 500")) }
+        pedidos.manualRefresh() // falla: se queda lo que se veía y la compuerta espera
+        runCurrent()
+        assertEquals(listOf("PAGADA"), pedidos.pintadas())
+        pedidos.setStatusFilter(OPEN_ORDERS_STATUS_FILTER)
+        runCurrent()
+        assertEquals(noSeCargaron, pedidos.lista.value)
+        assertFalse(pedidos.isLoading.value)
     }
 
     // Codex código r8 #2: una segunda página que ya viajaba no se pega a las guardadas.

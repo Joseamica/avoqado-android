@@ -22,6 +22,7 @@ import com.avoqado.pos.core.domain.refresh.Necesidad
 import com.avoqado.pos.core.domain.refresh.RecargaSola
 import com.avoqado.pos.core.domain.refresh.RelojDeRecarga
 import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
+import com.avoqado.pos.core.domain.refresh.RefreshOutcome
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.aCentavos
 import com.avoqado.pos.orders.data.Lectura
@@ -341,7 +342,9 @@ class OrdersViewModel @Inject constructor(
     fun invalidateAndRefresh() {
         gate.invalidate()
         viewModelScope.launch {
-            gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            repository.quitarLasDeOtraConsulta(_searchText.value, _statusFilter.value)
+            val salida = gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            if (salida == RefreshOutcome.SkippedCooldown) repository.noSePidio()
         }
     }
 

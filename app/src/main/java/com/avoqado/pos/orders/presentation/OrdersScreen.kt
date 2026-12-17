@@ -418,6 +418,7 @@ internal fun OrderListView(
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
     val falloAlCargarMas by viewModel.falloAlCargarMas.collectAsState()
+    val hasMore by viewModel.hasMore.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val statusFilter by viewModel.statusFilter.collectAsState()
     val selectedOrderId by viewModel.selectedOrderId.collectAsState()
@@ -538,7 +539,7 @@ internal fun OrderListView(
                         }
                     }
 
-                    if (falloAlCargarMas) {
+                    if (falloAlCargarMas && hasMore) { // sin red ya no hay más que pedir: un botón que no hace nada, no
                         item(key = "fallo_al_cargar_mas") {
                             Row(
                                 modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm),
