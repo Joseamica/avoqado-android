@@ -48,6 +48,8 @@ fun OpenDrawerSheet(
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Mientras abre, [onDismiss] se niega: sin esto «atrás» la escondía sin cerrarla y un error quedaba invisible (hz:7bbc2870:D1).
+        alAtras = onDismiss,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(
