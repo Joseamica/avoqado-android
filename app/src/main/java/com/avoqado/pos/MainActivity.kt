@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -180,6 +182,7 @@ class MainActivity : FragmentActivity() {
         // tarea y recrea la Activity, y si por lo que sea no se mueve, la caja
         // sigue siendo usable donde está.
         cashierGuard.enforce(this)
+        atrasNoCierraLaCaja()
         enableEdgeToEdge()
         hideNavigationBar()
         setContent {
@@ -269,6 +272,17 @@ class MainActivity : FragmentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
+    }
+}
+
+/**
+ * «Atrás» en la pestaña de inicio manda la caja al fondo, nunca la cierra: cerrarla borra la venta a medias (hz:7bbc2870:D1).
+ * Android 12+ ya lo hace si se abrió desde su ícono; Android 11 o menor, o abierta al conectar una impresora USB, la cerraba.
+ * Una segunda ventana encima de la caja sí se cierra. Se registra en `onCreate`, antes que todo: cualquier otro «atrás» va primero.
+ */
+internal fun ComponentActivity.atrasNoCierraLaCaja() {
+    onBackPressedDispatcher.addCallback(this) {
+        if (isTaskRoot) moveTaskToBack(true) else finish()
     }
 }
 
