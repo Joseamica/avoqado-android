@@ -102,7 +102,8 @@ class LectorDePistola(
             val codigo = texto.toString().trim()
             // «Buscar» puede seguir marcado detrás de una ventana con su propio campo: si no cambió, las letras no cayeron en él.
             val seEscribio = buscar?.let { it.texto() != antes } ?: false
-            if (retenidas.isEmpty() && !seEscribio || !seguida || codigo.length < largoMinimo) {
+            // En «Buscar» persona y pistola son el mismo teclado: una palabra corta tecleada muy rápido con su Enter no es un disparo (r3 #1).
+            if (retenidas.isEmpty() && !seEscribio || !seguida || codigo.length < if (seEscribio) LARGO_EN_BUSCAR else largoMinimo) {
                 soltar()
                 return false
             }
@@ -185,6 +186,8 @@ class LectorDePistola(
 
     private companion object {
         val FINALES = setOf('\n', '\r', '\t')
+        // ponytail: un código de 4 o 5 con el cursor en «Buscar» se queda como búsqueda (sale de resultado); subirlo si un negocio los usa.
+        const val LARGO_EN_BUSCAR = 6
         val MODIFICADORES = setOf(
             KeyEvent.VK_SHIFT, KeyEvent.VK_CONTROL, KeyEvent.VK_ALT, KeyEvent.VK_ALT_GRAPH, KeyEvent.VK_META,
             KeyEvent.VK_WINDOWS, KeyEvent.VK_CAPS_LOCK, KeyEvent.VK_NUM_LOCK,
@@ -199,6 +202,13 @@ fun emisorDelBus(bus: LectorHidBus): (String) -> Unit {
     // sin llegar al cobro.
     return { bus.recibirDelLectorIntegrado(it) }
 }
+
+/**
+ * Qué «Buscar» vigila el lector: el que tiene el cursor, sólo con la pantalla principal enfocada. Con una ventana encima (un diálogo, una
+ * hoja) las teclas son de ella y el lector se porta como antes; con la caja tapada, sólo existe el PIN (Codex r3 #4). PURA.
+ */
+internal fun buscadorParaElLector(tapada: Boolean, capaEncima: Boolean, actual: BuscadorConElCursor.Campo?): BuscadorConElCursor.Campo? =
+    actual.takeUnless { tapada || capaEncima }
 
 /**
  * A qué ventana le toca el teclado físico: con la caja tapada, sólo a la del candado (la cajera teclea su PIN, hz:4e87da3e:D12); sin
@@ -245,9 +255,9 @@ object PistolaDeLaVentana {
             // se tira. hz:4e87da3e:D12: lo del candado pasa por el lector, que separa la pistola (se tira) de la persona (al PIN).
             if (!leToca(e, ventana)) return@KeyEventDispatcher tapada
             val origen = e.component
-            // inputMethodRequests != null = un campo de Compose escribiendo. En la caja, además, que esté en la capa de arriba.
-            val escribiendo = origen.inputMethodRequests != null && (tapada || TecladoDeLaVentana.escribiendo())
-            runCatching { lector.procesar(e, escribiendo, BuscadorConElCursor.actual.takeUnless { tapada }) }
+            // inputMethodRequests != null = un campo de Compose escribiendo (lo mismo que lee TecladoDeLaVentana).
+            val buscador = buscadorParaElLector(tapada, TecladoDeLaVentana.capaEnfocada() != null, BuscadorConElCursor.actual)
+            runCatching { lector.procesar(e, escribiendo = origen.inputMethodRequests != null, buscador) }
                 .onFailure { Log.w("Lector", "El lector de pistola falló; la tecla sigue su camino", it) }
                 .getOrDefault(false)
         }.also(focos::addKeyEventDispatcher)

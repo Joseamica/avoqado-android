@@ -1,11 +1,14 @@
 package com.avoqado.pos.escritorio.teclado
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.ImageComposeScene
 import androidx.compose.ui.InternalComposeUiApi
@@ -15,6 +18,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.unit.Density
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.SearchPillField
+import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
 import com.avoqado.pos.pos.presentation.scanner.avisaAlLectorDeWindows
 import java.awt.event.KeyEvent
@@ -28,6 +32,7 @@ import kotlin.test.assertNull
 class PistolaEnBuscarEnLaEscenaTest {
     private var consulta by mutableStateOf("")
     private var abierto by mutableStateOf(true)
+    private var aviso by mutableStateOf(false)
     private val codigos = mutableListOf<String>()
     private val origen = object : java.awt.Component() {}
     private val buscador = FocusRequester()
@@ -44,6 +49,7 @@ class PistolaEnBuscarEnLaEscenaTest {
                             textFieldModifier = Modifier.focusRequester(buscador).avisaAlLectorDeWindows({ consulta }, { consulta = it }),
                         )
                         SearchPillField(query = "", onQueryChange = {}, placeholder = "Buscar cliente", textFieldModifier = Modifier.focusRequester(otro))
+                        if (aviso) VentanaDeAviso(pasajero = true, alCerrar = { aviso = false }) { Text("Producto sin existencias") }
                     }
                 }
             }
@@ -59,7 +65,11 @@ class PistolaEnBuscarEnLaEscenaTest {
         } finally { escena.close() }
     }
 
-    private fun ImageComposeScene.cuadro() { ms += 16; render(ms * 1_000_000) }
+    // Como en la ventana, donde todo corre en el hilo de Swing: lo escrito por fuera de la escena se avisa antes de pintar. Sin esto, el
+    // aviso lo manda otro hilo y a veces llegaba tarde (la prueba fallaba 1 de cada varias corridas).
+    private fun ImageComposeScene.pintar() { Snapshot.sendApplyNotifications(); render(ms * 1_000_000) }
+
+    private fun ImageComposeScene.cuadro() { ms += 16; pintar() }
 
     /** Como llega a la ventana: primero el lector y, si no se la queda, Compose. [cadaCuantas] teclas se vuelve a pintar (0 = PC lenta). */
     private fun ImageComposeScene.teclear(lector: LectorDePistola, texto: String, cadaMs: Long, cadaCuantas: Int = 1) {
@@ -71,7 +81,7 @@ class PistolaEnBuscarEnLaEscenaTest {
                 KeyEvent(origen, KeyEvent.KEY_RELEASED, ms + 1, 0, vk, c),
             ).forEach { if (!lector.procesar(it, true, BuscadorConElCursor.actual)) sendKeyEvent(teclaDeCompose(it)) }
             ms += cadaMs
-            if (cadaCuantas > 0 && (i + 1) % cadaCuantas == 0) render(ms * 1_000_000)
+            if (cadaCuantas > 0 && (i + 1) % cadaCuantas == 0) pintar()
         }
     }
 
@@ -97,5 +107,41 @@ class PistolaEnBuscarEnLaEscenaTest {
         assertNotNull(BuscadorConElCursor.actual)
         abierto = false; cuadro(); cuadro()
         assertNull(BuscadorConElCursor.actual, "al cerrar «Buscar» no queda nadie")
+    }
+
+    // Codex r3 #4 y #6: el aviso que se quita solo no se queda con el teclado (como en ANDROID). Con él encima, la persona sigue escribiendo
+    // en «Buscar» y el disparo entra; antes era otra capa con el foco y las teclas caían en él.
+    @Test fun `P1 con el aviso encima la persona sigue escribiendo y el disparo entra`() {
+        consulta = ""; codigos.clear(); aviso = false
+        conBuscar { lector ->
+            teclear(lector, "agua", cadaMs = 120)
+            aviso = true; cuadro(); cuadro()
+            teclear(lector, "bebidas003\n", cadaMs = 8)
+            cuadro()
+            assertEquals(listOf("bebidas003"), codigos)
+            assertEquals("agua", consulta, "con el aviso encima")
+            teclear(lector, " mineral", cadaMs = 120)
+            assertEquals("agua mineral", consulta)
+        }
+    }
+
+    /** Sin el foco, el aviso tiene que seguir tapando: el clic que lo quita no aprieta lo de abajo («Cobrar»). */
+    @Test fun `tocar fuera del aviso lo quita y no aprieta lo de abajo`() {
+        var cerrado = 0
+        var abajo = 0
+        val escena = ImageComposeScene(600, 300, Density(1f)) {
+            MaterialTheme {
+                androidx.compose.material3.Button(onClick = { abajo++ }, modifier = Modifier.fillMaxSize()) { Text("Cobrar") }
+                VentanaDeAviso(pasajero = true, alCerrar = { cerrado++ }) { Text("Producto sin existencias") }
+            }
+        }
+        try {
+            repeat(3) { escena.cuadro() }
+            listOf(androidx.compose.ui.input.pointer.PointerEventType.Press, androidx.compose.ui.input.pointer.PointerEventType.Release).forEach {
+                escena.sendPointerEvent(it, androidx.compose.ui.geometry.Offset(10f, 10f), timeMillis = ms); ms += 50; escena.cuadro()
+            }
+            escena.cuadro()
+            assertEquals(1 to 0, cerrado to abajo, "(veces que se cerró, veces que se apretó «Cobrar»)")
+        } finally { escena.close() }
     }
 }

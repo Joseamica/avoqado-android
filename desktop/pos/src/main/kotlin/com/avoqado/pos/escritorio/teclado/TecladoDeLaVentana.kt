@@ -126,12 +126,6 @@ object TecladoDeLaVentana {
         }
     }
 
-    /**
-     * Para la pistola: ¿lo que se teclee AHORA cae en un campo? Con un aviso encima el campo de atrás sigue en sesión, pero las teclas ya
-     * son del aviso (hz:bddf63f4:D1). Una sesión que [revisar] todavía no ve (cada 100 ms) cuenta como escribiendo.
-     */
-    fun escribiendo(): Boolean = lienzo?.inputMethodRequests.let { it != null && (it !== sesionPrevia || entradaActiva()) }
-
     /** Hay un campo escribiendo Y está en la capa de arriba (un diálogo encima lo deja detrás: no se reabre por él). */
     private fun entradaActiva() = lienzo?.inputMethodRequests != null && capaEnfocada() === capaDeLaSesion
 

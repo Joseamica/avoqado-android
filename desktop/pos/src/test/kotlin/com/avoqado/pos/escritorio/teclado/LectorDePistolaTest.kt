@@ -380,6 +380,29 @@ class LectorDePistolaTest {
         }
     }
 
+    // Codex r3 #1: en «Buscar» pistola y persona son el mismo teclado. Una palabra corta tecleada muy rápido con su Enter no es un disparo.
+    @Test fun `P1 en Buscar una palabra corta tecleada muy rapido con su Enter se queda escrita`() {
+        for (texto in listOf("coca", "12345")) {
+            codigos.clear(); reenviadas.clear(); buscar = ""
+            teclear(persona(texto, cadaMs = 20, enterMs = 20, shiftPorLetra = false, desdeMs = 1_000L).second)
+            assertTrue(codigos.isEmpty(), texto)
+            assertEquals(texto, buscar)
+        }
+    }
+
+    @Test fun `en Buscar un codigo de seis o mas se lee`() {
+        buscar = "agua"
+        teclear(pistola("123456", desdeMs = 1_000))
+        assertEquals(listOf("123456"), codigos)
+        assertEquals("agua", buscar)
+    }
+
+    @Test fun `con la caja tapada o una ventana encima no se vigila Buscar`() {
+        assertEquals(campoDeBuscar, buscadorParaElLector(tapada = false, capaEncima = false, actual = campoDeBuscar))
+        assertEquals(null, buscadorParaElLector(tapada = true, capaEncima = false, actual = campoDeBuscar))
+        assertEquals(null, buscadorParaElLector(tapada = false, capaEncima = true, actual = campoDeBuscar))
+    }
+
     @Test fun `P1 si las letras cayeron en otro campo el lector no se las queda`() {
         // «Buscar» quedó marcado detrás de una ventana con su propio campo (un vale, un PIN): ahí la pistola teclea, con su Enter.
         buscar = "agua"
