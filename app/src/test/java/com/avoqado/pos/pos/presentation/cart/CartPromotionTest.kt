@@ -91,7 +91,11 @@ class CartPromotionTest {
         )
     }
 
-    internal fun createViewModel(repo: SavedCartsRepository = savedCartsRepository, staff: StaffRepository = staffRepository): CartViewModel = CartViewModel(
+    internal fun createViewModel(
+        repo: SavedCartsRepository = savedCartsRepository,
+        staff: StaffRepository = staffRepository,
+        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
+    ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
         savedCartsRepository = repo,
@@ -108,6 +112,7 @@ class CartPromotionTest {
         customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
         areaTicketRepository = areaTicketRepository,
         walletScanRepository = mockk(relaxed = true),
+        terminalPaymentService = terminal,
     )
 
     // MARK: - Fixtures

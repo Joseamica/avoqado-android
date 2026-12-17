@@ -437,6 +437,43 @@ class CarritoGuardadoDurableTest {
         assertEquals(Restauracion.PideConfirmacion(1_000L), vm.restoreSavedCart(repo.savedCarts.value.single()))
     }
 
+    @Test
+    fun `D5 cobrar un carrito en duda pregunta primero y encuentra lo aprobado tarde`() = kotlinx.coroutines.test.runTest {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = CartPromotionTest().apply { setup() }.createViewModel(repo, terminal = terminal)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        assertFalse("sin duda no hay espera", vm.tieneCobroEnDuda())
+        io.mockk.every { terminal.hayDudaDe(vm.renglones()) } returns true
+        io.mockk.coEvery { terminal.revisarDudasDe(vm.renglones()) } answers { repo.marcarCobrados(vm.renglones(), enMs = 1_000L); Unit }
+        assertTrue(vm.tieneCobroEnDuda())
+        vm.revisarCobroEnDuda()
+        assertEquals(1_000L, vm.yaCobradoConTarjeta())
+    }
+
+    @Test
+    fun `D5 con el SERVIDOR mudo la caja espera 5 segundos y no mas`() = kotlinx.coroutines.test.runTest {
+        val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        io.mockk.coEvery { terminal.revisarDudasDe(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        val vm = CartPromotionTest().apply { setup() }.createViewModel(SavedCartsRepository(PrefsDeDosCapas().context), terminal = terminal)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        vm.revisarCobroEnDuda()
+        assertEquals(5_000L, testScheduler.currentTime)
+        assertNull(vm.yaCobradoConTarjeta())
+    }
+
+    @Test
+    fun `D5 al abrir Carritos guardados se pregunta por los que siguen en duda`() {
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val vm = CartPromotionTest().apply { setup() }.createViewModel(repo, terminal = terminal)
+        vm.addCustomAmount(name = "Agua", amountCents = 2500)
+        val renglones = vm.renglones()
+        assertTrue(vm.saveCurrentCart())
+        vm.revisarCarritosEnDuda()
+        io.mockk.coVerify(exactly = 1) { terminal.revisarDudasDe(renglones) }
+    }
+
     /** Estática a propósito, como la de arriba: la puerta común revisa lo ya cobrado ANTES de armar el cobro. */
     @Test
     fun `D5 la puerta comun del cobro revisa lo ya pagado con tarjeta`() {
@@ -445,5 +482,6 @@ class CarritoGuardadoDurableTest {
         val guarda = cuerpo.indexOf("yaCobradoConTarjeta()")
         assertTrue("falta la guarda en proceedToPayment", guarda >= 0)
         assertTrue(guarda < cuerpo.indexOf("prepararCobroDelCarritoGuardado()"))
+        assertTrue("primero se pregunta por la duda", cuerpo.indexOf("tieneCobroEnDuda()") in 0 until guarda)
     }
 }

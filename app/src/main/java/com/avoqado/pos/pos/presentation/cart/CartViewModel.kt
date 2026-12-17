@@ -1052,6 +1052,8 @@ class CartViewModel @Inject constructor(
     private val tableServiceRepository: com.avoqado.pos.tables.data.TableServiceRepository? = null,
     /** D39 (atajo): la cuenta que se abre en Más › Pedidos con «Recompensas». Default para las pruebas que no lo usan. */
     private val puertaDeRecompensas: PuertaDeRecompensas? = null,
+    /** hz:83064746:D5: a quién preguntarle por un cobro con tarjeta en duda. Default para las pruebas que no lo usan. */
+    private val terminalPaymentService: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
 ) : ViewModel() {
 
     /**
@@ -4340,7 +4342,28 @@ class CartViewModel @Inject constructor(
     /** hz:83064746:D5: a qué hora salió el cobro con tarjeta que ya pagó algo de este carrito (aprobado tarde). null = se puede cobrar. */
     fun yaCobradoConTarjeta(): Long? =
         if (hayVentaAMedias()) null // lo que falta de una venta partida sigue en SU orden: ahí manda el pendiente de esa orden
-        else savedCartsRepository.cobradoEn(_cartState.value.items.map { it.id })
+        else savedCartsRepository.cobradoEn(renglonesEnPantalla())
+
+    private fun renglonesEnPantalla() = _cartState.value.items.map { it.id }.toSet()
+
+    /** hz:83064746:D5: la tarjeta de este carrito sigue sin respuesta: antes de abrir otro cobro se pregunta ([revisarCobroEnDuda]). */
+    fun tieneCobroEnDuda(): Boolean = !hayVentaAMedias() && terminalPaymentService?.hayDudaDe(renglonesEnPantalla()) == true
+
+    /**
+     * Pregunta y espera hasta 5 s; después la consulta sigue sola y su respuesta queda guardada. Sin respuesta la caja deja cobrar, como
+     * siempre: la cajera ya vio «¿Se cobró esta venta?» al salir de ese cobro.
+     */
+    suspend fun revisarCobroEnDuda() {
+        val consulta = preguntarPor(renglonesEnPantalla())
+        kotlinx.coroutines.withTimeoutOrNull(5_000) { consulta.join() }
+    }
+
+    /** Al abrir «Carritos guardados»: el que la tarjeta ya pagó lo dice en su tarjeta sin que nadie toque nada. */
+    fun revisarCarritosEnDuda() {
+        preguntarPor(savedCarts.value.flatMap { c -> c.items.mapNotNull { it.lineId } }.toSet())
+    }
+
+    private fun preguntarPor(renglones: Set<String>) = viewModelScope.launch { terminalPaymentService?.revisarDudasDe(renglones) }
 
     fun restoreSavedCart(savedCart: SavedCart, confirmado: Boolean = false): Restauracion {
         if (cobroLoImpide()) return Restauracion.CobroAbierto

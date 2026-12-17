@@ -471,6 +471,21 @@ class TerminalPaymentService @Inject constructor(
     private val revisadoEn = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val turnoDeRevision = java.util.concurrent.atomic.AtomicLong()
 
+    private fun dudasDe(renglones: Set<String>): List<String> = vigentes()
+        .filter { !it.cobrado && PendientesDeTarjeta.renglones(it.contexto).any(renglones::contains) }.map { it.requestId }
+
+    /** hz:83064746:D5: ¿algún cobro con tarjeta de estos [renglones] del carrito sigue sin respuesta? */
+    fun hayDudaDe(renglones: Set<String>): Boolean = dudasDe(renglones).isNotEmpty()
+
+    /**
+     * 🔴 DINERO. hz:83064746:D5: le pregunta al SERVIDOR cómo terminaron esos cobros, ANTES de volver a cobrar esos renglones. Quien salió con
+     * «queda pendiente» ya no tiene pantalla que pregunte: sin esto la caja no se enteraba de que la terminal aprobó y ofrecía cobrar
+     * otra vez en efectivo (visto en la tableta, 17-dic). Lo que sí pasó marca su carrito; lo que no, se suelta; sin respuesta, sigue en duda.
+     */
+    suspend fun revisarDudasDe(renglones: Set<String>): Unit = kotlinx.coroutines.coroutineScope {
+        dudasDe(renglones).forEach { launch { resolveOutcome(it, enSegundoPlano = true) } }
+    }
+
     /**
      * H6 (Codex, 26-sep): hasta [cuantos] pendientes para la revisión de fondo — los consultados hace más tiempo primero
      * (nunca = primero; empate, el más nuevo, como antes). Tomaba siempre los 3 más nuevos, y el 4º no tenía turno mientras

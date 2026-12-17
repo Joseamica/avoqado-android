@@ -1620,6 +1620,7 @@ private fun SavedCartsSubView(
     onBack: () -> Unit,
 ) {
     val savedCarts by cartViewModel.savedCarts.collectAsState()
+    LaunchedEffect(Unit) { cartViewModel.revisarCarritosEnDuda() }
     var confirmarRestauracion by remember { mutableStateOf<SavedCart?>(null) }
     // Por qué no se puede restaurar (vales con abono, o una copia ya dejada para pagar después); null = nada que decir.
     var restauracionBloqueada by remember { mutableStateOf<String?>(null) }

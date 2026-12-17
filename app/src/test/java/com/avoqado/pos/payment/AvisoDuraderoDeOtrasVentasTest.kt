@@ -808,6 +808,35 @@ class AvisoDuraderoDeOtrasVentasTest {
     }
 
     @Test
+    fun `D5 antes de volver a cobrar se le pregunta al SERVIDOR por la duda de ESE carrito`() = runTest {
+        conCarritos().mandar()
+        val id = postsEnviados.single()
+        consultados.clear()
+        val tras = conCarritos() // la app se reinició: nadie ha vuelto a preguntar
+
+        assertFalse("otro carrito no tiene dudas", tras.hayDudaDe(setOf("linea-9")))
+        tras.revisarDudasDe(setOf("linea-9"))
+        assertTrue(consultados.isEmpty())
+
+        estados[id] = cobrado("pay-1") // la terminal aprobó con la caja ya en otra pantalla
+        assertTrue(tras.hayDudaDe(setOf("linea-2")))
+        tras.revisarDudasDe(setOf("linea-2"))
+
+        io.mockk.verify(exactly = 1) { carritos.marcarCobrados(setOf("linea-1", "linea-2"), any()) }
+        assertFalse("ya consta: no se vuelve a preguntar", tras.hayDudaDe(setOf("linea-2")))
+    }
+
+    @Test
+    fun `D5 sin red la duda sigue guardada y preguntar no truena`() = runTest {
+        val s = conCarritos()
+        s.mandar()
+        sinRed = true
+        s.revisarDudasDe(setOf("linea-1"))
+        assertTrue(s.hayDudaDe(setOf("linea-1")))
+        io.mockk.verify(exactly = 0) { carritos.marcarCobrados(any(), any()) }
+    }
+
+    @Test
     fun `D5 los renglones son de un solo envio`() = runTest {
         val s = conCarritos()
         s.mandar()

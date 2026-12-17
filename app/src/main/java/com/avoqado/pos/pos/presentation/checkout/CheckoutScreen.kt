@@ -542,6 +542,8 @@ fun CheckoutScreen(
     var showPayLaterSuccessToast by remember { mutableStateOf(false) }
     var reopenPayLaterToken by remember { mutableIntStateOf(0) }
     val checkoutScope = rememberCoroutineScope()
+    // hz:83064746:D5: la consulta de «¿la tarjeta ya pagó esta venta?» antes de volver a cobrarla; null = no hay.
+    var revisionDelCobroAnterior by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val context = LocalContext.current
     val customersViewModel: CustomersViewModel = hiltViewModel()
     val pdfDocumentLauncher = rememberLauncherForActivityResult(
@@ -645,7 +647,7 @@ fun CheckoutScreen(
      * siguiente recomposición: se cobraría sin el producto aceptado y `clearCart()`
      * lo borraría después — el negocio regala el producto y la orden ni lo registra.
      */
-    fun proceedToPayment(cart: CartState = cartViewModel.cartState.value) {
+    fun proceedToPayment(cart: CartState = cartViewModel.cartState.value, dudaRevisada: Boolean = false) {
         // D9: con el cobro ya abierto no se vuelve a fotografiar la venta (p. ej. «¿Algo más?» que sigue montado tras «Dividir»).
         if (cartViewModel.cobroAbierto) return
         // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se cobra (botón, F12, upsell, dividir).
@@ -671,7 +673,18 @@ fun CheckoutScreen(
         // 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3b: un premio combo sin su importe del SERVIDOR no abre el cobro: el carrito lo cotiza
         // (una sola vez aunque toquen dos) y la cajera vuelve a tocar con el total nuevo. Va al final para cotizar la venta ya completa.
         if (!isTablePaying && cartViewModel.comboDetieneElCobro()) return
-        // 🔴 DINERO. hz:83064746:D5: la tarjeta de esta venta se aprobó tarde. Cobrarla otra vez sería un doble cargo.
+        // 🔴 DINERO. hz:83064746:D5: la tarjeta de esta venta quedó sin respuesta: primero se le pregunta al SERVIDOR cómo terminó.
+        if (revisionDelCobroAnterior != null) return
+        if (!isTablePaying && !dudaRevisada && cartViewModel.tieneCobroEnDuda()) {
+            // LAZY: se anota antes de que corra, o una que terminara al instante dejaría el aviso puesto.
+            revisionDelCobroAnterior = checkoutScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                cartViewModel.revisarCobroEnDuda()
+                revisionDelCobroAnterior = null
+                proceedToPayment(dudaRevisada = true)
+            }.also { it.start() }
+            return
+        }
+        // Se aprobó tarde. Cobrarla otra vez sería un doble cargo.
         if (!isTablePaying) cartViewModel.yaCobradoConTarjeta()?.let {
             savedCartError = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(it) + " Para vender lo mismo otra vez, vacía el carrito."
             return
@@ -2889,6 +2902,16 @@ fun CheckoutScreen(
     savedCartError?.let { message ->
         AvoqadoDialog(title = "Carrito guardado", description = message, onDismiss = { savedCartError = null },
             actionButton = { PrimaryButton(text = "Entendido", onClick = { savedCartError = null }, fullWidth = true) }) {}
+    }
+
+    revisionDelCobroAnterior?.let { consulta ->
+        // Cerrarlo es no cobrar: se queda el carrito como estaba.
+        AvoqadoDialog(
+            title = "Revisando el cobro anterior…",
+            description = "Esta venta ya se mandó a la terminal. Vemos si la tarjeta la pagó.",
+            dismissOnClickOutside = false,
+            onDismiss = { consulta.cancel(); revisionDelCobroAnterior = null },
+        ) {}
     }
 
     payLaterError?.let { message ->
