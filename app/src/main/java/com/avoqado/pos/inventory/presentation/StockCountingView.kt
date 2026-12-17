@@ -218,13 +218,13 @@ fun StockCountingView(
                         onAddItems = { showAddPopup = true },
                         isCycle = activeCountType == StockCountType.CYCLE,
                         puedeEditar = !soloConsulta,
-                        stockSuggestions = if (soloConsulta || searchText.isBlank()) emptyList()
-                        else (stockItems + countableRawMaterials).filter { stock ->
-                            stock.id !in countItems.map { it.productId } && (
-                                stock.name.contains(searchText, ignoreCase = true) ||
-                                    (stock.sku?.contains(searchText, ignoreCase = true) == true)
-                                )
-                        }.take(10),
+                        stockSuggestions = if (soloConsulta) emptyList()
+                        else sugerenciasDelConteo(
+                            catalogo = stockItems,
+                            insumos = countableRawMaterials,
+                            yaEnElConteo = countItems.map { it.productId }.toSet(),
+                            texto = searchText,
+                        ),
                         onAddSuggestion = { stock ->
                             viewModel.addItemsToCycleCount(listOf(stock))
                             searchText = ""
@@ -592,6 +592,30 @@ fun StockCountingView(
  * `Color.White` sobre `Warning` es el patron ya establecido en el repo para esta banda
  * (`QuarantineSheet.kt:317`); hoy no hay token `OnWarning` en el tema.
  */
+/**
+ * Lo que el buscador del conteo ofrece con «Agregar al conteo».
+ *
+ * Sólo lo que se puede contar físicamente, igual que «Agregar artículos»: un artículo por RECETA no
+ * tiene existencia propia y el server lo descarta al guardar el conteo (`inventoryMethod != RECIPE`).
+ * Ofrecerlo aquí hacía que el encargado lo contara y al confirmar no se ajustara nada. Para esos
+ * artículos se cuentan sus insumos, que sí salen en esta lista.
+ */
+internal fun sugerenciasDelConteo(
+    catalogo: List<StockItem>,
+    insumos: List<StockItem>,
+    yaEnElConteo: Set<String>,
+    texto: String,
+): List<StockItem> {
+    if (texto.isBlank()) return emptyList()
+    // El mismo filtro que «Agregar artículos»: lo del catálogo, sólo si se cuenta; los insumos, siempre.
+    return (catalogo.filter { it.isCountable } + insumos).filter { stock ->
+        stock.id !in yaEnElConteo && (
+            stock.name.contains(texto, ignoreCase = true) ||
+                (stock.sku?.contains(texto, ignoreCase = true) == true)
+            )
+    }.take(10)
+}
+
 @Composable
 internal fun BandaDeAvisoDeConteo(texto: String) {
     Box(
