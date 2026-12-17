@@ -504,7 +504,7 @@ fun CheckoutScreen(
         if (showCustomersSheet || showPaymentFlow) return@LaunchedEffect
         selectedCustomer?.id?.let { sellosViewModel.cargar(it, enElCarrito = true) } ?: sellosViewModel.olvidarCliente()
     }
-    var showSplitPayment by remember { mutableStateOf(false) }
+    var showSplitPayment by rememberSaveable { mutableStateOf(false) }
     // "Dividir la cuenta" from the table panel: auto-open the split sheet once
     // on arrival (flag consumed so re-compositions don't re-open it).
     LaunchedEffect(tableSessionActive?.openSplitOnArrival) {
@@ -2504,6 +2504,7 @@ fun CheckoutScreen(
                         cambiosDePrecio = completion.cambiosDePrecio,
                         descuentoDeCuentaCongelado = completion.descuentoDeCuentaCongelado,
                         saldoDelServidor = completion.saldoDelServidor,
+                        personasQueFaltan = completion.personasQueFaltan,
                     )
                     if (!cobro.aplicadoAlCarritoActual) return@PaymentFlowScreen
                     when (cobro.rama) {
@@ -2717,6 +2718,7 @@ fun CheckoutScreen(
             // siquiera — corregido el mismo día.
             allowByProduct = cartState.items.none { it.locked } && cartState.items.size > 1,
             porProductoApagado = cartState.razonSinPorProducto,
+            personasQueFaltan = cartState.personasQueFaltan,
             onDismiss = { showSplitPayment = false },
             onConfirm = { splitConfig ->
                 showSplitPayment = false

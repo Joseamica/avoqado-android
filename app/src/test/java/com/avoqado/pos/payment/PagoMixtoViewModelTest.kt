@@ -4005,6 +4005,23 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { mesas.getOrderDetail(any(), any()) }
     }
 
+    // hz:08ce1314:D1 (Codex r1 #1): la hoja enseñaba $300 y «Elegir método» abría por los $1,000 de la cuenta.
+    @Test fun `P1 dividir con un pago preparado sin registrar cobra la parte y no la cuenta entera`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true, apertura = "pagar")
+        runCurrent()
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        runCurrent()
+        assertEquals(1, vm.preparacionDeMesa.value.pagos.size)
+
+        abrir(vm, split = "CUSTOMAMOUNT", desdeMesa = false, apertura = "dividir")
+        runCurrent()
+
+        assertEquals("CUSTOMAMOUNT", vm.splitType.value)
+        assertEquals(30_000, (vm.state.value as PaymentFlowState.SelectingPaymentMethod).amount)
+    }
+
     @Test fun `P1 abrir dentro de Dividir no cambia como cobra esa parte`() = runTest {
         val vm = modelo()
         abrir(vm, split = "CUSTOMAMOUNT")

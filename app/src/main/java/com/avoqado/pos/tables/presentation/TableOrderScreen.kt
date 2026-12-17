@@ -1224,6 +1224,8 @@ fun TableOrderScreen(
                     unitPrice = paymentSeedCents,
                 ),
             ),
+            // La sesión VIVA: `session` es la foto de cuando se abrió la pantalla, aún con el id local de una cuenta recién abierta.
+            personasQueFaltan = cobroDeLaMesa.personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden.orEmpty(), paymentSeedCents),
             // D61: cerrar «Dividir importe» sin elegir es salir del cobro: la mesa regresa a ORDERING (antes se quedaba en PAYING).
             onDismiss = { cerrarCobro() },
             onConfirm = { config ->
@@ -1315,7 +1317,7 @@ fun TableOrderScreen(
                     if (completion.saldoConfirmado != null && (cobroDeLaMesa.apertura != aperturaActiva ||
                             completion.orderId != viewModel.tableSession.current()?.orderId)
                     ) return@alConfirmar
-                    ultimoPago = completion
+                    cobroDeLaMesa.anotarPago(completion)
                     when {
                         completion.liquidaLaMesa() ->
                             tablesViewModel.finishTableAfterPayment(cobroEnCola = completion.parteEnCola != null)
@@ -1431,7 +1433,7 @@ fun TableOrderScreen(
             onPorArticulo = { showSplitModes = false; showSplitCheckDialog = true },
             onPartesIguales = {
                 showSplitModes = false
-                prepararPago {
+                if (viewModel.puedeDividirEnPartes()) prepararPago {
                     paymentSeedCents = viewModel.tableSession.current()?.totalCents ?: 0
                     if (paymentSeedCents <= 0) paymentSeedCents = viewModel.payableTotalCents
                     showBarcodeScanner = false

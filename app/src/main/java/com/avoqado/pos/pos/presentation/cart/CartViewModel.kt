@@ -118,6 +118,9 @@ data class Busqueda(val texto: String = "", val resultados: List<ResultadoDeBusq
     fun sinResultadosPara(query: String): Boolean = query.isNotBlank() && texto == query && resultados.isEmpty()
 }
 
+/** Lo que quedó tras cobrar una de «Partes iguales»: cuántas personas faltan y cuánto se debía entonces. */
+data class RestoDeLaDivision(val personas: Int, val saldoCents: Int)
+
 data class CartState(
     val items: List<CartItem> = emptyList(),
     /**
@@ -222,7 +225,12 @@ data class CartState(
      * se queda sin productos). El PIN que llega con otra generación ya no es de esta venta: no se pone.
      */
     val generacionDelPinDeCuenta: Int = 0,
+    /** hz:08ce1314:D1: si el último cobro de esta venta fue una de «Partes iguales», las personas que faltan y lo que quedó debiéndose. */
+    val restoDeLaDivision: RestoDeLaDivision? = null,
 ) {
+    /** Las de la hoja «Dividir»: sólo si se debe exactamente lo que quedó. Si la venta cambió, se vuelve a preguntar (founder, 16-dic). */
+    val personasQueFaltan: Int? get() = restoDeLaDivision?.takeIf { it.saldoCents == totalCents }?.personas
+
     /** La venta para la máquina de efectivo (Codex código r1 #2): sobrevive a «Restaurar» la copia guardada. */
     val llaveParaLaMaquina: String get() = llaveDeLaMaquina ?: identidadDeVenta
 
@@ -3119,6 +3127,8 @@ class CartViewModel @Inject constructor(
         descuentoDeCuentaCongelado: DescuentoCongelado? = null,
         /** D7: `remainingBalanceCents` lo confirmó el SERVIDOR (no es la resta local). */
         saldoDelServidor: Boolean = false,
+        /** hz:08ce1314:D1: las personas que faltan si se cobró una de «Partes iguales». */
+        personasQueFaltan: Int? = null,
     ): CobroAplicado = delCobro {
         // 🔴 Se fotografía ANTES de tocar nada: cerrar la venta borra la validación,
         // el código y el staff, y la captura corre después. Ver [ReferralPendiente].
@@ -3137,7 +3147,8 @@ class CartViewModel @Inject constructor(
             return CobroAplicado(RamaCobro.PAGO_COMPLETO, false, null, aplicadoAlCarritoActual = false)
         }
         val referralPendiente = snapshotReferralPendiente()
-        _cartState.update { it.copy(carritoGuardadoId = null) }
+        val restoDeLaDivision = personasQueFaltan?.let { RestoDeLaDivision(it, remainingBalanceCents) }
+        _cartState.update { it.copy(carritoGuardadoId = null, restoDeLaDivision = restoDeLaDivision) }
         // 🔴 «Se cobra el precio que vio el cliente»: el carrito de ESTA venta queda con el precio de la orden, y su descuento de
         // cuenta como quedó en ella. ANTES de quitar lo pagado: la huella es de la venta completa, y lo que quede es un subconjunto.
         if (cambiosDePrecio.isNotEmpty()) {
@@ -3184,7 +3195,7 @@ class CartViewModel @Inject constructor(
             remainingBalanceCents > 0 -> {
                 // El cliente sobrevive: `clearCart()` no lo toca, a propósito.
                 clearCart()
-                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui) }
+                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, restoDeLaDivision = restoDeLaDivision) }
                 addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 RamaCobro.QUEDA_SALDO
             }

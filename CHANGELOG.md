@@ -3,6 +3,12 @@
 ## [Unreleased]
 
 ### Changed
+- **«Partes iguales» recuerda cuántas personas faltan (ANDROID y WINDOWS, tarjeta hz:08ce1314:D1).** En Cobrar y en la cuenta de una
+  mesa, después de cobrar una parte, «Dividir» abre en «Partes iguales» con «Faltan por pagar» y el número que queda: $400 entre 4
+  cobra $100 a cada quien (antes volvía a 2 y pedía $150). Si falta una persona, el botón dice «Cobrar lo que falta». El número se puede
+  cambiar, y «Atrás» deja elegir otra forma. Cancelar o rechazar un cobro no lo baja; si lo que se debe cambió, o se sale al plano, se
+  vuelve a preguntar. De paso: con pagos preparados y sin registrar en la mesa, «En partes iguales» pide registrarlos o quitarlos primero,
+  igual que «Pagar» (antes abría el cobro por la cuenta entera). iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un paquete sale como paquete en la pre-cuenta y en el ticket reimpreso (ANDROID y WINDOWS, hz:eee2741e:D2).** Antes cada
   pieza salía suelta («1 × Café $50.00» junto a $30.00) y no se entendía por qué costaba menos. Ahora sale el nombre del paquete con
   su precio y debajo sus piezas sin importe, como ya salía al cobrar. Aplica a la pre-cuenta, al ticket de una mesa y a

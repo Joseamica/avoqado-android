@@ -183,6 +183,8 @@ data class PaymentCompletion(
     val colaDelCobro: ColaDelCobro? = null,
     /** Null para los flujos anteriores. El pago mixto declara si pudo leer el saldo después de esta parte. */
     val saldoConfirmado: Boolean? = null,
+    /** hz:08ce1314:D1: cuántas personas faltan tras cobrar una de «Partes iguales»; null = se cobró de otra forma o ya no se debe nada. */
+    val personasQueFaltan: Int? = null,
 )
 
 const val LOCAL_PRINTER_UNAVAILABLE = "__LOCAL_PRINTER_UNAVAILABLE__"
@@ -3049,7 +3051,6 @@ class PaymentFlowViewModel @Inject constructor(
         numberOfParts: Int? = null,
         customAmountCents: Int? = null,
     ) {
-        if (type != "FULLPAYMENT" && impideEntradasLegadasDePreparacion && preparacionDeMesa.value.pagos.isNotEmpty()) return
         _splitType.value = type
         splitSelectedItemIds = selectedItemIds.toSet()
         splitNumberOfParts = numberOfParts
@@ -10344,12 +10345,14 @@ class PaymentFlowViewModel @Inject constructor(
                     ?.let { (it - currentTipCents).coerceAtLeast(0) }
                     ?: cart.totalCents
                 val remaining = (totalDeLaVenta - currentBaseAmount()).coerceAtLeast(0)
+                val saldo = serverRemainingBalanceCents ?: remaining
                 PaymentCompletion(
                     splitType = splitTypeValue,
                     // 🔴 Cuando el server dice cuánto queda, ÉSE gana: es el
                     // único que ve los pagos que este aparato no vio (otra caja,
                     // un link, un abono anterior). La resta local es el respaldo.
-                    remainingBalanceCents = serverRemainingBalanceCents ?: remaining,
+                    remainingBalanceCents = saldo,
+                    personasQueFaltan = splitNumberOfParts?.minus(1)?.takeIf { splitTypeValue == "EQUALPARTS" && saldo > 0 && it > 0 },
                     orderId = createdOrderId,
                     premioConfirmadoCents = premioConfirmadoCents,
                 )

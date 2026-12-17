@@ -97,7 +97,10 @@ class FotoDeLaVentaTest {
             "generacionDelPinDeCuenta" -
             // Rumbo A (hz:ca384958:D3): la cotización del combo es de ESA venta y sus entradas: la restaurada nace sin ella y «Cobrar»
             // la vuelve a pedir (el cobro sale al carrito si llega sin cotización). La huella es su caché.
-            "cotizacionDelCombo" - "huellaDeLaCotizacion\$delegate"
+            "cotizacionDelCombo" - "huellaDeLaCotizacion\$delegate" -
+            // hz:08ce1314:D1: cuántas personas faltan en «Partes iguales» sólo sirve a la hoja «Dividir» de ESA venta; la restaurada lo
+            // vuelve a preguntar, como cuando la cuenta cambió. No mueve dinero: lo que se debe viaja en los renglones.
+            "restoDeLaDivision"
         val deFoto = FotoDeLaVenta::class.java.declaredFields.filterNot { it.isSynthetic || java.lang.reflect.Modifier.isStatic(it.modifiers) }.map { it.name }.toSet() - setOf("clienteId", "clienteNombre", "clienteDescuento") -
             // D19 (Codex r8 #2): dice de qué app es la FOTO (si ya conocía la «Compra mínima»), no es un dato del carrito.
             "minimoConocido"
