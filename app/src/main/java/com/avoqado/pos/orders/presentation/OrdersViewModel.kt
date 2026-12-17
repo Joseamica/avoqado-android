@@ -714,7 +714,6 @@ class OrdersViewModel @Inject constructor(
                 // primera búsqueda).
                 .drop(1)
                 .debounce(400)
-                .distinctUntilChanged()
                 .collect { invalidateAndRefresh() }
         }
     }

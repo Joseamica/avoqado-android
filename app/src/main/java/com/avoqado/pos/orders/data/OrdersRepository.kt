@@ -351,6 +351,10 @@ class OrdersRepository(
             val error = result.exceptionOrNull()
             Log.e(TAG, "❌ loadOrders: ${error?.message}")
             if (consulta != consultaVigente) return result.map { } // R2-3: el fallo de una consulta que ya no está a la vista no pinta nada
+            if (append && !sigueDeLoQueSeVe()) {
+                _isLoadingMore.value = false
+                return result.map { }
+            }
             val actual = secureStorage.venueId
             val sinRed = error != null && FalloDeLectura.de(error) == FalloDeLectura.SIN_RED
             if (actual != null && sinRed && !conBusqueda && copia != null) {

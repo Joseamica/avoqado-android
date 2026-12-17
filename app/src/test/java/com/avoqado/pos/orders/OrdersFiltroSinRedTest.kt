@@ -39,6 +39,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import java.net.UnknownHostException
@@ -385,6 +386,39 @@ class OrdersFiltroSinRedTest {
         repository.loadOrders(1, null, null)
         repository.loadOrders(2, null, null, append = true)
         assertEquals(listOf("A", "B", "C"), repository.orders.value.map { it.id })
+    }
+
+    @Test fun `la misma pagina pedida dos veces - el fallo tardio de una no toca la lista`() = runTest {
+        val respuestas = List(2) { CompletableDeferred<Result<OrderPage>>() }
+        var pedidas = 0
+        contesta = { page, _, _ -> if (page == 2) respuestas[pedidas++].await() else pagina(cuenta("T1"), pageCount = 3) }
+        repository.loadOrders(1, null, null)
+        val dos = List(2) { launch { repository.loadOrders(2, null, null, append = true) } }
+        runCurrent()
+        respuestas[0].complete(pagina(cuenta("T2"), page = 2, pageCount = 3))
+        runCurrent()
+        respuestas[1].complete(sinRed)
+        dos.joinAll()
+        assertEquals(listOf("T1", "T2"), repository.orders.value.map { it.id })
+        assertTrue("todavía hay más", repository.hasMore.value)
+        assertEquals(null, repository.avisoDeLaLista.value)
+    }
+
+    // Codex, ronda de dirección: borra un número con la búsqueda en camino y lo repone antes de los 400 ms.
+    @Test fun `la busqueda que se repone enseguida se vuelve a pedir`() = runTest {
+        val primera = CompletableDeferred<Result<OrderPage>>()
+        contesta = { _, search, _ -> if (search == "123") primera.await() else pagina(cuenta("R$search")) }
+        val pedidos = vm()
+        pedidos.updateSearch("123")
+        advanceTimeBy(401); runCurrent()
+        pedidos.setStatusFilter(null) // vuelve a tocar «Todos» con ella en camino
+        pedidos.updateSearch("12")
+        primera.complete(pagina(cuenta("R123")))
+        runCurrent()
+        assertEquals(listOf("R12"), pedidos.pintadas())
+        pedidos.updateSearch("123")
+        advanceTimeBy(401); runCurrent()
+        assertEquals(listOf("R123"), pedidos.pintadas())
     }
 
     @Test fun `un espacio al final de la busqueda no detiene Cargar mas`() = runTest {
