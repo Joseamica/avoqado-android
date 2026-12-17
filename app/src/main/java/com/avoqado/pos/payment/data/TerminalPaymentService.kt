@@ -1367,7 +1367,7 @@ class TerminalPaymentService @Inject constructor(
                 put("orderNumber", receipt.orderNumber)
                 put("orderType", receipt.orderType)
                 put("items", JSONArray().apply {
-                    receipt.items.forEach { item ->
+                    com.avoqado.pos.printing.data.model.ComboPrintLines.paraLaTerminal(receipt.items).forEach { item ->
                         put(JSONObject().apply {
                             put("name", item.name)
                             put("quantity", item.quantity)
@@ -1385,6 +1385,10 @@ class TerminalPaymentService @Inject constructor(
                 put("taxAmount", receipt.taxAmount)
                 receipt.tipAmount?.let { put("tipAmount", it) }
                 receipt.discountAmount?.let { put("discountAmount", it) }
+                // hz:eee2741e:D3: con qué nombre sale cada descuento, en centavos. Una terminal vieja no lo lee y sigue diciendo «Descuento».
+                receipt.discounts?.takeIf { it.isNotEmpty() }?.let { descuentos ->
+                    put("discounts", JSONArray(descuentos.map { JSONObject().put("name", it.name).put("amount", it.cents) }))
+                }
                 receipt.serviceChargeAmount?.let { put("serviceChargeAmount", it) }
                 put("total", receipt.total)
                 receipt.paymentMethod?.let { put("paymentMethod", it) }

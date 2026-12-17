@@ -1133,16 +1133,20 @@ internal fun Transaction.toReceiptData(
         // del cobro (`PaymentFlowViewModel.buildReceiptSnapshot`). Enumerar toda la venta daba renglones que no suman el total.
         listOf(ReceiptItem(name = "Pago parcial", quantity = 1, unitPrice = subtotal, totalPrice = subtotal))
     } else if (items.isNotEmpty()) {
-        items.map { item ->
-            ReceiptItem(
+        // hz:eee2741e:D2: los combos, como en el ticket del cobro.
+        com.avoqado.pos.printing.data.model.ComboPrintLines.receipt(items.map { item ->
+            val combo = item.orderPromotionId?.let { id -> item.promotionName?.let { com.avoqado.pos.printing.data.model.ComboPrintLines.Tag(id, it) } }
+            combo to ReceiptItem(
                 name = item.productName.ifEmpty { "Producto" },
                 quantity = item.quantity,
                 unitPrice = cents(item.unitPrice),
                 // D41 «C»: con la cortesía sumada, lo que el SERVIDOR dice que pinta el renglón (la de Mesas a su bruto); si no, su total.
                 totalPrice = cents(if (cortesia > 0) item.totalEnElTicket ?: item.amount else item.amount),
                 modifiers = item.modifiers.mapNotNull { it.name }.filter { it.isNotEmpty() }.ifEmpty { null },
+                isCortesia = item.isCortesia == true,
+                weightSummary = item.weightQuantity?.let { com.avoqado.pos.pos.data.model.resumenDelPeso(it, item.unitPrice) },
             )
-        }
+        })
     } else {
         // Sales without line items (quick amounts / older records): one summary line.
         listOf(ReceiptItem(name = "Venta", quantity = 1, unitPrice = subtotal, totalPrice = subtotal))
