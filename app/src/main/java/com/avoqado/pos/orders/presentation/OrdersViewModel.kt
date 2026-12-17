@@ -220,10 +220,11 @@ class OrdersViewModel @Inject constructor(
         if (query.isBlank()) verLoGuardadoSinRed()
     }
 
-    fun setStatusFilter(status: String?) {
+    /** [porLaPersona]: la cajera tocó el filtro (no el regreso a «Todos» al reabrir la pantalla): ver [invalidateAndRefresh]. */
+    fun setStatusFilter(status: String?, porLaPersona: Boolean = false) {
         _statusFilter.value = status
         // Otro filtro = otra identidad (spec §4.4): invalida el TTL y re-pide.
-        invalidateAndRefresh()
+        invalidateAndRefresh(porLaPersona)
         verLoGuardadoSinRed()
     }
 
@@ -338,12 +339,19 @@ class OrdersViewModel @Inject constructor(
         }
     }
 
-    /** Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide. */
-    fun invalidateAndRefresh() {
+    /**
+     * Búsqueda o filtro nuevos = identidad nueva: invalida el TTL y re-pide.
+     * hz:85cc037f:D2: el toque de la persona ([porLaPersona]) es manual (spec §4.3 inv. 5): tras un error del servidor no espera la
+     * compuerta. Con la lista ya sin red sí la espera, como siempre: lo contestan las guardadas ([verLoGuardadoSinRed]). Si la red se
+     * fue sin que la lista lo sepa (Codex r1 #2), sale una petición que falla y enseña lo guardado: lo mismo que deslizar para
+     * actualizar. No se mira la bandera del WiFi: en WINDOWS va atrasada hasta 5 s y saltaría el toque con red (Codex r2).
+     */
+    fun invalidateAndRefresh(porLaPersona: Boolean = false) {
         gate.invalidate()
+        val manual = porLaPersona && !repository.listaEsperaLaRed
         viewModelScope.launch {
             repository.quitarLasDeOtraConsulta(_searchText.value, _statusFilter.value)
-            val salida = gate.run(workInProgress = { false }, manual = false, block = ::refreshNow)
+            val salida = gate.run(workInProgress = { false }, manual = manual, block = ::refreshNow)
             if (salida == RefreshOutcome.SkippedCooldown) {
                 repository.noSePidio()
                 verLoGuardadoSinRed() // la red se pudo ir entre lo que se eligió y esto (los 400 ms de la búsqueda, Codex r8)
@@ -726,7 +734,7 @@ class OrdersViewModel @Inject constructor(
                 // primera búsqueda).
                 .drop(1)
                 .debounce(400)
-                .collect { invalidateAndRefresh() }
+                .collect { invalidateAndRefresh(porLaPersona = true) }
         }
     }
 }
