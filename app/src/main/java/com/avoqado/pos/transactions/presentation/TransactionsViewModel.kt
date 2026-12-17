@@ -780,6 +780,35 @@ class TransactionsViewModel @Inject constructor(
         }
     }
 
+    // MARK: - Filtro que esconde un bloque entero (hz:db9d6bcf:D2)
+
+    private val busquedaConFiltro = BusquedaConFiltro()
+    private val _ofrecerBuscarMas = MutableStateFlow(false)
+
+    /** Con un filtro puesto, ya se buscaron varias páginas sin nada nuevo que enseñar: se ofrece seguir con un toque. */
+    val ofrecerBuscarMas: StateFlow<Boolean> = _ofrecerBuscarMas.asStateFlow()
+
+    /** La pantalla lo llama con el final de la lista a la vista (o la lista vacía). Ver [BusquedaConFiltro]. */
+    fun seguirConElFiltro() {
+        val paso = busquedaConFiltro.siguiente(
+            filtros = _filters.value,
+            visibles = filteredTransactions.size,
+            puedeMas = repository.canLoadMore(),
+            conRed = connectivityMonitor.isOnline(),
+        )
+        _ofrecerBuscarMas.value = paso == BusquedaConFiltro.Paso.OFRECER_MAS
+        if (paso != BusquedaConFiltro.Paso.PEDIR) return
+        viewModelScope.launch {
+            repository.fetchTransactions(page = repository.getNextPage(), search = _searchText.value.ifBlank { null })
+        }
+    }
+
+    /** «Buscar en ventas anteriores»: otra tanda de páginas con el mismo filtro. */
+    fun buscarEnVentasAnteriores() {
+        busquedaConFiltro.otraTanda()
+        seguirConElFiltro()
+    }
+
     // MARK: - Filtered + grouped transactions
 
     /** Apply client-side filters to the loaded list */

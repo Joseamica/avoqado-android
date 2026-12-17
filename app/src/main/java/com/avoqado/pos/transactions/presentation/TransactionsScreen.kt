@@ -43,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -273,6 +274,7 @@ private fun TransactionListPanel(
     val transactions by viewModel.transactions.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
+    val ofrecerBuscarMas by viewModel.ofrecerBuscarMas.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val selectedTransactionId by viewModel.selectedTransactionId.collectAsState()
@@ -442,6 +444,15 @@ private fun TransactionListPanel(
                 searchText = searchText,
                 onReintentar = viewModel::manualRefresh,
                 onActualizar = viewModel::manualRefresh,
+                pieConFiltro = {
+                    PieDeLaBusquedaConFiltro(
+                        claves = listOf(filteredTransactions.size, filters, isLoadingMore),
+                        buscando = isLoadingMore,
+                        ofrecerMas = ofrecerBuscarMas,
+                        onSeguir = viewModel::seguirConElFiltro,
+                        onBuscarMas = viewModel::buscarEnVentasAnteriores,
+                    )
+                },
             ) {
                 val listState = rememberLazyListState()
                 // D22 (prueba 2 en la D3): si la lista se veía desde arriba y entra algo nuevo arriba, sube para enseñarlo;
@@ -493,8 +504,18 @@ private fun TransactionListPanel(
                             }
                         }
 
-                        // Loading more indicator
-                        if (isLoadingMore) {
+                        // hz:db9d6bcf:D2: con un filtro, el final de la lista sigue buscando aunque no aparezca nada nuevo.
+                        if (filters.hasActiveFilters) {
+                            item(key = "pie_con_filtro") {
+                                PieDeLaBusquedaConFiltro(
+                                    claves = listOf(filteredTransactions.size, filters, isLoadingMore),
+                                    buscando = isLoadingMore,
+                                    ofrecerMas = ofrecerBuscarMas,
+                                    onSeguir = viewModel::seguirConElFiltro,
+                                    onBuscarMas = viewModel::buscarEnVentasAnteriores,
+                                )
+                            }
+                        } else if (isLoadingMore) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -628,6 +649,7 @@ internal fun ContenidoDeVentas(
     searchText: String,
     onReintentar: () -> Unit,
     onActualizar: () -> Unit,
+    pieConFiltro: @Composable () -> Unit = {},
     lista: @Composable () -> Unit,
 ) {
     when (estado) {
@@ -648,8 +670,35 @@ internal fun ContenidoDeVentas(
                     onReintentar = onReintentar,
                 )
             }
+            if (hasFilters) pieConFiltro()
         }
         EstadoDeLaListaDeVentas.Lista -> lista()
+    }
+}
+
+/**
+ * hz:db9d6bcf:D2: se pinta al final de la lista (o debajo de «Sin transacciones») sólo con un filtro puesto. Mientras se ve,
+ * pide la página siguiente si la anterior no enseñó nada nuevo ([BusquedaConFiltro]); tras la tanda, ofrece seguir.
+ */
+@Composable
+private fun PieDeLaBusquedaConFiltro(
+    claves: List<Any>,
+    buscando: Boolean,
+    ofrecerMas: Boolean,
+    onSeguir: () -> Unit,
+    onBuscarMas: () -> Unit,
+) {
+    LaunchedEffect(*claves.toTypedArray()) { if (!buscando) onSeguir() }
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.lg),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            buscando -> CircularProgressIndicator(modifier = Modifier.size(24.dp))
+            ofrecerMas -> OutlinedButton(onClick = onBuscarMas, shape = RoundedCornerShape(50)) {
+                Text(BusquedaConFiltro.BUSCAR_EN_ANTERIORES)
+            }
+        }
     }
 }
 
