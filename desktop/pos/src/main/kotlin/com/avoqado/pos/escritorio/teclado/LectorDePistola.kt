@@ -5,6 +5,7 @@ import com.avoqado.pos.bloqueo.PantallaDelPos
 import com.avoqado.pos.bloqueo.VentanaDelCandadoAbierta
 import com.avoqado.pos.pos.data.LectorHidBus
 import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
+import com.avoqado.pos.giftcards.presentation.AvisosPasajeros
 import java.awt.KeyEventDispatcher
 import java.awt.KeyboardFocusManager
 import java.awt.Window
@@ -102,8 +103,11 @@ class LectorDePistola(
             val codigo = texto.toString().trim()
             // «Buscar» puede seguir marcado detrás de una ventana con su propio campo: si no cambió, las letras no cayeron en él.
             val seEscribio = buscar?.let { it.texto() != antes } ?: false
-            // En «Buscar» persona y pistola son el mismo teclado: una palabra corta tecleada muy rápido con su Enter no es un disparo (r3 #1).
-            if (retenidas.isEmpty() && !seEscribio || !seguida || codigo.length < if (seEscribio) LARGO_EN_BUSCAR else largoMinimo) {
+            // En «Buscar» persona y pistola son el mismo teclado: una palabra corta tecleada muy rápido con su Enter no es un disparo (r3 #1),
+            // salvo que sea el código de un producto del catálogo (r4 #5).
+            val corto = codigo.length < largoMinimo ||
+                seEscribio && codigo.length < LARGO_EN_BUSCAR && buscar?.conocido?.invoke(codigo) != true
+            if (retenidas.isEmpty() && !seEscribio || !seguida || corto) {
                 soltar()
                 return false
             }
@@ -186,7 +190,8 @@ class LectorDePistola(
 
     private companion object {
         val FINALES = setOf('\n', '\r', '\t')
-        // ponytail: un código de 4 o 5 con el cursor en «Buscar» se queda como búsqueda (sale de resultado); subirlo si un negocio los usa.
+        // ponytail: en «Buscar» uno de 4 o 5 que el catálogo no conoce se queda escrito (la búsqueda lo enseña). Lo exacto es saber de qué
+        // aparato llega cada tecla (Raw Input de Windows); hacerlo si un negocio con pistola USB lo reporta.
         const val LARGO_EN_BUSCAR = 6
         val MODIFICADORES = setOf(
             KeyEvent.VK_SHIFT, KeyEvent.VK_CONTROL, KeyEvent.VK_ALT, KeyEvent.VK_ALT_GRAPH, KeyEvent.VK_META,
@@ -254,6 +259,8 @@ object PistolaDeLaVentana {
             // Bloqueo de pantalla (hz:5e806e4b): con la caja tapada sólo el candado oye el teclado físico; lo de las demás ventanas
             // se tira. hz:4e87da3e:D12: lo del candado pasa por el lector, que separa la pistola (se tira) de la persona (al PIN).
             if (!leToca(e, ventana)) return@KeyEventDispatcher tapada
+            // El aviso que se quita solo no tiene el foco: su Esc se atiende aquí, no en la ventana de abajo (Codex r4 #1).
+            if (!tapada && AvisosPasajeros.atenderEsc(e)) return@KeyEventDispatcher true
             val origen = e.component
             // inputMethodRequests != null = un campo de Compose escribiendo (lo mismo que lee TecladoDeLaVentana).
             val buscador = buscadorParaElLector(tapada, TecladoDeLaVentana.capaEnfocada() != null, BuscadorConElCursor.actual)

@@ -144,4 +144,28 @@ class PistolaEnBuscarEnLaEscenaTest {
             assertEquals(1 to 0, cerrado to abajo, "(veces que se cerró, veces que se apretó «Cobrar»)")
         } finally { escena.close() }
     }
+
+    /**
+     * Codex r4 #1: sin el foco, el Esc del aviso caía en la ventana de abajo y cerraba «Nombre y notas» con lo escrito. Ahora cierra sólo el
+     * aviso, en la tecla y en la que se suelta.
+     */
+    @Test fun `P1 Esc con el aviso encima cierra el aviso y no la ventana de abajo`() {
+        var notas by mutableStateOf(true)
+        var avisoAbierto by mutableStateOf(true)
+        val escena = ImageComposeScene(600, 300, Density(1f)) {
+            MaterialTheme {
+                if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
+                if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("Ronda enviada a cocina") }
+            }
+        }
+        try {
+            repeat(3) { escena.cuadro() }
+            listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED).forEach { tipo ->
+                val esc = KeyEvent(origen, tipo, ms, 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
+                if (!com.avoqado.pos.giftcards.presentation.AvisosPasajeros.atenderEsc(esc)) escena.sendKeyEvent(teclaDeCompose(esc))
+                ms += 50; escena.cuadro()
+            }
+            assertEquals(false to true, avisoAbierto to notas, "(aviso abierto, «Nombre y notas» abierta)")
+        } finally { escena.close() }
+    }
 }

@@ -54,6 +54,7 @@ import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.pos.data.model.coincidenciasDeLaLectura
 import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.pos.presentation.product.variantes.HojaDeLaFamiliaAbierta
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
@@ -157,7 +158,10 @@ fun SearchOverlayView(
                             total = { if (viewModel.searchQuery.value == consultaPintada) results.size else 0 },
                             marcada = { marcada.takeIf { it in results.indices } ?: -1 },
                             onMarcada = { marcada = it },
-                        ) { elegir(results[it]) }.avisaAlLectorDeWindows({ viewModel.searchQuery.value }, viewModel::updateSearchQuery)
+                        ) { elegir(results[it]) }.avisaAlLectorDeWindows(
+                            { viewModel.searchQuery.value }, viewModel::updateSearchQuery,
+                            conocido = { viewModel.products.value.coincidenciasDeLaLectura(it).isNotEmpty() },
+                        )
                     } else if (lector != null) {
                         Modifier.teclasParaElLector(lector)
                     } else Modifier,

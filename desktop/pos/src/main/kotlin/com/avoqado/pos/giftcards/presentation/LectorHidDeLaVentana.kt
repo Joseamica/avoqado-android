@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -36,6 +37,7 @@ fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composab
         return
     }
     val cerrar by rememberUpdatedState(alCerrar)
+    AvisosPasajeros.Registrar { cerrar() }
     Popup(properties = PopupProperties(focusable = false)) {
         Box(Modifier.fillMaxSize().background(DialogProperties().scrimColor), contentAlignment = Alignment.Center) {
             Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { cerrar() } })
@@ -43,3 +45,30 @@ fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composab
         }
     }
 }
+
+/**
+ * Los avisos pasajeros abiertos, el de más arriba al final. Sin el foco, el Esc caía en la ventana de abajo y cerraba «Nombre y notas» con lo
+ * escrito (Codex r4 #1): lo atiende el lector de la ventana ANTES que Compose y cierra el aviso de más arriba. Se traga también al soltarlo.
+ */
+object AvisosPasajeros {
+    private val abiertos = mutableListOf<() -> Unit>()
+    private var soltarEsc = false
+
+    fun atenderEsc(e: java.awt.event.KeyEvent): Boolean {
+        val tipeo = e.id == java.awt.event.KeyEvent.KEY_TYPED
+        if (if (tipeo) e.keyChar != '\u001b' else e.keyCode != java.awt.event.KeyEvent.VK_ESCAPE) return false
+        if (e.id == java.awt.event.KeyEvent.KEY_PRESSED) {
+            soltarEsc = abiertos.isNotEmpty()
+            abiertos.lastOrNull()?.invoke()
+            return soltarEsc
+        }
+        return soltarEsc.also { if (e.id == java.awt.event.KeyEvent.KEY_RELEASED) soltarEsc = false }
+    }
+
+    @Composable
+    internal fun Registrar(cerrar: () -> Unit) = DisposableEffect(Unit) {
+        abiertos += cerrar
+        onDispose { abiertos -= cerrar }
+    }
+}
+
