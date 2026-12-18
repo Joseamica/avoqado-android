@@ -15,6 +15,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.timeclock.presentation.PinEnPantalla
@@ -50,10 +51,18 @@ fun SinDisparosDeLaPistola() {
  * sigue entrando en la ventana que ya la tenía, con la regla de esa ventana.
  *
  * Sin el foco, lo que se toca fuera pasaría a la pantalla de abajo (cerrar el aviso apretaría «Cobrar») y «atrás» también: por eso ocupa
- * toda la pantalla y los dos se atienden aquí. Con botones es un diálogo como los demás.
+ * toda la pantalla y los dos se atienden aquí. El que no es pasajero es el diálogo de siempre, igual que en `develop` (Codex r11 #1: a toda
+ * la pantalla, tocar el margen junto al recuadro lo cerraba).
  */
 @Composable
 fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composable () -> Unit) {
+    if (!pasajero) {
+        Dialog(onDismissRequest = alCerrar, properties = DialogProperties(dismissOnBackPress = true, dismissOnClickOutside = true, usePlatformDefaultWidth = false)) {
+            SinDisparosDeLaPistola()
+            contenido()
+        }
+        return
+    }
     val cerrar by rememberUpdatedState(alCerrar)
     // Con otra ventana de la caja abierta («Nombre y notas», «Ordenar») la pistola ya no iba a la caja: el aviso toma el foco como antes y
     // «atrás» lo cierra a él, no a la ventana de abajo con lo escrito (Codex r3 #5). Se cuentan las ventanas de la caja y no el foco: la

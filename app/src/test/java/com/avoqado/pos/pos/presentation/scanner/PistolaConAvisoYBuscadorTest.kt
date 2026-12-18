@@ -18,6 +18,8 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.click
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
@@ -120,9 +122,43 @@ class PistolaConAvisoYBuscadorTest {
     @Test fun `en la mesa sólo marcaba 0 y la ronda enviada dejan seguir a la pistola`() {
         val deja = com.avoqado.pos.tables.presentation.TableOrderViewModel.Companion::dejaSeguirLaPistola
         listOf("⚠️ \"Coca-Cola 600ml\" marcaba 0 — se agregó, revisa tus existencias", "Ronda enviada a cocina — Mesa 3",
-            "Comanda registrada — Mesa 3").forEach { assertTrue(it, deja(it)) }
-        listOf("No salió la comanda de: Cocina", "Cupón aplicado", "Cuenta actualizada", "Producto cancelado — se cayó")
-            .forEach { assertFalse(it, deja(it)) }
+            "Comanda registrada — Mesa 3", com.avoqado.pos.tables.presentation.TableOrderViewModel.MENSAJE_RONDA_SIN_CONEXION)
+            .forEach { assertTrue(it, deja(it, false)) }
+        listOf("No salió la comanda de: Cocina", "Cupón aplicado", "Cuenta actualizada", "Producto cancelado — se cayó",
+            // Codex r11 #3: un menú que se llame igual que el final del aviso no es el aviso.
+            "Menú: marcaba 0 — se agregó, revisa tus existencias")
+            .forEach { assertFalse(it, deja(it, false)) }
+        assertFalse(deja(null, false))
+    }
+
+    /**
+     * Codex r11 #2: «No salió la comanda» (rojo, 60 s) en la cuenta de una mesa frena la pistola. Antes cualquier aviso de la mesa se
+     * descontaba y el disparo que llegaba (lector de la Sunmi, o la ráfaga que WINDOWS rehace en «Buscar») ponía «marcaba 0» encima.
+     */
+    @Test fun `P1 en la mesa un aviso rojo frena la pistola`() {
+        val deja = com.avoqado.pos.tables.presentation.TableOrderViewModel.Companion::dejaSeguirLaPistola
+        assertFalse(deja("No salió la comanda de: Cocina", true))
+        assertFalse(deja("⚠️ \"Coca-Cola 600ml\" marcaba 0 — se agregó, revisa tus existencias", true))
+        val noFrenan = com.avoqado.pos.tables.presentation.ventanasQueNoFrenan(fichaAbierta = false, isTablet = true,
+            avisoPasajero = deja("No salió la comanda de: Cocina", true))
+        assertFalse(com.avoqado.pos.tables.presentation.disparoEntraALaCuenta(cobroAbierto = false, panelEncima = false, ventanasAbiertas = 1 - noFrenan))
+    }
+
+    /**
+     * Codex r11 #1: un aviso que se lee es el diálogo de `develop`. Con la ventana a toda la pantalla del pasajero, tocar el margen de 20 dp
+     * junto al recuadro («Revisa el saldo de la venta») lo cerraba; en el diálogo de antes ese margen es del aviso.
+     */
+    @Test fun `P1 tocar junto al recuadro de un aviso que se lee no lo cierra`() {
+        var cerrado = 0
+        pintar { AvoqadoWarningToast(message = "Revisa el saldo de la venta", onDismiss = { cerrado++ }, durationMs = Long.MAX_VALUE) }
+        val texto = rule.onNodeWithText("Revisa el saldo de la venta")
+        val nodo = texto.fetchSemanticsNode()
+        var tarjeta = nodo
+        while (androidx.compose.ui.semantics.SemanticsProperties.IsTraversalGroup !in tarjeta.config) tarjeta = tarjeta.parent!!
+        val dx = tarjeta.boundsInRoot.left - nodo.boundsInRoot.left - 10f
+        texto.performTouchInput { click(androidx.compose.ui.geometry.Offset(dx, height / 2f)) }
+        rule.mainClock.advanceTimeBy(500)
+        rule.runOnIdle { assertEquals(0, cerrado) }
     }
 
     /**

@@ -874,8 +874,9 @@ class TableOrderViewModel @Inject constructor(
          * hz:bddf63f4:D1: el aviso del producto que marcaba 0 y el de la ronda que el mesero acaba de mandar no le quitan la pistola a la
          * cuenta. Los demás (la comanda que no salió, un rechazo) se leen antes de seguir, como siempre (Codex r10).
          */
-        fun dejaSeguirLaPistola(mensaje: String): Boolean = mensaje.endsWith(AVISO_DE_AGOTADO) || mensaje.startsWith(RONDA_ENVIADA) ||
-            mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION
+        fun dejaSeguirLaPistola(mensaje: String?, esError: Boolean): Boolean = mensaje != null && !esError &&
+            (mensaje.startsWith("⚠️ \"") && mensaje.endsWith(AVISO_DE_AGOTADO) || mensaje.startsWith(RONDA_ENVIADA) ||
+                mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION)
         const val AVISO_DE_AGOTADO = "marcaba 0 — se agregó, revisa tus existencias"
         const val RONDA_ENVIADA = "Ronda enviada a cocina — "
         const val COMANDA_REGISTRADA = "Comanda registrada — "
