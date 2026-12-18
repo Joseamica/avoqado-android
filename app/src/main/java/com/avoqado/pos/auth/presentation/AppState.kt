@@ -79,8 +79,6 @@ class AppState @Inject constructor(
     private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
     /** Huella: la lista y los PINs se vacían al terminar la sesión del aparato (el secreto de la caja se queda). Default para las pruebas de JVM. */
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
-    /** hz:e218a244:D1: la venta a medias de «Cobrar» se guarda antes de rehacer la pantalla para otra persona. Default para las pruebas de JVM. */
-    private val activeCartState: com.avoqado.pos.pos.data.ActiveCartState? = null,
 ) : ViewModel() {
 
     /**
@@ -541,6 +539,12 @@ class AppState @Inject constructor(
     val avisoAlCambiarDePersona: StateFlow<String?> = _avisoAlCambiarDePersona.asStateFlow()
     fun cerrarAvisoAlCambiarDePersona() { _avisoAlCambiarDePersona.value = null }
 
+    /**
+     * hz:e218a244:D1: la venta a medias de la pestaña «Cobrar» de la pantalla montada. La anota esa pestaña al pintarse (nunca otro
+     * carrito, como el de una mesa); [refreshTabs] la usa y la borra al rehacer, y un inicio de sesión también la borra.
+     */
+    @Volatile var carritoDeCobrar: (() -> String?)? = null
+
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
 
@@ -694,12 +698,15 @@ class AppState @Inject constructor(
         if (rehacerLaPantalla) {
             // hz:e218a244:D1: entró OTRA persona en la misma sucursal: rehacer destruye el carrito, así que antes se guarda su venta
             // a medias en «Carritos guardados» (en otra sucursal la venta se termina a propósito: su cliente es de la anterior).
+            // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
+            // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
             val otraPersona = secureStorage.userId
-            if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla &&
-                secureStorage.venueId == fotoDeLaPantalla.firstOrNull()
-            ) {
-                activeCartState?.guardarAlEntrarOtraPersona?.invoke()?.let { _avisoAlCambiarDePersona.value = it }
-            }
+            val guardar = carritoDeCobrar
+            carritoDeCobrar = null
+            _avisoAlCambiarDePersona.value =
+                if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla &&
+                    secureStorage.venueId == fotoDeLaPantalla.firstOrNull()
+                ) guardar?.invoke() else null
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
             personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1
@@ -720,6 +727,9 @@ class AppState @Inject constructor(
     )
 
     fun onLoginSuccess() {
+        // hz:e218a244:D1 (Codex r1 #1 y #2): un carrito o un aviso de la sesión anterior no pasa a la nueva.
+        carritoDeCobrar = null
+        _avisoAlCambiarDePersona.value = null
         _isLoggedIn.value = true
         notifyDeviceSessionChanged()
         paymentSyncService.start()

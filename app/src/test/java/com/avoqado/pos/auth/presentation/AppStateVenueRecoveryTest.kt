@@ -325,21 +325,18 @@ class AppStateVenueRecoveryTest {
         var persona = "ana"
         var sucursal = "venue-1"
         val guardadas = mutableListOf<String>()
-        val vivo = com.avoqado.pos.pos.data.ActiveCartState()
         val appState = createAppState(
             true, {}, {}, {}, onOutboxStart = {},
             configurarSesion = {
                 every { userId } answers { persona }
                 every { venueId } answers { sucursal }
             },
-            carritoVivo = vivo,
         )
         advanceUntilIdle()
-        // La llave de la pantalla todavía no cambia cuando se guarda: el carrito sigue vivo.
-        vivo.guardarAlEntrarOtraPersona = {
-            guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"
-            "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados»."
-        }
+        val aviso = "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados»."
+        // Lo que hace la pestaña «Cobrar» al pintarse. La llave todavía no cambia cuando se guarda: el carrito sigue vivo.
+        fun anotar() { appState.carritoDeCobrar = { guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"; aviso } }
+        anotar()
         val deAna = appState.mainNavigation.value.contentKey
 
         appState.refreshTabsSiCambio() // Ana pone su propio PIN
@@ -351,17 +348,44 @@ class AppStateVenueRecoveryTest {
         appState.refreshTabsSiCambio()
         advanceUntilIdle()
         assertEquals(listOf("luis@$deAna"), guardadas)
-        assertEquals("La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados».", appState.avisoAlCambiarDePersona.value)
+        assertEquals(aviso, appState.avisoAlCambiarDePersona.value)
         org.junit.Assert.assertNotEquals(deAna, appState.mainNavigation.value.contentKey)
-        appState.cerrarAvisoAlCambiarDePersona()
+
+        // Codex r1 #1: el carrito anotado era el de la pantalla que se fue; si la nueva no pinta «Cobrar», no hay qué guardar.
+        // Codex r1 #2: el aviso es sólo de ese relevo: el siguiente lo quita (o pone el suyo).
+        persona = "eva"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(1, guardadas.size)
         assertEquals(null, appState.avisoAlCambiarDePersona.value)
 
         // Otra persona Y otra sucursal: la venta se termina a propósito (su cliente es de la sucursal anterior), no se guarda aquí.
-        persona = "eva"
+        anotar()
+        persona = "rosa"
         sucursal = "venue-2"
         appState.refreshTabsSiCambio()
         advanceUntilIdle()
         assertEquals(1, guardadas.size)
+    }
+
+    @Test
+    fun `D1 un inicio de sesion olvida el carrito y el aviso de la sesion anterior`() = runTest {
+        var persona = "ana"
+        val guardadas = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { userId } answers { persona } },
+        )
+        advanceUntilIdle()
+        appState.carritoDeCobrar = { guardadas += "vieja"; "aviso viejo" }
+
+        persona = "luis"
+        appState.onLoginSuccess()
+        advanceUntilIdle()
+
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.carritoDeCobrar)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
     }
 
     @Test
@@ -1119,7 +1143,6 @@ class AppStateVenueRecoveryTest {
         /** D17: si viene, el arranque espera aquí (renovación del token) antes de pedir `/settings`. */
         reparacion: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
         avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
-        carritoVivo: com.avoqado.pos.pos.data.ActiveCartState? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
@@ -1209,7 +1232,6 @@ class AppStateVenueRecoveryTest {
                 coEvery { pendientes(any()) } returns cobrosEnMaquina
             },
             avisosDeCambioDeMesa = avisosDeCambio,
-            activeCartState = carritoVivo,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.

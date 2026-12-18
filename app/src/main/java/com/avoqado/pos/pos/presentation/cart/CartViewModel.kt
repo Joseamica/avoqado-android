@@ -774,8 +774,8 @@ const val VENTA_A_MEDIAS_NO_SE_GUARDA =
 fun ventaGuardadaAlCambiarDePersona(total: String) =
     "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»."
 
-fun ventaNoGuardadaAlCambiarDePersona(total: String, motivo: String?) =
-    "La venta de $total que estaba en «Cobrar» no se pudo guardar." + (motivo?.let { " $it" } ?: "")
+fun ventaNoGuardadaAlCambiarDePersona(total: String, motivo: String) =
+    "La venta de $total que estaba en «Cobrar» no se pudo guardar. $motivo"
 
 /** Lo que el cajero ve al terminar «Pagar después». */
 sealed interface ResultadoPagarDespues {
@@ -1140,7 +1140,6 @@ class CartViewModel @Inject constructor(
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
     override fun onCleared() {
         if (cobroAbierto) com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = false
-        if (activeCartState.guardarAlEntrarOtraPersona === guardarAlEntrarOtraPersona) activeCartState.guardarAlEntrarOtraPersona = null
         super.onCleared()
     }
 
@@ -1150,18 +1149,17 @@ class CartViewModel @Inject constructor(
      * protecciones que el botón «Guardar carrito» (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar
      * (cobro parcial, vales con abono…) se dice; antes se perdía sin aviso.
      */
-    private val guardarAlEntrarOtraPersona: () -> String? = guardar@{
+    fun guardarAlEntrarOtraPersona(): String? {
         val venta = _cartState.value
-        if (venta.isEmpty) return@guardar null
+        if (venta.isEmpty) return null
         val total = venta.totalDisplay
-        if (saveCurrentCart()) return@guardar ventaGuardadaAlCambiarDePersona(total)
-        ventaNoGuardadaAlCambiarDePersona(
+        if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
+        return ventaNoGuardadaAlCambiarDePersona(
             total,
-            when {
-                vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
-                hayVentaAMedias() -> VENTA_A_MEDIAS_NO_SE_GUARDA
-                else -> null
-            },
+            bloqueoDeEntrega()
+                ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
+                ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
+                ?: "Vuelve a capturarla.",
         )
     }
 
@@ -2051,7 +2049,6 @@ class CartViewModel @Inject constructor(
 
     init {
         loadData()
-        activeCartState.guardarAlEntrarOtraPersona = guardarAlEntrarOtraPersona // hz:e218a244:D1
     }
 
     private fun loadData() {
