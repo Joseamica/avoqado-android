@@ -114,6 +114,7 @@ import com.avoqado.pos.payment.domain.FormaPreparadaDeMesa
 import com.avoqado.pos.payment.domain.IntentoDePagoPreparado
 import com.avoqado.pos.payment.domain.ManualPaymentChoice
 import com.avoqado.pos.payment.domain.PartePreparadaDeMesa
+import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.PreparacionDeMesa
 import com.avoqado.pos.payment.domain.dejaUnEfectivoCorto
 import com.avoqado.pos.payment.domain.ResultadoPreparacionDeMesa
@@ -3159,7 +3160,10 @@ class PaymentFlowViewModel @Inject constructor(
             is FormaPreparadaDeMesa.Tarjeta -> if (!origenDelCobro.permiteTarjeta || forma.terminalId.isBlank()) return
             is FormaPreparadaDeMesa.Otro -> if (origenDelCobro.soloEfectivoPuro || !forma.choice.vigenteEnElCatalogo()) return
         }
-        val preparado = foto.sinAutorizacion().agregar(montoCents, forma) ?: return
+        // hz:0e17ea18:D2: la primera fila guarda los pagos que la cuenta ya trae; las siguientes conservan esa foto (lo que otro
+        // registre entre una y otra se revisa antes de cobrar).
+        val base = foto.sinAutorizacion().let { if (it.pagos.isEmpty()) it.copy(pagosVistosIds = cuenta.pagos.idsDePagos()) else it }
+        val preparado = base.agregar(montoCents, forma) ?: return
         if (guardarPreparacion(preparado)) {
             _avisoPagoMixto.value = null
         }
@@ -3206,6 +3210,20 @@ class PaymentFlowViewModel @Inject constructor(
         guardarPreparacion(preparado)
     }
 
+    /**
+     * hz:0e17ea18:D2: «Son otros pagos». Da por revisados SÓLO los pagos que el mesero tenía en pantalla (Codex promesa r1 #5):
+     * uno que llegue después de pintarla se sigue avisando.
+     */
+    fun confirmarPagosDeOtros(mostrados: Set<String>) {
+        val cuenta = cuentaParaEditarPreparacion() ?: return
+        val foto = preparacionDeMesa.value
+        val revisados = mostrados intersect cuenta.pagos.idsDePagos()
+        if (foto.pagos.isEmpty() || foto.pagosVistosIds.containsAll(revisados)) return
+        if (guardarPreparacion(foto.copy(pagosVistosIds = foto.pagosVistosIds + revisados))) _avisoPagoMixto.value = null
+    }
+
+    private fun List<PagoDeLaCuenta>.idsDePagos(): Set<String> = mapTo(mutableSetOf()) { it.paymentId }
+
     private fun PreparacionDeMesa.sinAutorizacion() =
         copy(saldoBaseEsperadoCents = null, pagosAntesIds = emptySet(), numerosAutorizados = emptyList())
 
@@ -3232,6 +3250,11 @@ class PaymentFlowViewModel @Inject constructor(
         // que ya pintaba la pantalla, y Compose se queda con la que tenía (descarta un valor igual): la pantalla mandaba una copia
         // igual pero no la misma y «Finalizar cobro» no hacía nada. La revisión sube en cada guardado, así que igual = vigente.
         if (foto != preparacionDeMesa.value || foto.pagos.isEmpty()) return
+        // hz:0e17ea18:D2: otro registró un pago de esta cuenta desde que se preparó: el mesero revisa antes («Son otros pagos»).
+        foto.cobradoPorOtrosCents(cuenta.pagos).takeIf { it > 0 }?.let {
+            _avisoPagoMixto.value = textoDePagosDeOtros(it)
+            return
+        }
         val base = foto.sinAutorizacion()
         val elegidas = if (numeroDeAbono == null) base.pagos else base.pagos.filter { it.numero == numeroDeAbono }
         val reparto = validarPreparados(base.copy(pagos = elegidas), cuenta) ?: return
@@ -3526,6 +3549,8 @@ class PaymentFlowViewModel @Inject constructor(
             pagosAntesIds = if (conservarAutorizacion) ids else emptySet(),
             numerosAutorizados = if (conservarAutorizacion) foto.numerosAutorizados - intento.numero else emptyList(),
             intento = null,
+            // hz:0e17ea18:D2: el pago propio no es «de otro»; si además entró otro, ése sí se avisa.
+            pagosVistosIds = foto.pagosVistosIds + pago.paymentId,
         ))
         if (!coincide) _avisoPagoMixto.value = "El pago se registró. La cuenta cambió, revisa el saldo antes de continuar."
         return guardada
@@ -11152,6 +11177,9 @@ class PaymentFlowViewModel @Inject constructor(
 
         /** D1: los `splitType` de la parte elegida al dividir; su cobro manda la copia del papel ([papelDeLaParte]). */
         private val PARTES_DE_UNA_VENTA_DIVIDIDA = setOf("BYPRODUCT", "EQUALPARTS", "CUSTOMAMOUNT")
+        /** hz:0e17ea18:D2: lo que otro registró de la cuenta desde que este mesero preparó sus pagos. */
+        internal fun textoDePagosDeOtros(cents: Int): String =
+            "Mientras tanto se cobraron ${formatMoneyFromCents(cents)} de esta cuenta. Revisa que no sea uno de estos pagos."
         internal const val PAGO_MIXTO_SIN_CONEXION = "Sin conexión: cobra el total con una sola forma de pago"
         internal const val ABONO_SIN_CONEXION = "Se perdió la conexión. El abono no se registró."
 

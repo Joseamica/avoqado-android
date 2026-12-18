@@ -35,8 +35,21 @@ data class PreparacionDeMesa(
     val saldoBaseEsperadoCents: Int? = null,
     val pagosAntesIds: Set<String> = emptySet(),
     val numerosAutorizados: List<Long> = emptyList(),
+    /**
+     * hz:0e17ea18:D2: los pagos que la cuenta ya traía cuando este mesero preparó su primera fila, más los suyos y los que
+     * revisó («Son otros pagos»). Un pago que aparece después y no está aquí lo registró otro (otro usuario en este aparato,
+     * otra caja): antes de cobrar, el mesero revisa que no sea uno de los suyos. Un plan guardado por la versión anterior no
+     * lo trae y queda vacío: avisa una vez con los pagos que ya tenga la cuenta (Codex promesa r1 #1).
+     */
+    val pagosVistosIds: Set<String> = emptySet(),
 ) {
     private val sePuedeEditar: Boolean get() = intento == null && numerosAutorizados.isEmpty()
+
+    /** Los pagos que otros registraron en la cuenta desde que este mesero preparó (ninguno si no hay filas preparadas). */
+    fun pagosDeOtros(pagosDeLaCuenta: List<PagoDeLaCuenta>): List<PagoDeLaCuenta> =
+        if (pagos.isEmpty()) emptyList() else pagosDeLaCuenta.filter { it.paymentId !in pagosVistosIds }
+
+    fun cobradoPorOtrosCents(pagosDeLaCuenta: List<PagoDeLaCuenta>): Int = pagosDeOtros(pagosDeLaCuenta).sumOf { it.montoCents }
 
     fun agregar(montoCents: Int, forma: FormaPreparadaDeMesa): PreparacionDeMesa? {
         if (!sePuedeEditar || montoCents <= 0) return null
