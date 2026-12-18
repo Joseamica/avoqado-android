@@ -29,9 +29,9 @@ class CustomerCreditsViewModel @Inject constructor(
     private val roleManager: com.avoqado.pos.core.domain.RoleManager,
 ) : ViewModel() {
 
-    /// Role gate for selling/redeeming paid credit packs (WAITER can view a
-    /// customer but must not move their money).
-    val canManageCustomers: Boolean get() = roleManager.canMoverMembresias
+    /** «Vender paquete» y «Usar» siguen el permiso que pide el SERVIDOR en cada llamada (hz:1c2e2347:D2). */
+    val canSell: Boolean get() = roleManager.canVenderPaquetes
+    val canRedeem: Boolean get() = roleManager.canUsarPaquetes
 
     private val _balances = MutableStateFlow<List<CreditPurchaseBalance>>(emptyList())
     val balances: StateFlow<List<CreditPurchaseBalance>> = _balances.asStateFlow()

@@ -1248,6 +1248,24 @@ class PagarDespuesCarritoTest {
         assertTrue(fila.filas.value.isEmpty())
     }
 
+    /**
+     * hz:1c2e2347:D2 (Codex r2): un carrito con una membresía que armó otra persona (guardado, o tras «Cambiar usuario») no se cobra
+     * sin `creditPacks:sell`: se cobraría y la entrega (`sell`) quedaría por revisar. Se frena ANTES de abrir el cobro.
+     */
+    @Test
+    fun `una membresia en el carrito no se cobra sin permiso de vender`() = runTest {
+        val vm = createViewModel()
+        every { secureStorage.listaDePermisosVigente } returns true
+        every { secureStorage.venuePermissions } returns listOf("orders:create", "creditPacks:read")
+        vm.addProduct(cafe)
+        assertNull("sin membresía no frena nada", vm.bloqueoPorMembresia())
+        vm.addCreditPack(com.avoqado.pos.articles.data.model.CreditPack(id = "pack-1", name = "10 clases", price = 500.0))
+        assertEquals(MEMBRESIA_SIN_PERMISO_DE_VENDER, vm.bloqueoPorMembresia())
+        assertEquals("el carrito no se toca", 2, vm.cartState.value.items.size)
+        every { secureStorage.venuePermissions } returns listOf("orders:create", "creditPacks:read", "creditPacks:sell")
+        assertNull("con el permiso se cobra", vm.bloqueoPorMembresia())
+    }
+
     @Test
     fun `los paquetes no se dejan para despues`() = runTest {
         val vm = createViewModel()

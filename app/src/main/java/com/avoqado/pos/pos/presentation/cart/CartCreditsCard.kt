@@ -107,7 +107,8 @@ fun CartCreditsCard(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
-                    val enabled = item.remainingQuantity > 0 && busyId == null
+                    // «Canjear» sigue `creditPacks:redeem`, como «Usar» de la ficha (hz:1c2e2347:D2, Codex r1 #1).
+                    val enabled = viewModel.canRedeem && item.remainingQuantity > 0 && busyId == null
                     androidx.compose.foundation.layout.Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(50))

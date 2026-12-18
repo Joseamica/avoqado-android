@@ -206,18 +206,22 @@ class RoleManager internal constructor(
      * hz:a3cf9914:D28 (4c, founder 15-dic «A»): lo que el dueño marca es lo que el POS hace. De fábrica lo traen mesero, cajero,
      * recepción y de gerente para arriba («sin esto la venta queda anónima», 16-ago); antes la pantalla se lo escondía a los
      * tres primeros aunque el SERVIDOR los dejaba. Sin lista (sesión anterior al campo), por puesto como antes (MANAGER+).
-     * Editar es [canEditCustomers] (`customers:update`); vender o usar membresías, [canMoverMembresias].
+     * Editar es [canEditCustomers] (`customers:update`); vender o usar membresías, [canVenderPaquetes] y [canUsarPaquetes].
      */
     val canManageCustomers: Boolean
         get() = porLista(listOf("customers:create"), antes = MANAGER_UP)
 
     /**
-     * Vender o usar las membresías (paquetes de créditos) de un cliente desde su ficha. Se queda por puesto (MANAGER+), igual que
-     * hasta 4c: el founder sólo movió «Crear cliente» al permiso, y estos botones todavía no siguen `creditPacks:sell`/`redeem`
-     * (hallazgo aparte en el pizarrón, hz:a3cf9914:D28).
+     * «Vender paquete» en la ficha del cliente: `creditPacks:sell`, lo que pide `POST /mobile/.../credit-packs/:packId/sell`.
+     * hz:1c2e2347:D2: de fábrica lo traen mesero y cajero (founder, 16-ago: «el mostrador vende y canjea paquetes»); antes la app
+     * lo dejaba sólo a gerente para arriba. Sin lista (sesión anterior al campo), por puesto como antes (MANAGER+).
      */
-    val canMoverMembresias: Boolean
-        get() = role in MANAGER_UP
+    val canVenderPaquetes: Boolean
+        get() = porLista(listOf("creditPacks:sell"), antes = MANAGER_UP)
+
+    /** «Usar» una clase o sesión ya pagada de la ficha del cliente: `creditPacks:redeem` (`POST /mobile/.../credit-balances/:id/redeem`). */
+    val canUsarPaquetes: Boolean
+        get() = porLista(listOf("creditPacks:redeem"), antes = MANAGER_UP)
 
     /**
      * Editar cliente — espejo de `customers:update` (`PUT /mobile/venues/:id/customers/:customerId`, 26-oct-2026).
