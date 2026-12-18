@@ -16,6 +16,9 @@ data class SavedCart(
     /// Walk-in class link + attached customer — dropped on save before, so a
     /// restored cart lost its reservation link and its customer.
     val reservationId: String? = null,
+    /** hz:539f3754:D1: el producto de la clase y con cuántas personas se armó. Nulos en carritos guardados antes. */
+    val productoDeLaCita: String? = null,
+    val personasDeLaCita: Int? = null,
     val attachedCustomerId: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val cobroIniciadoEn: Long? = null,

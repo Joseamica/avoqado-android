@@ -39,6 +39,9 @@ data class FotoDeLaVenta(
      * nuevo del panel no toca una venta empezada). Falso en una foto de la app de antes, que viene sin el mínimo y lo toma del catálogo.
      */
     val minimoConocido: Boolean = false,
+    /** hz:539f3754:D1 (Codex plan r1 #3): el producto de la clase y con cuántas personas se armó; nulos en fotos de antes. */
+    val productoDeLaCita: String? = null,
+    val personasDeLaCita: Int? = null,
 )
 
 fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = FotoDeLaVenta(
@@ -54,6 +57,7 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
     minimoConocido = true,
+    productoDeLaCita = productoDeLaCita, personasDeLaCita = personasDeLaCita,
 )
 
 fun FotoDeLaVenta.aCartState(): CartState = CartState(
@@ -68,4 +72,6 @@ fun FotoDeLaVenta.aCartState(): CartState = CartState(
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues,
     autorizacionDelDescuento = autorizacionDelDescuento, descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(),
     intentoConTarjeta = intentoConTarjeta,
+    productoDeLaCita = productoDeLaCita.takeIf { reservationId != null },
+    personasDeLaCita = personasDeLaCita.takeIf { reservationId != null },
 )

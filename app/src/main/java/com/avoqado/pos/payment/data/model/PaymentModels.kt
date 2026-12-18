@@ -311,6 +311,8 @@ data class CreateOrderRequest(
     /** Links the resulting sale to a class/appointment reservation (walk-in flow).
      *  Null for ordinary sales. */
     val reservationId: String? = null,
+    /** hz:539f3754:D1: con cuántas personas se armó el carrito de esa reserva. Null en ventas sin cita y pedidos viejos de la cola. */
+    val personasDeLaCita: Int? = null,
     /**
      * Epoch ms del aparato al CAPTURAR la venta, una sola vez (`processCashPayment`). Viaja con el pedido de la
      * reserva a la cola —también si la reserva ya se soltó— y sólo sale por el cable con `isOfflineReplay`.

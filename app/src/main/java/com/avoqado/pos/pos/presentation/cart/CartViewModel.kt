@@ -158,6 +158,12 @@ data class CartState(
     /** Set when the cart was seeded from a walk-in class reservation; flows
      *  through to the order so the sale links back to the reservation. */
     val reservationId: String? = null,
+    /**
+     * hz:539f3754:D1: el producto de esa clase y con cuántas personas se armó el carrito. Viajan al SERVIDOR: si la reserva ya dice
+     * otras personas y el carrito no se ajustó, no se cobra. Nulos en carritos viejos (no se revisa, como antes).
+     */
+    val productoDeLaCita: String? = null,
+    val personasDeLaCita: Int? = null,
     val carritoGuardadoId: String? = null,
     val vinoDeCarritoGuardado: Boolean = false,
     val creacionIncierta: String? = null,
@@ -319,9 +325,28 @@ data class CartState(
      * Las líneas que quedan tras quitar renglones. Si no queda ninguna, se sueltan la reserva (la clase sembrada) y, D21 (Codex plan
      * r1 #3 y r2 #2), el PIN del descuento de cuenta: el siguiente CLIENTE no hereda la aprobación del gerente.
      */
+    /** hz:539f3754:D1: la clase sembrada liga la venta a su reserva y recuerda con cuántas personas se armó. */
+    fun conLaCita(reservationId: String, seed: com.avoqado.pos.pos.data.ClassCheckoutSeed.Seed): CartState =
+        copy(reservationId = reservationId, productoDeLaCita = seed.productId, personasDeLaCita = seed.quantity)
+
+    private val renglonesDeLaCita: List<CartItem>
+        get() = productoDeLaCita?.let { p -> items.filter { (it.type as? CartItemType.ProductItem)?.productId == p } }.orEmpty()
+
+    /** hz:539f3754:D1: los lugares de la clase que trae hoy el carrito (la suma de sus renglones con el producto de la reserva). */
+    val lugaresDeLaCita: Int get() = renglonesDeLaCita.sumOf { it.quantity }
+
+    /**
+     * hz:539f3754:D1: las personas que viajan al SERVIDOR (revisión y alta). Null si la clase va dentro de un combo (Codex plan r1 #4):
+     * el combo viaja como UNA promoción y el SERVIDOR no podría contar sus lugares como el carrito; ahí no se revisa, como antes.
+     */
+    val personasQueViajan: Int?
+        get() = personasDeLaCita?.takeIf { !reservationId.isNullOrBlank() && renglonesDeLaCita.none { it.promotionInstanceId != null } }
+
     fun conRenglones(restantes: List<CartItem>): CartState = copy(
         items = restantes,
         reservationId = if (restantes.isEmpty()) null else reservationId,
+        productoDeLaCita = if (restantes.isEmpty()) null else productoDeLaCita,
+        personasDeLaCita = if (restantes.isEmpty()) null else personasDeLaCita,
         autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
         generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
     )
@@ -2200,9 +2225,7 @@ class CartViewModel @Inject constructor(
                     return@launch
                 }
                 addProductWithModifiers(product, quantity = seed.quantity, modifiers = emptyList())
-                seed.reservationId?.let { resId ->
-                    _cartState.update { it.copy(reservationId = resId) }
-                }
+                seed.reservationId?.let { resId -> _cartState.update { it.conLaCita(resId, seed) } }
                 colocada = true
                 Log.d("🛒", "Seeded class ${product.name} x${seed.quantity} from walk-in flow")
             } finally {
@@ -2243,7 +2266,7 @@ class CartViewModel @Inject constructor(
         if (_cartState.value.identidadDeVenta == antes) return "No se pudo empezar una venta nueva para la clase."
         classCheckoutSeed.quitarDeEspera(seed)
         addProductWithModifiers(product, quantity = seed.quantity, modifiers = emptyList())
-        seed.reservationId?.let { resId -> _cartState.update { it.copy(reservationId = resId) } }
+        seed.reservationId?.let { resId -> _cartState.update { it.conLaCita(resId, seed) } }
         return null
     }
 
@@ -2966,6 +2989,8 @@ class CartViewModel @Inject constructor(
             orderNote = state.orderNote,
             orderTaxPercent = state.orderTaxPercent,
             reservationId = state.reservationId,
+            productoDeLaCita = state.productoDeLaCita,
+            personasDeLaCita = state.personasDeLaCita,
             attachedCustomerId = cliente?.id,
             // D2: el nombre y el descuento del cliente, el PIN del gerente y los «quitados» viajan con la venta.
             attachedCustomerName = cliente?.name,
@@ -4409,6 +4434,8 @@ class CartViewModel @Inject constructor(
             orderNote = savedCart.orderNote,
             orderTaxPercent = null,
             reservationId = savedCart.reservationId,
+            productoDeLaCita = savedCart.productoDeLaCita.takeIf { savedCart.reservationId != null },
+            personasDeLaCita = savedCart.personasDeLaCita.takeIf { savedCart.reservationId != null },
             carritoGuardadoId = savedCart.id,
             vinoDeCarritoGuardado = true,
             selectedStaffId = _cartState.value.selectedStaffId,

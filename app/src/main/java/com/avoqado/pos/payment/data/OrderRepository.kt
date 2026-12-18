@@ -1100,6 +1100,7 @@ class OrderRepository @Inject constructor(
                 request.splitType?.let { put("splitType", it) }
                 request.note?.trim()?.takeIf { it.isNotEmpty() }?.let { put("note", it) }
                 request.reservationId?.takeIf { it.isNotBlank() }?.let { put("reservationId", it) }
+                request.personasDeLaCita?.takeIf { !request.reservationId.isNullOrBlank() }?.let { put("personasDeLaCita", it) }
                 if (isOfflineReplay) {
                     put("isOfflineReplay", true)
                     createdAtLocal?.let { put("createdAtLocal", it) }
@@ -2053,12 +2054,20 @@ class OrderRepository @Inject constructor(
      * 🔴 Es sólo un aviso temprano: quien decide es crear la venta. Nunca lanza, y todo lo que no sea un «no» claro es null («sigue
      * como siempre»): sin red, SERVIDOR viejo (404), sin permiso, error o respuesta rara. A los [esperaMs] se cancela.
      */
-    suspend fun motivoParaNoCobrarLaCita(reservationId: String, esperaMs: Long = ESPERA_DE_LA_REVISION_MS): String? {
+    suspend fun motivoParaNoCobrarLaCita(
+        reservationId: String,
+        esperaMs: Long = ESPERA_DE_LA_REVISION_MS,
+        /** hz:539f3754:D1: con cuántas personas se armó el carrito y cuántos lugares trae hoy; null = no se revisan las personas. */
+        personasYLugares: Pair<Int, Int>? = null,
+    ): String? {
         val venueId = secureStorage.venueId ?: return null
         val token = secureStorage.accessToken ?: return null
         return try {
             val request = Request.Builder()
-                .url("$baseUrl/mobile/venues/$venueId/orders/reservation-check/$reservationId")
+                .url(
+                    "$baseUrl/mobile/venues/$venueId/orders/reservation-check/$reservationId" +
+                        (personasYLugares?.let { (p, l) -> "?personas=$p&lugares=$l" } ?: ""),
+                )
                 .header("Authorization", "Bearer $token")
                 .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
                 .get()

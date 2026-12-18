@@ -68,6 +68,15 @@ class RevisarCitaAntesDeCobrarHttpTest {
     }
 
     @Test
+    fun `hz539f3754 D1 - con las personas del carrito las manda en la consulta`() {
+        runBlocking {
+            server.enqueue(MockResponse().setBody("""{"success":true,"chargeable":true}"""))
+            repository.motivoParaNoCobrarLaCita("res-1", esperaMs = 400, personasYLugares = 1 to 2)
+        }
+        assertEquals("/api/v1/mobile/venues/venue-1/orders/reservation-check/res-1?personas=1&lugares=2", server.takeRequest().path)
+    }
+
+    @Test
     fun `la cita se puede cobrar`() = assertNull(revisar(MockResponse().setBody("""{"success":true,"chargeable":true}""")))
 
     @Test

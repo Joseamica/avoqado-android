@@ -5377,7 +5377,8 @@ class PaymentFlowViewModel @Inject constructor(
         revisionDeLaCita = viewModelScope.launch {
             // Si la cuenta que estorba es la de una venta que esta caja está cancelando en este momento, el aviso es cierto en ese
             // instante y la cajera vuelve a cobrar en cuanto termine: no se filtra (decisión A del 17-dic, ver la promesa).
-            val motivo = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
+            val personas = cart.personasQueViajan?.let { it to cart.lugaresDeLaCita }
+            val motivo = orderRepository.motivoParaNoCobrarLaCita(reserva, personasYLugares = personas) ?: return@launch
             val estado = _state.value
             val sinElegir = estado is PaymentFlowState.CollectingRating || estado is PaymentFlowState.CollectingTip ||
                 estado is PaymentFlowState.SelectingPaymentMethod
@@ -11083,7 +11084,13 @@ class PaymentFlowViewModel @Inject constructor(
 
         /** hz:62375354:D2: los «no» del SERVIDOR que dicen que la cita se cobra en otra cuenta o que falta marcar su llegada. */
         private val CODIGOS_DE_CITA_YA_COBRADA =
-            setOf("RESERVATION_ORDER_EXISTS", "RESERVATION_ORDER_MERGED", "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN")
+            setOf(
+                "RESERVATION_ORDER_EXISTS",
+                "RESERVATION_ORDER_MERGED",
+                "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN",
+                // hz:539f3754:D1: la reserva ya dice otras personas y el carrito no se ajustó.
+                "RESERVATION_PARTY_SIZE_CHANGED",
+            )
         private const val NO_QUEDO_REGISTRADO = "Si ya recibiste el dinero, no quedó registrado."
 
         /** Encargo 1afe04: el nombre del ajuste en el teclado del encargado («Descuento: Ajuste de precio»). */
