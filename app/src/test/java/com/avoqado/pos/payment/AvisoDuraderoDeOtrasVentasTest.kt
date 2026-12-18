@@ -912,6 +912,7 @@ class AvisoDuraderoDeOtrasVentasTest {
         every { secureStorage.olvidarVentaCobrada(any()) } answers { ventas = VentasCobradasConTarjeta.quitar(ventas, firstArg()); true }
         assertFalse(servicio.ventaYaCobrada("venta-2"))
         assertTrue("al volver el disco se soltó", VentasCobradasConTarjeta.leer(ventas).isEmpty())
+        assertFalse("el cobro ya aplicado no vuelve a frenar su venta (Codex r6 #9)", servicio.ventaYaCobrada("venta-1"))
     }
 
     @Test

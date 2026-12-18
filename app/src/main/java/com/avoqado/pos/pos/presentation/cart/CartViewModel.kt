@@ -4905,6 +4905,9 @@ class CartViewModel @Inject constructor(
             _pagarDespuesEnCurso.value = EnvioPagarDespues(cliente.name, venta.totalCents, deUsarPuntos = atajoEnCurso)
             // Codex A-5: la copia guardada lleva la llave y la marca de cobro iniciado ANTES de mandar nada. Con premio (sin fila
             // que la ligue) la marca además es vinculante hasta conocer el desenlace (Codex r2 #5).
+            // 🔴 hz:83064746:D5 (Codex r6 #1): justo antes de mandar se vuelve a mirar: una aprobación que llegó mientras se armaba la
+            // cuenta también la frena.
+            cobradaEn(venta.llaveParaLaMaquina)?.let { return ResultadoPagarDespues.Error(textoVentaYaCobrada(it)) }
             val copia = venta.carritoGuardadoId
             if (copia != null && !savedCartsRepository.prepararPagarDespues(copia, llave, vinculante = sinFila)) {
                 return ResultadoPagarDespues.Error(PAGAR_DESPUES_NO_SE_GUARDO)

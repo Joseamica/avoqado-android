@@ -292,13 +292,13 @@ class TerminalPaymentService @Inject constructor(
      * deja de constar «ya pagada» ([ventaCobradaEn]), para que el saldo que quede se cobre. Hasta entonces la venta sigue frenada, que es
      * lo correcto si la app muere a la mitad (la tarjeta sí pagó). «Entendido» ([reconocerCobro]) sólo quita el aviso.
      */
-    fun adoptarCobro(requestId: String) {
+    fun adoptarCobro(requestId: String) = synchronized(attemptLock) {
+        // Codex r6 #9: aplicado, ya no hay venta que recordar: sin esto, la marca que el disco no aceptó volvía a anotarla al volver el disco.
+        marcasSinGuardar.remove(requestId)
+        ventasSinGuardar.remove(requestId)
         reconocerCobro(requestId)
-        synchronized(attemptLock) {
-            ventasSinGuardar.remove(requestId)
-            ventasPorSoltar += requestId
-            soltarVentas()
-        }
+        ventasPorSoltar += requestId
+        soltarVentas()
     }
 
     /**
