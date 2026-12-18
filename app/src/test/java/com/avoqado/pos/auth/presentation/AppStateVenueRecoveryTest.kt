@@ -335,7 +335,7 @@ class AppStateVenueRecoveryTest {
         advanceUntilIdle()
         val aviso = "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados»."
         // Lo que hace la pestaña «Cobrar» al pintarse. La llave todavía no cambia cuando se guarda: el carrito sigue vivo.
-        fun anotar() { appState.carritoDeCobrar = { guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"; aviso } }
+        fun anotar() = appState.anotarCarritoDeCobrar(Any()) { guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"; aviso }
         anotar()
         val deAna = appState.mainNavigation.value.contentKey
 
@@ -350,6 +350,11 @@ class AppStateVenueRecoveryTest {
         assertEquals(listOf("luis@$deAna"), guardadas)
         assertEquals(aviso, appState.avisoAlCambiarDePersona.value)
         org.junit.Assert.assertNotEquals(deAna, appState.mainNavigation.value.contentKey)
+
+        // Codex r2 #2: el segundo refresco del candado (misma persona, otros permisos) no borra el aviso que no ha visto.
+        appState.refreshTabs()
+        advanceUntilIdle()
+        assertEquals(aviso, appState.avisoAlCambiarDePersona.value)
 
         // Codex r1 #1: el carrito anotado era el de la pantalla que se fue; si la nueva no pinta «Cobrar», no hay qué guardar.
         // Codex r1 #2: el aviso es sólo de ese relevo: el siguiente lo quita (o pone el suyo).
@@ -377,7 +382,7 @@ class AppStateVenueRecoveryTest {
             configurarSesion = { every { userId } answers { persona } },
         )
         advanceUntilIdle()
-        appState.carritoDeCobrar = { guardadas += "vieja"; "aviso viejo" }
+        appState.anotarCarritoDeCobrar(Any()) { guardadas += "vieja"; "aviso viejo" }
 
         persona = "luis"
         appState.onLoginSuccess()
@@ -386,6 +391,22 @@ class AppStateVenueRecoveryTest {
         assertEquals(emptyList<String>(), guardadas)
         assertEquals(null, appState.carritoDeCobrar)
         assertEquals(null, appState.avisoAlCambiarDePersona.value)
+    }
+
+    @Test
+    fun `D1 la pantalla que se desmonta suelta su carrito y nunca el de la pantalla nueva`() = runTest {
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {})
+        advanceUntilIdle()
+        val vieja = Any()
+        val nueva = Any()
+        appState.anotarCarritoDeCobrar(vieja) { "vieja" }
+        appState.anotarCarritoDeCobrar(nueva) { "nueva" }
+
+        appState.soltarCarritoDeCobrar(vieja) // la pantalla vieja se desmonta después de que la nueva anotó el suyo
+        assertEquals(nueva, appState.carritoDeCobrar?.first)
+
+        appState.soltarCarritoDeCobrar(nueva) // cambio de modo: la pantalla se va sin rehacer por refreshTabs (Codex r2 #1)
+        assertEquals(null, appState.carritoDeCobrar)
     }
 
     @Test

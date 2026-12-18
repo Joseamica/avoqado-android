@@ -774,6 +774,8 @@ const val VENTA_A_MEDIAS_NO_SE_GUARDA =
 fun ventaGuardadaAlCambiarDePersona(total: String) =
     "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»."
 
+const val VENTA_NO_SE_GUARDO_EN_EL_APARATO = "El aparato no pudo guardarla en su memoria: vuelve a capturarla."
+
 fun ventaNoGuardadaAlCambiarDePersona(total: String, motivo: String) =
     "La venta de $total que estaba en «Cobrar» no se pudo guardar. $motivo"
 
@@ -1159,7 +1161,11 @@ class CartViewModel @Inject constructor(
             bloqueoDeEntrega()
                 ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
                 ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
-                ?: "Vuelve a capturarla.",
+                ?: "Se estaba dejando para pagar después: revisa en «Cuentas» si quedó.".takeIf { _pagarDespuesEnCurso.value != null }
+                // Los renglones de vale no se guardan: el vale sigue apartado y se vuelve a escanear.
+                ?: "Trae vales: vuelve a escanearlos.".takeIf { venta.items.any { it.locked } }
+                // Lo único que queda es el disco del aparato (Codex r1 #3 y r2 #3).
+                ?: VENTA_NO_SE_GUARDO_EN_EL_APARATO,
         )
     }
 

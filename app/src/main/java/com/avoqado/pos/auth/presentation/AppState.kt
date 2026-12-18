@@ -543,7 +543,13 @@ class AppState @Inject constructor(
      * hz:e218a244:D1: la venta a medias de la pestaña «Cobrar» de la pantalla montada. La anota esa pestaña al pintarse (nunca otro
      * carrito, como el de una mesa); [refreshTabs] la usa y la borra al rehacer, y un inicio de sesión también la borra.
      */
-    @Volatile var carritoDeCobrar: (() -> String?)? = null
+    @Volatile var carritoDeCobrar: Pair<Any, () -> String?>? = null
+        private set
+
+    fun anotarCarritoDeCobrar(duenio: Any, guardar: () -> String?) { carritoDeCobrar = duenio to guardar }
+
+    /** La pantalla que se desmonta (cambio de modo, de terminal…) suelta SU carrito, nunca el que ya anotó la nueva (Codex r2 #1). */
+    fun soltarCarritoDeCobrar(duenio: Any?) { if (duenio != null && carritoDeCobrar?.first === duenio) carritoDeCobrar = null }
 
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
@@ -700,13 +706,13 @@ class AppState @Inject constructor(
             // a medias en «Carritos guardados» (en otra sucursal la venta se termina a propósito: su cliente es de la anterior).
             // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
             // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
+            // El aviso sólo cambia en un relevo de verdad: el segundo refresco del candado (huella) no lo borra (Codex r2 #2).
             val otraPersona = secureStorage.userId
-            val guardar = carritoDeCobrar
+            val guardar = carritoDeCobrar?.second
             carritoDeCobrar = null
-            _avisoAlCambiarDePersona.value =
-                if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla &&
-                    secureStorage.venueId == fotoDeLaPantalla.firstOrNull()
-                ) guardar?.invoke() else null
+            if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla) {
+                _avisoAlCambiarDePersona.value = if (secureStorage.venueId == fotoDeLaPantalla.firstOrNull()) guardar?.invoke() else null
+            }
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
             personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1
