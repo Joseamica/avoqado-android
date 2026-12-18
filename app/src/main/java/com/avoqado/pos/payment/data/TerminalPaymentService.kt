@@ -288,9 +288,9 @@ class TerminalPaymentService @Inject constructor(
     }
 
     /**
-     * hz:83064746:D5: el flujo que mandó este cobro lo aplica como SU pago: sale de la lista y su venta deja de constar «ya pagada»
-     * ([ventaCobradaEn]), para que el saldo que quede se cobre. En ese orden: si la app muere entre los dos, la venta sigue frenada, que
-     * es lo correcto (la tarjeta sí pagó). «Entendido» ([reconocerCobro]) sólo quita el aviso.
+     * hz:83064746:D5: el carrito aplicó este cobro como SU pago y ya retiró su copia guardada (Codex r4 #4): sale de la lista y su venta
+     * deja de constar «ya pagada» ([ventaCobradaEn]), para que el saldo que quede se cobre. Hasta entonces la venta sigue frenada, que es
+     * lo correcto si la app muere a la mitad (la tarjeta sí pagó). «Entendido» ([reconocerCobro]) sólo quita el aviso.
      */
     fun adoptarCobro(requestId: String) {
         reconocerCobro(requestId)
@@ -304,7 +304,8 @@ class TerminalPaymentService @Inject constructor(
     /**
      * hz:83064746:D5 (Codex r3 #3 y #5): lo que el disco no aceptó de la lista de ventas ya pagadas, como N4 con las marcas: las ventas
      * por anotar (frenan aunque «Entendido» quite su aviso) y los cobros ya aplicados por soltar (no frenan el saldo). Cada lectura reintenta
-     * soltar. ponytail: sólo en memoria — tras reiniciar con el disco fallando, una venta por anotar se olvida; la cajera ya vio «SÍ pasó».
+     * soltar. Tras reiniciar con el disco fallando, la venta por anotar no se pierde: su intento se guardó ANTES de mandarse y sigue en duda
+     * ([hayDudaDe]), así que la caja lo vuelve a revisar antes de cobrarla (Codex r4 #3).
      */
     private val ventasSinGuardar = mutableMapOf<String, VentasCobradasConTarjeta.Venta>()
     private val ventasPorSoltar = mutableSetOf<String>()
@@ -1102,10 +1103,11 @@ class TerminalPaymentService @Inject constructor(
             ConsultaDeEstado(ChargeStatusProbe.Unreachable, sinRespuesta = true)
         }
         // 🔴 DINERO. hz:83064746:D5 (Codex r3 #2): quien pregunte (la cola de paquetes, la cancelación, el cobro) y sepa así que un cobro que
-        // ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. Uno ajeno no está
-        // en la lista: no entra.
+        // ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. También uno que
+        // este proceso ya había soltado por un «no se cobró» (Codex r4 #2: un cobro que consta nunca lo esconde un negativo); lo que se
+        // reconoció o adoptó no vuelve ([marcarCobrado]). Uno ajeno no está en la lista: no entra.
         if ((CardChargeDecision.decide(consulta.probe, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome is CardChargeOutcome.Charged &&
-            pendientes().any { it.requestId == requestId && !it.cobrado }
+            (pendientes().any { it.requestId == requestId && !it.cobrado } || soltado(requestId) != null)
         ) marcarCobrado(requestId)
         return consulta
     }

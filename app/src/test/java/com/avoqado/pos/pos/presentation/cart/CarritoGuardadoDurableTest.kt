@@ -534,6 +534,22 @@ class CarritoGuardadoDurableTest {
     }
 
     @Test
+    fun `D5 r4-4 la venta pagada con tarjeta se suelta solo con su copia guardada ya retirada`() = kotlinx.coroutines.test.runTest {
+        val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        val prefs = PrefsDeDosCapas(); val repo = SavedCartsRepository(prefs.context)
+        repo.saveCart(carrito())
+        val vm = arnes().createViewModel(repo, terminal = terminal)
+        vm.restoreSavedCart(repo.savedCarts.value.single())
+        prefs.commitFalla = true
+        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", remainingBalanceCents = 0, cobrosConTarjeta = listOf("req-1"))
+        io.mockk.verify(exactly = 0) { terminal.adoptarCobro(any()) }
+
+        prefs.commitFalla = false
+        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", remainingBalanceCents = 0, carritoGuardadoDelCobro = "s1", cobrosConTarjeta = listOf("req-1"))
+        io.mockk.verify(exactly = 1) { terminal.adoptarCobro("req-1") }
+    }
+
+    @Test
     fun `D5 con el SERVIDOR mudo la caja espera 5 segundos y no mas`() = kotlinx.coroutines.test.runTest {
         val terminal = io.mockk.mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
         io.mockk.coEvery { terminal.revisarDudasDe(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
@@ -584,6 +600,16 @@ class CarritoGuardadoDurableTest {
         elegido = null
         vm.venderComoLaSesion()
         assertEquals("sin venta, vuelves a vender tú", "user-1", vm.cartState.value.selectedStaffId)
+
+        // r4-6: también si la venta de María se termina pagando por producto.
+        vm.selectStaff("maria", "María")
+        vm.addCustomAmount(name = "Pan", amountCents = 1500)
+        elegido = null
+        vm.venderComoLaSesion()
+        val pan = vm.cartState.value.items.single().id
+        vm.aplicarCobroConfirmado(splitType = "BYPRODUCT", paidItemIds = setOf(pan), remainingBalanceCents = 0)
+        assertTrue(vm.cartState.value.isEmpty)
+        assertEquals("la siguiente venta es de quien entró", "user-1", vm.cartState.value.selectedStaffId)
     }
 
     /** Estática a propósito: mientras se revisa el cobro anterior, la pistola no agrega nada a la venta que se va a cobrar. */

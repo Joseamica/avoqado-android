@@ -168,6 +168,11 @@ data class PaymentCompletion(
     val carritoGuardadoDelCobro: String? = null,
     val identidadDeVenta: String? = null,
     /**
+     * hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta que este flujo aplicó. El carrito suelta su venta de la lista de
+     * ventas ya pagadas sólo después de retirar su copia guardada; soltarla antes dejaba la copia libre para cobrarse otra vez.
+     */
+    val cobrosConTarjeta: List<String> = emptyList(),
+    /**
      * 🔴 Lo que el servidor corrigió en las líneas de ESTA venta (acumulado: un 409 y el 201 del reintento), para que el carrito
      * de la caja quede con el precio de la orden. Vacío = nada que corregir (el carrito ni el descuento se tocan).
      */
@@ -2329,6 +2334,9 @@ class PaymentFlowViewModel @Inject constructor(
      * "el cobro sin resolver es MÍO" de "es de una venta anterior" — sin esa distinción,
      * re-consultar un cobro viejo podría marcar como pagada una venta que nadie cobró.
      */
+    /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este flujo, para que el carrito suelte su venta ([PaymentCompletion.cobrosConTarjeta]). */
+    private val cobrosConTarjetaAplicados = mutableListOf<String>()
+
     private var undeterminedRequestId: String?
         get() = savedStateHandle[KEY_UNDETERMINED_REQUEST]
         set(value) { savedStateHandle[KEY_UNDETERMINED_REQUEST] = value }
@@ -8381,8 +8389,11 @@ class PaymentFlowViewModel @Inject constructor(
         }
         undeterminedRequestId = null // el desenlace ya consta
         // H2: ESTE flujo lo aplica como SU pago: la entrada (marcada por la consulta que lo probó) sale de la lista, sin
-        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro.
-        charged.requestId?.takeIf { it.isNotBlank() }?.let { terminalPaymentService.adoptarCobro(it) }
+        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro. Su venta la suelta el carrito al retirar la copia (Codex r4 #4).
+        charged.requestId?.takeIf { it.isNotBlank() }?.let {
+            terminalPaymentService.reconocerCobro(it)
+            cobrosConTarjetaAplicados += it
+        }
         lastPaymentId = charged.paymentId
         lastReceiptAccessKey = charged.receiptAccessKey
         lastReceiptUrl = charged.receiptUrl
@@ -10405,6 +10416,7 @@ class PaymentFlowViewModel @Inject constructor(
         }.copy(
             carritoGuardadoDelCobro = cart.carritoGuardadoId,
             identidadDeVenta = cart.identidadDeVenta,
+            cobrosConTarjeta = cobrosConTarjetaAplicados.toList(),
             parteEnCola = (cola as? ColaDelCobro.Pagos)?.id,
             colaDelCobro = cola,
             saldoDelServidor = serverRemainingBalanceCents != null,

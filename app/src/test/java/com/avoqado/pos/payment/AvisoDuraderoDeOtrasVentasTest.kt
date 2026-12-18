@@ -858,6 +858,34 @@ class AvisoDuraderoDeOtrasVentasTest {
     }
 
     @Test
+    fun `D5 r4-3 si el disco no guardo la marca, tras reiniciar la duda sigue guardada y al revisarla frena la venta`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        val trasReiniciar = nuevoServicio() // la protección en memoria se perdió…
+        assertTrue("…pero el intento se guardó ANTES de mandarlo, y sigue en duda", trasReiniciar.hayDudaDe("venta-1"))
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), PendientesDeTarjeta.ventaDe(thirdArg())!!, arg(3)); true
+        }
+        estados[id] = cobrado("pay-1")
+        trasReiniciar.revisarDudasDe(setOf("venta-1")) // «Revisando el cobro anterior…» antes de cobrar
+        assertTrue(trasReiniciar.ventaYaCobrada("venta-1"))
+    }
+
+    @Test
+    fun `D5 r4-2 un cobro soltado por un no se cobro que luego consta cobrado frena su venta`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.NotCharged("Rechazada por el banco")) // se soltó
+        assertFalse(id in ids())
+        estados[id] = cobrado("pay-1") // y la cola de paquetes se entera de que sí pasó
+        servicio.consultarEstado(id, "venue-1", enSegundoPlano = true)
+        assertTrue(servicio.ventaYaCobrada("venta-1"))
+    }
+
+    @Test
     fun `D5 r3-3 y r3-5 con el disco fallando la venta se frena y se suelta en memoria`() = runTest {
         servicio.mandar()
         val id = postsEnviados.single()

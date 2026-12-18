@@ -3140,6 +3140,8 @@ class CartViewModel @Inject constructor(
         /** Lo que el servidor confirmó del premio (0 = lo rechazó); null = la venta no llevaba premio. */
         premioConfirmadoCents: Int? = null,
         carritoGuardadoDelCobro: String? = _cartState.value.carritoGuardadoId,
+        /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este pago; su venta se suelta al retirar la copia. */
+        cobrosConTarjeta: List<String> = emptyList(),
         identidadDeVentaDelCobro: String? = null,
         /** Lo que el servidor corrigió en las líneas de esta venta. Vacío = no se toca ni el carrito ni el descuento. */
         cambiosDePrecio: List<CambioDePrecio> = emptyList(),
@@ -3162,9 +3164,11 @@ class CartViewModel @Inject constructor(
         val vendedorOriginal = _cartState.value.selectedStaffId
         val nombreDelVendedor = _cartState.value.selectedStaffName
         // El recibo retira su copia; una respuesta tardía no puede tocar la venta siguiente.
-        carritoGuardadoDelCobro?.let {
-            if (!savedCartsRepository.deleteCart(it)) Log.w("🛒", "No se confirmó el retiro de la copia marcada $it")
-        }
+        val copiaRetirada = carritoGuardadoDelCobro?.let { savedCartsRepository.deleteCart(it) } ?: true
+        if (!copiaRetirada) Log.w("🛒", "No se confirmó el retiro de la copia marcada $carritoGuardadoDelCobro")
+        // 🔴 DINERO. hz:83064746:D5 (Codex r4 #4): la venta deja de constar «ya pagada con tarjeta» (y su saldo se puede cobrar) sólo
+        // con su copia guardada ya retirada. Si el disco no la retiró, la copia y su saldo siguen frenados: es la misma venta, ya pagada.
+        if (copiaRetirada) cobrosConTarjeta.forEach { terminalPaymentService?.adoptarCobro(it) }
         val esLaMismaVenta = identidadDeVentaDelCobro?.let { it == identidadOriginal }
             ?: (carritoGuardadoDelCobro == _cartState.value.carritoGuardadoId)
         if (!esLaMismaVenta) {
@@ -3232,8 +3236,10 @@ class CartViewModel @Inject constructor(
         val ventaTerminada = remainingBalanceCents <= 0 && _cartState.value.isEmpty
         if (ventaTerminada) {
             if (_cartState.value.identidadDeVenta == identidadOriginal) {
-                // hz:83064746:D5: la venta siguiente es otra también para la tarjeta y la máquina.
-                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null) }
+                // hz:83064746:D5: la venta siguiente es otra también para la tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien
+                // entró, como una venta nueva; el vendedor conservado era de la venta que ya terminó (pagada por producto).
+                val (id, nombre) = vendedorDeLaSesion()
+                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre) }
             }
             // 🔴 Arrastrar al cliente a la venta siguiente es PEOR que perderlo:
             // perderlo deja un dato faltante; arrastrarlo atribuye lealtad, CFDI e

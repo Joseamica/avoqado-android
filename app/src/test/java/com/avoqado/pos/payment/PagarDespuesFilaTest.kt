@@ -594,6 +594,21 @@ class PagarDespuesFilaTest {
     }
 
     @Test
+    fun `D5 r4-1 la fila de una venta que una tarjeta ya pago no se manda - vuelve a Carritos guardados frenada`() = runTest {
+        val (q, guardados) = colaConGuardados()
+        every { storage.ventasCobradasConTarjetaJson } returns
+            com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.anotar(null, "req-1", "venta-ana", 1_000L)
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+
+        q.drenar()
+
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
+        assertTrue(q.filas.value.isEmpty())
+        assertEquals(listOf("venta-ana"), guardados.savedCarts.value.map { it.llaveDeLaMaquina })
+    }
+
+    @Test
     fun `D1 si Carritos guardados no se puede escribir, queda por recuperar con su motivo y la siguiente pasada la pasa`() = runTest {
         val (q, guardados) = colaConGuardados()
         q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))

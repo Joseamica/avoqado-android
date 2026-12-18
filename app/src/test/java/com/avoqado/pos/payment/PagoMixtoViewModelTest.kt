@@ -4820,7 +4820,7 @@ class PagoMixtoViewModelTest {
         assertEquals(60_000, vm.consumeCompletion()?.remainingBalanceCents)
         assertNull(vm.consumeCompletion())
         verify(exactly = 1) { cancelacion.cobroAplicado(solicitud) }
-        verify(exactly = 1) { terminal.adoptarCobro(solicitud) } // hz:83064746:D5: lo aplica como SU pago
+        verify(exactly = 1) { terminal.reconocerCobro(solicitud) } // hz:83064746:D5: lo aplica como SU pago
         verify(exactly = 1) {
             cancelacion.registrar(match { it.requestId == solicitud && it.orderId == "orden-1" && !it.borrarOrden })
         }

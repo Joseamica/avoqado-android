@@ -343,6 +343,12 @@ class PayLaterQueue @Inject constructor(
 
     /** Manda una fila YA marcada en curso con su cuerpo de reenvío y deja escrito su desenlace. */
     private suspend fun procesar(fila: PayLaterRow): DesenlacePagarDespues {
+        // 🔴 DINERO. hz:83064746:D5 (Codex r4 #1): mientras esperaba en la fila se supo que una tarjeta ya pagó esta venta: no se abre
+        // otra cuenta por lo ya cobrado. Se trata como un rechazo: con la llave cerrada vuelve a «Carritos guardados», donde dice «Este
+        // carrito ya se cobró con tarjeta…» y no se restaura; si la cuenta ya existía, la revisa una persona, como cualquier rechazo.
+        fila.venta?.llaveDeLaMaquina
+            ?.let { com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.en(secureStorage.ventasCobradasConTarjetaJson, it) }
+            ?.let { return trasElRechazo(fila, DesenlacePagarDespues.Rechazada(409, com.avoqado.pos.pos.presentation.cart.textoYaCobrado(it), emptyList())) }
         // Va a existir (o ya existe): su copia guardada no se puede volver a fiar. Cubre el intento en línea cancelado.
         retirarCopia(fila.carritoGuardadoId)
         val desenlace = mandar(fila.venueId, fila.cuerpo)

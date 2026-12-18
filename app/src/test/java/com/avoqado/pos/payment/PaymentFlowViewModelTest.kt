@@ -4567,7 +4567,7 @@ class PaymentFlowViewModelTest {
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         assertEquals(com.avoqado.pos.onlineorders.data.CobroDeLaBandeja(13400, esFolio = true), bandeja.captured)
-        verify(exactly = 1) { terminalPaymentService.adoptarCobro("req-folio") } // hz:83064746:D5: lo aplica como SU pago
+        verify(exactly = 1) { terminalPaymentService.reconocerCobro("req-folio") } // hz:83064746:D5: lo aplica como SU pago
     }
 
     /**
