@@ -125,7 +125,9 @@ fun AvoqadoWarningToast(
 
     // Un aviso ámbar se lee antes de seguir: con él encima, las teclas de la pantalla esperan (Windows).
     BarreraDeAtajos(cuentaComoVentana = !dejaBloquear)
-    VentanaDeAviso(pasajero = !esAccionable, alCerrar = onCerrarSinResolver ?: onDismiss) {
+    // Pasajero = se quita solo y sin botones. Uno que no se va solo («Revisa el saldo de la venta») se lee antes de seguir: se queda con el
+    // teclado, como antes; con el foco suelto, Enter apretaba «Venta nueva» detrás (hz:bddf63f4:D1, Codex r9 #1).
+    VentanaDeAviso(pasajero = !esAccionable && durationMs != Long.MAX_VALUE, alCerrar = onCerrarSinResolver ?: onDismiss) {
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)

@@ -310,6 +310,35 @@ class PistolaEnBuscarEnLaEscenaTest {
         } finally { escena.close() }
     }
 
+    /** Codex r9 #1: «Revisa el saldo de la venta» no se va solo y se lee antes de seguir: con él encima, Enter no aprieta «Venta nueva». */
+    @Test fun `P1 el aviso que no se va solo se queda con el teclado`() {
+        var ventaNueva = 0
+        var saldo by mutableStateOf(false)
+        val boton = FocusRequester()
+        val escena = ImageComposeScene(600, 300, Density(1f)) {
+            MaterialTheme {
+                androidx.compose.material3.Button(onClick = { ventaNueva++ }, Modifier.focusRequester(boton)) { Text("Venta nueva") }
+                if (saldo) com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                    message = "Revisa el saldo de la venta", onDismiss = { saldo = false }, durationMs = Long.MAX_VALUE,
+                )
+            }
+        }
+        val enter = { listOf(KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED).forEach { tipo ->
+            escena.sendKeyEvent(teclaDeCompose(KeyEvent(origen, tipo, ms, 0, KeyEvent.VK_ENTER, '\n'))); ms += 50; escena.cuadro()
+        } }
+        try {
+            escena.cuadro(); boton.requestFocus(); escena.cuadro()
+            enter()
+            assertEquals(1, ventaNueva, "sin aviso, Enter aprieta el botón (la prueba sí llega)")
+            saldo = true
+            repeat(3) { escena.cuadro() }
+            enter()
+            assertEquals(1 to true, ventaNueva to saldo, "(veces que se apretó «Venta nueva», aviso abierto)")
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(false, saldo, "Esc lo cierra")
+        } finally { escena.close() }
+    }
+
     /** Codex r6 #2: el aviso llegó con «Motivo» abierto; al cerrarse «Motivo» el foco vuelve a «Descuentos», pero el aviso sigue encima. */
     @Test fun `P1 Esc cierra el aviso que quedo encima aunque el foco volvio a una hoja de abajo`() {
         var descuentos by mutableStateOf(true)

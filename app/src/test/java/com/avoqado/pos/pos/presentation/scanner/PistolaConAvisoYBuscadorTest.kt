@@ -188,6 +188,12 @@ class PistolaConAvisoYBuscadorTest {
         rule.runOnIdle { assertTrue(tomaElFoco()) }
     }
 
+    /** Codex r9 #1: «Revisa el saldo de la venta» no se va solo y se lee antes de seguir: toma el foco, como en `develop`. */
+    @Test fun `P1 un aviso que no se va solo toma el foco`() {
+        pintar { AvoqadoWarningToast(message = "Revisa el saldo de la venta", onDismiss = {}, durationMs = Long.MAX_VALUE) }
+        rule.runOnIdle { assertTrue(tomaElFoco()) }
+    }
+
     /** Sin el foco, Android deja pasar a la caja lo que se toca fuera del recuadro: el toque para cerrarlo apretaría «Cobrar». */
     @Test fun `tocar fuera del aviso lo cierra y no aprieta lo de abajo`() {
         var cerrado = 0
