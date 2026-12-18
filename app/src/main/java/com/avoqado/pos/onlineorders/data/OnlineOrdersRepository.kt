@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.BeneficioDelFolio
 import com.avoqado.pos.onlineorders.domain.ClienteDelFolio
@@ -153,7 +154,10 @@ class OnlineOrdersRepository @Inject constructor(
     private fun leerRechazo(code: Int, body: String): Rechazo {
         val json = runCatching { JSONObject(body) }.getOrNull()
         val codigo = json?.textoONulo("code")
-        val mensaje = json?.textoONulo("error") ?: json?.textoONulo("message") ?: "Error del servidor ($code)"
+        val crudo = json?.textoONulo("error") ?: json?.textoONulo("message") ?: "Error del servidor ($code)"
+        // hz:b81d3c03:D2: el 403 del permiso trae `error: "Forbidden"` y `message: "Permission '…' required"`; se dice en español y con
+        // la acción, no el inglés crudo. Sólo el 403: los demás rechazos conservan su texto.
+        val mensaje = if (code == 403) ServerErrorText.humanize(json?.textoONulo("message") ?: crudo) else crudo
         val deEstado = code == 409 && codigo == "ORDER_STATE_CHANGED"
         val estado = if (deEstado) OnlineOrderStatus.from(json.textoONulo("status")) else null
         val marcado = (code == 409 && codigo == PEDIDO_CERRADO_SIN_ENTREGAR) ||
