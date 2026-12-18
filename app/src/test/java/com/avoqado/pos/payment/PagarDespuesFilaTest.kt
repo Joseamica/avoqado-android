@@ -625,8 +625,28 @@ class PagarDespuesFilaTest {
     }
 
     @Test
+    fun `D5 r9-13 si el SERVIDOR tarda la cola espera 5 s pero no corta la consulta que comparte con la pantalla`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { cobros.hayDudaDe("venta-ana") } returns true
+        val sigue = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var cortada = false
+        coEvery { cobros.revisarDudasDe(setOf("venta-ana")) } coAnswers {
+            try { sigue.await() } catch (e: kotlinx.coroutines.CancellationException) { cortada = true; throw e }
+        }
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        assertFalse("la consulta sigue viva", cortada)
+        sigue.complete(Unit)
+    }
+
+    @Test
     fun `D5 r5-1 la cola pregunta al servicio de cobros, que tambien ve lo que el disco no acepto`() = runTest {
         val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>()
+        every { cobros.hayDudaDe("venta-ana") } returns false // Codex r9 #12
         every { cobros.ventaYaCobrada("venta-ana") } returns true
         every { cobros.ventaCobradaEn("venta-ana") } returns 1_000L
         val guardados = SavedCartsRepository(copias.context)

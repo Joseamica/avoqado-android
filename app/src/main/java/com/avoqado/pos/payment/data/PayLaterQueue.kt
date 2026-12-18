@@ -357,10 +357,13 @@ class PayLaterQueue @Inject constructor(
         // 🔴 DINERO. hz:83064746:D5 (Codex r4 #1): mientras esperaba en la fila se supo que una tarjeta ya pagó esta venta: no se abre
         // otra cuenta por lo ya cobrado. Se trata como un rechazo: con la llave cerrada vuelve a «Carritos guardados», donde dice «Este
         // carrito ya se cobró con tarjeta…» y no se restaura; si la cuenta ya existía, la revisa una persona, como cualquier rechazo.
-        // Codex r8 #1: si su tarjeta sigue en duda (se dejó sin red), antes se le pregunta al SERVIDOR hasta 5 s, como la caja.
+        // Codex r8 #1: si su tarjeta sigue en duda (se dejó sin red), antes se le pregunta al SERVIDOR hasta 5 s, como la caja: se
+        // espera la consulta, no se corta (r9 #13: la comparte la pantalla de cobro), y su respuesta queda guardada.
         fila.venta?.llaveDeLaMaquina?.let { llave ->
-            cobrosConTarjeta?.get()?.takeIf { it.hayDudaDe(llave) }
-                ?.let { kotlinx.coroutines.withTimeoutOrNull(5_000) { it.revisarDudasDe(setOf(llave)) } }
+            cobrosConTarjeta?.get()?.takeIf { it.hayDudaDe(llave) }?.let { cobros ->
+                val consulta = CoroutineScope(SupervisorJob() + io).launch { cobros.revisarDudasDe(setOf(llave)) }
+                kotlinx.coroutines.withTimeoutOrNull(5_000) { consulta.join() }
+            }
         }
         fila.venta?.llaveDeLaMaquina
             ?.let(::ventaPagadaEn)
