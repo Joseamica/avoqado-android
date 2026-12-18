@@ -55,7 +55,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     private val yaPagada = "Esta cita ya se pagó en la cuenta RES-1: no se cobra otra vez. Si vendes algo más, hazlo en una venta nueva."
     private val noQuedo = "Si ya recibiste el dinero, no quedó registrado."
     private val laOtraCuenta = "ord-otra"
-    private val no = yaPagada
+    private val no = OrderRepository.RechazoDeLaCita(yaPagada, "RESERVATION_ORDER_EXISTS")
 
     /** El aviso temprano: sin nada que reintentar, cancelar ni perder. */
     private val aviso = PaymentFlowState.Error(yaPagada, PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
@@ -75,7 +75,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     private var aperturas = 0
 
     /** La respuesta de la revisión, cuando la prueba la suelte. */
-    private val respuesta = CompletableDeferred<String?>()
+    private val respuesta = CompletableDeferred<OrderRepository.RechazoDeLaCita?>()
     private lateinit var vm: PaymentFlowViewModel
 
     @Before
@@ -92,7 +92,7 @@ class AvisoDeCitaAntesDeCobrarTest {
         every { roles.canCompOrders } returns true
         every { roles.canApproveDiscounts } returns true
         every { cancelaciones.pendientes } returns porCancelar
-        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } coAnswers { respuesta.await() }
+        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) } coAnswers { respuesta.await() }
         vm = PaymentFlowViewModel(
             orderRepository = ordenes,
             cashPaymentRepository = efectivo,
@@ -130,7 +130,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     private fun abrir(carrito: CartState, resumeOrderId: String? = null) =
         vm.startPaymentFlow(carrito, resumeOrderId = resumeOrderId, apertura = "apertura-${++aperturas}")
 
-    private fun noSePregunto() = coVerify(exactly = 0) { ordenes.motivoParaNoCobrarLaCita(any(), any()) }
+    private fun noSePregunto() = coVerify(exactly = 0) { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) }
 
     // MARK: - El aviso temprano
 
@@ -144,7 +144,7 @@ class AvisoDeCitaAntesDeCobrarTest {
         advanceUntilIdle()
 
         assertEquals(aviso, vm.state.value)
-        coVerify { ordenes.motivoParaNoCobrarLaCita("res-1", any()) }
+        coVerify { ordenes.motivoParaNoCobrarLaCita("res-1", any(), any()) }
         coVerify(exactly = 0) { ordenes.createOrder(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
@@ -161,7 +161,7 @@ class AvisoDeCitaAntesDeCobrarTest {
         io.mockk.verify(exactly = 0) { cancelaciones.registrar(any()) }
         abrir(clase)
         advanceUntilIdle()
-        coVerify(exactly = 2) { ordenes.motivoParaNoCobrarLaCita("res-1", any()) }
+        coVerify(exactly = 2) { ordenes.motivoParaNoCobrarLaCita("res-1", any(), any()) }
     }
 
     @Test
@@ -218,8 +218,8 @@ class AvisoDeCitaAntesDeCobrarTest {
     @Test
     fun `P1 desde que la cajera toca una forma de pago ya no sale encima - hoja, PIN de gerente o importe a medias (Codex r1 #1 y #2)`() = runTest {
         for (toque in listOf<() -> Unit>({ vm.toqueDeLaCajera() }, { vm.selectPaymentMethod(PaymentMethod.CASH) }, { vm.selectPaymentMethod(PaymentMethod.CARD) })) {
-            val contesta = CompletableDeferred<String?>()
-            coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } coAnswers { contesta.await() }
+            val contesta = CompletableDeferred<OrderRepository.RechazoDeLaCita?>()
+            coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) } coAnswers { contesta.await() }
             abrir(clase)
             toque()
             advanceUntilIdle()
@@ -302,6 +302,34 @@ class AvisoDeCitaAntesDeCobrarTest {
         }
     }
 
+    // MARK: - hz:539f3754:D1 · las personas de la cita
+
+    @Test
+    fun `P1 la revision manda con cuantas personas se armo el carrito y cuantos lugares trae hoy`() = runTest {
+        abrir(clase.copy(items = listOf(yoga.copy(quantity = 2)), productoDeLaCita = "p1", personasDeLaCita = 1))
+        advanceUntilIdle()
+        coVerify { ordenes.motivoParaNoCobrarLaCita("res-1", any(), 1 to 2) }
+    }
+
+    @Test
+    fun `un carrito viejo, sin las personas, pregunta como antes`() = runTest {
+        abrir(clase)
+        advanceUntilIdle()
+        coVerify { ordenes.motivoParaNoCobrarLaCita("res-1", any(), null) }
+    }
+
+    @Test
+    fun `P1 el rechazo tardio porque la reserva ya dice otras personas tambien es No se cobro`() = runTest {
+        val texto = "La reserva de Ana ahora es de 2 personas y el carrito trae 1. Ajusta el carrito y vuelve a cobrar."
+        for (metodo in listOf(PaymentMethod.CASH, PaymentMethod.CARD)) {
+            altaDice(409, "RESERVATION_PARTY_SIZE_CHANGED", texto)
+            cobrar(metodo)
+            advanceUntilIdle()
+            val esperado = if (metodo == PaymentMethod.CASH) "$texto $noQuedo" else texto
+            assertEquals("$metodo", PaymentFlowState.Error(esperado, PaymentErrorSource.RECHAZADO), vm.state.value)
+        }
+    }
+
     @Test
     fun `regresion - cualquier otro rechazo del alta sigue diciendo Error en el pago con Reintentar`() = runTest {
         for (metodo in listOf(PaymentMethod.CASH, PaymentMethod.CARD)) {
@@ -317,7 +345,7 @@ class AvisoDeCitaAntesDeCobrarTest {
 
     @Test
     fun `D5 el aviso le deja dicho al carrito que la cita se cobra en otra cuenta, y sigue tras Volver al carrito`() = runTest {
-        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } returnsMany listOf(no, null)
+        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) } returnsMany listOf(no, null)
         abrir(clase)
         advanceUntilIdle()
         assertEquals(enOtra, vm.citaEnOtraCuenta.value)
@@ -347,6 +375,22 @@ class AvisoDeCitaAntesDeCobrarTest {
         cobrar(PaymentMethod.CASH)
         advanceUntilIdle()
         assertEquals(null, vm.citaEnOtraCuenta.value)
+    }
+
+    @Test
+    fun `P1 D1 la reserva cambio de personas - no es otra cuenta, al vaciar la clase si queda SIN cobro`() = runTest {
+        val texto = "La reserva de Ana ahora es de 2 personas y el carrito trae 1. Ajusta el carrito y vuelve a cobrar."
+        respuesta.complete(OrderRepository.RechazoDeLaCita(texto, "RESERVATION_PARTY_SIZE_CHANGED"))
+        abrir(clase)
+        advanceUntilIdle()
+        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true), vm.state.value)
+        assertEquals("aviso temprano", null, vm.citaEnOtraCuenta.value)
+
+        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) } returns null
+        altaDice(409, "RESERVATION_PARTY_SIZE_CHANGED", texto)
+        cobrar(PaymentMethod.CASH)
+        advanceUntilIdle()
+        assertEquals("rechazo del alta", null, vm.citaEnOtraCuenta.value)
     }
 
     @Test

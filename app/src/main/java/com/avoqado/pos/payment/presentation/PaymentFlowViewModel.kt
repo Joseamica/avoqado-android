@@ -5423,14 +5423,15 @@ class PaymentFlowViewModel @Inject constructor(
         revisionDeLaCita = viewModelScope.launch {
             // Si la cuenta que estorba es la de una venta que esta caja está cancelando en este momento, el aviso es cierto en ese
             // instante y la cajera vuelve a cobrar en cuanto termine: no se filtra (decisión A del 17-dic, ver la promesa).
-            val motivo = orderRepository.motivoParaNoCobrarLaCita(reserva) ?: return@launch
+            val personas = cart.personasQueViajan?.let { it to cart.lugaresDeLaCita }
+            val (motivo, codigo) = orderRepository.motivoParaNoCobrarLaCita(reserva, personasYLugares = personas) ?: return@launch
             val estado = _state.value
             val sinElegir = estado is PaymentFlowState.CollectingRating || estado is PaymentFlowState.CollectingTip ||
                 estado is PaymentFlowState.SelectingPaymentMethod
             if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
             Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
             cerradoPorElTotal = true
-            _citaEnOtraCuenta.value = CitaEnOtraCuenta(reserva, motivo)
+            if (codigo != LA_CITA_CAMBIO_DE_PERSONAS) _citaEnOtraCuenta.value = CitaEnOtraCuenta(reserva, motivo)
             _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
         }
     }
@@ -5442,9 +5443,10 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private fun errorAlCrearLaOrden(error: Throwable, conDineroEnMano: Boolean): PaymentFlowState.Error {
         val texto = error.message ?: "Error al crear la orden"
-        val porLaCita = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo in CODIGOS_DE_CITA_YA_COBRADA
-        if (!porLaCita) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
-        reservaDelCobro?.let { _citaEnOtraCuenta.value = CitaEnOtraCuenta(it, texto) } // D5: también para «¿Vaciar carrito?»
+        val codigo = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo
+        if (codigo !in CODIGOS_DE_CITA_YA_COBRADA) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
+        // D5: también para «¿Vaciar carrito?». Si sólo cambió de personas no hay otra cuenta: al vaciar, la clase sí queda SIN cobro.
+        if (codigo != LA_CITA_CAMBIO_DE_PERSONAS) reservaDelCobro?.let { _citaEnOtraCuenta.value = CitaEnOtraCuenta(it, texto) }
         return PaymentFlowState.Error(
             message = if (conDineroEnMano) "$texto $NO_QUEDO_REGISTRADO" else texto,
             source = PaymentErrorSource.RECHAZADO,
@@ -11140,9 +11142,17 @@ class PaymentFlowViewModel @Inject constructor(
         /** D4: el que aprueba un % o fijo con «Requiere aprobación» («Aplicar descuentos en TPV»). */
         private const val PERMISO_DE_APROBACION = "tpv-orders:discount"
 
+        /** hz:539f3754:D1: la reserva ya dice otras personas y el carrito no se ajustó. No es «se cobra en otra cuenta». */
+        private const val LA_CITA_CAMBIO_DE_PERSONAS = "RESERVATION_PARTY_SIZE_CHANGED"
+
         /** hz:62375354:D2: los «no» del SERVIDOR que dicen que la cita se cobra en otra cuenta o que falta marcar su llegada. */
         private val CODIGOS_DE_CITA_YA_COBRADA =
-            setOf("RESERVATION_ORDER_EXISTS", "RESERVATION_ORDER_MERGED", "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN")
+            setOf(
+                "RESERVATION_ORDER_EXISTS",
+                "RESERVATION_ORDER_MERGED",
+                "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN",
+                LA_CITA_CAMBIO_DE_PERSONAS,
+            )
         private const val NO_QUEDO_REGISTRADO = "Si ya recibiste el dinero, no quedó registrado."
 
         /** Encargo 1afe04: el nombre del ajuste en el teclado del encargado («Descuento: Ajuste de precio»). */
