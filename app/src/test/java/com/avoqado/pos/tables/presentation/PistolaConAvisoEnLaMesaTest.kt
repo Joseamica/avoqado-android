@@ -83,12 +83,28 @@ class PistolaConAvisoEnLaMesaTest {
         }
     }
 
-    @Test fun `sin aviso rojo el de agotado sale como siempre`() = runTest {
+    /** Codex r13 #2: tampoco tapa un aviso que se lee sin ser rojo (el del descuento que se quitó al cambiar de cliente dura 5 s). */
+    @Test fun `P1 con un aviso que se lee el producto agotado entra y no lo tapa`() = runTest {
         conDirectorio { root ->
             val subject = vm(root)
-            subject.showMessage("Cupón aplicado")
+            val aviso = "Se quitó el descuento «Promoción» porque era del cliente anterior."
+            subject.showMessage(aviso)
             subject.addProduct(agotada)
             assertEquals(1, subject.pending.value.sumOf { it.item.quantity })
+            assertEquals(aviso, subject.actionMessage.value)
+            subject.viewModelScope.cancel()
+        }
+    }
+
+    @Test fun `sin aviso o con uno de la pistola el de agotado sale como siempre`() = runTest {
+        conDirectorio { root ->
+            val subject = vm(root)
+            subject.addProduct(agotada)
+            assertTrue(subject.actionMessage.value!!.endsWith(TableOrderViewModel.AVISO_DE_AGOTADO))
+            subject.consumeActionMessage()
+            subject.showMessage("${TableOrderViewModel.RONDA_ENVIADA}Mesa 5")
+            subject.addProduct(agotada)
+            assertEquals(2, subject.pending.value.sumOf { it.item.quantity })
             assertTrue(subject.actionMessage.value!!.endsWith(TableOrderViewModel.AVISO_DE_AGOTADO))
             subject.viewModelScope.cancel()
         }

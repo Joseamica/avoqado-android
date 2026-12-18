@@ -1637,9 +1637,11 @@ class TableOrderViewModel @Inject constructor(
      * garantía de en cuál de las dos aparece. Ya pasó con "Imprimir corte", cuyo
      * aviso nadie vio nunca.
      */
-    /** hz:bddf63f4:D1 (Codex r11 #2): la cuenta guarda UN aviso; el «marcaba 0» de un disparo no tapa uno rojo («No salió la comanda»). */
+    /** hz:bddf63f4:D1 (Codex r11 #2 y r13 #2): la cuenta guarda UN aviso; el «marcaba 0» de un disparo sólo reemplaza a otro de la lista
+     * (los que dejan seguir a la pistola). Uno que se lee («No salió la comanda», «Se quitó el descuento…») se queda; el producto entra igual. */
     private fun avisarAgotado(product: Product) {
-        if (_actionIsError.value && _actionMessage.value != null) return
+        val actual = _actionMessage.value
+        if (actual != null && (_actionIsError.value || !dejaSeguirLaPistola(actual))) return
         showMessage("⚠️ \"${product.name}\" $AVISO_DE_AGOTADO")
     }
 
