@@ -226,12 +226,14 @@ class VueltaDelNavegadorTest {
 
     @Test fun `el plazo cuenta desde antes de abrir el navegador`() = runBlocking<Unit> {
         // El navegador tarda en abrir y nadie vuelve: el plazo NO empieza al terminar de abrirlo.
-        val entrar = EntrarConGoogle(plazoMs = 1_000) { _, _ -> Thread.sleep(800); null }
+        // Bien hecho termina en ~1.5 s (plazo y apertura corren a la vez); mal hecho (plazo tras abrir) en ~3 s.
+        // El límite va a la mitad (2.25 s) para que una máquina cargada no la ponga roja (hz:7bbc2870:D4).
+        val entrar = EntrarConGoogle(plazoMs = 1_500) { _, _ -> Thread.sleep(1_500); null }
         val inicio = System.nanoTime()
-        val pase = withTimeout(5_000) { entrar.pedirPase(actividad, config) } as PaseDeGoogle.Fallo
+        val pase = withTimeout(8_000) { entrar.pedirPase(actividad, config) } as PaseDeGoogle.Fallo
         val ms = (System.nanoTime() - inicio) / 1_000_000
         assertEquals("No recibimos respuesta de Google. Vuelve a intentarlo.", pase.texto)
-        assertTrue(ms < 1_500, "tardó $ms ms")
+        assertTrue(ms < 2_250, "tardó $ms ms")
     }
 
     @Test fun `seis conexiones mudas ⇒ a lo más 4 atendidas a la vez, la buena entra en menos de 8 s y no queda nada vivo`() =
