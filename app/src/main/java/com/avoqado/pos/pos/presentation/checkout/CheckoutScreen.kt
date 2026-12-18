@@ -699,7 +699,11 @@ fun CheckoutScreen(
         }
         // hz:1c2e2347:D2 (Codex r3): la membresía sin permiso de vender se revisa DESPUÉS de la duda del cobro anterior y de
         // «Esta venta ya se cobró»: una venta ya pagada se dice primero, nunca «pide a quien pueda que la cobre».
-        if (!isTablePaying) cartViewModel.bloqueoPorMembresia()?.let { savedCartError = it; return }
+        if (!isTablePaying) cartViewModel.bloqueoPorMembresia()?.let {
+            tituloDelAviso = com.avoqado.pos.pos.presentation.cart.TITULO_MEMBRESIA_SIN_PERMISO
+            savedCartError = it
+            return
+        }
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
             savedCartError = "No se pudo preparar el cobro del carrito guardado. Intenta de nuevo."
             return
