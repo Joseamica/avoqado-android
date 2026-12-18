@@ -127,6 +127,28 @@ class PistolaConAvisoYBuscadorTest {
         rule.runOnIdle { assertFalse(tomaElFoco()) }
     }
 
+    /**
+     * Codex r5 #1: con el aviso encima de otra ventana que recibe la pistola (la ficha del producto en el teléfono), el aviso tiene el foco
+     * hasta 60 s («No salió la comanda»): las teclas siguen siendo de la ventana de abajo y sólo «atrás» es del aviso.
+     */
+    @Test fun `P1 con el aviso encima de otra ventana la pistola sigue llegando a ella y atras cierra el aviso`() {
+        val recibidas = mutableListOf<Int>()
+        val ventana = android.app.Dialog(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        ventana.window!!.decorView   // como en el aparato, ya pintada
+        val cerrarOtra = com.avoqado.pos.giftcards.presentation.escucharLectorEnDialogo(ventana) { recibidas += it.keyCode; false }
+        var abierto by mutableStateOf(true)
+        pintar { if (abierto) AvoqadoErrorToast(message = "No salió la comanda de: Cocina", onDismiss = { abierto = false }) }
+        val aviso = ShadowDialog.getLatestDialog()
+        val teclas = disparo("BEBIDAS-001")
+        rule.runOnIdle { assertTrue(tomaElFoco(aviso)); teclas.forEach { aviso.dispatchKeyEvent(it) } }
+        assertEquals(teclas.map { it.keyCode }, recibidas)
+        recibidas.clear()
+        rule.runOnIdle { listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP).forEach { aviso.dispatchKeyEvent(KeyEvent(it, KeyEvent.KEYCODE_BACK)) } }
+        rule.mainClock.advanceTimeByFrame()
+        rule.runOnIdle { assertEquals(emptyList<Int>(), recibidas); assertFalse("«atrás» cierra el aviso", abierto) }
+        cerrarOtra()
+    }
+
     /** Si la ventana de abajo se cierra mientras el aviso sigue, el aviso suelta el foco y la pistola vuelve a la caja. */
     @Test fun `al cerrarse la ventana de abajo el aviso suelta el foco`() {
         val cerrarOtra = abrirOtraVentana()

@@ -65,8 +65,11 @@ fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composab
         val ventana = (LocalView.current.parent as? DialogWindowProvider)?.window
         if (pasajero) DisposableEffect(ventana) {
             val dialogo = ventana?.callback as? DialogoDeAndroid
-            dialogo?.let { pasajeros += it; recontar() }
-            onDispose { dialogo?.let { pasajeros -= it; recontar() } }
+            dialogo?.let { pasajeros += it }
+            // Con el foco, las teclas siguen siendo de la ventana de abajo (la ficha en el teléfono lee la pistola); sólo «atrás» es del aviso
+            // (Codex r5 #1). Sin el foco no le llega ninguna. Se queda en `pasajeros` hasta que se va: así nunca cuenta como otra ventana.
+            val soltar = dialogo?.let { escucharLectorEnDialogo(it) { e -> e.keyCode != KeyEvent.KEYCODE_BACK && ventanaDeAbajo()?.let { abajo -> abajo.dispatchKeyEvent(e); true } == true } }
+            onDispose { soltar?.invoke() }
         }
         // En la composición y no en un efecto: antes de que la ventana se muestre (como `ImmersiveWindow`).
         remember(ventana, sinFoco) {
@@ -95,8 +98,14 @@ private val pasajeros = java.util.Collections.newSetFromMap(WeakHashMap<DialogoD
 private val otrasVentanas = mutableIntStateOf(0)
 private fun recontar() { otrasVentanas.intValue = oyentes.keys.count { it !in pasajeros } }
 
+/** En qué orden se abrieron: la de más arriba es la última (hz:bddf63f4:D1). */
+private val llegada = WeakHashMap<DialogoDeAndroid, Long>()
+private var turno = 0L
+private fun ventanaDeAbajo() = oyentes.keys.filter { it !in pasajeros }.maxByOrNull { llegada[it] ?: -1L }
+
 internal fun escucharLectorEnDialogo(dialogo: DialogoDeAndroid, procesar: (KeyEvent) -> Boolean): () -> Unit {
     val deEstaVentana = oyentes.getOrPut(dialogo) { mutableListOf() }
+    llegada.getOrPut(dialogo) { turno++ }
     deEstaVentana += procesar
     recontar()
     // Todos ven cada tecla, aunque otro ya se la haya quedado: el lector necesita el Enter que cierra el código.
@@ -105,6 +114,7 @@ internal fun escucharLectorEnDialogo(dialogo: DialogoDeAndroid, procesar: (KeyEv
         deEstaVentana -= procesar
         if (deEstaVentana.isEmpty()) {
             oyentes -= dialogo
+            llegada -= dialogo
             dialogo.setOnKeyListener(null)
         }
         recontar()
