@@ -175,18 +175,11 @@ class PistolaEnBuscarEnLaEscenaTest {
         ms += 50; escena.cuadro()
     }
 
-    /** Como `TecladoDeLaVentana.instalar` en la ventana: la capa de arriba se lee de la escena. */
-    private fun conCapas(escena: () -> ImageComposeScene?) {
-        TecladoDeLaVentana.capaDeArriba = { escena()?.let { (campo(campo(it, "scene"), "layers") as List<*>).lastOrNull() } }
-        TecladoDeLaVentana.capaEnfocada = { escena()?.let { campo(campo(it, "scene"), "focusedLayer") } }
-    }
-
     /** Codex r5 #5: sostenido, Windows repite el Esc; la repetición ya no encuentra aviso y cerraba «Nombre y notas» con lo escrito. */
     @Test fun `P1 Esc sostenido cierra el aviso y no la ventana de abajo`() {
         var notas by mutableStateOf(true)
         var avisoAbierto by mutableStateOf(true)
         var escena: ImageComposeScene? = null
-        conCapas { escena }
         escena = ImageComposeScene(600, 300, Density(1f)) {
             MaterialTheme {
                 if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
@@ -197,15 +190,17 @@ class PistolaEnBuscarEnLaEscenaTest {
             repeat(3) { escena.cuadro() }
             esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
             assertEquals(false to true, avisoAbierto to notas, "(aviso abierto, «Nombre y notas» abierta)")
-        } finally { escena.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
+        } finally { escena.close() }
     }
 
-    /** Codex r5 #6: un diálogo que se abre DESPUÉS del aviso va encima y tiene el foco: su Esc es suyo, y el aviso de abajo se queda. */
-    @Test fun `P1 Esc con un dialogo encima del aviso cierra el dialogo y no el aviso`() {
+    /**
+     * Codex r5 #6 y r6 #1 (parada tras r7): con un aviso en pantalla Esc sólo quita avisos, aunque un diálogo más nuevo quede encima, y
+     * dejarlo sostenido no cierra nada más. El diálogo conserva lo suyo y el segundo Esc lo cierra.
+     */
+    @Test fun `P1 Esc con un dialogo encima del aviso quita el aviso y el segundo Esc cierra el dialogo`() = listOf(1, 3).forEach { veces ->
         var avisoAbierto by mutableStateOf(true)
         var noEncontrado by mutableStateOf(false)
         var escena: ImageComposeScene? = null
-        conCapas { escena }
         try {
             escena = ImageComposeScene(600, 300, Density(1f)) {
                 MaterialTheme {
@@ -215,31 +210,60 @@ class PistolaEnBuscarEnLaEscenaTest {
             }
             repeat(3) { escena.cuadro() }
             noEncontrado = true
+            repeat(3) { escena.cuadro() }
+            esc(escena, *IntArray(veces) { KeyEvent.KEY_PRESSED }, KeyEvent.KEY_RELEASED)
+            assertEquals(false to true, avisoAbierto to noEncontrado, "con $veces: (aviso abierto, «Producto no encontrado» abierta)")
+            ms += 2_000
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(false, noEncontrado, "el segundo Esc ya es del diálogo")
+        } finally { escena?.close() }
+    }
+
+    /** Codex r7 #1: el teclado en pantalla de la caja se dibuja encima del aviso; el Esc quita el aviso y no «Nombre y notas». */
+    @Test fun `P1 Esc quita el aviso aunque el teclado en pantalla quede encima`() {
+        var notas by mutableStateOf(true)
+        var avisoAbierto by mutableStateOf(false)
+        var teclado by mutableStateOf(false)
+        var escena: ImageComposeScene? = null
+        try {
+            escena = ImageComposeScene(600, 300, Density(1f)) {
+                MaterialTheme {
+                    if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
+                    if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("No salió la comanda de: Cocina") }
+                    if (teclado) androidx.compose.ui.window.Popup(properties = androidx.compose.ui.window.PopupProperties(focusable = false)) { Text("Q W E R T Y") }
+                }
+            }
+            repeat(3) { escena.cuadro() }
+            avisoAbierto = true
+            repeat(3) { escena.cuadro() }
+            teclado = true
             repeat(3) { escena.cuadro() }
             esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
-            assertEquals(true to false, avisoAbierto to noEncontrado, "(aviso abierto, «Producto no encontrado» abierta)")
-        } finally { escena?.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
+            assertEquals(false to true, avisoAbierto to notas, "(aviso abierto, «Nombre y notas» abierta)")
+        } finally { escena?.close() }
     }
 
-    /** Codex r6 #1: el Esc sostenido cierra el diálogo de encima y su repetición cerraba también el aviso de abajo. */
-    @Test fun `P1 Esc sostenido con un dialogo encima del aviso cierra solo el dialogo`() {
-        var avisoAbierto by mutableStateOf(true)
-        var noEncontrado by mutableStateOf(false)
+    /** Codex r7 #2: dos avisos que salen en el mismo cuadro («¡Combo agregado!» y «Descuento»): un Esc los quita y la ventana se queda. */
+    @Test fun `P1 dos avisos que salen juntos se van con un Esc y la ventana de abajo se queda`() {
+        var notas by mutableStateOf(true)
+        var avisos by mutableStateOf(false)
+        var combo by mutableStateOf(true)
+        var descuento by mutableStateOf(true)
         var escena: ImageComposeScene? = null
-        conCapas { escena }
         try {
             escena = ImageComposeScene(600, 300, Density(1f)) {
                 MaterialTheme {
-                    if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("No salió la comanda de: Cocina") }
-                    if (noEncontrado) androidx.compose.ui.window.Dialog(onDismissRequest = { noEncontrado = false }) { Text("Producto no encontrado") }
+                    if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
+                    if (avisos && combo) VentanaDeAviso(pasajero = true, alCerrar = { combo = false }) { Text("¡Combo agregado!") }
+                    if (avisos && descuento) VentanaDeAviso(pasajero = true, alCerrar = { descuento = false }) { Text("Se quitó el descuento del cliente") }
                 }
             }
             repeat(3) { escena.cuadro() }
-            noEncontrado = true
+            avisos = true
             repeat(3) { escena.cuadro() }
-            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
-            assertEquals(true to false, avisoAbierto to noEncontrado, "(aviso abierto, «Producto no encontrado» abierta)")
-        } finally { escena?.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(Triple(false, false, true), Triple(combo, descuento, notas), "(combo, descuento, «Nombre y notas»)")
+        } finally { escena?.close() }
     }
 
     /** Codex r6 #2: el aviso llegó con «Motivo» abierto; al cerrarse «Motivo» el foco vuelve a «Descuentos», pero el aviso sigue encima. */
@@ -248,7 +272,6 @@ class PistolaEnBuscarEnLaEscenaTest {
         var motivo by mutableStateOf(false)
         var avisoAbierto by mutableStateOf(false)
         var escena: ImageComposeScene? = null
-        conCapas { escena }
         try {
             escena = ImageComposeScene(600, 300, Density(1f)) {
                 MaterialTheme {
@@ -269,15 +292,6 @@ class PistolaEnBuscarEnLaEscenaTest {
             ms += 2_000
             esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
             assertEquals(false, descuentos, "el siguiente Esc ya es de «Descuentos»")
-        } finally { escena?.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
-    }
-
-    private fun campo(o: Any?, nombre: String): Any? {
-        var c: Class<*>? = o?.javaClass
-        while (c != null) {
-            c.declaredFields.firstOrNull { it.name == nombre }?.let { return it.apply { isAccessible = true }.get(o) }
-            c = c.superclass
-        }
-        error("sin $nombre en ${o?.javaClass}")
+        } finally { escena?.close() }
     }
 }
