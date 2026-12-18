@@ -315,7 +315,31 @@ class PagarDespuesCarritoTest {
         vm.createPayLaterOrder("cli-1")
 
         assertEquals("res-1", JSONObject(enviados.single()).getString("reservationId"))
+        assertEquals("y con cuántas personas se armó (hz:539f3754:D1)", 1, JSONObject(enviados.single()).getInt("personasDeLaCita"))
         assertEquals("el reenvío también", "res-1", JSONObject(fila.filas.value.single().cuerpo).getString("reservationId"))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cajera quita la clase y deja otra cosa, la venta ya no va ligada a la reserva`() = runTest {
+        val vm = claseDeAna()
+        vm.addProduct(pan)
+        sinRed()
+
+        vm.removeItem(vm.cartState.value.items.first { it.name == "Café" }.id)
+
+        assertEquals(null, vm.cartState.value.reservationId)
+        vm.createPayLaterOrder("cli-1")
+        assertFalse("sin la clase, su llegada abre su propia cuenta", JSONObject(enviados.single()).has("reservationId"))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cajera quita otra cosa, la clase sigue ligada a su reserva`() = runTest {
+        val vm = claseDeAna()
+        vm.addProduct(pan)
+
+        vm.removeItem(vm.cartState.value.items.first { it.name == "Pan" }.id)
+
+        assertEquals("res-1", vm.cartState.value.reservationId)
     }
 
     @Test

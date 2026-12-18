@@ -342,14 +342,20 @@ data class CartState(
     val personasQueViajan: Int?
         get() = personasDeLaCita?.takeIf { !reservationId.isNullOrBlank() && renglonesDeLaCita.none { it.promotionInstanceId != null } }
 
-    fun conRenglones(restantes: List<CartItem>): CartState = copy(
-        items = restantes,
-        reservationId = if (restantes.isEmpty()) null else reservationId,
-        productoDeLaCita = if (restantes.isEmpty()) null else productoDeLaCita,
-        personasDeLaCita = if (restantes.isEmpty()) null else personasDeLaCita,
-        autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
-        generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
-    )
+    fun conRenglones(restantes: List<CartItem>): CartState {
+        // hz:0fd37c8c:D1 (Codex r1 #1): sin el renglón de la clase la venta deja de ser de la cita. Ligada a la reserva, su llegada
+        // reusaría esta cuenta (cobrada o por cobrar) y la clase nunca se cobraría. Carritos viejos sin `productoDeLaCita`: como antes.
+        val sinLaCita = restantes.isEmpty() ||
+            productoDeLaCita?.let { p -> restantes.none { (it.type as? CartItemType.ProductItem)?.productId == p } } == true
+        return copy(
+            items = restantes,
+            reservationId = if (sinLaCita) null else reservationId,
+            productoDeLaCita = if (sinLaCita) null else productoDeLaCita,
+            personasDeLaCita = if (sinLaCita) null else personasDeLaCita,
+            autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
+            generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
+        )
+    }
 
     /**
      * 🔴 DINERO (D6). Sin «Aplicar descuentos» ([conPermiso] false) y sin un PIN vigente de ESTE descuento (carrito restaurado, otra

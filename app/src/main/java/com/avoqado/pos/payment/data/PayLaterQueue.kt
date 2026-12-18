@@ -308,7 +308,9 @@ class PayLaterQueue @Inject constructor(
         val venta = fila.venta ?: return false
         // D8 (Codex r1 #2): con la sucursal de SU fila. Las filas de versiones anteriores traen la venta sin sucursal y, en
         // pleno cambio de sucursal, se habría anotado con la que se deja.
-        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId)) && borrar(fila.id)
+        // hz:0fd37c8c:D1 (Codex r1 #2): con el motivo del rechazo, para que la cajera sepa por qué volvió y dónde se cobra.
+        return savedCartsRepository.saveCart(venta.copy(venueId = venta.venueId ?: fila.venueId, motivoPagarDespues = fila.motivo)) &&
+            borrar(fila.id)
     }
 
     /**
