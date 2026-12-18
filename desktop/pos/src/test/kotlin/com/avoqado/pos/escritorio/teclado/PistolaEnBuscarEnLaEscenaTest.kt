@@ -22,6 +22,11 @@ import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import com.avoqado.pos.pos.presentation.scanner.BuscadorConElCursor
 import com.avoqado.pos.pos.presentation.scanner.avisaAlLectorDeWindows
 import java.awt.event.KeyEvent
+import javax.swing.SwingUtilities
+import org.junit.Rule
+import org.junit.rules.TestRule
+import org.junit.runners.model.Statement
+import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -38,6 +43,26 @@ class PistolaEnBuscarEnLaEscenaTest {
     private val buscador = FocusRequester()
     private val otro = FocusRequester()
     private var ms = 1_000L
+
+    // Como en la ventana, y como cuando otra prueba de la suite ya abrió Compose con Swing: cada cambio de estado se avisa después, en el
+    // hilo de Swing. Sin esto la prueba sólo veía ese hilo 1 de cada ~9 corridas de la suite entera (la falla del 17-dic).
+    private val avisoEnSwing = Snapshot.registerGlobalWriteObserver { SwingUtilities.invokeLater { Snapshot.sendApplyNotifications() } }
+
+    /**
+     * Y como en la ventana, todo corre en el hilo de Swing. Fuera de él, ese aviso llegaba a media tecla y se perdían letras: medido el
+     * 17-dic, 36 de 40 vueltas perdían alguna fuera de Swing y 0 de 40 dentro.
+     */
+    @get:Rule val enSwing = TestRule { base, _ ->
+        object : Statement() {
+            override fun evaluate() {
+                var error: Throwable? = null
+                SwingUtilities.invokeAndWait { try { base.evaluate() } catch (e: Throwable) { error = e } }
+                error?.let { throw it }
+            }
+        }
+    }
+
+    @AfterTest fun soltarElAviso() = avisoEnSwing.dispose()
 
     private fun conBuscar(prueba: ImageComposeScene.(LectorDePistola) -> Unit) {
         val escena = ImageComposeScene(600, 300, Density(1f)) {
