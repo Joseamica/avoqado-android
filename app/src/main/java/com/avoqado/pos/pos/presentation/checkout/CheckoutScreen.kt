@@ -471,6 +471,8 @@ fun CheckoutScreen(
     var createCustomerSearchText by remember { mutableStateOf("") }
     var showSavedSnackbar by remember { mutableStateOf(false) }
     var savedCartError by remember { mutableStateOf<String?>(null) }
+    /** hz:83064746:D5: el título del aviso cuando no es del carrito guardado (la venta en pantalla ya se cobró). */
+    var tituloDelAviso by remember { mutableStateOf<String?>(null) }
     // f998c8: la última puerta del motivo (qué descuentos lo piden y qué sigue al elegirlo). Null = no hay ventana.
     var motivosPorPedir by remember { mutableStateOf<Pair<List<String>, () -> Unit>?>(null) }
     // f998c8: el ajuste de precio de un producto YA en el carrito espera su motivo (renglón y precio nuevo).
@@ -687,6 +689,7 @@ fun CheckoutScreen(
         }
         // Se aprobó tarde. Cobrarla otra vez sería un doble cargo.
         if (!isTablePaying) cartViewModel.avisoDeYaCobrado()?.let {
+            tituloDelAviso = "Esta venta ya se cobró"
             savedCartError = it
             return
         }
@@ -2902,8 +2905,9 @@ fun CheckoutScreen(
     }
 
     savedCartError?.let { message ->
-        AvoqadoDialog(title = "Carrito guardado", description = message, onDismiss = { savedCartError = null },
-            actionButton = { PrimaryButton(text = "Entendido", onClick = { savedCartError = null }, fullWidth = true) }) {}
+        val cerrar = { savedCartError = null; tituloDelAviso = null }
+        AvoqadoDialog(title = tituloDelAviso ?: "Carrito guardado", description = message, onDismiss = cerrar,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = cerrar, fullWidth = true) }) {}
     }
 
     revisionDelCobroAnterior?.let { consulta ->

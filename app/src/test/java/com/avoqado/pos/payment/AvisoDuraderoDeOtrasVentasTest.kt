@@ -944,6 +944,9 @@ class AvisoDuraderoDeOtrasVentasTest {
         cobro.selectTerminalAndPay("t1")
         advanceUntilIdle()
         assertTrue(cobro.state.value.toString(), cobro.state.value is PaymentFlowState.Success)
+        // Codex r4 #4: la suelta el carrito al retirar su copia, con los cobros que le entrega la pantalla.
+        assertTrue("hasta que el carrito lo aplique", servicio.ventaYaCobrada(otra.llaveParaLaMaquina))
+        cobro.buildCompletion().cobrosConTarjeta.forEach(servicio::adoptarCobro)
         assertFalse("su propio cobro la aplicó", servicio.ventaYaCobrada(otra.llaveParaLaMaquina))
     }
 
