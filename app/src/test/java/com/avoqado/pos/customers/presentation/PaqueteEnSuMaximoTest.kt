@@ -116,6 +116,21 @@ class PaqueteEnSuMaximoTest {
         assertEquals(MaximoDeLaClienta("cli-1", setOf("bienvenida")), vm.paquetesEnSuMaximo.value)
     }
 
+    /** hz:b81d3c03:D3: un puesto sin «ver membresías» (el anfitrión de fábrica) no pide el saldo: el SERVIDOR le contestaría 403. */
+    @Test
+    fun `sin permiso de ver membresias no pide el saldo ni dice que fallo la conexion`() = runTest {
+        val repo: ArticlesRepository = mockk()
+
+        val vm = viewModel(repo, puedeVerPaquetes = false)
+        vm.load("cli-1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repo.fetchCustomerCredits(any(), any()) }
+        assertFalse(vm.puedeVerSaldo)
+        assertFalse(vm.loadError.value)
+        assertFalse(vm.isLoading.value)
+    }
+
     @Test
     fun `sin red la ficha no sabe y lo dice`() = runTest {
         val repo: ArticlesRepository = mockk()

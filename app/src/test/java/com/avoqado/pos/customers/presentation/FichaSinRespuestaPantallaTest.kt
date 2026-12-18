@@ -35,6 +35,7 @@ class FichaSinRespuestaPantallaTest {
         every { loadError } returns fallo
         every { canSell } returns true
         every { canRedeem } returns true
+        every { puedeVerSaldo } returns true
         every { packs } returns MutableStateFlow(emptyList())
         every { lista } returns this@FichaSinRespuestaPantallaTest.lista
         every { sellingPackId } returns MutableStateFlow(null)
@@ -61,6 +62,19 @@ class FichaSinRespuestaPantallaTest {
         pintar()
 
         rule.onNodeWithText("Sin paquetes activos").assertExists()
+        rule.onNodeWithText("Reintentar").assertDoesNotExist()
+    }
+
+    /** hz:b81d3c03:D3: visto en la D3 (17-dic) con el ANFITRIÓN: decía «revisa la conexión» y era su puesto. */
+    @Test
+    fun `P1 sin permiso de ver membresias dice que es su puesto, no la conexion`() {
+        every { vm.puedeVerSaldo } returns false
+        fallo.value = true   // aunque algo hubiera marcado fallo, manda el puesto
+        pintar()
+
+        rule.onNodeWithText(MEMBRESIAS_SIN_PERMISO).assertExists()
+        rule.onNodeWithText(PAQUETES_SIN_LEER).assertDoesNotExist()
+        rule.onNodeWithText("Sin paquetes activos").assertDoesNotExist()
         rule.onNodeWithText("Reintentar").assertDoesNotExist()
     }
 
