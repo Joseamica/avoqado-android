@@ -339,6 +339,21 @@ class LectorDePistolaTest {
         assertEquals("agua", buscar)
     }
 
+    /** Codex r5 #4: con todo «Buscar» seleccionado, el mismo código lo deja igual al final, pero las letras sí cayeron en él. */
+    @Test fun `P1 con Buscar seleccionado el disparo del mismo codigo entra`() {
+        buscar = "BEBIDAS-001"
+        var seleccionado = true
+        pistola("BEBIDAS-001", desdeMs = 1_000).forEach { e ->
+            val antes = reenviadas.size
+            val suya = lector.procesar(e, true, campoDeBuscar)
+            (reenviadas.drop(antes) + listOfNotNull(e.takeUnless { suya })).filter { it.id == KeyEvent.KEY_TYPED && !it.keyChar.isISOControl() }
+                .forEach { buscar = if (seleccionado) "${it.keyChar}" else buscar + it.keyChar; seleccionado = false }
+        }
+
+        assertEquals(listOf("BEBIDAS-001"), codigos)
+        assertEquals("BEBIDAS-001", buscar)
+    }
+
     @Test fun `P1 una persona escribe en Buscar sin demora ni perdida y su Enter sigue su camino`() {
         val (_, todas) = persona("Coca 600", cadaMs = 61, enterMs = 10, shiftPorLetra = false, desdeMs = 1_000)
         val respuestas = todas.map { e ->

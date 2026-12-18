@@ -46,6 +46,7 @@ class LectorDePistola(
     private val texto = StringBuilder()               // la ráfaga entera: lo retenido y lo que se fue escribiendo en «Buscar»
     private var buscar: BuscadorConElCursor.Campo? = null   // el «Buscar» donde cayó parte de la ráfaga…
     private var antes = ""                                  // …y lo que decía antes de ella
+    private var seMovio = false                             // …y si cambió en algún momento (con todo seleccionado, el mismo código lo deja igual)
     private val abajo = mutableSetOf<Int>()           // retenidas que bajaron y todavía no suben
     private val tragarAlSoltar = mutableSetOf<Int>()  // teclas de un código ya emitido: su «soltar» tampoco llega
     private var tragarTipeoDelFinal = false
@@ -77,6 +78,7 @@ class LectorDePistola(
         tragarTipeoDelFinal = false
         // La letra ya trae su Shift en los modificadores: un Shift suelto ni parte la ráfaga ni se retiene.
         if (e.keyCode in MODIFICADORES) return false
+        buscar?.let { if (it.texto() != antes) seMovio = true }
         if (escribiendo && buscador == null) {
             soltar()
             partida = false
@@ -101,8 +103,8 @@ class LectorDePistola(
         }
         if (esFinal) {
             val codigo = texto.toString().trim()
-            // «Buscar» puede seguir marcado detrás de una ventana con su propio campo: si no cambió, las letras no cayeron en él.
-            val seEscribio = buscar?.let { it.texto() != antes } ?: false
+            // «Buscar» puede seguir marcado detrás de una ventana con su propio campo: si no cambió en toda la ráfaga, las letras no cayeron en él.
+            val seEscribio = buscar != null && seMovio
             // En «Buscar» persona y pistola son el mismo teclado: una palabra corta tecleada muy rápido con su Enter no es un disparo (r3 #1).
             // Tampoco si el catálogo la conoce: una persona rápida que busca «1234» la agregaría sin querer (Codex r5 #2 y #3).
             if (retenidas.isEmpty() && !seEscribio || !seguida || codigo.length < if (seEscribio) LARGO_EN_BUSCAR else largoMinimo) {
@@ -128,6 +130,7 @@ class LectorDePistola(
             if (buscar == null) {
                 buscar = buscador
                 antes = buscador!!.texto()
+                seMovio = false
             }
             entregar()
             texto.append(c)
