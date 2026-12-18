@@ -148,7 +148,7 @@ class PagarDespuesCarritoTest {
         val vm = createViewModel(terminal = terminal)
         ventaDeAna(vm)
         val venta = vm.cartState.value.llaveParaLaMaquina
-        every { terminal.ventaYaCobrada(venta) } returnsMany listOf(false, true) // la aprueba tras la primera revisión
+        every { terminal.ventaYaCobrada(venta) } returnsMany listOf(false, false, true) // la aprueba tras las dos miradas de antes
         every { terminal.ventaCobradaEn(venta) } returns 1_000L
         responde(201, creada(100.0))
 
@@ -156,7 +156,7 @@ class PagarDespuesCarritoTest {
         assertTrue("no se mandó", enviados.isEmpty())
         assertTrue(fila.filas.value.isEmpty())
         assertEquals("la venta sigue en pantalla", listOf("Café"), vm.cartState.value.items.map { it.name })
-        io.mockk.verify(exactly = 2) { terminal.ventaYaCobrada(venta) } // la frenó la segunda mirada, no la primera
+        io.mockk.verify(exactly = 3) { terminal.ventaYaCobrada(venta) } // la frenó la mirada nueva (Codex r7: la prueba la cubría la vieja)
     }
 
     @Test

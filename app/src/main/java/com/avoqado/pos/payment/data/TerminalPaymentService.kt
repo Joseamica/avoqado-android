@@ -293,13 +293,17 @@ class TerminalPaymentService @Inject constructor(
      * lo correcto si la app muere a la mitad (la tarjeta sí pagó). «Entendido» ([reconocerCobro]) sólo quita el aviso.
      */
     fun adoptarCobro(requestId: String) = synchronized(attemptLock) {
-        // Codex r6 #9: aplicado, ya no hay venta que recordar: sin esto, la marca que el disco no aceptó volvía a anotarla al volver el disco.
-        marcasSinGuardar.remove(requestId)
-        ventasSinGuardar.remove(requestId)
+        // Codex r6 #9 y r7 #10: aplicado, ya no hay venta que recordar, pero sale por [quitar] con su positivo (la marca de «Pedidos»
+        // y de la bandeja se escribe), también si el disco no lo aceptó.
+        adoptados += requestId
         reconocerCobro(requestId)
+        ventasSinGuardar.remove(requestId)
         ventasPorSoltar += requestId
         soltarVentas()
     }
+
+    /** hz:83064746:D5 (Codex r7 #9): los cobros que su flujo aplicó como su pago. Su venta ya no se vuelve a anotar como pagada. */
+    private val adoptados = mutableSetOf<String>()
 
     /**
      * hz:83064746:D5 (Codex r3 #3 y #5): lo que el disco no aceptó de la lista de ventas ya pagadas, como N4 con las marcas: las ventas
@@ -329,7 +333,7 @@ class TerminalPaymentService @Inject constructor(
     private fun quitar(entrada: CobroPendiente) {
         // 🔴 DINERO. hz:83064746:D5 (Codex r5 #3): si el disco no dejó anotar que su venta ya se pagó, este intento guardado es lo único
         // que la recuerda tras reiniciar: no se borra hasta que la marca entre. «Entendido» lo vuelve a intentar.
-        if (entrada.requestId in ventasSinGuardar && !guardarMarca(marcasSinGuardar[entrada.requestId] ?: entrada.copy(cobrado = true))) {
+        if (entrada.requestId !in adoptados && entrada.requestId in ventasSinGuardar && !guardarMarca(marcasSinGuardar[entrada.requestId] ?: entrada.copy(cobrado = true))) {
             reconocidos += entrada.requestId
             return
         }
@@ -403,6 +407,8 @@ class TerminalPaymentService @Inject constructor(
         if (requestId.isBlank()) return true
         val entrada = pendientes().firstOrNull { it.requestId == requestId } // la lectura ya reintentó las marcas pendientes (N4)
         if (requestId in marcasSinGuardar) return false
+        // Codex r7 #9: ya aplicado, y su intento no se pudo borrar: sale ahora como positivo (con sus marcas), sin anotar su venta.
+        if (requestId in adoptados) return true.also { entrada?.let { quitar(it.copy(cobrado = true, cobradoEn = it.cobradoEn ?: System.currentTimeMillis())) } }
         if (entrada?.cobrado == true || (entrada == null && requestId in reconocidos)) return true
         val previo = entrada ?: soltado(requestId)
         guardarMarca(

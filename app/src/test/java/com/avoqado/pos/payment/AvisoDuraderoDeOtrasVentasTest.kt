@@ -965,6 +965,26 @@ class AvisoDuraderoDeOtrasVentasTest {
     }
 
     @Test
+    fun `D5 r7-9 un cobro ya aplicado no vuelve a frenar su venta aunque el disco tampoco dejo borrar su intento`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        every { secureStorage.removePendingCardCharge(any()) } answers { Unit } // tampoco borra
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        servicio.adoptarCobro(id)
+
+        // Vuelve el disco y llega la confirmación del mismo cobro.
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), PendientesDeTarjeta.ventaDe(thirdArg())!!, arg(3)); true
+        }
+        every { secureStorage.removePendingCardCharge(any()) } answers { disco = PendientesDeTarjeta.quitar(disco, firstArg()) }
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        assertFalse("el saldo se sigue cobrando", servicio.ventaYaCobrada("venta-1"))
+        assertFalse("su intento salió del disco", servicio.hayDudaDe("venta-1"))
+    }
+
+    @Test
     fun `D5 r5-3 Entendido no borra el intento guardado si el disco no dejo anotar su venta`() = runTest {
         servicio.mandar()
         val id = postsEnviados.single()
