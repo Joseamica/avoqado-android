@@ -869,6 +869,16 @@ class TableOrderViewModel @Inject constructor(
         fun duracionDelAvisoDeExito(mensaje: String): Long =
             if (com.avoqado.pos.tables.domain.esAvisoDeDescuentosQuitados(mensaje)) AVISO_DE_DESCUENTOS_QUITADOS_MS else 1_600L
         const val AVISO_DE_DESCUENTOS_QUITADOS_MS = 5_000L
+
+        /**
+         * hz:bddf63f4:D1: el aviso del producto que marcaba 0 y el de la ronda que el mesero acaba de mandar no le quitan la pistola a la
+         * cuenta. Los demás (la comanda que no salió, un rechazo) se leen antes de seguir, como siempre (Codex r10).
+         */
+        fun dejaSeguirLaPistola(mensaje: String): Boolean = mensaje.endsWith(AVISO_DE_AGOTADO) || mensaje.startsWith(RONDA_ENVIADA) ||
+            mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION
+        const val AVISO_DE_AGOTADO = "marcaba 0 — se agregó, revisa tus existencias"
+        const val RONDA_ENVIADA = "Ronda enviada a cocina — "
+        const val COMANDA_REGISTRADA = "Comanda registrada — "
     }
 
     // MARK: - Check (server truth)
@@ -1154,7 +1164,7 @@ class TableOrderViewModel @Inject constructor(
         // Agotado AVISA, nunca bloquea (Square-parity 2026-08-12): el stock
         // queda en negativo como señal de descuadre.
         if (product.isOutOfStock) {
-            showMessage("⚠️ \"${product.name}\" marcaba 0 — se agregó, revisa tus existencias")
+            showMessage("⚠️ \"${product.name}\" $AVISO_DE_AGOTADO")
         }
         val course = _selectedCourse.value
         val existing = _pending.value.firstOrNull { line ->
@@ -1197,7 +1207,7 @@ class TableOrderViewModel @Inject constructor(
         if (cuentaCerrada()) return
         // Ver addProduct: agotado avisa, nunca bloquea.
         if (product.isOutOfStock) {
-            showMessage("⚠️ \"${product.name}\" marcaba 0 — se agregó, revisa tus existencias")
+            showMessage("⚠️ \"${product.name}\" $AVISO_DE_AGOTADO")
         }
         pendingLines = _pending.value + PendingLine(
             item = CartItem(
@@ -1484,7 +1494,7 @@ class TableOrderViewModel @Inject constructor(
                 sacarDePendientes(lines) // D16: ya está en el servidor, aunque el disco no deje guardar
                 _isSending.value = false
                 onDone(true, if (lines.any { it.item.serviceCourse?.preparationVersion == 1 })
-                    "Comanda registrada — ${session.etiqueta}" else "Ronda enviada a cocina — ${session.etiqueta}")
+                    "$COMANDA_REGISTRADA${session.etiqueta}" else "$RONDA_ENVIADA${session.etiqueta}")
                 loadCheck()
                 printRoundComandas(vId, session, lines, refreshFloor = true, servidorLaTiene = true, roundKey = roundKey)
             }

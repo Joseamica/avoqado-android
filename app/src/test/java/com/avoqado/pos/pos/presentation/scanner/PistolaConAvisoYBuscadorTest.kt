@@ -82,20 +82,47 @@ class PistolaConAvisoYBuscadorTest {
      * Sunmi D3, 17-dic: el aviso «Producto sin existencias» es otra ventana y tomaba el foco a media ráfaga: unas letras llegaban a la caja y
      * otras al aviso, en desorden o tiradas («Dropping event (no window focus)»): «EBIDAS-003», «EBBIDAS-002».
      */
-    @Test fun `los avisos que se quitan solos no toman el foco`() {
+    @Test fun `los avisos de la pistola no toman el foco`() {
         var cual by mutableStateOf(0)
         pintar {
             when (cual) {
-                0 -> AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {})
-                1 -> AvoqadoSuccessToast(message = "Ronda enviada", onDismiss = {})
-                else -> AvoqadoErrorToast(message = "No se pudo enviar", onDismiss = {})
+                0 -> AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {}, pasajero = true)
+                else -> AvoqadoSuccessToast(message = "Ronda enviada", onDismiss = {}, pasajero = true)
+            }
+        }
+        repeat(2) {
+            cual = it
+            rule.mainClock.advanceTimeByFrame()
+            rule.runOnIdle { assertFalse(tomaElFoco()) }
+        }
+    }
+
+    /**
+     * Codex r10: sólo el aviso que provoca el disparo deja seguir a la pistola. Los demás se leen antes de seguir y toman el foco como en
+     * `develop`: «La terminal sí cobró este pago» (2.6 s), «Venta a medio cobrar» (6 s) y «No salió la comanda» (60 s, la pistola lo tapaba).
+     */
+    @Test fun `P1 los demas avisos toman el foco como antes`() {
+        var cual by mutableStateOf(0)
+        pintar {
+            when (cual) {
+                0 -> AvoqadoSuccessToast(message = "La terminal sí cobró este pago", onDismiss = {})
+                1 -> AvoqadoWarningToast(message = "Venta a medio cobrar", onDismiss = {}, durationMs = 6000L)
+                else -> AvoqadoErrorToast(message = "No salió la comanda de: Cocina", onDismiss = {}, durationMs = 60_000L)
             }
         }
         repeat(3) {
             cual = it
             rule.mainClock.advanceTimeByFrame()
-            rule.runOnIdle { assertFalse(tomaElFoco()) }
+            rule.runOnIdle { assertTrue("aviso $it", tomaElFoco()) }
         }
+    }
+
+    @Test fun `en la mesa sólo marcaba 0 y la ronda enviada dejan seguir a la pistola`() {
+        val deja = com.avoqado.pos.tables.presentation.TableOrderViewModel.Companion::dejaSeguirLaPistola
+        listOf("⚠️ \"Coca-Cola 600ml\" marcaba 0 — se agregó, revisa tus existencias", "Ronda enviada a cocina — Mesa 3",
+            "Comanda registrada — Mesa 3").forEach { assertTrue(it, deja(it)) }
+        listOf("No salió la comanda de: Cocina", "Cupón aplicado", "Cuenta actualizada", "Producto cancelado — se cayó")
+            .forEach { assertFalse(it, deja(it)) }
     }
 
     /**
@@ -113,7 +140,7 @@ class PistolaConAvisoYBuscadorTest {
      */
     @Test fun `P1 con otra ventana de la caja abierta el aviso toma el foco`() {
         val cerrarOtra = abrirOtraVentana()
-        pintar { AvoqadoWarningToast(message = "Ronda enviada a cocina", onDismiss = {}) }
+        pintar { AvoqadoWarningToast(message = "Ronda enviada a cocina", onDismiss = {}, pasajero = true) }
         rule.runOnIdle { assertTrue(tomaElFoco()) }
         cerrarOtra()
     }
@@ -121,15 +148,15 @@ class PistolaConAvisoYBuscadorTest {
     /** Codex r4 #2: la barra de notificaciones le quita el foco a la caja, pero no es una ventana de la caja: al cerrarla, la pistola sigue. */
     @Test fun `P1 con la barra de notificaciones abierta el aviso no toma el foco`() {
         lateinit var caja: android.view.View
-        pintar { caja = androidx.compose.ui.platform.LocalView.current; AvoqadoErrorToast(message = "No salió la comanda de: Cocina", onDismiss = {}) }
+        pintar { caja = androidx.compose.ui.platform.LocalView.current; AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {}, pasajero = true) }
         rule.runOnIdle { focoDeLaCaja(caja, false) }
         rule.mainClock.advanceTimeBy(400)
         rule.runOnIdle { assertFalse(tomaElFoco()) }
     }
 
     /**
-     * Codex r5 #1: con el aviso encima de otra ventana que recibe la pistola (la ficha del producto en el teléfono), el aviso tiene el foco
-     * hasta 60 s («No salió la comanda»): las teclas siguen siendo de la ventana de abajo y sólo «atrás» es del aviso.
+     * Codex r5 #1: con el aviso encima de otra ventana que recibe la pistola (la ficha del producto en el teléfono), el aviso tiene el foco:
+     * las teclas siguen siendo de la ventana de abajo y sólo «atrás» es del aviso.
      */
     @Test fun `P1 con el aviso encima de otra ventana la pistola sigue llegando a ella y atras cierra el aviso`() {
         val recibidas = mutableListOf<Int>()
@@ -137,7 +164,7 @@ class PistolaConAvisoYBuscadorTest {
         ventana.window!!.decorView   // como en el aparato, ya pintada
         val cerrarOtra = com.avoqado.pos.giftcards.presentation.escucharLectorEnDialogo(ventana) { recibidas += it.keyCode; false }
         var abierto by mutableStateOf(true)
-        pintar { if (abierto) AvoqadoErrorToast(message = "No salió la comanda de: Cocina", onDismiss = { abierto = false }) }
+        pintar { if (abierto) AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = { abierto = false }, pasajero = true) }
         val aviso = ShadowDialog.getLatestDialog()
         val teclas = disparo("BEBIDAS-001")
         rule.runOnIdle { assertTrue(tomaElFoco(aviso)); teclas.forEach { aviso.dispatchKeyEvent(it) } }
@@ -152,7 +179,7 @@ class PistolaConAvisoYBuscadorTest {
     /** Si la ventana de abajo se cierra mientras el aviso sigue, el aviso suelta el foco y la pistola vuelve a la caja. */
     @Test fun `al cerrarse la ventana de abajo el aviso suelta el foco`() {
         val cerrarOtra = abrirOtraVentana()
-        pintar { AvoqadoErrorToast(message = "No salió la comanda de: Cocina", onDismiss = {}) }
+        pintar { AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {}, pasajero = true) }
         rule.runOnIdle { assertTrue(tomaElFoco()) }
         cerrarOtra()
         rule.mainClock.advanceTimeByFrame()
@@ -163,8 +190,8 @@ class PistolaConAvisoYBuscadorTest {
     @Test fun `un aviso encima de otro aviso tampoco toma el foco`() {
         var segundo by mutableStateOf(false)
         pintar {
-            AvoqadoSuccessToast(message = "Ronda enviada", onDismiss = {})
-            if (segundo) AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {})
+            AvoqadoSuccessToast(message = "Ronda enviada", onDismiss = {}, pasajero = true)
+            if (segundo) AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {}, pasajero = true)
         }
         segundo = true
         rule.mainClock.advanceTimeByFrame()
@@ -181,7 +208,7 @@ class PistolaConAvisoYBuscadorTest {
     /** Con botones ya no es un aviso pasajero: pide decidir (la comanda que no salió) y el disparo se queda fuera, como en un diálogo. */
     @Test fun `un aviso con botones si lo toma, aunque haya empezado sin ellos`() {
         var boton by mutableStateOf<String?>(null)
-        pintar { AvoqadoWarningToast(message = "La comanda no salió", onDismiss = {}, primaryLabel = boton, onPrimary = {}) }
+        pintar { AvoqadoWarningToast(message = "La comanda no salió", onDismiss = {}, primaryLabel = boton, onPrimary = {}, pasajero = true) }
         rule.runOnIdle { assertFalse(tomaElFoco()) }
         boton = "Volver a imprimir"
         rule.mainClock.advanceTimeByFrame()
@@ -197,7 +224,7 @@ class PistolaConAvisoYBuscadorTest {
     /** Sin el foco, Android deja pasar a la caja lo que se toca fuera del recuadro: el toque para cerrarlo apretaría «Cobrar». */
     @Test fun `tocar fuera del aviso lo cierra y no aprieta lo de abajo`() {
         var cerrado = 0
-        pintar { AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = { cerrado++ }) }
+        pintar { AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = { cerrado++ }, pasajero = true) }
         rule.mainClock.advanceTimeByFrame()
         val ventana = ShadowDialog.getLatestDialog().window!!.decorView
         // Toda la pantalla de verdad: con el tamaño que Compose calcula, en la D3 quedaban descubiertas las pestañas de abajo (954 de 1080 px).

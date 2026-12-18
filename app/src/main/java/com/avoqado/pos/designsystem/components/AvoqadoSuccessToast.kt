@@ -56,6 +56,8 @@ fun AvoqadoSuccessToast(
     onDismiss: () -> Unit,
     subtitle: String? = null,
     durationMs: Long = 1600L,
+    /** Como en [AvoqadoWarningToast]: sólo el de la ronda del mesero deja seguir a la pistola (hz:bddf63f4:D1). */
+    pasajero: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
 
@@ -73,7 +75,7 @@ fun AvoqadoSuccessToast(
     )
 
     BarreraDeAtajos()   // POS de Windows: mientras el aviso está encima, F12/F3/F5… esperan
-    VentanaDeAviso(pasajero = true, alCerrar = onDismiss) {
+    VentanaDeAviso(pasajero = pasajero, alCerrar = onDismiss) {
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)

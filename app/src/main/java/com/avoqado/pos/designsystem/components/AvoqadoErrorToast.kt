@@ -33,8 +33,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
-import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import kotlinx.coroutines.delay
 
 /**
@@ -70,7 +71,15 @@ fun AvoqadoErrorToast(
     )
 
     BarreraDeAtajos()   // POS de Windows: mientras el aviso está encima, F12/F3/F5… esperan
-    VentanaDeAviso(pasajero = true, alCerrar = onDismiss) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = true,
+            dismissOnClickOutside = true,
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)

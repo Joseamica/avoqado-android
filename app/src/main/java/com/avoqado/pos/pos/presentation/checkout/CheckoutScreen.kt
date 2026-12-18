@@ -2152,6 +2152,7 @@ fun CheckoutScreen(
             message = "Producto sin existencias",
             subtitle = aviso,
             onDismiss = cartViewModel::consumeStockWarning,
+            pasajero = true,   // sale por la pistola: el siguiente disparo entra (hz:bddf63f4:D1)
         )
     }
 

@@ -94,6 +94,11 @@ fun AvoqadoWarningToast(
      */
     sinRed: Boolean = false,
     /**
+     * El aviso sale por la pistola o por la ronda del mesero («marcaba 0», «Ronda enviada»): no le quita la pistola a la pantalla de abajo
+     * (hz:bddf63f4:D1). Por default se queda con el teclado, como siempre: los demás se leen antes de seguir (Codex r10).
+     */
+    pasajero: Boolean = false,
+    /**
      * hz:ffa5d034:D1: `true` = salió solo y puede quedarse horas sin que nadie lo toque: no impide que la pantalla se bloquee. Sólo
      * para quien se quita con `PantallaDelPos.avisosEsperan`; si no, quedaría encima del candado.
      */
@@ -125,9 +130,9 @@ fun AvoqadoWarningToast(
 
     // Un aviso ámbar se lee antes de seguir: con él encima, las teclas de la pantalla esperan (Windows).
     BarreraDeAtajos(cuentaComoVentana = !dejaBloquear)
-    // Pasajero = se quita solo y sin botones. Uno que no se va solo («Revisa el saldo de la venta») se lee antes de seguir: se queda con el
-    // teclado, como antes; con el foco suelto, Enter apretaba «Venta nueva» detrás (hz:bddf63f4:D1, Codex r9 #1).
-    VentanaDeAviso(pasajero = !esAccionable && durationMs != Long.MAX_VALUE, alCerrar = onCerrarSinResolver ?: onDismiss) {
+    // Sólo el que pide quien lo pinta y sin botones. Con el foco suelto, Enter apretaba «Venta nueva» detrás del saldo (Codex r9 #1) y la
+    // cajera podía seguir sin leer «La terminal sí cobró» o «Venta a medio cobrar» (r10).
+    VentanaDeAviso(pasajero = pasajero && !esAccionable, alCerrar = onCerrarSinResolver ?: onDismiss) {
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)
