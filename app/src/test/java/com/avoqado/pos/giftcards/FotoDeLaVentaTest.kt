@@ -41,7 +41,11 @@ class FotoDeLaVentaTest {
         val recuperada = Json.decodeFromString<FotoDeLaVenta>(Json.encodeToString(foto))
         assertEquals("cliente", recuperada.clienteId)
         assertEquals("Luz", recuperada.clienteNombre)
-        assertEquals(original.copy(identidadDeVenta = "comparacion"), recuperada.aCartState().copy(identidadDeVenta = "comparacion"))
+        // 🔴 hz:83064746:D5: la identidad se estrena, pero la VENTA (la llave de la máquina y de la tarjeta) es la misma: si una tarjeta
+        // anterior de esta venta se aprueba tarde, la que vuelve de la foto tampoco se cobra otra vez. Para la máquina da igual: con ella
+        // activa el saldo no se ofrece (Codex código r1 #2).
+        assertEquals(original.copy(identidadDeVenta = "comparacion", llaveDeLaMaquina = "venta-anterior"),
+            recuperada.aCartState().copy(identidadDeVenta = "comparacion"))
         assertNotEquals("venta-anterior", recuperada.aCartState().identidadDeVenta)
         assertNotEquals(recuperada.aCartState().identidadDeVenta, recuperada.aCartState().identidadDeVenta)
     }
@@ -84,9 +88,6 @@ class FotoDeLaVentaTest {
             // hz:a029cb6b:D28: igual que `renglonesDelPapel`: los nombres de los descuentos de una cuenta de Mesas, que la mesa siembra al
             // abrir el cobro. En el carrito de mostrador, el único que se fotografía, siempre es `null`.
             "descuentosDelPapel" -
-            // Máquina de efectivo (Codex código r1 #2): la identidad de la venta para la máquina, como `identidadDeVenta`: lo que se
-            // restaura de la foto es otra venta (y con la máquina activa el saldo no se ofrece: sólo la máquina o la tarjeta).
-            "llaveDeLaMaquina" -
             // Máquina de efectivo (Codex código POS r8 #2): «nació en esta caja» NUNCA viaja: lo que vuelve de una foto es «restaurado».
             "nacioEnEstaCaja" -
             // D6 (Codex r3 #2 y #9): el PIN del gerente del descuento de cuenta sirve a la venta donde se pidió: no se fotografía y la

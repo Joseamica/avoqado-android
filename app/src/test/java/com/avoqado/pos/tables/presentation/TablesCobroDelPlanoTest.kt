@@ -202,6 +202,11 @@ class TablesCobroDelPlanoTest {
         try {
             val fresh = subject.prepararPreCuenta(table)
             assertEquals(146.30, fresh!!.total, 0.0)
+            // hz:b7db38c8:D2: lo rechazado de una cuenta que se juntó en ésta.
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), match { "mesa-7" in it }) } returns TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0)
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(OrderDetail("o1", total = 146.30, cuentasUnidas = listOf("mesa-7")))
+            assertNull(subject.prepararPreCuenta(table))
+            assertEquals(TableActionState.Error(PRE_CUENTA_CON_RECHAZO), subject.actionState.value)
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(OrderDetail("otra", total = 146.30))
             assertNull(subject.prepararPreCuenta(table))
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))

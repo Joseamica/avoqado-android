@@ -1427,12 +1427,9 @@ fun MoreMenuScreen(
             onSubmit = { pin, dedo -> viewModel.switchUser(pin, dedo) },
             onSuccess = { result ->
                 showSwitchUser = false
-                // Reiniciar la navegación es lo que hace que la UI se repinte con los permisos de
-                // quien entró: el menú, los botones y lo que se ve dependen del rol, y quedarse en
-                // la pantalla actual dejaría lo del anterior a la vista.
-                // El MISMO callback que usa el cambio de sucursal: hace que las pestañas
-                // visibles se recomputen contra el rol nuevo. No hace falta uno propio — el
-                // problema es idéntico (cambió el rol, la UI tiene que repintarse).
+                // Si entró OTRA persona, reiniciar la navegación repinta la UI con sus permisos: quedarse en la pantalla actual
+                // dejaría lo del anterior a la vista. Con tu PROPIO PIN no se reinicia (hz:83064746:D6): borraba la venta a medias.
+                // Lo decide `AppState.refreshTabsSiCambio`, el MISMO callback del cambio de sucursal.
                 onTabsShouldRefresh()
             },
             onDismiss = { showSwitchUser = false },

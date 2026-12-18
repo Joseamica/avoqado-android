@@ -37,6 +37,8 @@ fun com.avoqado.pos.pos.presentation.cart.CartState.pedidoDelAlta(
     note = orderNote,
     splitType = splitType,
     reservationId = reservationId,
+    // hz:539f3754:D1: con cuántas personas se armó el carrito de la cita; el SERVIDOR lo compara con la reserva de hoy.
+    personasDeLaCita = personasQueViajan,
     orderType = orderType,
     couponCode = couponCode,
     // D2: la etiqueta y el PIN del descuento del cliente, igual en el cobro, `pay-new-order` y la cola sin red.

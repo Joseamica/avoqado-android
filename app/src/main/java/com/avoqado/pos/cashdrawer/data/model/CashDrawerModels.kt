@@ -16,6 +16,13 @@ enum class CashDrawerEventType {
     PAY_OUT,
     CASH_SALE,
     CLOSE,
+
+    /**
+     * hz:da5edf63:D1: una entrada o un retiro que el SERVIDOR rechazó al volver la red. Sólo existen en el aparato: se ven en
+     * «Movimientos» y no cuentan en ninguna suma (todas filtran por [PAY_IN] o [PAY_OUT]).
+     */
+    PAY_IN_NO_REGISTRADA,
+    PAY_OUT_NO_REGISTRADO,
 }
 
 // MARK: - Room Entities

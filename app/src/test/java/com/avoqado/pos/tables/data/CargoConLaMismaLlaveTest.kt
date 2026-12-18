@@ -29,6 +29,7 @@ class CargoConLaMismaLlaveTest {
         val encolados = mutableListOf<Triple<String, JsonObject, String>>()
         val outbox = mockk<SyncOutbox>()
         every { outbox.deviceId } returns deviceId
+        coEvery { outbox.trabajoEnCamino(any(), any()) } returns false
         coEvery { outbox.enqueue(venue, any(), any(), any()) } answers {
             encolados += Triple(secondArg(), thirdArg(), arg(3))
             arg(3)
@@ -98,6 +99,21 @@ class CargoConLaMismaLlaveTest {
         assertTrue(m.repo.applyServiceCharge(venue, "orden-1", "sc-1").isSuccess)
         assertNull(cuerpo.captured.httpOperation)
         assertEquals("APPLY_SERVICE_CHARGE", m.encolados.single().first)
+    }
+
+    // 🔴 hz:b7db38c8:D1: «Fusionar cuentas» con la respuesta perdida. Sin la misma llave, el reenvío chocaba con su propia unión y salía
+    // «1 operación necesita revisión» aunque las cuentas sí se juntaron.
+    @Test fun `unir cuentas - la cola lleva el MISMO id que la llave del POST, y cada toque la suya`() = runTest {
+        val m = mundo()
+        val cuerpos = mutableListOf<MergeOrdersRequest>()
+        coEvery { m.api.mergeOrders(venue, "destino", capture(cuerpos)) } throws java.net.SocketTimeoutException("sin respuesta")
+        repeat(2) { assertEquals(Aplicado.AL_SINCRONIZAR, m.repo.mergeOrders(venue, "destino", "origen").getOrThrow()) }
+        assertEquals(cuerpos.map { it.httpOperation!!.id }, m.encolados.map { it.third })
+        assertEquals(2, m.encolados.map { it.third }.toSet().size)
+        assertEquals(aparato, cuerpos[0].httpOperation!!.deviceId)
+        assertEquals(listOf("MERGE_ORDERS"), m.encolados.map { it.first }.distinct())
+        assertEquals("""{"sourceOrderId":"o","porCuenta":true}""", Json { encodeDefaults = true; explicitNulls = true }
+            .encodeToString(MergeOrdersRequest.serializer(), MergeOrdersRequest("o", porCuenta = true)))
     }
 
     @Test fun `sin llave el cuerpo NO manda httpOperation null (el SERVIDOR lo rechazaria)`() {

@@ -59,10 +59,13 @@ object ConteoSospechoso {
     const val ENCABEZADO_DE_RETIROS = "Lo que ya sacaste hoy no se cuenta:"
     const val TOTAL_RETIRADO = "Total retirado"
 
-    /** Los retiros de la sesión, del más viejo al más reciente. */
+    /**
+     * Los retiros de la sesión, del más viejo al más reciente. También el que el SERVIDOR no registró (hz:da5edf63:D1): no cuenta en el
+     * corte, pero el dinero sí salió del cajón y eso es lo que la cajera no debe contar.
+     */
     fun retirosDelDia(events: List<CashDrawerEventEntity>): List<RetiroDelDia> =
         events
-            .filter { it.type == CashDrawerEventType.PAY_OUT.name }
+            .filter { it.type == CashDrawerEventType.PAY_OUT.name || it.type == CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name }
             .sortedBy { it.createdAt }
             .map { RetiroDelDia(it.note, it.amountCents) }
 

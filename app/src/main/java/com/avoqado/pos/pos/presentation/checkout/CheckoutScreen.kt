@@ -207,6 +207,7 @@ fun CheckoutScreen(
     // Walk-in class flow: if a class was just reserved on the class screen,
     // drop it into the cart on arrival (Square-style: service enters the sale).
     LaunchedEffect(Unit) {
+        cartViewModel.venderComoLaSesion()
         cartViewModel.consumePendingClassSeed()
         cartViewModel.restoreAreaTicketSession()
     }
@@ -471,6 +472,8 @@ fun CheckoutScreen(
     var createCustomerSearchText by remember { mutableStateOf("") }
     var showSavedSnackbar by remember { mutableStateOf(false) }
     var savedCartError by remember { mutableStateOf<String?>(null) }
+    /** hz:83064746:D5: el título del aviso cuando no es del carrito guardado (la venta en pantalla ya se cobró). */
+    var tituloDelAviso by remember { mutableStateOf<String?>(null) }
     // f998c8: la última puerta del motivo (qué descuentos lo piden y qué sigue al elegirlo). Null = no hay ventana.
     var motivosPorPedir by remember { mutableStateOf<Pair<List<String>, () -> Unit>?>(null) }
     // f998c8: el ajuste de precio de un producto YA en el carrito espera su motivo (renglón y precio nuevo).
@@ -496,6 +499,7 @@ fun CheckoutScreen(
     // hz:797e1cc9:D2: el premio que la cajera tocó con la clienta elegida por nombre. Se lee ahora, para ESA clienta y ESA venta.
     var premioTocado by remember { mutableStateOf<PremioTocado?>(null) }
     val cancelacionesPendientes by paymentFlowViewModel.cancelacionesPendientes.collectAsState()
+    val citaEnOtraCuenta by paymentFlowViewModel.citaEnOtraCuenta.collectAsState()
     // También con la conexión: al volver la red, «Sellos: sin conexión» no se queda pegado hasta cambiar de cliente.
     // D2: y con otra venta, al cerrar «Clientes» (pudo re-elegir a la misma), al salir del cobro y al terminar una cancelación de fondo:
     // un premio pudo ganarse, gastarse o volver. Con «Clientes» o el cobro encima no se lee: se lee al cerrarlos.
@@ -543,6 +547,8 @@ fun CheckoutScreen(
     var showPayLaterSuccessToast by remember { mutableStateOf(false) }
     var reopenPayLaterToken by remember { mutableIntStateOf(0) }
     val checkoutScope = rememberCoroutineScope()
+    // hz:83064746:D5: la consulta de «¿la tarjeta ya pagó esta venta?» antes de volver a cobrarla; null = no hay.
+    var revisionDelCobroAnterior by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val context = LocalContext.current
     val customersViewModel: CustomersViewModel = hiltViewModel()
     val pdfDocumentLauncher = rememberLauncherForActivityResult(
@@ -646,7 +652,7 @@ fun CheckoutScreen(
      * siguiente recomposición: se cobraría sin el producto aceptado y `clearCart()`
      * lo borraría después — el negocio regala el producto y la orden ni lo registra.
      */
-    fun proceedToPayment(cart: CartState = cartViewModel.cartState.value) {
+    fun proceedToPayment(cart: CartState = cartViewModel.cartState.value, dudaRevisada: Boolean = false) {
         // D9: con el cobro ya abierto no se vuelve a fotografiar la venta (p. ej. «¿Algo más?» que sigue montado tras «Dividir»).
         if (cartViewModel.cobroAbierto) return
         // Codex iOS r3 #1: mientras «Pagar después» manda esta venta, no se cobra (botón, F12, upsell, dividir).
@@ -672,6 +678,23 @@ fun CheckoutScreen(
         // 🔴 DINERO. Rumbo A (hz:ca384958:D3), A3b: un premio combo sin su importe del SERVIDOR no abre el cobro: el carrito lo cotiza
         // (una sola vez aunque toquen dos) y la cajera vuelve a tocar con el total nuevo. Va al final para cotizar la venta ya completa.
         if (!isTablePaying && cartViewModel.comboDetieneElCobro()) return
+        // 🔴 DINERO. hz:83064746:D5: la tarjeta de esta venta quedó sin respuesta: primero se le pregunta al SERVIDOR cómo terminó.
+        if (revisionDelCobroAnterior != null) return
+        if (!isTablePaying && !dudaRevisada && cartViewModel.tieneCobroEnDuda()) {
+            // LAZY: se anota antes de que corra, o una que terminara al instante dejaría el aviso puesto.
+            revisionDelCobroAnterior = checkoutScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+                cartViewModel.revisarCobroEnDuda()
+                revisionDelCobroAnterior = null
+                proceedToPayment(dudaRevisada = true)
+            }.also { it.start() }
+            return
+        }
+        // Se aprobó tarde. Cobrarla otra vez sería un doble cargo.
+        if (!isTablePaying) cartViewModel.avisoDeYaCobrado()?.let {
+            tituloDelAviso = "Esta venta ya se cobró"
+            savedCartError = it
+            return
+        }
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
             savedCartError = "No se pudo preparar el cobro del carrito guardado. Intenta de nuevo."
             return
@@ -1743,12 +1766,12 @@ fun CheckoutScreen(
     // exactamente el defecto que tuvo el servidor con los sellos (tarjeta sí, efectivo no).
     val manejarLectura: (String, String?) -> Unit = manejar@{ barcode, lecturaUs ->
         if (com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@manejar
-        if (!codigoEntraALaVenta(cobroAbierto = showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
+        if (!codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
         if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha = false)) return@manejar
         showBarcodeScanner = false
         checkoutScope.launch {
             val entra = {
-                codigoEntraALaVenta(cobroAbierto = showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
+                codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null || cartViewModel.cuentaDelAtajo.value != null, emitiendoVale = areaOperationsState.issuing)
             }
             // El cliente de ANTES de la consulta: si el cajero lo quitó o eligió otro mientras respondía, su toque gana
             // y la tarjeta escaneada no se vuelve a ligar (Codex, cliente en cobrar r3 #1).
@@ -2507,6 +2530,7 @@ fun CheckoutScreen(
                         premioConfirmadoCents = completion.premioConfirmadoCents,
                         carritoGuardadoDelCobro = completion.carritoGuardadoDelCobro,
                         identidadDeVentaDelCobro = completion.identidadDeVenta,
+                        cobrosConTarjeta = completion.cobrosConTarjeta,
                         // El carrito de la caja queda con el precio de la orden (y su descuento de cuenta como quedó en ella).
                         cambiosDePrecio = completion.cambiosDePrecio,
                         descuentoDeCuentaCongelado = completion.descuentoDeCuentaCongelado,
@@ -2889,8 +2913,19 @@ fun CheckoutScreen(
     }
 
     savedCartError?.let { message ->
-        AvoqadoDialog(title = "Carrito guardado", description = message, onDismiss = { savedCartError = null },
-            actionButton = { PrimaryButton(text = "Entendido", onClick = { savedCartError = null }, fullWidth = true) }) {}
+        val cerrar = { savedCartError = null; tituloDelAviso = null }
+        AvoqadoDialog(title = tituloDelAviso ?: "Carrito guardado", description = message, onDismiss = cerrar,
+            actionButton = { PrimaryButton(text = "Entendido", onClick = cerrar, fullWidth = true) }) {}
+    }
+
+    revisionDelCobroAnterior?.let { consulta ->
+        // Cerrarlo es no cobrar: se queda el carrito como estaba.
+        AvoqadoDialog(
+            title = "Revisando el cobro anterior…",
+            description = "Esta venta ya se mandó a la terminal. Vemos si la tarjeta la pagó.",
+            dismissOnClickOutside = false,
+            onDismiss = { consulta.cancel(); revisionDelCobroAnterior = null },
+        ) {}
     }
 
     payLaterError?.let { message ->
@@ -2924,9 +2959,7 @@ fun CheckoutScreen(
     } else if (showClearCartConfirm) {
         AvoqadoDialog(
             title = "¿Vaciar carrito?",
-            description = if (cartState.reservationId != null)
-                "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."
-            else "Se quitarán todos los productos del carrito.",
+            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta),
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {
@@ -3855,3 +3888,16 @@ internal fun botonDeCodigoDesconocido(puedeCrear: Boolean): String = if (puedeCr
  * del combo), se suelta: el siguiente «Cobrar» puede ser de otra venta y abriría «Pagar con saldo» con la tarjeta de otra clienta. PURA.
  */
 internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Boolean): Boolean = cobroAbierto || esperaElMotivo
+
+/**
+ * hz:62375354:D5: el texto de «¿Vaciar carrito?». Si el cobro ya supo que esta cita se cobra en otra cuenta, no dice que queda SIN cobro
+ * (empujaría a la CAJERA a cobrarla otra vez): repite dónde va y que vaciar no pierde nada.
+ */
+internal fun textoDeVaciarCarrito(
+    reservationId: String?,
+    cita: com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?,
+): String = when {
+    reservationId == null -> "Se quitarán todos los productos del carrito."
+    cita != null && cita.reservationId == reservationId -> "${cita.motivo}\n\nAl vaciar el carrito, la inscripción se mantiene y no se pierde nada."
+    else -> "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."
+}

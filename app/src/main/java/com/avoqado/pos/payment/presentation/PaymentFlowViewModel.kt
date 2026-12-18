@@ -168,6 +168,11 @@ data class PaymentCompletion(
     val carritoGuardadoDelCobro: String? = null,
     val identidadDeVenta: String? = null,
     /**
+     * hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta que este flujo aplicó. El carrito suelta su venta de la lista de
+     * ventas ya pagadas sólo después de retirar su copia guardada; soltarla antes dejaba la copia libre para cobrarse otra vez.
+     */
+    val cobrosConTarjeta: List<String> = emptyList(),
+    /**
      * 🔴 Lo que el servidor corrigió en las líneas de ESTA venta (acumulado: un 409 y el 201 del reintento), para que el carrito
      * de la caja quede con el precio de la orden. Vacío = nada que corregir (el carrito ni el descuento se tocan).
      */
@@ -447,7 +452,10 @@ class PaymentFlowViewModel @Inject constructor(
     /** D7 (hz:ca384958:D7): la corrección del 409 `ORDER_TOTAL_CHANGED` que espera al CARRITO. Se entrega una vez ([tomarTotalCambiado]). */
     private var totalCambiadoPorEntregar: com.avoqado.pos.pos.data.model.TotalCambiadoDelCobro? = null
 
-    /** D7: el cobro se cerró por ese 409: ningún toque tardío elige, crea, cobra ni registra hasta el siguiente `startPaymentFlow`. */
+    /**
+     * D7: el cobro se cerró por ese 409: ningún toque tardío elige, crea, cobra ni registra hasta el siguiente `startPaymentFlow`.
+     * También con el aviso temprano de la cita (hz:62375354:D2): «Volver al carrito» es la única salida.
+     */
     private var cerradoPorElTotal = false
 
     /** D7: lo que `CheckoutScreen` le pasa a `CartViewModel.cerrarCobro`, en cada salida del cobro. */
@@ -2329,6 +2337,9 @@ class PaymentFlowViewModel @Inject constructor(
      * "el cobro sin resolver es MÍO" de "es de una venta anterior" — sin esa distinción,
      * re-consultar un cobro viejo podría marcar como pagada una venta que nadie cobró.
      */
+    /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este flujo, para que el carrito suelte su venta ([PaymentCompletion.cobrosConTarjeta]). */
+    private val cobrosConTarjetaAplicados = mutableListOf<String>()
+
     private var undeterminedRequestId: String?
         get() = savedStateHandle[KEY_UNDETERMINED_REQUEST]
         set(value) { savedStateHandle[KEY_UNDETERMINED_REQUEST] = value }
@@ -3289,7 +3300,7 @@ class PaymentFlowViewModel @Inject constructor(
             val turnoDelToque = cajaAbiertaAlConfirmar(cajaDelAparatoCapturada)
             val fresca = if (sinConexionDePagoMixto()) cuenta else kotlinx.coroutines.withTimeoutOrNull(5_000) {
                 tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
-            }
+            }?.conLoRechazado(apertura.venueId) // fuera de los 5 s del SERVIDOR (Codex r6 #2)
             if (!sigue()) return@launch
             if (fresca == null) {
                 detenerPreparacion("No se pudo consultar la cuenta. Revisa la conexión antes de registrar.")
@@ -3401,7 +3412,7 @@ class PaymentFlowViewModel @Inject constructor(
         _avisoPagoMixto.value = aviso.takeUnless { fijo }
         _state.value = if (cuenta?.esRepartible() == true) {
             PaymentFlowState.SelectingPaymentMethod(cuenta.faltaCents + currentTipCents, rechazoDefinitivoUltimoPago = aviso.takeIf { fijo })
-        } else LeyendoLaCuenta(Paso.CERRADA, aviso = aviso)
+        } else LeyendoLaCuenta(Paso.CERRADA, aviso = cuenta?.rechazoDeUnida ?: aviso)
     }
 
     private suspend fun resolverPreparadoAnterior(
@@ -3653,8 +3664,27 @@ class PaymentFlowViewModel @Inject constructor(
         cierre == CierreDeLaCuenta.CANCELADA -> "Esta cuenta está cancelada, abre una nueva."
         cierre == CierreDeLaCuenta.CERRADA -> "Esta cuenta está cerrada."
         pagada -> "Esta cuenta ya está pagada."
-        else -> null
+        else -> rechazoDeUnida
     }
+
+    /**
+     * hz:b7db38c8:D2 (Codex r3 #1): otra caja juntó una cuenta en ésta con el cobro ya abierto, y el SERVIDOR le había rechazado a ESTE
+     * aparato algo de aquélla (una ronda): lo que falta no lo trae. El mismo aviso que «Pagar» de la mesa. Sin poder leer la cola, sigue:
+     * «Pagar» ya la leyó al abrir.
+     */
+    private suspend fun EstadoDeLaCuenta.conLoRechazado(venueId: String): EstadoDeLaCuenta {
+        if (cuentasUnidas.isEmpty()) return this
+        // Codex r7 #2: con tope propio; si el disco no contesta, sigue como si no se pudiera leer.
+        val trabajo = try { kotlinx.coroutines.withTimeoutOrNull(2_000) { syncOutbox.trabajoSinResolverDeLaOrden(venueId, cuentasUnidas.toSet()) } ?: return this }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { Log.w("💳", "No se pudo revisar la cola de las cuentas unidas: ${e.message}"); return this }
+        return if (trabajo.rechazados == 0) this
+        else copy(rechazoDeUnida = com.avoqado.pos.tables.presentation.motivoDeRechazo(trabajo.cobroRechazado))
+    }
+
+    /** La cuenta como se va a cobrar: TODA relectura de esta pantalla pasa por aquí (Codex r5 #1 y #2). */
+    private suspend fun leerCuentaACobrar(apertura: AperturaMixta): EstadoDeLaCuenta? =
+        tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)?.conLoRechazado(apertura.venueId)
 
     val pagoMixtoDisponible: StateFlow<Boolean> by lazy {
         combine(estadoDeLaCuenta, sinRedEnElCobro) { cuenta, sinRed ->
@@ -3730,7 +3760,7 @@ class PaymentFlowViewModel @Inject constructor(
         val leyendo = LeyendoLaCuenta(cambioCents = cambioAnteriorCents, aviso = aviso)
         _state.value = leyendo
         viewModelScope.launch {
-            var cuenta = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
+            var cuenta = leerCuentaACobrar(apertura)
             if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
             val aprobada = (aprobadaAntesDelGet ?: solicitudAprobadaDeLaCuenta(apertura))
                 ?.takeUnless { recuperarPreparacionDeMesa && it == preparacionDeMesa.value.intento?.llave }
@@ -3756,7 +3786,7 @@ class PaymentFlowViewModel @Inject constructor(
                     return@launch
                 }
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true) {
-                    cuenta = tableServiceRepository?.leerCuenta(apertura.venueId, apertura.orderId)
+                    cuenta = leerCuentaACobrar(apertura)
                     if (!sigueLaAperturaMixta(apertura, generacion, contexto)) return@launch
                 }
                 if (cuenta?.pagos?.any { it.paymentId == idDelPago } != true ||
@@ -3781,7 +3811,8 @@ class PaymentFlowViewModel @Inject constructor(
             cuenta.motivoParaNoCobrar()?.let { mensaje ->
                 // D6 (CPad, WARN 1): la relectura tras un rechazo de otra caja (trae [aviso]) dice la cuenta cerrada con el texto largo y
                 // su salida («Volver a la cuenta»); el error rojo dejaba un «Reintentar» que no hacía nada. Ese cobro no se registró.
-                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null)
+                // hz:b7db38c8:D2 (Codex r4 #1): igual con lo rechazado de una cuenta unida: del error se podía volver a las formas de pago.
+                _state.value = if (motivo == LecturaMixta.RECONEXION || motivo == LecturaMixta.CUENTA_NO_COBRABLE || aviso != null || cuenta.rechazoDeUnida != null)
                     leyendo.copy(paso = Paso.CERRADA, aviso = if (aviso != null && cuenta.pagada) ServerErrorText.CUENTA_YA_PAGADA else mensaje)
                 else PaymentFlowState.Error(mensaje, PaymentErrorSource.SERVER)
                 return@launch
@@ -4307,7 +4338,7 @@ class PaymentFlowViewModel @Inject constructor(
                 tableServiceRepository?.leerDetalleDeCuenta(parte.intento.apertura.venueId, parte.intento.apertura.orderId)
             }
             if (!sigueLaLectura()) return@launch
-            val cuenta = detalle?.comoEstadoDeLaCuenta()?.conDatosLocales(parte.intento.apertura)
+            val cuenta = detalle?.comoEstadoDeLaCuenta()?.conLoRechazado(parte.intento.apertura.venueId)?.conDatosLocales(parte.intento.apertura)
             if (!sigueLaLectura()) return@launch
             if (detalle == null || cuenta == null) {
                 _state.value = leyendo.copy(paso = Paso.REINTENTAR)
@@ -4645,7 +4676,7 @@ class PaymentFlowViewModel @Inject constructor(
         filaDeSaldo.value = fila
         if (!fila.habilitada || !tarjeta.tarjeta.usable || venueDelSaldo != secureStorage.venueId) return false
         // D7 v18: [desde] es el número de antes del refresco; si la cajera tocó otra forma mientras tanto, la preselección no se abre.
-        if (desde != generacionDeToques || isProcessingPayment) return false
+        if (desde != generacionDeToques || isProcessingPayment || cerradoPorElTotal) return false
         toqueDeLaCajera()
         onAbrir(tarjeta)
         return true
@@ -4659,7 +4690,7 @@ class PaymentFlowViewModel @Inject constructor(
     suspend fun abrirHojaDeSaldo(): Boolean {
         if (aplazarCobroHastaLeerLaMesa()) return false
         // D7 v17 (r18 #3): «Tarjeta de regalo» es otra forma de pago, también en el mostrador (sin cobro mixto).
-        if (isProcessingPayment) return false
+        if (isProcessingPayment || cerradoPorElTotal) return false
         toqueDeLaCajera()
         val mio = generacionDeToques
         val sigueElToque = aperturaMixta?.let { vigenciaDelToqueMixto() }
@@ -4690,6 +4721,8 @@ class PaymentFlowViewModel @Inject constructor(
             return DesenlaceDeCobro.NoSalio(com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA).also { resultadoDeSaldo.value = it }
         }
         if (bloqueoDeEntregaDeSaldo()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR).also { resultadoDeSaldo.value = it }
+        // 🔴 hz:83064746:D5: también con saldo de una tarjeta de regalo.
+        ventaPagadaConTarjetaEn()?.let { return DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(it)).also { resultadoDeSaldo.value = it } }
         if (preparacionDeMesa.value.pagos.isNotEmpty() || preparacionDeMesa.value.intento != null) {
             return DesenlaceDeCobro.NoSalio("Quita los pagos preparados antes de canjear una tarjeta de regalo.")
                 .also { resultadoDeSaldo.value = it }
@@ -4890,7 +4923,24 @@ class PaymentFlowViewModel @Inject constructor(
     }
     private fun bloqueoDeEntregaDeSaldo(): Boolean = aperturaInvalidadaPorFoto || (!desdeCuentasDeSaldo && mesaDelCobro == null &&
         SolicitudesDeTarjeta.reservas(secureStorage.giftCardRequestsJson).any { it.venueId == secureStorage.venueId })
+    /** hz:83064746:D5: la venta de mostrador de este cobro (la llave del carrito); null en mesas. */
+    private var ventaDelCobro: String? = null
+
+    /**
+     * 🔴 DINERO. hz:83064746:D5: una tarjeta mandada antes por esta venta se aprobó y nadie la aplicó (la cajera ya se había ido de ese
+     * cobro): no se recibe otro pago, con ninguna forma. Los pagos de este mismo cobro no cuentan: al aplicarlos salen de la lista.
+     */
+    /** hz:83064746:D5: cuándo salió la tarjeta anterior que YA pagó esta venta (aprobada con el cobro abierto); null = se puede cobrar. */
+    private fun ventaPagadaConTarjetaEn(): Long? =
+        ventaDelCobro?.takeIf(terminalPaymentService::ventaYaCobrada)?.let(terminalPaymentService::ventaCobradaEn)
+
     private fun bloqueoDelSaldoActual(): Boolean {
+        ventaPagadaConTarjetaEn()?.let {
+            // Gris y sin reintentar: lo único es «Volver al carrito», donde «Cobrar» dice lo mismo (Codex r3 #7: con la hora).
+            _state.value = PaymentFlowState.Error(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(it), PaymentErrorSource.RECHAZADO,
+                sinReintentar = true, titulo = "Esta venta ya se cobró")
+            return true
+        }
         if (bloqueoDeEntregaDeSaldo()) {
             _state.value = PaymentFlowState.Error(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR, PaymentErrorSource.SERVER)
             return true
@@ -5072,6 +5122,8 @@ class PaymentFlowViewModel @Inject constructor(
             tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
         }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
+        ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
+        cobrosConTarjetaAplicados.clear() // Codex r5 #7: los de la venta anterior no sueltan ésta
         nombreDelNegocioDelCobro = secureStorage.venueName ?: "Avoqado"
         nombreDeLaSesionDelCobro = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim()
             .ifEmpty { secureStorage.userEmail.orEmpty() }.takeIf { it.isNotBlank() }
@@ -5229,6 +5281,7 @@ class PaymentFlowViewModel @Inject constructor(
         _customerAttachResult.value = null
         _customerAttachSending.value = false
         _renglonDelSello.value = null
+        soltarLaRevisionDeLaCita()
         // La consulta del sello de la venta ANTERIOR no puede pintar sobre ésta.
         consultaDelSello?.cancel()
         consultaDelSello = null
@@ -5326,6 +5379,78 @@ class PaymentFlowViewModel @Inject constructor(
         // `CollectingRating`, el StateFlow no emitía y el cliente nunca veía las estrellas mientras la caja decía «El cliente está
         // calificando». El espejo sólo traduce el estado: repetirlo no toca nada más.
         mirrorToCustomerDisplay(_state.value)
+        // Sin apertura es «Consultar» una tarjeta de regalo: la pantalla del cobro no está y el aviso la dejaría sin respuesta.
+        reservaDelCobro = cart.reservationId?.takeIf { it.isNotBlank() }
+        if (apertura != null) {
+            _citaEnOtraCuenta.value = null
+            revisarLaCitaAntesDeCobrar(cart)
+        }
+    }
+
+    private var revisionDeLaCita: kotlinx.coroutines.Job? = null
+
+    /**
+     * hz:62375354:D5: la cita de este cobro que el SERVIDOR dijo que se cobra en otra cuenta (el aviso temprano o el rechazo del alta),
+     * con su texto. Sigue tras «Volver al carrito»: la ventana «¿Vaciar carrito?» no debe decir que la clase queda SIN cobro. El
+     * siguiente «Cobrar» la borra y vuelve a preguntar.
+     */
+    data class CitaEnOtraCuenta(val reservationId: String, val motivo: String)
+
+    private val _citaEnOtraCuenta = MutableStateFlow<CitaEnOtraCuenta?>(null)
+    val citaEnOtraCuenta: StateFlow<CitaEnOtraCuenta?> = _citaEnOtraCuenta.asStateFlow()
+
+    /** La cita del carrito de este cobro, para saber de quién es un rechazo del alta por la cita. */
+    private var reservaDelCobro: String? = null
+
+    private fun soltarLaRevisionDeLaCita() {
+        revisionDeLaCita?.cancel()
+        revisionDeLaCita = null
+    }
+
+    /**
+     * 🔴 DINERO (hz:62375354:D2). La cita de este carrito pudo cobrarse en otra cuenta con el carrito abierto. Antes la cajera elegía
+     * «Efectivo», recibía el billete y hasta el final se enteraba. Se pregunta al abrir el cobro y un «no» sale como «No se cobró».
+     *
+     * Corre aparte: el cobro no la espera. Se suelta cuando la cajera toca una forma de pago ([toqueDeLaCajera]: desde ahí puede haber
+     * una hoja, un PIN o un cobro en camino que el aviso no debe pisar), al salir o al empezar otra venta. Con el aviso en pantalla
+     * el cobro queda cerrado y no se ha recibido, creado ni apartado nada. Quien decide de verdad es crear la venta.
+     */
+    private fun revisarLaCitaAntesDeCobrar(cart: CartState) {
+        val reserva = cart.reservationId?.takeIf { it.isNotBlank() } ?: return
+        if (createdOrderId != null || !(hasProductItems(cart) || esVentaRapidaDividida(cart, _splitType.value))) return
+        if (connectivityMonitor?.isFullyConnected == false) return
+        val venta = ventaEnCurso
+        revisionDeLaCita = viewModelScope.launch {
+            // Si la cuenta que estorba es la de una venta que esta caja está cancelando en este momento, el aviso es cierto en ese
+            // instante y la cajera vuelve a cobrar en cuanto termine: no se filtra (decisión A del 17-dic, ver la promesa).
+            val personas = cart.personasQueViajan?.let { it to cart.lugaresDeLaCita }
+            val (motivo, codigo) = orderRepository.motivoParaNoCobrarLaCita(reserva, personasYLugares = personas) ?: return@launch
+            val estado = _state.value
+            val sinElegir = estado is PaymentFlowState.CollectingRating || estado is PaymentFlowState.CollectingTip ||
+                estado is PaymentFlowState.SelectingPaymentMethod
+            if (otraVenta(venta) || !sinElegir || isProcessingPayment) return@launch
+            Log.w("💳", "La cita $reserva ya no se cobra: $motivo")
+            cerradoPorElTotal = true
+            if (codigo != LA_CITA_CAMBIO_DE_PERSONAS) _citaEnOtraCuenta.value = CitaEnOtraCuenta(reserva, motivo)
+            _state.value = PaymentFlowState.Error(message = motivo, source = PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
+        }
+    }
+
+    /**
+     * hz:62375354:D2: el SERVIDOR no creó la venta. Si fue porque la cita ya se cobró o se cobra en otra cuenta (otra caja ganó en ese
+     * segundo), nada falló: «No se cobró», sin «Reintentar» (daría lo mismo). [conDineroEnMano]: el cliente pudo pagar ya (billete,
+     * transferencia) y la venta no nació; qué hacer con él lo dice el motivo («cóbrala ahí», «no se cobra otra vez»).
+     */
+    private fun errorAlCrearLaOrden(error: Throwable, conDineroEnMano: Boolean): PaymentFlowState.Error {
+        val texto = error.message ?: "Error al crear la orden"
+        val codigo = (error as? com.avoqado.pos.payment.data.OrderRepository.ServerException)?.codigo
+        if (codigo !in CODIGOS_DE_CITA_YA_COBRADA) return PaymentFlowState.Error(message = texto, source = PaymentErrorSource.SERVER)
+        // D5: también para «¿Vaciar carrito?». Si sólo cambió de personas no hay otra cuenta: al vaciar, la clase sí queda SIN cobro.
+        if (codigo != LA_CITA_CAMBIO_DE_PERSONAS) reservaDelCobro?.let { _citaEnOtraCuenta.value = CitaEnOtraCuenta(it, texto) }
+        return PaymentFlowState.Error(
+            message = if (conDineroEnMano) "$texto $NO_QUEDO_REGISTRADO" else texto,
+            source = PaymentErrorSource.RECHAZADO,
+        )
     }
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
@@ -5626,6 +5751,7 @@ class PaymentFlowViewModel @Inject constructor(
     /** v21 (r22 #4): un toque de forma de pago de la cajera. Con un cobro ya en curso no sube: ese toque se descarta y no anula al válido. */
     fun toqueDeLaCajera(esTarjeta: Boolean = false) {
         if (isProcessingPayment) return
+        soltarLaRevisionDeLaCita()
         generacionDeToques++
         // D1: otro medio elegido: la venta conservada ya no espera «Reintentar tarjeta» ni se borra al salir (como tras un rechazo).
         if (!esTarjeta) cobroConservado = null
@@ -6484,10 +6610,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     } else {
                                         if (otra) return@fold
                                         estrenarLlaveTrasRechazoDeOrden(error)
-                                        _state.value = PaymentFlowState.Error(
-                                            message = error.message ?: "Error al crear la orden",
-                                            source = PaymentErrorSource.SERVER,
-                                        )
+                                        _state.value = errorAlCrearLaOrden(error, conDineroEnMano = true)
                                     }
                                 } else if (otra) {
                                     return@fold // tarjeta: nada que conservar aquí; la venta nueva no se toca
@@ -6503,10 +6626,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     )
                                 } else {
                                     estrenarLlaveTrasRechazoDeOrden(error)
-                                    _state.value = PaymentFlowState.Error(
-                                        message = error.message ?: "Error al crear la orden",
-                                        source = PaymentErrorSource.SERVER,
-                                    )
+                                    _state.value = errorAlCrearLaOrden(error, conDineroEnMano = false)
                                 }
                             },
                         )
@@ -6662,6 +6782,7 @@ class PaymentFlowViewModel @Inject constructor(
                     cartState = venta.copy(intentoConTarjeta = true)
                     onIntentoConTarjeta(venta.identidadDeVenta)
                 }
+                terminalPaymentService.ventaDelProximoEnvio = ventaDelCobro
                 val terminalResult = terminalPaymentService.sendPaymentToTerminal(
                     terminalId = terminalId,
                     amountCents = currentBaseAmount(),
@@ -7649,10 +7770,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     } else {
                                         // Non-queueable error (validation, auth, etc.)
                                         estrenarLlaveTrasRechazoDeOrden(error)
-                                        _state.value = PaymentFlowState.Error(
-                                            message = error.message ?: "Error al crear la orden",
-                                            source = PaymentErrorSource.SERVER,
-                                        )
+                                        _state.value = errorAlCrearLaOrden(error, conDineroEnMano = true)
                                     }
                                 },
                             )
@@ -8360,8 +8478,17 @@ class PaymentFlowViewModel @Inject constructor(
         }
         undeterminedRequestId = null // el desenlace ya consta
         // H2: ESTE flujo lo aplica como SU pago: la entrada (marcada por la consulta que lo probó) sale de la lista, sin
-        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro.
-        charged.requestId?.takeIf { it.isNotBlank() }?.let { terminalPaymentService.reconocerCobro(it) }
+        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro. Con copia guardada, su venta la suelta el carrito al retirar la copia
+        // (Codex r4 #4); sin copia (Pedidos, pedidos en línea, una venta que no se guardó) no hay nada que volver a cobrar: se suelta ya
+        // (Codex r5 #8: si no, sus marcas se juntaban sin salir nunca).
+        charged.requestId?.takeIf { it.isNotBlank() }?.let {
+            if (cartState?.carritoGuardadoId == null) {
+                terminalPaymentService.adoptarCobro(it)
+            } else {
+                terminalPaymentService.reconocerCobro(it)
+                cobrosConTarjetaAplicados += it
+            }
+        }
         lastPaymentId = charged.paymentId
         lastReceiptAccessKey = charged.receiptAccessKey
         lastReceiptUrl = charged.receiptUrl
@@ -9514,6 +9641,7 @@ class PaymentFlowViewModel @Inject constructor(
      */
     /** El cajero salió sin cobrar sin pasar por «Cancelar»: una cuenta de vales que armó ESTE cobro se suelta (Codex r4 #6). */
     fun alSalirSinCobrar() {
+        soltarLaRevisionDeLaCita()
         entregarLaLlaveDelAltaEnDudaAlSalir() // Codex r8 §3: la X también es salir
         borrarLaVentaConservada() // D1: la X también es salir
         cerrarEntradaDePagoMixto()
@@ -9603,6 +9731,7 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     private fun salirDelFlujo() {
+        soltarLaRevisionDeLaCita()
         // Codex r7 §2 y §3: toda salida del cobro con la llave de un alta con combo en duda se la encarga al coordinador (el siguiente
         // «Cobrar» estrena llave y nadie más preguntaría por ésta). «Cancelar» ya lo hizo antes, y ahí sí frena si el disco no guarda.
         entregarLaLlaveDelAltaEnDudaAlSalir()
@@ -10384,6 +10513,7 @@ class PaymentFlowViewModel @Inject constructor(
         }.copy(
             carritoGuardadoDelCobro = cart.carritoGuardadoId,
             identidadDeVenta = cart.identidadDeVenta,
+            cobrosConTarjeta = cobrosConTarjetaAplicados.toList(),
             parteEnCola = (cola as? ColaDelCobro.Pagos)?.id,
             colaDelCobro = cola,
             saldoDelServidor = serverRemainingBalanceCents != null,
@@ -11011,6 +11141,19 @@ class PaymentFlowViewModel @Inject constructor(
         private const val PERMISO_DE_CORTESIA = "orders:comp"
         /** D4: el que aprueba un % o fijo con «Requiere aprobación» («Aplicar descuentos en TPV»). */
         private const val PERMISO_DE_APROBACION = "tpv-orders:discount"
+
+        /** hz:539f3754:D1: la reserva ya dice otras personas y el carrito no se ajustó. No es «se cobra en otra cuenta». */
+        private const val LA_CITA_CAMBIO_DE_PERSONAS = "RESERVATION_PARTY_SIZE_CHANGED"
+
+        /** hz:62375354:D2: los «no» del SERVIDOR que dicen que la cita se cobra en otra cuenta o que falta marcar su llegada. */
+        private val CODIGOS_DE_CITA_YA_COBRADA =
+            setOf(
+                "RESERVATION_ORDER_EXISTS",
+                "RESERVATION_ORDER_MERGED",
+                "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN",
+                LA_CITA_CAMBIO_DE_PERSONAS,
+            )
+        private const val NO_QUEDO_REGISTRADO = "Si ya recibiste el dinero, no quedó registrado."
 
         /** Encargo 1afe04: el nombre del ajuste en el teclado del encargado («Descuento: Ajuste de precio»). */
         private const val AJUSTE_DE_PRECIO = "Ajuste de precio"

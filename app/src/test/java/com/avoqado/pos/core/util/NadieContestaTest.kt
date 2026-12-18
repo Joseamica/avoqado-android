@@ -144,4 +144,17 @@ class NadieContestaTest {
         assertEquals(true, m.elServidorContestaEn(1_000))
         server.shutdown()
     }
+
+    /** hz:83064746:D4: la cola de cobros pregunta con la bandera apagada. Prenderla despertaría a TODAS las colas cada 2–3 s. */
+    @Test fun `D4 preguntar sin prender la bandera la deja como estaba`() = runBlocking {
+        val server = MockWebServer().also { it.start() }
+        val m = monitor(server)
+        m.reportServerError()
+        repeat(2) { server.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("""{"status":"ok"}""")) }
+        assertEquals(true, m.elServidorContestaEn(1_000, prenderLaBandera = false))
+        assertEquals("sólo preguntó", false, m.isServerReachable.value)
+        assertEquals(true, m.elServidorContestaEn(1_000))
+        assertEquals("la de siempre sí la prende", true, m.isServerReachable.value)
+        server.shutdown()
+    }
 }

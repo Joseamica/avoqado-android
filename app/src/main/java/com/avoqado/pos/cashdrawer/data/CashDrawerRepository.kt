@@ -2211,7 +2211,22 @@ class CashDrawerRepository @Inject constructor(
             )
         }
         server
-        }
+        }.also { quitarRechazosQueElServidorTiene(sessionObj, fallbackEvents, it.venueId) }
+    }
+
+    /**
+     * hz:da5edf63:D1 (visto en la D3): el SERVIDOR sí tenía el movimiento rechazado (se perdió su respuesta y el reenvío dio 403), en la
+     * caja o en «Llegó después». Su rechazo sale de la cola: sin esto la tarjeta decía «no cuenta» de algo que sí cuenta, y frenaba el
+     * cierre. Va DESPUÉS de guardar la caja: si la app muere en medio, el aviso sigue y la siguiente lectura lo quita (Codex r2 #1).
+     */
+    private fun quitarRechazosQueElServidorTiene(sesion: JsonObject, otrosEventos: JsonArray?, sucursal: String) {
+        val rechazados = pendientesDe(sucursal).filter { it.rechazadaEn != null && (it.kind == "PAY_IN" || it.kind == "PAY_OUT") }
+        if (rechazados.isEmpty()) return
+        fun llaves(lista: JsonArray?, llave: String, tipo: String) = lista.orEmpty().mapNotNull { it as? JsonObject }
+            .map { it[tipo]?.jsonPrimitive?.contentOrNull to it[llave]?.jsonPrimitive?.contentOrNull }
+        val confirmados = (llaves(sesion["events"] as? JsonArray ?: otrosEventos, "localId", "type") +
+            llaves(sesion["llegoDespues"] as? JsonArray, "llave", "tipo")).toSet()
+        rechazados.filter { it.localId != null && (it.kind to it.localId) in confirmados }.forEach { quitar(it, sucursal) }
     }
 
     private suspend fun <T> enTransaccion(bloque: suspend () -> T): T = try {
@@ -2305,7 +2320,7 @@ class CashDrawerRepository @Inject constructor(
         dao.promoverEvento(localId, promoted) // una transacción: nunca dos filas del mismo movimiento
         Log.d(TAG, "⬆️ Movimiento confirmado $localId → $serverId")
         // El papel del retiro sigue a su fila, para que «Reimprimir» lo encuentre con el id nuevo. Nunca tumba la confirmación.
-        if (local.type == CashDrawerEventType.PAY_OUT.name) {
+        if (local.type == CashDrawerEventType.PAY_OUT.name || local.type == CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name) {
             runCatching { comprobantes?.ligarAlServidor(local.venueId, localId, serverId) }
                 .onFailure { Log.e(TAG, "❌ No se pudo ligar el comprobante del retiro: ${it.message}") }
         }
@@ -2387,6 +2402,7 @@ class CashDrawerRepository @Inject constructor(
                         adoptServerSession(obj, sucursalPedida = sucursal, cajaSiNoLaDice = cajaLocal)
                     } else {
                         dao.insertSession(session)
+                        quitarRechazosQueElServidorTiene(obj, null, sucursal)
                     }
                     // Codex llave r3 #2: ya está el corte oficial de esta caja; deja de estar «por confirmar».
                     if (session.status == CashDrawerStatus.CLOSED.name) quitarCortePorVerificar(session.id)
@@ -2901,7 +2917,39 @@ class CashDrawerRepository @Inject constructor(
                 .onSuccess { marcarConFila(op, sucursal) }
                 .onFailure { todas = false; Log.e(TAG, "❌ No se repuso la entrada $id: ${it.message}") }
         }
+        // hz:da5edf63:D1: lo rechazado cuyo renglón todavía cuenta (la app murió antes de apartarlo, o el rechazo es de una versión anterior).
+        for (op in pendientesDe(sucursal)) if (op.rechazadaEn != null && !apartarNoRegistrado(op)) todas = false
         return todas
+    }
+
+    /**
+     * hz:da5edf63:D1: lo que el SERVIDOR rechazó deja de contar en Caja. Su renglón se queda a la vista como «no registrado» (el efectivo
+     * pudo moverse de verdad), con un tipo que ninguna suma lee. Antes seguía sumando hasta el cierre, y el corte salía con otra cifra.
+     *
+     * Va DESPUÉS de la marca en la cola: sin ella la operación sigue viva y va a subir. Si el SERVIDOR sí la tenía, su evento trae el
+     * mismo `localId` y [adoptServerSession] lo vuelve a contar. `false` = la base no lo guardó.
+     */
+    private suspend fun apartarNoRegistrado(op: PendingDrawerOp): Boolean {
+        val id = op.localId ?: return true
+        val tipo = when (op.kind) {
+            CashDrawerEventType.PAY_IN.name -> CashDrawerEventType.PAY_IN_NO_REGISTRADA
+            CashDrawerEventType.PAY_OUT.name -> CashDrawerEventType.PAY_OUT_NO_REGISTRADO
+            else -> return true
+        }
+        return runCatching {
+            if (dao.getEvent(id)?.type != op.kind) return true
+            enTransaccion {
+                val fila = dao.getEvent(id)?.takeIf { it.type == op.kind } ?: return@enTransaccion
+                dao.insertEvent(fila.copy(type = tipo.name))
+                // Se cerró AQUÍ y su cierre no ha subido: la diferencia guardada contaba este movimiento. Se borra, como al sincronizar; el
+                // detalle la calcula y el SERVIDOR la firma. Su corte ya firmado (sin el renglón local del cierre) no se toca.
+                val caja = dao.getSession(fila.sessionId) ?: return@enTransaccion
+                val ids = idsRelacionados(caja.id)
+                val cierre = pendientes().firstOrNull { it.kind == "CLOSE" && it.sessionId in ids }?.localId
+                if (cierre != null && dao.getEvent(cierre) != null) dao.updateSession(caja.copy(overShortCents = null))
+            }
+            true
+        }.getOrElse { Log.e(TAG, "❌ No se pudo apartar el movimiento rechazado $id: ${it.message}"); false }
     }
 
     /**
@@ -3631,6 +3679,9 @@ class CashDrawerRepository @Inject constructor(
             runCatching { comprobantes?.quitar(venueId, id) }
                 .onFailure { Log.e(TAG, "❌ No se pudo quitar el papel del retiro rechazado: ${it.message}"); return }
         }
+        // hz:da5edf63:D1: y su renglón deja de contar ANTES de soltar la marca: sin ella nadie sabría que no se registró.
+        val rechazada = pendientes().firstOrNull { it.rechazadaEn != null && llaveDe(it) == localKey }
+        if (rechazada != null && !apartarNoRegistrado(rechazada)) return
         synchronized(candadoDeLaCola) {
             guardarPendientes(pendientes().filter { it.kind == "OPEN" || it.rechazadaEn == null || llaveDe(it) != localKey })
         }
@@ -4475,7 +4526,7 @@ class CashDrawerRepository @Inject constructor(
                 DestinoDeLaOperacion.CONFIRMADA -> { promoteEvent(localId, parseEventId(resp), resp); Log.d(TAG, "✅ ${op.kind} reproducido ($localId)"); DestinoDeLaOperacion.CONFIRMADA }
                 DestinoDeLaOperacion.RECHAZADA -> {
                     Log.e(TAG, "🛑 ${op.kind} RECHAZADO por el server ($code): se marca para avisarle al cajero — $resp")
-                    marcarRechazada(op, mensajeDeRechazo(code, resp))
+                    if (marcarRechazada(op, mensajeDeRechazo(code, resp))) apartarNoRegistrado(op)
                     // Mismo orden que H9 (marca → papel): el comprobante que se quedó porque la impresora falló (H10) no puede salir
                     // después como REIMPRESIÓN de un retiro que el servidor rechazó.
                     if (op.kind == "PAY_OUT") {

@@ -138,6 +138,28 @@ class PagoMixtoViewModelTest {
         reservas[llave] = reserva.copy(syncStatus = "SYNCED")
     }
 
+    // hz:b7db38c8:D2 (Codex r3 #1): otra caja juntó una cuenta en ésta mientras se abría el cobro; a este aparato el SERVIDOR le había
+    // rechazado una ronda de aquélla, así que lo que falta no la trae.
+    @Test fun `D2 si la cuenta unida trae una ronda rechazada no se cobra, y sin rechazos si`() = runTest {
+        simularDiscoDePreparacion()
+        fun trabajo(rechazados: Int) = com.avoqado.pos.core.data.sync.TrabajoSinResolver(rechazados, rechazados, setOf("ADD_ITEMS"), 0)
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } returns trabajo(1)
+        val conRechazo = modelo()
+        abrir(conRechazo, detalle = cuenta().copy(cuentasUnidas = listOf("orden-unida")), prepararMedios = true)
+        runCurrent()
+        // Codex r4 #1: cerrada, con «Volver a la cuenta» como única salida; un error dejaba volver a las formas de pago.
+        val frenada = conRechazo.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, frenada.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, frenada.aviso)
+
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } returns trabajo(0)
+        val limpia = modelo()
+        abrir(limpia, detalle = cuenta().copy(cuentasUnidas = listOf("orden-unida")), prepararMedios = true)
+        runCurrent()
+        assertFalse(limpia.state.value is PaymentFlowState.LeyendoLaCuenta)
+        assertEquals(100_000, limpia.estadoDeLaCuenta.value?.faltaCents)
+    }
+
     @Test fun `PREPARAR efectivo parcial y elegir terminal no inicia un cobro`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
@@ -522,6 +544,28 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
+    // hz:b7db38c8:D2 (Codex r5 #1): otra caja junta una cuenta con algo rechazado mientras el pago está preparado, y el saldo coincide.
+    @Test fun `D2 PREPARAR una cuenta unida con algo rechazado detiene el registro aun si su saldo coincide`() = runTest {
+        simularDiscoDePreparacion()
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } returns
+            com.avoqado.pos.core.data.sync.TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0)
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns
+            Result.success(cuenta(total = 100_000, falta = 100_000).copy(cuentasUnidas = listOf("orden-unida")))
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        val frenada = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, frenada.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, frenada.aviso)
+        assertTrue(reservas.isEmpty())
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+    }
+
     // D1 (Codex v12 clientes r1 #4): la sesión de caja del efectivo preparado se toma al tocar «Finalizar», antes de leer la cuenta.
     // Si mientras se lee la cuenta se firma A y la tablet adopta B, el intento conserva A y el cobro se detiene: nunca se registra en B.
     @Test fun `D1 Finalizar un efectivo preparado no toma la sesion que se abrio mientras leia la cuenta`() = runTest {
@@ -655,6 +699,22 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) {
             ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any())
         }
+    }
+
+    // hz:b7db38c8:D2 (Codex r5 #2): el mismo regreso, pero la cuenta trae unida otra con algo rechazado: no vuelve a las formas de pago.
+    @Test fun `D2 un intento sin apartado no vuelve a las formas de pago si la cuenta unida trae algo rechazado`() = runTest {
+        simularDiscoDePreparacion()
+        coEvery { colaDeMesas.trabajoSinResolverDeLaOrden("venue-1", setOf("orden-unida")) } returns
+            com.avoqado.pos.core.data.sync.TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0)
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-rechazada"), 0L))
+        val vm = modelo()
+        abrir(vm, detalle = cuenta().copy(cuentasUnidas = listOf("orden-unida")), prepararMedios = true)
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        val frenada = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA, frenada.paso)
+        assertEquals(com.avoqado.pos.tables.presentation.MESA_CAMBIO_RECHAZADO, frenada.aviso)
     }
 
     // Control de lo anterior: si el apartado SIGUE en el aparato (la cola todavía puede mandarlo), la mesa espera como hoy.
@@ -2568,6 +2628,8 @@ class PagoMixtoViewModelTest {
     private fun abono(id: String, centavos: Int) =
         OrderDetailPayment(id = id, amount = centavos / 100.0, status = "COMPLETED", method = "CASH")
 
+    private val colaDeMesas = mockk<com.avoqado.pos.core.data.sync.SyncOutbox>(relaxed = true)
+
     private fun modelo(
         pideRevision: Boolean = false,
         pidePropina: Boolean = false,
@@ -2601,7 +2663,7 @@ class PagoMixtoViewModelTest {
             replayDeComandas = mockk(relaxed = true),
             comandaDispatcher = mockk(relaxed = true),
             tableSession = sesion,
-            syncOutbox = mockk(relaxed = true),
+            syncOutbox = colaDeMesas,
             customerDisplay = CustomerDisplayState().also { pantallaDelCliente = it },
             areaTicketRepository = area,
             cancelacionDeCobro = cancelacion,
@@ -4820,7 +4882,7 @@ class PagoMixtoViewModelTest {
         assertEquals(60_000, vm.consumeCompletion()?.remainingBalanceCents)
         assertNull(vm.consumeCompletion())
         verify(exactly = 1) { cancelacion.cobroAplicado(solicitud) }
-        verify(exactly = 1) { terminal.reconocerCobro(solicitud) }
+        verify(exactly = 1) { terminal.adoptarCobro(solicitud) } // hz:83064746:D5: sin copia guardada lo aplica y suelta (r5 #8)
         verify(exactly = 1) {
             cancelacion.registrar(match { it.requestId == solicitud && it.orderId == "orden-1" && !it.borrarOrden })
         }

@@ -141,7 +141,8 @@ class PaymentFlowConSaldoTest {
     }
     private val pantallaDelCliente by lazy { com.avoqado.pos.customerdisplay.CustomerDisplayState() } // después de que la regla ponga Dispatchers.Main
     internal fun vm(orderId:String?=null, flags:Set<String> = emptySet(), efectivoReal:Boolean=false,
-        colaDeMesas:com.avoqado.pos.core.data.sync.SyncOutbox=mockk(relaxed=true), alFrenarPorDescuento:() -> Unit = {}, cliente:String?=null):PaymentFlowViewModel {
+        colaDeMesas:com.avoqado.pos.core.data.sync.SyncOutbox=mockk(relaxed=true), alFrenarPorDescuento:() -> Unit = {}, cliente:String?=null,
+        motivoDeLaCita:String?=null):PaymentFlowViewModel {
         coEvery {terminal.fetchOnlineTerminals(any())} returns TerminalListResult.Success(emptyList())
         val tpv=mockk<com.avoqado.pos.tpvsettings.data.TpvSettingsRepository>()
         every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=false,showTipScreen=false)
@@ -154,6 +155,10 @@ class PaymentFlowConSaldoTest {
                 if (local.encodedPath.endsWith("/pay")) antesDeRecibirEfectivo?.invoke()
             }
         }.build()).apply { baseUrl=server.url("/api/v1").toString().trimEnd('/') } else mockk(relaxed=true)
+        if(motivoDeLaCita!=null) {
+            every { network.isFullyConnected } returns true
+            coEvery { orders.motivoParaNoCobrarLaCita(any(),any(),any()) } returns OrderRepository.RechazoDeLaCita(motivoDeLaCita)
+        }
         if(alCrearOrden!=null) coEvery { orders.createOrder(any(),any(),any(),any(),any(),any(),any(),any()) } coAnswers {
             alCrearOrden?.invoke()
             Result.success(com.avoqado.pos.payment.data.model.CreateOrderResponse(success=true,
@@ -242,6 +247,16 @@ class PaymentFlowConSaldoTest {
             } else assertTrue(label,r is DesenlaceDeCobro.NoSalio)
             subject.viewModelScope.cancel()
         }
+    }
+    /** 🔴 hz:83064746:D5: una tarjeta anterior de esta venta ya la pagó (aprobada tarde): el saldo de una tarjeta de regalo tampoco cobra. */
+    @Test fun laVentaQueYaPagoUnaTarjetaNoSeCobraConSaldo()=runTest {
+        val subject=vm(null)
+        every { terminal.ventaYaCobrada(cart.llaveParaLaMaquina) } returns true
+        every { terminal.ventaCobradaEn(cart.llaveParaLaMaquina) } returns 1_000L
+        val antes=server.requestCount
+        assertEquals(DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(1_000L)),subject.cobrarConSaldo(identified,8000))
+        assertEquals(antes,server.requestCount)
+        subject.viewModelScope.cancel()
     }
     /** hz:ddfcd1d0:D5 (Codex r6 #2): la marca de «no se vende» llega con la hoja de saldo abierta: ni la cuenta nueva ni la que ya existe se cobran. */
     @Test fun enUnaSucursalQueNoVendeElSaldoNoCobraNiLaCuentaQueYaExiste()=runTest {
