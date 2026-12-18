@@ -38,8 +38,8 @@ fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composab
         return
     }
     val cerrar by rememberUpdatedState(alCerrar)
-    AvisosPasajeros.Registrar { cerrar() }
     Popup(properties = PopupProperties(focusable = false)) {
+        AvisosPasajeros.Registrar { cerrar() }
         Box(Modifier.fillMaxSize().background(DialogProperties().scrimColor), contentAlignment = Alignment.Center) {
             Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { cerrar() } })
             contenido()
@@ -49,36 +49,49 @@ fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composab
 
 /**
  * Los avisos pasajeros abiertos, el de más arriba al final. Sin el foco, el Esc caía en la ventana de abajo y cerraba «Nombre y notas» con lo
- * escrito (Codex r4 #1): lo atiende el lector de la ventana ANTES que Compose y cierra el aviso de más arriba. Se traga también al soltarlo.
+ * escrito (Codex r4 #1): lo atiende el lector de la ventana ANTES que Compose. Cierra el aviso sólo si es la capa que se dibuja más arriba;
+ * si encima hay un diálogo, el Esc es suyo (Codex r5 #6 y r6 #2: adivinarlo por el foco fallaba al volver el foco a una hoja de abajo).
  */
 object AvisosPasajeros {
-    /** [debajo]: la capa con el foco cuando se abrió; si ahora tiene el foco otra, se abrió después y va encima del aviso. */
-    private class Abierto(val cerrar: () -> Unit, val debajo: Any?)
+    /** [capa]: la capa del aviso (la de más arriba cuando se abrió); sólo se compara por identidad. */
+    private class Abierto(val cerrar: () -> Unit, val capa: Any?)
     private val abiertos = mutableListOf<Abierto>()
-    private var soltarEsc = false
+    private var abajo = false          // Esc presionado y todavía sin soltar
     private var ultimoEsc = 0L
+    private var esDelAviso = false     // este Esc cerró un aviso: su tipeo y su «soltar» tampoco llegan a la ventana
+    private var tragarTipeo = false
 
     fun atenderEsc(e: java.awt.event.KeyEvent): Boolean {
         val tipeo = e.id == java.awt.event.KeyEvent.KEY_TYPED
         if (if (tipeo) e.keyChar != '\u001b' else e.keyCode != java.awt.event.KeyEvent.VK_ESCAPE) return false
-        if (e.id == java.awt.event.KeyEvent.KEY_PRESSED) {
-            // Sostenido, Windows lo repite (la primera repetición, hasta 1 s después): ya sin aviso, cerraba la ventana de abajo (Codex r5 #5).
-            val repetido = soltarEsc && e.`when` - ultimoEsc <= REPETICION_MS
-            ultimoEsc = e.`when`
-            if (repetido) return true
-            // Un diálogo que se abrió después del aviso tiene el foco y va encima: el Esc es suyo, no del aviso de abajo (r5 #6).
-            val enfocada = TecladoDeLaVentana.capaEnfocada()
-            val arriba = abiertos.lastOrNull()?.takeIf { enfocada == null || enfocada === it.debajo }
-            soltarEsc = arriba != null
-            arriba?.cerrar?.invoke()
-            return soltarEsc
+        when (e.id) {
+            java.awt.event.KeyEvent.KEY_PRESSED -> {
+                // Sostenido, Windows lo repite sin soltarlo. Con un aviso abierto la repetición no hace nada: cerraba lo de abajo (r5 #5,
+                // r6 #1). Si el «soltar» se perdió (cambió de ventana), un Esc 1 s después ya cuenta como nuevo.
+                val repetido = abajo && e.`when` - ultimoEsc <= REPETICION_MS
+                abajo = true
+                ultimoEsc = e.`when`
+                if (repetido) {
+                    tragarTipeo = esDelAviso || abiertos.isNotEmpty()
+                    return tragarTipeo
+                }
+                val arriba = TecladoDeLaVentana.capaDeArriba()
+                val aviso = abiertos.lastOrNull { arriba == null || it.capa === arriba }
+                esDelAviso = aviso != null
+                tragarTipeo = esDelAviso
+                aviso?.cerrar?.invoke()
+                return esDelAviso
+            }
+            java.awt.event.KeyEvent.KEY_TYPED -> return tragarTipeo.also { tragarTipeo = false }
+            java.awt.event.KeyEvent.KEY_RELEASED -> { abajo = false; return esDelAviso.also { esDelAviso = false } }
         }
-        return soltarEsc.also { if (e.id == java.awt.event.KeyEvent.KEY_RELEASED) soltarEsc = false }
+        return false
     }
 
     @Composable
     internal fun Registrar(cerrar: () -> Unit) = DisposableEffect(Unit) {
-        val abierto = Abierto(cerrar, TecladoDeLaVentana.capaEnfocada())
+        // Corre ya dentro de la capa del aviso, recién puesta encima de las demás.
+        val abierto = Abierto(cerrar, TecladoDeLaVentana.capaDeArriba())
         abiertos += abierto
         onDispose { abiertos -= abierto }
     }

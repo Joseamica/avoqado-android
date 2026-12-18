@@ -81,6 +81,9 @@ class EscenaDeVentana private constructor(private val mediador: Any, val escena:
     /** La capa (diálogo, hoja) con el foco de entrada, o null si es la pantalla principal. Sólo se compara por identidad. */
     fun capaEnfocada(): Any? = leerCampo(escena, "focusedLayer")
 
+    /** La capa que se dibuja más arriba (Compose las pinta en el orden de `layers`), o null si no hay. Sólo se compara por identidad. */
+    fun capaDeArriba(): Any? = (leerCampo(escena, "layers") as? List<*>)?.lastOrNull()
+
     val esquina: Offset get() = (llamar(mediador, "getSceneBoundsInPx") as Rect?)?.topLeft ?: Offset.Zero
 
     companion object {

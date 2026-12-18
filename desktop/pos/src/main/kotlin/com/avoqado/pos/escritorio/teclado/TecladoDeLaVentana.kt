@@ -51,12 +51,15 @@ object TecladoDeLaVentana {
     internal var programar: (Int, () -> Unit) -> Unit = { ms, f -> Timer(ms) { f() }.apply { isRepeats = false }.start() }
     internal var anotar: (String) -> Unit = { Log.i("Teclado", it) }
     internal var capaEnfocada: () -> Any? = { null }
+    /** La capa (diálogo, hoja, aviso) que se dibuja más arriba, o null sin capas. Sólo se compara por identidad. */
+    internal var capaDeArriba: () -> Any? = { null }
     internal var ventanaActiva: () -> Boolean = { ventana?.isFocused ?: true }
 
     @OptIn(InternalComposeUiApi::class)
     fun instalar(escena: com.avoqado.pos.escritorio.tactil.EscenaDeVentana, ventana: Window) {
         instalar(escena.lienzo, ventana, escena.escena)
         capaEnfocada = { escena.capaEnfocada() }
+        capaDeArriba = { escena.capaDeArriba() }
         InsetsDelTeclado.instalar()
     }
 
@@ -86,7 +89,7 @@ object TecladoDeLaVentana {
         escuchaTeclas?.let { Toolkit.getDefaultToolkit().removeAWTEventListener(it) }; escuchaTeclas = null
         escuchaVentana?.let { ventana?.removeWindowFocusListener(it) }; escuchaVentana = null
         invalidar()
-        lienzo = null; ventana = null; escritor = null; capaEnfocada = { null }
+        lienzo = null; ventana = null; escritor = null; capaEnfocada = { null }; capaDeArriba = { null }
         sesionPrevia = null; capaPrevia = null; capaDeLaSesion = null
         logica.alOcultarAMano(); _visible.value = false
         InsetsDelTeclado.alto.floatValue = 0f

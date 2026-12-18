@@ -175,11 +175,19 @@ class PistolaEnBuscarEnLaEscenaTest {
         ms += 50; escena.cuadro()
     }
 
+    /** Como `TecladoDeLaVentana.instalar` en la ventana: la capa de arriba se lee de la escena. */
+    private fun conCapas(escena: () -> ImageComposeScene?) {
+        TecladoDeLaVentana.capaDeArriba = { escena()?.let { (campo(campo(it, "scene"), "layers") as List<*>).lastOrNull() } }
+        TecladoDeLaVentana.capaEnfocada = { escena()?.let { campo(campo(it, "scene"), "focusedLayer") } }
+    }
+
     /** Codex r5 #5: sostenido, Windows repite el Esc; la repetición ya no encuentra aviso y cerraba «Nombre y notas» con lo escrito. */
     @Test fun `P1 Esc sostenido cierra el aviso y no la ventana de abajo`() {
         var notas by mutableStateOf(true)
         var avisoAbierto by mutableStateOf(true)
-        val escena = ImageComposeScene(600, 300, Density(1f)) {
+        var escena: ImageComposeScene? = null
+        conCapas { escena }
+        escena = ImageComposeScene(600, 300, Density(1f)) {
             MaterialTheme {
                 if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
                 if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("Ronda enviada a cocina") }
@@ -189,7 +197,7 @@ class PistolaEnBuscarEnLaEscenaTest {
             repeat(3) { escena.cuadro() }
             esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
             assertEquals(false to true, avisoAbierto to notas, "(aviso abierto, «Nombre y notas» abierta)")
-        } finally { escena.close() }
+        } finally { escena.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
     }
 
     /** Codex r5 #6: un diálogo que se abre DESPUÉS del aviso va encima y tiene el foco: su Esc es suyo, y el aviso de abajo se queda. */
@@ -197,7 +205,7 @@ class PistolaEnBuscarEnLaEscenaTest {
         var avisoAbierto by mutableStateOf(true)
         var noEncontrado by mutableStateOf(false)
         var escena: ImageComposeScene? = null
-        TecladoDeLaVentana.capaEnfocada = { escena?.let { campo(campo(it, "scene"), "focusedLayer") } }
+        conCapas { escena }
         try {
             escena = ImageComposeScene(600, 300, Density(1f)) {
                 MaterialTheme {
@@ -210,7 +218,58 @@ class PistolaEnBuscarEnLaEscenaTest {
             repeat(3) { escena.cuadro() }
             esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
             assertEquals(true to false, avisoAbierto to noEncontrado, "(aviso abierto, «Producto no encontrado» abierta)")
-        } finally { escena?.close(); TecladoDeLaVentana.capaEnfocada = { null } }
+        } finally { escena?.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
+    }
+
+    /** Codex r6 #1: el Esc sostenido cierra el diálogo de encima y su repetición cerraba también el aviso de abajo. */
+    @Test fun `P1 Esc sostenido con un dialogo encima del aviso cierra solo el dialogo`() {
+        var avisoAbierto by mutableStateOf(true)
+        var noEncontrado by mutableStateOf(false)
+        var escena: ImageComposeScene? = null
+        conCapas { escena }
+        try {
+            escena = ImageComposeScene(600, 300, Density(1f)) {
+                MaterialTheme {
+                    if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("No salió la comanda de: Cocina") }
+                    if (noEncontrado) androidx.compose.ui.window.Dialog(onDismissRequest = { noEncontrado = false }) { Text("Producto no encontrado") }
+                }
+            }
+            repeat(3) { escena.cuadro() }
+            noEncontrado = true
+            repeat(3) { escena.cuadro() }
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(true to false, avisoAbierto to noEncontrado, "(aviso abierto, «Producto no encontrado» abierta)")
+        } finally { escena?.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
+    }
+
+    /** Codex r6 #2: el aviso llegó con «Motivo» abierto; al cerrarse «Motivo» el foco vuelve a «Descuentos», pero el aviso sigue encima. */
+    @Test fun `P1 Esc cierra el aviso que quedo encima aunque el foco volvio a una hoja de abajo`() {
+        var descuentos by mutableStateOf(true)
+        var motivo by mutableStateOf(false)
+        var avisoAbierto by mutableStateOf(false)
+        var escena: ImageComposeScene? = null
+        conCapas { escena }
+        try {
+            escena = ImageComposeScene(600, 300, Density(1f)) {
+                MaterialTheme {
+                    if (descuentos) androidx.compose.ui.window.Dialog(onDismissRequest = { descuentos = false }) { Text("Descuentos") }
+                    if (motivo) androidx.compose.ui.window.Dialog(onDismissRequest = { motivo = false }) { Text("Motivo del descuento") }
+                    if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("No salió la comanda de: Cocina") }
+                }
+            }
+            repeat(3) { escena.cuadro() }
+            motivo = true
+            repeat(3) { escena.cuadro() }
+            avisoAbierto = true
+            repeat(3) { escena.cuadro() }
+            motivo = false                                            // «Cancelar» con Enter
+            repeat(3) { escena.cuadro() }
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(false to true, avisoAbierto to descuentos, "(aviso abierto, «Descuentos» abierta)")
+            ms += 2_000
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(false, descuentos, "el siguiente Esc ya es de «Descuentos»")
+        } finally { escena?.close(); TecladoDeLaVentana.capaDeArriba = { null }; TecladoDeLaVentana.capaEnfocada = { null } }
     }
 
     private fun campo(o: Any?, nombre: String): Any? {
