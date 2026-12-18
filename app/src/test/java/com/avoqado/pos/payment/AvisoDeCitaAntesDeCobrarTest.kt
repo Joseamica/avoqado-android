@@ -20,6 +20,7 @@ import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
+import com.avoqado.pos.pos.presentation.checkout.textoDeVaciarCarrito
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.tpvsettings.data.TpvSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
@@ -309,5 +310,51 @@ class AvisoDeCitaAntesDeCobrarTest {
             advanceUntilIdle()
             assertEquals(PaymentFlowState.Error("Producto inválido", PaymentErrorSource.SERVER), vm.state.value)
         }
+    }
+    // MARK: - hz:62375354:D5 · «¿Vaciar carrito?» con la cita que se cobra en otra cuenta
+
+    private val enOtra = PaymentFlowViewModel.CitaEnOtraCuenta("res-1", yaPagada)
+
+    @Test
+    fun `D5 el aviso le deja dicho al carrito que la cita se cobra en otra cuenta, y sigue tras Volver al carrito`() = runTest {
+        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } returnsMany listOf(no, null)
+        abrir(clase)
+        advanceUntilIdle()
+        assertEquals(enOtra, vm.citaEnOtraCuenta.value)
+
+        vm.cancelarVenta()
+        advanceUntilIdle()
+        assertEquals("«Volver al carrito» no lo borra: el carrito lo usa al vaciar", enOtra, vm.citaEnOtraCuenta.value)
+
+        abrir(clase) // el siguiente «Cobrar» vuelve a preguntar; ahora sí se puede
+        advanceUntilIdle()
+        assertEquals(null, vm.citaEnOtraCuenta.value)
+    }
+
+    @Test
+    fun `D5 el rechazo tardio por la cita tambien se lo deja dicho al carrito, sin el texto del dinero en mano`() = runTest {
+        respuesta.complete(null)
+        altaDice(409, "RESERVATION_ORDER_EXISTS", yaPagada)
+        cobrar(PaymentMethod.CASH)
+        advanceUntilIdle()
+        assertEquals(enOtra, vm.citaEnOtraCuenta.value)
+    }
+
+    @Test
+    fun `D5 regresion - otro rechazo del alta no dice nada de la cita`() = runTest {
+        respuesta.complete(null)
+        altaDice(400, "OTRA_COSA", "Producto inválido")
+        cobrar(PaymentMethod.CASH)
+        advanceUntilIdle()
+        assertEquals(null, vm.citaEnOtraCuenta.value)
+    }
+
+    @Test
+    fun `D5 el texto de Vaciar carrito`() {
+        val sinCobro = "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."
+        assertEquals("Se quitarán todos los productos del carrito.", textoDeVaciarCarrito(null, enOtra))
+        assertEquals(sinCobro, textoDeVaciarCarrito("res-1", null))
+        assertEquals("de otra cita, se avisa como siempre", sinCobro, textoDeVaciarCarrito("res-2", enOtra))
+        assertEquals("$yaPagada\n\nAl vaciar el carrito, la inscripción se mantiene y no se pierde nada.", textoDeVaciarCarrito("res-1", enOtra))
     }
 }

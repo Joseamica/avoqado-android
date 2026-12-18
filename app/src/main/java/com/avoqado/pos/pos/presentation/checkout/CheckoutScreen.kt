@@ -498,6 +498,7 @@ fun CheckoutScreen(
     // hz:797e1cc9:D2: el premio que la cajera tocó con la clienta elegida por nombre. Se lee ahora, para ESA clienta y ESA venta.
     var premioTocado by remember { mutableStateOf<PremioTocado?>(null) }
     val cancelacionesPendientes by paymentFlowViewModel.cancelacionesPendientes.collectAsState()
+    val citaEnOtraCuenta by paymentFlowViewModel.citaEnOtraCuenta.collectAsState()
     // También con la conexión: al volver la red, «Sellos: sin conexión» no se queda pegado hasta cambiar de cliente.
     // D2: y con otra venta, al cerrar «Clientes» (pudo re-elegir a la misma), al salir del cobro y al terminar una cancelación de fondo:
     // un premio pudo ganarse, gastarse o volver. Con «Clientes» o el cobro encima no se lee: se lee al cerrarlos.
@@ -2951,9 +2952,7 @@ fun CheckoutScreen(
     } else if (showClearCartConfirm) {
         AvoqadoDialog(
             title = "¿Vaciar carrito?",
-            description = if (cartState.reservationId != null)
-                "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."
-            else "Se quitarán todos los productos del carrito.",
+            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta),
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {
@@ -3868,3 +3867,16 @@ internal fun botonDeCodigoDesconocido(puedeCrear: Boolean): String = if (puedeCr
  * del combo), se suelta: el siguiente «Cobrar» puede ser de otra venta y abriría «Pagar con saldo» con la tarjeta de otra clienta. PURA.
  */
 internal fun seQuedaLaTarjetaElegida(cobroAbierto: Boolean, esperaElMotivo: Boolean): Boolean = cobroAbierto || esperaElMotivo
+
+/**
+ * hz:62375354:D5: el texto de «¿Vaciar carrito?». Si el cobro ya supo que esta cita se cobra en otra cuenta, no dice que queda SIN cobro
+ * (empujaría a la CAJERA a cobrarla otra vez): repite dónde va y que vaciar no pierde nada.
+ */
+internal fun textoDeVaciarCarrito(
+    reservationId: String?,
+    cita: com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?,
+): String = when {
+    reservationId == null -> "Se quitarán todos los productos del carrito."
+    cita != null && cita.reservationId == reservationId -> "${cita.motivo}\n\nAl vaciar el carrito, la inscripción se mantiene y no se pierde nada."
+    else -> "Este carrito tiene una clase con inscripción activa. Al vaciarlo, la inscripción se mantiene SIN cobro — cóbrala después o cancélala desde el calendario."
+}
