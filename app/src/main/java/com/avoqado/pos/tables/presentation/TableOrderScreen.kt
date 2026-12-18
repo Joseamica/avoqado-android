@@ -751,6 +751,7 @@ fun TableOrderScreen(
                 viewModel = catalogViewModel,
                 onProductTap = { handleProductTap(it); catalogViewModel.updateSearchQuery(""); showSearch = false },
                 onDismiss = { showSearch = false },
+                llevas = pendingLines.takeIf { it.isNotEmpty() }?.let { "Sin mandar (${viewModel.pendingCount})" },
             )
         } else {
             Column(modifier = Modifier.fillMaxSize()) {
@@ -965,6 +966,7 @@ fun TableOrderScreen(
                     onDismiss = { viewModel.consumeActionMessage() },
                     durationMs = 4000L,
                     sinRed = true,
+                    pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                 )
             } else {
                 // hz:d8f737a3:D3 (Codex r11 #3): cada aviso distinto monta el suyo con su propio reloj; sin esto, el de lo quitado
@@ -974,6 +976,7 @@ fun TableOrderScreen(
                         message = mensaje,
                         onDismiss = { viewModel.consumeActionMessage() },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
+                        pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                     )
                 }
             }
