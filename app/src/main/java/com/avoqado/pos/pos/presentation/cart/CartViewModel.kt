@@ -770,6 +770,13 @@ const val VALES_VENTA_CAMBIO_AL_LEER = "La venta cambió mientras se leía el va
 const val VENTA_A_MEDIAS_NO_SE_GUARDA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. No se puede guardar ni dejar para pagar después."
 
+/** hz:e218a244:D1: lo que ve quien entra con su PIN cuando la persona anterior dejó una venta a medias en «Cobrar». */
+fun ventaGuardadaAlCambiarDePersona(total: String) =
+    "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»."
+
+fun ventaNoGuardadaAlCambiarDePersona(total: String, motivo: String?) =
+    "La venta de $total que estaba en «Cobrar» no se pudo guardar." + (motivo?.let { " $it" } ?: "")
+
 /** Lo que el cajero ve al terminar «Pagar después». */
 sealed interface ResultadoPagarDespues {
     data object Creada : ResultadoPagarDespues
@@ -1133,7 +1140,29 @@ class CartViewModel @Inject constructor(
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
     override fun onCleared() {
         if (cobroAbierto) com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = false
+        if (activeCartState.guardarAlEntrarOtraPersona === guardarAlEntrarOtraPersona) activeCartState.guardarAlEntrarOtraPersona = null
         super.onCleared()
+    }
+
+    /**
+     * hz:e218a244:D1: entra OTRA persona con su PIN y la pantalla se rehace para sus permisos, lo que destruye este carrito. La venta
+     * a medias se guarda antes en «Carritos guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas
+     * protecciones que el botón «Guardar carrito» (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar
+     * (cobro parcial, vales con abono…) se dice; antes se perdía sin aviso.
+     */
+    private val guardarAlEntrarOtraPersona: () -> String? = guardar@{
+        val venta = _cartState.value
+        if (venta.isEmpty) return@guardar null
+        val total = venta.totalDisplay
+        if (saveCurrentCart()) return@guardar ventaGuardadaAlCambiarDePersona(total)
+        ventaNoGuardadaAlCambiarDePersona(
+            total,
+            when {
+                vaciarBloqueadoPorAbono() -> com.avoqado.pos.payment.presentation.VALES_CON_ABONO
+                hayVentaAMedias() -> VENTA_A_MEDIAS_NO_SE_GUARDA
+                else -> null
+            },
+        )
     }
 
     /**
@@ -2022,6 +2051,7 @@ class CartViewModel @Inject constructor(
 
     init {
         loadData()
+        activeCartState.guardarAlEntrarOtraPersona = guardarAlEntrarOtraPersona // hz:e218a244:D1
     }
 
     private fun loadData() {

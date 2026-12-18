@@ -79,6 +79,8 @@ class AppState @Inject constructor(
     private val sincronizadorDeHuellas: com.avoqado.pos.dactilar.SincronizadorDeHuellas? = null,
     /** Huella: la lista y los PINs se vacían al terminar la sesión del aparato (el secreto de la caja se queda). Default para las pruebas de JVM. */
     private val almacenDactilar: com.avoqado.pos.dactilar.AlmacenDactilar? = null,
+    /** hz:e218a244:D1: la venta a medias de «Cobrar» se guarda antes de rehacer la pantalla para otra persona. Default para las pruebas de JVM. */
+    private val activeCartState: com.avoqado.pos.pos.data.ActiveCartState? = null,
 ) : ViewModel() {
 
     /**
@@ -534,6 +536,11 @@ class AppState @Inject constructor(
     @Inject
     lateinit var cashPaymentRepositoryParaAvisos: com.avoqado.pos.payment.data.CashPaymentRepository
 
+    /** hz:e218a244:D1: «La venta de $X que estaba en «Cobrar» quedó en «Carritos guardados»», para quien acaba de entrar. */
+    private val _avisoAlCambiarDePersona = MutableStateFlow<String?>(null)
+    val avisoAlCambiarDePersona: StateFlow<String?> = _avisoAlCambiarDePersona.asStateFlow()
+    fun cerrarAvisoAlCambiarDePersona() { _avisoAlCambiarDePersona.value = null }
+
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
 
@@ -685,6 +692,14 @@ class AppState @Inject constructor(
         // C4: sube lo de la máquina de la sucursal que quedó activa.
         subidaDeLaMaquina?.disparar()
         if (rehacerLaPantalla) {
+            // hz:e218a244:D1: entró OTRA persona en la misma sucursal: rehacer destruye el carrito, así que antes se guarda su venta
+            // a medias en «Carritos guardados» (en otra sucursal la venta se termina a propósito: su cliente es de la anterior).
+            val otraPersona = secureStorage.userId
+            if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla &&
+                secureStorage.venueId == fotoDeLaPantalla.firstOrNull()
+            ) {
+                activeCartState?.guardarAlEntrarOtraPersona?.invoke()?.let { _avisoAlCambiarDePersona.value = it }
+            }
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
             personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1

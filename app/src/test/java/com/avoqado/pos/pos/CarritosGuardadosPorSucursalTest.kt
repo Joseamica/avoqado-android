@@ -136,6 +136,33 @@ class CarritosGuardadosPorSucursalTest {
         assertEquals("la lista de la pantalla sólo trae los de la sucursal", listOf("venue-1"), cart.savedCarts.value.map { it.venueId })
     }
 
+    // ── hz:e218a244:D1: entra OTRA persona con su PIN y la pantalla se rehace; la venta a medias ya no se borra sin avisar. ──
+
+    @Test
+    fun `P2 al entrar otra persona la venta a medias queda en Carritos guardados con su aviso`() = runTest {
+        venue = "venue-1"
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val vivo = com.avoqado.pos.pos.data.ActiveCartState()
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos, carritoActivo = vivo)
+        cart.addCustomAmount(name = "A", amountCents = 11500)
+
+        val aviso = vivo.guardarAlEntrarOtraPersona!!.invoke()
+
+        assertEquals(com.avoqado.pos.pos.presentation.cart.ventaGuardadaAlCambiarDePersona("$115.00"), aviso)
+        assertEquals(listOf(11500), carritos.savedCarts.value.map { it.items.sumOf { i -> i.unitPrice * i.quantity } })
+        assertTrue("la venta salió del carrito vivo", cart.cartState.value.isEmpty)
+    }
+
+    @Test
+    fun `P2 sin venta a medias no hay nada que guardar ni aviso`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val vivo = com.avoqado.pos.pos.data.ActiveCartState()
+        CartPromotionTest().apply { setup() }.createViewModel(carritos, carritoActivo = vivo)
+
+        assertEquals(null, vivo.guardarAlEntrarOtraPersona!!.invoke())
+        assertTrue(carritos.savedCarts.value.isEmpty())
+    }
+
     @Test
     fun `P1 un carrito de la version anterior queda anotado al abrir la app, aunque el cambio de sucursal se corte a medias`() {
         assertTrue(SavedCartsRepository(disco.context).saveCart(carrito("viejo")))

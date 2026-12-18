@@ -161,6 +161,7 @@ fun AvoqadoNavGraph(
     }
     val q15HistoryUnavailable by appState.q15HistoryUnavailable.collectAsState()
     val sessionGuardMessage by appState.sessionGuardMessage.collectAsState()
+    val avisoAlCambiarDePersona by appState.avisoAlCambiarDePersona.collectAsState()
     val visibleTabs by appState.visibleTabs.collectAsState()
     val mainNavigation by appState.mainNavigation.collectAsState()
     val isSwitchingContext by appState.venueSwitchState.isSwitching.collectAsState()
@@ -309,6 +310,21 @@ fun AvoqadoNavGraph(
             com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash()
         }
 
+        // hz:e218a244:D1: la venta a medias de la persona anterior quedó en «Carritos guardados» (o no se pudo guardar, y por qué).
+        avisoAlCambiarDePersona?.takeIf { isLoggedIn && !estadoDelCandado.tapada }?.let { aviso ->
+            com.avoqado.pos.designsystem.components.AvoqadoDialog(
+                title = "Venta a medias",
+                description = aviso,
+                onDismiss = appState::cerrarAvisoAlCambiarDePersona,
+                actionButton = {
+                    com.avoqado.pos.designsystem.components.PrimaryButton(
+                        text = "Entendido",
+                        onClick = appState::cerrarAvisoAlCambiarDePersona,
+                        fullWidth = true,
+                    )
+                },
+            ) {}
+        }
         sessionGuardMessage?.takeIf { !(isLoggedIn && estadoDelCandado.tapada) }?.let { message ->
             com.avoqado.pos.designsystem.components.AvoqadoDialog(
                 title = "Sincronización pendiente",

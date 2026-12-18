@@ -27,6 +27,13 @@ class ActiveCartState @Inject constructor() {
         _totalDisplay.value = totalDisplay
     }
 
+    /**
+     * hz:e218a244:D1: el carrito vivo de «Cobrar» se registra aquí. Si entra OTRA persona, `AppState` lo llama justo antes de
+     * rehacer la pantalla (que destruye el carrito): guarda la venta a medias en «Carritos guardados» y devuelve el aviso para
+     * quien entró, o null si no había venta.
+     */
+    @Volatile var guardarAlEntrarOtraPersona: (() -> String?)? = null
+
     fun clear() {
         _itemCount.value = 0
         _totalDisplay.value = "$0.00"

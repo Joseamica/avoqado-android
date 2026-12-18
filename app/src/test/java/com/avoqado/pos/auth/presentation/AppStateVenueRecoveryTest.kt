@@ -318,6 +318,52 @@ class AppStateVenueRecoveryTest {
         rehecha("se activaron las reservas") { reservas = true }
     }
 
+    // ── hz:e218a244:D1: si entra OTRA persona, la venta a medias se guarda ANTES de rehacer la pantalla (que destruye el carrito). ──
+
+    @Test
+    fun `D1 otra persona guarda la venta antes de rehacer y avisa, tu propio PIN y otra sucursal no`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        val guardadas = mutableListOf<String>()
+        val vivo = com.avoqado.pos.pos.data.ActiveCartState()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+            },
+            carritoVivo = vivo,
+        )
+        advanceUntilIdle()
+        // La llave de la pantalla todavía no cambia cuando se guarda: el carrito sigue vivo.
+        vivo.guardarAlEntrarOtraPersona = {
+            guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"
+            "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados»."
+        }
+        val deAna = appState.mainNavigation.value.contentKey
+
+        appState.refreshTabsSiCambio() // Ana pone su propio PIN
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(listOf("luis@$deAna"), guardadas)
+        assertEquals("La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados».", appState.avisoAlCambiarDePersona.value)
+        org.junit.Assert.assertNotEquals(deAna, appState.mainNavigation.value.contentKey)
+        appState.cerrarAvisoAlCambiarDePersona()
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+
+        // Otra persona Y otra sucursal: la venta se termina a propósito (su cliente es de la sucursal anterior), no se guarda aquí.
+        persona = "eva"
+        sucursal = "venue-2"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(1, guardadas.size)
+    }
+
     @Test
     fun `una sesion que se cierra no rehace la pantalla`() = runTest {
         var dentro = true
@@ -1073,6 +1119,7 @@ class AppStateVenueRecoveryTest {
         /** D17: si viene, el arranque espera aquí (renovación del token) antes de pedir `/settings`. */
         reparacion: kotlinx.coroutines.CompletableDeferred<Unit>? = null,
         avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa? = null,
+        carritoVivo: com.avoqado.pos.pos.data.ActiveCartState? = null,
     ): AppState {
         val secureStorage = storageReal ?: mockk<SecureStorage>(relaxed = true) {
             every { isLoggedIn } returns true
@@ -1162,6 +1209,7 @@ class AppStateVenueRecoveryTest {
                 coEvery { pendientes(any()) } returns cobrosEnMaquina
             },
             avisosDeCambioDeMesa = avisosDeCambio,
+            activeCartState = carritoVivo,
         )
         if (resolverReal == null) return plantilla
         // La fábrica generada ejecuta también la inyección de miembros de Hilt.
