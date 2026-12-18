@@ -186,8 +186,8 @@ sealed interface KioskContent {
     data class Purchased(
         val pack: KioskPack,
         val purchase: KioskPurchase? = null,
-        /** «Vigencia: hasta el …» o «Sin vencimiento», ya en hora del NEGOCIO. */
-        val vigencia: String = vigenciaTexto(pack.validityDays),
+        /** «Vigencia: hasta el …», «Empieza en tu primera clase · N días» o «Sin vencimiento», ya en hora del NEGOCIO. */
+        val vigencia: String = vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true),
         /** El aparato trae impresora integrada (y hay compra que imprimir): sólo entonces sale [Imprimir recibo]. */
         val canPrint: Boolean = false,
         val printing: KioskPrint? = null,
@@ -280,6 +280,8 @@ data class KioskPack(
     val detail: String?,
     /** Vigencia que enseñó el kiosco; se manda al comprar para el cotejo «El paquete cambió». */
     val validityDays: Int? = null,
+    /** hz:79185340:D6: los días corren desde la primera clase; null = el SERVIDOR no lo mandó (viejo). Se manda al comprar. */
+    val startsOnFirstClass: Boolean? = null,
 )
 
 /**
@@ -303,6 +305,8 @@ data class KioskPurchase(
     val totalClasses: Int? = null,
     /** Algún renglón es ilimitado: el total es «Ilimitado». */
     val unlimited: Boolean? = null,
+    /** hz:79185340:D6: con número y sin [expiresAt], la compra espera su primera clase; con los dos, ya la estrenó. */
+    val daysFromFirstClass: Int? = null,
     val phone: String? = null,
 )
 

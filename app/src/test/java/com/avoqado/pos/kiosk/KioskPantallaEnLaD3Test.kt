@@ -62,7 +62,7 @@ class KioskPantallaEnLaD3Test {
         assertTrue("los botones no se encogen", ".height(if (apretado) 60.dp else 88.dp)" in pantalla)
         assertTrue("el título no se encoge", "fontSize = if (LocalKioskApretado.current) 26.sp else KTitle" in pantalla)
         assertTrue("comprar y cancelar siguen apilados en la cara chica", "GhostAction(\"Cancelar\", modifier = Modifier.weight(1f), onClick = onBack)" in tienda)
-        assertTrue("las tarjetas de paquete no se encogen", "listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(\" · \")" in tienda)
+        assertTrue("las tarjetas de paquete no se encogen", "listOfNotNull(vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true), pack.detail).joinToString(\" · \")" in tienda)
         // Founder (1-dic): en la cuadrícula proporcionada el detalle cabe en 2 renglones (el elegido, completo); que todo quepa sin
         // desplazarse lo mide PaquetesDelKioscoEnLaEscenaTest en las caras de la D3 y en 1920×1080.
         assertTrue("el detalle largo se lleva la altura", "maxLines = if (selected) Int.MAX_VALUE else 2," in tienda)

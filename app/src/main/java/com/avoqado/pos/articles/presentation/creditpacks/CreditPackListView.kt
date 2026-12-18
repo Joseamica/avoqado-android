@@ -316,7 +316,7 @@ private fun CreditPackCard(
                     modifier = Modifier.size(if (denseMode) 14.dp else 16.dp),
                 )
                 Text(
-                    text = " ${pack.validityDays ?: "∞"} días",
+                    text = " ${pack.validityLabel}",
                     style = if (denseMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

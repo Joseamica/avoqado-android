@@ -807,6 +807,25 @@ class KioskCodigoDriverTest {
         assertEquals(60, oferta.selected!!.validityDays)
     }
 
+    /** hz:79185340:D6: lo que el kiosco enseñó de la modalidad es lo que manda; un SERVIDOR viejo no la trae y no se manda. */
+    @Test
+    fun `comprar manda startsOnFirstClass sólo si el paquete lo traia y el cambio lo vuelve a ensenar`() = prueba {
+        val primeraClase = KioskPack("p1", "10 clases", 150_000, null, 30, startsOnFirstClass = true)
+        coEvery { api.packCheckout(any(), any(), any(), any(), any()) } returns Result.failure(KioskCheckInApi.PackChanged())
+        coEvery { api.packs() } returns Result.success(listOf(KioskCheckInApi.Pack("p1", "10 clases", 150_000, null, 30, startsOnFirstClass = false)))
+        arrancar()
+        kiosk.show(KioskContent.Offer(customerName = "", packs = listOf(primeraClase), selectedId = "p1"))
+        invocar(kiosk.onBuy)
+        "5512345678".forEach { kiosk.onDigit?.invoke(it.toString()) }
+        invocar(kiosk.onSearch)
+
+        coVerify { api.packCheckout("p1", "+525512345678", 150_000, 30, true) }
+        val oferta = kiosk.content.value as KioskContent.Offer
+        assertTrue(oferta.changed)
+        // Al día: el paquete que el SERVIDOR trae ahora ya no cuenta desde la primera clase.
+        assertEquals(false, oferta.selected!!.startsOnFirstClass)
+    }
+
     // MARK: - 11. El contador es del SERVIDOR
 
     @Test
