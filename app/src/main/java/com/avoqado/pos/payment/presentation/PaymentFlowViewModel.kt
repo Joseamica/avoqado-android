@@ -168,6 +168,11 @@ data class PaymentCompletion(
     val carritoGuardadoDelCobro: String? = null,
     val identidadDeVenta: String? = null,
     /**
+     * hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta que este flujo aplicó. El carrito suelta su venta de la lista de
+     * ventas ya pagadas sólo después de retirar su copia guardada; soltarla antes dejaba la copia libre para cobrarse otra vez.
+     */
+    val cobrosConTarjeta: List<String> = emptyList(),
+    /**
      * 🔴 Lo que el servidor corrigió en las líneas de ESTA venta (acumulado: un 409 y el 201 del reintento), para que el carrito
      * de la caja quede con el precio de la orden. Vacío = nada que corregir (el carrito ni el descuento se tocan).
      */
@@ -2332,6 +2337,9 @@ class PaymentFlowViewModel @Inject constructor(
      * "el cobro sin resolver es MÍO" de "es de una venta anterior" — sin esa distinción,
      * re-consultar un cobro viejo podría marcar como pagada una venta que nadie cobró.
      */
+    /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este flujo, para que el carrito suelte su venta ([PaymentCompletion.cobrosConTarjeta]). */
+    private val cobrosConTarjetaAplicados = mutableListOf<String>()
+
     private var undeterminedRequestId: String?
         get() = savedStateHandle[KEY_UNDETERMINED_REQUEST]
         set(value) { savedStateHandle[KEY_UNDETERMINED_REQUEST] = value }
@@ -4713,6 +4721,8 @@ class PaymentFlowViewModel @Inject constructor(
             return DesenlaceDeCobro.NoSalio(com.avoqado.pos.maquina.TEXTO_VENTA_EN_DUDA).also { resultadoDeSaldo.value = it }
         }
         if (bloqueoDeEntregaDeSaldo()) return DesenlaceDeCobro.NoSalio(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR).also { resultadoDeSaldo.value = it }
+        // 🔴 hz:83064746:D5: también con saldo de una tarjeta de regalo.
+        ventaPagadaConTarjetaEn()?.let { return DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(it)).also { resultadoDeSaldo.value = it } }
         if (preparacionDeMesa.value.pagos.isNotEmpty() || preparacionDeMesa.value.intento != null) {
             return DesenlaceDeCobro.NoSalio("Quita los pagos preparados antes de canjear una tarjeta de regalo.")
                 .also { resultadoDeSaldo.value = it }
@@ -4913,7 +4923,24 @@ class PaymentFlowViewModel @Inject constructor(
     }
     private fun bloqueoDeEntregaDeSaldo(): Boolean = aperturaInvalidadaPorFoto || (!desdeCuentasDeSaldo && mesaDelCobro == null &&
         SolicitudesDeTarjeta.reservas(secureStorage.giftCardRequestsJson).any { it.venueId == secureStorage.venueId })
+    /** hz:83064746:D5: la venta de mostrador de este cobro (la llave del carrito); null en mesas. */
+    private var ventaDelCobro: String? = null
+
+    /**
+     * 🔴 DINERO. hz:83064746:D5: una tarjeta mandada antes por esta venta se aprobó y nadie la aplicó (la cajera ya se había ido de ese
+     * cobro): no se recibe otro pago, con ninguna forma. Los pagos de este mismo cobro no cuentan: al aplicarlos salen de la lista.
+     */
+    /** hz:83064746:D5: cuándo salió la tarjeta anterior que YA pagó esta venta (aprobada con el cobro abierto); null = se puede cobrar. */
+    private fun ventaPagadaConTarjetaEn(): Long? =
+        ventaDelCobro?.takeIf(terminalPaymentService::ventaYaCobrada)?.let(terminalPaymentService::ventaCobradaEn)
+
     private fun bloqueoDelSaldoActual(): Boolean {
+        ventaPagadaConTarjetaEn()?.let {
+            // Gris y sin reintentar: lo único es «Volver al carrito», donde «Cobrar» dice lo mismo (Codex r3 #7: con la hora).
+            _state.value = PaymentFlowState.Error(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(it), PaymentErrorSource.RECHAZADO,
+                sinReintentar = true, titulo = "Esta venta ya se cobró")
+            return true
+        }
         if (bloqueoDeEntregaDeSaldo()) {
             _state.value = PaymentFlowState.Error(TextosDeTarjetas.NO_SE_PUDO_RECUPERAR, PaymentErrorSource.SERVER)
             return true
@@ -5095,6 +5122,8 @@ class PaymentFlowViewModel @Inject constructor(
             tableSession.current()?.takeIf { it.mode == com.avoqado.pos.tables.data.TableSession.Mode.PAYING }
         }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
+        ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
+        cobrosConTarjetaAplicados.clear() // Codex r5 #7: los de la venta anterior no sueltan ésta
         nombreDelNegocioDelCobro = secureStorage.venueName ?: "Avoqado"
         nombreDeLaSesionDelCobro = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim()
             .ifEmpty { secureStorage.userEmail.orEmpty() }.takeIf { it.isNotBlank() }
@@ -6732,6 +6761,7 @@ class PaymentFlowViewModel @Inject constructor(
                     cartState = venta.copy(intentoConTarjeta = true)
                     onIntentoConTarjeta(venta.identidadDeVenta)
                 }
+                terminalPaymentService.ventaDelProximoEnvio = ventaDelCobro
                 val terminalResult = terminalPaymentService.sendPaymentToTerminal(
                     terminalId = terminalId,
                     amountCents = currentBaseAmount(),
@@ -8427,8 +8457,17 @@ class PaymentFlowViewModel @Inject constructor(
         }
         undeterminedRequestId = null // el desenlace ya consta
         // H2: ESTE flujo lo aplica como SU pago: la entrada (marcada por la consulta que lo probó) sale de la lista, sin
-        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro.
-        charged.requestId?.takeIf { it.isNotBlank() }?.let { terminalPaymentService.reconocerCobro(it) }
+        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro. Con copia guardada, su venta la suelta el carrito al retirar la copia
+        // (Codex r4 #4); sin copia (Pedidos, pedidos en línea, una venta que no se guardó) no hay nada que volver a cobrar: se suelta ya
+        // (Codex r5 #8: si no, sus marcas se juntaban sin salir nunca).
+        charged.requestId?.takeIf { it.isNotBlank() }?.let {
+            if (cartState?.carritoGuardadoId == null) {
+                terminalPaymentService.adoptarCobro(it)
+            } else {
+                terminalPaymentService.reconocerCobro(it)
+                cobrosConTarjetaAplicados += it
+            }
+        }
         lastPaymentId = charged.paymentId
         lastReceiptAccessKey = charged.receiptAccessKey
         lastReceiptUrl = charged.receiptUrl
@@ -10453,6 +10492,7 @@ class PaymentFlowViewModel @Inject constructor(
         }.copy(
             carritoGuardadoDelCobro = cart.carritoGuardadoId,
             identidadDeVenta = cart.identidadDeVenta,
+            cobrosConTarjeta = cobrosConTarjetaAplicados.toList(),
             parteEnCola = (cola as? ColaDelCobro.Pagos)?.id,
             colaDelCobro = cola,
             saldoDelServidor = serverRemainingBalanceCents != null,

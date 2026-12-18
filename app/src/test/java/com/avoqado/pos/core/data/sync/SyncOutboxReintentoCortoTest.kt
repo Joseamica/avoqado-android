@@ -40,10 +40,12 @@ class SyncOutboxReintentoCortoTest {
     /** hz:fa9f0001:D3: el token sigue ligado a la sucursal anterior (cambio de sucursal cuya liga no salió). */
     private var porLigar = false
 
-    private fun subject(): SyncOutbox {
-        val connectivity = mockk<ConnectivityMonitor>()
+    private val connectivity = mockk<ConnectivityMonitor>()
+
+    private fun subject(bandera: Boolean = true): SyncOutbox {
         every { connectivity.isConnected } returns MutableStateFlow(true)
-        every { connectivity.isServerReachable } returns MutableStateFlow(true)
+        every { connectivity.isServerReachable } returns MutableStateFlow(bandera)
+        coEvery { dao.pendingFifo("v1", any()) } answers { if (marca.status == "PENDING") listOf(marca) else emptyList() }
         val drawer = mockk<CashDrawerRepository>()
         coEvery { drawer.sincronizarCajonPrimero() } returns true
         val prefs = mockk<SharedPreferences>(relaxed = true)
@@ -106,6 +108,26 @@ class SyncOutboxReintentoCortoTest {
             assertEquals(2, intentos)
             coVerify(exactly = 1) { api.syncIntents("v1", any(), any()) }
             assertEquals("ACKED", marca.status)
+        } finally { cola.stop() }
+    }
+
+    /** hz:83064746:D4 (Codex r2 #2): el 500 constante de otra cola deja la bandera apagada; si la salud contesta, lo de Mesas sale igual. */
+    @Test fun `D4 con la bandera apagada por otra cola Mesas pregunta la salud y manda`() = runTest {
+        val cola = subject(bandera = false)
+        cola.usarContextoDeSincronizacion(StandardTestDispatcher(testScheduler))
+        coEvery { api.syncIntents("v1", any(), any()) } returns SyncIntentsResponse(data = listOf(SyncAck("listo-1", "ACKED")))
+        try {
+            coEvery { connectivity.elServidorContestaEn(any(), any(), any()) } returns false
+            cola.replayNow("v1") // el SERVIDOR sí está mal: no se manda nada
+            coVerify(exactly = 0) { api.syncIntents(any(), any(), any()) }
+
+            coEvery { connectivity.elServidorContestaEn(any(), any(), any()) } returns true
+            cola.replayNow("v1")
+            coVerify(exactly = 1) { api.syncIntents("v1", any(), any()) }
+            assertEquals("ACKED", marca.status)
+
+            cola.replayNow("v1") // sin nada por mandar ni siquiera pregunta
+            coVerify(exactly = 2) { connectivity.elServidorContestaEn(any(), any(), any()) }
         } finally { cola.stop() }
     }
 }

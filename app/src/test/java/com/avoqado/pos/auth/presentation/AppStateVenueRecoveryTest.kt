@@ -280,6 +280,44 @@ class AppStateVenueRecoveryTest {
         assertEquals("una sola vez por persona", deLuis, appState.mainNavigation.value.contentKey)
     }
 
+    // ── hz:83064746:D6: «Más › Cambiar usuario» con tu PROPIO PIN rehacía la pantalla y borraba la venta que traías. ──
+
+    @Test
+    fun `D6 tu propio PIN conserva la venta y otra persona, sucursal o permisos la rehacen`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        var permisos = listOf("orders:create")
+        var reservas = false
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+                every { venuePermissions } answers { permisos }
+                every { reservationsEnabled } answers { reservas }
+            },
+        )
+        advanceUntilIdle()
+        fun llave() = appState.mainNavigation.value.contentKey
+        fun rehecha(porque: String, cambio: () -> Unit) {
+            val antes = llave()
+            cambio()
+            appState.refreshTabsSiCambio()
+            advanceUntilIdle()
+            org.junit.Assert.assertNotEquals(porque, antes, llave())
+        }
+
+        val deAna = llave()
+        appState.refreshTabsSiCambio() // Ana volvió a poner su propio PIN
+        advanceUntilIdle()
+        assertEquals(deAna, llave())
+
+        rehecha("otra persona") { persona = "luis" }
+        rehecha("otra sucursal") { sucursal = "venue-2" }
+        rehecha("otros permisos") { permisos = listOf("orders:create", "payments:create") }
+        rehecha("se activaron las reservas") { reservas = true }
+    }
+
     @Test
     fun `una sesion que se cierra no rehace la pantalla`() = runTest {
         var dentro = true

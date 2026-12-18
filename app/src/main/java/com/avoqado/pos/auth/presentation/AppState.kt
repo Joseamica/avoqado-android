@@ -696,6 +696,14 @@ class AppState @Inject constructor(
         if (sucursalDelPapel != null && secureStorage.venueId != sucursalDelPapel) pedirConsultaDelPapel()
     }
 
+    /**
+     * hz:83064746:D6: lo que pide una pantalla al terminar algo («Cambiar usuario», cambiar de sucursal, activar reservas). Rehacerla borra
+     * la venta a medias, así que sólo se rehace si entró otra persona o cambió algo que la pantalla no escucha. Con tu PROPIO PIN no.
+     */
+    fun refreshTabsSiCambio() = refreshTabs(
+        rehacerLaPantalla = secureStorage.userId != personaDeLaPantalla || loQueLaPantallaNoEscucha() != fotoDeLaPantalla,
+    )
+
     fun onLoginSuccess() {
         _isLoggedIn.value = true
         notifyDeviceSessionChanged()

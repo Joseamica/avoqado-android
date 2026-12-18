@@ -248,6 +248,16 @@ class PaymentFlowConSaldoTest {
             subject.viewModelScope.cancel()
         }
     }
+    /** 🔴 hz:83064746:D5: una tarjeta anterior de esta venta ya la pagó (aprobada tarde): el saldo de una tarjeta de regalo tampoco cobra. */
+    @Test fun laVentaQueYaPagoUnaTarjetaNoSeCobraConSaldo()=runTest {
+        val subject=vm(null)
+        every { terminal.ventaYaCobrada(cart.llaveParaLaMaquina) } returns true
+        every { terminal.ventaCobradaEn(cart.llaveParaLaMaquina) } returns 1_000L
+        val antes=server.requestCount
+        assertEquals(DesenlaceDeCobro.NoSalio(com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(1_000L)),subject.cobrarConSaldo(identified,8000))
+        assertEquals(antes,server.requestCount)
+        subject.viewModelScope.cancel()
+    }
     /** hz:ddfcd1d0:D5 (Codex r6 #2): la marca de «no se vende» llega con la hoja de saldo abierta: ni la cuenta nueva ni la que ya existe se cobran. */
     @Test fun enUnaSucursalQueNoVendeElSaldoNoCobraNiLaCuentaQueYaExiste()=runTest {
         for (orden in listOf<String?>(null, "o")) {
