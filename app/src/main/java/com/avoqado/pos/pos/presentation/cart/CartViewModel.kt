@@ -776,6 +776,15 @@ const val VALES_VENTA_CAMBIO_AL_LEER = "La venta cambió mientras se leía el va
 const val VENTA_A_MEDIAS_NO_SE_GUARDA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. No se puede guardar ni dejar para pagar después."
 
+/** hz:e218a244:D1: lo que ve quien entra con su PIN cuando la persona anterior dejó una venta a medias en «Cobrar». */
+fun ventaGuardadaAlCambiarDePersona(total: String) =
+    "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»."
+
+const val VENTA_NO_SE_GUARDO_EN_EL_APARATO = "El aparato no pudo guardarla en su memoria: vuelve a capturarla."
+
+fun ventaNoGuardadaAlCambiarDePersona(total: String, motivo: String) =
+    "La venta de $total que estaba en «Cobrar» no se pudo guardar. $motivo"
+
 /** Lo que el cajero ve al terminar «Pagar después». */
 sealed interface ResultadoPagarDespues {
     data object Creada : ResultadoPagarDespues
@@ -1137,9 +1146,52 @@ class CartViewModel @Inject constructor(
     }
 
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
+    /** hz:e218a244:D1 (Codex r6 #2): un carrito cuya pantalla ya se fue no frena «Cambiar usuario». */
+    @Volatile private var cerrado = false
+
     override fun onCleared() {
+        cerrado = true
         if (cobroAbierto) com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = false
         super.onCleared()
+    }
+
+    /**
+     * hz:e218a244:D1: entra OTRA persona con su PIN y la pantalla se rehace para sus permisos, lo que destruye este carrito. La venta
+     * a medias se guarda antes en «Carritos guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas
+     * protecciones que el botón «Guardar carrito» (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar
+     * (cobro parcial, vales con abono…) se dice; antes se perdía sin aviso.
+     */
+    /**
+     * hz:e218a244:D1 (full-testing en la SAMSUNG): lo que impide soltar esta venta ANTES de que alguien teclee su PIN en «Cambiar
+     * usuario». Un cobro parcial no se puede guardar y, tras el relevo, quien entra no tiene de dónde cobrar su saldo: se frena aquí
+     * con el mismo texto del botón «Guardar carrito». null = se puede cambiar (lo demás se guarda solo al entrar otra persona).
+     */
+    fun motivoParaNoCambiarDePersona(): String? {
+        if (cerrado || _cartState.value.isEmpty) return null
+        if (cobroLoImpide(avisar = false)) return "Termina el cobro en curso antes de cambiar de usuario."
+        return bloqueoDeEntrega()
+            ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
+            ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
+            ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
+    }
+
+    fun guardarAlEntrarOtraPersona(): String? {
+        val venta = _cartState.value
+        if (venta.isEmpty) return null
+        val total = venta.totalDisplay
+        if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
+        return ventaNoGuardadaAlCambiarDePersona(
+            total,
+            "Tenía un cobro en curso: revisa en «Ventas» si se cobró antes de volver a capturarla.".takeIf { cobroLoImpide(avisar = false) }
+                ?: bloqueoDeEntrega()
+                ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
+                ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
+                ?: "Se estaba dejando para pagar después: revisa en «Cuentas» si quedó.".takeIf { _pagarDespuesEnCurso.value != null }
+                // Los renglones de vale no se guardan: el vale sigue apartado y se vuelve a escanear.
+                ?: "Trae vales: vuelve a escanearlos.".takeIf { venta.items.any { it.locked } }
+                // Lo único que queda es el disco del aparato (Codex r1 #3 y r2 #3).
+                ?: VENTA_NO_SE_GUARDO_EN_EL_APARATO,
+        )
     }
 
     /**
