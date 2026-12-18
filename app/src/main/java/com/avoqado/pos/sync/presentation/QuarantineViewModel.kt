@@ -649,6 +649,7 @@ class QuarantineViewModel @Inject constructor(
         "UPDATE_DETAILS" -> "Editar detalles"
         "CANCEL_ORDER" -> "Cancelar cuenta"
         "MOVE_ORDER" -> "Mover mesa"
+        "MERGE_ORDERS" -> "Unir cuentas"
         "ASSIGN_ORDER" -> "Asignar mesero"
         "CLEAR_TABLE" -> "Liberar mesa"
         "KDS_TICKET_MARK" -> "Marca de comanda en papel"

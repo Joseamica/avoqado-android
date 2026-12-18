@@ -39,8 +39,12 @@ data class EstadoDeLaCuenta(
     val cierre: CierreDeLaCuenta? = null,
     /** Productos de la cuenta completa obtenidos del mismo GET del saldo, sólo para mostrarlos. */
     val renglones: List<PaymentItem> = emptyList(),
+    /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta, según ese mismo GET. */
+    val cuentasUnidas: List<String> = emptyList(),
+    /** hz:b7db38c8:D2: el SERVIDOR le rechazó a este aparato algo de una cuenta unida y nadie lo ha revisado: no se cobra (el aviso). */
+    val rechazoDeUnida: String? = null,
 ) {
-    val permiteCobrar: Boolean get() = !pagada && cierre == null
+    val permiteCobrar: Boolean get() = !pagada && cierre == null && rechazoDeUnida == null
     val baseDeLaCuentaCents: Int get() = totalCents - propinaPagadaCents
 }
 

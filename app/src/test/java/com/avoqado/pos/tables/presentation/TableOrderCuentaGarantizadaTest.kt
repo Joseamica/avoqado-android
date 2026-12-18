@@ -470,6 +470,25 @@ class TableOrderCuentaGarantizadaTest {
         }
     }
 
+    // 🔴 hz:b7db38c8:D2: el MESERO mandó una ronda a la Mesa 7, el SERVIDOR la rechazó y la Mesa 7 se juntó con ésta. Lo rechazado sigue a
+    // nombre de la Mesa 7: «Pagar», la pre-cuenta y el cupón de la cuenta donde quedó todo tienen que verlo (antes se cobraba sin la ronda).
+    @Test fun `lo rechazado de una cuenta que se junto en esta frena pagar y pre cuenta`() = runTest {
+        for (unidas in listOf(listOf("mesa-7"), emptyList())) {
+            val subject = vm()
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail().copy(cuentasUnidas = unidas))
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), match { "mesa-7" in it }) } returns
+                TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0)
+            try {
+                subject.loadCheck(); advanceUntilIdle()
+                assertEquals(unidas.isEmpty(), subject.preparePagar())
+                if (unidas.isNotEmpty()) {
+                    assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
+                    assertEquals(PRE_CUENTA_CON_RECHAZO, subject.motivoDePreCuentaAhora())
+                }
+            } finally { subject.viewModelScope.cancel() }
+        }
+    }
+
     @Test fun `lectura que falla significa no se y no autoriza dinero`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -527,7 +546,8 @@ class TableOrderCuentaGarantizadaTest {
             assertFalse(subject.saldoDeMesaConocido)
             acks.emit(SyncAck(llaves.last(), "ACKED", result = buildJsonObject { put("orderId", "o1") }))
             advanceUntilIdle()
-            assertEquals("La tarjeta sigue: su renglón no está en esta cuenta", 1, subject.queued.value.size)
+            // hz:cf2c4372:D1: confirmada y la cuenta leída después no la trae ⇒ está guardada en otra cuenta; aquí ya no se pinta.
+            assertEquals("La tarjeta sale: el SERVIDOR la guardó en otra cuenta", 0, subject.queued.value.size)
             assertTrue("Confirmada y con la cuenta recién leída, el saldo sí se conoce", subject.saldoDeMesaConocido)
         } finally { subject.viewModelScope.cancel() }
     }

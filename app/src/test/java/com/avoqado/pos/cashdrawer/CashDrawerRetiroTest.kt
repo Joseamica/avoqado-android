@@ -896,6 +896,219 @@ class CashDrawerRetiroTest {
         assertTrue("«Ya lo vi» dejó el papel", store.pendientes(VENUE_ID).isEmpty())
     }
 
+    // MARK: - Lo que el servidor rechaza al volver la red deja de contar (hz:da5edf63:D1)
+
+    private val sinPermiso = 403 to """{"error":"Forbidden","message":"No tienes permiso","required":"payments:create"}"""
+    private fun esperado() = runBlocking { repo(servidor { null }).computeExpectedAmount("srv-1", FONDO_CENTS) }
+    private fun tipos() = dao.events.values.filter { it.sessionId == "srv-1" }.map { it.type to it.amountCents }
+
+    @Test fun `una entrada rechazada por el replay deja de sumar y su renglon se queda como no registrada`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        assertEquals("sin red sí cuenta", FONDO_CENTS + PAY_IN_CENTS, esperado())
+
+        val r = repo(servidor { sinPermiso })
+        r.reproducirPendientes()
+        assertEquals("sigue sumando lo que el servidor rechazó", FONDO_CENTS, esperado())
+        assertEquals(listOf("PAY_IN_NO_REGISTRADA" to PAY_IN_CENTS), tipos())
+
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertEquals("«Ya lo vi» la volvió a sumar", FONDO_CENTS, esperado())
+        assertEquals(listOf("PAY_IN_NO_REGISTRADA" to PAY_IN_CENTS), tipos())
+    }
+
+    @Test fun `un retiro rechazado por el replay deja de restar y su renglon se queda como no registrado`() = runBlocking {
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1")
+        assertEquals("sin red sí cuenta", FONDO_CENTS - 5_000, esperado())
+
+        val r = repo(servidor { sinPermiso })
+        r.reproducirPendientes()
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+
+        assertEquals(FONDO_CENTS, esperado())
+        assertEquals(listOf("PAY_OUT_NO_REGISTRADO" to 5_000), tipos())
+    }
+
+    /** Sin la marca en el disco la operación sigue viva y va a subir: su renglón sigue contando. */
+    @Test fun `si la marca del rechazo no se guarda, el movimiento sigue contando`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        repo(servidor { fallarAlEscribirLaCola = true; sinPermiso }).reproducirPendientes()
+        fallarAlEscribirLaCola = false
+
+        assertNull(cola().single().rechazadaEn)
+        assertEquals(FONDO_CENTS + PAY_IN_CENTS, esperado())
+    }
+
+    /** La app murió entre la marca y el renglón, o el rechazo es de antes de actualizar: al entrar a Caja, o con «Ya lo vi», se aparta. */
+    @Test fun `un rechazo que ya estaba marcado con su renglon sumando se aparta al entrar a Caja y con Ya lo vi`() = runBlocking {
+        suspend fun comoAntes() = dao.events.values.toList().forEach { dao.insertEvent(it.copy(type = "PAY_IN")) }
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        val r = repo(servidor { sinPermiso })
+        r.reproducirPendientes()
+
+        comoAntes()
+        r.reponerEntradasEncoladas()
+        assertEquals("al entrar a Caja", FONDO_CENTS, esperado())
+
+        comoAntes()
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertEquals("con «Ya lo vi»", FONDO_CENTS, esperado())
+    }
+
+    /** Si Room no deja apartar el renglón, la tarjeta se queda: quitarla dejaría el movimiento contando para siempre y sin aviso. */
+    @Test fun `si el renglon no se puede apartar, Ya lo vi deja el aviso`() = runBlocking {
+        var roto = false
+        val sinDisco = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { if (roto) throw IOException("disco lleno"); super.insertEvent(event) }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        repoCon(sinDisco, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        roto = true
+        val r = repoCon(sinDisco, servidor { sinPermiso })
+        r.reproducirPendientes()
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertEquals(1, r.operacionesRechazadas().size)
+
+        roto = false
+        r.descartarRechazada(r.operacionesRechazadas().single().localKey)
+        assertTrue(r.operacionesRechazadas().isEmpty())
+        assertEquals(FONDO_CENTS, r.computeExpectedAmount("srv-1", FONDO_CENTS))
+    }
+
+    /** La marca avisa a la pantalla antes de que cambie el renglón: si lee en medio, sólo un aviso DESPUÉS del renglón la saca de la cifra vieja. */
+    @Test fun `la pantalla se entera tambien despues de que el renglon dejo de contar`() = runBlocking {
+        lateinit var r: CashDrawerRepository
+        var avisosAlApartar = -1
+        val conAviso = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) {
+                super.insertEvent(event)
+                if (event.type == "PAY_IN_NO_REGISTRADA") avisosAlApartar = r.cambiosDelCajon.value
+            }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        repoCon(conAviso, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+
+        r = repoCon(conAviso, servidor { sinPermiso })
+        r.reponerEntradasEncoladas()
+        r.reproducirPendientes()
+
+        assertTrue("no se apartó", avisosAlApartar >= 0)
+        assertTrue("nadie avisó después de apartar el renglón", r.cambiosDelCajon.value > avisosAlApartar)
+    }
+
+    /** El servidor SÍ la tenía (se perdió la respuesta y el reenvío dio 403): su renglón reemplaza al del aparato y vuelve a contar una vez. */
+    @Test fun `si el servidor si tenia la entrada rechazada, al sincronizar vuelve a contar una sola vez`() = runBlocking {
+        repo(servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        val id = cola().single().localId!!
+        repo(servidor { sinPermiso }).reproducirPendientes()
+
+        val caja = sesionJson("srv-1", eventoJson("srv-in", "PAY_IN", "100.00", localId = id))
+        repo(servidor { if (it.url.encodedPath.endsWith("/cash-drawer/current")) 200 to caja else null }).syncFromApi()
+
+        assertEquals(listOf("PAY_IN" to PAY_IN_CENTS), tipos())
+        assertEquals(FONDO_CENTS + PAY_IN_CENTS, esperado())
+        assertTrue("sigue diciendo «no cuenta» de una entrada que sí cuenta: ${cola()}", cola().isEmpty())
+    }
+
+    /** Codex r2 #1: si la fusión con el SERVIDOR no termina, la marca se queda: sin ella el renglón gris no tendría explicación. */
+    @Test fun `si la caja del servidor no se alcanza a guardar, el rechazo no se pierde`() = runBlocking {
+        val sinDisco = object : FakeCashDrawerDao() {
+            override suspend fun insertEvent(event: CashDrawerEventEntity) { if (event.id == "srv-in") throw IOException("se cerró la app"); super.insertEvent(event) }
+        }.apply { insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60))) }
+        repoCon(sinDisco, servidor { null }).addPayIn(PAY_IN_CENTS, "Cambio")
+        val id = cola().single().localId!!
+        repoCon(sinDisco, servidor { sinPermiso }).reproducirPendientes()
+
+        val caja = sesionJson("srv-1", eventoJson("srv-in", "PAY_IN", "100.00", localId = id))
+        repoCon(sinDisco, servidor { if (it.url.encodedPath.endsWith("/cash-drawer/current")) 200 to caja else null }).syncFromApi()
+
+        assertNotNull("se perdió la marca sin que la entrada volviera a contar", cola().single().rechazadaEn)
+    }
+
+    private fun conRechazoDe(llave: String) = storage.setPendingDrawerOpsJson(
+        VENUE_ID, """[{"kind":"PAY_IN","sessionId":"srv-1","amountCents":$PAY_IN_CENTS,"localId":"$llave","at":3,"rechazadaEn":4,"motivoDelRechazo":"no"}]""",
+    )
+    private fun historialCon(eventos: String, llegoDespues: String = "[]") = servidor {
+        val ruta = it.url.encodedPath
+        when {
+            ruta.endsWith("/cash-drawer/current") -> 200 to """{"success":true,"data":null}"""
+            ruta.endsWith("/cash-drawer/history") -> 200 to """{"success":true,"sessions":[{"id":"srv-1","venueId":"$VENUE_ID","status":"CLOSED",
+                "openedByStaffId":"staff-1","openedByName":"Ana Ruiz","openedAt":"${isoDe(haceMinutos(60))}","startingAmount":5000.00,
+                "closedByStaffId":"staff-2","closedByName":"Otro","closedAt":"${isoDe(haceMinutos(1))}","actualAmount":5000.00,"overShort":0,
+                "events":[$eventos],"llegoDespues":$llegoDespues,"llegoDespuesSiguiente":null,"totalLlegoDespues":0,"diferenciaConLoQueLlego":0}]}"""
+            else -> null
+        }
+    }
+
+    /** Codex r2 #2: la caja cerrada ya estaba aquí con los mismos movimientos; aun así, lo que el SERVIDOR tiene deja de estar rechazado. */
+    @Test fun `un rechazo que el historial ya trae confirmado se va aunque la caja no haya cambiado`() = runBlocking {
+        dao.insertSession(sesionLocal("srv-1", openedAt = haceMinutos(60)).copy(status = "CLOSED"))
+        dao.insertEvent(eventoLocal("srv-in", "srv-1", "PAY_IN", PAY_IN_CENTS))
+        conRechazoDe("loc-in")
+
+        repo(historialCon(eventoJson("srv-in", "PAY_IN", "100.00", localId = "loc-in"))).syncFromApi()
+
+        assertTrue("el aviso sigue: ${cola()}", cola().isEmpty())
+    }
+
+    /** Codex r2 #2: la caja la cerró otro aparato y el SERVIDOR recibió la entrada tarde: sale en «Llegó después», no en la tarjeta de rechazos. */
+    @Test fun `un rechazo que esta en Llego despues se va, y otro que el servidor no tiene se queda`() = runBlocking {
+        val tarde = """[{"tipo":"PAY_IN","monto":100,"hora":"${isoDe(haceMinutos(5))}","horaDeRegistro":"${isoDe(haceMinutos(1))}","llave":"loc-in","aparato":null}]"""
+        conRechazoDe("loc-in")
+        repo(historialCon(eventoJson("srv-cierre", "CLOSE", "5000.00"), tarde)).syncFromApi()
+        assertTrue("el aviso sigue: ${cola()}", cola().isEmpty())
+
+        conRechazoDe("loc-otra")
+        repo(historialCon(eventoJson("srv-cierre", "CLOSE", "5000.00"), tarde)).syncFromApi()
+        assertEquals("se borró uno que el servidor no tiene", listOf("loc-otra"), cola().map { it.localId })
+    }
+
+    /** Codex r2 #4: «Reimprimir» saca el mismo papel que se imprimió, también si el retiro pasó por «no registrado». */
+    @Test fun `el retiro que el servidor si tenia conserva su papel impreso`() = runBlocking {
+        repo(servidor { null }).addPayOut(5_000, "Proveedor", localId = "loc-1", autorizacion = "tok-1", comprobante = comprobante())
+        store.marcarImpreso(comprobante())
+        repo(servidor { sinPermiso }).reproducirPendientes()
+        assertEquals(listOf("PAY_OUT_NO_REGISTRADO" to 5_000), tipos())
+
+        val caja = sesionJson("srv-1", eventoJson("srv-ev-1", "PAY_OUT", "50.00", localId = "loc-1"))
+        repo(servidor { if (it.url.encodedPath.endsWith("/cash-drawer/current")) 200 to caja else null }).syncFromApi()
+
+        assertNotNull("el papel ya no se encuentra con el id del servidor", store.buscar(VENUE_ID, "srv-ev-1"))
+    }
+
+    /** Codex r1 #2: el corte que el SERVIDOR ya firmó (lo cerró otro aparato) no se vuelve a sacar, aunque aquí siga un cierre en la cola. */
+    @Test fun `la diferencia de un corte que ya firmo el servidor no se toca al apartar un rechazo`() = runBlocking {
+        val sinRed = repo(servidor { null })
+        sinRed.addPayIn(PAY_IN_CENTS, "Cambio")
+        sinRed.closeSession("srv-1", FONDO_CENTS + PAY_IN_CENTS, null)
+        val firmada = """{"success":true,"sessions":[{"id":"srv-1","venueId":"$VENUE_ID","deviceName":"Otra caja","status":"CLOSED",
+            "openedByStaffId":"staff-1","openedByName":"Ana Ruiz","openedAt":"${isoDe(haceMinutos(60))}","startingAmount":5000.00,
+            "closedByStaffId":"staff-2","closedByName":"Otro","closedAt":"${isoDe(haceMinutos(1))}",
+            "actualAmount":4990.00,"overShort":-10.00,"closingNote":null,
+            "events":[$aperturaDelServer,${eventoJson("srv-cierre", "CLOSE", "4990.00")}]}]}"""
+        repo(servidor {
+            val ruta = it.url.encodedPath
+            when { ruta.endsWith("/cash-drawer/history") -> 200 to firmada; ruta.endsWith("/cash-drawer/current") -> 200 to """{"success":true,"data":null}"""; else -> null }
+        }).syncFromApi()
+        assertEquals("el historial no trajo el corte del servidor", -1_000, dao.getSession("srv-1")!!.overShortCents)
+        assertTrue("el cierre local ya no está en la cola: la prueba no prueba nada", cola().any { it.kind == "CLOSE" })
+
+        repo(servidor { if (it.url.encodedPath.endsWith("/pay-in")) sinPermiso else null }).reproducirPendientes()
+
+        assertNotNull(cola().single { it.kind == "PAY_IN" }.rechazadaEn)
+        assertEquals("cambió un corte ya firmado", -1_000, dao.getSession("srv-1")!!.overShortCents)
+    }
+
+    /** Codex r3 #1: se cerró aquí sin red y su cierre espera a «Ya lo vi». La diferencia con lo rechazado ya no vale: el Historial no la dice hasta que el SERVIDOR la firme. */
+    @Test fun `una caja cerrada sin red no dice la diferencia que contaba con la entrada rechazada`() = runBlocking {
+        val sinRed = repo(servidor { null })
+        sinRed.addPayIn(PAY_IN_CENTS, "Cambio")
+        sinRed.closeSession("srv-1", FONDO_CENTS + PAY_IN_CENTS - 1_000, null)
+        assertEquals(-1_000, dao.getSession("srv-1")!!.overShortCents)
+
+        repo(servidor { if (it.url.encodedPath.endsWith("/pay-in")) sinPermiso else null }).reproducirPendientes()
+
+        assertEquals("el Historial dice una diferencia que ya no es", null, dao.getSession("srv-1")!!.overShortCents)
+    }
+
     /** H6: la sucursal y su URL se fijan al empezar. Si a media operación cambia la sucursal, el retiro sigue siendo de la de antes. */
     @Test fun `el POST y la cola son de la sucursal donde empezo el retiro aunque cambie a mitad`() = runBlocking {
         var sucursal = VENUE_ID

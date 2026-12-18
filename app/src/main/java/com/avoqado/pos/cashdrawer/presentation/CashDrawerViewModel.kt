@@ -327,6 +327,9 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
+    /** De una en una (Codex r1 #5): la última en empezar es la última en pintar, y una lectura vieja no tapa a la nueva. Antes del `init`, que ya relee. */
+    private val candadoDeLaRelectura = Mutex()
+
     init {
         alEntrar()
     }
@@ -343,15 +346,23 @@ class CashDrawerViewModel @Inject constructor(
         // Codex D9 r3 #2: «ya estaba abierta» se guarda justo después de la caja; si la pantalla releyó en medio, llega aquí.
         runCatching { repository.cajasAdoptadas() }.onSuccess { _cajasAdoptadas.value = it }
         // hz:133bb4b6:D3: el rechazo que la cola marca con Caja abierta sale ya en «Un movimiento no se registró», sin salir y volver.
+        val habiaRechazadas = _rechazadas.value.isNotEmpty()
         runCatching { repository.operacionesRechazadas() }.onSuccess { _rechazadas.value = it }
+        // hz:da5edf63:D1: y lo rechazado deja de contar en esta misma pantalla (o vuelve a contar, si el SERVIDOR sí lo tenía). Sólo lee
+        // lo guardado (sin red).
+        if (habiaRechazadas || _rechazadas.value.isNotEmpty()) viewModelScope.launch { releerSinTronar() }
         // hz:bac4f430:D9: «Caja abierta sin conexión» se quedaba puesto después de sincronizar. Sólo lee lo guardado (sin red).
         if (_estadoDeLaApertura.value != EstadoDeLaApertura.PENDIENTE) return
         viewModelScope.launch {
             val caja = _currentSession.value?.id
             if (runCatching { repository.estadoDeApertura(caja) }.getOrNull() != EstadoDeLaApertura.PENDIENTE) {
-                runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+                releerSinTronar()
             }
         }
+    }
+
+    private suspend fun releerSinTronar() {
+        runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
     }
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
@@ -415,7 +426,7 @@ class CashDrawerViewModel @Inject constructor(
     fun descartarRechazada(op: CashDrawerRepository.OperacionRechazada) {
         viewModelScope.launch {
             runCatching { repository.descartarRechazada(op.localKey) }
-            _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
+            releerSinTronar() // también relee los avisos
         }
     }
 
@@ -464,7 +475,7 @@ class CashDrawerViewModel @Inject constructor(
      * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinPonerAviso]: antes de
      * preguntar; puede quitar el «sin conexión» de una caja que ya no es ésta, pero no ponerlo: todavía no se sabe.
      */
-    private suspend fun releerLaCaja(sinPonerAviso: Boolean = false) {
+    private suspend fun releerLaCaja(sinPonerAviso: Boolean = false) = candadoDeLaRelectura.withLock {
         // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
         // provisional.
         for (intento in 1..2) {
@@ -474,7 +485,7 @@ class CashDrawerViewModel @Inject constructor(
             pintarLaCaja(session)
             val estado = runCatching { repository.estadoDeApertura(session?.id) }.getOrDefault(EstadoDeLaApertura.CONFIRMADA)
             if (!sinPonerAviso || estado != EstadoDeLaApertura.PENDIENTE) _estadoDeLaApertura.value = estado
-            if (cajaGuardada()?.id == session?.id) return
+            if (cajaGuardada()?.id == session?.id) break
         }
     }
 

@@ -1193,7 +1193,8 @@ class TableOrderReprintComandasTest {
             Result.success(OrderDetail(id = "o1", orderNumber = "ORD-1", items = listOf(linea("i1", "Taco"))))
         })
         vm.loadCheck()
-        assertEquals("se está releyendo", 2, lecturas)
+        // hz:cf2c4372:D1: al reabrir con una ronda ya confirmada se pide una lectura más; lo que importa es que hay una en camino.
+        assertTrue("se está releyendo", lecturas >= 2)
         noSeMarcha(vm)
 
         // Sale al plano y reabre la mesa: el borrador todavía trae el platillo y la lectura sigue en camino.
@@ -1224,6 +1225,30 @@ class TableOrderReprintComandasTest {
         tableSession.start(tableSession.current()!!.copy(tableId = "t2", tableNumber = "8", orderId = "local-2", localOrderId = "local-2", orderNumber = "LOCAL-002"))
         assertEquals("siguen en memoria", 1, vm.queued.value.size)
         noSeMarcha(vm)
+    }
+
+    /**
+     * hz:6e59ff68:D3: la ronda de A se confirmó y el MESERO cambió a la cuenta B antes de que A se releyera. Leer B no dice nada de lo
+     * que A trae: al volver a A sin internet, el Flan sigue «Por sincronizar» y se marcha.
+     */
+    @Test
+    fun `leer otra cuenta no saca de marchar lo por sincronizar de esta`() = runTest {
+        hojasImpresas()
+        var leer: suspend () -> Result<OrderDetail> = { kotlinx.coroutines.awaitCancellation() }
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), estadoDeRondas = "ACKED", readOrder = { leer() })
+        val cuentaA = tableSession.current()!!
+
+        leer = { Result.success(OrderDetail(id = "o2", orderNumber = "ORD-2", items = listOf(linea("i2", "Agua")))) }
+        tableSession.start(cuentaA.copy(orderId = "o2", orderNumber = "ORD-2"))
+        vm.loadCheck()
+
+        leer = { Result.failure(java.io.IOException("sin internet")) }
+        tableSession.start(cuentaA)
+        vm.loadCheck()
+
+        assertEquals(1, vm.porSincronizarDelTiempo("Postres").size)
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
     }
 
     @Test

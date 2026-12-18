@@ -1121,6 +1121,12 @@ fun PaymentFlowScreen(
                     // reintentar y la salida es «Volver al carrito» (el carrito se queda como estaba).
                     val pideGerente = fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.PIDE_PIN ||
                         fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.SOLO_GERENTE
+                    // hz:62375354:D2: en el aviso temprano de la cita, «Atrás» es su único botón, «Volver al carrito»: no hay nada que perder.
+                    // Un rechazo tardío no: ahí la cajera ya pudo recibir el dinero y salir borra su apartado (Codex código r2 #3).
+                    BackHandler(
+                        enabled = currentState.soloVolverAlCarrito && fuente == com.avoqado.pos.payment.data.model.PaymentErrorSource.RECHAZADO,
+                        onBack = viewModel::cancelarVenta,
+                    )
                     PaymentErrorView(
                         accionesDeRedHabilitadas = accionesDeRedHabilitadas,
                         // D59: el texto del SERVIDOR se dice en español aquí, al pintarlo («Order is already paid»); el estado lo conserva
