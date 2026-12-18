@@ -609,6 +609,27 @@ class PagoMixtoViewModelTest {
         assertEquals(5_000, plan.cobradoPorOtrosCents(vuelta.estadoDeLaCuenta.value!!.pagos))
     }
 
+    // Codex código r1: sin esta prueba, quitar la foto de los pagos que la cuenta YA traía al preparar no rompía nada.
+    @Test fun `D2 P1 un abono que ya estaba antes de preparar no dispara el aviso`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, detalle = cuenta(pagado = 5_000, falta = 95_000, pagos = listOf(abono("p-previo", 5_000))), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(10_000, FormaPreparadaDeMesa.Efectivo(null))
+        assertEquals(setOf("p-previo"), vm.preparacionDeMesa.value.pagosVistosIds)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(15_000, 85_000, listOf(abono("p-previo", 5_000), abono("p-de-a", 10_000)))
+            Result.success(OrderRepository.CashPayResult("p-de-a", null, remainingBalanceCents = 85_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        assertNull(vm.avisoPagoMixto.value)
+        coVerify(exactly = 1) { ordenes.recordCashPayment("orden-1", 10_000, any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+    }
+
     @Test fun `D2 el abono que registro el mismo mesero no dispara el aviso`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
