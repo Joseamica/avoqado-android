@@ -966,7 +966,7 @@ fun TableOrderScreen(
                     onDismiss = { viewModel.consumeActionMessage() },
                     durationMs = 4000L,
                     sinRed = true,
-                    pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje, esError = false),
+                    pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                 )
             } else {
                 // hz:d8f737a3:D3 (Codex r11 #3): cada aviso distinto monta el suyo con su propio reloj; sin esto, el de lo quitado
@@ -976,7 +976,7 @@ fun TableOrderScreen(
                         message = mensaje,
                         onDismiss = { viewModel.consumeActionMessage() },
                         durationMs = TableOrderViewModel.duracionDelAvisoDeExito(mensaje),
-                        pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje, esError = false),
+                        pasajero = TableOrderViewModel.dejaSeguirLaPistola(mensaje),
                     )
                 }
             }
@@ -1121,9 +1121,7 @@ fun TableOrderScreen(
                 // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
                 panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
                 ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
-                    // Sólo el aviso que deja seguir a la pistola («marcaba 0», «enviado»): uno rojo («No salió la comanda») frena (Codex r11 #2).
-                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet,
-                        avisoPasajero = TableOrderViewModel.dejaSeguirLaPistola(actionMessage, actionIsError)),
+                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet, avisoPasajero = actionMessage != null),
             )
         ) alEscanearLectura(leido.texto, leido.lecturaUs)
     }

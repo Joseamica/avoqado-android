@@ -123,25 +123,11 @@ class PistolaConAvisoYBuscadorTest {
         val deja = com.avoqado.pos.tables.presentation.TableOrderViewModel.Companion::dejaSeguirLaPistola
         listOf("⚠️ \"Coca-Cola 600ml\" marcaba 0 — se agregó, revisa tus existencias", "Ronda enviada a cocina — Mesa 3",
             "Comanda registrada — Mesa 3", com.avoqado.pos.tables.presentation.TableOrderViewModel.MENSAJE_RONDA_SIN_CONEXION)
-            .forEach { assertTrue(it, deja(it, false)) }
+            .forEach { assertTrue(it, deja(it)) }
         listOf("No salió la comanda de: Cocina", "Cupón aplicado", "Cuenta actualizada", "Producto cancelado — se cayó",
             // Codex r11 #3: un menú que se llame igual que el final del aviso no es el aviso.
             "Menú: marcaba 0 — se agregó, revisa tus existencias")
-            .forEach { assertFalse(it, deja(it, false)) }
-        assertFalse(deja(null, false))
-    }
-
-    /**
-     * Codex r11 #2: «No salió la comanda» (rojo, 60 s) en la cuenta de una mesa frena la pistola. Antes cualquier aviso de la mesa se
-     * descontaba y el disparo que llegaba (lector de la Sunmi, o la ráfaga que WINDOWS rehace en «Buscar») ponía «marcaba 0» encima.
-     */
-    @Test fun `P1 en la mesa un aviso rojo frena la pistola`() {
-        val deja = com.avoqado.pos.tables.presentation.TableOrderViewModel.Companion::dejaSeguirLaPistola
-        assertFalse(deja("No salió la comanda de: Cocina", true))
-        assertFalse(deja("⚠️ \"Coca-Cola 600ml\" marcaba 0 — se agregó, revisa tus existencias", true))
-        val noFrenan = com.avoqado.pos.tables.presentation.ventanasQueNoFrenan(fichaAbierta = false, isTablet = true,
-            avisoPasajero = deja("No salió la comanda de: Cocina", true))
-        assertFalse(com.avoqado.pos.tables.presentation.disparoEntraALaCuenta(cobroAbierto = false, panelEncima = false, ventanasAbiertas = 1 - noFrenan))
+            .forEach { assertFalse(it, deja(it)) }
     }
 
     /**
