@@ -1140,7 +1140,11 @@ class CartViewModel @Inject constructor(
     }
 
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
+    /** hz:e218a244:D1 (Codex r6 #2): un carrito cuya pantalla ya se fue no frena «Cambiar usuario». */
+    @Volatile private var cerrado = false
+
     override fun onCleared() {
+        cerrado = true
         if (cobroAbierto) com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = false
         super.onCleared()
     }
@@ -1157,7 +1161,7 @@ class CartViewModel @Inject constructor(
      * con el mismo texto del botón «Guardar carrito». null = se puede cambiar (lo demás se guarda solo al entrar otra persona).
      */
     fun motivoParaNoCambiarDePersona(): String? {
-        if (_cartState.value.isEmpty) return null
+        if (cerrado || _cartState.value.isEmpty) return null
         if (cobroLoImpide(avisar = false)) return "Termina el cobro en curso antes de cambiar de usuario."
         return bloqueoDeEntrega()
             ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
