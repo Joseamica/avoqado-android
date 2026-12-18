@@ -1152,7 +1152,7 @@ class OrderRepository @Inject constructor(
             if (code !in 400..499 || isTransient4xx(code, contentType, ngrokError, body) || (code != 403 && correlationId.isNullOrBlank())) {
                 return DesenlacePagarDespues.Pendiente("Error $code")
             }
-            return DesenlacePagarDespues.Rechazada(code, mensaje, leerCambiosDePrecio(body))
+            return DesenlacePagarDespues.Rechazada(code, mensaje, leerCambiosDePrecio(body), codigoDelRechazo(body))
         }
 
         /**

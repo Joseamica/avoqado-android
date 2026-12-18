@@ -544,6 +544,114 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
     }
 
+    // hz:0e17ea18:D2: A prepara $100 en una mesa de $1,000; mientras no la ve, B (otro usuario en este aparato u otra caja) registra
+    // $100 de esa cuenta. Cuando A vuelve, la cuenta ya trae el pago de B y el candado de «la cuenta cambió» (que sólo compara contra
+    // la lectura en pantalla) ya no lo ve: antes A cobraba otros $100.
+    private fun kotlinx.coroutines.test.TestScope.prepararYQueOtroCobre(montos: List<Int> = listOf(10_000)): PaymentFlowViewModel {
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        montos.forEach { vm.prepararPagoDeMesa(it, FormaPreparadaDeMesa.Efectivo(null)) }
+        assertEquals(emptySet<String>(), vm.preparacionDeMesa.value.pagosVistosIds)
+        val vuelta = modelo()
+        abrir(vuelta, detalle = cuenta(pagado = 10_000, falta = 90_000, pagos = listOf(abono("p-de-b", 10_000))), prepararMedios = true)
+        return vuelta
+    }
+
+    @Test fun `D2 P1 un pago que otro registro despues de preparar no se cobra y avisa`() = runTest {
+        simularDiscoDePreparacion()
+        val vuelta = prepararYQueOtroCobre()
+        runCurrent()
+
+        vuelta.registrarPreparadosDeMesa(vuelta.preparacionDeMesa.value)
+        runCurrent()
+
+        assertEquals("Mientras tanto se cobraron \$100.00 de esta cuenta. Revisa que no sea uno de estos pagos.", vuelta.avisoPagoMixto.value)
+        assertEquals(10_000, vuelta.preparacionDeMesa.value.pagos.single().montoCents)
+        assertNull(vuelta.preparacionDeMesa.value.intento)
+        coVerify(exactly = 0) { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+    }
+
+    @Test fun `D2 P1 Son otros pagos deja cobrar el preparado una sola vez`() = runTest {
+        simularDiscoDePreparacion()
+        val vuelta = prepararYQueOtroCobre()
+        runCurrent()
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(abono("p-de-b", 10_000), abono("p-de-a", 10_000)))
+            Result.success(OrderRepository.CashPayResult("p-de-a", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vuelta.confirmarPagosDeOtros(setOf("p-de-b"))
+        assertEquals(setOf("p-de-b"), vuelta.preparacionDeMesa.value.pagosVistosIds)
+        vuelta.registrarPreparadosDeMesa(vuelta.preparacionDeMesa.value)
+        runCurrent()
+
+        coVerify(exactly = 1) { ordenes.recordCashPayment("orden-1", 10_000, any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+    }
+
+    @Test fun `D2 Son otros pagos solo da por revisado lo que el mesero tenia en pantalla`() = runTest {
+        // Codex promesa r1 #5: un pago que llega después de pintar la pantalla se sigue avisando.
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(10_000, FormaPreparadaDeMesa.Efectivo(null))
+        val vuelta = modelo()
+        abrir(vuelta, detalle = cuenta(pagado = 15_000, falta = 85_000,
+            pagos = listOf(abono("p-de-b", 10_000), abono("p-de-c", 5_000))), prepararMedios = true)
+        runCurrent()
+
+        vuelta.confirmarPagosDeOtros(setOf("p-de-b", "p-que-no-existe"))
+
+        val plan = vuelta.preparacionDeMesa.value
+        assertEquals(setOf("p-de-b"), plan.pagosVistosIds)
+        assertEquals(5_000, plan.cobradoPorOtrosCents(vuelta.estadoDeLaCuenta.value!!.pagos))
+    }
+
+    // Codex código r1: sin esta prueba, quitar la foto de los pagos que la cuenta YA traía al preparar no rompía nada.
+    @Test fun `D2 P1 un abono que ya estaba antes de preparar no dispara el aviso`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, detalle = cuenta(pagado = 5_000, falta = 95_000, pagos = listOf(abono("p-previo", 5_000))), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(10_000, FormaPreparadaDeMesa.Efectivo(null))
+        assertEquals(setOf("p-previo"), vm.preparacionDeMesa.value.pagosVistosIds)
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(15_000, 85_000, listOf(abono("p-previo", 5_000), abono("p-de-a", 10_000)))
+            Result.success(OrderRepository.CashPayResult("p-de-a", null, remainingBalanceCents = 85_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        assertNull(vm.avisoPagoMixto.value)
+        coVerify(exactly = 1) { ordenes.recordCashPayment("orden-1", 10_000, any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) }
+    }
+
+    @Test fun `D2 el abono que registro el mismo mesero no dispara el aviso`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(20_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.prepararPagoDeMesa(30_000, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            marcarConciliado(arg(5))
+            publicarSaldoTrasCobro(20_000, 80_000, listOf(abono("p-propio", 20_000)))
+            Result.success(OrderRepository.CashPayResult("p-propio", null, remainingBalanceCents = 80_000, orderPaymentStatus = "PARTIAL"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value, vm.preparacionDeMesa.value.pagos.first().numero)
+        runCurrent()
+
+        val plan = vm.preparacionDeMesa.value
+        assertEquals(listOf(30_000), plan.pagos.map { it.montoCents })
+        assertEquals(setOf("p-propio"), plan.pagosVistosIds)
+        assertEquals(0, plan.cobradoPorOtrosCents(vm.estadoDeLaCuenta.value!!.pagos))
+    }
+
     // hz:b7db38c8:D2 (Codex r5 #1): otra caja junta una cuenta con algo rechazado mientras el pago está preparado, y el saldo coincide.
     @Test fun `D2 PREPARAR una cuenta unida con algo rechazado detiene el registro aun si su saldo coincide`() = runTest {
         simularDiscoDePreparacion()

@@ -136,6 +136,60 @@ class CarritosGuardadosPorSucursalTest {
         assertEquals("la lista de la pantalla sólo trae los de la sucursal", listOf("venue-1"), cart.savedCarts.value.map { it.venueId })
     }
 
+    // ── hz:e218a244:D1: entra OTRA persona con su PIN y la pantalla se rehace; la venta a medias ya no se borra sin avisar. ──
+
+    @Test
+    fun `P2 al entrar otra persona la venta a medias queda en Carritos guardados con su aviso`() = runTest {
+        venue = "venue-1"
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)
+        cart.addCustomAmount(name = "A", amountCents = 11500)
+
+        val aviso = cart.guardarAlEntrarOtraPersona()
+
+        assertEquals(com.avoqado.pos.pos.presentation.cart.ventaGuardadaAlCambiarDePersona("$115.00"), aviso)
+        assertEquals(listOf(11500), carritos.savedCarts.value.map { it.items.sumOf { i -> i.unitPrice * i.quantity } })
+        assertTrue("la venta salió del carrito vivo", cart.cartState.value.isEmpty)
+    }
+
+    @Test
+    fun `P2 con el cobro abierto no se guarda y el aviso dice que revise si se cobro`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)
+        cart.addCustomAmount(name = "A", amountCents = 11500)
+        cart.abrirCobro()
+
+        assertEquals(
+            com.avoqado.pos.pos.presentation.cart.ventaNoGuardadaAlCambiarDePersona(
+                "$115.00", "Tenía un cobro en curso: revisa en «Ventas» si se cobró antes de volver a capturarla.",
+            ),
+            cart.guardarAlEntrarOtraPersona(),
+        )
+        assertTrue(carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 con un cobro parcial Cambiar usuario se frena antes del PIN y sin venta no`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)
+        assertEquals("sin venta, se cambia", null, cart.motivoParaNoCambiarDePersona())
+        cart.addCustomAmount(name = "Saldo pendiente", amountCents = 5750)
+        assertEquals("una venta normal se guarda sola al entrar otra persona", null, cart.motivoParaNoCambiarDePersona())
+
+        cart.markPendingSplitOrder("orden-con-abono")
+
+        assertEquals(com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA, cart.motivoParaNoCambiarDePersona())
+    }
+
+    @Test
+    fun `P2 sin venta a medias no hay nada que guardar ni aviso`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)
+
+        assertEquals(null, cart.guardarAlEntrarOtraPersona())
+        assertTrue(carritos.savedCarts.value.isEmpty())
+    }
+
     @Test
     fun `P1 un carrito de la version anterior queda anotado al abrir la app, aunque el cambio de sucursal se corte a medias`() {
         assertTrue(SavedCartsRepository(disco.context).saveCart(carrito("viejo")))

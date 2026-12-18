@@ -135,6 +135,8 @@ fun ProductDetailPanel(
         com.avoqado.pos.designsystem.components.CasillaDeCantidad.activa &&
             com.avoqado.pos.pos.data.LectorHidBus.esTeclaFisicaQueEscribe(evento)
     },
+    /** La nota, la cortesía o el motivo está a medio escribir (o ya no): Cobrar no deja que un disparo los borre (hz:bddf63f4:D1). */
+    aMedias: (Boolean) -> Unit = {},
 ) {
     if (isTablet) {
         // iPad-style: side panel overlay from right
@@ -171,6 +173,7 @@ fun ProductDetailPanel(
                     onDismiss = onDismiss,
                     ajusteDePrecio = ajusteDePrecio,
                     conNotaPorParte = conNotaPorParte,
+                    aMedias = aMedias,
                 )
             }
         }
@@ -193,6 +196,7 @@ fun ProductDetailPanel(
                 onDismiss = onDismiss,
                 ajusteDePrecio = ajusteDePrecio,
                 conNotaPorParte = conNotaPorParte,
+                aMedias = aMedias,
                 // En Windows la hoja ya trae su X, que sigue a la vista en Nota, Cortesía, Precio y Descuentos (Codex r1 #3).
                 conX = !com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             )
@@ -222,6 +226,7 @@ private fun ProductDetailContent(
     conX: Boolean = true,
     ajusteDePrecio: AccesoAlAjuste = AccesoAlAjuste.LIBRE,
     conNotaPorParte: Boolean = true,
+    aMedias: (Boolean) -> Unit = {},
 ) = key(product.id) {
     val addToCartTapThrottleMs = 800L
     val selectedModifiers = remember { mutableStateListOf<SelectedModifier>() }
@@ -265,6 +270,11 @@ private fun ProductDetailContent(
         androidx.compose.runtime.DisposableEffect(Unit) {
             com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it + 1 }
             onDispose { com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.update { it - 1 } }
+        }
+        // «Descuentos» es una lista: no hay nada escrito que perder.
+        if (currentSubView != DetailSubView.DISCOUNTS) androidx.compose.runtime.DisposableEffect(Unit) {
+            aMedias(true)
+            onDispose { aMedias(false) }
         }
     }
 

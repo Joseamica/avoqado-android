@@ -7,7 +7,7 @@
 # reemplazo (o anota lo que escritorio todavía no tiene) y SÓLO DESPUÉS corre `./gradlew -p desktop :pos:actualizarHuellas`.
 # Un renglón sin huella también truena. Prueba de las alarmas: desktop/herramientas/probar-huellas.sh.
 com/avoqado/pos/AvoqadoApp.kt                                   # sin reemplazo: Application de Android; su onCreate se replica en escritorio/Arranque.kt | huella: 3d78ab473cfce579fff844cad959082037fdd134dee46df33993eaebdbba1b4a
-com/avoqado/pos/MainActivity.kt                                 # sin reemplazo: su setContent se replica en escritorio/AppEscritorio.kt | huella: 42b94968e9ac6ca9b94d2b1f7b14e584d1ff57a0f298951d88c0810daa077959
+com/avoqado/pos/MainActivity.kt                                 # sin reemplazo: su setContent se replica en escritorio/AppEscritorio.kt | huella: 4b8edfe44b918201b1ad2899d3ed6abf8745cf8061a33cf496582bc8f8fbd4f3
 com/avoqado/pos/customerdisplay/CustomerDisplayActivity.kt      # sin reemplazo: Activity de la segunda pantalla | huella: 7cf62beb1eaef41494852d6aedef11276dfbcb54da81910ffd44ea32be011df5
 com/avoqado/pos/kiosk/system/KioskBootReceiver.kt               # sin reemplazo: arranque al encender la tablet | huella: f92c93d636048e972628ef4629f97bf3c1d8cc2c769ee095d8dd2f2232f715d8
 com/avoqado/pos/core/data/local/database/AvoqadoDatabaseMigrations.kt   # reemplazo: copia generada con los imports cambiados (build/generated/migraciones) | huella: 78b9f238df4dcfa62dbcf470743d83b63e33ef9a2022ec8ea59d925e38496941
@@ -34,7 +34,7 @@ com/avoqado/pos/timeclock/presentation/SelfieDeEntrada.kt      # reemplazo: Came
 
 com/avoqado/pos/giftcards/presentation/CompartirLiga.kt # reemplazo: portapapeles de Windows | huella: 4777ca9b23e97480c02d8d9bf906dbbe776da54c2b57a4d9ec97d9344cda0e25
 
-com/avoqado/pos/giftcards/presentation/LectorHidDeLaVentana.kt # RULING-r3: ventana Android; Windows conserva PistolaDeLaVentana | huella: 9aa621f97715951f7b3662db4bb1112d3150b8bdc892260e56b3724144b58d7d
+com/avoqado/pos/giftcards/presentation/LectorHidDeLaVentana.kt # RULING-r3: ventana Android; Windows conserva PistolaDeLaVentana | huella: ab84e88fc1b9e9242bcd3ce58eb5c704977510cbbdd9334f2be19f8f3611b38e
 
 com/avoqado/pos/announcements/presentation/VisorDeFoto.kt # reemplazo: ComponentDialog y AbstractComposeView no existen en escritorio; allá es un Dialog de Compose a toda la ventana | huella: d4d14c1a22e98fd84c5f7a9c497c61270d633ddcdb09445d7a1111f1a5310f85
 

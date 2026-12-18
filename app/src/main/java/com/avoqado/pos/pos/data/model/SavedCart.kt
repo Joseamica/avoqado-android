@@ -31,6 +31,11 @@ data class SavedCart(
      */
     val pagarDespuesSinDesenlace: Boolean = false,
     /**
+     * hz:0fd37c8c:D1 (Codex r1 #2): por qué volvió aquí una venta de «Pagar después» que el SERVIDOR rechazó al subir desde la fila
+     * («Esta cita ya tiene su cuenta …»). Se enseña en «Carritos guardados»; al restaurarla no viaja al carrito. Nulo en los demás.
+     */
+    val motivoPagarDespues: String? = null,
+    /**
      * D8: la sucursal del carrito; se enseña sólo en ella (como iOS). Nula en los guardados por versiones anteriores: son de
      * la sucursal en que estaban, porque cambiar de sucursal los borraba (`SavedCartsRepository.alCambiarLaSesion`).
      */
