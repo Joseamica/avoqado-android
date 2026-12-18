@@ -20,6 +20,8 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
+import com.avoqado.pos.pos.data.model.SavedCart
+import com.avoqado.pos.pos.data.model.SavedCartItem
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -95,7 +97,9 @@ class PagarDespuesCarritoTest {
 
     private fun createViewModel(copiasGuardadas: SavedCartsRepository = guardados, cola: PayLaterQueue = fila,
         repository: OrderRepository = ordenes,
-        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null): CartViewModel = CartViewModel(
+        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
+        semilla: ClassCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
+    ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
         savedCartsRepository = copiasGuardadas,
@@ -104,7 +108,7 @@ class PagarDespuesCarritoTest {
         activeCartState = mockk<ActiveCartState>(relaxed = true),
         orderRepository = repository,
         staffRepository = staffRepository,
-        classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
+        classCheckoutSeed = semilla,
         validateReferralUseCase = mockk(relaxed = true),
         captureReferralUseCase = mockk(relaxed = true),
         planManager = PlanManager(secureStorage),
@@ -292,6 +296,133 @@ class PagarDespuesCarritoTest {
         assertEquals("cli-1", reenvio.getString("customerId"))
     }
 
+    /** «Inscribir y cobrar» de Ana: su clase (el café, $100) entra al carrito ligada a la reserva `res-1`. */
+    private fun claseDeAna(): CartViewModel {
+        every { productsRepository.products } returns MutableStateFlow(listOf(cafe))
+        val semilla = ClassCheckoutSeed().apply {
+            put(ClassCheckoutSeed.Seed(productId = cafe.id, quantity = 1, reservationId = "res-1", persona = "Ana", venueId = "venue-1"))
+        }
+        val vm = createViewModel(semilla = semilla)
+        vm.consumePendingClassSeed()
+        assertEquals("res-1", vm.cartState.value.reservationId)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        return vm
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 la clase que se deja para despues manda su reserva, en linea y en la fila sin red`() = runTest {
+        val vm = claseDeAna()
+        sinRed()
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals("res-1", JSONObject(enviados.single()).getString("reservationId"))
+        assertEquals("y con cuántas personas se armó (hz:539f3754:D1)", 1, JSONObject(enviados.single()).getInt("personasDeLaCita"))
+        assertEquals("el reenvío también", "res-1", JSONObject(fila.filas.value.single().cuerpo).getString("reservationId"))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cajera quita la clase y deja otra cosa, la venta ya no va ligada a la reserva`() = runTest {
+        val vm = claseDeAna()
+        vm.addProduct(pan)
+        sinRed()
+
+        vm.removeItem(vm.cartState.value.items.first { it.name == "Café" }.id)
+
+        assertEquals(null, vm.cartState.value.reservationId)
+        vm.createPayLaterOrder("cli-1")
+        assertFalse("sin la clase, su llegada abre su propia cuenta", JSONObject(enviados.single()).has("reservationId"))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cajera quita otra cosa, la clase sigue ligada a su reserva`() = runTest {
+        val vm = claseDeAna()
+        vm.addProduct(pan)
+
+        vm.removeItem(vm.cartState.value.items.first { it.name == "Pan" }.id)
+
+        assertEquals("res-1", vm.cartState.value.reservationId)
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cita ya tiene su cuenta, no se crea otra y la clase vuelve al carrito ligada a su reserva`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"Esta cita ya tiene su cuenta #12.","code":"RESERVATION_ORDER_EXISTS"}""")
+
+        val resultado = vm.createPayLaterOrder("cli-1")
+
+        assertEquals(ResultadoPagarDespues.Error("Esta cita ya tiene su cuenta #12."), resultado)
+        assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
+        assertEquals("res-1", vm.cartState.value.reservationId)
+        assertTrue(fila.filas.value.isEmpty())
+        assertEquals("«¿Vaciar carrito?» no dirá «SIN cobro» (Codex r2 #3)",
+            com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta("res-1", "Esta cita ya tiene su cuenta #12."),
+            vm.citaEnOtraCuentaDe(vm.cartState.value))
+
+        // Codex r3 #3: otra venta con la MISMA reserva (un carrito restaurado) no hereda el aviso.
+        vm.clearCart()
+        guardados.saveCart(SavedCart(id = "otra", name = "Ana", reservationId = "res-1", productoDeLaCita = cafe.id,
+            items = listOf(SavedCartItem(productId = cafe.id, name = "Café", unitPrice = 10000, quantity = 1))))
+        vm.restoreSavedCart(guardados.savedCarts.value.first { it.id == "otra" })
+        assertEquals("res-1", vm.cartState.value.reservationId)
+        assertEquals(null, vm.citaEnOtraCuentaDe(vm.cartState.value))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cita sólo cambió de personas, no se toma como cobrada en otra cuenta`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"La reserva de Ana ahora es de 2 personas.","code":"RESERVATION_PARTY_SIZE_CHANGED"}""")
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals(null, vm.citaEnOtraCuentaDe(vm.cartState.value))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 un rechazo nuevo de la misma venta borra el aviso de otra cuenta`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"Esta cita ya tiene su cuenta #12.","code":"RESERVATION_ORDER_EXISTS"}""")
+        vm.createPayLaterOrder("cli-1")
+        assertEquals("Esta cita ya tiene su cuenta #12.", vm.citaEnOtraCuentaDe(vm.cartState.value)?.motivo)
+
+        // El GERENTE cancela la cuenta #12 y cambia las personas: el siguiente intento ya no dice «otra cuenta» (Codex r4).
+        responde(409, """{"message":"La reserva de Ana ahora es de 2 personas.","code":"RESERVATION_PARTY_SIZE_CHANGED"}""")
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals(null, vm.citaEnOtraCuentaDe(vm.cartState.value))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 un rechazo que no es de la cita deja el aviso de otra cuenta`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"Esta cita ya tiene su cuenta #12.","code":"RESERVATION_ORDER_EXISTS"}""")
+        vm.createPayLaterOrder("cli-1")
+
+        // El GERENTE borra un extra del catálogo: el rechazo nuevo no dice nada de la cita; la cuenta #12 sigue viva (Codex r5).
+        responde(400, """{"message":"Un extra de esta venta ya no existe en el catálogo."}""")
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals("Esta cita ya tiene su cuenta #12.", vm.citaEnOtraCuentaDe(vm.cartState.value)?.motivo)
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 una venta guardada por una version anterior no sabe cual es la clase - se deja sin liga, como antes`() = runTest {
+        every { productsRepository.products } returns MutableStateFlow(listOf(cafe, pan))
+        val vm = createViewModel()
+        guardados.saveCart(SavedCart(id = "viejo", name = "Ana", reservationId = "res-1", items = listOf(
+            SavedCartItem(productId = cafe.id, name = "Café", unitPrice = 10000, quantity = 1),
+            SavedCartItem(productId = pan.id, name = "Pan", unitPrice = 2000, quantity = 1),
+        )))
+        vm.restoreSavedCart(guardados.savedCarts.value.single())
+        vm.setSelectedCustomer("cli-1", "Ana")
+        vm.removeItem(vm.cartState.value.items.first { it.name == "Café" }.id)
+        sinRed()
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertFalse("ligada sin su clase, la llegada reusaría la cuenta (Codex r3 #1 y #2)", JSONObject(enviados.single()).has("reservationId"))
+    }
+
     @Test
     fun `un rechazo con el carrito vacio devuelve la venta completa con su cliente, y la copia se queda`() = runTest {
         val vm = createViewModel()
@@ -329,6 +460,7 @@ class PagarDespuesCarritoTest {
         assertEquals("Ana", deAna.name)
         assertEquals("cli-1", deAna.attachedCustomerId)
         assertEquals(listOf("Café"), deAna.items.map { it.name })
+        assertEquals("dice por qué volvió (hz:0fd37c8c:D1, Codex r2 #2)", "Producto inválido", deAna.motivoPagarDespues)
     }
 
     @Test
