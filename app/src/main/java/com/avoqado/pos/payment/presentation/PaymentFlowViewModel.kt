@@ -8394,7 +8394,7 @@ class PaymentFlowViewModel @Inject constructor(
         // (Codex r4 #4); sin copia (Pedidos, pedidos en línea, una venta que no se guardó) no hay nada que volver a cobrar: se suelta ya
         // (Codex r5 #8: si no, sus marcas se juntaban sin salir nunca).
         charged.requestId?.takeIf { it.isNotBlank() }?.let {
-            if (cart.carritoGuardadoId == null) {
+            if (cartState?.carritoGuardadoId == null) {
                 terminalPaymentService.adoptarCobro(it)
             } else {
                 terminalPaymentService.reconocerCobro(it)
