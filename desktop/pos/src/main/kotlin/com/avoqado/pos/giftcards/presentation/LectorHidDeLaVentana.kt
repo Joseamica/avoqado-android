@@ -47,16 +47,17 @@ fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composab
 }
 
 /**
- * Con un aviso que se quita solo en pantalla, Esc sólo quita avisos (todos) y nunca llega a la ventana. Sin el foco, el Esc caía en la de
+ * Con un aviso que se quita solo en pantalla, cada Esc quita el más reciente y nunca llega a la ventana. Sin el foco, el Esc caía en la de
  * abajo y cerraba «Nombre y notas» con lo escrito (Codex r4 #1); adivinar qué está encima (el foco, la capa de arriba) dejaba otra esquina
- * cada ronda (r5-r7). Si un diálogo se abrió después encima del aviso, el primer Esc quita el aviso y el segundo es del diálogo (parada tras
- * r7, 17-dic: docs/audit/2026-12-17-pistola-con-aviso-y-buscador/direccion.md). Lo atiende el lector de la ventana ANTES que Compose.
+ * cada ronda (r5-r7). Uno por Esc: «Revisa el saldo de la venta» no se va solo y no se lo lleva el Esc de otro aviso (r8 #1). Si un diálogo
+ * se abrió después encima del aviso, el Esc quita el aviso y el siguiente es del diálogo (parada tras r7, 17-dic:
+ * docs/audit/2026-12-17-pistola-con-aviso-y-buscador/direccion.md). Lo atiende el lector de la ventana ANTES que Compose.
  */
 object AvisosPasajeros {
     private val abiertos = mutableListOf<() -> Unit>()
     private var abajo = false          // Esc presionado y todavía sin soltar
     private var ultimoEsc = 0L
-    private var esDelAviso = false     // este Esc quitó avisos: su tipeo, su repetición y su «soltar» tampoco llegan a la ventana
+    private var esDelAviso = false     // este Esc quitó un aviso: su tipeo, su repetición y su «soltar» tampoco llegan a la ventana
     private var tragarTipeo = false
 
     fun atenderEsc(e: java.awt.event.KeyEvent): Boolean {
@@ -64,16 +65,19 @@ object AvisosPasajeros {
         if (if (tipeo) e.keyChar != '\u001b' else e.keyCode != java.awt.event.KeyEvent.VK_ESCAPE) return false
         when (e.id) {
             java.awt.event.KeyEvent.KEY_PRESSED -> {
-                // Sostenido, Windows lo repite sin soltarlo: la repetición de un Esc que quitó avisos cerraba la ventana de abajo (r5 #5).
-                // Si el «soltar» se perdió (cambió de ventana), un Esc 1 s después ya cuenta como nuevo.
+                // Sostenido, Windows lo repite sin soltarlo: la repetición no cierra nada si el Esc quitó un aviso o si llegó uno mientras
+                // (cerraba la ventana de abajo, r5 #5 y r8 #2). Si el «soltar» se perdió (cambió de ventana), un Esc 1 s después es nuevo.
                 val repetido = abajo && e.`when` - ultimoEsc <= REPETICION_MS
                 abajo = true
                 ultimoEsc = e.`when`
-                if (!repetido) {
-                    esDelAviso = abiertos.isNotEmpty()
-                    abiertos.toList().forEach { it() }
+                if (repetido) {
+                    tragarTipeo = esDelAviso || abiertos.isNotEmpty()
+                    return tragarTipeo
                 }
+                val aviso = abiertos.lastOrNull()
+                esDelAviso = aviso != null
                 tragarTipeo = esDelAviso
+                aviso?.invoke()
                 return esDelAviso
             }
             java.awt.event.KeyEvent.KEY_TYPED -> return tragarTipeo.also { tragarTipeo = false }

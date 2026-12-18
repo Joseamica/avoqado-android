@@ -243,27 +243,71 @@ class PistolaEnBuscarEnLaEscenaTest {
         } finally { escena?.close() }
     }
 
-    /** Codex r7 #2: dos avisos que salen en el mismo cuadro («¡Combo agregado!» y «Descuento»): un Esc los quita y la ventana se queda. */
-    @Test fun `P1 dos avisos que salen juntos se van con un Esc y la ventana de abajo se queda`() {
+    /** Codex r7 #2: dos avisos que salen en el mismo cuadro («¡Combo agregado!» y «Descuento»): cada Esc quita uno y la ventana se queda. */
+    @Test fun `P1 dos avisos que salen juntos se van de uno en uno y la ventana de abajo se queda`() {
         var notas by mutableStateOf(true)
         var avisos by mutableStateOf(false)
         var combo by mutableStateOf(true)
         var descuento by mutableStateOf(true)
-        var escena: ImageComposeScene? = null
-        try {
-            escena = ImageComposeScene(600, 300, Density(1f)) {
-                MaterialTheme {
-                    if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
-                    if (avisos && combo) VentanaDeAviso(pasajero = true, alCerrar = { combo = false }) { Text("¡Combo agregado!") }
-                    if (avisos && descuento) VentanaDeAviso(pasajero = true, alCerrar = { descuento = false }) { Text("Se quitó el descuento del cliente") }
-                }
+        val escena = ImageComposeScene(600, 300, Density(1f)) {
+            MaterialTheme {
+                if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
+                if (avisos && combo) VentanaDeAviso(pasajero = true, alCerrar = { combo = false }) { Text("¡Combo agregado!") }
+                if (avisos && descuento) VentanaDeAviso(pasajero = true, alCerrar = { descuento = false }) { Text("Se quitó el descuento del cliente") }
             }
+        }
+        try {
             repeat(3) { escena.cuadro() }
             avisos = true
             repeat(3) { escena.cuadro() }
             esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(1 to true, listOf(combo, descuento).count { it } to notas, "(avisos que siguen, «Nombre y notas» abierta)")
+            ms += 2_000
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
             assertEquals(Triple(false, false, true), Triple(combo, descuento, notas), "(combo, descuento, «Nombre y notas»)")
-        } finally { escena?.close() }
+        } finally { escena.close() }
+    }
+
+    /** Codex r8 #1: «Revisa el saldo de la venta» (dinero, no se va solo) y luego «Reintentando la comanda»: Esc quita sólo el de la comanda. */
+    @Test fun `P1 Esc quita solo el aviso mas reciente y el del saldo se queda`() {
+        var saldo by mutableStateOf(true)
+        var comanda by mutableStateOf(false)
+        val escena = ImageComposeScene(600, 300, Density(1f)) {
+            MaterialTheme {
+                if (saldo) VentanaDeAviso(pasajero = true, alCerrar = { saldo = false }) { Text("Revisa el saldo de la venta") }
+                if (comanda) VentanaDeAviso(pasajero = true, alCerrar = { comanda = false }) { Text("Reintentando la comanda") }
+            }
+        }
+        try {
+            repeat(3) { escena.cuadro() }
+            comanda = true
+            repeat(3) { escena.cuadro() }
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(true to false, saldo to comanda, "(saldo, comanda)")
+        } finally { escena.close() }
+    }
+
+    /** Codex r8 #2: con el Esc sostenido llega un aviso; la repetición ya no cierra «Descuentos». */
+    @Test fun `P1 un aviso que llega con el Esc sostenido frena la repeticion`() {
+        var descuentos by mutableStateOf(true)
+        var motivo by mutableStateOf(true)
+        var avisoAbierto by mutableStateOf(false)
+        val escena = ImageComposeScene(600, 300, Density(1f)) {
+            MaterialTheme {
+                if (descuentos) androidx.compose.ui.window.Dialog(onDismissRequest = { descuentos = false }) { Text("Descuentos") }
+                if (motivo) androidx.compose.ui.window.Dialog(onDismissRequest = { motivo = false }) { Text("Motivo del descuento") }
+                if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("No salió la comanda de: Cocina") }
+            }
+        }
+        try {
+            repeat(3) { escena.cuadro() }
+            esc(escena, KeyEvent.KEY_PRESSED)
+            assertEquals(false, motivo, "el primer Esc es de «Motivo del descuento»")
+            avisoAbierto = true
+            repeat(3) { escena.cuadro() }
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(true to true, descuentos to avisoAbierto, "(«Descuentos» abierta, aviso abierto)")
+        } finally { escena.close() }
     }
 
     /** Codex r6 #2: el aviso llegó con «Motivo» abierto; al cerrarse «Motivo» el foco vuelve a «Descuentos», pero el aviso sigue encima. */
