@@ -357,7 +357,15 @@ class PagarDespuesCarritoTest {
         assertTrue(fila.filas.value.isEmpty())
         assertEquals("«¿Vaciar carrito?» no dirá «SIN cobro» (Codex r2 #3)",
             com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta("res-1", "Esta cita ya tiene su cuenta #12."),
-            vm.citaEnOtraCuenta.value)
+            vm.citaEnOtraCuentaDe(vm.cartState.value))
+
+        // Codex r3 #3: otra venta con la MISMA reserva (un carrito restaurado) no hereda el aviso.
+        vm.clearCart()
+        guardados.saveCart(SavedCart(id = "otra", name = "Ana", reservationId = "res-1", productoDeLaCita = cafe.id,
+            items = listOf(SavedCartItem(productId = cafe.id, name = "Café", unitPrice = 10000, quantity = 1))))
+        vm.restoreSavedCart(guardados.savedCarts.value.first { it.id == "otra" })
+        assertEquals("res-1", vm.cartState.value.reservationId)
+        assertEquals(null, vm.citaEnOtraCuentaDe(vm.cartState.value))
     }
 
     @Test
@@ -367,23 +375,25 @@ class PagarDespuesCarritoTest {
 
         vm.createPayLaterOrder("cli-1")
 
-        assertEquals(null, vm.citaEnOtraCuenta.value)
+        assertEquals(null, vm.citaEnOtraCuentaDe(vm.cartState.value))
     }
 
     @Test
-    fun `hz0fd37c8c-D1 un carrito guardado por una version anterior reconoce su clase - quitarla suelta la reserva`() = runTest {
-        every { productsRepository.products } returns MutableStateFlow(listOf(cafe.copy(type = "CLASS"), pan))
+    fun `hz0fd37c8c-D1 una venta guardada por una version anterior no sabe cual es la clase - se deja sin liga, como antes`() = runTest {
+        every { productsRepository.products } returns MutableStateFlow(listOf(cafe, pan))
         val vm = createViewModel()
         guardados.saveCart(SavedCart(id = "viejo", name = "Ana", reservationId = "res-1", items = listOf(
             SavedCartItem(productId = cafe.id, name = "Café", unitPrice = 10000, quantity = 1),
             SavedCartItem(productId = pan.id, name = "Pan", unitPrice = 2000, quantity = 1),
         )))
         vm.restoreSavedCart(guardados.savedCarts.value.single())
-        assertEquals("res-1", vm.cartState.value.reservationId)
-
+        vm.setSelectedCustomer("cli-1", "Ana")
         vm.removeItem(vm.cartState.value.items.first { it.name == "Café" }.id)
+        sinRed()
 
-        assertEquals(null, vm.cartState.value.reservationId)
+        vm.createPayLaterOrder("cli-1")
+
+        assertFalse("ligada sin su clase, la llegada reusaría la cuenta (Codex r3 #1 y #2)", JSONObject(enviados.single()).has("reservationId"))
     }
 
     @Test

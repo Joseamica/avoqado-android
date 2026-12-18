@@ -4524,12 +4524,7 @@ class CartViewModel @Inject constructor(
             orderNote = savedCart.orderNote,
             orderTaxPercent = null,
             reservationId = savedCart.reservationId,
-            // hz:0fd37c8c:D1 (Codex r2 #1): un carrito guardado antes de hz:539f3754:D1 trae la reserva sin decir cuál renglón es la
-            // clase; si hay un solo producto de tipo clase, es ése (así quitarla también suelta la reserva). Si no, como antes.
-            productoDeLaCita = savedCart.reservationId?.let {
-                savedCart.productoDeLaCita ?: productsRepository.products.value.filter { it.type == "CLASS" }.map { it.id }.toSet()
-                    .let { clases -> savedCart.items.mapNotNull { it.productId }.distinct().filter { it in clases }.singleOrNull() }
-            },
+            productoDeLaCita = savedCart.productoDeLaCita.takeIf { savedCart.reservationId != null },
             personasDeLaCita = savedCart.personasDeLaCita.takeIf { savedCart.reservationId != null },
             carritoGuardadoId = savedCart.id,
             vinoDeCarritoGuardado = true,
@@ -4877,8 +4872,11 @@ class CartViewModel @Inject constructor(
 
             // El MISMO pedido que el cobro (`pedidoDelAlta`, el de `PaymentFlowViewModel.buildOrderRequest`): una copia aparte dejaba
             // «pagar después» cobrando el combo a precio de lista, y sin la reserva de la clase, que así no tenía las protecciones de la
-            // cita y su llegada podía abrir otra cuenta con la misma clase (hz:0fd37c8c:D1).
-            val request = venta.pedidoDelAlta(totalCents = venta.totalCents, paymentMethod = "PAY_LATER", splitType = "FULLPAYMENT")
+            // cita y su llegada podía abrir otra cuenta con la misma clase (hz:0fd37c8c:D1). La reserva viaja sólo si el carrito sabe cuál
+            // renglón es la clase (Codex r3 #1 y #2): una venta guardada por una versión anterior no lo sabe y se deja sin liga, como antes;
+            // ligada, quitarle la clase dejaría la cuenta de la cita sin ella.
+            val request = venta.copy(reservationId = venta.reservationId.takeIf { venta.productoDeLaCita != null })
+                .pedidoDelAlta(totalCents = venta.totalCents, paymentMethod = "PAY_LATER", splitType = "FULLPAYMENT")
             if (!OrderRepository.hasProductItems(request)) {
                 return ResultadoPagarDespues.Error("No hay productos válidos para crear la orden")
             }
@@ -5136,13 +5134,17 @@ class CartViewModel @Inject constructor(
      * hz:0fd37c8c:D1 (Codex r2 #3): la cita que «Pagar después» supo que se cobra en otra cuenta. «¿Vaciar carrito?» la usa como la del
      * cobro (`PaymentFlowViewModel.citaEnOtraCuenta`): no dice que la clase queda SIN cobro. Sólo cuenta para su misma reserva.
      */
-    private val _citaEnOtraCuenta = MutableStateFlow<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?>(null)
-    val citaEnOtraCuenta: StateFlow<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?> = _citaEnOtraCuenta.asStateFlow()
+    private val _citaEnOtraCuenta = MutableStateFlow<Pair<String, com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta>?>(null)
+
+    /** El aviso, sólo si es de ESTA venta (Codex r3 #3): otra venta con la misma reserva (otra inscripción, un carrito restaurado) no lo hereda. */
+    fun citaEnOtraCuentaDe(venta: CartState): com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta? =
+        _citaEnOtraCuenta.value?.takeIf { it.first == venta.identidadDeVenta }?.second
 
     private fun recordarCitaEnOtraCuenta(s: VentaSeparada, d: DesenlacePagarDespues.Rechazada) {
         val reserva = s.venta.reservationId?.takeIf { it.isNotBlank() } ?: return
         if (com.avoqado.pos.payment.presentation.PaymentFlowViewModel.seCobraEnOtraCuenta(d.codigo)) {
-            _citaEnOtraCuenta.value = com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta(reserva, d.mensaje)
+            _citaEnOtraCuenta.value =
+                s.venta.identidadDeVenta to com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta(reserva, d.mensaje)
         }
     }
 
