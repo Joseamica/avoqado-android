@@ -672,6 +672,7 @@ fun CheckoutScreen(
         // que no preguntó: lo que pide motivo y no lo trae se pide aquí, antes de fotografiar el carrito. Mesas tiene su propio flujo.
         if (!isTablePaying && faltaMotivo { proceedToPayment() }) return
         cartViewModel.bloqueoDeEntrega()?.let { savedCartError = it; return }
+        if (!isTablePaying) cartViewModel.bloqueoPorMembresia()?.let { savedCartError = it; return }
         // D1 (26-oct): la primera parte de esta venta se guardó sin red; el resto se cobra en la MISMA venta cuando suba.
         if (!isTablePaying && cartViewModel.detenerCobroPorParteEnEspera()) return
         // Regla 11 (vales) y tablero D3 (venta normal): una venta a medio cobrar sólo se cobra por su saldo; el carrito dice

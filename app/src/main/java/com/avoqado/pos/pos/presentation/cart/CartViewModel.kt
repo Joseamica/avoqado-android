@@ -790,6 +790,7 @@ const val AVISO_COBRO_ABIERTO = "Se abrió el cobro: eso no entró a la venta. P
 const val PAGAR_DESPUES_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Quita el cupón o espera la conexión para dejar esta cuenta abierta."
 const val PAGAR_DESPUES_PREMIO_SIN_RED = "Sin conexión: el premio de sellos necesita internet. Quita el premio o espera la red."
 const val PAQUETES_NO_PAGAR_DESPUES = "Los paquetes se cobran en el momento: no se pueden dejar para pagar después."
+const val MEMBRESIA_SIN_PERMISO_DE_VENDER = "Tu puesto no puede vender membresías: quítala del carrito o pide a quien pueda que la cobre."
 /** hz:e0b12f00:D2: el «Descuento de la cuenta» deja los productos en $0 y quien cobra no puede dar cortesías. */
 const val CORTESIA_NO_PAGAR_DESPUES =
     "Este descuento deja la cuenta en \$0: es una cortesía. Cóbrala para que un gerente la autorice con su PIN, o quita el descuento."
@@ -5194,6 +5195,14 @@ class CartViewModel @Inject constructor(
     fun bloqueoDeEntrega(): String? = com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.reservas(secureStorage.giftCardRequestsJson)
         .takeIf { rows -> rows.any { it.venueId == secureStorage.venueId } }
         ?.let { com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NO_SE_PUDO_RECUPERAR }
+
+    /**
+     * hz:1c2e2347:D2 (Codex r2): una membresía en el carrito sin `creditPacks:sell` (un carrito guardado por otra persona, o que siguió
+     * tras «Cambiar usuario») no llega al cobro: se cobraría y su entrega (`credit-packs/:packId/sell`) quedaría por revisar.
+     */
+    fun bloqueoPorMembresia(): String? = MEMBRESIA_SIN_PERMISO_DE_VENDER.takeIf {
+        hasCreditPack && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canVenderPaquetes
+    }
 
     fun getCartForPayment(): CartState = _cartState.value
 }
