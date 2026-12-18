@@ -712,8 +712,29 @@ class SecureStorage @Inject constructor(
      * hasta el «Entendido» de ESE cobro: la venta siguiente, o reabrir la app, ya no lo callan.
      */
     @Synchronized
-    fun persistCobroQueSiPaso(requestId: String, orderId: String?, contextJson: String, cobradoEn: Long): Boolean =
-        escribirPendientes { PendientesDeTarjeta.agregar(it, requestId, orderId, contextJson, cobrado = true, cobradoEn = cobradoEn) }
+    fun persistCobroQueSiPaso(requestId: String, orderId: String?, contextJson: String, cobradoEn: Long): Boolean {
+        // 🔴 hz:83064746:D5: si era una venta de mostrador, en el MISMO commit queda «esta venta ya la pagó una tarjeta». No hay instante
+        // en que el aparato sepa del cobro y la venta se pueda cobrar otra vez, aunque la app muera aquí.
+        val venta = PendientesDeTarjeta.ventaDe(contextJson)
+        return escribirPendientes(ademas = { editor ->
+            venta?.let {
+                editor.putString(KEY_VENTAS_COBRADAS_CON_TARJETA, com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.anotar(
+                    ventasCobradasConTarjetaJson, requestId, it, PendientesDeTarjeta.creadoEn(contextJson) ?: cobradoEn))
+            }
+        }) { PendientesDeTarjeta.agregar(it, requestId, orderId, contextJson, cobrado = true, cobradoEn = cobradoEn) }
+    }
+
+    /**
+     * hz:83064746:D5: [com.avoqado.pos.payment.domain.VentasCobradasConTarjeta]. En `commit()` y **NO se limpia en `clearSession`**:
+     * una venta pagada sigue pagada aunque entre otra persona.
+     */
+    val ventasCobradasConTarjetaJson: String?
+        @Synchronized get() = prefs.getString(KEY_VENTAS_COBRADAS_CON_TARJETA, null)
+
+    /** hz:83064746:D5: su propio cobro ya aplicó ese pago a la venta. */
+    @Synchronized
+    fun olvidarVentaCobrada(requestId: String): Boolean = prefs.edit().putString(KEY_VENTAS_COBRADAS_CON_TARJETA,
+        com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.quitar(ventasCobradasConTarjetaJson, requestId)).commit()
 
     @Synchronized
     fun removePendingCardCharge(requestId: String) {
@@ -1536,6 +1557,7 @@ class SecureStorage @Inject constructor(
         private const val KEY_PENDING_CARD_CHARGE = "pendingCardChargeRequestId"
         private const val KEY_PENDING_CARD_CHARGE_CONTEXT = "pendingCardChargeContext"
         private const val KEY_PENDING_CARD_CHARGES = "pendingCardCharges"
+        private const val KEY_VENTAS_COBRADAS_CON_TARJETA = "ventasCobradasConTarjeta"
         private const val KEY_FOLIOS_COBRADOS_CON_TARJETA = "foliosCobradosConTarjeta"
         private const val KEY_CUENTAS_COBRADAS_AQUI = "cuentasCobradasAqui"
         /** M-10: el último blob de la lista que no se pudo leer, tal cual, para conciliar. No lo borra `clearSession`. */

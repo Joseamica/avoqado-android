@@ -737,7 +737,19 @@ sealed interface Restauracion {
     data object YaDejadaParaDespues : Restauracion
     /** D9: con el cobro abierto no se sustituye la venta que se cobra. */
     data object CobroAbierto : Restauracion
+    /** hz:83064746:D5: un cobro con tarjeta de este carrito, que salió a las [en], SÍ pasó. Ni confirmando. */
+    data class YaCobrado(val en: Long) : Restauracion
 }
+
+/** hz:83064746:D5: el cobro con tarjeta de este carrito, que salió a las [en], sí pasó (aprobado tarde). */
+fun textoYaCobrado(en: Long): String =
+    "Este carrito ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscalo en Ventas. Si falta cobrar una parte, cóbrala desde Pedidos."
+
+/** hz:83064746:D5: lo mismo, con la venta en pantalla: la salida para lo que se agregó después es vaciar y empezar otra venta. */
+fun textoVentaYaCobrada(en: Long): String = "Esta venta ya se cobró con tarjeta el ${horaDelCobro(en)}. Búscala en Ventas y, si falta " +
+    "una parte, cóbrala desde Pedidos. Si agregaste productos después, vacía el carrito y vuelve a ponerlos."
+
+fun horaDelCobro(en: Long): String = java.text.SimpleDateFormat("d 'de' MMMM 'a las' HH:mm", java.util.Locale("es", "MX")).format(java.util.Date(en))
 
 /** Mismo texto en iOS (`AreaTicketCartError.noPagarDespues`). */
 const val VALES_NO_PAGAR_DESPUES = "Los vales se cobran en la caja: no se pueden dejar para pagar después."
@@ -1069,6 +1081,8 @@ class CartViewModel @Inject constructor(
     private val tableServiceRepository: com.avoqado.pos.tables.data.TableServiceRepository? = null,
     /** D39 (atajo): la cuenta que se abre en Más › Pedidos con «Recompensas». Default para las pruebas que no lo usan. */
     private val puertaDeRecompensas: PuertaDeRecompensas? = null,
+    /** hz:83064746:D5: a quién preguntarle por un cobro con tarjeta en duda. Default para las pruebas que no lo usan. */
+    private val terminalPaymentService: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
 ) : ViewModel() {
 
     /**
@@ -2019,18 +2033,22 @@ class CartViewModel @Inject constructor(
     }
 
     private fun defaultCartState(): CartState {
+        val (id, nombre) = vendedorDeLaSesion()
+        return CartState(
+            selectedStaffId = id,
+            selectedStaffName = nombre,
+            nacioEnEstaCaja = true,   // Codex código POS r8 #2: la ÚNICA venta nueva; todo lo demás es «restaurado»
+        )
+    }
+
+    /** Quien vende en una venta nueva: el elegido en esta sucursal o, si no hay, quien entró. */
+    private fun vendedorDeLaSesion(): Pair<String, String> {
         val loggedInStaffName = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName)
             .joinToString(" ")
             .trim()
             .ifEmpty { secureStorage.userEmail ?: "Staff" }
-        val storedStaffId = secureStorage.selectedStaffIdForCurrentVenue
-        val storedStaffName = secureStorage.selectedStaffNameForCurrentVenue
-
-        return CartState(
-            selectedStaffId = storedStaffId ?: secureStorage.userId.orEmpty(),
-            selectedStaffName = storedStaffName ?: loggedInStaffName,
-            nacioEnEstaCaja = true,   // Codex código POS r8 #2: la ÚNICA venta nueva; todo lo demás es «restaurado»
-        )
+        return (secureStorage.selectedStaffIdForCurrentVenue ?: secureStorage.userId.orEmpty()) to
+            (secureStorage.selectedStaffNameForCurrentVenue ?: loggedInStaffName)
     }
 
     fun fetchStaff() {
@@ -2935,7 +2953,9 @@ class CartViewModel @Inject constructor(
             cobroIniciadoEn = savedCartsRepository.savedCarts.value.firstOrNull { it.id == state.carritoGuardadoId }?.cobroIniciadoEn
                 ?: System.currentTimeMillis().takeIf {
                     secureStorage.venueId?.let { v -> lineasDeValeEnPantalla()?.let { secureStorage.mercanciaDeValeEnDuda(v, it) } } == true
-                },
+                }
+                // hz:83064746:D5: se guarda con un cobro con tarjeta de esta venta todavía en duda.
+                ?: com.avoqado.pos.payment.domain.PendientesDeTarjeta.enDudaDesde(secureStorage.pendingCardChargesJson, state.llaveParaLaMaquina),
             items = state.items.map { item ->
                 SavedCartItem(
                     lineId = item.id,
@@ -3154,6 +3174,8 @@ class CartViewModel @Inject constructor(
         saldoDelServidor: Boolean = false,
         /** hz:08ce1314:D1: las personas que faltan si se cobró una de «Partes iguales». */
         personasQueFaltan: Int? = null,
+        /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este pago; su venta se suelta al retirar la copia. */
+        cobrosConTarjeta: List<String> = emptyList(),
     ): CobroAplicado = delCobro {
         // 🔴 Se fotografía ANTES de tocar nada: cerrar la venta borra la validación,
         // el código y el staff, y la captura corre después. Ver [ReferralPendiente].
@@ -3162,10 +3184,16 @@ class CartViewModel @Inject constructor(
         val vinoDeGuardado = _cartState.value.vinoDeCarritoGuardado
         val conTarjeta = _cartState.value.intentoConTarjeta
         val nacioAqui = _cartState.value.nacioEnEstaCaja   // Codex código POS r8 #2: el saldo de una venta restaurada sigue siendo restaurado
+        val llaveOriginal = _cartState.value.llaveDeLaMaquina // hz:83064746:D5: el saldo es la misma venta para la tarjeta y la máquina
+        // hz:83064746:D6 (Codex r3 #6): y conserva a su vendedor, aunque entretanto haya entrado otra sesión (tu propio PIN).
+        val vendedorOriginal = _cartState.value.selectedStaffId
+        val nombreDelVendedor = _cartState.value.selectedStaffName
         // El recibo retira su copia; una respuesta tardía no puede tocar la venta siguiente.
-        carritoGuardadoDelCobro?.let {
-            if (!savedCartsRepository.deleteCart(it)) Log.w("🛒", "No se confirmó el retiro de la copia marcada $it")
-        }
+        val copiaRetirada = carritoGuardadoDelCobro?.let { savedCartsRepository.deleteCart(it) } ?: true
+        if (!copiaRetirada) Log.w("🛒", "No se confirmó el retiro de la copia marcada $carritoGuardadoDelCobro")
+        // 🔴 DINERO. hz:83064746:D5 (Codex r4 #4): la venta deja de constar «ya pagada con tarjeta» (y su saldo se puede cobrar) sólo
+        // con su copia guardada ya retirada. Si el disco no la retiró, la copia y su saldo siguen frenados: es la misma venta, ya pagada.
+        if (copiaRetirada) cobrosConTarjeta.forEach { terminalPaymentService?.adoptarCobro(it) }
         val esLaMismaVenta = identidadDeVentaDelCobro?.let { it == identidadOriginal }
             ?: (carritoGuardadoDelCobro == _cartState.value.carritoGuardadoId)
         if (!esLaMismaVenta) {
@@ -3212,7 +3240,7 @@ class CartViewModel @Inject constructor(
                 // un descuento fijo de toda la cuenta se quedaría entero en los renglones que quedan.
                 if (remainingBalanceCents > 0 && _cartState.value.totalCents != remainingBalanceCents) {
                     clearCart()
-                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui) }
+                    _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor) }
                     addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 }
                 RamaCobro.RENGLONES_PAGADOS
@@ -3220,7 +3248,7 @@ class CartViewModel @Inject constructor(
             remainingBalanceCents > 0 -> {
                 // El cliente sobrevive: `clearCart()` no lo toca, a propósito.
                 clearCart()
-                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, restoDeLaDivision = restoDeLaDivision) }
+                _cartState.update { it.copy(identidadDeVenta = identidadOriginal, creacionIncierta = creacionOriginal, vinoDeCarritoGuardado = vinoDeGuardado, intentoConTarjeta = conTarjeta, nacioEnEstaCaja = nacioAqui, llaveDeLaMaquina = llaveOriginal, selectedStaffId = vendedorOriginal, selectedStaffName = nombreDelVendedor, restoDeLaDivision = restoDeLaDivision) }
                 addCustomAmount(name = "Saldo pendiente", amountCents = remainingBalanceCents)
                 RamaCobro.QUEDA_SALDO
             }
@@ -3233,7 +3261,10 @@ class CartViewModel @Inject constructor(
         val ventaTerminada = remainingBalanceCents <= 0 && _cartState.value.isEmpty
         if (ventaTerminada) {
             if (_cartState.value.identidadDeVenta == identidadOriginal) {
-                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString()) }
+                // hz:83064746:D5: la venta siguiente es otra también para la tarjeta y la máquina. D6 (Codex r4 #6): y la vende quien
+                // entró, como una venta nueva; el vendedor conservado era de la venta que ya terminó (pagada por producto).
+                val (id, nombre) = vendedorDeLaSesion()
+                _cartState.update { it.copy(identidadDeVenta = UUID.randomUUID().toString(), llaveDeLaMaquina = null, selectedStaffId = id, selectedStaffName = nombre) }
             }
             // 🔴 Arrastrar al cliente a la venta siguiente es PEOR que perderlo:
             // perderlo deja un dato faltante; arrastrarlo atribuye lealtad, CFDI e
@@ -4350,8 +4381,61 @@ class CartViewModel @Inject constructor(
     fun prepararCobroDelCarritoGuardado(): Boolean =
         _cartState.value.carritoGuardadoId?.let { savedCartsRepository.marcarCobroIniciado(it) } ?: true
 
+    /** hz:83064746:D5: a qué hora salió el cobro con tarjeta que ya pagó algo de este carrito (aprobado tarde). null = se puede cobrar. */
+    fun yaCobradoConTarjeta(): Long? = cobradaEn(_cartState.value.llaveParaLaMaquina)
+
+    /** La de la copia guardada: su venta es la misma en cada restauración ([llaveDe]). */
+    fun yaCobradoConTarjeta(copia: SavedCart): Long? = cobradaEn(llaveDe(copia))
+
+    private fun cobradaEn(venta: String): Long? = terminalPaymentService?.takeIf { it.ventaYaCobrada(venta) }?.ventaCobradaEn(venta)
+
+    /** Por qué no se puede cobrar (ni dejar para después) la venta en pantalla, y qué hacer; null = sí se puede. */
+    fun avisoDeYaCobrado(): String? = yaCobradoConTarjeta()?.let(::textoVentaYaCobrada)
+
+    /**
+     * hz:83064746:D6: con tu PROPIO PIN la pantalla ya no se rehace, pero sigue valiendo «al entrar alguien, vende él» (D66): sin venta a
+     * medias, «Vendiendo» vuelve a ser quien entró. La venta a medias conserva al vendedor que se le eligió (también su saldo, en
+     * [aplicarCobroConfirmado]), y la siguiente ya es de quien entró (Codex r3 #6: volverlo a elegir lo heredaba la siguiente).
+     */
+    fun venderComoLaSesion() {
+        if (!_cartState.value.isEmpty || hayVentaAMedias() || cobroAbierto) return
+        val (id, nombre) = vendedorDeLaSesion()
+        _cartState.update { it.copy(selectedStaffId = id, selectedStaffName = nombre) }
+    }
+
+    /** hz:83064746:D5: la tarjeta de esta venta sigue sin respuesta: antes de abrir otro cobro se pregunta ([revisarCobroEnDuda]). */
+    fun tieneCobroEnDuda(): Boolean = terminalPaymentService?.hayDudaDe(_cartState.value.llaveParaLaMaquina) == true
+
+    /**
+     * Pregunta y espera hasta 5 s; después la consulta sigue sola y su respuesta queda guardada. Sin respuesta la caja deja cobrar, como
+     * siempre: la cajera ya vio «¿Se cobró esta venta?» al salir de ese cobro.
+     */
+    suspend fun revisarCobroEnDuda() {
+        val consulta = preguntarPor(setOf(_cartState.value.llaveParaLaMaquina))
+        kotlinx.coroutines.withTimeoutOrNull(5_000) { consulta.join() }
+    }
+
+    private val _revisionDeTarjetas = MutableStateFlow(0)
+    /** Sube cada vez que termina una revisión de cobros en duda: «Carritos guardados» vuelve a leer cuáles ya se cobraron. */
+    val revisionDeTarjetas: StateFlow<Int> = _revisionDeTarjetas.asStateFlow()
+
+    /** Al abrir «Carritos guardados»: el que la tarjeta ya pagó lo dice en su tarjeta sin que nadie toque nada. */
+    fun revisarCarritosEnDuda() {
+        preguntarPor(savedCarts.value.map(::llaveDe).toSet())
+    }
+
+    private fun preguntarPor(ventas: Set<String>) = viewModelScope.launch {
+        terminalPaymentService?.revisarDudasDe(ventas)
+        _revisionDeTarjetas.update { it + 1 }
+    }
+
+    /** La venta de una copia guardada: la misma en cada restauración (la máquina de efectivo y la tarjeta la usan igual). */
+    private fun llaveDe(copia: SavedCart) = copia.llaveDeLaMaquina ?: "carrito:${copia.id}"
+
     fun restoreSavedCart(savedCart: SavedCart, confirmado: Boolean = false): Restauracion {
         if (cobroLoImpide()) return Restauracion.CobroAbierto
+        // 🔴 hz:83064746:D5: una tarjeta ya pagó esta venta (aprobada tarde). Ni confirmando: sería un doble cargo.
+        yaCobradoConTarjeta(savedCart)?.let { return Restauracion.YaCobrado(it) }
         // 27-oct (Codex A-5): la copia de una cuenta de «Pagar después» viva no se vende otra vez, ni confirmando: el cobro
         // normal crearía otra venta por la misma mercancía (la llave sólo protege otro «Pagar después»).
         if (savedCart.pagarDespuesSinDesenlace || payLaterQueue?.copiaLigada(savedCart.id) == true) {
@@ -4444,7 +4528,7 @@ class CartViewModel @Inject constructor(
             autorizacionDelDescuento = savedCart.autorizacionDelDescuento,
             descuentosDeClienteQuitados = savedCart.descuentosDeClienteQuitados,
             // Codex código r1 #2: la misma venta para la máquina en cada restauración (un cobro en duda sigue frenando la tarjeta).
-            llaveDeLaMaquina = savedCart.llaveDeLaMaquina ?: "carrito:${savedCart.id}",
+            llaveDeLaMaquina = llaveDe(savedCart),
             intentoConTarjeta = savedCart.intentoConTarjeta,
         )
         // D13 (IVA por producto, plan 7a): «Agregar impuesto» ya no existe — en México el precio ya trae el IVA (LFPC 7 Bis).
@@ -4755,11 +4839,17 @@ class CartViewModel @Inject constructor(
         // Sin el ámbar: el diálogo de «Pagar después» ya dice el rechazo (Codex r2 #11: eran dos avisos).
         if (cobroLoImpide(avisar = false)) return ResultadoPagarDespues.Error(AVISO_COBRO_ABIERTO)
         bloqueoDeEntrega()?.let { return ResultadoPagarDespues.Error(it) }
+        // 🔴 hz:83064746:D5: dejarla para después abriría otra cuenta por lo que una tarjeta ya pagó.
+        avisoDeYaCobrado()?.let { return ResultadoPagarDespues.Error(it) }
         val cliente = _selectedCustomer.value?.takeIf { it.id == customerId } ?: SelectedCustomer(customerId, "Cliente")
         _pagarDespuesEnCurso.value = EnvioPagarDespues(cliente.name, _cartState.value.sinCombo().totalCents, deUsarPuntos = atajoEnCurso)
         try {
             // Como el cobro (`hayConsultasDeCodigo`): lo leído antes del toque entra ANTES de capturar la venta.
             consultasDeCodigo.first { it == 0 }
+            // 🔴 hz:83064746:D5 (Codex r3 #1): como «Cobrar», con la tarjeta de esta venta sin respuesta se le pregunta primero al SERVIDOR
+            // (hasta 5 s) y se vuelve a mirar justo antes de capturarla: una aprobación que llegó mientras tanto también la frena.
+            if (tieneCobroEnDuda()) revisarCobroEnDuda()
+            avisoDeYaCobrado()?.let { return ResultadoPagarDespues.Error(it) }
             pagarDespuesTomoLaFoto = true
             // Fase 2 (hz:ca384958:D3, r5 #5): el premio combo se usa al cobrar. «Pagar después» y «Usar puntos» deciden, mandan y
             // comparan con la venta sin él (el premio sigue en la tarjeta del cliente); un premio de una parte, como hoy.
@@ -4842,6 +4932,9 @@ class CartViewModel @Inject constructor(
             _pagarDespuesEnCurso.value = EnvioPagarDespues(cliente.name, venta.totalCents, deUsarPuntos = atajoEnCurso)
             // Codex A-5: la copia guardada lleva la llave y la marca de cobro iniciado ANTES de mandar nada. Con premio (sin fila
             // que la ligue) la marca además es vinculante hasta conocer el desenlace (Codex r2 #5).
+            // 🔴 hz:83064746:D5 (Codex r6 #1): justo antes de mandar se vuelve a mirar: una aprobación que llegó mientras se armaba la
+            // cuenta también la frena.
+            cobradaEn(venta.llaveParaLaMaquina)?.let { return ResultadoPagarDespues.Error(textoVentaYaCobrada(it)) }
             val copia = venta.carritoGuardadoId
             if (copia != null && !savedCartsRepository.prepararPagarDespues(copia, llave, vinculante = sinFila)) {
                 return ResultadoPagarDespues.Error(PAGAR_DESPUES_NO_SE_GUARDO)

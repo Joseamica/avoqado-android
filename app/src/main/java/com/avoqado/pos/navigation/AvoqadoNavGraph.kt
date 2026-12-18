@@ -222,7 +222,7 @@ fun AvoqadoNavGraph(
                         payLaterReviewCount = payLaterReviewCount,
                         reservationIssueCount = reservationIssueCount,
                         q15HistoryUnavailable = q15HistoryUnavailable,
-                        onTabsShouldRefresh = { appState.refreshTabs() },
+                        onTabsShouldRefresh = { appState.refreshTabsSiCambio() },
                     )
                 }
             }

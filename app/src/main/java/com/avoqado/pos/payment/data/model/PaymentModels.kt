@@ -198,6 +198,8 @@ sealed class PaymentFlowState {
         val soloVolverAlCarrito: Boolean = false,
         /** Fase 2 (fix round 1 #1): la venta no se puede cobrar con este cuerpo: no hay «Reintentar», sólo «Cancelar». */
         val sinReintentar: Boolean = false,
+        /** hz:83064746:D5: el título, si no es el de su [source] (p. ej. «Esta venta ya se cobró» en vez de «No se cobró»). */
+        val titulo: String? = null,
     ) : PaymentFlowState()
 
     /**
