@@ -549,7 +549,7 @@ class AppState @Inject constructor(
     fun anotarCarritoDeCobrar(duenio: Any, guardar: () -> String?) { carritoDeCobrar = duenio to guardar }
 
     /** La pantalla que se desmonta (cambio de modo, de terminal…) suelta SU carrito, nunca el que ya anotó la nueva (Codex r2 #1). */
-    fun soltarCarritoDeCobrar(duenio: Any?) { if (duenio != null && carritoDeCobrar?.first === duenio) carritoDeCobrar = null }
+    fun soltarCarritoDeCobrar(duenio: Any?) { if (duenio != null && carritoDeCobrar?.first == duenio) carritoDeCobrar = null }
 
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()

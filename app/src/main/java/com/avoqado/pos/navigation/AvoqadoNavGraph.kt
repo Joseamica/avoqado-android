@@ -598,9 +598,11 @@ private fun MainScaffold(
     }
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
-    // Girar la tablet recrea la Activity pero el carrito sigue vivo: ahí no se suelta (Codex r3 #1; igual que CheckoutScreen).
+    // La marca de ESTA pantalla: sobrevive al giro (el carrito también) y cambia con otro modo, terminal o persona (Codex r3 #1, r4 #1).
+    // Girar la tablet recrea la Activity pero el carrito sigue vivo: ahí no se suelta (igual que CheckoutScreen).
+    val pantallaDelCarrito = androidx.compose.runtime.saveable.rememberSaveable { java.util.UUID.randomUUID().toString() }
     val actividadDelCarrito = LocalContext.current.findActivity()
-    DisposableEffect(Unit) { onDispose { if (actividadDelCarrito?.isChangingConfigurations != true) soltarCarritoDeCobrar(carritoVivo) } }
+    DisposableEffect(Unit) { onDispose { if (actividadDelCarrito?.isChangingConfigurations != true) soltarCarritoDeCobrar(pantallaDelCarrito) } }
     var cuentaConSaldoDeArranque by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
         com.avoqado.pos.payment.presentation.LocalResultadoDeTarjetas provides ::abrirResultadoDeTarjetas,
@@ -688,7 +690,7 @@ private fun MainScaffold(
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
                         if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(carrito, carrito::guardarAlEntrarOtraPersona) } // hz:e218a244:D1
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     pestana(MainTab.TABLES) {
@@ -1046,7 +1048,7 @@ private fun MainScaffold(
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
                         if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(carrito, carrito::guardarAlEntrarOtraPersona) } // hz:e218a244:D1
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     pestana(MainTab.TABLES) {
