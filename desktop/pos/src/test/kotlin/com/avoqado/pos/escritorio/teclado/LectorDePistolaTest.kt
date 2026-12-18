@@ -397,21 +397,18 @@ class LectorDePistolaTest {
         assertEquals("agua", buscar)
     }
 
-    // Codex r4 #5: con «agua» escrito, una etiqueta corta («AB12») quedaba «aguaAB12», sin resultado y sin entrar. Si el catálogo la conoce,
-    // es un disparo; si no, se queda escrita como antes y la búsqueda la muestra.
-    @Test fun `P1 en Buscar un codigo corto que el catalogo conoce se lee`() {
-        val conCatalogo = BuscadorConElCursor.Campo({ buscar }, { buscar = it }, conocido = { it == "AB12" })
-        for ((codigo, entra) in listOf("AB12" to true, "ZZ99" to false)) {
-            codigos.clear(); reenviadas.clear(); buscar = "agua"
-            pistola(codigo, desdeMs = 1_000).forEach { e ->
-                val antes = reenviadas.size
-                val suya = lector.procesar(e, true, conCatalogo)
-                (reenviadas.drop(antes) + listOfNotNull(e.takeUnless { suya }))
-                    .filter { it.id == KeyEvent.KEY_TYPED && !it.keyChar.isISOControl() }.forEach { buscar += it.keyChar }
-            }
-            assertEquals(if (entra) listOf(codigo) else emptyList(), codigos, codigo)
-            assertEquals(if (entra) "agua" else "agua$codigo", buscar, codigo)
+    // Codex r5 #2: en «Buscar» una persona rápida que teclea «1234» y Enter para consultar un producto no lo agrega, aunque exista. Una
+    // etiqueta corta de la pistola se queda escrita y la búsqueda la enseña (r4 #5, aceptado: se ve y se toca).
+    @Test fun `P1 en Buscar un codigo corto se queda escrito aunque el catalogo lo conozca`() {
+        buscar = "agua"
+        pistola("1234", desdeMs = 1_000).forEach { e ->
+            val antes = reenviadas.size
+            val suya = lector.procesar(e, true, campoDeBuscar)
+            (reenviadas.drop(antes) + listOfNotNull(e.takeUnless { suya }))
+                .filter { it.id == KeyEvent.KEY_TYPED && !it.keyChar.isISOControl() }.forEach { buscar += it.keyChar }
         }
+        assertEquals(emptyList<String>(), codigos)
+        assertEquals("agua1234", buscar)
     }
 
     @Test fun `con la caja tapada o una ventana encima no se vigila Buscar`() {

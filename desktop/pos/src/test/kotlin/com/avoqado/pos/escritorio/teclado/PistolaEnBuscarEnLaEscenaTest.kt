@@ -168,4 +168,57 @@ class PistolaEnBuscarEnLaEscenaTest {
             assertEquals(false to true, avisoAbierto to notas, "(aviso abierto, «Nombre y notas» abierta)")
         } finally { escena.close() }
     }
+
+    private fun esc(escena: ImageComposeScene, vararg tipos: Int) = tipos.forEach { tipo ->
+        val e = KeyEvent(origen, tipo, ms, 0, KeyEvent.VK_ESCAPE, KeyEvent.CHAR_UNDEFINED)
+        if (!com.avoqado.pos.giftcards.presentation.AvisosPasajeros.atenderEsc(e)) escena.sendKeyEvent(teclaDeCompose(e))
+        ms += 50; escena.cuadro()
+    }
+
+    /** Codex r5 #5: sostenido, Windows repite el Esc; la repetición ya no encuentra aviso y cerraba «Nombre y notas» con lo escrito. */
+    @Test fun `P1 Esc sostenido cierra el aviso y no la ventana de abajo`() {
+        var notas by mutableStateOf(true)
+        var avisoAbierto by mutableStateOf(true)
+        val escena = ImageComposeScene(600, 300, Density(1f)) {
+            MaterialTheme {
+                if (notas) androidx.compose.ui.window.Dialog(onDismissRequest = { notas = false }) { Text("Nombre y notas: sin cebolla") }
+                if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("Ronda enviada a cocina") }
+            }
+        }
+        try {
+            repeat(3) { escena.cuadro() }
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(false to true, avisoAbierto to notas, "(aviso abierto, «Nombre y notas» abierta)")
+        } finally { escena.close() }
+    }
+
+    /** Codex r5 #6: un diálogo que se abre DESPUÉS del aviso va encima y tiene el foco: su Esc es suyo, y el aviso de abajo se queda. */
+    @Test fun `P1 Esc con un dialogo encima del aviso cierra el dialogo y no el aviso`() {
+        var avisoAbierto by mutableStateOf(true)
+        var noEncontrado by mutableStateOf(false)
+        var escena: ImageComposeScene? = null
+        TecladoDeLaVentana.capaEnfocada = { escena?.let { campo(campo(it, "scene"), "focusedLayer") } }
+        try {
+            escena = ImageComposeScene(600, 300, Density(1f)) {
+                MaterialTheme {
+                    if (avisoAbierto) VentanaDeAviso(pasajero = true, alCerrar = { avisoAbierto = false }) { Text("No salió la comanda de: Cocina") }
+                    if (noEncontrado) androidx.compose.ui.window.Dialog(onDismissRequest = { noEncontrado = false }) { Text("Producto no encontrado") }
+                }
+            }
+            repeat(3) { escena.cuadro() }
+            noEncontrado = true
+            repeat(3) { escena.cuadro() }
+            esc(escena, KeyEvent.KEY_PRESSED, KeyEvent.KEY_RELEASED)
+            assertEquals(true to false, avisoAbierto to noEncontrado, "(aviso abierto, «Producto no encontrado» abierta)")
+        } finally { escena?.close(); TecladoDeLaVentana.capaEnfocada = { null } }
+    }
+
+    private fun campo(o: Any?, nombre: String): Any? {
+        var c: Class<*>? = o?.javaClass
+        while (c != null) {
+            c.declaredFields.firstOrNull { it.name == nombre }?.let { return it.apply { isAccessible = true }.get(o) }
+            c = c.superclass
+        }
+        error("sin $nombre en ${o?.javaClass}")
+    }
 }

@@ -56,8 +56,7 @@ val LocalLectorHid = staticCompositionLocalOf<LectorHidBus?> { null }
  * su lector (`LectorDePistola`) reconoce la ráfaga, deja la búsqueda como estaba y la mete a la venta (hz:bddf63f4:D1).
  */
 object BuscadorConElCursor {
-    /** [conocido]: el código es de un producto del catálogo; uno corto que lo es cuenta como disparo (Codex r4 #5). */
-    class Campo(val texto: () -> String, val poner: (String) -> Unit, val conocido: (String) -> Boolean = { false })
+    class Campo(val texto: () -> String, val poner: (String) -> Unit)
 
     var actual: Campo? = null
         private set
@@ -67,11 +66,10 @@ object BuscadorConElCursor {
 }
 
 @Composable
-fun Modifier.avisaAlLectorDeWindows(texto: () -> String, poner: (String) -> Unit, conocido: (String) -> Boolean = { false }): Modifier {
+fun Modifier.avisaAlLectorDeWindows(texto: () -> String, poner: (String) -> Unit): Modifier {
     val textoAhora by rememberUpdatedState(texto)
     val ponerAhora by rememberUpdatedState(poner)
-    val conocidoAhora by rememberUpdatedState(conocido)
-    val campo = remember { BuscadorConElCursor.Campo({ textoAhora() }, { ponerAhora(it) }, { conocidoAhora(it) }) }
+    val campo = remember { BuscadorConElCursor.Campo({ textoAhora() }, { ponerAhora(it) }) }
     DisposableEffect(campo) { onDispose { BuscadorConElCursor.soltar(campo) } }
     return onFocusChanged { if (it.isFocused) BuscadorConElCursor.tomar(campo) else BuscadorConElCursor.soltar(campo) }
 }

@@ -103,11 +103,9 @@ class LectorDePistola(
             val codigo = texto.toString().trim()
             // «Buscar» puede seguir marcado detrás de una ventana con su propio campo: si no cambió, las letras no cayeron en él.
             val seEscribio = buscar?.let { it.texto() != antes } ?: false
-            // En «Buscar» persona y pistola son el mismo teclado: una palabra corta tecleada muy rápido con su Enter no es un disparo (r3 #1),
-            // salvo que sea el código de un producto del catálogo (r4 #5).
-            val corto = codigo.length < largoMinimo ||
-                seEscribio && codigo.length < LARGO_EN_BUSCAR && buscar?.conocido?.invoke(codigo) != true
-            if (retenidas.isEmpty() && !seEscribio || !seguida || corto) {
+            // En «Buscar» persona y pistola son el mismo teclado: una palabra corta tecleada muy rápido con su Enter no es un disparo (r3 #1).
+            // Tampoco si el catálogo la conoce: una persona rápida que busca «1234» la agregaría sin querer (Codex r5 #2 y #3).
+            if (retenidas.isEmpty() && !seEscribio || !seguida || codigo.length < if (seEscribio) LARGO_EN_BUSCAR else largoMinimo) {
                 soltar()
                 return false
             }
@@ -190,8 +188,8 @@ class LectorDePistola(
 
     private companion object {
         val FINALES = setOf('\n', '\r', '\t')
-        // ponytail: en «Buscar» uno de 4 o 5 que el catálogo no conoce se queda escrito (la búsqueda lo enseña). Lo exacto es saber de qué
-        // aparato llega cada tecla (Raw Input de Windows); hacerlo si un negocio con pistola USB lo reporta.
+        // ponytail: en «Buscar» un código de 4 o 5 se queda escrito (la búsqueda lo enseña y se toca). Lo exacto es saber de qué aparato
+        // llega cada tecla (Raw Input de Windows); hacerlo si un negocio con pistola USB y etiquetas cortas lo reporta.
         const val LARGO_EN_BUSCAR = 6
         val MODIFICADORES = setOf(
             KeyEvent.VK_SHIFT, KeyEvent.VK_CONTROL, KeyEvent.VK_ALT, KeyEvent.VK_ALT_GRAPH, KeyEvent.VK_META,
