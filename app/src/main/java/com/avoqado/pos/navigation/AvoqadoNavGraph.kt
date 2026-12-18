@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.avoqado.pos.core.util.findActivity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
@@ -597,7 +598,9 @@ private fun MainScaffold(
     }
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
     // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
-    DisposableEffect(Unit) { onDispose { soltarCarritoDeCobrar(carritoVivo) } }
+    // Girar la tablet recrea la Activity pero el carrito sigue vivo: ahí no se suelta (Codex r3 #1; igual que CheckoutScreen).
+    val actividadDelCarrito = LocalContext.current.findActivity()
+    DisposableEffect(Unit) { onDispose { if (actividadDelCarrito?.isChangingConfigurations != true) soltarCarritoDeCobrar(carritoVivo) } }
     var cuentaConSaldoDeArranque by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
         com.avoqado.pos.payment.presentation.LocalResultadoDeTarjetas provides ::abrirResultadoDeTarjetas,

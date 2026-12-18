@@ -1158,7 +1158,8 @@ class CartViewModel @Inject constructor(
         if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
         return ventaNoGuardadaAlCambiarDePersona(
             total,
-            bloqueoDeEntrega()
+            "Tenía un cobro en curso: revisa en «Ventas» si se cobró antes de volver a capturarla.".takeIf { cobroLoImpide(avisar = false) }
+                ?: bloqueoDeEntrega()
                 ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
                 ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
                 ?: "Se estaba dejando para pagar después: revisa en «Cuentas» si quedó.".takeIf { _pagarDespuesEnCurso.value != null }

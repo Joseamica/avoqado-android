@@ -153,6 +153,22 @@ class CarritosGuardadosPorSucursalTest {
     }
 
     @Test
+    fun `P2 con el cobro abierto no se guarda y el aviso dice que revise si se cobro`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)
+        cart.addCustomAmount(name = "A", amountCents = 11500)
+        cart.abrirCobro()
+
+        assertEquals(
+            com.avoqado.pos.pos.presentation.cart.ventaNoGuardadaAlCambiarDePersona(
+                "$115.00", "Tenía un cobro en curso: revisa en «Ventas» si se cobró antes de volver a capturarla.",
+            ),
+            cart.guardarAlEntrarOtraPersona(),
+        )
+        assertTrue(carritos.savedCarts.value.isEmpty())
+    }
+
+    @Test
     fun `P2 sin venta a medias no hay nada que guardar ni aviso`() = runTest {
         val carritos = SavedCartsRepository(disco.context, storage)
         val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)
