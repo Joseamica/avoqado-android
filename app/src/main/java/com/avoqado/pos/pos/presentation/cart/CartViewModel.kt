@@ -18,7 +18,6 @@ import com.avoqado.pos.core.util.formatMoney
 
 import com.avoqado.pos.payment.data.DesenlacePagarDespues
 import com.avoqado.pos.payment.data.OrderRepository
-import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.pos.data.ActiveCartState
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.DiscountsRepository
@@ -44,6 +43,7 @@ import com.avoqado.pos.pos.data.model.SavedCartItem
 import com.avoqado.pos.pos.data.model.SavedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
+import com.avoqado.pos.pos.data.model.pedidoDelAlta
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import com.avoqado.pos.pos.presentation.product.variantes.buscarEnCatalogo
@@ -4864,27 +4864,10 @@ class CartViewModel @Inject constructor(
             val venueId = secureStorage.venueId ?: return ResultadoPagarDespues.Error("No venue selected")
             val cola = payLaterQueue ?: return ResultadoPagarDespues.Error("No se pudo registrar la venta como pagar después")
 
-            // El MISMO mapeo que usa el cobro (`PaymentFlowViewModel.buildOrderRequest`): una copia olvidada dejaba «pagar
-            // después» cobrando el combo a precio de lista. Descuento: SÓLO el de ORDEN (el server suma los de línea).
-            val request = CreateOrderRequest(
-                items = buildOrderItemRequests(venta.items),
-                subtotal = venta.subtotalCents,
-                discount = venta.orderDiscountCents,
-                tip = 0,
-                total = venta.totalCents,
-                paymentMethod = "PAY_LATER",
-                note = venta.orderNote,
-                splitType = "FULLPAYMENT",
-                couponCode = venta.couponCode,
-                descuentoDelClienteId = venta.descuentoDelClienteQueViaja,
-                autorizacionDelDescuento = venta.autorizacionQueViaja,
-                ventaDelDescuento = venta.ventaDelDescuentoQueViaja,
-                descuentoDeCatalogoId = venta.descuentoDeCatalogoQueViaja,
-                descuentoDeCatalogoPideAprobacion = venta.orderDiscount?.pideAprobacion == true,
-                // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
-                orderDiscountReason = venta.motivoDeCuentaQueViaja,
-                orderDiscountReasonComment = venta.comentarioDeCuentaQueViaja,
-            )
+            // El MISMO pedido que el cobro (`pedidoDelAlta`, el de `PaymentFlowViewModel.buildOrderRequest`): una copia aparte dejaba
+            // «pagar después» cobrando el combo a precio de lista, y sin la reserva de la clase, que así no tenía las protecciones de la
+            // cita y su llegada podía abrir otra cuenta con la misma clase (hz:0fd37c8c:D1).
+            val request = venta.pedidoDelAlta(totalCents = venta.totalCents, paymentMethod = "PAY_LATER", splitType = "FULLPAYMENT")
             if (!OrderRepository.hasProductItems(request)) {
                 return ResultadoPagarDespues.Error("No hay productos válidos para crear la orden")
             }

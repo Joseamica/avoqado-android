@@ -95,7 +95,9 @@ class PagarDespuesCarritoTest {
 
     private fun createViewModel(copiasGuardadas: SavedCartsRepository = guardados, cola: PayLaterQueue = fila,
         repository: OrderRepository = ordenes,
-        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null): CartViewModel = CartViewModel(
+        terminal: com.avoqado.pos.payment.data.TerminalPaymentService? = null,
+        semilla: ClassCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
+    ): CartViewModel = CartViewModel(
         productsRepository = productsRepository,
         discountsRepository = discountsRepository,
         savedCartsRepository = copiasGuardadas,
@@ -104,7 +106,7 @@ class PagarDespuesCarritoTest {
         activeCartState = mockk<ActiveCartState>(relaxed = true),
         orderRepository = repository,
         staffRepository = staffRepository,
-        classCheckoutSeed = mockk<ClassCheckoutSeed>(relaxed = true).also { every { it.consume() } returns null },
+        classCheckoutSeed = semilla,
         validateReferralUseCase = mockk(relaxed = true),
         captureReferralUseCase = mockk(relaxed = true),
         planManager = PlanManager(secureStorage),
@@ -290,6 +292,43 @@ class PagarDespuesCarritoTest {
         assertTrue(guardada.id.startsWith("pay-later:"))
         assertEquals("PAY_LATER", reenvio.getString("paymentMethod"))
         assertEquals("cli-1", reenvio.getString("customerId"))
+    }
+
+    /** «Inscribir y cobrar» de Ana: su clase (el café, $100) entra al carrito ligada a la reserva `res-1`. */
+    private fun claseDeAna(): CartViewModel {
+        every { productsRepository.products } returns MutableStateFlow(listOf(cafe))
+        val semilla = ClassCheckoutSeed().apply {
+            put(ClassCheckoutSeed.Seed(productId = cafe.id, quantity = 1, reservationId = "res-1", persona = "Ana", venueId = "venue-1"))
+        }
+        val vm = createViewModel(semilla = semilla)
+        vm.consumePendingClassSeed()
+        assertEquals("res-1", vm.cartState.value.reservationId)
+        vm.setSelectedCustomer("cli-1", "Ana")
+        return vm
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 la clase que se deja para despues manda su reserva, en linea y en la fila sin red`() = runTest {
+        val vm = claseDeAna()
+        sinRed()
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals("res-1", JSONObject(enviados.single()).getString("reservationId"))
+        assertEquals("el reenvío también", "res-1", JSONObject(fila.filas.value.single().cuerpo).getString("reservationId"))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cita ya tiene su cuenta, no se crea otra y la clase vuelve al carrito ligada a su reserva`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"Esta cita ya tiene su cuenta #12.","code":"RESERVATION_ORDER_EXISTS"}""")
+
+        val resultado = vm.createPayLaterOrder("cli-1")
+
+        assertEquals(ResultadoPagarDespues.Error("Esta cita ya tiene su cuenta #12."), resultado)
+        assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
+        assertEquals("res-1", vm.cartState.value.reservationId)
+        assertTrue(fila.filas.value.isEmpty())
     }
 
     @Test
