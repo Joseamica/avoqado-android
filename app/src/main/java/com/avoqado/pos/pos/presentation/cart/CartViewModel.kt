@@ -1151,6 +1151,20 @@ class CartViewModel @Inject constructor(
      * protecciones que el botón «Guardar carrito» (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar
      * (cobro parcial, vales con abono…) se dice; antes se perdía sin aviso.
      */
+    /**
+     * hz:e218a244:D1 (full-testing en la SAMSUNG): lo que impide soltar esta venta ANTES de que alguien teclee su PIN en «Cambiar
+     * usuario». Un cobro parcial no se puede guardar y, tras el relevo, quien entra no tiene de dónde cobrar su saldo: se frena aquí
+     * con el mismo texto del botón «Guardar carrito». null = se puede cambiar (lo demás se guarda solo al entrar otra persona).
+     */
+    fun motivoParaNoCambiarDePersona(): String? {
+        if (_cartState.value.isEmpty) return null
+        if (cobroLoImpide(avisar = false)) return "Termina el cobro en curso antes de cambiar de usuario."
+        return bloqueoDeEntrega()
+            ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
+            ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
+            ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
+    }
+
     fun guardarAlEntrarOtraPersona(): String? {
         val venta = _cartState.value
         if (venta.isEmpty) return null

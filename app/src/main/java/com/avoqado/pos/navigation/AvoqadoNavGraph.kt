@@ -227,6 +227,7 @@ fun AvoqadoNavGraph(
                         onTabsShouldRefresh = { appState.refreshTabsSiCambio() },
                         anotarCarritoDeCobrar = appState::anotarCarritoDeCobrar,
                         soltarCarritoDeCobrar = appState::soltarCarritoDeCobrar,
+                        motivoParaNoCambiarUsuario = appState::motivoParaNoCambiarUsuario,
                     )
                 }
             }
@@ -371,8 +372,9 @@ private fun MainScaffold(
     q15HistoryUnavailable:Boolean=false,
     onTabsShouldRefresh: () -> Unit = {},
     /** hz:e218a244:D1: la pestaña «Cobrar» anota su carrito para que se guarde si entra otra persona; al desmontarse lo suelta. */
-    anotarCarritoDeCobrar: (Any, () -> String?) -> Unit = { _, _ -> },
+    anotarCarritoDeCobrar: (Any, () -> String?, () -> String?) -> Unit = { _, _, _ -> },
     soltarCarritoDeCobrar: (Any?) -> Unit = {},
+    motivoParaNoCambiarUsuario: () -> String? = { null },
 ) {
     // Status bar icons: follow theme (light icons on dark, dark icons on light)
     val view = LocalView.current
@@ -690,7 +692,7 @@ private fun MainScaffold(
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
                         if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona) } // hz:e218a244:D1
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     pestana(MainTab.TABLES) {
@@ -746,6 +748,7 @@ private fun MainScaffold(
                         onOpenWaitlist = { navController.navigate("waitlist") },
                         onOpenMyClass = { navController.navigate("my-class-now") },
                         onTabsShouldRefresh = onTabsShouldRefresh,
+                        antesDeCambiarUsuario = motivoParaNoCambiarUsuario,
                     )
                 }
                 pestana(MainTab.CALENDAR) {
@@ -1048,7 +1051,7 @@ private fun MainScaffold(
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
                         if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona) } // hz:e218a244:D1
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     pestana(MainTab.TABLES) {
@@ -1104,6 +1107,7 @@ private fun MainScaffold(
                         onOpenWaitlist = { navController.navigate("waitlist") },
                         onOpenMyClass = { navController.navigate("my-class-now") },
                         onTabsShouldRefresh = onTabsShouldRefresh,
+                        antesDeCambiarUsuario = motivoParaNoCambiarUsuario,
                     )
                 }
                 pestana(MainTab.CALENDAR) {

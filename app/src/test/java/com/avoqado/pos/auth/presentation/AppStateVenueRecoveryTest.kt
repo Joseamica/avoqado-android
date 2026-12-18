@@ -335,7 +335,7 @@ class AppStateVenueRecoveryTest {
         advanceUntilIdle()
         val aviso = "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados»."
         // Lo que hace la pestaña «Cobrar» al pintarse. La llave todavía no cambia cuando se guarda: el carrito sigue vivo.
-        fun anotar() = appState.anotarCarritoDeCobrar(Any()) { guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"; aviso }
+        fun anotar() = appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"; aviso })
         anotar()
         val deAna = appState.mainNavigation.value.contentKey
 
@@ -382,7 +382,7 @@ class AppStateVenueRecoveryTest {
             configurarSesion = { every { userId } answers { persona } },
         )
         advanceUntilIdle()
-        appState.anotarCarritoDeCobrar(Any()) { guardadas += "vieja"; "aviso viejo" }
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "vieja"; "aviso viejo" })
 
         persona = "luis"
         appState.onLoginSuccess()
@@ -399,14 +399,20 @@ class AppStateVenueRecoveryTest {
         advanceUntilIdle()
         val vieja = Any()
         val nueva = Any()
-        appState.anotarCarritoDeCobrar(vieja) { "vieja" }
-        appState.anotarCarritoDeCobrar(nueva) { "nueva" }
+        appState.anotarCarritoDeCobrar(vieja, guardar = { "vieja" })
+        appState.anotarCarritoDeCobrar(nueva, guardar = { "nueva" })
 
         appState.soltarCarritoDeCobrar(vieja) // la pantalla vieja se desmonta después de que la nueva anotó el suyo
         assertEquals(nueva, appState.carritoDeCobrar?.first)
 
         appState.soltarCarritoDeCobrar(nueva) // cambio de modo: la pantalla se va sin rehacer por refreshTabs (Codex r2 #1)
         assertEquals(null, appState.carritoDeCobrar)
+
+        // Lo que frena «Cambiar usuario» viene del carrito anotado; sin carrito, nada.
+        appState.anotarCarritoDeCobrar(nueva, { null }, { "cobro parcial" })
+        assertEquals("cobro parcial", appState.motivoParaNoCambiarUsuario())
+        appState.soltarCarritoDeCobrar(nueva)
+        assertEquals(null, appState.motivoParaNoCambiarUsuario())
     }
 
     @Test

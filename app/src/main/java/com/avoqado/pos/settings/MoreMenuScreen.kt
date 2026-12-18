@@ -154,6 +154,8 @@ fun MoreMenuScreen(
     onOpenWaitlist: () -> Unit = {},
     onOpenMyClass: () -> Unit = {},
     onTabsShouldRefresh: () -> Unit = {},
+    /** hz:e218a244:D1: lo que impide «Cambiar usuario» con la venta de «Cobrar» (un cobro parcial…), o null. */
+    antesDeCambiarUsuario: () -> String? = { null },
     viewModel: MoreMenuViewModel = hiltViewModel(),
 ) {
     val venueName by viewModel.venueName.collectAsState()
@@ -172,6 +174,7 @@ fun MoreMenuScreen(
     var showVenueSwitcher by remember { mutableStateOf(false) }
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
+    var avisoAntesDeCambiarUsuario by remember { mutableStateOf<String?>(null) }
     var showArticles by remember { mutableStateOf(false) }
     // Vive en el VM de Clientes: en un teléfono girar cambia de rama tablet/teléfono y lo guardado por posición se pierde (D10).
     val clientesVm: com.avoqado.pos.customers.presentation.CustomersViewModel = hiltViewModel()
@@ -382,7 +385,7 @@ fun MoreMenuScreen(
             email = viewModel.userEmail,
             roleLabel = roleLabel,
             dense = denseMenu,
-            onSwitchUser = { showSwitchUser = true },
+            onSwitchUser = { avisoAntesDeCambiarUsuario = antesDeCambiarUsuario(); if (avisoAntesDeCambiarUsuario == null) showSwitchUser = true },
             onLogout = onLogout,
         )
 
@@ -1418,6 +1421,22 @@ fun MoreMenuScreen(
             repository = viewModel.timeEntryRepository,
             onDismiss = { showTimeClock = false },
         )
+    }
+
+    // hz:e218a244:D1: con un cobro parcial en «Cobrar» no se cambia de persona: quien entrara no tendría de dónde cobrar el saldo.
+    avisoAntesDeCambiarUsuario?.let { aviso ->
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Venta a medias",
+            description = aviso,
+            onDismiss = { avisoAntesDeCambiarUsuario = null },
+            actionButton = {
+                com.avoqado.pos.designsystem.components.PrimaryButton(
+                    text = "Entendido",
+                    onClick = { avisoAntesDeCambiarUsuario = null },
+                    fullWidth = true,
+                )
+            },
+        ) {}
     }
 
     // Cambiar de usuario con PIN

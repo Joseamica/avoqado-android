@@ -169,6 +169,19 @@ class CarritosGuardadosPorSucursalTest {
     }
 
     @Test
+    fun `P1 con un cobro parcial Cambiar usuario se frena antes del PIN y sin venta no`() = runTest {
+        val carritos = SavedCartsRepository(disco.context, storage)
+        val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)
+        assertEquals("sin venta, se cambia", null, cart.motivoParaNoCambiarDePersona())
+        cart.addCustomAmount(name = "Saldo pendiente", amountCents = 5750)
+        assertEquals("una venta normal se guarda sola al entrar otra persona", null, cart.motivoParaNoCambiarDePersona())
+
+        cart.markPendingSplitOrder("orden-con-abono")
+
+        assertEquals(com.avoqado.pos.pos.presentation.cart.VENTA_A_MEDIAS_NO_SE_GUARDA, cart.motivoParaNoCambiarDePersona())
+    }
+
+    @Test
     fun `P2 sin venta a medias no hay nada que guardar ni aviso`() = runTest {
         val carritos = SavedCartsRepository(disco.context, storage)
         val cart = CartPromotionTest().apply { setup() }.createViewModel(carritos)

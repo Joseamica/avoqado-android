@@ -545,8 +545,15 @@ class AppState @Inject constructor(
      */
     @Volatile var carritoDeCobrar: Pair<Any, () -> String?>? = null
         private set
+    @Volatile private var motivoDelCarrito: (() -> String?)? = null
 
-    fun anotarCarritoDeCobrar(duenio: Any, guardar: () -> String?) { carritoDeCobrar = duenio to guardar }
+    fun anotarCarritoDeCobrar(duenio: Any, guardar: () -> String?, motivoParaNoSalir: () -> String? = { null }) {
+        carritoDeCobrar = duenio to guardar
+        motivoDelCarrito = motivoParaNoSalir
+    }
+
+    /** Lo que frena «Cambiar usuario» antes del PIN (un cobro parcial, vales con abono…), o null. */
+    fun motivoParaNoCambiarUsuario(): String? = if (carritoDeCobrar == null) null else motivoDelCarrito?.invoke()
 
     /** La pantalla que se desmonta (cambio de modo, de terminal…) suelta SU carrito, nunca el que ya anotó la nueva (Codex r2 #1). */
     fun soltarCarritoDeCobrar(duenio: Any?) { if (duenio != null && carritoDeCobrar?.first == duenio) carritoDeCobrar = null }
