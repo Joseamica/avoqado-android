@@ -609,6 +609,20 @@ class PagarDespuesFilaTest {
     }
 
     @Test
+    fun `D5 r5-1 la cola pregunta al servicio de cobros, que tambien ve lo que el disco no acepto`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>()
+        every { cobros.ventaYaCobrada("venta-ana") } returns true
+        every { cobros.ventaCobradaEn("venta-ana") } returns 1_000L
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
+    }
+
+    @Test
     fun `D1 si Carritos guardados no se puede escribir, queda por recuperar con su motivo y la siguiente pasada la pasa`() = runTest {
         val (q, guardados) = colaConGuardados()
         q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))

@@ -944,10 +944,33 @@ class AvisoDuraderoDeOtrasVentasTest {
         cobro.selectTerminalAndPay("t1")
         advanceUntilIdle()
         assertTrue(cobro.state.value.toString(), cobro.state.value is PaymentFlowState.Success)
-        // Codex r4 #4: la suelta el carrito al retirar su copia, con los cobros que le entrega la pantalla.
-        assertTrue("hasta que el carrito lo aplique", servicio.ventaYaCobrada(otra.llaveParaLaMaquina))
-        cobro.buildCompletion().cobrosConTarjeta.forEach(servicio::adoptarCobro)
-        assertFalse("su propio cobro la aplicó", servicio.ventaYaCobrada(otra.llaveParaLaMaquina))
+        assertFalse("sin copia guardada, su propio cobro la suelta ya (Codex r5 #8)", servicio.ventaYaCobrada(otra.llaveParaLaMaquina))
+        assertTrue(cobro.buildCompletion().cobrosConTarjeta.isEmpty())
+
+        // Con copia guardada la suelta el carrito al retirarla (Codex r4 #4), y la venta siguiente no se lleva ese cobro (r5 #7).
+        val guardada = cuenta().copy(carritoGuardadoId = "copia-1")
+        cobro.startPaymentFlow(guardada)
+        cobro.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        cobro.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("hasta que el carrito la aplique", servicio.ventaYaCobrada(guardada.llaveParaLaMaquina))
+        val suyos = cobro.buildCompletion().cobrosConTarjeta
+        assertEquals(1, suyos.size)
+        cobro.startPaymentFlow(cuenta())
+        assertTrue("la venta siguiente no los trae", cobro.buildCompletion().cobrosConTarjeta.isEmpty())
+        suyos.forEach(servicio::adoptarCobro)
+        assertFalse(servicio.ventaYaCobrada(guardada.llaveParaLaMaquina))
+    }
+
+    @Test
+    fun `D5 r5-3 Entendido no borra el intento guardado si el disco no dejo anotar su venta`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        servicio.reconocerCobro(id) // «Entendido»
+        assertTrue("sigue guardado en disco", nuevoServicio().hayDudaDe("venta-1"))
     }
 
     @Test

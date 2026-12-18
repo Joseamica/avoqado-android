@@ -327,6 +327,12 @@ class TerminalPaymentService @Inject constructor(
     private val marcasSinGuardar = mutableMapOf<String, CobroPendiente>()
 
     private fun quitar(entrada: CobroPendiente) {
+        // 🔴 DINERO. hz:83064746:D5 (Codex r5 #3): si el disco no dejó anotar que su venta ya se pagó, este intento guardado es lo único
+        // que la recuerda tras reiniciar: no se borra hasta que la marca entre. «Entendido» lo vuelve a intentar.
+        if (entrada.requestId in ventasSinGuardar && !guardarMarca(marcasSinGuardar[entrada.requestId] ?: entrada.copy(cobrado = true))) {
+            reconocidos += entrada.requestId
+            return
+        }
         reconocidos += entrada.requestId
         marcasSinGuardar.remove(entrada.requestId)
         synchronized(soltados) { soltados[entrada.requestId] = entrada }

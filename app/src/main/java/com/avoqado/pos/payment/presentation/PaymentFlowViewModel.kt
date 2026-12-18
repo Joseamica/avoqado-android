@@ -5100,6 +5100,7 @@ class PaymentFlowViewModel @Inject constructor(
         }
         contextoDeLaMesaDelCobro = tableSession.contextoActual()
         ventaDelCobro = cart.llaveParaLaMaquina.takeIf { mesaDelCobro == null }
+        cobrosConTarjetaAplicados.clear() // Codex r5 #7: los de la venta anterior no sueltan ésta
         nombreDelNegocioDelCobro = secureStorage.venueName ?: "Avoqado"
         nombreDeLaSesionDelCobro = listOfNotNull(secureStorage.userFirstName, secureStorage.userLastName).joinToString(" ").trim()
             .ifEmpty { secureStorage.userEmail.orEmpty() }.takeIf { it.isNotBlank() }
@@ -8389,10 +8390,16 @@ class PaymentFlowViewModel @Inject constructor(
         }
         undeterminedRequestId = null // el desenlace ya consta
         // H2: ESTE flujo lo aplica como SU pago: la entrada (marcada por la consulta que lo probó) sale de la lista, sin
-        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro. Su venta la suelta el carrito al retirar la copia (Codex r4 #4).
+        // dejar ni pendiente ni «SÍ pasó» sobre su propio cobro. Con copia guardada, su venta la suelta el carrito al retirar la copia
+        // (Codex r4 #4); sin copia (Pedidos, pedidos en línea, una venta que no se guardó) no hay nada que volver a cobrar: se suelta ya
+        // (Codex r5 #8: si no, sus marcas se juntaban sin salir nunca).
         charged.requestId?.takeIf { it.isNotBlank() }?.let {
-            terminalPaymentService.reconocerCobro(it)
-            cobrosConTarjetaAplicados += it
+            if (cart.carritoGuardadoId == null) {
+                terminalPaymentService.adoptarCobro(it)
+            } else {
+                terminalPaymentService.reconocerCobro(it)
+                cobrosConTarjetaAplicados += it
+            }
         }
         lastPaymentId = charged.paymentId
         lastReceiptAccessKey = charged.receiptAccessKey
