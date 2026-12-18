@@ -156,7 +156,7 @@ class PagarDespuesCarritoTest {
         assertTrue("no se mandó", enviados.isEmpty())
         assertTrue(fila.filas.value.isEmpty())
         assertEquals("la venta sigue en pantalla", listOf("Café"), vm.cartState.value.items.map { it.name })
-        io.mockk.verify(exactly = 3) { terminal.ventaYaCobrada(venta) } // la frenó la mirada nueva (Codex r7: la prueba la cubría la vieja)
+        io.mockk.verify(exactly = 4) { terminal.ventaYaCobrada(venta) } // 1 al restaurar + 3 al mandar: la frenó la nueva (Codex r7 y r8)
     }
 
     @Test

@@ -609,6 +609,22 @@ class PagarDespuesFilaTest {
     }
 
     @Test
+    fun `D5 r8-1 con la tarjeta de la venta en duda la cola pregunta al SERVIDOR antes de mandar`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { cobros.hayDudaDe("venta-ana") } returns true
+        every { cobros.ventaCobradaEn("venta-ana") } returns 1_000L
+        coEvery { cobros.revisarDudasDe(setOf("venta-ana")) } answers { every { cobros.ventaYaCobrada("venta-ana") } returns true; Unit }
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        coVerify(exactly = 1) { cobros.revisarDudasDe(setOf("venta-ana")) }
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
+    }
+
+    @Test
     fun `D5 r5-1 la cola pregunta al servicio de cobros, que tambien ve lo que el disco no acepto`() = runTest {
         val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>()
         every { cobros.ventaYaCobrada("venta-ana") } returns true
