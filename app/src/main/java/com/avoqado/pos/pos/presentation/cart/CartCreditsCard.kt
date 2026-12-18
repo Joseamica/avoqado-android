@@ -31,6 +31,7 @@ import com.avoqado.pos.articles.data.model.CreditBalanceItem
 import com.avoqado.pos.articles.data.model.textoDelSaldo
 import com.avoqado.pos.customers.presentation.ConfirmarCanjeDialog
 import com.avoqado.pos.customers.presentation.CustomerCreditsViewModel
+import com.avoqado.pos.customers.presentation.MEMBRESIAS_SIN_PERMISO
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /**
@@ -56,6 +57,23 @@ fun CartCreditsCard(
     LaunchedEffect(customerId) { viewModel.load(customerId, background = true) }
 
     val items = balances.flatMap { compra -> compra.itemBalances.map { compra to it } }
+    if (!viewModel.puedeVerSaldo) {
+        // hz:b81d3c03:D3: el puesto no puede verlas. Esconder la tarjeta diría que no tiene, y podría cobrarle otra vez.
+        Card(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm),
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerHigh),
+        ) {
+            Text(
+                text = MEMBRESIAS_SIN_PERMISO,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(AvoqadoTheme.spacing.md),
+            )
+        }
+        return
+    }
     if (items.isEmpty() && loadError) {
         // Fetch failed: without this the card vanished, making "network error"
         // identical to "customer has no credits".

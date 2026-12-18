@@ -35,6 +35,7 @@ class FichaSinRespuestaPantallaTest {
         every { loadError } returns fallo
         every { canSell } returns true
         every { canRedeem } returns true
+        every { puedeVerSaldo } returns true
         every { packs } returns MutableStateFlow(emptyList())
         every { lista } returns this@FichaSinRespuestaPantallaTest.lista
         every { sellingPackId } returns MutableStateFlow(null)
@@ -62,6 +63,29 @@ class FichaSinRespuestaPantallaTest {
 
         rule.onNodeWithText("Sin paquetes activos").assertExists()
         rule.onNodeWithText("Reintentar").assertDoesNotExist()
+    }
+
+    /** hz:b81d3c03:D3: visto en la D3 (17-dic) con el ANFITRIÓN: decía «revisa la conexión» y era su puesto. */
+    @Test
+    fun `P1 sin permiso de ver membresias dice que es su puesto, no la conexion`() {
+        every { vm.puedeVerSaldo } returns false
+        fallo.value = true   // aunque algo hubiera marcado fallo, manda el puesto
+        pintar()
+
+        rule.onNodeWithText(MEMBRESIAS_SIN_PERMISO).assertExists()
+        rule.onNodeWithText(PAQUETES_SIN_LEER).assertDoesNotExist()
+        rule.onNodeWithText("Sin paquetes activos").assertDoesNotExist()
+        rule.onNodeWithText("Reintentar").assertDoesNotExist()
+    }
+
+    /** hz:b81d3c03:D3 (Codex r1 #2): en el CARRITO, sin permiso de ver, la tarjeta lo dice en vez de desaparecer. */
+    @Test
+    fun `P2 el carrito dice que el puesto no puede ver membresias`() {
+        every { vm.puedeVerSaldo } returns false
+        rule.setContent { com.avoqado.pos.pos.presentation.cart.CartCreditsCard("ana", vm) }
+
+        rule.onNodeWithText(MEMBRESIAS_SIN_PERMISO).assertExists()
+        rule.onNodeWithText("No se pudieron cargar los créditos del cliente. Toca para reintentar.").assertDoesNotExist()
     }
 
     /** Visto en la D3 (16-dic): sin red, «Vender paquete» decía que el negocio no tiene ninguno. */

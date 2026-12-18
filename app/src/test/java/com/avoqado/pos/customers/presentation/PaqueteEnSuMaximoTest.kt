@@ -98,6 +98,7 @@ class PaqueteEnSuMaximoTest {
         val roles: RoleManager = mockk()
         every { roles.canManageCustomers } returns true
         every { roles.canReadCreditPacks } returns puedeVerPaquetes
+        every { roles.canVerSaldoDePaquetes } returns puedeVerPaquetes
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
         every { repo.vaciarSiCambioLaSesion() } returns false
         return CustomerCreditsViewModel(repo, mockk<PendingGrantQueue>(relaxed = true), roles)
@@ -114,6 +115,21 @@ class PaqueteEnSuMaximoTest {
         advanceUntilIdle()
 
         assertEquals(MaximoDeLaClienta("cli-1", setOf("bienvenida")), vm.paquetesEnSuMaximo.value)
+    }
+
+    /** hz:b81d3c03:D3: un puesto sin «ver membresías» (el anfitrión de fábrica) no pide el saldo: el SERVIDOR le contestaría 403. */
+    @Test
+    fun `sin permiso de ver membresias no pide el saldo ni dice que fallo la conexion`() = runTest {
+        val repo: ArticlesRepository = mockk()
+
+        val vm = viewModel(repo, puedeVerPaquetes = false)
+        vm.load("cli-1")
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { repo.fetchCustomerCredits(any(), any()) }
+        assertFalse(vm.puedeVerSaldo)
+        assertFalse(vm.loadError.value)
+        assertFalse(vm.isLoading.value)
     }
 
     @Test

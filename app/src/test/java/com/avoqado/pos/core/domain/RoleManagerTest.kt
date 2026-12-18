@@ -216,6 +216,33 @@ class RoleManagerTest {
         assertTrue(roleManager.canReadCreditPacks)
     }
 
+    /** hz:b81d3c03:D3 (Codex r1 #1): sin lista guardada decide el puesto, como el SERVIDOR de fábrica; con lista, sólo la lista. */
+    @Test
+    fun `ver membresias - respaldo por rol y gemelo con los permisos reales`() {
+        for ((role, real, ve) in listOf(
+            Triple("WAITER", PermisosRealesDelServer.WAITER, true),
+            Triple("CASHIER", PermisosRealesDelServer.CASHIER, true),
+            Triple("MANAGER", PermisosRealesDelServer.MANAGER, true),
+            Triple("OWNER", PermisosRealesDelServer.OWNER, true),
+            Triple("HOST", PermisosRealesDelServer.HOST, false),
+            Triple("KITCHEN", PermisosRealesDelServer.KITCHEN, false),
+        )) {
+            every { secureStorage.userRole } returns role
+            every { secureStorage.venuePermissions } returns emptyList()
+            every { secureStorage.listaDePermisosVigente } returns false
+            assertEquals("$role (respaldo por rol)", ve, roleManager.canVerSaldoDePaquetes)
+            assertFalse("$role: sin lista no abre la venta", roleManager.canReadCreditPacks)
+            every { secureStorage.venuePermissions } returns real
+            every { secureStorage.listaDePermisosVigente } returns true
+            assertEquals("$role (permisos reales)", ve, roleManager.canVerSaldoDePaquetes)
+        }
+        // Lista vigente y vacía: el SERVIDOR dijo que no.
+        every { secureStorage.userRole } returns "OWNER"
+        every { secureStorage.venuePermissions } returns emptyList()
+        every { secureStorage.listaDePermisosVigente } returns true
+        assertFalse(roleManager.canVerSaldoDePaquetes)
+    }
+
     @Test
     fun `venue permission matcher accepts resource and global wildcards`() {
         every { secureStorage.venuePermissions } returns listOf("creditPacks:*")

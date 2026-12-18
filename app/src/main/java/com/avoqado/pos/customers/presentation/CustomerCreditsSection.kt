@@ -45,6 +45,8 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
 /** hz:1f4cd856:D2: no se pudo leer ≠ no tiene. Vale para sin red y para un error del SERVIDOR: la carga no los distingue. */
 internal const val PAQUETES_SIN_LEER = "No se pudieron cargar sus paquetes. Puede que sí tenga: revisa la conexión y toca «Reintentar»."
+/** hz:b81d3c03:D3: el puesto no trae «creditPacks:read» (de fábrica, el anfitrión). No es la red: reintentar no sirve. */
+internal const val MEMBRESIAS_SIN_PERMISO = "Tu puesto no tiene permiso para ver las membresías."
 internal const val LISTA_SIN_LEER = "No se pudieron cargar los paquetes. Revisa la conexión y toca «Reintentar»."
 
 @Composable
@@ -82,6 +84,13 @@ fun CustomerCreditsSection(
         }
 
         when {
+            !viewModel.puedeVerSaldo -> Text(
+                text = MEMBRESIAS_SIN_PERMISO,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm),
+            )
+
             isLoading -> Box(
                 modifier = Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.lg),
                 contentAlignment = Alignment.Center,

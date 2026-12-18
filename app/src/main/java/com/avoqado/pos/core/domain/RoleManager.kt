@@ -537,9 +537,17 @@ class RoleManager internal constructor(
     val canApproveDiscounts: Boolean
         get() = hasVenuePermission("tpv-orders:discount", fallbackRoles = MANAGER_UP)
 
-    /** Membership tiles are optional and must not trigger a forbidden request. */
+    /** Membership tiles are optional and must not trigger a forbidden request. Sin lista guardada: no (abre la VENTA; Codex r2 de D3). */
     val canReadCreditPacks: Boolean
         get() = hasVenuePermission("creditPacks:read")
+
+    /**
+     * Sólo VER el saldo de membresías de una clienta (ficha y carrito): `creditPacks:read` (`GET /mobile/.../credit-balance`). Sin
+     * lista (sesión anterior al campo) decide el puesto que lo trae de fábrica en el SERVIDOR: mesero, cajero y de gerente para
+     * arriba (hz:b81d3c03:D3, Codex r1 #1). No abre ninguna venta: para vender sigue [canReadCreditPacks] + [canVenderPaquetes].
+     */
+    val canVerSaldoDePaquetes: Boolean
+        get() = porLista(listOf("creditPacks:read"), antes = setOf("WAITER", "CASHIER") + MANAGER_UP)
 
     /**
      * hz:5fad4f26:D7: leer el menú — espejo EXACTO de `menu:read`, lo que el SERVIDOR pide en `GET /mobile/venues/:venueId/products`
