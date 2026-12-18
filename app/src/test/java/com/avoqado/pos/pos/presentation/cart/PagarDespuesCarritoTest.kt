@@ -20,6 +20,8 @@ import com.avoqado.pos.pos.data.StaffRepository
 import com.avoqado.pos.pos.data.model.Discount
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.ProductCategory
+import com.avoqado.pos.pos.data.model.SavedCart
+import com.avoqado.pos.pos.data.model.SavedCartItem
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -353,6 +355,35 @@ class PagarDespuesCarritoTest {
         assertEquals(listOf("Café"), vm.cartState.value.items.map { it.name })
         assertEquals("res-1", vm.cartState.value.reservationId)
         assertTrue(fila.filas.value.isEmpty())
+        assertEquals("«¿Vaciar carrito?» no dirá «SIN cobro» (Codex r2 #3)",
+            com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta("res-1", "Esta cita ya tiene su cuenta #12."),
+            vm.citaEnOtraCuenta.value)
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 si la cita sólo cambió de personas, no se toma como cobrada en otra cuenta`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"La reserva de Ana ahora es de 2 personas.","code":"RESERVATION_PARTY_SIZE_CHANGED"}""")
+
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals(null, vm.citaEnOtraCuenta.value)
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 un carrito guardado por una version anterior reconoce su clase - quitarla suelta la reserva`() = runTest {
+        every { productsRepository.products } returns MutableStateFlow(listOf(cafe.copy(type = "CLASS"), pan))
+        val vm = createViewModel()
+        guardados.saveCart(SavedCart(id = "viejo", name = "Ana", reservationId = "res-1", items = listOf(
+            SavedCartItem(productId = cafe.id, name = "Café", unitPrice = 10000, quantity = 1),
+            SavedCartItem(productId = pan.id, name = "Pan", unitPrice = 2000, quantity = 1),
+        )))
+        vm.restoreSavedCart(guardados.savedCarts.value.single())
+        assertEquals("res-1", vm.cartState.value.reservationId)
+
+        vm.removeItem(vm.cartState.value.items.first { it.name == "Café" }.id)
+
+        assertEquals(null, vm.cartState.value.reservationId)
     }
 
     @Test
@@ -392,6 +423,7 @@ class PagarDespuesCarritoTest {
         assertEquals("Ana", deAna.name)
         assertEquals("cli-1", deAna.attachedCustomerId)
         assertEquals(listOf("Café"), deAna.items.map { it.name })
+        assertEquals("dice por qué volvió (hz:0fd37c8c:D1, Codex r2 #2)", "Producto inválido", deAna.motivoPagarDespues)
     }
 
     @Test

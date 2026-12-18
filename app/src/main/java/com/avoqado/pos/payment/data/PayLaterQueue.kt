@@ -49,7 +49,8 @@ sealed interface DesenlacePagarDespues {
      * busque la cuenta por su llave, y un envío anterior pudo crearla y perder la respuesta (D3, Codex r4). Por eso un rechazo
      * del REENVÍO sólo devuelve la venta si el SERVIDOR cierra su llave (D9, [CierreDeLlave]).
      */
-    data class Rechazada(val code: Int, val mensaje: String, val cambios: List<CambioDePrecio>) : DesenlacePagarDespues
+    /** [codigo]: el `code` de negocio del SERVIDOR (hz:0fd37c8c:D1, Codex r2 #3: distinguir «la cita ya tiene su cuenta»). */
+    data class Rechazada(val code: Int, val mensaje: String, val cambios: List<CambioDePrecio>, val codigo: String? = null) : DesenlacePagarDespues
 }
 
 /** D9: qué contestó el SERVIDOR al pedirle cerrar la llave de una «Pagar después» (`…/orders/by-external-id/{llave}/release`). */

@@ -499,6 +499,7 @@ fun CheckoutScreen(
     var premioTocado by remember { mutableStateOf<PremioTocado?>(null) }
     val cancelacionesPendientes by paymentFlowViewModel.cancelacionesPendientes.collectAsState()
     val citaEnOtraCuenta by paymentFlowViewModel.citaEnOtraCuenta.collectAsState()
+    val citaDelPagarDespues by cartViewModel.citaEnOtraCuenta.collectAsState()
     // También con la conexión: al volver la red, «Sellos: sin conexión» no se queda pegado hasta cambiar de cliente.
     // D2: y con otra venta, al cerrar «Clientes» (pudo re-elegir a la misma), al salir del cobro y al terminar una cancelación de fondo:
     // un premio pudo ganarse, gastarse o volver. Con «Clientes» o el cobro encima no se lee: se lee al cerrarlos.
@@ -2952,7 +2953,7 @@ fun CheckoutScreen(
     } else if (showClearCartConfirm) {
         AvoqadoDialog(
             title = "¿Vaciar carrito?",
-            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta),
+            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta?.takeIf { it.reservationId == cartState.reservationId } ?: citaDelPagarDespues),
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {

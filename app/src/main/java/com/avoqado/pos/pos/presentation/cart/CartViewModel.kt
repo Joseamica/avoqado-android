@@ -4524,7 +4524,12 @@ class CartViewModel @Inject constructor(
             orderNote = savedCart.orderNote,
             orderTaxPercent = null,
             reservationId = savedCart.reservationId,
-            productoDeLaCita = savedCart.productoDeLaCita.takeIf { savedCart.reservationId != null },
+            // hz:0fd37c8c:D1 (Codex r2 #1): un carrito guardado antes de hz:539f3754:D1 trae la reserva sin decir cuál renglón es la
+            // clase; si hay un solo producto de tipo clase, es ése (así quitarla también suelta la reserva). Si no, como antes.
+            productoDeLaCita = savedCart.reservationId?.let {
+                savedCart.productoDeLaCita ?: productsRepository.products.value.filter { it.type == "CLASS" }.map { it.id }.toSet()
+                    .let { clases -> savedCart.items.mapNotNull { it.productId }.distinct().filter { it in clases }.singleOrNull() }
+            },
             personasDeLaCita = savedCart.personasDeLaCita.takeIf { savedCart.reservationId != null },
             carritoGuardadoId = savedCart.id,
             vinoDeCarritoGuardado = true,
@@ -5009,7 +5014,7 @@ class CartViewModel @Inject constructor(
                 }
                 // Un 401 o un 4xx de la API: ESTA única petición (sin reenvíos, R2-2) no creó la cuenta.
                 is DesenlacePagarDespues.SesionVencida -> ponerASalvo(cola, s, fila, venueId, d.mensaje) ?: noSeGuardo()
-                is DesenlacePagarDespues.Rechazada -> conPreciosDelRechazo(s, d)
+                is DesenlacePagarDespues.Rechazada -> conPreciosDelRechazo(s.also { recordarCitaEnOtraCuenta(it, d) }, d)
                     .let { (corregida, texto) -> ponerASalvo(cola, corregida, fila, venueId, texto) ?: noSeGuardo() }
             }
         } finally {
@@ -5039,6 +5044,7 @@ class CartViewModel @Inject constructor(
             return ResultadoPagarDespues.Error(
                 when (d) {
                     is DesenlacePagarDespues.Rechazada -> {
+                        recordarCitaEnOtraCuenta(s, d)
                         if (d.cambios.isNotEmpty()) {
                             // 🔴 409 de precio: se corrige SIN congelar la venta del carrito (si sigue siendo ella) y se pide el catálogo.
                             _cartState.update {
@@ -5109,7 +5115,9 @@ class CartViewModel @Inject constructor(
         motivo: String,
     ): ResultadoPagarDespues.Error? {
         // D8: con la sucursal del intento, no la de ahora: la respuesta pudo llegar después de cambiar de sucursal.
+        // hz:0fd37c8c:D1 (Codex r2 #2): con el motivo, para que «Carritos guardados» diga por qué volvió.
         val captura = comoCarritoGuardado(s.venta.copy(carritoGuardadoId = fila.carritoGuardadoId), s.cliente.name, s.cliente, venueId)
+            .copy(motivoPagarDespues = motivo)
         val recuperable = cola.cambiar(fila.id) {
             it.copy(estado = com.avoqado.pos.payment.data.PayLaterRow.Estado.RECUPERAR, motivo = motivo, venta = captura)
         }
@@ -5122,6 +5130,20 @@ class CartViewModel @Inject constructor(
         if (!carritoLibrePara(venueId)) return ResultadoPagarDespues.Error(pagarDespuesACarritosGuardados(s.cliente.name))
         val ligada = s.venta.copy(carritoGuardadoId = captura.id, vinoDeCarritoGuardado = true)
         return ResultadoPagarDespues.Error(volverAlCarrito(s, ligada, motivo))
+    }
+
+    /**
+     * hz:0fd37c8c:D1 (Codex r2 #3): la cita que «Pagar después» supo que se cobra en otra cuenta. «¿Vaciar carrito?» la usa como la del
+     * cobro (`PaymentFlowViewModel.citaEnOtraCuenta`): no dice que la clase queda SIN cobro. Sólo cuenta para su misma reserva.
+     */
+    private val _citaEnOtraCuenta = MutableStateFlow<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?>(null)
+    val citaEnOtraCuenta: StateFlow<com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta?> = _citaEnOtraCuenta.asStateFlow()
+
+    private fun recordarCitaEnOtraCuenta(s: VentaSeparada, d: DesenlacePagarDespues.Rechazada) {
+        val reserva = s.venta.reservationId?.takeIf { it.isNotBlank() } ?: return
+        if (com.avoqado.pos.payment.presentation.PaymentFlowViewModel.seCobraEnOtraCuenta(d.codigo)) {
+            _citaEnOtraCuenta.value = com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta(reserva, d.mensaje)
+        }
     }
 
     /** Vuelve al carrito libre, en la misma sucursal, sin mezclarse con otra (R3-2). */

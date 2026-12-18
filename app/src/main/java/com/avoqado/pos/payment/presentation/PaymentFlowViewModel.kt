@@ -11153,6 +11153,8 @@ class PaymentFlowViewModel @Inject constructor(
                 "RESERVATION_PREPAYMENT_NEEDS_CHECK_IN",
                 LA_CITA_CAMBIO_DE_PERSONAS,
             )
+        /** hz:0fd37c8c:D1: el «no» dice que la cita se cobra en otra cuenta (no sólo que cambió de personas). También para «Pagar después». */
+        internal fun seCobraEnOtraCuenta(codigo: String?): Boolean = codigo != LA_CITA_CAMBIO_DE_PERSONAS && codigo in CODIGOS_DE_CITA_YA_COBRADA
         private const val NO_QUEDO_REGISTRADO = "Si ya recibiste el dinero, no quedó registrado."
 
         /** Encargo 1afe04: el nombre del ajuste en el teclado del encargado («Descuento: Ajuste de precio»). */
