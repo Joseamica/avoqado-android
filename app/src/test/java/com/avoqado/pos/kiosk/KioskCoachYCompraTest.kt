@@ -521,10 +521,10 @@ class KioskCoachYCompraTest {
         venueName = "Estudio",
     )
 
-    private fun TestScope.pagar(purchase: KioskPurchase?) {
-        coEvery { api.packCheckout(any(), any(), any(), any()) } returns Result.success(PackCheckout("https://pay/x", "cs_1", null))
+    private fun TestScope.pagar(purchase: KioskPurchase?, paquete: KioskPack = pack) {
+        coEvery { api.packCheckout(any(), any(), any(), any(), any()) } returns Result.success(PackCheckout("https://pay/x", "cs_1", null))
         coEvery { api.packCheckoutStatus("cs_1") } returns Result.success(PackCheckoutStatus(PackStatus.PAID, purchase))
-        kiosk.show(KioskContent.Identify(country = com.avoqado.pos.designsystem.components.Countries.pinned.first(), national = "5512345678", forPack = pack))
+        kiosk.show(KioskContent.Identify(country = com.avoqado.pos.designsystem.components.Countries.pinned.first(), national = "5512345678", forPack = paquete))
         invocar(kiosk.onSearch)
     }
 
@@ -537,6 +537,45 @@ class KioskCoachYCompraTest {
         assertEquals(compra.copy(phone = "+525512345678"), p.purchase)
         assertEquals("Vigencia: hasta el 30 de dic, 2026", p.vigencia)
         assertTrue(p.canPrint)
+    }
+
+    /** hz:79185340:D6: una compra sin estrenar (`expiresAt` null con días) nunca dice «Sin vencimiento», ni en pantalla ni en papel. */
+    @Test
+    fun `compra sin estrenar dice Empieza en tu primera clase en la pantalla y en el papel`() = prueba {
+        var recibo: com.avoqado.pos.printing.data.ReciboDeCompraDelKiosco? = null
+        coEvery { printer.printKioskPurchaseReceipt(any(), any()) } coAnswers { recibo = firstArg(); PrintOutcome.Printed(1) }
+        arrancar()
+        pagar(compra.copy(expiresAt = null, daysFromFirstClass = 30))
+
+        val p = kiosk.content.value as KioskContent.Purchased
+        assertEquals("Empieza en tu primera clase · 30 días", p.vigencia)
+        invocar(kiosk.onPrintReceipt)
+        assertEquals("Empieza en tu primera clase · 30 días", recibo!!.vigencia)
+    }
+
+    @Test
+    fun `compra sin estrenar de 1 dia, ya estrenada o normal`() = prueba {
+        arrancar()
+        pagar(compra.copy(expiresAt = null, daysFromFirstClass = 1))
+        assertEquals("Empieza en tu primera clase · 1 día", (kiosk.content.value as KioskContent.Purchased).vigencia)
+
+        // Ya estrenada (con fecha): se pinta como siempre.
+        invocar(kiosk.onRestart)
+        pagar(compra.copy(daysFromFirstClass = 30))
+        assertEquals("Vigencia: hasta el 30 de dic, 2026", (kiosk.content.value as KioskContent.Purchased).vigencia)
+
+        // Normal sin fecha (ni días): lo de hoy.
+        invocar(kiosk.onRestart)
+        pagar(compra.copy(expiresAt = null, daysFromFirstClass = null))
+        assertEquals("Sin vencimiento", (kiosk.content.value as KioskContent.Purchased).vigencia)
+    }
+
+    @Test
+    fun `PAID sin purchase de un paquete que cuenta desde la primera clase lo dice igual`() = prueba {
+        arrancar()
+        pagar(null, KioskPack("p1", "Premium 20", 590_000, null, 30, startsOnFirstClass = true))
+
+        assertEquals("30 días desde tu primera clase", (kiosk.content.value as KioskContent.Purchased).vigencia)
     }
 
     @Test

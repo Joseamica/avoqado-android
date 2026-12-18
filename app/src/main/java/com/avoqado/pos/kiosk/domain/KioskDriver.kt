@@ -463,7 +463,7 @@ class KioskDriver @Inject constructor(
         kiosk.show(KioskContent.Paying(customerName = "", pack = pack, payUrl = null))
 
         work = scope.launch {
-            val checkout = kioskCheckIn.packCheckout(pack.id, phone, pack.priceCents, pack.validityDays).getOrElse { e ->
+            val checkout = kioskCheckIn.packCheckout(pack.id, phone, pack.priceCents, pack.validityDays, pack.startsOnFirstClass).getOrElse { e ->
                 // Una cancelación («Regresar») también llega como falla: ésa no se pinta.
                 if (!isActive) return@launch
                 if (e is KioskCheckInApi.PackChanged) return@launch packChanged(pack.id)
@@ -491,7 +491,7 @@ class KioskDriver @Inject constructor(
                         KioskContent.Purchased(
                             pack = pack,
                             purchase = confirmada,
-                            vigencia = confirmada?.let { vigenciaDeLaCompra(it) } ?: vigenciaTexto(pack.validityDays),
+                            vigencia = confirmada?.let { vigenciaDeLaCompra(it) } ?: vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true),
                             canPrint = conPapel,
                         ),
                     )
@@ -521,7 +521,7 @@ class KioskDriver @Inject constructor(
         )
     }
 
-    private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays)
+    private fun KioskCheckInApi.Pack.toKioskPack() = KioskPack(id, name, priceCents, detail, validityDays, startsOnFirstClass)
 
     /** «+525512345678» → «55 1234 5678»; si no son 10 dígitos de México, tal cual. */
     private fun telefonoParaElPapel(tel: String): String {
@@ -529,8 +529,13 @@ class KioskDriver @Inject constructor(
         return if (d.length == 10) "${d.substring(0, 2)} ${d.substring(2, 6)} ${d.substring(6)}" else tel
     }
 
+    /**
+     * Con fecha, «Vigencia: hasta el …». Sin fecha pero con días (hz:79185340:D6), la compra espera su primera clase: «Empieza en
+     * tu primera clase · 30 días», nunca «Sin vencimiento». Sin ninguna, «Sin vencimiento». La misma línea va en la pantalla y en el papel.
+     */
     private fun vigenciaDeLaCompra(c: KioskPurchase): String =
         c.expiresAt?.let { "Vigencia: hasta el ${enSuZona(it, c.timeZone, VenueDateTimeFormatter.DATE_PATTERN, dates::formatDate)}" }
+            ?: c.daysFromFirstClass?.let(::vigenciaSinEstrenarTexto)
             ?: "Sin vencimiento"
 
     /** Codex código r1 #14: en la zona de la sucursal que cobró si la compra la trae; si no, la del negocio de la sesión. */

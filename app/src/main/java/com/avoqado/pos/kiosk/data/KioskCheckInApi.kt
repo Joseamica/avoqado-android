@@ -478,7 +478,15 @@ class KioskCheckInApi @Inject constructor(
     }
 
     /** Un paquete comprable, con su precio de CATÁLOGO. El kiosco nunca lo cambia. */
-    data class Pack(val id: String, val name: String, val priceCents: Int, val detail: String?, val validityDays: Int?)
+    data class Pack(
+        val id: String,
+        val name: String,
+        val priceCents: Int,
+        val detail: String?,
+        val validityDays: Int?,
+        /** hz:79185340:D6: lo que mandó el SERVIDOR (`validityStartsOnFirstClass`); null = no lo mandó (SERVIDOR viejo). */
+        val startsOnFirstClass: Boolean? = null,
+    )
 
     /** Lo que el kiosco puede ofrecer. El precio sale del catálogo, no de la pantalla. */
     suspend fun packs(): Result<List<Pack>> = withContext(Dispatchers.IO) {
@@ -504,6 +512,7 @@ class KioskCheckInApi @Inject constructor(
                             priceCents = Math.round(pesos * 100).toInt(),
                             detail = p["description"]?.jsonPrimitive?.contentOrNull,
                             validityDays = p["validityDays"]?.jsonPrimitive?.contentOrNull?.toIntOrNull(),
+                            startsOnFirstClass = (p["validityStartsOnFirstClass"] as? JsonPrimitive)?.booleanOrNull,
                         )
                     }
             }
@@ -523,6 +532,7 @@ class KioskCheckInApi @Inject constructor(
         phone: String,
         shownPriceCents: Int,
         shownValidityDays: Int?,
+        shownStartsOnFirstClass: Boolean? = null,
     ): Result<PackCheckout> = withContext(Dispatchers.IO) {
         runCatching {
             val venueId = secureStorage.venueId ?: error("No venue")
@@ -535,6 +545,8 @@ class KioskCheckInApi @Inject constructor(
                     buildJsonObject {
                         put("priceCents", JsonPrimitive(shownPriceCents))
                         put("validityDays", shownValidityDays?.let { JsonPrimitive(it) } ?: JsonNull)
+                        // hz:79185340:D6: sólo si el SERVIDOR mandó la modalidad; un SERVIDOR viejo recibe el cuerpo de siempre.
+                        shownStartsOnFirstClass?.let { put("startsOnFirstClass", JsonPrimitive(it)) }
                     },
                 )
             }
@@ -599,6 +611,7 @@ class KioskCheckInApi @Inject constructor(
             amountPaidCents = p.text("amountPaidCents")?.toLongOrNull() ?: return null,
             currency = p.text("currency") ?: "MXN",
             expiresAt = p.text("expiresAt"),
+            daysFromFirstClass = p.text("daysFromFirstClass")?.toIntOrNull(),
             purchasedAt = p.text("purchasedAt"),
             venueName = p.text("venueName"),
             timeZone = p.text("timeZone"),
