@@ -5140,11 +5140,18 @@ class CartViewModel @Inject constructor(
     fun citaEnOtraCuentaDe(venta: CartState): com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta? =
         _citaEnOtraCuenta.value?.takeIf { it.first == venta.identidadDeVenta }?.second
 
+    /**
+     * El último rechazo DE LA CITA manda (Codex r4): si ya no dice «otra cuenta» (la cancelaron y ahora cambió de personas; el SERVIDOR
+     * sólo contesta eso si la cita no tiene cuenta viva), el aviso viejo se borra. Un rechazo de otra cosa (un extra que ya no existe,
+     * precios) no dice nada de la cita: el aviso se queda (Codex r5).
+     */
     private fun recordarCitaEnOtraCuenta(s: VentaSeparada, d: DesenlacePagarDespues.Rechazada) {
-        val reserva = s.venta.reservationId?.takeIf { it.isNotBlank() } ?: return
-        if (com.avoqado.pos.payment.presentation.PaymentFlowViewModel.seCobraEnOtraCuenta(d.codigo)) {
-            _citaEnOtraCuenta.value =
-                s.venta.identidadDeVenta to com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta(reserva, d.mensaje)
+        if (!com.avoqado.pos.payment.presentation.PaymentFlowViewModel.esRechazoDeLaCita(d.codigo)) return
+        val reserva = s.venta.reservationId?.takeIf { it.isNotBlank() }
+        _citaEnOtraCuenta.value = if (reserva != null && com.avoqado.pos.payment.presentation.PaymentFlowViewModel.seCobraEnOtraCuenta(d.codigo)) {
+            s.venta.identidadDeVenta to com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta(reserva, d.mensaje)
+        } else {
+            null
         }
     }
 

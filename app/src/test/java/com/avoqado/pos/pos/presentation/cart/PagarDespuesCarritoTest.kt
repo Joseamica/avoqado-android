@@ -379,6 +379,33 @@ class PagarDespuesCarritoTest {
     }
 
     @Test
+    fun `hz0fd37c8c-D1 un rechazo nuevo de la misma venta borra el aviso de otra cuenta`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"Esta cita ya tiene su cuenta #12.","code":"RESERVATION_ORDER_EXISTS"}""")
+        vm.createPayLaterOrder("cli-1")
+        assertEquals("Esta cita ya tiene su cuenta #12.", vm.citaEnOtraCuentaDe(vm.cartState.value)?.motivo)
+
+        // El GERENTE cancela la cuenta #12 y cambia las personas: el siguiente intento ya no dice «otra cuenta» (Codex r4).
+        responde(409, """{"message":"La reserva de Ana ahora es de 2 personas.","code":"RESERVATION_PARTY_SIZE_CHANGED"}""")
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals(null, vm.citaEnOtraCuentaDe(vm.cartState.value))
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 un rechazo que no es de la cita deja el aviso de otra cuenta`() = runTest {
+        val vm = claseDeAna()
+        responde(409, """{"message":"Esta cita ya tiene su cuenta #12.","code":"RESERVATION_ORDER_EXISTS"}""")
+        vm.createPayLaterOrder("cli-1")
+
+        // El GERENTE borra un extra del catálogo: el rechazo nuevo no dice nada de la cita; la cuenta #12 sigue viva (Codex r5).
+        responde(400, """{"message":"Un extra de esta venta ya no existe en el catálogo."}""")
+        vm.createPayLaterOrder("cli-1")
+
+        assertEquals("Esta cita ya tiene su cuenta #12.", vm.citaEnOtraCuentaDe(vm.cartState.value)?.motivo)
+    }
+
+    @Test
     fun `hz0fd37c8c-D1 una venta guardada por una version anterior no sabe cual es la clase - se deja sin liga, como antes`() = runTest {
         every { productsRepository.products } returns MutableStateFlow(listOf(cafe, pan))
         val vm = createViewModel()
