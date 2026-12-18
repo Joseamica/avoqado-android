@@ -1775,7 +1775,7 @@ fun CheckoutScreen(
             if (result is ScannedBarcodeResult.YaSeEstaLeyendo) return@launch
             // La consulta pudo tardar (red): si mientras tanto se abrió el cobro, no se aplica (pendientes, Codex r1 #2).
             if (!entra() || com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@launch
-            if (!disparoEntraConPanel(showCustomersSheet || showCreateProduct, result is ScannedBarcodeResult.CustomerCardFound)) return@launch
+            if (!disparoEntraConPanel(showCustomersSheet || showCreateProduct, result is ScannedBarcodeResult.ProductFound || result is ScannedBarcodeResult.WeightedProductFound)) return@launch
             // Una hoja abierta (la ficha cuando es hoja —teléfono o ventana angosta— y la de tallas) va encima de toda la caja:
             // lo que abra este código (la consulta de saldo y su cobro, «Crear nuevo», el peso, un aviso) quedaría DETRÁS, con su
             // «Agregar» vivo (D5/D6, Codex r1 #1 y r2). Se cierran aquí, al APLICAR el código: uno que el cobro descartó arriba no
@@ -3803,10 +3803,11 @@ private fun AvisoBuscandoCliente() {
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
 
 /**
- * hz:bddf63f4:D1 (Codex r3 #4): con «Clientes» o «Crear producto» encima, un disparo no le agrega nada a la venta de atrás: la cajera no
- * vería qué entró, como en la cuenta de la mesa. La tarjeta de un cliente sí se liga: «Clientes» es justo para elegirlo. PURA.
+ * hz:bddf63f4:D1 (Codex r3 #4): con «Clientes» o «Crear producto» encima, un disparo no le agrega un PRODUCTO a la venta de atrás: la cajera
+ * no vería qué entró, como en la cuenta de la mesa. Lo demás sigue como antes, con su aviso (r4 #3 y #4): la tarjeta del cliente y su «Sin
+ * conexión», el vale (ya quedó apartado al leerlo) y su «¡Vale agregado!», «Producto no encontrado». PURA.
  */
-internal fun disparoEntraConPanel(panelEncima: Boolean, esDeCliente: Boolean): Boolean = !panelEncima || esDeCliente
+internal fun disparoEntraConPanel(panelEncima: Boolean, esProducto: Boolean): Boolean = !panelEncima || !esProducto
 
 /**
  * hz:bddf63f4:D1: con la nota, la cortesía o el motivo de la ficha a medio escribir, este disparo los borraría: en el teléfono la ficha

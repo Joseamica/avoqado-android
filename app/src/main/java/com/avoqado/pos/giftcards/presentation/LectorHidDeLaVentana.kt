@@ -19,7 +19,6 @@ import androidx.compose.ui.window.DialogWindowProvider
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.timeclock.presentation.PinEnPantalla
 import java.util.WeakHashMap
-import kotlinx.coroutines.delay
 
 @Composable
 fun LectorHidDeLaVentana(procesar: (KeyEvent) -> Boolean) {
@@ -56,18 +55,19 @@ fun SinDisparosDeLaPistola() {
 @Composable
 fun VentanaDeAviso(pasajero: Boolean, alCerrar: () -> Unit, contenido: @Composable () -> Unit) {
     val cerrar by rememberUpdatedState(alCerrar)
-    val caja = LocalView.current
-    // Si otra ventana (un diálogo) sigue con el foco, la pistola tampoco va a la caja: el aviso lo toma como antes y «atrás» lo cierra a
-    // él, no al diálogo de abajo con lo escrito (Codex r3 #5). Se espera un poco: un diálogo que se cierra le devuelve el foco a la caja.
-    var otraConElFoco by remember { mutableStateOf(false) }
-    if (pasajero) LaunchedEffect(Unit) {
-        delay(300)
-        otraConElFoco = !caja.hasWindowFocus()
-    }
-    val sinFoco = pasajero && !otraConElFoco
-    BackHandler(enabled = sinFoco) { cerrar() }
+    // Con otra ventana de la caja abierta («Nombre y notas», «Ordenar») la pistola ya no iba a la caja: el aviso toma el foco como antes y
+    // «atrás» lo cierra a él, no a la ventana de abajo con lo escrito (Codex r3 #5). Se cuentan las ventanas de la caja y no el foco: la
+    // barra de notificaciones también se lo quita y no es una ventana de la caja (r4 #2).
+    BackHandler(enabled = pasajero && otrasVentanas.intValue == 0) { cerrar() }
     Dialog(onDismissRequest = { cerrar() }) {
+        // Se lee aquí, al mostrarse: una ventana que se cierra en ese mismo cambio («¡Cliente guardado!») ya no cuenta.
+        val sinFoco = pasajero && otrasVentanas.intValue == 0
         val ventana = (LocalView.current.parent as? DialogWindowProvider)?.window
+        if (pasajero) DisposableEffect(ventana) {
+            val dialogo = ventana?.callback as? DialogoDeAndroid
+            dialogo?.let { pasajeros += it; recontar() }
+            onDispose { dialogo?.let { pasajeros -= it; recontar() } }
+        }
         // En la composición y no en un efecto: antes de que la ventana se muestre (como `ImmersiveWindow`).
         remember(ventana, sinFoco) {
             ventana?.setFlags(if (sinFoco) FLAG_NOT_FOCUSABLE else 0, FLAG_NOT_FOCUSABLE)
@@ -90,9 +90,15 @@ internal fun enterParaUnBoton(e: KeyEvent, conElFoco: View?): Boolean =
 /** Android guarda UN oyente por ventana y el segundo borraba al primero: aquí caben el lector de la hoja y el filtro de la pistola. */
 private val oyentes = WeakHashMap<DialogoDeAndroid, MutableList<(KeyEvent) -> Boolean>>()
 
+/** Las ventanas de la caja abiertas (todas pasan por aquí con `ImmersiveWindow`) que no son un aviso pasajero (hz:bddf63f4:D1). */
+private val pasajeros = java.util.Collections.newSetFromMap(WeakHashMap<DialogoDeAndroid, Boolean>())
+private val otrasVentanas = mutableIntStateOf(0)
+private fun recontar() { otrasVentanas.intValue = oyentes.keys.count { it !in pasajeros } }
+
 internal fun escucharLectorEnDialogo(dialogo: DialogoDeAndroid, procesar: (KeyEvent) -> Boolean): () -> Unit {
     val deEstaVentana = oyentes.getOrPut(dialogo) { mutableListOf() }
     deEstaVentana += procesar
+    recontar()
     // Todos ven cada tecla, aunque otro ya se la haya quedado: el lector necesita el Enter que cierra el código.
     dialogo.setOnKeyListener { _, _, evento -> deEstaVentana.toList().map { it(evento) }.any { it } }
     return {
@@ -101,5 +107,6 @@ internal fun escucharLectorEnDialogo(dialogo: DialogoDeAndroid, procesar: (KeyEv
             oyentes -= dialogo
             dialogo.setOnKeyListener(null)
         }
+        recontar()
     }
 }

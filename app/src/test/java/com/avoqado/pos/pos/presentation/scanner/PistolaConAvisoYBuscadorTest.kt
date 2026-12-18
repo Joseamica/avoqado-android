@@ -99,25 +99,53 @@ class PistolaConAvisoYBuscadorTest {
     }
 
     /**
-     * Codex r3 #5: si al salir el aviso otra ventana sigue con el foco («Nombre y notas», «Ordenar»), la pistola no va a la caja y el aviso
-     * lo toma como antes: así «atrás» cierra el aviso y no la ventana de abajo con lo que tenía escrito.
+     * Otra ventana de la caja abierta («Nombre y notas»): se registra como lo hace cada una con `ImmersiveWindow`. Devuelve cómo cerrarla.
+     * Directo y no con un `Dialog` de Compose: en Robolectric, con uno abierto, el segundo (el aviso) no llega a mostrarse (medido el 17-dic).
      */
-    @Test fun `P1 con otra ventana con el foco el aviso lo toma como antes`() {
-        lateinit var caja: android.view.View
-        pintar { caja = androidx.compose.ui.platform.LocalView.current; AvoqadoWarningToast(message = "Ronda enviada a cocina", onDismiss = {}) }
-        rule.runOnIdle { focoDeLaCaja(caja, false) }
-        rule.mainClock.advanceTimeBy(400)
-        rule.runOnIdle { assertTrue(tomaElFoco()) }
+    private fun abrirOtraVentana(): () -> Unit {
+        val ventana = android.app.Dialog(androidx.test.core.app.ApplicationProvider.getApplicationContext())
+        return com.avoqado.pos.giftcards.presentation.escucharLectorEnDialogo(ventana) { false }
     }
 
-    /** Un diálogo que se está cerrando le devuelve el foco a la caja enseguida: el aviso no se lo quita. */
-    @Test fun `un dialogo que se cierra al salir el aviso no le quita la pistola a la caja`() {
+    /**
+     * Codex r3 #5: con otra ventana de la caja abierta («Nombre y notas», «Ordenar»), la pistola no va a la caja y el aviso toma el foco como
+     * antes: así «atrás» cierra el aviso y no la ventana de abajo con lo que tenía escrito.
+     */
+    @Test fun `P1 con otra ventana de la caja abierta el aviso toma el foco`() {
+        val cerrarOtra = abrirOtraVentana()
+        pintar { AvoqadoWarningToast(message = "Ronda enviada a cocina", onDismiss = {}) }
+        rule.runOnIdle { assertTrue(tomaElFoco()) }
+        cerrarOtra()
+    }
+
+    /** Codex r4 #2: la barra de notificaciones le quita el foco a la caja, pero no es una ventana de la caja: al cerrarla, la pistola sigue. */
+    @Test fun `P1 con la barra de notificaciones abierta el aviso no toma el foco`() {
         lateinit var caja: android.view.View
-        pintar { caja = androidx.compose.ui.platform.LocalView.current; AvoqadoSuccessToast(message = "¡Cliente guardado!", onDismiss = {}) }
+        pintar { caja = androidx.compose.ui.platform.LocalView.current; AvoqadoErrorToast(message = "No salió la comanda de: Cocina", onDismiss = {}) }
         rule.runOnIdle { focoDeLaCaja(caja, false) }
-        rule.mainClock.advanceTimeBy(100)
-        rule.runOnIdle { focoDeLaCaja(caja, true) }
         rule.mainClock.advanceTimeBy(400)
+        rule.runOnIdle { assertFalse(tomaElFoco()) }
+    }
+
+    /** Si la ventana de abajo se cierra mientras el aviso sigue, el aviso suelta el foco y la pistola vuelve a la caja. */
+    @Test fun `al cerrarse la ventana de abajo el aviso suelta el foco`() {
+        val cerrarOtra = abrirOtraVentana()
+        pintar { AvoqadoErrorToast(message = "No salió la comanda de: Cocina", onDismiss = {}) }
+        rule.runOnIdle { assertTrue(tomaElFoco()) }
+        cerrarOtra()
+        rule.mainClock.advanceTimeByFrame()
+        rule.runOnIdle { assertFalse(tomaElFoco()) }
+    }
+
+    /** Los avisos no se cuentan como «otra ventana»: un segundo aviso no le quita la pistola a la caja. */
+    @Test fun `un aviso encima de otro aviso tampoco toma el foco`() {
+        var segundo by mutableStateOf(false)
+        pintar {
+            AvoqadoSuccessToast(message = "Ronda enviada", onDismiss = {})
+            if (segundo) AvoqadoWarningToast(message = "Producto sin existencias", onDismiss = {})
+        }
+        segundo = true
+        rule.mainClock.advanceTimeByFrame()
         rule.runOnIdle { assertFalse(tomaElFoco()) }
     }
 

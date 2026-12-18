@@ -39,16 +39,16 @@ class CodigoEntraALaVentaTest {
         assertFalse(borraLoEscrito(fichaAMedias = false, isTablet = true, abreLaFicha = true))
     }
 
-    // Codex r3 #4: con «Clientes» o «Crear producto» encima, un disparo no le agrega nada a la venta de atrás (como en la mesa). La tarjeta
-    // de un cliente sí: «Clientes» es justo para elegirlo.
+    // Codex r3 #4: con «Clientes» o «Crear producto» encima, un disparo no le agrega un PRODUCTO a la venta de atrás (como en la mesa). Lo demás
+    // sigue como antes (r4 #3 y #4): la tarjeta del cliente y su «Sin conexión», el vale y su «¡Vale agregado!», «Producto no encontrado».
     @Test fun `P1 con un panel encima un producto no entra`() =
-        assertFalse(disparoEntraConPanel(panelEncima = true, esDeCliente = false))
+        assertFalse(disparoEntraConPanel(panelEncima = true, esProducto = true))
 
-    @Test fun `con un panel encima la tarjeta del cliente si se liga`() =
-        assertTrue(disparoEntraConPanel(panelEncima = true, esDeCliente = true))
+    @Test fun `P1 con un panel encima lo que no es un producto sigue como antes`() =
+        assertTrue(disparoEntraConPanel(panelEncima = true, esProducto = false))
 
     @Test fun `sin panel entra todo`() {
-        assertTrue(disparoEntraConPanel(panelEncima = false, esDeCliente = false))
-        assertTrue(disparoEntraConPanel(panelEncima = false, esDeCliente = true))
+        assertTrue(disparoEntraConPanel(panelEncima = false, esProducto = true))
+        assertTrue(disparoEntraConPanel(panelEncima = false, esProducto = false))
     }
 }
