@@ -143,6 +143,9 @@ fun CheckoutScreen(
     onResultadoDeTarjetas: (String) -> Unit = {},
 ) {
     val creditsViewModel: com.avoqado.pos.customers.presentation.CustomerCreditsViewModel = hiltViewModel()
+    // Las membresías del catálogo salen sólo a quien puede leerlas Y venderlas: venderla en el carrito cobra y después llama al
+    // mismo `credit-packs/:packId/sell` (`creditPacks:sell`); sin él se cobraba y la entrega quedaba por revisar (hz:1c2e2347:D2).
+    val vendeMembresias = roleManager?.let { it.canReadCreditPacks && it.canVenderPaquetes } == true
     // Membresías cobradas que NO se entregaron: dinero adentro sin su
     // contraparte. Se avisa aquí, en el mostrador, no sólo en el log.
     val membresiasSinEntregar by creditsViewModel.undeliveredGrants.collectAsState()
@@ -969,7 +972,7 @@ fun CheckoutScreen(
                                                 abrirCapturaDePeso,
                                             )
                                         },
-                                        onPackTap = if (roleManager?.canReadCreditPacks == true) {
+                                        onPackTap = if (vendeMembresias) {
                                             { cartViewModel.addCreditPack(it) }
                                         } else {
                                             null
@@ -1235,7 +1238,7 @@ fun CheckoutScreen(
                                             abrirCapturaDePeso,
                                         )
                                     },
-                                    onPackTap = { cartViewModel.addCreditPack(it) },
+                                    onPackTap = if (vendeMembresias) ({ cartViewModel.addCreditPack(it) }) else null,
                                     menuCategoryIds = categoriasDeLaCuadricula,
                                     onVerTodo = if (categoriasDeLaCuadricula != null) ({ verTodo = true }) else null,
                                     tileSize = tamanoTiles,
