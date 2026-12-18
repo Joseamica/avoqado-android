@@ -2047,6 +2047,9 @@ class OrderRepository @Inject constructor(
             .build()
     }
 
+    /** El «no» del SERVIDOR a cobrar una cita: su texto y su código (el mismo con que rechazaría la venta). */
+    data class RechazoDeLaCita(val motivo: String, val codigo: String? = null)
+
     /**
      * hz:62375354:D2: ¿por qué NO se puede cobrar la cita [reservationId]? Se pregunta al abrir el cobro, antes de recibir el dinero:
      * ya tiene su cuenta (abierta, pagada o junta con otra) o trae un anticipo en línea sin aplicar. Trae el texto del SERVIDOR.
@@ -2059,7 +2062,7 @@ class OrderRepository @Inject constructor(
         esperaMs: Long = ESPERA_DE_LA_REVISION_MS,
         /** hz:539f3754:D1: con cuántas personas se armó el carrito y cuántos lugares trae hoy; null = no se revisan las personas. */
         personasYLugares: Pair<Int, Int>? = null,
-    ): String? {
+    ): RechazoDeLaCita? {
         val venueId = secureStorage.venueId ?: return null
         val token = secureStorage.accessToken ?: return null
         return try {
@@ -2077,6 +2080,7 @@ class OrderRepository @Inject constructor(
             val respuesta = Json.parseToJsonElement(body).jsonObject
             if (respuesta["chargeable"]?.jsonPrimitive?.contentOrNull != "false") return null
             respuesta["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+                ?.let { RechazoDeLaCita(it, codigo = respuesta["code"]?.jsonPrimitive?.contentOrNull) }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {

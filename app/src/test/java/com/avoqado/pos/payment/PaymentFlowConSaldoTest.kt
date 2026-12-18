@@ -157,7 +157,7 @@ class PaymentFlowConSaldoTest {
         }.build()).apply { baseUrl=server.url("/api/v1").toString().trimEnd('/') } else mockk(relaxed=true)
         if(motivoDeLaCita!=null) {
             every { network.isFullyConnected } returns true
-            coEvery { orders.motivoParaNoCobrarLaCita(any(),any()) } returns motivoDeLaCita
+            coEvery { orders.motivoParaNoCobrarLaCita(any(),any(),any()) } returns OrderRepository.RechazoDeLaCita(motivoDeLaCita)
         }
         if(alCrearOrden!=null) coEvery { orders.createOrder(any(),any(),any(),any(),any(),any(),any(),any()) } coAnswers {
             alCrearOrden?.invoke()

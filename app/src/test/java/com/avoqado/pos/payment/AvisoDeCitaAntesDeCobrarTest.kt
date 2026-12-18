@@ -55,7 +55,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     private val yaPagada = "Esta cita ya se pagó en la cuenta RES-1: no se cobra otra vez. Si vendes algo más, hazlo en una venta nueva."
     private val noQuedo = "Si ya recibiste el dinero, no quedó registrado."
     private val laOtraCuenta = "ord-otra"
-    private val no = yaPagada
+    private val no = OrderRepository.RechazoDeLaCita(yaPagada, "RESERVATION_ORDER_EXISTS")
 
     /** El aviso temprano: sin nada que reintentar, cancelar ni perder. */
     private val aviso = PaymentFlowState.Error(yaPagada, PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true)
@@ -75,7 +75,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     private var aperturas = 0
 
     /** La respuesta de la revisión, cuando la prueba la suelte. */
-    private val respuesta = CompletableDeferred<String?>()
+    private val respuesta = CompletableDeferred<OrderRepository.RechazoDeLaCita?>()
     private lateinit var vm: PaymentFlowViewModel
 
     @Before
@@ -218,7 +218,7 @@ class AvisoDeCitaAntesDeCobrarTest {
     @Test
     fun `P1 desde que la cajera toca una forma de pago ya no sale encima - hoja, PIN de gerente o importe a medias (Codex r1 #1 y #2)`() = runTest {
         for (toque in listOf<() -> Unit>({ vm.toqueDeLaCajera() }, { vm.selectPaymentMethod(PaymentMethod.CASH) }, { vm.selectPaymentMethod(PaymentMethod.CARD) })) {
-            val contesta = CompletableDeferred<String?>()
+            val contesta = CompletableDeferred<OrderRepository.RechazoDeLaCita?>()
             coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) } coAnswers { contesta.await() }
             abrir(clase)
             toque()
@@ -345,7 +345,7 @@ class AvisoDeCitaAntesDeCobrarTest {
 
     @Test
     fun `D5 el aviso le deja dicho al carrito que la cita se cobra en otra cuenta, y sigue tras Volver al carrito`() = runTest {
-        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any()) } returnsMany listOf(no, null)
+        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) } returnsMany listOf(no, null)
         abrir(clase)
         advanceUntilIdle()
         assertEquals(enOtra, vm.citaEnOtraCuenta.value)
@@ -375,6 +375,22 @@ class AvisoDeCitaAntesDeCobrarTest {
         cobrar(PaymentMethod.CASH)
         advanceUntilIdle()
         assertEquals(null, vm.citaEnOtraCuenta.value)
+    }
+
+    @Test
+    fun `P1 D1 la reserva cambio de personas - no es otra cuenta, al vaciar la clase si queda SIN cobro`() = runTest {
+        val texto = "La reserva de Ana ahora es de 2 personas y el carrito trae 1. Ajusta el carrito y vuelve a cobrar."
+        respuesta.complete(OrderRepository.RechazoDeLaCita(texto, "RESERVATION_PARTY_SIZE_CHANGED"))
+        abrir(clase)
+        advanceUntilIdle()
+        assertEquals(PaymentFlowState.Error(texto, PaymentErrorSource.RECHAZADO, soloVolverAlCarrito = true), vm.state.value)
+        assertEquals("aviso temprano", null, vm.citaEnOtraCuenta.value)
+
+        coEvery { ordenes.motivoParaNoCobrarLaCita(any(), any(), any()) } returns null
+        altaDice(409, "RESERVATION_PARTY_SIZE_CHANGED", texto)
+        cobrar(PaymentMethod.CASH)
+        advanceUntilIdle()
+        assertEquals("rechazo del alta", null, vm.citaEnOtraCuenta.value)
     }
 
     @Test
