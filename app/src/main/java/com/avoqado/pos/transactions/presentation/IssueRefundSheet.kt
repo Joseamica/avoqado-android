@@ -244,7 +244,9 @@ fun IssueRefundSheet(
     val necesitaRed = aSaldo || soloCompleto || aSaldoAFavor
     val contexto = remember(transaction.id) { conexion.almacen.venueId to conexion.almacen.userId }
     val montada = remember(transaction.id) { java.util.concurrent.atomic.AtomicBoolean(true) }
-    DisposableEffect(montada) { onDispose { montada.set(false) } }
+    // hz:79185340:D3 (parada tras Codex r3): los 10 min del borrador cuentan desde que la hoja dejó de verse, no desde que se abrió.
+    // Girar o achicar la ventana la vuelve a montar al instante y conserva la llave aunque lleve una hora abierta.
+    DisposableEffect(montada) { onDispose { montada.set(false); BorradorDelReembolso.tocar(borrador) } }
     fun vigente() = montada.get() && (!necesitaRed || contexto == (conexion.almacen.venueId to conexion.almacen.userId))
 
     var tab by remember(transaction.id) {
@@ -254,6 +256,8 @@ fun IssueRefundSheet(
     var refundQtyByItem by remember(transaction.id) { elegido("cantidades") { emptyMap<String, Int>() } }
     var restockItemIds by remember(transaction.id) { elegido("aInventario") { emptySet<String>() } }
     var amountStr by remember(transaction.id) { elegido("importe") { "" } }
+    // hz:79185340:D3: la llave del reembolso común vive con el borrador (girar la tableta o achicar la ventana no la cambia).
+    var llaveDelEnvio by remember(transaction.id) { elegido<Pair<String, String>?>("llave") { null } }
     var reasonMenuOpen by remember(transaction.id) { mutableStateOf(false) }
     var submitting by remember(transaction.id) { mutableStateOf(false) }
     var errorMsg by remember(transaction.id) { mutableStateOf<String?>(null) }
@@ -1040,6 +1044,17 @@ fun IssueRefundSheet(
                                     }
                                     return@launch
                                 }
+                                // hz:79185340:D3: si la respuesta se pierde, OkHttp lo reenvía solo y la cajera puede volver a tocar; con la
+                                // misma llave el SERVIDOR devuelve el reembolso que ya hizo. Otro importe, artículos, motivo o medio = otra llave.
+                                val metodo = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() })
+                                val defecto = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto)
+                                val llave = llaveDelReembolso(llaveDelEnvio, listOf(
+                                    // Lo mismo que el SERVIDOR mete en su huella; «Es por defecto» no entra (Codex r1 #2).
+                                    conexion.almacen.userId, tab, chosenReason.code, metodo,
+                                    if (tab == RefundTab.ITEMS) listOf(itemsParaEnvio, restockParaEnvio, propinaArticulosCents)
+                                    else listOf(centavosDelImporte(parsedAmount), tipRefundCentsParaEnvio(paymentTipAmount, includeTip)),
+                                ).toString()).also { llaveDelEnvio = it }.second
+                                BorradorDelReembolso.tocar(borrador)
                                 val result = conexion.iniciar(necesitaRed, ::vigente) { if (tab == RefundTab.ITEMS) {
                                     refundRepository.issueAssociatedRefund(
                                         paymentId = transaction.id,
@@ -1048,8 +1063,9 @@ fun IssueRefundSheet(
                                         restockItemIds = restockParaEnvio,
                                         // null ⇒ el campo no viaja (casilla desmarcada): sólo artículos.
                                         tipRefundCents = propinaArticulosCents,
-                                        refundMethod = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() }),
-                                        defective = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto),
+                                        refundMethod = metodo,
+                                        defective = defecto,
+                                        idempotencyKey = llave,
                                     )
                                 } else {
                                     // When the user unchecks "Incluir propina" and
@@ -1063,8 +1079,9 @@ fun IssueRefundSheet(
                                         reason = chosenReason.code,
                                         amountCents = centavosDelImporte(parsedAmount),
                                         tipRefundCents = tipRefundCentsParaEnvio(paymentTipAmount, includeTip),
-                                        refundMethod = refundMethodForSubmit(transaction.tenderSystemKind, devolverCon.takeIf { opcionesDeDevolucion.isNotEmpty() }),
-                                        defective = defectoParaEnvio(soloSaldo, chosenReason.code, esPorDefecto),
+                                        refundMethod = metodo,
+                                        defective = defecto,
+                                        idempotencyKey = llave,
                                     )
                                 } }
 
@@ -1586,7 +1603,8 @@ internal fun formatRefundError(throwable: Throwable, refundMethod: String?): Str
 }
 
 /**
- * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). Un reembolso común no lleva llave, y
+ * D7: el texto crudo de la excepción llegaba a la pantalla («Failed to connect to…»). La llave del reembolso común (hz:79185340:D3) sólo
+ * dura con la hoja, y
  * ningún fallo de red prueba que no se aplicó: OkHttp reintenta, así que el primer POST pudo aplicarse y perder su respuesta,
  * y lo último que falla es la reconexión (Codex r3). Por eso nunca se dice «no se hizo» ni se invita a repetirlo a ciegas.
  */
@@ -1676,9 +1694,28 @@ internal object BorradorDelReembolso {
         porPago.getOrPut(pagoId) { Borrador(System.currentTimeMillis()) }.estados
             .getOrPut(clave) { mutableStateOf(inicial()) as androidx.compose.runtime.MutableState<Any?> } as androidx.compose.runtime.MutableState<T>
 
+    /**
+     * hz:79185340:D3: la hoja lo llama al desmontarse (y al enviar). Así los 10 min cuentan desde que dejó de verse: girar con la hoja
+     * abierta una hora conserva la llave (Codex r1 #1 y r3 #1), y una hoja abandonada sigue caducando (Codex r2 #1). Reabrirla antes
+     * enseña los mismos datos ya llenos (D12): es el mismo reembolso y por eso lleva la misma llave (Codex r3 #2, decisión en
+     * docs/audit/2026-12-17-reembolso-parcial-con-llave/direccion.md del workspace).
+     */
+    fun tocar(pagoId: String, ahora: Long = System.currentTimeMillis()) { porPago[pagoId]?.tocado = ahora }
+
     /** Al cerrar la hoja o terminar el reembolso: la siguiente vez empieza de cero. */
     fun olvidar(pagoId: String) { porPago.remove(pagoId) }
 }
+
+/**
+ * hz:79185340:D3: la llave de un reembolso común. Mientras lo que se manda sea lo mismo ([firma]), la misma llave; si cambia, otra.
+ * ponytail: vive en memoria con el borrador (como la hoja): si la app muere con la respuesta perdida, el siguiente toque lleva otra
+ * llave. Lo cubre el aviso «Antes de repetirlo, revisa en Ventas»; guardarla en disco como el saldo a favor si llega a pasar.
+ */
+internal fun llaveDelReembolso(
+    guardada: Pair<String, String>?,
+    firma: String,
+    nueva: () -> String = { java.util.UUID.randomUUID().toString() },
+): Pair<String, String> = if (guardada?.first == firma) guardada else firma to nueva()
 
 internal fun esAvisoSinRed(texto: String): Boolean = texto == TextosCambio.DEVOLUCION_EN_TERMINAL_SIN_RED
 
