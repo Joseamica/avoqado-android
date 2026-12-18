@@ -141,7 +141,8 @@ class PaymentFlowConSaldoTest {
     }
     private val pantallaDelCliente by lazy { com.avoqado.pos.customerdisplay.CustomerDisplayState() } // después de que la regla ponga Dispatchers.Main
     internal fun vm(orderId:String?=null, flags:Set<String> = emptySet(), efectivoReal:Boolean=false,
-        colaDeMesas:com.avoqado.pos.core.data.sync.SyncOutbox=mockk(relaxed=true), alFrenarPorDescuento:() -> Unit = {}, cliente:String?=null):PaymentFlowViewModel {
+        colaDeMesas:com.avoqado.pos.core.data.sync.SyncOutbox=mockk(relaxed=true), alFrenarPorDescuento:() -> Unit = {}, cliente:String?=null,
+        motivoDeLaCita:String?=null):PaymentFlowViewModel {
         coEvery {terminal.fetchOnlineTerminals(any())} returns TerminalListResult.Success(emptyList())
         val tpv=mockk<com.avoqado.pos.tpvsettings.data.TpvSettingsRepository>()
         every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=false,showTipScreen=false)
@@ -154,6 +155,10 @@ class PaymentFlowConSaldoTest {
                 if (local.encodedPath.endsWith("/pay")) antesDeRecibirEfectivo?.invoke()
             }
         }.build()).apply { baseUrl=server.url("/api/v1").toString().trimEnd('/') } else mockk(relaxed=true)
+        if(motivoDeLaCita!=null) {
+            every { network.isFullyConnected } returns true
+            coEvery { orders.motivoParaNoCobrarLaCita(any(),any()) } returns motivoDeLaCita
+        }
         if(alCrearOrden!=null) coEvery { orders.createOrder(any(),any(),any(),any(),any(),any(),any(),any()) } coAnswers {
             alCrearOrden?.invoke()
             Result.success(com.avoqado.pos.payment.data.model.CreateOrderResponse(success=true,

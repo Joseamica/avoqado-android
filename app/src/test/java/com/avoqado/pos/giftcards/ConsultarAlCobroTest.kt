@@ -3,6 +3,7 @@ package com.avoqado.pos.giftcards
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.payment.PaymentFlowConSaldoTest
 import com.avoqado.pos.giftcards.domain.*
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.*
 import org.junit.Assert.*
@@ -34,5 +35,15 @@ class ConsultarAlCobroTest {
         vm.anularToquesPendientes() // p. ej. abrió «Personalizado» mientras se refrescaba la fila
         assertFalse(vm.abrirSaldoDesdeConsultar(f.identified,desde){fail("no abre la hoja del saldo")})
         assertTrue(vm.abrirSaldoDesdeConsultar(f.identified,vm.toqueActual){})
+    }
+
+    /** hz:62375354:D2 (Codex r4 #3): con el aviso de la cita en pantalla, la preselección de «Cobrar con esta» ya no abre la hoja encima. */
+    @Test fun `con el aviso de la cita en pantalla la preseleccion no abre la hoja del saldo`()=runTest {
+        val vm=f.vm(motivoDeLaCita="Esta cita ya se pagó")
+        f.cart=f.cart.copy(reservationId="res-1")
+        vm.startPaymentFlow(f.cart,apertura="a1")
+        advanceUntilIdle()
+        assertTrue("sale el aviso",vm.state.value is com.avoqado.pos.payment.data.model.PaymentFlowState.Error)
+        assertFalse(vm.abrirSaldoDesdeConsultar(f.identified,vm.toqueActual){fail("no abre la hoja del saldo")})
     }
 }

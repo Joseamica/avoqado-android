@@ -300,6 +300,9 @@ class OrderRepository @Inject constructor(
 
         private const val CODIGO_PRECIO_CAMBIADO = "ORDER_PRICE_CHANGED"
 
+        /** hz:62375354:D2: pasado esto la cajera ya está cobrando; la revisión de la cita se cancela. */
+        private const val ESPERA_DE_LA_REVISION_MS = 10_000L
+
         /**
          * Los cambios de precio de un rechazo al crear la orden. PURA. Sólo un 409 ESTRUCTURADO (`code == "ORDER_PRICE_CHANGED"`,
          * `details.priceChanges`) los trae; otro código, un proxy o basura dan lista vacía y el rechazo se lee como siempre. Un
@@ -2029,6 +2032,46 @@ class OrderRepository @Inject constructor(
             throw e
         } catch (e: Exception) {
             Log.w("💵", "Saldo de la orden $orderId sin respuesta: ${e.message}")
+            null
+        }
+    }
+
+    /**
+     * hz:62375354:D2 (Codex plan r1 #1 y #2): la revisión de la cita no puede estorbarle al cobro que viene detrás. Si falla, no
+     * declara caído al SERVIDOR (apagaría la tarjeta de regalo) ni intenta renovar la sesión (su falla la heredaría el cobro 10 s).
+     */
+    private val revisionClient: OkHttpClient by lazy {
+        client.newBuilder().authenticator(okhttp3.Authenticator.NONE)
+            .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
+            .build()
+    }
+
+    /**
+     * hz:62375354:D2: ¿por qué NO se puede cobrar la cita [reservationId]? Se pregunta al abrir el cobro, antes de recibir el dinero:
+     * ya tiene su cuenta (abierta, pagada o junta con otra) o trae un anticipo en línea sin aplicar. Trae el texto del SERVIDOR.
+     *
+     * 🔴 Es sólo un aviso temprano: quien decide es crear la venta. Nunca lanza, y todo lo que no sea un «no» claro es null («sigue
+     * como siempre»): sin red, SERVIDOR viejo (404), sin permiso, error o respuesta rara. A los [esperaMs] se cancela.
+     */
+    suspend fun motivoParaNoCobrarLaCita(reservationId: String, esperaMs: Long = ESPERA_DE_LA_REVISION_MS): String? {
+        val venueId = secureStorage.venueId ?: return null
+        val token = secureStorage.accessToken ?: return null
+        return try {
+            val request = Request.Builder()
+                .url("$baseUrl/mobile/venues/$venueId/orders/reservation-check/$reservationId")
+                .header("Authorization", "Bearer $token")
+                .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+                .get()
+                .build()
+            val (code, body) = kotlinx.coroutines.withTimeoutOrNull(esperaMs) { esperarSinBloquear(revisionClient.newCall(request)) } ?: return null
+            if (code !in 200..299) return null
+            val respuesta = Json.parseToJsonElement(body).jsonObject
+            if (respuesta["chargeable"]?.jsonPrimitive?.contentOrNull != "false") return null
+            respuesta["message"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("💳", "Revisión de la cita sin respuesta: ${e.message}")
             null
         }
     }
