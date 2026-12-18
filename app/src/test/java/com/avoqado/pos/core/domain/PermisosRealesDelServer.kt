@@ -26,11 +26,11 @@ package com.avoqado.pos.core.domain
  * venue con Permission Sets (`VenueRolePermission`) manda otra cosa; aquí sale la
  * matriz por default (`customPermissions = null`), que es la de la mayoría.
  *
- * Derivado de avoqado-server · huella 0eec0629697e2b4e.
+ * Derivado de avoqado-server · huella be15334f1d27de33.
  */
 object PermisosRealesDelServer {
 
-    /** VIEWER — 17 permisos efectivos (16 declarados + 1 implícito: products:read). */
+    /** VIEWER — 18 permisos efectivos (17 declarados + 1 implícito: products:read). */
     val VIEWER = listOf(
         "analytics:read",
         "catalog-venue:read",
@@ -42,6 +42,7 @@ object PermisosRealesDelServer {
         "loyalty:read",
         "menu:read",
         "orders:read",
+        "orders:read-all",
         "payments:read",
         "products:read",
         "referral:read",
@@ -51,7 +52,7 @@ object PermisosRealesDelServer {
         "upsells:read",
     )
 
-    /** HOST — 22 permisos efectivos (18 declarados + 4 implícitos: analytics:read, payments:read, products:read, self-service:check-in). */
+    /** HOST — 23 permisos efectivos (19 declarados + 4 implícitos: analytics:read, payments:read, products:read, self-service:check-in). */
     val HOST = listOf(
         "analytics:read",
         "calendar:connect_self",
@@ -64,6 +65,7 @@ object PermisosRealesDelServer {
         "marketing:read",
         "menu:read",
         "orders:read",
+        "orders:read-all",
         "payments:read",
         "products:read",
         "referral:read",
@@ -77,7 +79,7 @@ object PermisosRealesDelServer {
         "teams:read",
     )
 
-    /** KITCHEN — 13 permisos efectivos (9 declarados + 4 implícitos: analytics:read, inventory:read, payments:read, products:read). */
+    /** KITCHEN — 14 permisos efectivos (10 declarados + 4 implícitos: analytics:read, inventory:read, payments:read, products:read). */
     val KITCHEN = listOf(
         "analytics:read",
         "area-tickets:deliver",
@@ -88,13 +90,14 @@ object PermisosRealesDelServer {
         "inventory:read",
         "menu:read",
         "orders:read",
+        "orders:read-all",
         "orders:update",
         "payments:read",
         "products:read",
         "scale:use",
     )
 
-    /** WAITER — 52 permisos efectivos (46 declarados + 6 implícitos: analytics:read, estimates:create, inventory:read, products:read, shifts:close, shifts:create). */
+    /** WAITER — 53 permisos efectivos (47 declarados + 6 implícitos: analytics:read, estimates:create, inventory:read, products:read, shifts:close, shifts:create). */
     val WAITER = listOf(
         "analytics:read",
         "area-tickets:deliver",
@@ -124,6 +127,7 @@ object PermisosRealesDelServer {
         "orders:cancel-unpaid",
         "orders:create",
         "orders:read",
+        "orders:read-all",
         "orders:update",
         "payments:create",
         "payments:read",
@@ -150,11 +154,12 @@ object PermisosRealesDelServer {
         "upsells:read",
     )
 
-    /** CASHIER — 53 permisos efectivos (46 declarados + 7 implícitos: analytics:read, inventory:read, orders:create, products:read, shifts:close, shifts:create, tables:update). */
+    /** CASHIER — 56 permisos efectivos (49 declarados + 7 implícitos: analytics:read, inventory:read, orders:create, products:read, shifts:close, shifts:create, tables:update). */
     val CASHIER = listOf(
         "analytics:read",
         "area-tickets:checkout",
         "calendar:connect_self",
+        "cash-drawer:pos-section",
         "commissions:view_own",
         "coupons:read",
         "coupons:redeem",
@@ -179,8 +184,10 @@ object PermisosRealesDelServer {
         "orders:cancel-unpaid",
         "orders:create",
         "orders:read",
+        "orders:read-all",
         "orders:update",
         "payments:create",
+        "payments:pos-section",
         "payments:read",
         "payments:reconcile-uncharged",
         "payments:refund",
@@ -207,7 +214,7 @@ object PermisosRealesDelServer {
         "upsells:read",
     )
 
-    /** MANAGER — 161 permisos efectivos (147 declarados + 14 implícitos: discounts:apply, discounts:read, estimates:create, features:update, orders:cancel-unpaid, orders:comp, orders:void, products:read, tables:pay-any, tpv-reports:read, tpv-settings:read, tpv-settings:update, tpv-shifts:close, tpv-shifts:create). */
+    /** MANAGER — 168 permisos efectivos (154 declarados + 14 implícitos: discounts:apply, discounts:read, estimates:create, features:update, orders:cancel-unpaid, orders:comp, orders:void, products:read, tables:pay-any, tpv-reports:read, tpv-settings:read, tpv-settings:update, tpv-shifts:close, tpv-shifts:create). */
     val MANAGER = listOf(
         "accounting:read",
         "analytics:export",
@@ -223,9 +230,13 @@ object PermisosRealesDelServer {
         "calendar:connect_self",
         "calendar:view_status",
         "cash-drawer:pay-out",
+        "cash-drawer:pos-section",
         "cash-drawer:view-expected",
+        "cash-machine:configure",
+        "cash-machine:resolve",
         "cash-out:read",
         "cash-out:report",
+        "cash-registers:manage",
         "catalog-venue:read",
         "catalog-venue:request-override",
         "cfdi:issue",
@@ -265,6 +276,7 @@ object PermisosRealesDelServer {
         "inventory:create",
         "inventory:delete",
         "inventory:log-waste",
+        "inventory:pos-section",
         "inventory:read",
         "inventory:update",
         "loyalty:*",
@@ -283,12 +295,14 @@ object PermisosRealesDelServer {
         "orders:create",
         "orders:merge",
         "orders:read",
+        "orders:read-all",
         "orders:update",
         "orders:void",
         "payment-link:create",
         "payment-link:read",
         "payment-link:update",
         "payments:create",
+        "payments:pos-section",
         "payments:read",
         "payments:reconcile-uncharged",
         "payments:refund",
@@ -372,7 +386,7 @@ object PermisosRealesDelServer {
         "upsells:*",
     )
 
-    /** ADMIN — 151 permisos efectivos (124 declarados + 27 implícitos: analytics:read, customers:read, delivery-channels:snooze, discounts:apply, discounts:read, features:read, features:update, inventory:read, menu:read, orders:comp, orders:read, orders:update, orders:void, payments:read, products:read, reservations:read, serialized-inventory:create, settings:read, shifts:close, shifts:create, shifts:read, tables:read, tables:update, teams:read, tpv:read, venues:manage, venues:read). */
+    /** ADMIN — 155 permisos efectivos (128 declarados + 27 implícitos: analytics:read, customers:read, delivery-channels:snooze, discounts:apply, discounts:read, features:read, features:update, inventory:read, menu:read, orders:comp, orders:read, orders:update, orders:void, payments:read, products:read, reservations:read, serialized-inventory:create, settings:read, shifts:close, shifts:create, shifts:read, tables:read, tables:update, teams:read, tpv:read, venues:manage, venues:read). */
     val ADMIN = listOf(
         "accounting:manage",
         "accounting:read",
@@ -393,10 +407,14 @@ object PermisosRealesDelServer {
         "calendar:manage_venue",
         "calendar:view_status",
         "cash-drawer:pay-out",
+        "cash-drawer:pos-section",
         "cash-drawer:view-expected",
+        "cash-machine:configure",
+        "cash-machine:resolve",
         "cash-out:manage",
         "cash-out:read",
         "cash-out:report",
+        "cash-registers:manage",
         "catalog-venue:read",
         "catalog-venue:request-override",
         "cfdi:configure",
@@ -527,7 +545,7 @@ object PermisosRealesDelServer {
         "venues:read",
     )
 
-    /** OWNER — 162 permisos efectivos (135 declarados + 27 implícitos: analytics:read, commissions:read, customers:read, delivery-channels:snooze, discounts:apply, discounts:read, features:read, features:update, inventory:read, menu:read, orders:comp, orders:read, orders:update, orders:void, payments:read, products:read, reservations:read, settings:read, shifts:close, shifts:create, shifts:read, tables:read, tables:update, teams:read, tpv:read, venues:manage, venues:read). */
+    /** OWNER — 166 permisos efectivos (139 declarados + 27 implícitos: analytics:read, commissions:read, customers:read, delivery-channels:snooze, discounts:apply, discounts:read, features:read, features:update, inventory:read, menu:read, orders:comp, orders:read, orders:update, orders:void, payments:read, products:read, reservations:read, settings:read, shifts:close, shifts:create, shifts:read, tables:read, tables:update, teams:read, tpv:read, venues:manage, venues:read). */
     val OWNER = listOf(
         "accounting:manage",
         "accounting:read",
@@ -550,8 +568,12 @@ object PermisosRealesDelServer {
         "calendar:manage_venue",
         "calendar:view_status",
         "cash-drawer:pay-out",
+        "cash-drawer:pos-section",
         "cash-drawer:view-expected",
+        "cash-machine:configure",
+        "cash-machine:resolve",
         "cash-out:*",
+        "cash-registers:manage",
         "catalog-venue:read",
         "catalog-venue:request-override",
         "cfdi:configure",

@@ -53,8 +53,10 @@ class PulidoA5Test {
 
     @Test fun `W-2 lo tecleado en el alta sobrevive a girar`() {
         val alta = File(raiz(), "app/src/main/java/com/avoqado/pos/customers/presentation/CreateCustomerView.kt").readText()
+        // D10: los campos viven en un borrador (guardable por posición, o el que trae el VM de Clientes); ningún campo es un `remember` suelto.
+        assertTrue(alta.contains("rememberSaveable(saver = BorradorDeCliente.Guardable)"))
         for (campo in listOf("firstName", "lastName", "phone", "email")) {
-            assertTrue(campo, Regex("""var $campo by rememberSaveable \{""").containsMatchIn(alta))
+            assertTrue(campo, Regex("""var $campo by b::$campo""").containsMatchIn(alta))
         }
     }
 

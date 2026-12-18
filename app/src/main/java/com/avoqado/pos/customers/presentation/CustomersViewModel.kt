@@ -1,10 +1,19 @@
 package com.avoqado.pos.customers.presentation
 
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.AutorizacionDeApertura
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.guardarConCandado
+import com.avoqado.pos.core.data.network.pedirAutorizacion
+import com.avoqado.pos.customers.data.AltaPinOtraVez
+import com.avoqado.pos.customers.data.AltaSinConfirmar
 import com.avoqado.pos.customers.data.CustomersRepository
 import com.avoqado.pos.customers.data.RechazoAlEditarCliente
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
@@ -38,10 +47,12 @@ import javax.inject.Inject
 class CustomersViewModel @Inject constructor(
     private val repository: CustomersRepository,
     private val roleManager: com.avoqado.pos.core.domain.RoleManager,
-    /** Para pedir el PIN de un gerente AL TOCAR «Editar», como «Emitir reembolso». */
+    /** Para pedir el PIN de un gerente AL TOCAR «Editar», como «Emitir reembolso», y al tocar «Crear» con candado. */
     private val managerOverrideCoordinator: ManagerOverrideCoordinator,
     /** Sólo para saber si el negocio prendió el PIN de gerente: apagado, el teclado no serviría. */
     private val tpvSettingsRepository: TpvSettingsRepository,
+    /** hz:a3cf9914:D28: la generación de la sesión, el mismo contador con que sale cada petición (`SecureStorage.selloYAccess`). */
+    private val secureStorage: SecureStorage? = null,
 ) : ViewModel() {
 
     /// Role gate for money-adjacent customer actions (create, sell/redeem
@@ -167,42 +178,165 @@ class CustomersViewModel @Inject constructor(
      * - `CreateCustomerView` aplica el desenlace sólo si trae ese número (`desenlaceDelFormulario`), y lo hace en la composición
      *   VIGENTE: un formulario restaurado tras girar lo recibe; uno cerrado, perdido al girar o reemplazado, no.
      * - Lo que nadie aplica se ignora: la clienta queda creada y arriba de la lista, pero nunca se liga ni se escoge.
+     *
+     * @param sinAutorizar hz:a3cf9914:D28: con candado, cancelaron el teclado o el PIN renovado tampoco sirvió. No es error: el
+     *   formulario sigue abierto con «Se necesita autorización» en gris y «Guardar» lo vuelve a pedir.
+     * @param enDuda hz:95925cb6:D3: se mandó y no sabemos si quedó. [error] lo explica; el aviso no dice «No se pudo crear».
      */
-    data class AltaTerminada(val numero: Long, val cliente: Customer? = null, val error: String? = null)
+    data class AltaTerminada(
+        val numero: Long,
+        val cliente: Customer? = null,
+        val error: String? = null,
+        val sinAutorizar: Boolean = false,
+        val enDuda: Boolean = false,
+    )
     private var altas = 0L
     private val _altaTerminada = MutableStateFlow<AltaTerminada?>(null)
     val altaTerminada: StateFlow<AltaTerminada?> = _altaTerminada.asStateFlow()
 
-    /** Pide el alta y devuelve su número; el desenlace llega en [altaTerminada]. */
+    /**
+     * Pide el alta y devuelve su número; el desenlace llega en [altaTerminada].
+     *
+     * Hay UNA guarda por formulario, con candado (hz:a3cf9914:D28) o sin él (hz:95925cb6:D3): un segundo toque mientras el primero
+     * espera el PIN, viaja o se renueva devuelve el MISMO número y no hace nada más.
+     */
     fun createCustomer(
         firstName: String?,
         lastName: String?,
         phone: String?,
         email: String?,
     ): Long {
+        val request = CreateCustomerRequest(
+            firstName = firstName,
+            lastName = lastName,
+            phone = phone,
+            email = email,
+        )
+        if (enCursoDe == apertura) enCurso?.let { return it }
+        val conCandado = altaAbierta
         val numero = ++altas
+        val miApertura = apertura
+        enCurso = numero
+        enCursoDe = miApertura
+        _isSaving.value = true
         viewModelScope.launch {
-            _isSaving.value = true
-            val request = CreateCustomerRequest(
-                firstName = firstName,
-                lastName = lastName,
-                phone = phone,
-                email = email,
-            )
-            val result = repository.createCustomer(request)
-            result.fold(
-                onSuccess = { customer ->
-                    // Arriba de la lista y sin repetir: `LazyColumn(key = id)` truena con dos llaves iguales.
-                    _customers.value = listOf(customer) + _customers.value.filterNot { it.id == customer.id }
-                    _altaTerminada.value = AltaTerminada(numero, cliente = customer)
-                },
-                onFailure = {
-                    _altaTerminada.value = AltaTerminada(numero, error = ServerErrorText.humanize(it.message))
-                },
-            )
-            _isSaving.value = false
+            try {
+                if (conCandado == null) terminar(numero, repository.createCustomer(request))
+                else altaConCandado(numero, request, conCandado, miApertura)
+            } finally {
+                // El único lugar donde se apaga la guarda, también si cerrar el formulario cancela la espera.
+                if (enCurso == numero) {
+                    enCurso = null
+                    _isSaving.value = false
+                }
+            }
         }
         return numero
+    }
+
+    private fun terminar(numero: Long, result: Result<Customer>) {
+        result.fold(
+            onSuccess = { customer ->
+                // Arriba de la lista y sin repetir: `LazyColumn(key = id)` truena con dos llaves iguales.
+                _customers.value = listOf(customer) + _customers.value.filterNot { it.id == customer.id }
+                _altaTerminada.value = AltaTerminada(numero, cliente = customer)
+            },
+            onFailure = {
+                _altaTerminada.value = AltaTerminada(numero, error = ServerErrorText.humanize(it.message), enDuda = it === AltaSinConfirmar)
+            },
+        )
+    }
+
+    // MARK: - Crear cliente con candado (hz:a3cf9914:D28)
+
+    /**
+     * La autorización del PIN tecleado al tocar «Crear» con candado (sin `customers:create` y con el PIN de gerente prendido).
+     * Vive mientras su formulario está abierto; null = el formulario va sin candado, como siempre.
+     */
+    private var altaAbierta: AutorizacionDeApertura? = null
+
+    /** Sube con cada formulario abierto con PIN y con cada cierre (también sin candado): «Guardar» sabe si SU formulario sigue abierto. */
+    private var apertura = 0L
+
+    /** La ÚNICA espera del PIN (al tocar «Crear» o al renovarlo en «Guardar»). Cerrar la cancela. */
+    private var espera: Job? = null
+
+    /** El número del «Guardar» en curso y la apertura que lo pidió. */
+    private var enCurso: Long? = null
+    private var enCursoDe = 0L
+
+    /** Reloj monotónico del token de la apertura (las pruebas lo adelantan). */
+    internal var reloj: () -> Long = System::nanoTime
+
+    /** La generación de la sesión: el mismo contador con que sale cada petición (`SecureStorage.selloYAccess`). */
+    private val generacion: () -> Long = { secureStorage?.generacion ?: 0L }
+
+    /** «Crear» con candado: primero el PIN; con él se guarda la autorización y, como último paso, se abre el formulario. */
+    fun abrirAltaConPin(abrirFormulario: () -> Unit) {
+        // El dueño pudo apagar «PIN de gerente» con la lista abierta: el SERVIDOR rechazaría cualquier PIN. Sin teclado.
+        if (!tpvSettingsRepository.managerPinOverrideEnabled.value) return
+        if (espera?.isActive == true) return // dos toques: un teclado
+        espera = viewModelScope.launch {
+            val autorizacion = pedirAutorizacion(
+                managerOverrideCoordinator, generacion, CustomersRepository.PERMISO_CREAR, ahoraNanos = { reloj() },
+            ) ?: return@launch
+            altaAbierta = autorizacion
+            apertura++
+            abrirFormulario()
+        }
+    }
+
+    /**
+     * El formulario se cerró (X, atrás, guardado, la hoja) o se abre uno sin candado: suelta su autorización y retira su teclado.
+     * Primero la apertura: una espera que se reanuda ve que su formulario ya no está y no avisa «sin autorizar».
+     */
+    // hz:95925cb6:D10: girar el aparato no cierra «Clientes» ni su formulario. Viven aquí (no en rememberSaveable) porque en un
+    // teléfono girar cambia de rama tablet/teléfono y Compose tira lo guardado por posición; el VM sigue siendo el mismo.
+    private var clientesAbiertosEstado by mutableStateOf(false)
+    /** La pantalla «Clientes» abierta desde «Más». Cerrarla también cierra su formulario (nunca queda uno viejo escondido). */
+    var clientesAbiertos: Boolean
+        get() = clientesAbiertosEstado
+        set(v) { clientesAbiertosEstado = v; if (!v) cerrarFormulario() }
+    var formularioAbierto by mutableStateOf(false)
+    /** El alta que pidió el formulario abierto, y se borra al abrir otro (Codex apps r5). */
+    var altaDelFormulario by mutableStateOf<Long?>(null)
+    var clienteActualizado by mutableStateOf(false)
+    val borrador = BorradorDeCliente()
+    fun cerrarFormulario() { formularioAbierto = false; borrador.limpiar() }
+
+    fun cerrarAlta() {
+        altaAbierta = null
+        apertura++
+        cancelarEspera()
+    }
+
+    /** La lista se cerró con el teclado a la vista: lo retira sin tocar una apertura ya dada. */
+    fun cancelarEspera() {
+        espera?.cancel()
+        espera = null
+    }
+
+    /** «Guardar» con candado ([guardarConCandado]); si el formulario ya se cerró, termina sin aviso. */
+    private suspend fun altaConCandado(
+        numero: Long,
+        request: CreateCustomerRequest,
+        inicial: AutorizacionDeApertura,
+        miApertura: Long,
+    ) {
+        val pinOtraVez = Result.failure<Customer>(AltaPinOtraVez)
+        val r = guardarConCandado(
+            inicial, managerOverrideCoordinator, generacion, ahoraNanos = { reloj() }, scope = viewModelScope,
+            ponerEspera = { espera = it },
+            sigueAbierta = { apertura == miApertura },
+            alGastar = { if (apertura == miApertura) altaAbierta = it },
+            pinOtraVez = pinOtraVez,
+        ) { repository.createCustomer(request, it) } ?: return
+        if (r == pinOtraVez) sinAutorizar(numero, miApertura) else terminar(numero, r)
+    }
+
+    /** Sólo lo ve el formulario que lo pidió, si sigue abierto. */
+    private fun sinAutorizar(numero: Long, miApertura: Long) {
+        if (apertura == miApertura) _altaTerminada.value = AltaTerminada(numero, sinAutorizar = true)
     }
 
     // MARK: - Editar cliente (26-oct-2026)

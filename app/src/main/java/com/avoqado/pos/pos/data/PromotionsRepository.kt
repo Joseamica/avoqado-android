@@ -91,10 +91,17 @@ class PromotionsRepository @Inject constructor(
             return
         }
 
-        _estado.value = EstadoCatalogo.CARGANDO
+        // hz:fa9f0001:D3 (dirección A): la identidad de ESTE refresco, sucursal y generación. Una respuesta de un cambio anterior (también
+        // Centro → Norte → Centro: el primer Centro ya caducó) no toca nada; cada escritura se comprueba y publica en el mismo paso.
+        val sello = secureStorage.generacion
+        if (!publicar(sello, venueId) { _estado.value = EstadoCatalogo.CARGANDO }) return
         // Pesimista a propósito: si algo revienta por un camino que no previmos,
         // el estado que queda es "no sé", nunca "sé que no hay".
         var resultado = EstadoCatalogo.NO_SE_PUDO
+        // hz:fa9f0001:D3 (Codex r1 #4): la respuesta de una sucursal que ya no es la elegida (dos cambios seguidos con el SERVIDOR lento)
+        // no pisa las promociones ni el estado de la nueva, ni tampoco la copia en disco (Codex r3 #5 y r4 #5: con idas y vueltas entre
+        // sucursales, una carga más nueva de esa misma sucursal pudo guardar ya la suya). La próxima visita la vuelve a pedir.
+        var ajena = false
         try {
             val request = Request.Builder()
                 .url("${ApiConstants.BASE_URL}/mobile/venues/$venueId/promotions")
@@ -104,11 +111,15 @@ class PromotionsRepository @Inject constructor(
             val (code, body) = withContext(Dispatchers.IO) {
                 client.newCall(request).execute().use { it.code to (it.body?.string() ?: "") }
             }
+            if (!vigente(sello, venueId)) {
+                ajena = true
+                return
+            }
 
             when {
                 code in 200..299 -> {
                     val result = json.decodeFromString<PromotionsResponse>(body)
-                    _promotions.value = result.data
+                    if (!publicar(sello, venueId) { _promotions.value = result.data }) { ajena = true; return }
                     payloadCache.save(TYPE, venueId, body)
                     // El server contestó: éste es el único camino que puede
                     // afirmar "este local no tiene promociones".
@@ -118,7 +129,7 @@ class PromotionsRepository @Inject constructor(
 
                 // 🔴 El ÚNICO caso en que se borra el cache. Ver isPlanLock.
                 code == 403 && isPlanLock(body) -> {
-                    _promotions.value = PromotionsPayload()
+                    if (!publicar(sello, venueId) { _promotions.value = PromotionsPayload() }) { ajena = true; return }
                     payloadCache.clear(TYPE, venueId)
                     // También es una respuesta del server, no una falla: el panel
                     // pinta el candado de plan, no un error de conexión.
@@ -130,20 +141,33 @@ class PromotionsRepository @Inject constructor(
                     // Cualquier otro rechazo (permisos del mesero, proxy, 500) NO
                     // apaga la función: se queda lo que ya había.
                     Log.e(TAG, "❌ promotions $code — se conserva lo cacheado")
-                    hydrateIfEmpty(venueId)
+                    hydrateIfEmpty(venueId, sello)
                     resultado = estadoTrasRescate()
                 }
             }
         } catch (e: Exception) {
             // Sin red NO se toca el cache: es justo cuando más se necesita.
             Log.e(TAG, "❌ promotions sin red: ${e.message}")
-            hydrateIfEmpty(venueId)
+            if (!vigente(sello, venueId)) { ajena = true; return }
+            hydrateIfEmpty(venueId, sello)
             resultado = estadoTrasRescate()
         } finally {
             // Pase lo que pase se sale del estado de carga. Qué queda depende de
             // si de verdad supimos algo — ver `resultado`.
-            _estado.value = resultado
+            if (!ajena) publicar(sello, venueId) { _estado.value = resultado }
         }
+    }
+
+    /** Sin sucursal elegida (sesión cerrándose) no se descarta por sucursal: es lo de siempre. */
+    private fun esDeOtraSucursal(venueId: String) = secureStorage.venueId.let { it != null && it != venueId }
+
+    private fun vigente(sello: Long, venueId: String) = secureStorage.generacion == sello && !esDeOtraSucursal(venueId)
+
+    /** Escribe sólo si el refresco sigue siendo el vigente, sin que un cambio de sucursal se cuele entre mirar y escribir. */
+    private fun publicar(sello: Long, venueId: String, escribir: () -> Unit): Boolean {
+        var hecho = false
+        secureStorage.siSigueLaGeneracion(sello) { if (!esDeOtraSucursal(venueId)) { escribir(); hecho = true } }
+        return hecho
     }
 
     /**
@@ -161,11 +185,12 @@ class PromotionsRepository @Inject constructor(
     }
 
     /** Arranque en modo avión: levantar el último catálogo bueno del disco. */
-    private suspend fun hydrateIfEmpty(venueId: String) {
+    private suspend fun hydrateIfEmpty(venueId: String, sello: Long) {
         if (_promotions.value.active.isNotEmpty() || _promotions.value.upcoming.isNotEmpty()) return
         payloadCache.load(TYPE, venueId)?.let { cached ->
             runCatching { json.decodeFromString<PromotionsResponse>(cached.json) }.getOrNull()?.let {
-                _promotions.value = it.data
+                // Codex r2 #4: la lectura del disco pudo terminar ya en otro cambio de sucursal.
+                if (!publicar(sello, venueId) { _promotions.value = it.data }) return
                 Log.w(TAG, "⚠️ Promociones sin red — cache (hace ${cached.ageMinutes} min)")
             }
         }

@@ -20,6 +20,7 @@ import com.avoqado.pos.payment.data.model.PaymentFlowState
 import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.domain.CardChargeOutcome
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
+import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -29,7 +30,6 @@ import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.ReporteDeComandas
-import com.avoqado.pos.printing.data.ResultadoLegado
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -82,6 +82,8 @@ class AvisoDuraderoDeOtrasVentasTest {
     // MARK: - El «disco»: la lista durable, con la MISMA lógica pura de producción
 
     private var disco: String? = null
+    /** hz:83064746:D5: la lista de ventas que una tarjeta ya pagó, en el MISMO commit que su «SÍ pasó» (como `SecureStorage`). */
+    private var ventas: String? = null
     private val secureStorage = mockk<SecureStorage>(relaxed = true)
     private fun ids() = PendientesDeTarjeta.leer(disco).map { it.requestId }
     private fun marcas() = PendientesDeTarjeta.leer(disco).map { it.cobrado }
@@ -157,7 +159,7 @@ class AvisoDuraderoDeOtrasVentasTest {
             printConfigRepository,
             ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
             printerService,
-        )
+        ).enElHiloDeLaPrueba()
         return PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = mockk<CashPaymentRepository>(relaxed = true),
@@ -205,8 +207,14 @@ class AvisoDuraderoDeOtrasVentasTest {
             disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg()); true
         }
         every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
-            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3)); true
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            PendientesDeTarjeta.ventaDe(thirdArg())?.let {
+                ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), it, PendientesDeTarjeta.creadoEn(thirdArg()) ?: arg(3))
+            }
+            true
         }
+        every { secureStorage.ventasCobradasConTarjetaJson } answers { ventas }
+        every { secureStorage.olvidarVentaCobrada(any()) } answers { ventas = VentasCobradasConTarjeta.quitar(ventas, firstArg()); true }
         every { secureStorage.removePendingCardCharge(any()) } answers { disco = PendientesDeTarjeta.quitar(disco, firstArg()) }
 
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
@@ -215,7 +223,6 @@ class AvisoDuraderoDeOtrasVentasTest {
             Result.success(CreateOrderResponse(success = true, data = OrderData(id = "order-1")))
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
         coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
@@ -765,5 +772,245 @@ class AvisoDuraderoDeOtrasVentasTest {
         advanceUntilIdle()
         assertEquals("su declaración sin red, lo mismo", estaVenta, (vm.state.value as PaymentFlowState.Undetermined).message)
         assertEquals("su duda sigue guardada", listOf("r-de-esta-tablet"), ids())
+    }
+
+    // MARK: - hz:83064746:D5: la aprobación que llega tarde deja SU venta pagada (por venta, nunca por producto)
+
+    private suspend fun TerminalPaymentService.mandar(venta: String? = "venta-1"): TerminalPaymentResult {
+        ventaDelProximoEnvio = venta
+        return sendPaymentToTerminal(terminalId = "t1", amountCents = 1500)
+    }
+
+    @Test
+    fun `D5 la tarjeta en duda que se aprueba tarde deja SU venta pagada, aun tras reiniciar la app`() = runTest {
+        servicio.mandar() // el POST no dice cómo quedó
+        val id = postsEnviados.single()
+        assertNull(servicio.ventaCobradaEn("venta-1"))
+        val salio = JSONObject(PendientesDeTarjeta.leer(disco).single().contexto).getLong("creadoEn")
+
+        assertTrue(nuevoServicio().aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))) // otro proceso, el mismo disco
+
+        val tras = nuevoServicio()
+        assertEquals(salio, tras.ventaCobradaEn("venta-1"))
+        assertTrue(tras.ventaYaCobrada("venta-1"))
+        assertFalse("otra venta se cobra normal", tras.ventaYaCobrada("venta-2"))
+    }
+
+    @Test
+    fun `D5 Entendido no suelta la venta, su propio cobro al aplicarla si, y la venta es de un solo envio`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        servicio.reconocerCobro(id) // «Entendido»
+        assertTrue(ids().isEmpty())
+        assertTrue("el aviso se fue, la protección no", servicio.ventaYaCobrada("venta-1"))
+        servicio.adoptarCobro(id) // su cobro lo aplicó
+        assertFalse(servicio.ventaYaCobrada("venta-1"))
+
+        servicio.sendPaymentToTerminal(terminalId = "t1", amountCents = 900) // la venta es de UN envío (y en mesa no hay)
+        servicio.aplicarDesenlaceTardio(postsEnviados.last(), CardChargeOutcome.Charged("pay-2"))
+        assertTrue(VentasCobradasConTarjeta.leer(ventas).isEmpty())
+    }
+
+    @Test
+    fun `D5 abono A aplicado, B aprobado tarde y C pendiente - sólo A suelta la venta`() = runTest {
+        repeat(3) { servicio.mandar() }
+        val (a, b, c) = postsEnviados
+        servicio.aplicarDesenlaceTardio(a, CardChargeOutcome.Charged("pay-a"))
+        servicio.adoptarCobro(a)
+        servicio.aplicarDesenlaceTardio(b, CardChargeOutcome.Charged("pay-b"))
+        assertTrue("B sigue frenando la venta", servicio.ventaYaCobrada("venta-1"))
+        assertTrue("C sigue en duda", servicio.hayDudaDe("venta-1"))
+        assertEquals(listOf(b), VentasCobradasConTarjeta.leer(ventas).map { it.requestId })
+        assertTrue(c in ids())
+    }
+
+    @Test
+    fun `D5 antes de volver a cobrar se le pregunta al SERVIDOR por la duda de ESA venta`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        consultados.clear()
+        val tras = nuevoServicio() // la app se reinició: nadie ha vuelto a preguntar
+
+        assertFalse("otra venta no tiene dudas", tras.hayDudaDe("venta-9"))
+        tras.revisarDudasDe(setOf("venta-9"))
+        assertTrue(consultados.isEmpty())
+
+        estados[id] = cobrado("pay-1") // la terminal aprobó con la caja ya en otra pantalla
+        assertTrue(tras.hayDudaDe("venta-1"))
+        tras.revisarDudasDe(setOf("venta-1"))
+
+        assertTrue(tras.ventaYaCobrada("venta-1"))
+        assertFalse("ya consta: no se vuelve a preguntar", tras.hayDudaDe("venta-1"))
+    }
+
+    @Test
+    fun `D5 r3-2 quien consulte el estado y sepa que SI paso deja SU venta pagada, y un cobro ajeno no entra`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        estados[id] = cobrado("pay-1")
+        estados["ajeno"] = cobrado("pay-x")
+        nuevoServicio().consultarEstado(id, "venue-1", enSegundoPlano = true) // la cola de paquetes, la cancelación…
+        nuevoServicio().consultarEstado("ajeno", "venue-1", enSegundoPlano = true)
+        sinRed = true // y luego el SERVIDOR ya no contesta
+        assertTrue(nuevoServicio().ventaYaCobrada("venta-1"))
+        assertFalse("ajeno", "ajeno" in ids())
+    }
+
+    @Test
+    fun `D5 r4-3 si el disco no guardo la marca, tras reiniciar la duda sigue guardada y al revisarla frena la venta`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        val trasReiniciar = nuevoServicio() // la protección en memoria se perdió…
+        assertTrue("…pero el intento se guardó ANTES de mandarlo, y sigue en duda", trasReiniciar.hayDudaDe("venta-1"))
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), PendientesDeTarjeta.ventaDe(thirdArg())!!, arg(3)); true
+        }
+        estados[id] = cobrado("pay-1")
+        trasReiniciar.revisarDudasDe(setOf("venta-1")) // «Revisando el cobro anterior…» antes de cobrar
+        assertTrue(trasReiniciar.ventaYaCobrada("venta-1"))
+    }
+
+    @Test
+    fun `D5 r4-2 un cobro soltado por un no se cobro que luego consta cobrado frena su venta`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.NotCharged("Rechazada por el banco")) // se soltó
+        assertFalse(id in ids())
+        estados[id] = cobrado("pay-1") // y la cola de paquetes se entera de que sí pasó
+        servicio.consultarEstado(id, "venue-1", enSegundoPlano = true)
+        assertTrue(servicio.ventaYaCobrada("venta-1"))
+    }
+
+    @Test
+    fun `D5 r3-3 y r3-5 con el disco fallando la venta se frena y se suelta en memoria`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        assertTrue("sólo en memoria, pero frena", servicio.ventaYaCobrada("venta-1"))
+        servicio.reconocerCobro(id) // «Entendido»
+        assertTrue("el aviso se fue, la protección no", servicio.ventaYaCobrada("venta-1"))
+        servicio.adoptarCobro(id)
+        assertFalse(servicio.ventaYaCobrada("venta-1"))
+
+        // r3-5: el cobro ya aplicado no se puede soltar en disco: el saldo de esa venta igual se cobra, y la lectura siguiente lo reintenta.
+        servicio.mandar("venta-2")
+        val otro = postsEnviados.last()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), PendientesDeTarjeta.ventaDe(thirdArg())!!, arg(3)); true
+        }
+        servicio.aplicarDesenlaceTardio(otro, CardChargeOutcome.Charged("pay-2"))
+        every { secureStorage.olvidarVentaCobrada(any()) } returns false
+        servicio.adoptarCobro(otro)
+        assertFalse(servicio.ventaYaCobrada("venta-2"))
+        assertEquals("sigue en disco", listOf(otro), VentasCobradasConTarjeta.leer(ventas).map { it.requestId })
+        every { secureStorage.olvidarVentaCobrada(any()) } answers { ventas = VentasCobradasConTarjeta.quitar(ventas, firstArg()); true }
+        assertFalse(servicio.ventaYaCobrada("venta-2"))
+        assertTrue("al volver el disco se soltó", VentasCobradasConTarjeta.leer(ventas).isEmpty())
+        assertFalse("el cobro ya aplicado no vuelve a frenar su venta (Codex r6 #9)", servicio.ventaYaCobrada("venta-1"))
+    }
+
+    @Test
+    fun `D5 sin red la duda sigue guardada y preguntar no truena`() = runTest {
+        servicio.mandar()
+        sinRed = true
+        servicio.revisarDudasDe(setOf("venta-1"))
+        assertTrue(servicio.hayDudaDe("venta-1"))
+        assertFalse(servicio.ventaYaCobrada("venta-1"))
+    }
+
+    @Test
+    fun `D5 la pantalla manda la venta del carrito y, al aplicar su propio cobro, la suelta`() = runTest {
+        val venta = cuenta()
+        val vm = nuevaVenta()
+        vm.startPaymentFlow(venta)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        vm.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertEquals(venta.llaveParaLaMaquina, PendientesDeTarjeta.ventaDe(PendientesDeTarjeta.leer(disco).single().contexto))
+
+        disco = null // otra venta, sin la duda de la primera (las dos usan la misma orden del doble)
+        respuestaDelPost = """{"success":true,"status":"success","paymentId":"pay-directo"}"""
+        val otra = cuenta()
+        val cobro = nuevaVenta()
+        cobro.startPaymentFlow(otra)
+        cobro.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        cobro.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue(cobro.state.value.toString(), cobro.state.value is PaymentFlowState.Success)
+        assertFalse("sin copia guardada, su propio cobro la suelta ya (Codex r5 #8)", servicio.ventaYaCobrada(otra.llaveParaLaMaquina))
+        assertTrue(cobro.buildCompletion().cobrosConTarjeta.isEmpty())
+
+        // Con copia guardada la suelta el carrito al retirarla (Codex r4 #4), y la venta siguiente no se lleva ese cobro (r5 #7).
+        val guardada = cuenta().copy(carritoGuardadoId = "copia-1")
+        cobro.startPaymentFlow(guardada)
+        cobro.selectPaymentMethod(PaymentMethod.CARD)
+        advanceUntilIdle()
+        cobro.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+        assertTrue("hasta que el carrito la aplique", servicio.ventaYaCobrada(guardada.llaveParaLaMaquina))
+        val suyos = cobro.buildCompletion().cobrosConTarjeta
+        assertEquals(1, suyos.size)
+        cobro.startPaymentFlow(cuenta())
+        assertTrue("la venta siguiente no los trae", cobro.buildCompletion().cobrosConTarjeta.isEmpty())
+        suyos.forEach(servicio::adoptarCobro)
+        assertFalse(servicio.ventaYaCobrada(guardada.llaveParaLaMaquina))
+    }
+
+    @Test
+    fun `D5 r7-9 un cobro ya aplicado no vuelve a frenar su venta aunque el disco tampoco dejo borrar su intento`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        every { secureStorage.removePendingCardCharge(any()) } answers { Unit } // tampoco borra
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        servicio.adoptarCobro(id)
+
+        // Vuelve el disco y llega la confirmación del mismo cobro.
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } answers {
+            disco = PendientesDeTarjeta.agregar(disco, firstArg(), secondArg(), thirdArg(), cobrado = true, cobradoEn = arg(3))
+            ventas = VentasCobradasConTarjeta.anotar(ventas, firstArg(), PendientesDeTarjeta.ventaDe(thirdArg())!!, arg(3)); true
+        }
+        every { secureStorage.removePendingCardCharge(any()) } answers { disco = PendientesDeTarjeta.quitar(disco, firstArg()) }
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        assertFalse("el saldo se sigue cobrando", servicio.ventaYaCobrada("venta-1"))
+        assertFalse("su intento salió del disco", servicio.hayDudaDe("venta-1"))
+    }
+
+    @Test
+    fun `D5 r5-3 Entendido no borra el intento guardado si el disco no dejo anotar su venta`() = runTest {
+        servicio.mandar()
+        val id = postsEnviados.single()
+        every { secureStorage.persistCobroQueSiPaso(any(), any(), any(), any()) } returns false
+        servicio.aplicarDesenlaceTardio(id, CardChargeOutcome.Charged("pay-1"))
+        servicio.reconocerCobro(id) // «Entendido»
+        assertTrue("sigue guardado en disco", nuevoServicio().hayDudaDe("venta-1"))
+    }
+
+    @Test
+    fun `D5 la tarjeta anterior se aprueba con el cobro ya abierto y no se recibe otro pago, ni efectivo ni tarjeta`() = runTest {
+        for (metodo in listOf(PaymentMethod.CASH, PaymentMethod.CARD)) {
+            val venta = cuenta()
+            val vm = nuevaVenta()
+            vm.startPaymentFlow(venta)
+            advanceUntilIdle()
+            ventas = VentasCobradasConTarjeta.anotar(ventas, "r-antes-$metodo", venta.llaveParaLaMaquina, 1_000L) // salió antes
+            val enviados = postsEnviados.size
+            vm.selectPaymentMethod(metodo)
+            advanceUntilIdle()
+            if (metodo == PaymentMethod.CARD) { vm.selectTerminalAndPay("t1"); advanceUntilIdle() }
+            val error = vm.state.value as PaymentFlowState.Error
+            assertEquals(metodo.name, com.avoqado.pos.pos.presentation.cart.textoVentaYaCobrada(1_000L), error.message) // r3 #7: con la hora
+            assertEquals("Esta venta ya se cobró", error.titulo)
+            assertTrue(error.sinReintentar)
+            assertEquals("no salió otra tarjeta", enviados, postsEnviados.size)
+        }
     }
 }

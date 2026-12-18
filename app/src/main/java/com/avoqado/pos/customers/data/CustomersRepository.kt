@@ -3,6 +3,12 @@ package com.avoqado.pos.customers.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.AutorizacionDeApertura
+import com.avoqado.pos.core.data.network.EnvioConLlave
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
 import com.avoqado.pos.customers.data.model.CreateCustomerResponse
 import com.avoqado.pos.customers.data.model.Customer
@@ -24,12 +30,21 @@ import javax.inject.Singleton
 /** El servidor contestó, y dijo que no ([codigo] = status HTTP). Lo distingue de un fallo de red. */
 class RechazoAlEditarCliente(val codigo: Int, mensaje: String) : Exception(mensaje)
 
+/** hz:a3cf9914:D28: el 403 renovable de `customers:create` con candado. Sólo va del repositorio al ViewModel; la pantalla nunca lo ve. */
+data object AltaPinOtraVez : Exception("Se necesita autorización")
+
+/** hz:95925cb6:D3: el alta se mandó y no sabemos si quedó. Nunca «falló»: repetirla contesta lo que ya se hizo ([EnvioConLlave]). */
+data object AltaSinConfirmar : Exception(
+    "No se pudo confirmar si el cliente se guardó. Inténtalo otra vez: no se va a duplicar.",
+)
+
 @Singleton
 class CustomersRepository @Inject constructor(
     private val secureStorage: SecureStorage,
     private val client: OkHttpClient,
 ) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = false }
+    private val envio = EnvioConLlave(client)
 
     /** Seam de pruebas: apuntar a un MockWebServer. En producción es [ApiConstants.BASE_URL]. */
     @androidx.annotation.VisibleForTesting
@@ -139,41 +154,52 @@ class CustomersRepository @Inject constructor(
         }
     }
 
-    suspend fun createCustomer(request: CreateCustomerRequest): Result<Customer> {
+    /**
+     * @param autorizacion hz:a3cf9914:D28: la de un «Crear cliente» con candado. Con ella la petición sale con el sello de la
+     *   apertura, su token y `LOCAL_ERROR` (el interceptor no abre su teclado) y el 403 se clasifica aquí. Sin ella, como siempre.
+     */
+    suspend fun createCustomer(request: CreateCustomerRequest, autorizacion: AutorizacionDeApertura? = null): Result<Customer> {
         val venueId = secureStorage.venueId ?: return Result.failure(Exception("No venue selected"))
 
         return try {
-            val requestBody = json.encodeToString(CreateCustomerRequest.serializer(), request)
-                .toRequestBody("application/json".toMediaType())
-
-            val httpRequest = Request.Builder()
-                .url("$baseUrl/mobile/venues/$venueId/customers")
-                .post(requestBody)
-                .build()
-
-            val (code, body) = withContext(Dispatchers.IO) {
-                val response = client.newCall(httpRequest).execute()
-                response.code to (response.body?.string() ?: "")
+            val cuerpo = json.encodeToString(CreateCustomerRequest.serializer(), request)
+            val desenlace = envio.post("$baseUrl/mobile/venues/$venueId/customers", cuerpo, confirma = { clienteCreado(it) != null }) {
+                // hz:95925cb6:D3: la repetición también sale sólo con la sesión de quien tocó «Guardar».
+                conSello(autorizacion?.sello ?: secureStorage.generacion)
+                if (autorizacion != null) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+                autorizacion?.token?.let { header(ForbiddenInterceptor.PERMISSION_OVERRIDE_HEADER, it) }
             }
-
-            if (code in 200..299) {
-                val decoded = json.decodeFromString<CreateCustomerResponse>(body)
-                val customer = decoded.customer
-                if (customer != null) {
-                    Log.d("👤", "Customer created: ${customer.fullName}")
-                    guardar(venueId, listOf(customer), salida = 0L)
-                    Result.success(customer)
-                } else {
-                    Result.failure(Exception("Respuesta inválida del servidor"))
-                }
-            } else {
-                Log.e("👤", "Create customer failed: $code - $body")
-                val errorMsg = translateError(body)
-                Result.failure(Exception(errorMsg))
+            when (desenlace) {
+                EnvioConLlave.Desenlace.SinConfirmar -> Result.failure(AltaSinConfirmar)
+                EnvioConLlave.Desenlace.NuncaSalio ->
+                    Result.failure(Exception("Sin conexión: para crear al cliente necesitas internet."))
+                is EnvioConLlave.Desenlace.Respondio -> altaContestada(venueId, desenlace.codigo, desenlace.cuerpo, autorizacion != null)
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e("👤", "Create customer error: ${e.message}")
             Result.failure(e)
+        }
+    }
+
+    private fun clienteCreado(body: String): Customer? =
+        runCatching { json.decodeFromString<CreateCustomerResponse>(body).customer }.getOrNull()
+
+    private fun altaContestada(venueId: String, code: Int, body: String, conCandado: Boolean): Result<Customer> {
+        if (code in 200..299) {
+            val customer = clienteCreado(body) ?: return Result.failure(AltaSinConfirmar)
+            Log.d("👤", "Customer created: ${customer.id}")
+            guardar(venueId, listOf(customer), salida = 0L)
+            return Result.success(customer)
+        }
+        Log.e("👤", "Create customer failed: $code")
+        // Con candado el 403 no pasa por el teclado del interceptor: el renovable de ESTE permiso pide el PIN otra vez. Lo demás
+        // (ya existe, plan, acceso) es el rojo del formulario, con el texto del SERVIDOR.
+        return if (code == 403 && conCandado && RespuestaProhibida.esRenovable(body, PERMISO_CREAR)) {
+            Result.failure(AltaPinOtraVez)
+        } else {
+            Result.failure(Exception(ServerErrorText.fromResponseBody(body, "Error al crear cliente")))
         }
     }
 
@@ -243,23 +269,10 @@ class CustomersRepository @Inject constructor(
     @kotlinx.serialization.Serializable
     private data class ErrorDelServidor(val code: String? = null, val message: String? = null)
 
-    private fun translateError(body: String): String {
-        return when {
-            body.contains("email or phone must be provided") ->
-                "Debes proporcionar al menos un correo o teléfono."
-            body.contains("email already exists") || body.contains("already registered") ->
-                "Este correo electrónico ya está registrado."
-            body.contains("phone already exists") ->
-                "Este número de teléfono ya está registrado."
-            body.contains("invalid email") ->
-                "El correo electrónico no es válido."
-            body.contains("invalid phone") ->
-                "El número de teléfono no es válido."
-            else -> "Error al crear cliente"
-        }
-    }
-
     companion object {
+        /** El permiso de dar de alta un cliente (`mobile.routes.ts`, `checkPermission('customers:create')`). */
+        const val PERMISO_CREAR = "customers:create"
+
         /** Lo que pide cada búsqueda. El servidor topa en 100. */
         const val PAGE_SIZE = 50
 

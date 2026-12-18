@@ -13,6 +13,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -20,6 +21,7 @@ import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,9 +47,17 @@ fun OpenDrawerSheet(
 ) {
     var amountText by remember { mutableStateOf("") }
 
+    val abriendoAhora by rememberUpdatedState(abriendo)
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        // Mientras abre no se esconde (atrás, Esc, arrastrar, tocar fuera ni la X de Windows): quedaba invisible encima del cobro, se
+        // tragaba los toques y, si fallaba, nadie veía el error (hz:7bbc2870:D1). Igual que [PayInOutSheet].
+        sheetState = rememberModalBottomSheetState(
+            skipPartiallyExpanded = true,
+            confirmValueChange = { it != SheetValue.Hidden || !abriendoAhora },
+        ),
+        conXPropia = abriendo,
+        alAtras = onDismiss,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(

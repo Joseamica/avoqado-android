@@ -48,6 +48,18 @@ class PapelDe42ColumnasTest {
         assertEquals(42, divisor.length)
     }
 
+    /** hz:d97109a2:D4: tronaba y la hoja entera no salía («Mesa 10 · ¡MARCHAR Plato fuerte!» mide 32, el rollo de 58 mm también). */
+    @Test
+    fun `un valor que no cabe junto a su titulo baja a los renglones que ocupe`() {
+        val tipo = "Mesa 10 · ¡MARCHAR Plato fuerte! · REIMPRESIÓN"
+        val lineas = String(ESCPOSPrinter(paperWidth = PaperWidth.MM58).apply { printTwoColumns("Tipo:", tipo) }.getData(), Charsets.ISO_8859_1)
+            .trimEnd('\n').lines()
+        assertEquals(3, lineas.size)
+        assertEquals("Tipo:", lineas[0])
+        assertEquals(32, lineas[1].length)
+        assertEquals(tipo.length - 32, lineas[2].length)
+    }
+
     @Test
     fun `el reset fija el area de impresion en 512 puntos para este papel`() {
         val comando = ESCPOSPrinter(paperWidth = PaperWidth.MM72).apply { reset() }.getData()

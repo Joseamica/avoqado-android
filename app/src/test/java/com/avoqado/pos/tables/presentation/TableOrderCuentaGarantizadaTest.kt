@@ -81,7 +81,7 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `mutacion invalida al empezar y el GET durante ella no garantiza la cuenta`() = runTest {
         val subject = vm()
-        val write = CompletableDeferred<Result<Unit>>()
+        val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()
         val during = CompletableDeferred<Result<OrderDetail>>()
         val after = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -96,7 +96,7 @@ class TableOrderCuentaGarantizadaTest {
             subject.loadCheck(); runCurrent(); during.complete(Result.success(detail(105.0))); runCurrent()
             assertFalse(subject.chequeAlDia.value)
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { after.await() }
-            write.complete(Result.success(Unit)); runCurrent()
+            write.complete(Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)); runCurrent()
             assertFalse(subject.chequeAlDia.value)
             assertFalse(subject.hayMutacionEnVuelo)
             after.complete(Result.success(detail(110.0))); advanceUntilIdle()
@@ -113,7 +113,7 @@ class TableOrderCuentaGarantizadaTest {
         try {
             subject.loadCheck(); advanceUntilIdle()
             coEvery { repository.removeServiceCharge(any(), any(), any()) } coAnswers { write.await() }
-            coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+            coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
             subject.removeServiceCharge("c1"); subject.removeServiceCharge("c1"); runCurrent()
             subject.applyServiceCharge("s1"); runCurrent()
@@ -156,7 +156,7 @@ class TableOrderCuentaGarantizadaTest {
         val subject = vm()
         val plano = CompletableDeferred<Result<List<DiningTable>>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
-        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repository.refresh(any()) } coAnswers { plano.await() }
         try {
             subject.loadCheck(); advanceUntilIdle()
@@ -188,7 +188,7 @@ class TableOrderCuentaGarantizadaTest {
 
     @Test fun `hz-39c8d06e-D2 dos toques en Aplicar un descuento mandan uno, hasta releer la cuenta`() = runTest {
         val subject = vm()
-        val write = CompletableDeferred<Result<Unit>>()
+        val write = CompletableDeferred<Result<com.avoqado.pos.tables.data.Aplicado>>()
         val reread = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
         try {
@@ -197,7 +197,7 @@ class TableOrderCuentaGarantizadaTest {
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { reread.await() }
             subject.applyDiscount("d1"); subject.applyDiscount("d1"); runCurrent()
             assertEquals("d1", subject.botonEnCurso.value)
-            write.complete(Result.success(Unit)); runCurrent()
+            write.complete(Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)); runCurrent()
             // El SERVIDOR ya contestó, pero la hoja todavía lo ofrece: tampoco sale otro.
             subject.applyDiscount("d1"); runCurrent()
             coVerify(exactly = 1) { repository.applyOrderDiscount(any(), any(), any(), any(), any()) }
@@ -210,7 +210,7 @@ class TableOrderCuentaGarantizadaTest {
         val subject = vm()
         val plano = CompletableDeferred<Result<List<DiningTable>>>()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
-        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         coEvery { repository.refresh(any()) } coAnswers { plano.await() }
         try {
             subject.loadCheck(); advanceUntilIdle()
@@ -265,7 +265,7 @@ class TableOrderCuentaGarantizadaTest {
         val old = CompletableDeferred<Result<OrderDetail>>()
         val fresh = CompletableDeferred<Result<OrderDetail>>()
         coEvery { repository.getOrderDetail(any(), any()) } coAnswers { old.await() }
-        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(Unit)
+        coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(com.avoqado.pos.tables.data.Aplicado.AHORA)
         try {
             subject.loadCheck(); runCurrent()
             coEvery { repository.getOrderDetail(any(), any()) } coAnswers { fresh.await() }
@@ -377,6 +377,20 @@ class TableOrderCuentaGarantizadaTest {
         } finally { old.complete(Result.failure(IOException("cleanup"))); subject.viewModelScope.cancel() }
     }
 
+    // hz:08ce1314:D1 (Codex r2 #2, r3 #1): el menú de la mesa se saltaba la regla que en «Pagar» esconde «Dividir cuenta».
+    @Test fun `con un pago preparado sin registrar la mesa no se divide y dice por que`() = runTest {
+        val subject = vm()
+        try {
+            val orden = session.current()!!.orderId
+            every { storage.leerPreparacionDeMesa("v-cuenta-garantizada", orden) } returns null
+            assertTrue(subject.puedeDividirEnPartes())
+            every { storage.leerPreparacionDeMesa("v-cuenta-garantizada", orden) } returns
+                com.avoqado.pos.payment.domain.PreparacionDeMesa().agregar(10_000, com.avoqado.pos.payment.domain.FormaPreparadaDeMesa.Efectivo(null))
+            assertFalse(subject.puedeDividirEnPartes())
+            assertEquals(MESA_CON_PAGOS_PREPARADOS, subject.blockedNotice.value)
+        } finally { subject.viewModelScope.cancel() }
+    }
+
     @Test fun `ACK por alias local invalida y refresco fallido no recupera garantia`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -456,6 +470,25 @@ class TableOrderCuentaGarantizadaTest {
         }
     }
 
+    // 🔴 hz:b7db38c8:D2: el MESERO mandó una ronda a la Mesa 7, el SERVIDOR la rechazó y la Mesa 7 se juntó con ésta. Lo rechazado sigue a
+    // nombre de la Mesa 7: «Pagar», la pre-cuenta y el cupón de la cuenta donde quedó todo tienen que verlo (antes se cobraba sin la ronda).
+    @Test fun `lo rechazado de una cuenta que se junto en esta frena pagar y pre cuenta`() = runTest {
+        for (unidas in listOf(listOf("mesa-7"), emptyList())) {
+            val subject = vm()
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail().copy(cuentasUnidas = unidas))
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), match { "mesa-7" in it }) } returns
+                TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0)
+            try {
+                subject.loadCheck(); advanceUntilIdle()
+                assertEquals(unidas.isEmpty(), subject.preparePagar())
+                if (unidas.isNotEmpty()) {
+                    assertEquals(MESA_CAMBIO_RECHAZADO, subject.blockedNotice.value)
+                    assertEquals(PRE_CUENTA_CON_RECHAZO, subject.motivoDePreCuentaAhora())
+                }
+            } finally { subject.viewModelScope.cancel() }
+        }
+    }
+
     @Test fun `lectura que falla significa no se y no autoriza dinero`() = runTest {
         val subject = vm()
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detail())
@@ -513,7 +546,8 @@ class TableOrderCuentaGarantizadaTest {
             assertFalse(subject.saldoDeMesaConocido)
             acks.emit(SyncAck(llaves.last(), "ACKED", result = buildJsonObject { put("orderId", "o1") }))
             advanceUntilIdle()
-            assertEquals("La tarjeta sigue: su renglón no está en esta cuenta", 1, subject.queued.value.size)
+            // hz:cf2c4372:D1: confirmada y la cuenta leída después no la trae ⇒ está guardada en otra cuenta; aquí ya no se pinta.
+            assertEquals("La tarjeta sale: el SERVIDOR la guardó en otra cuenta", 0, subject.queued.value.size)
             assertTrue("Confirmada y con la cuenta recién leída, el saldo sí se conoce", subject.saldoDeMesaConocido)
         } finally { subject.viewModelScope.cancel() }
     }

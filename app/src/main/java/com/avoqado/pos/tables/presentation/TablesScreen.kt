@@ -180,6 +180,7 @@ fun TablesScreen(
 
     val tables by viewModel.tables.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
+    val falloSinMesas by viewModel.falloSinMesas.collectAsState()
     val ajusteDeColores by viewModel.tableTimeColors.collectAsState()
     val selectedTableId by viewModel.selectedTableId.collectAsState()
 
@@ -199,6 +200,7 @@ fun TablesScreen(
     val actionIsError by viewModel.actionIsError.collectAsState()
     val actionHint by viewModel.actionHint.collectAsState()
     val actionEsAviso by viewModel.actionEsAviso.collectAsState()
+    val loteEnCurso by viewModel.loteEnCurso.collectAsState()
     val bulkCtx = androidx.compose.ui.platform.LocalContext.current
     fun exitSelection() { selectionMode = false; selectedIds = emptySet() }
 
@@ -322,7 +324,17 @@ fun TablesScreen(
         }
 
         if (tables.isEmpty() && !isLoading) {
-            EmptyFloor()
+            val fallo = falloSinMesas
+            if (fallo != null) {
+                // hz:133bb4b6:D2: la sucursal puede tener mesas que este aparato nunca bajó: no se dice «No hay mesas».
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida(
+                        fallo = fallo,
+                        textos = textosDeMesasSinCargar(fallo),
+                        onReintentar = { viewModel.refresh() },
+                    )
+                }
+            } else EmptyFloor()
         } else {
             if (showPlan) {
                 if (layout.overLimit) {
@@ -394,9 +406,11 @@ fun TablesScreen(
                 }
             }
 
+            loteEnCurso?.let { LoteEnCurso(it) }
             if (selectionMode) {
                 BulkActionBar(
                     selectedCount = selectedOccupied.size,
+                    enabled = loteEnCurso == null,
                     onUnir = { seleccionDelDialogo = selectedOccupied; showBulkUnir = true },
                     onMover = { showBulkMover = true },
                     onAsignar = { showBulkAsignar = true },
@@ -441,7 +455,7 @@ fun TablesScreen(
         // otras, así que la decisión no puede ser implícita.
         AvoqadoDialog(
             title = "Unir ${seleccionDelDialogo.size} cuentas",
-            description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus artículos pasan a ella, en una sola cuenta.",
+            description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus productos pasan a ella, en una sola cuenta.",
             onDismiss = { showBulkUnir = false },
         ) {
             Column {
@@ -454,14 +468,11 @@ fun TablesScreen(
                             showBulkUnir = false
                             val sources = seleccion.filter { it.claveDeSeleccion() != table.claveDeSeleccion() }
                             var enCola = 0
-                            viewModel.bulkUnir(table, sources, alEncolar = { enCola = it }) { ok, fail, err ->
+                            var sinConfirmar: Throwable? = null
+                            viewModel.bulkUnir(table, sources, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, err ->
                                 val msg = textoDeUnirLote(table.etiqueta, ok, enCola, fail, err)
                                 // Ola 8: lo encolado no se anuncia como hecho (aviso neutral).
-                                when {
-                                    fail > 0 -> viewModel.showError(msg)
-                                    enCola > 0 -> viewModel.showAviso(msg)
-                                    else -> viewModel.showMessage(msg)
-                                }
+                                viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
                                 exitSelection()
                             }
                         },
@@ -479,15 +490,12 @@ fun TablesScreen(
             onConfirm = { reason ->
                 showBulkAnular = false
                 var enCola = 0
-                viewModel.bulkAnular(seleccionDelDialogo, reason, alEncolar = { enCola = it }) { ok, fail, motivo ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkAnular(seleccionDelDialogo, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail, motivo ->
                     val msg = textoDeAnularLote(ok, enCola, fail)
                     // El motivo de la primera que falló va como PISTA: con fila enfrente lo que
                     // hace falta es el siguiente movimiento, no sólo el conteo. Ola 8: lo encolado, aviso neutral.
-                    when {
-                        fail > 0 -> viewModel.showError(msg, motivo)
-                        enCola > 0 -> viewModel.showAviso(msg)
-                        else -> viewModel.showMessage(msg)
-                    }
+                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar, motivo)
                 }
                 exitSelection()
             },
@@ -500,9 +508,10 @@ fun TablesScreen(
             onDismiss = { showBulkCortesia = false },
             onConfirm = { reason ->
                 showBulkCortesia = false
-                viewModel.bulkCortesia(selectedOccupied, reason) { ok, fail ->
-                    val msg = "$ok cuentas de cortesía" + (if (fail > 0) ", $fail fallaron" else "")
-                    if (fail > 0) viewModel.showError(msg) else viewModel.showMessage(msg)
+                var enCola = 0
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkCortesia(selectedOccupied, reason, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
+                    viewModel.avisoDeLote(textoDeCortesiaLote(ok, enCola, fail), fail, enCola, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -523,14 +532,11 @@ fun TablesScreen(
             onStaffSelected = { staff ->
                 showBulkAsignar = false
                 var enCola = 0
-                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }) { ok, fail ->
+                var sinConfirmar: Throwable? = null
+                viewModel.bulkAsignar(selectedOccupied, staff.id, alEncolar = { enCola = it }, alNoConfirmar = { sinConfirmar = it }) { ok, fail ->
                     val msg = textoDeAsignarLote(staff.fullName, ok, enCola, fail)
                     // D24: lo encolado (sin red) es aviso neutral, no «asignadas»; un rechazo, fallo.
-                    when {
-                        fail > 0 -> viewModel.showError(msg)
-                        enCola > 0 -> viewModel.showAviso(msg)
-                        else -> viewModel.showMessage(msg)
-                    }
+                    viewModel.avisoDeLote(msg, fail, enCola, sinConfirmar)
                 }
                 exitSelection()
             },
@@ -554,10 +560,11 @@ fun TablesScreen(
                                 .fillMaxWidth()
                                 .clickable {
                                     showBulkMover = false
-                                    viewModel.bulkMover(source, t.id) { ok, msg ->
-                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo.
+                                    var sinConfirmar: Throwable? = null
+                                    viewModel.bulkMover(source, t.id, alNoConfirmar = { sinConfirmar = it }) { ok, msg ->
+                                        // D19: lo encolado (sin red) es aviso neutral, no «movida»; un rechazo, fallo. D28: sin confirmar, gris.
                                         when {
-                                            !ok -> viewModel.showError(msg)
+                                            !ok -> viewModel.showError(msg, causa = sinConfirmar)
                                             msg == com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR -> viewModel.showAviso(msg)
                                             else -> viewModel.showMessage(msg)
                                         }
@@ -616,6 +623,12 @@ fun TablesScreen(
         )
     }
 
+    // hz:ffa5d034:D1: la ronda cuya comanda no salió cuando el mesero ya había regresado al plano. Espera a los otros dos avisos y a
+    // que termine de seleccionar cheques; con una hoja o un diálogo abierto, el propio aviso espera.
+    if (actionMessage == null && avisoDeMesaBorrada == null && !selectionMode) {
+        com.avoqado.pos.printing.presentation.AvisoDeComandaEnElPlano()
+    }
+
     if (selectedTableId != null) {
         val selectedOrderId by viewModel.selectedOrderId.collectAsState()
         val table = mesaSeleccionada(tables, selectedTableId, selectedOrderId)
@@ -641,10 +654,26 @@ internal fun textoDeAsignarLote(nombre: String, ok: Int, enCola: Int, fail: Int)
     listOfNotNull("$ok asignadas a $nombre".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
 
+/** hz:95925cb6:D2: el resultado de «Cortesía» en lote; lo encolado sin red se cuenta aparte, nunca como cortesía ya dada. */
+internal fun textoDeCortesiaLote(ok: Int, enCola: Int, fail: Int): String =
+    listOfNotNull("$ok cuentas de cortesía".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
+        .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
 /** Ola 8: el resultado de «Anular» en lote; lo encolado se cuenta aparte (se aplicará al sincronizar), nunca como anulado. */
 internal fun textoDeAnularLote(ok: Int, enCola: Int, fail: Int): String =
     listOfNotNull("$ok canceladas".takeIf { ok > 0 || enCola == 0 }, "$enCola se aplicarán al sincronizar".takeIf { enCola > 0 })
         .joinToString(", ") + (if (fail > 0) ", $fail fallaron" else "")
+
+/**
+ * El aviso de un lote del plano (Unir, Anular, Cortesía, Asignar). hz:a3cf9914:D28: gana el fallo real (Dudas #8); si sólo quedó alguna
+ * sin confirmar (se mandó con el PIN y se perdió la respuesta), [TablesViewModel.showError] con su causa lo dice en gris y recarga.
+ */
+internal fun TablesViewModel.avisoDeLote(msg: String, fail: Int, enCola: Int, sinConfirmar: Throwable?, motivo: String? = null) = when {
+    fail > 0 -> showError(msg, motivo)
+    sinConfirmar != null -> showError(msg, causa = sinConfirmar)
+    enCola > 0 -> showAviso(msg)
+    else -> showMessage(msg)
+}
 
 /** Ola 8: el resultado de «Unir»; lo encolado no se anuncia como unido. La etiqueta del destino ya dice «Mesa 7», «Bar 1» o «Juan». */
 internal fun textoDeUnirLote(destino: String, ok: Int, enCola: Int, fail: Int, err: String?): String = when {
@@ -663,6 +692,14 @@ internal fun layoutAlDia(tables: List<DiningTable>, layout: com.avoqado.pos.tabl
     tables.isEmpty() || layout.listByTab.isNotEmpty() || layout.hayFichas
 
 // MARK: - Empty state
+
+/** hz:133bb4b6:D2: lo que dice Mesas cuando no pudo cargar las mesas de la sucursal y no tiene nada guardado de ella. */
+internal fun textosDeMesasSinCargar(fallo: com.avoqado.pos.core.data.network.FalloDeLectura) = when (fallo) {
+    com.avoqado.pos.core.data.network.FalloDeLectura.SIN_RED -> com.avoqado.pos.designsystem.components.TextosDeLecturaFallida(
+        "Sin conexión", "No se pudieron cargar las mesas de esta sucursal. Toca «Reintentar» cuando vuelva la conexión.")
+    com.avoqado.pos.core.data.network.FalloDeLectura.SERVIDOR -> com.avoqado.pos.designsystem.components.TextosDeLecturaFallida(
+        "No se pudieron cargar las mesas", "El servidor no respondió bien. Toca «Reintentar» en un momento.")
+}
 
 @Composable
 private fun EmptyFloor() {
@@ -760,6 +797,22 @@ private fun TablesHeader(
 
 // MARK: - Acciones masivas
 
+/** hz:95925cb6:D16: lo que dice el plano mientras corre un lote; con una sola cuenta, sin conteo. */
+internal fun textoDeLoteEnCurso(i: Int, total: Int): String = if (total <= 1) "Procesando…" else "Procesando $i de $total…"
+
+@Composable
+private fun LoteEnCurso(texto: String) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.sm),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+        Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
+        Text(text = texto, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 /**
  * Acciones masivas del plano (estilo Square): abajo, con icono y etiqueta, no
  * apretadas contra el título. Cada acción dice POR QUÉ está deshabilitada en
@@ -769,13 +822,15 @@ private fun TablesHeader(
 @Composable
 private fun BulkActionBar(
     selectedCount: Int,
+    /** hz:95925cb6:D16: false mientras corre un lote. */
+    enabled: Boolean,
     onUnir: () -> Unit,
     onMover: () -> Unit,
     onAsignar: () -> Unit,
     onAnular: () -> Unit,
     onCortesia: () -> Unit,
 ) {
-    val hasSel = selectedCount > 0
+    val hasSel = enabled && selectedCount > 0
     Column {
         HorizontalDivider()
         Row(
@@ -785,8 +840,8 @@ private fun BulkActionBar(
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            BulkAction("Unir", Icons.AutoMirrored.Filled.CallMerge, selectedCount >= 2, onUnir)
-            BulkAction("Mover", Icons.AutoMirrored.Filled.DriveFileMove, selectedCount == 1, onMover)
+            BulkAction("Unir", Icons.AutoMirrored.Filled.CallMerge, enabled && selectedCount >= 2, onUnir)
+            BulkAction("Mover", Icons.AutoMirrored.Filled.DriveFileMove, enabled && selectedCount == 1, onMover)
             BulkAction("Asignar", Icons.Filled.Person, hasSel, onAsignar)
             BulkAction("Cortesía", Icons.Filled.CardGiftcard, hasSel, onCortesia)
             BulkAction("Cancelar", Icons.Filled.Cancel, hasSel, onAnular, destructive = true)
@@ -1033,7 +1088,7 @@ private fun TableCheckSheet(
                     HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm))
                     Row {
                         Text("Total", fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                        Text(check?.let(::textoCuentaEnPlano) ?: order.totalDisplay, fontWeight = FontWeight.Bold)
+                        Text(check?.let(::textoTotalDeCuenta) ?: order.totalDisplay, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     Text(
@@ -1175,12 +1230,19 @@ internal fun CortesiaDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
     }
 }
+
+/**
+ * El motivo se GUARDA con su frase histórica (el historial y las apps viejas la conocen), pero se lee
+ * con el glosario: «artículo» ya no se dice en pantalla (hz:a08efaeb:D7, Codex r2).
+ */
+internal fun etiquetaDelMotivo(motivo: String): String =
+    if (motivo == "El artículo ya no está disponible") "El producto ya no está disponible" else motivo
 
 /** Motivos de un renglón ya enviado: primero los de anular, luego los de regalar (Square: lo enviado se anula o se regala). */
 internal val MOTIVOS_DE_RENGLON_ENVIADO = listOf(
@@ -1273,7 +1335,7 @@ internal fun RenglonEnviadoDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -1329,7 +1391,7 @@ internal fun AnularCuentaDialog(
                         selected = selected == reason,
                         onClick = { selected = reason },
                     )
-                    Text(reason, style = MaterialTheme.typography.bodyMedium)
+                    Text(etiquetaDelMotivo(reason), style = MaterialTheme.typography.bodyMedium)
                 }
             }
         }
@@ -1353,7 +1415,14 @@ internal fun etiquetaDeTarjetaDeMesa(table: DiningTable, nowMs: Long, ajuste: Ta
         table.primaryCheck?.takeIf { table.isOccupied }?.let(::textoCuentaEnPlano),
     ).joinToString(", ")
 
-internal fun textoCuentaEnPlano(check:com.avoqado.pos.tables.data.OpenCheckSummary):String = if(check.isProvisional) "Por sincronizar" else check.totalDisplay
+/** Lo que dice el plano (y las listas de cuentas) de una cuenta: con un abono, lo que falta; si no, su total (hz:403fe421:D3). */
+internal fun textoCuentaEnPlano(check: com.avoqado.pos.tables.data.OpenCheckSummary): String =
+    check.porPagar?.takeUnless { check.isProvisional }?.let { "Por pagar $${String.format(Locale.US, "%.2f", it)}" }
+        ?: textoTotalDeCuenta(check)
+
+/** El total completo de la cuenta, con o sin abonos: el renglón «Total» de la hoja y su botón sin abonos. */
+internal fun textoTotalDeCuenta(check: com.avoqado.pos.tables.data.OpenCheckSummary): String =
+    if (check.isProvisional) "Por sincronizar" else check.totalDisplay
 
 /** D25: el saldo confirmado de la cuenta de la hoja, leído al día con el total que el plano tenía entonces ([TablesViewModel.leerSaldoDeLaHoja]). */
 data class SaldoDeLaHoja(val orderId: String, val totalDelPlanoCents: Int, val pagadoCents: Int, val porPagarCents: Int)
@@ -1364,11 +1433,11 @@ data class SaldoDeLaHoja(val orderId: String, val totalDelPlanoCents: Int, val p
  * del plano), la cuenta diría «Saldo por confirmar»: el botón va sin importe. La mesa abierta sin red aquí sigue «Por sincronizar».
  */
 internal fun textoCobrarCuenta(check: com.avoqado.pos.tables.data.OpenCheckSummary, saldo: SaldoDeLaHoja?): String {
-    if (check.isProvisional) return "Cobrar cuenta • ${textoCuentaEnPlano(check)}"
+    if (check.isProvisional) return "Cobrar cuenta • ${textoTotalDeCuenta(check)}"
     val alDia = saldo?.takeIf { it.orderId == check.id && it.totalDelPlanoCents == Math.round(check.total * 100).toInt() }
         ?: return "Cobrar cuenta"
     return if (alDia.pagadoCents > 0) "Cobrar lo que falta • $${String.format(Locale.US, "%.2f", alDia.porPagarCents / 100.0)}"
-    else "Cobrar cuenta • ${textoCuentaEnPlano(check)}"
+    else "Cobrar cuenta • ${textoTotalDeCuenta(check)}"
 }
 
 /**

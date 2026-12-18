@@ -210,10 +210,12 @@ class ConnectivityMonitor @Inject constructor(
         plazoMs: Long,
         /** D13 (hz:ca384958): la cajera tocó «Reintentar»: se pregunta aunque la última se haya quedado sin respuesta. */
         aunqueNadieContestara: Boolean = false,
+        /** hz:83064746:D4: `false` = sólo pregunta; no prende [isServerReachable] (prenderla despierta a TODAS las colas). */
+        prenderLaBandera: Boolean = true,
     ): Boolean {
         if (!_isConnected.value || (_sinRespuesta.value && !aunqueNadieContestara)) return false
         val plazo = PlazoDeLaSalud(plazoMs.toInt())
-        val consulta = scope.async { consultarSalud(plazo) }
+        val consulta = scope.async { consultarSalud(plazo, prenderLaBandera) }
         try {
             return kotlinx.coroutines.withTimeoutOrNull(plazoMs) { consulta.await() } == true
         } finally {
@@ -239,7 +241,7 @@ class ConnectivityMonitor @Inject constructor(
     suspend fun nadieContesta(): Boolean = consultarSalud() == null
 
     /** La salud profunda: true = nuestra API contestó bien · false = alguien contestó, pero no eso · null = nadie contestó (o sin red). */
-    private suspend fun consultarSalud(plazo: PlazoDeLaSalud? = null): Boolean? = kotlinx.coroutines.withContext(Dispatchers.IO) {
+    private suspend fun consultarSalud(plazo: PlazoDeLaSalud? = null, prenderLaBandera: Boolean = true): Boolean? = kotlinx.coroutines.withContext(Dispatchers.IO) {
         if (!_isConnected.value) return@withContext null
         var connection: HttpURLConnection? = null
         var contesto = false // Codex D12 r4 #2: ya llegó un código; si después falla el cuerpo, eso no es «nadie contestó»
@@ -262,7 +264,8 @@ class ConnectivityMonitor @Inject constructor(
             _sinRespuesta.value = false // alguien contestó, aunque sea mal
             val cuerpo = if (code == 200) leerCuerpo(connection, plazo) else null
             val ok = saludContesta(code, connection.contentType, cuerpo)
-            if (ok) reportServerSuccess() else Log.d("📡", "Salud del servidor: $code (${connection.contentType}) — no cuenta")
+            if (!ok) Log.d("📡", "Salud del servidor: $code (${connection.contentType}) — no cuenta")
+            else if (prenderLaBandera) reportServerSuccess()
             ok
         } catch (e: java.io.IOException) {
             Log.d("📡", "Salud del servidor sin respuesta: ${e.message}")
@@ -346,5 +349,8 @@ class ConnectivityMonitor @Inject constructor(
 
         private const val RETRY_INTERVAL_MS = 10_000L
         private const val PING_TIMEOUT_MS = 5_000
+
+        /** hz:83064746:D4: para quien pregunta en segundo plano. Con la red lenta (3 s ± 1 por respuesta) la salud sana tarda más de 3 s. */
+        const val PLAZO_DE_LA_SALUD_DE_FONDO_MS = 10_000L
     }
 }

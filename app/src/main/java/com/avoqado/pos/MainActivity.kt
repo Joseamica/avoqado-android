@@ -5,6 +5,8 @@ import android.annotation.SuppressLint
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.MotionEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.addCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
@@ -34,6 +36,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.fragment.app.FragmentActivity
 import com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.giftcards.presentation.enterParaUnBoton
 import com.avoqado.pos.navigation.AvoqadoNavGraph
 import dagger.hilt.android.AndroidEntryPoint
 import com.avoqado.pos.customerdisplay.CustomerDisplayManager
@@ -155,6 +158,8 @@ class MainActivity : FragmentActivity() {
      * TODAS las teclas antes de llegar a un campo. Si el bus reconoce una ráfaga de lector,
      * la tecla se corta aquí para que no ensucie lo que el cajero tenía con foco; si no,
      * sigue su camino normal. Sin lector conectado nunca toma nada.
+     *
+     * Un Enter suelto (un código muy corto, o el que llega tarde) tampoco aprieta el botón con el foco (hz:f28a005c:D9).
      */
     // dispatchKeyEvent es un callback público de Activity. Lint hereda el @RestrictTo de
     // androidx.core.app.ComponentActivity a través de FragmentActivity; la excepción queda
@@ -162,7 +167,7 @@ class MainActivity : FragmentActivity() {
     // https://developer.android.com/reference/android/app/Activity#dispatchKeyEvent(android.view.KeyEvent)
     @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (lectorHid.procesar(event)) return true
+        if (lectorHid.procesar(event) || enterParaUnBoton(event, currentFocus)) return true
         return super.dispatchKeyEvent(event)
     }
 
@@ -177,6 +182,7 @@ class MainActivity : FragmentActivity() {
         // tarea y recrea la Activity, y si por lo que sea no se mueve, la caja
         // sigue siendo usable donde está.
         cashierGuard.enforce(this)
+        atrasNoCierraLaCaja()
         enableEdgeToEdge()
         hideNavigationBar()
         setContent {
@@ -266,6 +272,17 @@ class MainActivity : FragmentActivity() {
                 WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
             hide(WindowInsetsCompat.Type.systemBars())
         }
+    }
+}
+
+/**
+ * «Atrás» en la pestaña de inicio manda la caja al fondo, nunca la cierra: cerrarla borra la venta a medias (hz:7bbc2870:D1).
+ * Android 12+ ya lo hace si se abrió desde su ícono; Android 11 o menor, o abierta al conectar una impresora USB, la cerraba.
+ * Una segunda ventana encima de la caja sí se cierra. Se registra en `onCreate`, antes que todo: cualquier otro «atrás» va primero.
+ */
+internal fun ComponentActivity.atrasNoCierraLaCaja() {
+    onBackPressedDispatcher.addCallback(this) {
+        if (isTaskRoot) moveTaskToBack(true) else finish()
     }
 }
 

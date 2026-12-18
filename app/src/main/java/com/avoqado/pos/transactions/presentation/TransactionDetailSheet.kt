@@ -1,5 +1,6 @@
 package com.avoqado.pos.transactions.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -84,7 +85,6 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 import com.avoqado.pos.transactions.presentation.exchange.ExchangeEntry
 import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 import androidx.compose.material.icons.filled.MoreHoriz
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 
 // MARK: - Responsive metrics
@@ -378,7 +378,9 @@ private fun LoadedDetailView(
                             label = TextosCambio.EMITIR_REEMBOLSO,
                             modifier = Modifier.weight(1f),
                             enabled = transaction.remainingRefundable > 0.001 && !reembolsoBloqueado,
-                            locked = !canRefund,
+                            // hz:bdaccc8f:D2: lo pagado en línea al reservar se devuelve desde la reservación: apagado y con su motivo.
+                            locked = !canRefund && transaction.motivoSinReembolso == null,
+                            blockedReason = transaction.motivoSinReembolso,
                             // Con candado esto pide el PIN PRIMERO y sólo abre el
                             // formulario si alguien autoriza. Sin candado, abre
                             // directo — y el 403 del server sigue siendo la red.
@@ -395,7 +397,7 @@ private fun LoadedDetailView(
                     IconButton(onClick = { showMoreActions = true }) {
                         Icon(Icons.Filled.MoreHoriz, contentDescription = TextosCambio.MAS_OPCIONES)
                     }
-                    DropdownMenu(expanded = showMoreActions, onDismissRequest = { showMoreActions = false }) {
+                    AvoqadoDropdownMenu(expanded = showMoreActions, onDismissRequest = { showMoreActions = false }) {
                         DropdownMenuItem(text = { Text(TextosCambio.IMPRIMIR) }, enabled = !isPrintingReceipt,
                             onClick = { showMoreActions = false; viewModel.printTransactionReceipt(transaction) })
                         DropdownMenuItem(text = { Text(TextosCambio.RECIBO_NUEVO) }, onClick = {
@@ -406,7 +408,7 @@ private fun LoadedDetailView(
                     }
                 }
             }
-            exchangeEntry.blockedReason?.let { reason ->
+            (transaction.motivoSinReembolso ?: exchangeEntry.blockedReason)?.let { reason ->
                 Text(reason, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = AvoqadoTheme.spacing.sm))
             }
@@ -790,7 +792,7 @@ private fun ItemsSection(transaction: Transaction) {
     val isCourtesyTransaction = transaction.amount == 0.0 && transaction.items.any { it.amount > 0 }
     Column(modifier = Modifier.padding(bottom = metrics.sectionBottomSpacing)) {
         Text(
-            text = "Artículos",
+            text = "Productos",
             fontSize = metrics.sectionTitleSize,
             fontWeight = FontWeight.Bold,
             color = MaterialTheme.colorScheme.onSurface,
@@ -1185,7 +1187,8 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
             containerColor = MaterialTheme.colorScheme.surface,
         ) {
             Box(Modifier.fillMaxSize()) {
-                if (createSearch != null && viewModel.canCreateCustomerForAssignment) {
+                // hz:a3cf9914:D28: con candado el formulario también se abre (después del PIN).
+                if (createSearch != null && viewModel.crearClienteParaAsignar != ActionVisibility.HIDDEN) {
                     val search = createSearch.orEmpty()
                     CreateCustomerView(
                         viewModel = customers,
@@ -1202,7 +1205,7 @@ private fun CustomerAssignmentSection(transaction: Transaction, viewModel: Trans
                         onCustomerSelected = viewModel::chooseCustomer,
                         onDismiss = viewModel::cancelCustomerAssignment,
                         onCreateCustomer = { altaDelFormulario = null; createSearch = it },
-                        canCreateCustomer = viewModel.canCreateCustomerForAssignment && online,
+                        crearCliente = if (online) viewModel.crearClienteParaAsignar else ActionVisibility.HIDDEN,
                     )
                 }
             }

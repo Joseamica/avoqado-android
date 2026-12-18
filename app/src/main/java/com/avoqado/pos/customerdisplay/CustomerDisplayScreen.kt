@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -39,6 +40,7 @@ import com.avoqado.pos.designsystem.LocalModoLigero
 import com.avoqado.pos.designsystem.relojAPasos
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +86,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 
 /**
@@ -133,12 +136,17 @@ fun CustomerDisplayScreen(
                     onConfirm = { state.onUpsellConfirmed?.invoke() },
                     onDismiss = { state.onUpsellDismissed?.invoke() },
                 )
-            is CustomerContent.Rating -> RatingPrompt(c) { alCalificar(it) }
-            is CustomerContent.Tip -> TipPrompt(c) { alDejarPropina(it) }
+            // `key`: los botones de otra venta son OTROS; un dedo que ya estaba abajo no los toca al soltar (hz:7fab3d27:D1, Codex r6 #1).
+            is CustomerContent.Rating -> key(c.de) { RatingPrompt(c) { if (state.sigueEnPantalla(c)) alCalificar(it) } }
+            is CustomerContent.Tip -> key(c.de) { TipPrompt(c) { if (state.sigueEnPantalla(c)) alDejarPropina(it) } }
             is CustomerContent.Total -> TotalOnly(c)
             is CustomerContent.Charging -> ChargingPrompt(c)
             is CustomerContent.Done ->
-                DonePrompt(c, canInteract, receiptSend, { alPedirWhatsApp(it) }, { alPedirCorreo(it) }) { state.keepAlive() }
+                DonePrompt(
+                    c, canInteract, receiptSend,
+                    onWhatsApp = { if (state.sigueEnPantalla(c)) alPedirWhatsApp(it) },
+                    onEmail = { if (state.sigueEnPantalla(c)) alPedirCorreo(it) },
+                ) { state.keepAlive() }
         }
     } } }
 
@@ -1144,8 +1152,9 @@ private fun DonePrompt(
     // WhatsApp/correo (teclado propio). Si no es táctil (o no hay recibo), queda
     // el QR: el cliente lo hace en su teléfono. La detección de táctil es por
     // hardware (ver CustomerDisplayState.setTouchCapable).
-    if (canInteract && url != null) {
-        DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo)
+    if (canInteract && url != null && c.conFormulario) {
+        // Un formulario por ticket: el número que tecleó el cliente de una venta no se queda para el ticket de otra (hz:7fab3d27:D1).
+        key(url) { DoneInteractive(c.totalCents, url, receiptSend, onWhatsApp, onEmail, onKeepAlive, c.lineaDeRedondeo) }
     } else {
         DoneQrOnly(c.totalCents, url, c.lineaDeRedondeo)
     }
@@ -1190,13 +1199,13 @@ private fun DoneQrOnly(totalCents: Int, url: String?, lineaDeRedondeo: String? =
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(24.dp))
-                    .background(Color.White)
-                    .padding(AvoqadoTheme.spacing.md),
-            ) {
-                QrCode(content = link, size = 240.dp)
+            // El QR cede alto antes que el renglón de abajo, que en la D3 salía cortado (hz:7fab3d27:D2).
+            BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+                val margen = AvoqadoTheme.spacing.md
+                val lado = (maxHeight - margen * 2).coerceIn(1.dp, 240.dp)
+                Box(modifier = Modifier.clip(RoundedCornerShape(24.dp)).background(Color.White).padding(margen)) {
+                    QrCode(content = link, size = lado)
+                }
             }
             Spacer(Modifier.height(AvoqadoTheme.spacing.md))
             Text(
@@ -1272,7 +1281,6 @@ private fun DoneInteractive(
             title = "Tu correo",
             value = input,
             placeholder = "correo@ejemplo.com",
-            numeric = false,
             sending = receiptSend == CustomerDisplayState.ReceiptSend.Sending,
             error = receiptSend == CustomerDisplayState.ReceiptSend.Error,
             canSend = input.contains("@") && input.substringAfter("@").contains("."),
@@ -1385,7 +1393,6 @@ private fun EntryPad(
     title: String,
     value: String,
     placeholder: String,
-    numeric: Boolean,
     sending: Boolean,
     error: Boolean,
     canSend: Boolean,
@@ -1421,7 +1428,7 @@ private fun EntryPad(
             )
         }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-        if (numeric) NumericPad(onKey, onDelete) else EmailPad(onKey, onDelete)
+        TeclasQueCaben(filas = 5, separacion = 6.dp, altoDeSiempre = 72.dp) { EmailPad(onKey, onDelete, keyHeight = it) }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1442,6 +1449,19 @@ private fun EntryPad(
                 onClick = onSend,
             )
         }
+    }
+}
+
+/**
+ * El teclado toma el alto que dejan los demás renglones, y «Atrás» y «Enviar» siempre se ven. Con las teclas de alto fijo, en la D3
+ * (533 dp de alto) los botones quedaban fuera de la pantalla, sin poder deslizar (hz:7fab3d27:D2). Donde sobra alto, miden lo de siempre.
+ */
+@Composable
+private fun ColumnScope.TeclasQueCaben(filas: Int, separacion: Dp, altoDeSiempre: Dp, teclado: @Composable (altoDeTecla: Dp) -> Unit) {
+    BoxWithConstraints(Modifier.weight(1f, fill = false)) {
+        // En pixeles enteros, hacia abajo: con medios pixeles cada fila se redondea hacia arriba y la última sale más baja.
+        val alto = with(LocalDensity.current) { ((constraints.maxHeight - separacion.roundToPx() * (filas - 1)) / filas).toDp() }
+        teclado(alto.coerceIn(0.dp, altoDeSiempre))
     }
 }
 
@@ -1493,7 +1513,7 @@ private fun PhoneEntryPad(
             )
         }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-        NumericPad(onKey, onDelete)
+        TeclasQueCaben(filas = 4, separacion = AvoqadoTheme.spacing.sm, altoDeSiempre = 96.dp) { NumericPad(onKey, onDelete, keyHeight = it) }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1625,7 +1645,7 @@ internal fun NumericPad(
 }
 
 @Composable
-private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit) {
+private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit, keyHeight: Dp) {
     val rows = listOf(
         "1234567890".map { it.toString() },
         "qwertyuiop".map { it.toString() },
@@ -1636,8 +1656,8 @@ private fun EmailPad(onKey: (String) -> Unit, onDelete: () -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                row.forEach { k -> Key(k, Modifier.weight(1f), small = true) { onKey(k) } }
-                if (row === rows.last()) Key("⌫", Modifier.weight(1f), small = true, onClick = onDelete)
+                row.forEach { k -> Key(k, Modifier.weight(1f), small = true, height = keyHeight) { onKey(k) } }
+                if (row === rows.last()) Key("⌫", Modifier.weight(1f), small = true, height = keyHeight, onClick = onDelete)
             }
         }
     }

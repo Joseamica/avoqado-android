@@ -86,10 +86,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.core.net.toUri
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
@@ -171,7 +173,9 @@ fun MoreMenuScreen(
     var showTimeClock by remember { mutableStateOf(false) }
     var showSwitchUser by remember { mutableStateOf(false) }
     var showArticles by remember { mutableStateOf(false) }
-    var showCustomers by remember { mutableStateOf(false) }
+    // Vive en el VM de Clientes: en un teléfono girar cambia de rama tablet/teléfono y lo guardado por posición se pierde (D10).
+    val clientesVm: com.avoqado.pos.customers.presentation.CustomersViewModel = hiltViewModel()
+    var showCustomers by clientesVm::clientesAbiertos
     // Guardable: girar la tablet recrea la Activity y cerraba el formulario (y con él «Imprimir comprobante»). Codex r5.
     var showLogWaste by rememberSaveable { mutableStateOf(false) }
     var showPendingWaste by remember { mutableStateOf(false) }
@@ -210,6 +214,17 @@ fun MoreMenuScreen(
     var cajaQueQuedoAbierta by remember { mutableStateOf(false) }
     LaunchedEffect(cajaDelAparato, showCashDrawer, venueName) { cajaQueQuedoAbierta = viewModel.hayCajaQueQuedoAbierta() }
     val entradasDeCaja = viewModel.entradasDeCaja(cajaQueQuedoAbierta)
+    // hz:a3cf9914:D28 (Codex 4c r2 #4): «Caja» se vuelve a decidir AL TOCAR. «Más» y «Cierre del día» se pintaron con la lista de antes,
+    // y el dueño pudo quitar la casilla mientras seguían abiertas; con la lista nueva ya en el aparato, no se entra.
+    var cajaSinPermiso by remember { mutableStateOf(false) }
+    val abrirCaja: (cerrarAntes: () -> Unit) -> Unit = { cerrarAntes ->
+        if (viewModel.puedeOperarCajon) {
+            cerrarAntes()
+            showCashDrawer = true
+        } else {
+            cajaSinPermiso = true
+        }
+    }
     val closeAllOverlays = {
         showVenueSwitcher = false
         showTimeClock = false
@@ -313,6 +328,15 @@ fun MoreMenuScreen(
         else -> AvoqadoTheme.spacing.xxl
     }
 
+    // hz:f12ba928:D2: estas pantallas se pintan ENCIMA del menú, que sigue vivo abajo. Tapan los toques, pero Tab llegaba a sus botones
+    // y Enter oprimía «Cerrar sesión» sobre un corte abierto. Es función para que el foco lo lea en vivo: el renglón que abrió la
+    // pantalla también lo suelta. Una pantalla nueva que se pinte encima se agrega aquí (las de `zIndex` las cuida una prueba).
+    val hayPantallaEncima = {
+        showArticles || showLogWaste || showPendingWaste || showCustomers || showReports || showOrders || showOnlineOrders ||
+            showCashDrawer || showEndOfDay || showEstimates || showSupport || showPreparationService || showKDS ||
+            showAreaTicketDelivery || ajustesAbiertos
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -325,6 +349,9 @@ fun MoreMenuScreen(
     // la fila se estira ~2000px y el chevron acaba a media pantalla del texto.
     Column(
         modifier = Modifier
+            .testTag("menu-de-mas")
+            // Sólo APAGA: escribir `true` le ganaría a cada botón, que suelta el foco solo al usar el dedo.
+            .focusProperties { if (hayPantallaEncima()) canFocus = false }
             .widthIn(max = RepartoDeGrupos.anchoMaximoDp(columnasDelMenu).dp)
             .fillMaxWidth()
             .padding(screenPadding),
@@ -665,7 +692,7 @@ fun MoreMenuScreen(
                 add(
                     MenuEntry(
                         icon = Icons.Outlined.LocalOffer,
-                        label = "Artículos",
+                        label = "Catálogo",
                         onClick = { showArticles = true },
                     ),
                 )
@@ -739,7 +766,7 @@ fun MoreMenuScreen(
                     MenuEntry(
                         icon = Icons.Outlined.Payments,
                         label = "Caja",
-                        onClick = { showCashDrawer = true },
+                        onClick = { abrirCaja {} },
                     ),
                 )
             }
@@ -748,7 +775,9 @@ fun MoreMenuScreen(
                     MenuEntry(
                         icon = Icons.AutoMirrored.Outlined.FactCheck,
                         label = "Cierre del día",
-                        onClick = { showEndOfDay = true },
+                        // Codex 4c r3 #2: se decide AL TOCAR con la regla de «Caja»: si al puesto le quitaron la caja con «Más» abierto,
+                        // sale el mismo aviso y no entra al cierre.
+                        onClick = { if (viewModel.puedeOperarCajon) showEndOfDay = true else cajaSinPermiso = true },
                     ),
                 )
             }
@@ -1084,10 +1113,7 @@ fun MoreMenuScreen(
                     ordersInitialStatusFilter = OPEN_ORDERS_STATUS_FILTER
                     showOrders = true
                 },
-                onIrACaja = {
-                    showEndOfDay = false
-                    showCashDrawer = true
-                },
+                onIrACaja = { abrirCaja { showEndOfDay = false } },
                 onIrAChecador = {
                     showEndOfDay = false
                     showTimeClock = true
@@ -1194,6 +1220,7 @@ fun MoreMenuScreen(
             versionDeLaApp = com.avoqado.pos.BuildConfig.VERSION_NAME,
             esSunmi = com.avoqado.pos.settings.ajustes.esSunmi(),
             delAparato = delAparato,
+            tieneCamara = remember { com.avoqado.pos.pos.presentation.scanner.hayCamara(context) },
         )
         val contenidos = ContenidosDelPos(
             propinas = DestinoDeAjuste.Pagina(contenido = { c ->
@@ -1335,6 +1362,21 @@ fun MoreMenuScreen(
         AreaTicketDeliveryScreen(onDismiss = { showAreaTicketDelivery = false })
     }
 
+    if (cajaSinPermiso) {
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Caja",
+            description = "Tu puesto ya no puede usar la Caja en este punto de venta. Si la necesitas, pídesela a tu gerente.",
+            onDismiss = { cajaSinPermiso = false },
+            actionButton = {
+                com.avoqado.pos.designsystem.components.PrimaryButton(
+                    text = "Entendido",
+                    onClick = { cajaSinPermiso = false },
+                    fullWidth = true,
+                )
+            },
+        ) {}
+    }
+
     sessionGuardMessage?.let { message ->
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "Sincronización pendiente",
@@ -1385,12 +1427,9 @@ fun MoreMenuScreen(
             onSubmit = { pin, dedo -> viewModel.switchUser(pin, dedo) },
             onSuccess = { result ->
                 showSwitchUser = false
-                // Reiniciar la navegación es lo que hace que la UI se repinte con los permisos de
-                // quien entró: el menú, los botones y lo que se ve dependen del rol, y quedarse en
-                // la pantalla actual dejaría lo del anterior a la vista.
-                // El MISMO callback que usa el cambio de sucursal: hace que las pestañas
-                // visibles se recomputen contra el rol nuevo. No hace falta uno propio — el
-                // problema es idéntico (cambió el rol, la UI tiene que repintarse).
+                // Si entró OTRA persona, reiniciar la navegación repinta la UI con sus permisos: quedarse en la pantalla actual
+                // dejaría lo del anterior a la vista. Con tu PROPIO PIN no se reinicia (hz:83064746:D6): borraba la venta a medias.
+                // Lo decide `AppState.refreshTabsSiCambio`, el MISMO callback del cambio de sucursal.
                 onTabsShouldRefresh()
             },
             onDismiss = { showSwitchUser = false },

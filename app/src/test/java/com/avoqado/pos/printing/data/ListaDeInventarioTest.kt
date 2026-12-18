@@ -38,7 +38,7 @@ class ListaDeInventarioTest {
         assertTrue(t.contains("23/09/2026 09:30"))
         assertTrue(t.contains("Productos (2)"))
         assertTrue(t.contains("Insumos (1)"))
-        assertTrue(t.contains("Total: 3 articulos") || t.contains("Total: 3 artículos"))
+        assertTrue(t.contains("Total: 3 productos"))
     }
 
     @Test

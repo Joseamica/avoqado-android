@@ -35,6 +35,7 @@ fun ActionSheetCenter(
             usePlatformDefaultWidth = false,
         ),
     ) {
+        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
             modifier = Modifier
                 .widthIn(min = 280.dp, max = 420.dp)

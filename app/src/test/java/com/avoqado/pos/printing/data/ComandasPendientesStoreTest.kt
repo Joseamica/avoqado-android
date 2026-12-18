@@ -78,6 +78,22 @@ class ComandasPendientesStoreTest {
         assertEquals("order-1", recuperado?.trabajo?.orderId)
     }
 
+    /** hz:ffa5d034:D2, visto en la tablet: con una sola impresora y sin estaciones decía «No salió la comanda de: SIN ESTACIÓN». */
+    @Test
+    fun `sin estaciones, al reabrir la app el aviso dice Cocina`() {
+        val almacen = AlmacenFalso()
+        val unaSola = fallo.trabajo!!.copy(planes = listOf(plan.copy(stationId = null, unrouted = true)), config = PrintConfig())
+
+        ComandasPendientesStore(almacen).apartar(unaSola, ahora = ahora)
+        val sinEstaciones = ComandasPendientesStore(almacen).leer("venue-1", ahora + 60_000)
+        assertEquals(listOf("Cocina"), sinEstaciones?.estaciones)
+
+        // Con estaciones, lo que nadie asignó sí se dice tal cual: es un producto sin estación.
+        val otro = AlmacenFalso()
+        ComandasPendientesStore(otro).apartar(unaSola.copy(config = config), ahora = ahora)
+        assertEquals(listOf("SIN ESTACIÓN"), ComandasPendientesStore(otro).leer("venue-1", ahora + 60_000)?.estaciones)
+    }
+
     /**
      * Una comanda de ayer ya se resolvió de alguna forma —la cocina la preparó, alguien la
      * cantó, el cliente se fue—. Ofrecer reimprimirla invita a mandar comida que nadie pidió.
@@ -116,12 +132,13 @@ class ComandasPendientesStoreTest {
     }
 
     @Test
-    fun `un reloj que se fue hacia atras tampoco resucita un aviso`() {
+    fun `un reloj que se corrige hacia atras no tira la comanda, pero uno que se fue lejos no resucita un aviso`() {
         val almacen = AlmacenFalso()
         val store = ComandasPendientesStore(almacen)
         store.guardar(fallo, ahora)
 
-        assertNull("un aviso 'del futuro' no es de fiar", store.leer("venue-1", ahora - 60_000))
+        assertNotNull("acaba de fallar: sigue pendiente", store.leer("venue-1", ahora - 60 * 60_000))
+        assertNull("un aviso muy 'del futuro' no es de fiar", store.leer("venue-1", ahora - 6L * 60 * 60_000))
     }
 
     @Test

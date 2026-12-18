@@ -12,6 +12,7 @@ import com.avoqado.pos.payment.domain.CobroPendiente
 import com.avoqado.pos.payment.domain.CreationRejection
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
 import com.avoqado.pos.payment.domain.ProbeDecision
+import com.avoqado.pos.payment.domain.VentasCobradasConTarjeta
 import com.avoqado.pos.printing.data.model.ReceiptData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -287,6 +288,38 @@ class TerminalPaymentService @Inject constructor(
     }
 
     /**
+     * hz:83064746:D5: el carrito aplicó este cobro como SU pago y ya retiró su copia guardada (Codex r4 #4): sale de la lista y su venta
+     * deja de constar «ya pagada» ([ventaCobradaEn]), para que el saldo que quede se cobre. Hasta entonces la venta sigue frenada, que es
+     * lo correcto si la app muere a la mitad (la tarjeta sí pagó). «Entendido» ([reconocerCobro]) sólo quita el aviso.
+     */
+    fun adoptarCobro(requestId: String) = synchronized(attemptLock) {
+        // Codex r6 #9 y r7 #10: aplicado, ya no hay venta que recordar, pero sale por [quitar] con su positivo (la marca de «Pedidos»
+        // y de la bandeja se escribe), también si el disco no lo aceptó.
+        adoptados += requestId
+        reconocerCobro(requestId)
+        ventasSinGuardar.remove(requestId)
+        ventasPorSoltar += requestId
+        soltarVentas()
+    }
+
+    /** hz:83064746:D5 (Codex r7 #9): los cobros que su flujo aplicó como su pago. Su venta ya no se vuelve a anotar como pagada. */
+    private val adoptados = mutableSetOf<String>()
+
+    /**
+     * hz:83064746:D5 (Codex r3 #3 y #5): lo que el disco no aceptó de la lista de ventas ya pagadas, como N4 con las marcas: las ventas
+     * por anotar (frenan aunque «Entendido» quite su aviso) y los cobros ya aplicados por soltar (no frenan el saldo). Cada lectura reintenta
+     * soltar. Tras reiniciar con el disco fallando, la venta por anotar no se pierde: su intento se guardó ANTES de mandarse y sigue en duda
+     * ([hayDudaDe]), así que la caja lo vuelve a revisar antes de cobrarla (Codex r4 #3).
+     */
+    private val ventasSinGuardar = mutableMapOf<String, VentasCobradasConTarjeta.Venta>()
+    private val ventasPorSoltar = mutableSetOf<String>()
+
+    private fun soltarVentas() {
+        ventasPorSoltar.removeAll { secureStorage.olvidarVentaCobrada(it) }
+        if (ventasPorSoltar.isNotEmpty()) Log.e("💳", "❌ No se pudo soltar en disco la venta de ${ventasPorSoltar.size} cobro(s): se suelta en memoria")
+    }
+
+    /**
      * N2 (Codex r2): lo que ESTE proceso reconoció, adoptó o purgó por vencido. Sólo eso impide que un positivo tardío
      * vuelva a poner el cobro: una entrada AUSENTE por un negativo independiente (declaración, cancelación) no es «Entendido».
      * ponytail: sólo en memoria — tras reiniciar, un positivo tardío puede repetir un «SÍ pasó» ya visto (avisa de más, dura
@@ -298,6 +331,12 @@ class TerminalPaymentService @Inject constructor(
     private val marcasSinGuardar = mutableMapOf<String, CobroPendiente>()
 
     private fun quitar(entrada: CobroPendiente) {
+        // 🔴 DINERO. hz:83064746:D5 (Codex r5 #3): si el disco no dejó anotar que su venta ya se pagó, este intento guardado es lo único
+        // que la recuerda tras reiniciar: no se borra hasta que la marca entre. «Entendido» lo vuelve a intentar.
+        if (entrada.requestId !in adoptados && entrada.requestId in ventasSinGuardar && !guardarMarca(marcasSinGuardar[entrada.requestId] ?: entrada.copy(cobrado = true))) {
+            reconocidos += entrada.requestId
+            return
+        }
         reconocidos += entrada.requestId
         marcasSinGuardar.remove(entrada.requestId)
         synchronized(soltados) { soltados[entrada.requestId] = entrada }
@@ -368,6 +407,8 @@ class TerminalPaymentService @Inject constructor(
         if (requestId.isBlank()) return true
         val entrada = pendientes().firstOrNull { it.requestId == requestId } // la lectura ya reintentó las marcas pendientes (N4)
         if (requestId in marcasSinGuardar) return false
+        // Codex r7 #9: ya aplicado, y su intento no se pudo borrar: sale ahora como positivo (con sus marcas), sin anotar su venta.
+        if (requestId in adoptados) return true.also { entrada?.let { quitar(it.copy(cobrado = true, cobradoEn = it.cobradoEn ?: System.currentTimeMillis())) } }
         if (entrada?.cobrado == true || (entrada == null && requestId in reconocidos)) return true
         val previo = entrada ?: soltado(requestId)
         guardarMarca(
@@ -386,8 +427,13 @@ class TerminalPaymentService @Inject constructor(
             .also { guardada ->
                 if (guardada) {
                     marcasSinGuardar.remove(marca.requestId)
+                    ventasSinGuardar.remove(marca.requestId)
                 } else {
                     marcasSinGuardar[marca.requestId] = marca
+                    PendientesDeTarjeta.ventaDe(marca.contexto)?.let {
+                        ventasSinGuardar[marca.requestId] = VentasCobradasConTarjeta.Venta(marca.requestId, it,
+                            PendientesDeTarjeta.creadoEn(marca.contexto) ?: marca.cobradoEn ?: System.currentTimeMillis())
+                    }
                     Log.e("💳", "❌ No se pudo marcar en disco que el cobro ${marca.requestId} SÍ pasó: se conserva en memoria y se reintenta")
                 }
             }
@@ -459,6 +505,31 @@ class TerminalPaymentService @Inject constructor(
     /** H6: el turno en que la revisión de fondo consultó cada pendiente por última vez. */
     private val revisadoEn = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val turnoDeRevision = java.util.concurrent.atomic.AtomicLong()
+
+    private fun dudasDe(ventas: Set<String>): List<String> = vigentes()
+        .filter { !it.cobrado && PendientesDeTarjeta.ventaDe(it.contexto) in ventas }.map { it.requestId }
+
+    /** hz:83064746:D5: ¿algún cobro con tarjeta de esa [venta] de mostrador sigue sin respuesta? */
+    fun hayDudaDe(venta: String): Boolean = dudasDe(setOf(venta)).isNotEmpty()
+
+    /** 🔴 DINERO. hz:83064746:D5: cuándo salió la tarjeta que YA pagó esa [venta] sin que su cobro lo aplicara; null = se puede cobrar. */
+    fun ventaCobradaEn(venta: String): Long? = synchronized(attemptLock) {
+        soltarVentas()
+        (VentasCobradasConTarjeta.leer(secureStorage.ventasCobradasConTarjetaJson).filter { it.requestId !in ventasPorSoltar } + ventasSinGuardar.values)
+            .firstOrNull { it.venta == venta }?.en
+    }
+
+    /** Lo mismo como sí o no: es lo que consulta quien va a recibir un pago (y lo que contesta «no» en un doble de prueba relajado). */
+    fun ventaYaCobrada(venta: String): Boolean = ventaCobradaEn(venta) != null
+
+    /**
+     * 🔴 DINERO. hz:83064746:D5: le pregunta al SERVIDOR cómo terminaron los cobros de esas [ventas], ANTES de volver a cobrarlas. Quien salió
+     * con «queda pendiente» ya no tiene pantalla que pregunte: sin esto la caja no se enteraba de que la terminal aprobó y ofrecía cobrar
+     * otra vez en efectivo (visto en la tableta, 17-dic). Lo que sí pasó marca su venta; lo que no, se suelta; sin respuesta, sigue en duda.
+     */
+    suspend fun revisarDudasDe(ventas: Set<String>): Unit = kotlinx.coroutines.coroutineScope {
+        dudasDe(ventas).forEach { launch { resolveOutcome(it, enSegundoPlano = true) } }
+    }
 
     /**
      * H6 (Codex, 26-sep): hasta [cuantos] pendientes para la revisión de fondo — los consultados hace más tiempo primero
@@ -659,6 +730,13 @@ class TerminalPaymentService @Inject constructor(
     @Volatile
     var antesDelProximoEnvio: ((String) -> Boolean)? = null
 
+    /**
+     * 🔴 hz:83064746:D5: la venta de mostrador que cobra el próximo envío (la llave del carrito; se usa una vez, igual que
+     * [antesDelProximoEnvio]). Viaja en su contexto: si la tarjeta pasa, aunque sea tarde, esa venta ya no se cobra otra vez.
+     */
+    @Volatile
+    var ventaDelProximoEnvio: String? = null
+
     suspend fun sendPaymentToTerminal(
         terminalId: String,
         amountCents: Int,
@@ -689,6 +767,8 @@ class TerminalPaymentService @Inject constructor(
     ): TerminalPaymentResult {
         val antesDeEnviar = antesDelProximoEnvio
         antesDelProximoEnvio = null
+        val ventaLocal = ventaDelProximoEnvio
+        ventaDelProximoEnvio = null
         // 🔴 Founder, 25-sep: sólo espera la MISMA venta. El pendiente de OTRA venta ya no frena este cobro
         // (la pantalla lo avisa); al de esta venta, sí: consultar y declarar, como siempre.
         pendienteDeLaVenta(orderId)?.let { return TerminalPaymentResult.Undetermined(CardChargeDecision.UNDETERMINED_MESSAGE, it, inherited = true) }
@@ -703,6 +783,7 @@ class TerminalPaymentService @Inject constructor(
             .put("amountCents", amountCents).put("tipCents", tipCents)
             .put("creadoEn", System.currentTimeMillis())
             .apply {
+                ventaLocal?.let { put("ventaLocal", it) }
                 deLaBandeja?.let {
                     put(BANDEJA_SALDO, it.saldoAntesCents).put(BANDEJA_FOLIO, it.esFolio)
                     if (it.fueraDeLaBandeja) put(BANDEJA_FUERA, true)
@@ -915,6 +996,7 @@ class TerminalPaymentService @Inject constructor(
                                 else -> false
                             },
                             cuentaInexistente = rejectionDto?.code == "ORDER_NOT_FOUND",
+                            cuentaCancelada = rejectionDto?.code == "ORDER_CANCELLED_NO_NEW_CHARGE",
                         )
                     }
                     if (CardChargeDecision.mustReconcile(
@@ -996,7 +1078,7 @@ class TerminalPaymentService @Inject constructor(
         val token = secureStorage.accessToken
             ?: return ConsultaDeEstado(ChargeStatusProbe.Unreachable, sinRespuesta = true)
 
-        return try {
+        val consulta = try {
             val request = Request.Builder()
                 .url("$baseUrl/mobile/venues/$venue/terminal-payment/$requestId")
                 .header("Authorization", "Bearer $token")
@@ -1032,6 +1114,14 @@ class TerminalPaymentService @Inject constructor(
             Log.e("💳", "Error fetching payment status: ${e.message}")
             ConsultaDeEstado(ChargeStatusProbe.Unreachable, sinRespuesta = true)
         }
+        // 🔴 DINERO. hz:83064746:D5 (Codex r3 #2): quien pregunte (la cola de paquetes, la cancelación, el cobro) y sepa así que un cobro que
+        // ESTE aparato tenía en duda SÍ pasó deja su marca, y con ella la de su venta, aunque el SERVIDOR ya no conteste. También uno que
+        // este proceso ya había soltado por un «no se cobró» (Codex r4 #2: un cobro que consta nunca lo esconde un negativo); lo que se
+        // reconoció o adoptó no vuelve ([marcarCobrado]). Uno ajeno no está en la lista: no entra.
+        if ((CardChargeDecision.decide(consulta.probe, isFinalAttempt = true) as? ProbeDecision.Resolved)?.outcome is CardChargeOutcome.Charged &&
+            (pendientes().any { it.requestId == requestId && !it.cobrado } || soltado(requestId) != null)
+        ) marcarCobrado(requestId)
+        return consulta
     }
 
     /**
@@ -1169,6 +1259,7 @@ class TerminalPaymentService @Inject constructor(
             TerminalPaymentResult.Error(
                 message, requestId = requestId, sinCobroNiRechazo = sinCobroNiRechazo,
                 cuentaCambio = cuentaCambio, cuentaNoCobrable = cuentaNoCobrable, cuentaInexistente = cuentaInexistente,
+                cuentaCancelada = cuentaCancelada,
             ).also {
                 if (requestId in activePosts) recoveredPosts[requestId] = it
             }
@@ -1365,14 +1456,17 @@ class TerminalPaymentService @Inject constructor(
                 put("orderNumber", receipt.orderNumber)
                 put("orderType", receipt.orderType)
                 put("items", JSONArray().apply {
-                    receipt.items.forEach { item ->
+                    com.avoqado.pos.printing.data.model.ComboPrintLines.paraLaTerminal(receipt.items).forEach { item ->
                         put(JSONObject().apply {
                             put("name", item.name)
                             put("quantity", item.quantity)
                             put("unitPrice", item.unitPrice)
                             put("totalPrice", item.totalPrice)
                             item.modifiers?.let { put("modifiers", JSONArray(it)) }
-                            item.note?.let { put("note", it) }
+                            // La terminal no tiene renglón de peso y la PAX corta el nombre a 16 letras: los kilos van en la nota, que
+                            // sale entera en su renglón.
+                            listOfNotNull(item.weightSummary?.substringBefore(" × "), item.note).joinToString(", ")
+                                .takeIf { it.isNotBlank() }?.let { put("note", it) }
                         })
                     }
                 })
@@ -1380,6 +1474,10 @@ class TerminalPaymentService @Inject constructor(
                 put("taxAmount", receipt.taxAmount)
                 receipt.tipAmount?.let { put("tipAmount", it) }
                 receipt.discountAmount?.let { put("discountAmount", it) }
+                // hz:eee2741e:D3: con qué nombre sale cada descuento, en centavos. Una terminal vieja no lo lee y sigue diciendo «Descuento».
+                receipt.discounts?.takeIf { it.isNotEmpty() }?.let { descuentos ->
+                    put("discounts", JSONArray(descuentos.map { JSONObject().put("name", it.name).put("amount", it.cents) }))
+                }
                 receipt.serviceChargeAmount?.let { put("serviceChargeAmount", it) }
                 put("total", receipt.total)
                 receipt.paymentMethod?.let { put("paymentMethod", it) }
@@ -1541,6 +1639,8 @@ sealed class TerminalPaymentResult {
         val remainingCents: Int? = null,
         val cuentaNoCobrable: Boolean = false,
         val cuentaInexistente: Boolean = false,
+        /** Fase 2 (hz:ca384958:D3): la venta ya estaba cancelada (`ORDER_CANCELLED_NO_NEW_CHARGE` o la lápida `REJECTED_ORDER_CANCELLED`). */
+        val cuentaCancelada: Boolean = false,
     ) : TerminalPaymentResult()
 
     /**

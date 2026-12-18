@@ -76,8 +76,8 @@ enum class DiscountType(val label: String) {
 }
 
 enum class DiscountScope(val label: String) {
-    ORDER("Orden"),
-    ITEM("Artículo"),
+    ORDER("Cuenta"),
+    ITEM("Producto"),
     CATEGORY("Categoría"),
     MODIFIER("Modificador"),
     MODIFIER_GROUP("Grupo de modificadores"),
@@ -328,6 +328,11 @@ data class CreditPack(
      * para que se entregue lo vendido aunque el paquete cambie. Null = servidor viejo o paquete sin foto: se entrega el vigente.
      */
     val saleProof: String? = null,
+    /**
+     * hz:3a184f5b:D5: clases o servicios del paquete que hoy impiden venderlo (sin «Acepta paquetes de créditos» o
+     * borrados). Lleno = el servidor no lo vende; null o vacío = se vende (null también es un servidor viejo que no lo manda).
+     */
+    val clasesSinPaquetes: List<String>? = null,
 ) {
     val displayPrice: String
         get() = "$${String.format(Locale.US, "%.2f", price)}"

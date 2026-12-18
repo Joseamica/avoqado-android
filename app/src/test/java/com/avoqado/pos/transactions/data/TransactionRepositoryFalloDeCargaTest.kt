@@ -166,7 +166,7 @@ class TransactionRepositoryFalloDeCargaTest {
 
     @Test fun `una pagina siguiente de otra consulta no se pega a la lista`() = runBlocking {
         val repo = repo()
-        server.enqueue(MockResponse().setBody("""{"success":true,"data":[{"id":"pago-1"}],"meta":{"pageCount":3}}"""))
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":[{"id":"pago-1","createdAt":"2026-12-16T18:00:00.123Z"}],"meta":{"pageCount":3}}"""))
         assertTrue(repo.fetchTransactions(page = 1, search = "café").isSuccess)
 
         usuario = "beto" // entró otra persona por PIN

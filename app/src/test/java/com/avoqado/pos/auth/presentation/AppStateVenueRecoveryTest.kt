@@ -251,6 +251,95 @@ class AppStateVenueRecoveryTest {
         assertEquals(initial + 1, refreshes)
     }
 
+    // ── hz:1f4cd856:D1: al entrar otra persona la pantalla se rehace aunque muera la ventana que pidió el cambio («×», otro tamaño de
+    //    ventana, el candado). Si no, quien entra cobra la venta que dejó la anterior y sale a nombre equivocado. ──
+
+    @Test
+    fun `P1 si entra otra persona la pantalla se rehace sin que nadie llame a refreshTabs`() = runTest {
+        var persona = "ana"
+        val generacion = MutableStateFlow(1L)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { userId } answers { persona }; every { generacionDeSesion } returns generacion },
+        )
+        advanceUntilIdle()
+        val deAna = appState.mainNavigation.value.contentKey
+
+        generacion.value = 2L // Ana sigue siendo quien está (p. ej. su propio PIN): su venta no se borra
+        advanceUntilIdle()
+        assertEquals(deAna, appState.mainNavigation.value.contentKey)
+
+        persona = "luis"
+        generacion.value = 3L
+        advanceUntilIdle()
+        val deLuis = appState.mainNavigation.value.contentKey
+        org.junit.Assert.assertNotEquals(deAna, deLuis)
+
+        generacion.value = 4L
+        advanceUntilIdle()
+        assertEquals("una sola vez por persona", deLuis, appState.mainNavigation.value.contentKey)
+    }
+
+    // ── hz:83064746:D6: «Más › Cambiar usuario» con tu PROPIO PIN rehacía la pantalla y borraba la venta que traías. ──
+
+    @Test
+    fun `D6 tu propio PIN conserva la venta y otra persona, sucursal o permisos la rehacen`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        var permisos = listOf("orders:create")
+        var reservas = false
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+                every { venuePermissions } answers { permisos }
+                every { reservationsEnabled } answers { reservas }
+            },
+        )
+        advanceUntilIdle()
+        fun llave() = appState.mainNavigation.value.contentKey
+        fun rehecha(porque: String, cambio: () -> Unit) {
+            val antes = llave()
+            cambio()
+            appState.refreshTabsSiCambio()
+            advanceUntilIdle()
+            org.junit.Assert.assertNotEquals(porque, antes, llave())
+        }
+
+        val deAna = llave()
+        appState.refreshTabsSiCambio() // Ana volvió a poner su propio PIN
+        advanceUntilIdle()
+        assertEquals(deAna, llave())
+
+        rehecha("otra persona") { persona = "luis" }
+        rehecha("otra sucursal") { sucursal = "venue-2" }
+        rehecha("otros permisos") { permisos = listOf("orders:create", "payments:create") }
+        rehecha("se activaron las reservas") { reservas = true }
+    }
+
+    @Test
+    fun `una sesion que se cierra no rehace la pantalla`() = runTest {
+        var dentro = true
+        val generacion = MutableStateFlow(1L)
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { isLoggedIn } answers { dentro }
+                every { userId } answers { if (dentro) "ana" else null }
+                every { generacionDeSesion } returns generacion
+            },
+        )
+        advanceUntilIdle()
+        val antes = appState.mainNavigation.value.contentKey
+
+        dentro = false
+        generacion.value = 2L
+        advanceUntilIdle()
+
+        assertEquals(antes, appState.mainNavigation.value.contentKey)
+    }
+
     // ── D17 (hz:248b195b:D17): al arrancar o iniciar sesión, `/settings` (hasta 30 s con red lenta) terminaba en refreshTabs(),
     //    que sube el contador de la llave SIEMPRE: rehacía toda la pantalla y la venta empezada en esos segundos se borraba
     //    aunque no hubiera cambiado nada (o aunque `/settings` hubiera fallado). ──
@@ -990,6 +1079,7 @@ class AppStateVenueRecoveryTest {
             every { venueId } returns "venue-atole"
             every { reservationsEnabled } returns false
             every { this@mockk.sessionInvalidated } returns sessionInvalidated
+            every { generacionDeSesion } returns MutableStateFlow(0L)
             // D4: por defecto nadie entra ni sale a media prueba (la sesión sigue siendo la de su sello).
             every { siSigueLaGeneracion(any(), any()) } answers { secondArg<() -> Unit>().invoke(); true }
             every { clearSessionSiSigueLaGeneracion(any()) } answers { clearSession(); true }

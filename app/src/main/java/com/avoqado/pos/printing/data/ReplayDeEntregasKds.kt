@@ -179,7 +179,9 @@ class ReplayDeEntregasKds @Inject constructor(
         val trabajo = if (entregaPorWifi.papelYaSalio(guardado)) guardado.copy(planes = emptyList()) else guardado
         // La libreta ya tiene ESTE papel (se guardó cuando no salió): su reloj lo imprime y cierra la fila. Imprimirlo
         // aquí también saldría dos veces. La fila espera: si la libreta lo suelta, el siguiente tic lo toma.
-        if (laLibretaLoTiene(trabajo)) {
+        // Con impresora propia, papel y pantalla son dos entregas: el papel que se debe no detiene a la pantalla (hz:ffa5d034:D2, Codex r6 #2).
+        val papelAparte = preparation && trabajo.tieneImpresoraPropia(fila)
+        if (!papelAparte && laLibretaLoTiene(trabajo)) {
             Log.d(TAG, "📒 ${fila.entregaId} ya está en la libreta: su reloj lo imprime")
             return
         }
@@ -209,16 +211,17 @@ class ReplayDeEntregasKds @Inject constructor(
      */
     private suspend fun decidirPapel(fila: EntregaKdsPendienteEntity, venueId: String) {
         val trabajo = releer(fila)?.takeIf { it.planes.isNotEmpty() } ?: return
-        if (comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)) return
+        if (papelResuelto(trabajo)) return
         // I1: la espera a la pantalla (hasta 3 s + el empuje) da tiempo a un cambio de sucursal, y el refresco de la config
         // (hasta 1.5 s) también. Se revalida ANTES — nunca se refresca la config de una sucursal que ya no es la vigente —
         // y DESPUÉS: la config en memoria podría ser ya la de la otra y el papel saldría en su cocina. Paridad con iOS.
         // (Codex r4 #3: la consulta a la tabla va ANTES del refresco; entre el refresco y el papel no hay otra espera.)
         if (!sigueVigente(venueId)) return
+        val canceladas = comandaDispatcher.canceladasDe(trabajo) // también espera: antes de la última revisión (hz:ffa5d034:D6)
         comandaDispatcher.refrescarConfig(venueId)
-        if (comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)) return
+        if (papelResuelto(trabajo)) return
         if (!sigueVigente(venueId)) return
-        when (val estado = comandaDispatcher.reintentar(trabajo, refrescar = false)) {
+        when (val estado = comandaDispatcher.reintentar(trabajo, refrescar = false, canceladas = canceladas)) {
             is EstadoDeComanda.Salio -> {
                 // Codex 3.6 (#1): una fila de RONDA no sabe si su folio tenía otros tiempos (uno ya en la pantalla, sin
                 // papel), y la marca esconde el folio ENTERO: sale en papel sin marca (duplicado, nunca pérdida).
@@ -239,13 +242,21 @@ class ReplayDeEntregasKds @Inject constructor(
                 }
                 // 🔴 Sin papel no se marca (escondería una comanda que nadie vio). Sólo se guarda en la libreta si está
                 // libre (M4); si no, la fila se queda y este replay insiste por su cuenta. (D1: la libreta ya es una
-                // lista y no pisaría a nadie; se conserva la regla para no cambiar este camino aquí.)
-                comandasPendientesStore.pendiente.value == null -> comandasPendientesStore.guardar(estado)
+                // lista y no pisaría a nadie; se conserva la regla para no cambiar este camino aquí.) Un aviso sin nada que reimprimir no
+                // la ocupa: escondería ésta de la caja (hz:4268d38a:D2, Codex r2 #2).
+                comandasPendientesStore.pendientes.value.none { it.trabajo != null } -> comandasPendientesStore.guardar(estado)
                 else -> Log.d(TAG, "🧾 ${fila.entregaId} no salió y la libreta está ocupada: el siguiente tic insiste")
             }
             else -> Unit
         }
     }
+
+    /** Otro ya lleva este papel, o ya salió, o alguien lo está cantando. */
+    private fun papelResuelto(trabajo: TrabajoPendiente) =
+        comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)
+
+    private fun TrabajoPendiente.tieneImpresoraPropia(fila: EntregaKdsPendienteEntity) =
+        config.stations.any { it.id == fila.stationId && !KitchenDeliveryPolicy.esSoloPantalla(it) }
 
     /**
      * nab17320 y D28: el trabajo de la fila tal como está AHORA en la base, o `null` si ya no está (se resolvió por otro camino) o

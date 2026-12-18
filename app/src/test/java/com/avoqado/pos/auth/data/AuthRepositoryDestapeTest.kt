@@ -38,6 +38,9 @@ class AuthRepositoryDestapeTest {
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
         every { venueId } returns "venue-1"
         every { instalarSiSigue(any(), any()) } answers { secondArg<() -> Unit>().invoke(); 1L }
+        // hz:66afeac5:D6: sucursales y «Vendiendo» esperan al disco; un mock relajado diría que no se guardaron.
+        every { guardarSucursales(any()) } returns true
+        every { venderComoQuienEntra(any(), any(), any()) } returns true
     }
     private val repository = AuthRepository(
         apiService = apiService,

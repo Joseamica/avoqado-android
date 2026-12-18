@@ -86,6 +86,10 @@ internal suspend fun efectivoDeLaCuentaEnColaDeCobros(
 /** D59: el SERVIDOR ya marcó la cuenta pagada (p. ej. la cobraron en la terminal, TPV › Mesas, mientras esta pantalla seguía abierta). */
 internal const val MESA_YA_PAGADA = "Esta mesa ya se pagó: no la cobres otra vez."
 
+/** hz:08ce1314:D1: «En partes iguales» con pagos preparados en «Pagar»: la misma regla que ahí esconde «Dividir cuenta». */
+internal const val MESA_CON_PAGOS_PREPARADOS =
+    "Hay pagos preparados sin registrar. Toca «Pagar» para registrarlos o quitarlos, y luego divide la cuenta."
+
 internal sealed interface SaldoSinRed {
     /** [hayCobro]: hay al menos un `PAY_CASH` de la orden en la cola (también un cierre de $0). */
     data class Conocido(val rondasCents: Int, val cobradoCents: Int, val hayCobro: Boolean) : SaldoSinRed {

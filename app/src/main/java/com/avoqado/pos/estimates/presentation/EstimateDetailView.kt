@@ -80,10 +80,10 @@ fun EstimateDetailView(
         }
 
         // Items section
-        DetailSectionCard(title = "Artículos") {
+        DetailSectionCard(title = "Productos") {
             if (estimate.items.isNullOrEmpty()) {
                 Text(
-                    text = "Sin artículos",
+                    text = "Sin productos",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(AvoqadoTheme.spacing.lg),
@@ -104,7 +104,7 @@ fun EstimateDetailView(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = item.productName ?: "Artículo",
+                                text = item.productName ?: "Producto",
                                 style = MaterialTheme.typography.bodyMedium,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface,

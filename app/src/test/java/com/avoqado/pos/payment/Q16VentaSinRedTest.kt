@@ -1123,6 +1123,28 @@ class Q16VentaSinRedTest {
         }
     }
 
+    // hz:fa9f0001:D4 (Codex r10): al vencer la apertura con una pasada dormida en la pausa de otra venta, el reloj la despierta (la apertura
+    // no espera hasta 30 s), pero esa vuelta es un vencimiento, no un disparo: no le cuenta un pase al cierre que espera sus ventas.
+    @Test fun `C39 el reloj de la apertura despierta la pausa sin contarle un pase al cierre`() {
+        Q16PrecioCapturadoTest.Fixture().use { f ->
+            val reloj = TestCoroutineScheduler()
+            val falso = f.conReloj(reloj)
+            io.mockk.every { f.drawer.cierreQueEspera() } returns cierreDe("caja-B")
+            f.service.servidorContesta = { true }
+            val a = runBlocking { f.venta("venta-A", caja = "caja-A") }
+            falso.rechazosDelCamino["venta-A"] = 408
+            runBlocking { f.service.primera() }
+            io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(any()) }
+            io.mockk.coVerify(exactly = 1) { f.drawer.sincronizarCajonPrimero() }
+            f.service.syncNow(porVencimiento = true) // el reloj de la apertura, con la pasada dormida en la pausa de 2 s de A
+            f.avanzar(reloj, 0L)
+            io.mockk.coVerify(exactly = 2) { f.drawer.sincronizarCajonPrimero() } // la apertura se intentó ya, sin esperar la pausa
+            assertEquals("no adelantó el reintento de A", 1, f.intentos(a))
+            io.mockk.verify(exactly = 1) { f.drawer.solicitarPaseConServidor(any()) }
+            f.service.stop()
+        }
+    }
+
     // D6 (Codex r8 #3): el plazo de la pausa corre desde que el drenado se cortó. Si la consulta de salud del cierre tarda 3 s, al
     // terminarla la pausa de 2 s ya venció y el reintento sale ahí mismo, no 2 s después (a los 5 s).
     @Test fun `C36 si la consulta de salud del cierre tarda la pausa ya corria y el reintento sale al terminarla`() {

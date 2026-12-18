@@ -1,11 +1,59 @@
 package com.avoqado.pos.pos.data.model
 
 import com.avoqado.pos.pos.domain.notasPorExtra
+import com.avoqado.pos.pos.presentation.cart.comentarioDeCuentaQueViaja
 import com.avoqado.pos.pos.presentation.cart.descuentoPideMotivo
+import com.avoqado.pos.pos.presentation.cart.motivoDeCuentaQueViaja
+import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.payment.data.model.OrderItemRequest
 import com.avoqado.pos.payment.data.model.OrderModifierRequest
 import com.avoqado.pos.payment.data.model.PromotionRefRequest
 import com.avoqado.pos.payment.data.model.PromotionSelectionRequest
+
+/**
+ * A2 (hz:ca384958:D3): el pedido de la venta de mostrador, el MISMO para el alta del cobro (`PaymentFlowViewModel.buildOrderRequest`) y
+ * para la cotización del combo (`huellaDelCombo`, `OrderRepository.cotizarCombo`): lo que el SERVIDOR valora no puede salir de dos
+ * copias. Lo del pago (propina, método, calificación, división) lo pone quien cobra; [totalCents] es sólo el de la caja (el SERVIDOR
+ * recalcula).
+ */
+fun com.avoqado.pos.pos.presentation.cart.CartState.pedidoDelAlta(
+    totalCents: Int,
+    tip: Int = 0,
+    paymentMethod: String = "CARD",
+    rating: Int? = null,
+    splitType: String? = null,
+    descuentoDeCuentaCreaOrden: Boolean = false,
+) = CreateOrderRequest(
+    items = buildOrderItemRequests(items),
+    subtotal = subtotalCents,
+    // 🔴 SÓLO el descuento de ORDEN, nunca `discountCents` (que ya incluye los de línea). El server calcula los de línea POR SU CUENTA
+    // desde el `discountId` de cada item y los suma a éste (`discountDecimal = itemDiscountTotal + orderLevelDiscount`,
+    // `order.mobile.service.ts`). Mandar el combinado los restaría DOS veces y la orden saldría más barata de lo que se cobró.
+    discount = orderDiscountCents,
+    tip = tip,
+    total = totalCents + tip,
+    paymentMethod = paymentMethod,
+    rating = rating,
+    note = orderNote,
+    splitType = splitType,
+    reservationId = reservationId,
+    // hz:539f3754:D1: con cuántas personas se armó el carrito de la cita; el SERVIDOR lo compara con la reserva de hoy.
+    personasDeLaCita = personasQueViajan,
+    orderType = orderType,
+    couponCode = couponCode,
+    // D2: la etiqueta y el PIN del descuento del cliente, igual en el cobro, `pay-new-order` y la cola sin red.
+    descuentoDelClienteId = descuentoDelClienteQueViaja,
+    autorizacionDelDescuento = autorizacionQueViaja,
+    // D21: el carrito que pidió el PIN del descuento de cuenta (sólo junto a ese PIN).
+    ventaDelDescuento = ventaDelDescuentoQueViaja,
+    // D4: la etiqueta del descuento de cuenta del catálogo (el importe sigue en `discount`).
+    descuentoDeCatalogoId = descuentoDeCatalogoQueViaja,
+    descuentoDeCatalogoPideAprobacion = orderDiscount?.pideAprobacion == true,
+    descuentoDeCuentaCreaOrden = descuentoDeCuentaCreaOrden,
+    // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
+    orderDiscountReason = motivoDeCuentaQueViaja,
+    orderDiscountReasonComment = comentarioDeCuentaQueViaja,
+)
 
 /**
  * Las líneas del carrito → los items de `POST /mobile/venues/:venueId/orders`.

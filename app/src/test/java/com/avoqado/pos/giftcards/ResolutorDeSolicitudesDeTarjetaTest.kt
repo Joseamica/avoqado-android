@@ -241,8 +241,11 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         vm.resolverAhora()
         assertEquals(80000, store.delNegocio("a").single().restanteCents)
         assertTrue(store.cuentasTrabadas.value.isEmpty())
+        assertEquals(listOf("o"), vm.porOfrecerAlArrancar.value.map { it.orderId })
         coEvery { cuentas.getOrderDetail("a", "o") } returns Result.success(detalle.copy(paymentStatus = "PAID"))
         vm.resolverAhora(); assertTrue(store.delNegocio("a").isEmpty())
+        // hz:a5bfa5e4:D6: pagada, tampoco se sigue ofreciendo («faltan $800.00» ya no es cierto).
+        assertTrue(vm.porOfrecerAlArrancar.value.isEmpty())
         coVerify(exactly = 0) { repo.recuperarCobro(any(), any()) }
     }
 

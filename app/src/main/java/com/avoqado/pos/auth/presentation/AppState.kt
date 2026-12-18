@@ -203,7 +203,18 @@ class AppState @Inject constructor(
         secureStorage.venueId?.let { venueId ->
             // El observador Q15 debe capturar la identidad/epoch ya sincronizados.
             tableSyncCoordinator.start()
+            // hz:fa9f0001:D3 (dirección A): la cola arranca con sus disparadores; no manda `sync/intents` hasta que el token de ESTE
+            // cambio de sucursal quede ligado (lo intenta ella misma si hace falta). Al ligarse, se pide la pasada.
+            syncOutbox.ligarLaSucursal = { authRepository.ligarSiFalta() }
             syncOutbox.start(venueId)
+            authRepository.ligaDeLaSucursal?.takeIf { !it.isCompleted }?.let { liga ->
+                viewModelScope.launch {
+                    liga.join()
+                    if (!secureStorage.sucursalPorLigar() && secureStorage.isLoggedIn && secureStorage.venueId == venueId) {
+                        syncOutbox.replayNow(venueId)
+                    }
+                }
+            }
             // 🔴 La comanda que no salió: se recupera lo guardado de ESTE venue y se arranca el
             // reloj que la reintenta sola. Es lo que hace que salga al prender la impresora, sin
             // que nadie tenga que tocar un botón. Ver [ReplayDeComandasPendientes].
@@ -283,6 +294,9 @@ class AppState @Inject constructor(
     /** D17: con qué se montó la pantalla: al crearse y en cada reconstrucción de verdad ([refreshTabs]). */
     private var fotoDeLaPantalla: List<Any?> = loQueLaPantallaNoEscucha()
 
+    /** hz:1f4cd856:D1: para quién se montó la pantalla, con su venta a medias. Si entra otra persona, se rehace (ver el `init`). */
+    private var personaDeLaPantalla: String? = secureStorage.userId
+
     /**
      * D3: los momentos en que la compuerta del papel del aparato vuelve a preguntar, y sólo ésos: arranque con sesión,
      * login, red recuperada y volver a primer plano (los tres pasan por [refreshPlanAndSettings]) y cambio de sucursal
@@ -348,6 +362,13 @@ class AppState @Inject constructor(
     val isLoggedIn: StateFlow<Boolean> = _isLoggedIn.asStateFlow()
 
     init {
+        // hz:fa9f0001:D3 (dirección A): los ajustes de la sucursal nueva llegaron después de la ventana: sólo las pestañas.
+        authRepository.alLlegarAjustesDeLaSucursal = {
+            if (_isLoggedIn.value) {
+                _reservationsEnabled.value = secureStorage.reservationsEnabled
+                _accessVersion.value += 1
+            }
+        }
         // Reactive logout: a wiped session (failed refresh) now routes the user
         // to Landing instead of leaving a zombie session behind.
         viewModelScope.launch {
@@ -605,6 +626,14 @@ class AppState @Inject constructor(
                 }
             }
         }
+        // hz:83064746:D3, hz:1f4cd856:D1: quien rehace la pantalla al entrar otra persona es la sesión instalada, no la ventana que pidió el
+        // cambio: con la «×», un cambio de tamaño o el candado quitándose a medias, esa ventana moría antes de avisar y quien entraba
+        // seguía con la venta de la anterior. `Main` y no `immediate`: la generación sube dentro del candado de `SecureStorage`.
+        viewModelScope.launch(Dispatchers.Main) {
+            secureStorage.generacionDeSesion.collect {
+                if (_isLoggedIn.value && secureStorage.isLoggedIn && secureStorage.userId != personaDeLaPantalla) refreshTabs()
+            }
+        }
         if (secureStorage.isLoggedIn) {
             viewModelScope.launch {
                 // Versiones anteriores podían persistir el venue nuevo junto a
@@ -657,6 +686,7 @@ class AppState @Inject constructor(
         subidaDeLaMaquina?.disparar()
         if (rehacerLaPantalla) {
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
+            personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1
         } else {
             _accessVersion.value += 1
@@ -665,6 +695,14 @@ class AppState @Inject constructor(
         // D3: cambio de sucursal (el login y los refrescos piden la suya en refreshPlanAndSettings).
         if (sucursalDelPapel != null && secureStorage.venueId != sucursalDelPapel) pedirConsultaDelPapel()
     }
+
+    /**
+     * hz:83064746:D6: lo que pide una pantalla al terminar algo («Cambiar usuario», cambiar de sucursal, activar reservas). Rehacerla borra
+     * la venta a medias, así que sólo se rehace si entró otra persona o cambió algo que la pantalla no escucha. Con tu PROPIO PIN no.
+     */
+    fun refreshTabsSiCambio() = refreshTabs(
+        rehacerLaPantalla = secureStorage.userId != personaDeLaPantalla || loQueLaPantallaNoEscucha() != fotoDeLaPantalla,
+    )
 
     fun onLoginSuccess() {
         _isLoggedIn.value = true

@@ -19,6 +19,9 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+/** hz:bdaccc8f:D2: el nombre del anticipo de una reserva, el mismo del medio de sistema del SERVIDOR. */
+const val PAGADO_EN_LINEA = "Pagado en línea"
+
 /**
  * Single source of truth for turning a backend `PaymentMethod` code into a
  * Spanish label. Mirrors backend enum (avoqado-server `prisma/schema.prisma`
@@ -52,6 +55,10 @@ object PaymentMethodDisplay {
         }
 }
 
+/** hz:a029cb6b:D28: un descuento del comprobante, con el nombre que guardó la venta. En pesos. */
+@Serializable
+data class DescuentoConNombre(val name: String, val amount: Double)
+
 /**
  * El comprobante COMPLETO de un cobro, tal como lo vio el cliente (servidor, aditivo, plan 7a; r2 R2-9, r3 R3-11). Pesos y
  * magnitudes; `subtotal − discount + serviceCharge + addedTax + tip = total` siempre. Con recibo digital emitido, son SUS cifras.
@@ -67,6 +74,8 @@ data class TicketTotalsDto(
     val tip: Double,
     val total: Double,
     val discount: Double? = null,
+    /** hz:a029cb6b:D28 (SERVIDOR, aditivo): el nombre de cada descuento; sólo viene si suman exacto [discount]. */
+    val discounts: List<DescuentoConNombre>? = null,
     /** D15 (servidor, aditivo): sólo viene, en `true`, en el comprobante de UNA parte de una venta dividida. */
     val parcial: Boolean? = null,
 )
@@ -165,7 +174,10 @@ data class Transaction(
     val refundOnTerminal: Boolean? = null,
     /** ¿El cajero puede escoger con qué devolver? (servidor, aditivo, 30-sep-2026). `null` = servidor anterior. */
     val canChooseRefundMethod: Boolean? = null,
-    /** Nombre del método del negocio («Vale de despensa»), para la pastilla «mismo medio». */
+    /**
+     * Nombre de la forma de pago («Vale de despensa», «Rappi»): para la pastilla «mismo medio» y, en un `OTHER`, para la lista, el
+     * detalle y la reimpresión (hz:9509ef76:D6). La lista lo trae desde el 16-dic; un SERVIDOR anterior no.
+     */
     val tenderLabel: String? = null,
     val customerName: String? = null,
     val customerId: String? = null,
@@ -208,6 +220,10 @@ data class Transaction(
     val exchange: ExchangeLinks? = null,
     val refundToGiftCardBalance: Boolean? = null,
     val esSaldoDeTarjeta: Boolean? = null,
+    /** hz:bdaccc8f:D2 (aditivo): este pago es el anticipo de una reserva, hecho en línea. `null` = servidor anterior. */
+    val esPagadoEnLinea: Boolean? = null,
+    /** hz:fa9494ad:D14 (aditivo): por qué este pago NO se devuelve desde la caja (hoy, el anticipo en línea). `null` = sí se puede. */
+    val refundBlockedReason: String? = null,
     /** Saldo a favor (aditivo): ¿puede la cajera escoger «Saldo a favor» al devolver? `null` = servidor anterior. */
     @Serializable(with = StoreCreditOptionTolerante::class)
     val storeCreditOption: StoreCreditOption? = null,
@@ -273,12 +289,19 @@ data class Transaction(
             )
         }
 
-    /** Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro». */
+    /** Por qué «Emitir reembolso» y «Cambio» salen apagados. Nulo en el reverso (importe negativo): ahí no hay nada que devolver. */
+    val motivoSinReembolso: String? get() = refundBlockedReason?.takeIf { it.isNotBlank() && totalAmount > 0 }
+
+    /**
+     * Smart description: "Visa ****1234", "Efectivo", "Tarjeta", etc. Una devolución a saldo a favor (W-3, A5) se llama así, no «Otro»;
+     * lo pagado con Rappi, Uber o una forma del negocio dice su nombre, como en Cuentas (hz:9509ef76:D6).
+     */
     val methodDescription: String
         get() = when {
             esSaldoDeTarjeta == true -> "Tarjeta de regalo"
+            esPagadoEnLinea == true -> PAGADO_EN_LINEA
             storeCredit != null -> com.avoqado.pos.transactions.presentation.exchange.TextosCambio.SALDO_A_FAVOR
-            else -> PaymentMethodDisplay.label(method, cardBrand, maskedPan)
+            else -> tenderLabel?.trim()?.takeIf { method == "OTHER" && it.isNotEmpty() } ?: PaymentMethodDisplay.label(method, cardBrand, maskedPan)
         }
 
     /** W-3 (A5): la clienta que se ve. En una devolución a saldo a favor, a quién se abonó (la destinataria), no «Sin cliente». */
@@ -363,6 +386,12 @@ data class TransactionItem(
     val productType: String? = null,
     val isPromotionLine: Boolean? = null,
     val orderPromotionId: String? = null,
+    /** hz:eee2741e:D2 (SERVIDOR aditivo): el combo de esta pieza, para el papel. Ausente con uno viejo: salen sueltas, como antes. */
+    val promotionName: String? = null,
+    /** La pieza del combo se regaló (SERVIDOR aditivo): sin importe, el papel sólo lo dice con «(Cortesía)». */
+    val isCortesia: Boolean? = null,
+    /** Kilos de lo vendido por peso (SERVIDOR aditivo). */
+    val weightQuantity: Double? = null,
     val notExchangeableReason: String? = null,
     val restockable: Boolean? = null,
     val currentListPriceCents: Long? = null,
@@ -452,6 +481,8 @@ data class PaginationMeta(
     val page: Int = 1,
     val pageSize: Int = 20,
     val pageCount: Int = 1,
+    /** hz:db9d6bcf:D3: el SERVIDOR siguió desde `despuesDe`; `total` es lo que queda desde ese renglón. */
+    val porCursor: Boolean = false,
 )
 
 // MARK: - Filter Models

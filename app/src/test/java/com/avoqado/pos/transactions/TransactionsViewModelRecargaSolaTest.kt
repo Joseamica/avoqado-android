@@ -573,6 +573,84 @@ class TransactionsViewModelRecargaSolaTest {
         assertEquals("ca", pedidas.last().busqueda)
     }
 
+    @Test fun `D3 - con un filtro puesto, lo que sigue lo pide el pie y no el ultimo renglon`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { repository.canLoadMore() } returns true
+        every { monitor.isOnline() } returns true
+        val efectivo = Transaction(id = "efectivo", method = "CASH")
+        ventas.value = listOf(Transaction(id = "arriba", method = "CASH"), efectivo, Transaction(id = "tarjeta", method = "CREDIT_CARD"))
+        vm.updateFilters(TransactionFilters(methods = setOf("CASH"))) // esconde justo el último que se bajó
+        val antes = pedidas.size
+
+        // hz:db9d6bcf:D2 (Codex r1 #1): con filtro, el último renglón ya no pide por su cuenta (se saltaba la tanda y la red).
+        vm.loadMoreIfNeeded(efectivo)
+        runCurrent()
+        assertEquals("el renglón no pide", antes, pedidas.size)
+
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("el pie sí", antes + 1, pedidas.size)
+    }
+
+    @Test fun `D2 Codex r2 3 - el fallo de una busqueda no frena a la siguiente`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { repository.canLoadMore() } returns true
+        every { monitor.isOnline() } returns true
+        ventas.value = listOf(Transaction(id = "tarjeta", method = "CREDIT_CARD"))
+        vm.updateFilters(TransactionFilters(methods = setOf("CASH")))
+        contesta = { RuntimeException("500") }
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("el fallo ofrece el botón", true, vm.ofrecerBuscarMas.value)
+        val tras = pedidas.size
+        vm.seguirConElFiltro() // p. ej. el ping volvió a salir bien (Codex r3 #1)
+        runCurrent()
+        assertEquals("no repite la página que falló", tras, pedidas.size)
+
+        contesta = null
+        val antes = pedidas.size
+        vm.setSearchText("otra")
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("otra búsqueda sí pide", antes + 1, pedidas.size)
+        assertEquals(false, vm.ofrecerBuscarMas.value)
+    }
+
+    @Test fun `D2 Codex r4 1 - jalar la lista tras un fallo vuelve a buscar`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { repository.canLoadMore() } returns true
+        every { monitor.isOnline() } returns true
+        ventas.value = listOf(Transaction(id = "tarjeta", method = "CREDIT_CARD"))
+        vm.updateFilters(TransactionFilters(methods = setOf("CASH")))
+        contesta = { RuntimeException("500") }
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals(true, vm.ofrecerBuscarMas.value)
+
+        contesta = null
+        val recargas = vm.recargasAMano.value
+        vm.manualRefresh()
+        runCurrent()
+        assertEquals("quita el botón", false, vm.ofrecerBuscarMas.value)
+        assertEquals("despierta al pie", recargas + 1, vm.recargasAMano.value)
+        ventas.value = listOf(Transaction(id = "tarjeta", method = "CREDIT_CARD")) // la página 1 vuelve igual
+        val antes = pedidas.size
+        vm.seguirConElFiltro()
+        runCurrent()
+        assertEquals("y vuelve a pedir", antes + 1, pedidas.size)
+    }
+
+    @Test fun `D2 Codex r2 2 - conRed espera tambien al SERVIDOR`() = runTest(scheduler) {
+        val vm = conLaLista()
+        every { monitor.isOnline() } answers { red.value && servidor.value }
+        servidor.value = false
+        runCurrent()
+        assertEquals("WiFi arriba pero el SERVIDOR no contesta", false, vm.conRed.value)
+        servidor.value = true
+        runCurrent()
+        assertEquals("vuelve el SERVIDOR: el pie despierta", true, vm.conRed.value)
+    }
+
     // MARK: - La píldora (más de una página)
 
     @Test fun `r1-3 - con varias paginas no recarga sola - aparece la pildora y tocarla es jalar`() = runTest(scheduler) {

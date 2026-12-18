@@ -11,14 +11,18 @@ package com.avoqado.pos.core.util
  */
 object Plurales {
 
-    /** "1 artículo" · "3 artículos" · "0 artículos" */
+    /** "1 producto" · "3 productos" · "0 productos" */
     fun articulos(cantidad: Int): String =
-        if (cantidad == 1) "1 artículo" else "$cantidad artículos"
+        if (cantidad == 1) "1 producto" else "$cantidad productos"
 
     /**
      * Lo que dice un pedido de la lista. Un cobro de importe libre (teclado, sin productos) crea un
      * pedido SIN renglones: «0 artículos» parecía un pedido vacío o roto.
      */
+    /** Inventario (compras, transferencias): un renglón puede ser producto o insumo. "1 renglón" · "3 renglones" */
+    fun renglones(cantidad: Int): String =
+        if (cantidad == 1) "1 renglón" else "$cantidad renglones"
+
     fun articulosDelPedido(cantidad: Int): String =
         if (cantidad == 0) "Importe libre" else articulos(cantidad)
 

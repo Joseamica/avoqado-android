@@ -21,6 +21,8 @@ data class OnlineOrderItem(
     val quantity: Int,
     val note: String?,
     val modifiers: List<OnlineOrderModifier>,
+    /** Sólo en un paquete de clases: se cobra y se ve en el pedido, pero la cocina no lo prepara (hz:3a184f5b:D7). */
+    val creditPackId: String? = null,
 )
 
 /** Dinero en centavos enteros: la bandeja manda pesos y se convierten con decimal exacto. */
@@ -86,6 +88,8 @@ data class SaldoDelPedido(
     val pagadoA: Instant? = null,
     /** D13: los ids de los pagos COMPLETADOS que trajo esta MISMA respuesta (lo que [saldoCents] ya cuenta). null = no vino la lista. */
     val pagos: Set<String>? = null,
+    /** hz:86fd7984:D2: la clienta ligada a la cuenta (null = ninguna): el recibo del cobro la enseña en vez de «Agregar cliente». */
+    val cliente: ClienteDelFolio? = null,
 )
 
 /**

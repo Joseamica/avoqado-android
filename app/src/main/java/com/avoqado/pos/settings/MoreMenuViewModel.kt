@@ -235,6 +235,10 @@ class MoreMenuViewModel @Inject constructor(
         cajaDelAparatoStore?.cajaDelAparato ?: MutableStateFlow(null)
 
     /** Qué entradas de dinero enseña «Más» ([EntradasDeCaja]); [cajaQueQuedoAbierta] sale de [hayCajaQueQuedoAbierta]. */
+    /** ¿Puede operar el cajón AHORA? Se lee al tocar «Caja»: la lista pudo cambiar con la pantalla abierta (Codex 4c r2 #4). */
+    val puedeOperarCajon: Boolean
+        get() = roleManager.puedeOperarCajon
+
     fun entradasDeCaja(cajaQueQuedoAbierta: Boolean): EntradasDeCaja =
         EntradasDeCaja.de(roleManager.puedeOperarCajon, roleManager.aparatoEnNinguna, cajaQueQuedoAbierta)
 
@@ -356,7 +360,11 @@ class MoreMenuViewModel @Inject constructor(
             // Loader GLOBAL (sobrevive al rebuild del NavHost que detona el cambio).
             venueSwitchState.begin("Cambiando a ${venue.name}…")
             try {
-                authRepository.switchVenue(venue)
+                if (!authRepository.switchVenue(venue)) {
+                    // hz:b258abec:D1: la caja sigue completa en la anterior y la pantalla también. Lo dice el aviso de WINDOWS
+                    // (`AvisoDeFallaDeGuardado`), que sale con cualquier escritura que el disco no acepta.
+                    return@launch
+                }
 
                 _venueName.value = venue.name
                 _venueRole.value = venue.role

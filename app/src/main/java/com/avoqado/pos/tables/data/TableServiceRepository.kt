@@ -2,6 +2,7 @@ package com.avoqado.pos.tables.data
 
 import android.util.Log
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.StateFlow
@@ -80,7 +81,9 @@ class TableServiceRepository @Inject constructor(
         id: String = java.util.UUID.randomUUID().toString(),
         payload: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
-        if (!isNetworkError(e)) throw e
+        // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
+        // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
+        if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar()) throw e
         syncOutbox.enqueue(venueId, type, kotlinx.serialization.json.buildJsonObject(payload), id = id)
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
         offlineValue
@@ -234,6 +237,13 @@ class TableServiceRepository @Inject constructor(
     private val _isLoading = MutableStateFlow(false)
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
+    private val _falloSinMesas = MutableStateFlow<com.avoqado.pos.core.data.network.FalloDeLectura?>(null)
+    /**
+     * hz:133bb4b6:D2: la última carga de la sucursal falló y el aparato no tiene nada guardado de ella. Con esto la lista vacía
+     * NO es «No hay mesas configuradas» (la sucursal puede tener mesas que nunca bajaron). Null: cargó, o hay algo guardado.
+     */
+    val falloSinMesas: StateFlow<com.avoqado.pos.core.data.network.FalloDeLectura?> = _falloSinMesas.asStateFlow()
+
     /**
      * Propiedad de mesa ("Solo el propietario puede modificar sus mesas").
      * El server manda el switch + si YO puedo saltármelo (tables:manage-all)
@@ -294,6 +304,7 @@ class TableServiceRepository @Inject constructor(
         if (loadedVenueId == venueId) return
         loadedVenueId = venueId
         _tables.value = emptyList()
+        _falloSinMesas.value = null
         liberadas = emptyList()
         servidorConVisitaNueva = false
         ultimaConfirmadaVista = 0
@@ -495,6 +506,7 @@ class TableServiceRepository @Inject constructor(
                 // (Codex r1 #7: si el gerente ya lo descartó, no se le manda a buscarlo). Antes de pintar: el plano lo toma al cambiar.
                 quitadas.filter { muertas.getValue(it).avisar && avisadas.add(venueId to it) }
                     .mapNotNull { nombreDeLaApertura(it, antes, marcas) }.forEach { aperturasRechazadasPorAvisar += venueId to it }
+                _falloSinMesas.value = null
                 _tables.value = tables
                 _ownership.value = ownership
                 tables
@@ -504,7 +516,12 @@ class TableServiceRepository @Inject constructor(
         }
     }.onFailure {
         Log.e(TAG, "❌ refresh failed: ${it.message}")
-        floorWrites.withLock { if (loadedVenueId == venueId) { hydrateFromCache(venueId); devolverRechazadas(venueId); reponerAperturas(venueId) } }
+        floorWrites.withLock { if (loadedVenueId == venueId) {
+            hydrateFromCache(venueId); devolverRechazadas(venueId); reponerAperturas(venueId)
+            // hz:133bb4b6:D2: sin nada guardado de esta sucursal, la lista vacía es «no se pudo cargar», no «no hay mesas».
+            val nadaGuardado = try { cachedFloor(venueId) == null } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { true }
+            _falloSinMesas.value = if (_tables.value.isEmpty() && nadaGuardado) com.avoqado.pos.core.data.network.FalloDeLectura.de(it) else null
+        } }
     } }
     }
 
@@ -932,13 +949,14 @@ class TableServiceRepository @Inject constructor(
      * Aplica un cobro por servicio. hz:6d7988af:D4, la misma llave: el POST lleva la llave del toque y, si falla por red, la cola lo
      * encola con ESE id. Si el POST sí entró y se perdió la respuesta, el SERVIDOR ve su recibo y el reenvío no vuelve a poner el
      * cargo, aunque la cajera ya lo haya quitado (como Square y Stripe: una llave por operación).
+     * hz:95925cb6:D12: dice si el SERVIDOR ya lo puso o quedó en la cola.
      */
-    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Unit> {
+    suspend fun applyServiceCharge(venueId: String, orderId: String, serviceChargeId: String): Result<Aplicado> {
         val toque = java.util.UUID.randomUUID().toString()
         return runCatching {
             apiService.applyServiceCharge(venueId, orderId, ApplyServiceChargeRequest(serviceChargeId, llaveDelCanje(toque, syncOutbox.deviceId)))
-            Unit
-        }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Unit, id = toque) {
+            Aplicado.AHORA
+        }.orQueueOffline(venueId, "APPLY_SERVICE_CHARGE", Aplicado.AL_SINCRONIZAR, id = toque) {
             putOrderRef(orderId)
             put("serviceChargeId", kotlinx.serialization.json.JsonPrimitive(serviceChargeId))
         }.onFailure { Log.e(TAG, "❌ applyServiceCharge failed: ${it.message}") }
@@ -983,6 +1001,8 @@ class TableServiceRepository @Inject constructor(
      * "Fusionar cuentas": vuelca [sourceOrderId] en [orderId] y cierra el origen.
      * Sin red cae al outbox: el reducer resuelve ambos cheques y valida propiedad
      * de mesa en los DOS — absorber el cheque de otro mesero es modificar el suyo.
+     * hz:b7db38c8:D1, la misma llave (como [applyServiceCharge]): si la unión sí entró y se perdió la respuesta, el reenvío recibe ese
+     * mismo desenlace y ya no sale «1 operación necesita revisión».
      */
     suspend fun mergeOrders(venueId: String, destinoElegido: String, origenElegido: String,
         /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
@@ -997,11 +1017,13 @@ class TableServiceRepository @Inject constructor(
         val esperado = esperadoElegido?.copy(origenes = esperadoElegido.origenes.map {
             if (it.orderId == origenElegido) it.copy(orderId = origen.id) else it
         })
+        val toque = java.util.UUID.randomUUID().toString()
         return runCatching {
         if (porCola) throw PorLaCola()
-        apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado))
+        apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado,
+            httpOperation = llaveDelCanje(toque, syncOutbox.deviceId)))
         Aplicado.AHORA
-    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR) {
+    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR, id = toque) {
         put(if (destino.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(destino.id))
         // Ola 5 (r9 #3): el origen local va en su campo local (el SERVIDOR lo traduce con el mapa de aperturas).
         put(if (origen.local) "sourceLocalOrderId" else "sourceOrderId", kotlinx.serialization.json.JsonPrimitive(origen.id))
@@ -1110,6 +1132,7 @@ class TableServiceRepository @Inject constructor(
      * D4 (hz:f34960c5:D4): uno que pide la aprobación de un gerente ([pideAprobacion]) NUNCA se encola: sin red no hay PIN y la cola
      * lo subiría sin aprobar. Si la red falla, el fallo sube tal cual (la pantalla lo dice); en línea, el 403 `overridable` abre el
      * teclado del PIN en el `ForbiddenInterceptor` y reintenta.
+     * hz:95925cb6:D12: dice si el SERVIDOR ya lo aplicó o quedó en la cola.
      */
     suspend fun applyOrderDiscount(
         venueId: String,
@@ -1119,16 +1142,16 @@ class TableServiceRepository @Inject constructor(
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
-    ): Result<Unit> {
+    ): Result<Aplicado> {
         val enLinea = runCatching {
             apiService.applyOrderDiscount(
                 venueId,
                 orderId,
                 ApplyOrderDiscountRequest(discountId, reason = motivo?.motivo, reasonComment = motivo?.comentario),
             )
-            Unit
+            Aplicado.AHORA
         }
-        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Unit) {
+        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR) {
             putOrderRef(orderId)
             put("discountId", kotlinx.serialization.json.JsonPrimitive(discountId))
             // f998c8: ADITIVO. Sin motivo el payload queda byte a byte igual (un servidor viejo lo ignora).
@@ -1207,11 +1230,11 @@ class TableServiceRepository @Inject constructor(
         Unit
     }.onFailure { Log.e(TAG, "❌ removeOrderDiscount failed: ${it.message}") }
 
-    /** "Cortesía en la cuenta": comps EVERY line of the open order with one reason. */
-    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String): Result<Unit> = runCatching {
+    /** "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola. */
+    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String): Result<Aplicado> = runCatching {
         apiService.compWholeOrder(venueId, orderId, CompItemRequest(reason))
-        Unit
-    }.orQueueOffline(venueId, "COMP_ORDER", Unit) {
+        Aplicado.AHORA
+    }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR) {
         putOrderRef(orderId)
         put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
     }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
@@ -1243,7 +1266,7 @@ class TableServiceRepository @Inject constructor(
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */
     suspend fun cancelarEnLinea(venueId: String, orderId: String, reason: String): Result<Unit> = runCatching {
-        apiService.cancelOrder(venueId, orderId, CancelOrderRequest(reason))
+        apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason))
         Unit
     }
 

@@ -268,7 +268,7 @@ private fun ShortcutsMainGrid(
         ) else null,
         if (canCreateProducts) ShortcutItem(
             id = "createitem",
-            name = "Crear artículo",
+            name = "Crear producto",
             icon = Icons.Filled.LocalOffer,
             color = ActionColors.createItem,
             screen = ShortcutsScreen.CREATE_ITEM,
@@ -957,7 +957,7 @@ private fun DiscountCard(
                 } else {
                     when (discount.discountScope) {
                         com.avoqado.pos.pos.data.model.DiscountScope.ORDER -> "Aplica a toda la orden"
-                        com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a artículos especificos"
+                        com.avoqado.pos.pos.data.model.DiscountScope.ITEM -> "Aplica a productos especificos"
                         com.avoqado.pos.pos.data.model.DiscountScope.CATEGORY -> "Aplica a categorías"
                     }
                 },
@@ -1474,9 +1474,19 @@ private fun PayLaterFullScreenModal(
                 )
                 Text(
                     // La venta ya salió del carrito mientras se manda: su total es el de la operación.
-                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.totalDisplay,
+                    // Fase 2 (r5 #5): sin el premio combo, que se usa al cobrar.
+                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.sinCombo().totalDisplay,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
+                )
+            }
+            if (cartState.premioEsCombo && enCurso == null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                Text(
+                    text = com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                 )
             }
 
@@ -1520,7 +1530,7 @@ private fun CreateItemSubView(
     onCreateNew: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxSize()) {
-        BreadcrumbHeader(title = "Crear artículo", onBack = onBack)
+        BreadcrumbHeader(title = "Crear producto", onBack = onBack)
 
         Column(
             modifier = Modifier
@@ -1551,7 +1561,7 @@ private fun CreateItemSubView(
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "Crear artículo nuevo",
+                    text = "Crear producto nuevo",
                     style = MaterialTheme.typography.bodyLarge,
                     modifier = Modifier.weight(1f),
                 )
@@ -1581,7 +1591,7 @@ private fun CreateItemSubView(
                 )
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Agregar variante a un artículo existente",
+                        text = "Agregar variante a un producto existente",
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1610,6 +1620,8 @@ private fun SavedCartsSubView(
     onBack: () -> Unit,
 ) {
     val savedCarts by cartViewModel.savedCarts.collectAsState()
+    val revision by cartViewModel.revisionDeTarjetas.collectAsState()
+    LaunchedEffect(Unit) { cartViewModel.revisarCarritosEnDuda() }
     var confirmarRestauracion by remember { mutableStateOf<SavedCart?>(null) }
     // Por qué no se puede restaurar (vales con abono, o una copia ya dejada para pagar después); null = nada que decir.
     var restauracionBloqueada by remember { mutableStateOf<String?>(null) }
@@ -1651,13 +1663,16 @@ private fun SavedCartsSubView(
                 savedCarts.forEach { cart ->
                     SavedCartCard(
                         cart = cart,
+                        cobradoConTarjetaEn = remember(cart, revision) { cartViewModel.yaCobradoConTarjeta(cart) },
                         onRestore = {
-                            when (cartViewModel.restoreSavedCart(cart)) {
+                            when (val r = cartViewModel.restoreSavedCart(cart)) {
                                 Restauracion.Hecha -> onBack()
                                 is Restauracion.PideConfirmacion -> confirmarRestauracion = cart
                                 Restauracion.BloqueadaPorAbono -> restauracionBloqueada = com.avoqado.pos.payment.presentation.VALES_CON_ABONO
                                 Restauracion.YaDejadaParaDespues ->
                                     restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.YA_SE_DEJO_PARA_PAGAR_DESPUES
+                                is Restauracion.YaCobrado ->
+                                    restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(r.en)
                                 // D9: el cobro se abrió; el carrito ya avisó encima del cobro.
                                 Restauracion.CobroAbierto -> Unit
                             }
@@ -1706,12 +1721,17 @@ private fun SavedCartsSubView(
             onDismiss = { confirmarRestauracion = null },
             actionButton = {
                 PrimaryButton(text = "Restaurar de todos modos", fullWidth = true, onClick = {
-                    when (cartViewModel.restoreSavedCart(copia, confirmado = true)) {
+                    when (val r = cartViewModel.restoreSavedCart(copia, confirmado = true)) {
                         Restauracion.Hecha -> { confirmarRestauracion = null; onBack() }
                         // Ni confirmando: la copia es de una cuenta de «Pagar después» viva.
                         Restauracion.YaDejadaParaDespues -> {
                             confirmarRestauracion = null
                             restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.YA_SE_DEJO_PARA_PAGAR_DESPUES
+                        }
+                        // La tarjeta se aprobó con este aviso abierto.
+                        is Restauracion.YaCobrado -> {
+                            confirmarRestauracion = null
+                            restauracionBloqueada = com.avoqado.pos.pos.presentation.cart.textoYaCobrado(r.en)
                         }
                         Restauracion.CobroAbierto -> confirmarRestauracion = null
                         else -> Unit
@@ -1729,6 +1749,8 @@ private fun SavedCartsSubView(
 @Composable
 private fun SavedCartCard(
     cart: SavedCart,
+    /** hz:83064746:D5: una tarjeta ya pagó esta venta (aprobada tarde); null = no. */
+    cobradoConTarjetaEn: Long?,
     onRestore: () -> Unit,
     onDelete: () -> Unit,
 ) {
@@ -1751,13 +1773,16 @@ private fun SavedCartCard(
                 fontWeight = FontWeight.SemiBold,
             )
             Text(
-                text = "${cart.items.size} artículo${if (cart.items.size == 1) "" else "s"}",
+                text = "${cart.items.size} producto${if (cart.items.size == 1) "" else "s"}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
 
-        cart.cobroIniciadoEn?.let { inicio ->
+        cobradoConTarjetaEn?.let {
+            Text("Ya se cobró con tarjeta el ${com.avoqado.pos.pos.presentation.cart.horaDelCobro(it)}: búscalo en Ventas.",
+                style = MaterialTheme.typography.bodySmall, color = Warning)
+        } ?: cart.cobroIniciadoEn?.let { inicio ->
             val hora = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(inicio))
             Text("Cobro iniciado a las $hora: revisa Ventas antes de cobrarlo otra vez.",
                 style = MaterialTheme.typography.bodySmall, color = Warning)

@@ -117,6 +117,8 @@ fun PaymentMethodSelectionScreen(
     onRetryTerminals: () -> Unit = {},
     /** Link "Dividir importe" arriba (Mesas y tienda, como Square) — null lo oculta. */
     onSplitImporte: (() -> Unit)? = null,
+    /** Fase 2 (hz:ca384958:D3): «Dividir importe» en gris con este motivo (el premio combo se cobra en un solo pago). null = como hoy. */
+    motivoSinDividir: String? = null,
     /** Cobro que NO pasó por Avoqado (terminal ajena, transferencia). */
     onManualMethodSelected: ((com.avoqado.pos.payment.domain.ManualPaymentChoice) -> Unit)? = null,
     /** Tipos de pago del catálogo del negocio, ya cacheados (vacío = sólo los fijos). */
@@ -233,6 +235,19 @@ fun PaymentMethodSelectionScreen(
     }
     // D57: la tarjeta elegida en «¿Cómo pagó el cliente?» que espera el «Fue otra terminal» del aviso.
     var tarjetaPorConfirmar by remember { mutableStateOf<com.avoqado.pos.payment.domain.ManualPaymentChoice?>(null) }
+    // D27: el tipo «sin propina» que tocó en un cobro con propina y espera su «Registrar $X sin propina». La mesa que se reparte
+    // tiene su propio aviso (`AvisoDePropina`).
+    var tipoSinPropina by remember { mutableStateOf<com.avoqado.pos.payment.domain.TenderTypeOption?>(null) }
+    val propinaCents = if (pagoMixto == null) paymentContext.tipCents else 0
+    fun elegirOtraForma(method: com.avoqado.pos.payment.domain.ManualPaymentChoice) {
+        showManualMethodSheet = false
+        tipoSinPropina = null
+        when {
+            !metodosVigentes -> Unit
+            com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.aplica(method) -> tarjetaPorConfirmar = method
+            else -> registrarOtroMetodo(method)
+        }
+    }
 
     // Teclas del POS de Windows (founder, 19-oct): hacen lo mismo que el clic en su botón. Con cualquiera de las
     // hojas de abajo abierta no responden (la hoja es barrera).
@@ -241,6 +256,7 @@ fun PaymentMethodSelectionScreen(
             showCustomCashSheet = false
             showManualMethodSheet = false
             tarjetaPorConfirmar = null
+            tipoSinPropina = null
             montoDeOtraForma = null
         }
     }
@@ -372,7 +388,7 @@ fun PaymentMethodSelectionScreen(
             Modifier.fillMaxSize()
                 .focusRequester(foco)
                 .onPreviewKeyEvent { e ->
-                    !hayHojaMixta && ultimoPago == null &&
+                    enWindows && !hayHojaMixta && ultimoPago == null &&
                         e.type == KeyEventType.KeyDown && !e.isCtrlPressed && !e.isAltPressed &&
                         !e.isMetaPressed && !e.isShiftPressed &&
                         if (e.key == Key.C) limpiarMonto()
@@ -616,6 +632,19 @@ fun PaymentMethodSelectionScreen(
                     textDecoration = TextDecoration.Underline,
                     modifier = Modifier.clickable(enabled = metodosHabilitados, onClick = onSplitImporte),
                 )
+            } else if (motivoSinDividir != null) {
+                Column {
+                    Text(
+                        text = "Dividir importe",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                    )
+                    Text(
+                        text = motivoSinDividir,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             } else {
                 Spacer(modifier = Modifier.size(1.dp))
             }
@@ -896,21 +925,43 @@ fun PaymentMethodSelectionScreen(
 
     val permiteHojaManual = if (pagoMixto == null) onManualMethodSelected != null
     else montoDeOtraForma?.let(::puedeCobrarMonto) == true
-    if (metodosHabilitados && showManualMethodSheet && permiteHojaManual) {
+    // Si el dueño lo cambia con el aviso abierto, regresa a la hoja: el SERVIDOR rechaza la versión vieja y la nueva no la ha visto.
+    val tipo = tipoSinPropina?.takeIf { it in tenderTypes }
+    if (metodosHabilitados && showManualMethodSheet && permiteHojaManual && tipo != null) {
+        val sinLaPropina = formatAmount(amountCents - propinaCents)
+        val elegirOtra = { tipoSinPropina = null }
+        com.avoqado.pos.designsystem.components.AvoqadoDialog(
+            title = "Esta forma de pago no lleva propina",
+            description = "El cliente dejó ${formatAmount(propinaCents)} de propina. Con «${tipo.name}» se registran $sinLaPropina " +
+                "y la propina no queda en la venta.",
+            onDismiss = elegirOtra,
+            actionButton = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
+                ) {
+                    com.avoqado.pos.designsystem.components.PrimaryButton(text = "Elegir otra forma", onClick = elegirOtra, fullWidth = true)
+                    TextButton(
+                        onClick = { elegirOtraForma(com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender(tipo, sinPropina = true)) },
+                        modifier = Modifier.sinTeclasDeClic(enWindows),
+                    ) { Text("Registrar $sinLaPropina sin propina", style = MaterialTheme.typography.titleSmall) }
+                }
+            },
+        ) {}
+    } else if (metodosHabilitados && showManualMethodSheet && permiteHojaManual) {
         val montoEnLaHoja = montoDeOtraForma ?: amountCents
         ManualMethodSheet(
             amountCents = montoEnLaHoja,
+            propinaCents = propinaCents,
             esPagoMixto = pagoMixto != null,
             esUltimo = pagoMixto != null && montoEnLaHoja == porPagarCents,
             preparando = preparacion != null,
             tenderTypes = if (preparacion != null) tenderTypes.filter { it.baseMethod != "CASH" } else tenderTypes,
             onSelect = { method ->
-                showManualMethodSheet = false
-                when {
-                    !metodosVigentes -> Unit
-                    com.avoqado.pos.payment.domain.AvisoDeTerminalDeAvoqado.aplica(method) -> tarjetaPorConfirmar = method
-                    else -> registrarOtroMetodo(method)
-                }
+                if (propinaCents > 0 && method is com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender && !method.option.captureTip) {
+                    tipoSinPropina = method.option
+                } else elegirOtraForma(method)
             },
             onDismiss = { showManualMethodSheet = false },
             tarjetaDeRegalo = if (pagoMixto != null && conductaDeSaldo?.visible == true && onSaldoSelected != null) {
@@ -941,7 +992,8 @@ fun PaymentMethodSelectionScreen(
     val tarjeta = tarjetaPorConfirmar
     if (metodosHabilitados && tarjeta != null && permiteHojaManual) {
         AvisoDeTerminalDeAvoqadoDialog(
-            amountCents = montoDeOtraForma ?: amountCents,
+            amountCents = montoDeOtraForma
+                ?: if ((tarjeta as? com.avoqado.pos.payment.domain.ManualPaymentChoice.Tender)?.sinPropina == true) amountCents - propinaCents else amountCents,
             revisarUltimoPago = pagoMixto != null && montoDeOtraForma == porPagarCents,
             preparando = preparacion != null,
             onRegistrar = {
@@ -1103,6 +1155,7 @@ internal fun AvisoDeTerminalDeAvoqadoDialog(
 @Composable
 private fun ManualMethodSheet(
     amountCents: Int,
+    propinaCents: Int,
     esPagoMixto: Boolean,
     esUltimo: Boolean,
     tenderTypes: List<com.avoqado.pos.payment.domain.TenderTypeOption>,
@@ -1168,7 +1221,11 @@ private fun ManualMethodSheet(
                                 fontWeight = FontWeight.Medium,
                             )
                             Text(
-                                text = if (tender.captureTip) "Forma de pago del negocio" else "Forma de pago del negocio · sin propina",
+                                text = when {
+                                    tender.captureTip -> "Forma de pago del negocio"
+                                    propinaCents > 0 -> "Sin propina: se registran ${formatAmount(amountCents - propinaCents)}"
+                                    else -> "Forma de pago del negocio · sin propina"
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -1215,6 +1272,9 @@ private fun ManualMethodSheet(
 /**
  * Una tecla sobre «Monto recibido». Mismo criterio que el teclado de la pantalla: el dígito entra
  * como centavos (1→5→0→0→0 = $150.00) y retroceso quita el último. null = la tecla no es de aquí.
+ *
+ * 🔴 Las teclas físicas sólo cuentan en WINDOWS. En ANDROID no hay teclado (founder, 17-nov) y lo único que teclea es la pistola: un
+ * código con «Monto recibido» abierto entraba como efectivo y su Enter cobraba (hz:f28a005c:D9).
  * Prueba: `MontoConTeclaTest`.
  */
 internal fun montoConTecla(cents: Int, caracter: Char?, borrar: Boolean): Int? = when {
@@ -1225,7 +1285,7 @@ internal fun montoConTecla(cents: Int, caracter: Char?, borrar: Boolean): Int? =
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun CustomCashSheet(
+internal fun CustomCashSheet(
     totalCents: Int,
     /**
      * F5 en Windows: abre con el total ya puesto, F5 otra vez cobra exacto y la primera tecla lo reemplaza. En Windows
@@ -1247,7 +1307,7 @@ private fun CustomCashSheet(
     val isValid = inputCents >= totalCents
     val changeCents = if (isValid) inputCents - totalCents else 0
 
-    // Teclado físico (POS de Windows, tableta con teclado): sin esto el monto sólo entraba con el
+    // Teclado físico (POS de Windows): sin esto el monto sólo entraba con el
     // mouse. Mismo patrón que `PinPadView`. La hoja abre su propia ventana: se pide el foco al abrir.
     // Un clic en un botón de la pantalla se lleva el foco, pero sigue DENTRO de esta columna, así que
     // `onPreviewKeyEvent` (de padre a hijo) sigue viendo las teclas.
@@ -1267,19 +1327,13 @@ private fun CustomCashSheet(
                 .focusable()
                 .sinTeclasDeClic(enWindows)
                 .onPreviewKeyEvent { e ->
-                    // Enter es SÓLO de esta hoja, también al soltarlo: si no, el botón del teclado que quedó con el
-                    // foco tras un clic se «pica» con el Enter y teclea un dígito de más (prueba de escena, 19-oct).
+                    if (!enWindows) return@onPreviewKeyEvent false   // ver `montoConTecla`
                     // El monto se mide al momento, no con `isValid`: una cifra y la tecla que cobra pueden llegar en el
                     // mismo despacho, antes de recomponer (Codex r4 #3).
                     val alcanza = inputCents >= totalCents
                     val conModificador = e.isCtrlPressed || e.isAltPressed || e.isMetaPressed || e.isShiftPressed
-                    // Fuera de Windows (tableta con teclado); en Windows Enter ni llega aquí.
-                    if (e.key == Key.Enter || e.key == Key.NumPadEnter) {
-                        if (e.type == KeyEventType.KeyDown && alcanza && !totalSugerido) onConfirm(inputCents)
-                        return@onPreviewKeyEvent true
-                    }
                     if (e.type != KeyEventType.KeyDown) return@onPreviewKeyEvent false
-                    if (enWindows && e.key == Key.F5 && !conModificador) {
+                    if (e.key == Key.F5 && !conModificador) {
                         if (totalSugerido) onConfirm(totalCents)
                         else if (alcanza) onConfirm(inputCents)
                         return@onPreviewKeyEvent true

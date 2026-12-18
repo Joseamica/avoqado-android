@@ -1,5 +1,6 @@
 package com.avoqado.pos.inventory.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -54,7 +55,6 @@ import androidx.compose.runtime.collectAsState
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -786,7 +786,7 @@ private fun StockOverviewContent(
                     contentDescription = "Imprimir",
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
-                DropdownMenu(expanded = showPrintMenu, onDismissRequest = { showPrintMenu = false }) {
+                AvoqadoDropdownMenu(expanded = showPrintMenu, onDismissRequest = { showPrintMenu = false }) {
                     DropdownMenuItem(
                         text = {
                             Text(if (impresion.locked) "Etiquetas de precio · ${impresion.tierLabel}" else "Etiquetas de precio")
@@ -847,7 +847,7 @@ private fun StockOverviewContent(
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                     Text(
-                        text = "Sin artículos con inventario",
+                        text = "Sin productos con inventario",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )

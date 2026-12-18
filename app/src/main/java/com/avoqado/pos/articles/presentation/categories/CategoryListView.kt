@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.categories
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import com.avoqado.pos.core.util.Plurales
 import androidx.compose.foundation.background
@@ -21,8 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -187,7 +187,7 @@ fun CategoryListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingCategory?.let { category ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingCategory = null },
             title = {
                 Text(text = "Eliminar categoría")
@@ -293,7 +293,7 @@ private fun CategoryRow(
                     modifier = Modifier.size(if (denseMode) 14.dp else 16.dp),
                 )
 
-                DropdownMenu(
+                AvoqadoDropdownMenu(
                     expanded = showMenu && hayMenu,
                     onDismissRequest = { showMenu = false },
                 ) {

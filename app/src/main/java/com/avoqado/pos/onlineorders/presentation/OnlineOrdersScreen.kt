@@ -23,7 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Lock
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -314,7 +314,7 @@ fun OnlineOrdersScreen(
             cobroAnteriorResuelto = null
             cobroViewModel.reconocerCobroAnteriorResuelto()
         }
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = reconocer,
             title = { Text(TextosPedidosEnLinea.COBRO_ANTERIOR_TITULO) },
             text = { Text(TextosPedidosEnLinea.cobroAnteriorResuelto(mensaje)) },
@@ -341,7 +341,7 @@ fun OnlineOrdersScreen(
     }
 
     if (pausando) {
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { pausando = false },
             title = { Text(TextosPedidosEnLinea.PAUSAR_TITULO) },
             text = {
@@ -397,6 +397,8 @@ private fun CobroDelPedido(cobro: CobroDePedido, onTerminado: () -> Unit, onCobr
                 onCobroAnteriorResuelto(mensaje)
             },
             resumeOrderId = cobro.orderId,
+            preselectedCustomerId = cobro.cliente?.id,
+            preselectedCustomerName = cobro.cliente?.nombre,
             origen = cobro.origen,
             apertura = cobro.apertura,
             // m1: se decide al fallar (venció o lo canceló otra caja), no al abrir.
@@ -665,7 +667,7 @@ internal fun DialogosDeLaBandeja(
     }
     val cerrar = dialogo::cerrar
     when (tipo) {
-        TipoDeDialogo.ACEPTAR -> AlertDialog(
+        TipoDeDialogo.ACEPTAR -> AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text(TextosPedidosEnLinea.ACEPTAR_TITULO) },
             text = {
@@ -680,7 +682,7 @@ internal fun DialogosDeLaBandeja(
             confirmButton = {},
             dismissButton = { TextButton(onClick = cerrar) { Text(TextosPedidosEnLinea.CERRAR) } },
         )
-        TipoDeDialogo.RECHAZAR -> AlertDialog(
+        TipoDeDialogo.RECHAZAR -> AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text(TextosPedidosEnLinea.RECHAZAR_TITULO) },
             text = {
@@ -696,7 +698,7 @@ internal fun DialogosDeLaBandeja(
             confirmButton = {},
             dismissButton = { TextButton(onClick = cerrar) { Text(TextosPedidosEnLinea.CERRAR) } },
         )
-        TipoDeDialogo.CANCELAR -> AlertDialog(
+        TipoDeDialogo.CANCELAR -> AvoqadoAlertDialog(
             onDismissRequest = cerrar,
             title = { Text(TextosPedidosEnLinea.CANCELAR_TITULO) },
             text = { Text(TextosPedidosEnLinea.pedidoNumero(pedido.orderNumber)) },

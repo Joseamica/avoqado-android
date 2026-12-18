@@ -43,6 +43,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
@@ -273,6 +274,10 @@ private fun TransactionListPanel(
     val transactions by viewModel.transactions.collectAsState()
     val isLoading by viewModel.isLoading.collectAsState()
     val isLoadingMore by viewModel.isLoadingMore.collectAsState()
+    val ofrecerBuscarMas by viewModel.ofrecerBuscarMas.collectAsState()
+    val conRed by viewModel.conRed.collectAsState()
+    val paginasCargadas by viewModel.paginasCargadas.collectAsState()
+    val recargasAMano by viewModel.recargasAMano.collectAsState()
     val searchText by viewModel.searchText.collectAsState()
     val filters by viewModel.filters.collectAsState()
     val selectedTransactionId by viewModel.selectedTransactionId.collectAsState()
@@ -442,6 +447,18 @@ private fun TransactionListPanel(
                 searchText = searchText,
                 onReintentar = viewModel::manualRefresh,
                 onActualizar = viewModel::manualRefresh,
+                buscandoConFiltro = filters.hasActiveFilters && !ofrecerBuscarMas && conRed &&
+                    (isLoadingMore || viewModel.quedanVentasPorRevisar()),
+                pieConFiltro = {
+                    PieDeLaBusquedaConFiltro(
+                        claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar(), recargasAMano),
+                        buscando = isLoadingMore,
+                        girando = isLoadingMore && conRed,
+                        ofrecerMas = ofrecerBuscarMas,
+                        onSeguir = viewModel::seguirConElFiltro,
+                        onBuscarMas = viewModel::buscarEnVentasAnteriores,
+                    )
+                },
             ) {
                 val listState = rememberLazyListState()
                 // D22 (prueba 2 en la D3): si la lista se veía desde arriba y entra algo nuevo arriba, sube para enseñarlo;
@@ -493,8 +510,19 @@ private fun TransactionListPanel(
                             }
                         }
 
-                        // Loading more indicator
-                        if (isLoadingMore) {
+                        // hz:db9d6bcf:D2: con un filtro, el final de la lista sigue buscando aunque no aparezca nada nuevo.
+                        if (filters.hasActiveFilters) {
+                            item(key = "pie_con_filtro") {
+                                PieDeLaBusquedaConFiltro(
+                                    claves = listOf(filteredTransactions.size, filters, searchText, isLoadingMore, conRed, paginasCargadas, viewModel.quedanVentasPorRevisar(), recargasAMano),
+                                    buscando = isLoadingMore,
+                                    girando = isLoadingMore && conRed,
+                                    ofrecerMas = ofrecerBuscarMas,
+                                    onSeguir = viewModel::seguirConElFiltro,
+                                    onBuscarMas = viewModel::buscarEnVentasAnteriores,
+                                )
+                            }
+                        } else if (isLoadingMore) {
                             item {
                                 Box(
                                     modifier = Modifier
@@ -588,6 +616,8 @@ private fun TransactionRow(
                 text = transaction.methodDescription,
                 style = if (dense) MaterialTheme.typography.labelMedium else MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1, // el nombre lo pone el negocio y puede ser largo (hz:9509ef76:D6)
+                overflow = TextOverflow.Ellipsis,
             )
         }
 
@@ -628,6 +658,8 @@ internal fun ContenidoDeVentas(
     searchText: String,
     onReintentar: () -> Unit,
     onActualizar: () -> Unit,
+    buscandoConFiltro: Boolean = false,
+    pieConFiltro: @Composable () -> Unit = {},
     lista: @Composable () -> Unit,
 ) {
     when (estado) {
@@ -640,16 +672,59 @@ internal fun ContenidoDeVentas(
         )
         EstadoDeLaListaDeVentas.Vacia -> Column(Modifier.fillMaxSize()) {
             if (hayVentasNuevas) PildoraDeVentasNuevas(onActualizar = onActualizar)
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                ListaDeVentasVacia(
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                // Codex r1 #3: con un filtro, «no se encontraron» sólo cuando ya no queda qué revisar (o se ofrece seguir).
+                if (buscandoConFiltro) Text(
+                    BusquedaConFiltro.BUSCANDO_EN_ANTERIORES,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                ) else ListaDeVentasVacia(
                     fallo = null,
                     hasFilters = hasFilters,
                     searchText = searchText,
                     onReintentar = onReintentar,
                 )
             }
+            if (hasFilters) pieConFiltro()
         }
         EstadoDeLaListaDeVentas.Lista -> lista()
+    }
+}
+
+/**
+ * hz:db9d6bcf:D2: se pinta al final de la lista (o debajo de «Sin transacciones») sólo con un filtro puesto. Mientras se ve,
+ * pide la página siguiente si la anterior no enseñó nada nuevo ([BusquedaConFiltro]); tras la tanda, ofrece seguir.
+ */
+@Composable
+private fun PieDeLaBusquedaConFiltro(
+    claves: List<Any>,
+    buscando: Boolean,
+    girando: Boolean,
+    ofrecerMas: Boolean,
+    onSeguir: () -> Unit,
+    onBuscarMas: () -> Unit,
+) {
+    LaunchedEffect(*claves.toTypedArray()) { if (!buscando) onSeguir() }
+    Box(
+        modifier = Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.lg),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            // Codex r2 #4: también con ventas a la vista se dice qué está pasando, no sólo la rueda.
+            // Codex r3 #3: sin red no gira (la franja «Sin conexión» ya lo dice); la petición en curso termina en el botón.
+            girando -> Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                Spacer(Modifier.width(AvoqadoTheme.spacing.sm))
+                Text(
+                    BusquedaConFiltro.BUSCANDO_EN_ANTERIORES,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            !buscando && ofrecerMas -> OutlinedButton(onClick = onBuscarMas, shape = RoundedCornerShape(50)) {
+                Text(BusquedaConFiltro.BUSCAR_EN_ANTERIORES)
+            }
+        }
     }
 }
 

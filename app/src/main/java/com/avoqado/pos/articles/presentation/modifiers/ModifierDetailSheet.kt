@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.modifiers
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -230,7 +231,7 @@ fun ModifierDetailSheet(
 
                     // MARK: - Raw material search
                     Text(
-                        text = "Materia prima",
+                        text = "Insumo",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -240,7 +241,7 @@ fun ModifierDetailSheet(
                             materialSearchQuery = query
                             viewModel.searchRawMaterials(query)
                         },
-                        label = { Text("Buscar materia prima...") },
+                        label = { Text("Buscar insumo...") },
                         leadingIcon = {
                             Icon(
                                 imageVector = Icons.Filled.Search,
@@ -345,7 +346,7 @@ fun ModifierDetailSheet(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.Close,
-                                        contentDescription = "Quitar materia prima",
+                                        contentDescription = "Quitar insumo",
                                     )
                                 }
                             }
@@ -434,7 +435,7 @@ private fun UnitDropdownSelector(
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
-        ExposedDropdownMenu(
+        AvoqadoExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {

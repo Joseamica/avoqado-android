@@ -33,7 +33,7 @@ class AreaTicketHttpErrorTest {
         val error = parseAreaTicketHttpError("<html>not found</html>", 404)
 
         assertEquals("HTTP_404", error.code)
-        assertEquals("No encontramos ese vale o comprobante en este local.", error.message)
+        assertEquals("No encontramos ese vale o comprobante en esta sucursal.", error.message)
         assertFalse(error.retryable)
     }
 

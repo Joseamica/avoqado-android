@@ -327,6 +327,9 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
+    /** De una en una (Codex r1 #5): la última en empezar es la última en pintar, y una lectura vieja no tapa a la nueva. Antes del `init`, que ya relee. */
+    private val candadoDeLaRelectura = Mutex()
+
     init {
         alEntrar()
     }
@@ -342,14 +345,24 @@ class CashDrawerViewModel @Inject constructor(
         mostrarElSiguienteAvisoDeCajaYaCerrada()
         // Codex D9 r3 #2: «ya estaba abierta» se guarda justo después de la caja; si la pantalla releyó en medio, llega aquí.
         runCatching { repository.cajasAdoptadas() }.onSuccess { _cajasAdoptadas.value = it }
+        // hz:133bb4b6:D3: el rechazo que la cola marca con Caja abierta sale ya en «Un movimiento no se registró», sin salir y volver.
+        val habiaRechazadas = _rechazadas.value.isNotEmpty()
+        runCatching { repository.operacionesRechazadas() }.onSuccess { _rechazadas.value = it }
+        // hz:da5edf63:D1: y lo rechazado deja de contar en esta misma pantalla (o vuelve a contar, si el SERVIDOR sí lo tenía). Sólo lee
+        // lo guardado (sin red).
+        if (habiaRechazadas || _rechazadas.value.isNotEmpty()) viewModelScope.launch { releerSinTronar() }
         // hz:bac4f430:D9: «Caja abierta sin conexión» se quedaba puesto después de sincronizar. Sólo lee lo guardado (sin red).
         if (_estadoDeLaApertura.value != EstadoDeLaApertura.PENDIENTE) return
         viewModelScope.launch {
             val caja = _currentSession.value?.id
             if (runCatching { repository.estadoDeApertura(caja) }.getOrNull() != EstadoDeLaApertura.PENDIENTE) {
-                runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+                releerSinTronar()
             }
         }
+    }
+
+    private suspend fun releerSinTronar() {
+        runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
     }
 
     // La respuesta se anota DENTRO del candado: quien espera ese candado ([sincronizarOUsarLaQueVa]) la lee ya escrita.
@@ -413,7 +426,7 @@ class CashDrawerViewModel @Inject constructor(
     fun descartarRechazada(op: CashDrawerRepository.OperacionRechazada) {
         viewModelScope.launch {
             runCatching { repository.descartarRechazada(op.localKey) }
-            _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
+            releerSinTronar() // también relee los avisos
         }
     }
 
@@ -441,6 +454,11 @@ class CashDrawerViewModel @Inject constructor(
         viewModelScope.launch {
             _isLoading.value = true
             try {
+                // Primero lo guardado: con el servidor colgado, la cola de abajo tarda en contestar y Caja decía «No hay caja abierta»
+                // con la caja abierta (hz:b258abec:D3, Codex r8 #3). Con la entrada que un cierre de la app dejó a medias, ya repuesta (r9 #4).
+                // Sólo la caja y sus movimientos: si la apertura va en camino, todavía no se sabe si hay que decir «sin conexión» (D9).
+                runCatching { repository.reponerEntradasEncoladas() }
+                releerLaCaja(sinPonerAviso = true)
                 // Un cierre que se quedó sin red se reintenta cada vez que se entra a Caja, no sólo al
                 // crear el ViewModel (que sobrevive entre visitas): visto en la Samsung, 27-ago.
                 runCatching { repository.reproducirCierresPendientes() }
@@ -453,8 +471,11 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    /** La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. */
-    private suspend fun releerLaCaja() {
+    /**
+     * La caja, sus avisos y su estado, tal como están guardados en el aparato. No toca la red. [sinPonerAviso]: antes de
+     * preguntar; puede quitar el «sin conexión» de una caja que ya no es ésta, pero no ponerlo: todavía no se sabe.
+     */
+    private suspend fun releerLaCaja(sinPonerAviso: Boolean = false) = candadoDeLaRelectura.withLock {
         // Codex D9 r1 #5: si la cola confirma a media lectura, la caja cambia de id; se lee una vez más para no quedarse con la
         // provisional.
         for (intento in 1..2) {
@@ -462,9 +483,9 @@ class CashDrawerViewModel @Inject constructor(
             _rechazadas.value = runCatching { repository.operacionesRechazadas() }.getOrDefault(emptyList())
             _cajasAdoptadas.value = runCatching { repository.cajasAdoptadas() }.getOrDefault(emptyList())
             pintarLaCaja(session)
-            _estadoDeLaApertura.value = runCatching { repository.estadoDeApertura(session?.id) }
-                .getOrDefault(EstadoDeLaApertura.CONFIRMADA)
-            if (cajaGuardada()?.id == session?.id) return
+            val estado = runCatching { repository.estadoDeApertura(session?.id) }.getOrDefault(EstadoDeLaApertura.CONFIRMADA)
+            if (!sinPonerAviso || estado != EstadoDeLaApertura.PENDIENTE) _estadoDeLaApertura.value = estado
+            if (cajaGuardada()?.id == session?.id) break
         }
     }
 
@@ -536,9 +557,16 @@ class CashDrawerViewModel @Inject constructor(
     fun addPayIn(amountCents: Int, note: String?) {
         viewModelScope.launch {
             try {
-                repository.addPayIn(amountCents, note)
+                repository.addPayIn(amountCents, note) {
+                    // hz:b258abec:D3: ya está en el aparato: se pinta sin esperar al servidor. Ya guardada, un tropiezo al pintar no la detiene.
+                    runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
+                }
                 loadCurrentSession()
                 Log.d(TAG, "✅ Pay-in added: $amountCents")
+            } catch (e: com.avoqado.pos.cashdrawer.data.EntradaNoRegistrada) {
+                Log.e(TAG, "❌ ${e.message}")
+                errorMessage.value = e.message
+                loadCurrentSession()
             } catch (e: Exception) {
                 Log.e(TAG, "❌ Error adding pay-in: ${e.message}")
                 errorMessage.value = "No se pudo registrar la entrada de efectivo."

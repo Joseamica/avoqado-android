@@ -108,6 +108,14 @@ interface ApiService {
         @Body request: com.avoqado.pos.loyalty.data.WalletScanRequest,
     ): com.avoqado.pos.loyalty.data.WalletScanResponse
 
+    /** hz:797e1cc9:D2: lo mismo que el escaneo, de una clienta que la caja ya eligió por nombre (sin su nombre: la caja lo tiene). */
+    @GET("mobile/venues/{venueId}/customers/{customerId}/stamp-card/checkout")
+    suspend fun tarjetaParaCobrar(
+        @Path("venueId") venueId: String,
+        @Path("customerId") customerId: String,
+        @Query("acceptsComboRewards") acceptsComboRewards: Boolean,
+    ): com.avoqado.pos.loyalty.data.WalletScanResponse
+
     // MARK: - Products
 
     @GET("dashboard/venues/{venueId}/products")
@@ -332,6 +340,14 @@ interface ApiService {
 
     // MARK: - Offline-first sync (Corte B/D)
 
+    // hz:ffa5d034:D6: la pregunta sola el reintento de comandas, así que un 403 no abre el PIN de gerente.
+    @Headers("X-Avoqado-Background: 1")
+    @POST("mobile/venues/{venueId}/comandas/canceladas")
+    suspend fun comandasCanceladas(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.printing.data.ComandasCanceladasRequest,
+    ): com.avoqado.pos.printing.data.ComandasCanceladasResponse
+
     // Corre sola al reconectar: su rechazo va a cuarentena, no a un diálogo
     // encima de la pantalla del mesero.
     @Headers("X-Avoqado-Background: 1")
@@ -415,6 +431,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // "Asignar" (TABLE_SERVICE) — reassigns the OPEN check to another waiter.
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @POST("mobile/venues/{venueId}/orders/{orderId}/assign")
     suspend fun assignOrder(
         @Path("venueId") venueId: String,
@@ -523,6 +540,7 @@ interface ApiService {
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // "Cortesía en la cuenta" (TABLE_SERVICE) — comps EVERY line with one reason.
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @POST("mobile/venues/{venueId}/orders/{orderId}/comp")
     suspend fun compWholeOrder(
         @Path("venueId") venueId: String,
@@ -560,8 +578,20 @@ interface ApiService {
 
     // "Anular cuenta" (TABLE_SERVICE) — cancels the open order with a required
     // reason; the server releases the bound table (Square's void-check flow).
+    @Headers("${RendirseRapido.HEADER}: 1") // hz:95925cb6:D16: sin respuesta, rápido a la cola (en lote, las demás ni esperan)
     @retrofit2.http.HTTP(method = "DELETE", path = "mobile/venues/{venueId}/orders/{orderId}", hasBody = true)
     suspend fun cancelOrder(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,
+    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
+    /**
+     * La misma anulación SIN la marca: la cuenta de tarjetas de regalo no tiene cola y, si se rinde, dice «la cuenta no se canceló». Con el
+     * plazo corto lo diría de una que sí se canceló y tardó más de 10 s en contestar (hz:95925cb6:D16, Codex r1 #4).
+     */
+    @retrofit2.http.HTTP(method = "DELETE", path = "mobile/venues/{venueId}/orders/{orderId}", hasBody = true)
+    suspend fun cancelOrderEsperando(
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,

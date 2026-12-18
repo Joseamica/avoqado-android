@@ -34,6 +34,16 @@ class ServiceCourseRoundTest {
         assertEquals(com.avoqado.pos.tables.data.seedTableRoundPreparation(rows, "r", "o", "8", original),
             com.avoqado.pos.tables.data.seedTableRoundPreparation(rows, "r", "o", "8", small))
     }
+    /** hz:d97109a2:D3 (Codex r4 #1): sin esto, una ronda sin ruta en un negocio CON estaciones salía en todas las impresoras de la caja. */
+    @Test fun `frozen round config never says a venue with kitchen stations has none`() {
+        val rows = listOf(com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine(line("g1", dessert.copy(preparationVersion = 1)), null))
+        fun congelada(vararg s: com.avoqado.pos.printing.routing.StationInfo) =
+            com.avoqado.pos.tables.data.compactRoundPreparationConfig(rows, com.avoqado.pos.printing.routing.PrintConfig(stations = s.toList())).stations.map { it.id to it.printerId }
+        val tienda = com.avoqado.pos.printing.routing.StationInfo("tienda", "Tienda", sendsComanda = false)
+        assertEquals(listOf("bebidas" to null), congelada(tienda, com.avoqado.pos.printing.routing.StationInfo("bebidas", "Bebidas", printerId = "integrada"),
+            com.avoqado.pos.printing.routing.StationInfo("otra", "Otra")))
+        assertTrue(congelada(tienda).isEmpty())
+    }
     @Test fun `local preparation uses frozen route stable component identities and initial quantities`() {
         val first = line("g1", immediate.copy(preparationVersion = 1))
         val second = line("g2", dessert.copy(preparationVersion = 1)).copy(quantity = 2)

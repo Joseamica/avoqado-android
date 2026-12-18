@@ -70,13 +70,16 @@ internal data class LlegoDespuesGuardado(
     val fueraDelHistorial: Boolean = false,
 ) {
     fun quedoFuera(m: com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity): Boolean {
-        if (m.type !in TIPOS_DE_DINERO) return false
+        if (m.type !in TIPOS_DE_DINERO && m.type !in NO_REGISTRADOS) return false
         if (m.id in bloque.llaves || m.id in bloque.eventoIds) return true
-        return idsDelCorte.isNotEmpty() && m.id !in idsDelCorte
+        return m.type in TIPOS_DE_DINERO && idsDelCorte.isNotEmpty() && m.id !in idsDelCorte
     }
 }
 
 private val TIPOS_DE_DINERO = setOf("CASH_SALE", "PAY_IN", "PAY_OUT")
+
+/** hz:da5edf63:D1: si el SERVIDOR sí lo tenía, sale sólo en «Llegó después»; si no, su renglón gris se queda a la vista. */
+private val NO_REGISTRADOS = setOf("PAY_IN_NO_REGISTRADA", "PAY_OUT_NO_REGISTRADO")
 
 internal val MAPA_DE_LLEGO_DESPUES =
     kotlinx.serialization.builtins.MapSerializer(String.serializer(), LlegoDespuesGuardado.serializer())

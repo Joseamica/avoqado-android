@@ -14,7 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Store
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -91,14 +91,14 @@ fun VenueSwitcherSheet(
 
     // Cart in progress confirmation (matching iOS VenueSwitcherView)
     if (showCartAlert && pendingVenue != null) {
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = {
                 showCartAlert = false
                 pendingVenue = null
             },
             title = { Text("Carrito en progreso") },
             text = {
-                Text("Tienes $cartItemCount artículo${if (cartItemCount == 1) "" else "s"} en el carrito ($cartTotal). ¿Qué deseas hacer?")
+                Text("Tienes $cartItemCount producto${if (cartItemCount == 1) "" else "s"} en el carrito ($cartTotal). ¿Qué deseas hacer?")
             },
             confirmButton = {
                 TextButton(onClick = {

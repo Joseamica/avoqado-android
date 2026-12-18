@@ -13,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -29,7 +31,7 @@ class CustomerCreditsViewModel @Inject constructor(
 
     /// Role gate for selling/redeeming paid credit packs (WAITER can view a
     /// customer but must not move their money).
-    val canManageCustomers: Boolean get() = roleManager.canManageCustomers
+    val canManageCustomers: Boolean get() = roleManager.canMoverMembresias
 
     private val _balances = MutableStateFlow<List<CreditPurchaseBalance>>(emptyList())
     val balances: StateFlow<List<CreditPurchaseBalance>> = _balances.asStateFlow()
@@ -56,6 +58,17 @@ class CustomerCreditsViewModel @Inject constructor(
 
     private val _loadError = MutableStateFlow(false)
     val loadError: StateFlow<Boolean> = _loadError.asStateFlow()
+
+    /** hz:1f4cd856:D2: cómo va la lista de «Vender paquete». Sin esto, sin red decía que el negocio no tiene ninguno. */
+    enum class Lista { CARGANDO, LEIDA, FALLO, SIN_PERMISO }
+
+    private val _lista = MutableStateFlow(Lista.CARGANDO)
+    val lista: StateFlow<Lista> = _lista.asStateFlow()
+    private var cargaDeLaLista: Job? = null
+
+    /** hz:e681e423:D2: los paquetes que esta clienta ya compró hasta su máximo. Null = todavía no se sabe (cargando o sin red). */
+    private val _paquetesEnSuMaximo = MutableStateFlow<MaximoDeLaClienta?>(null)
+    val paquetesEnSuMaximo: StateFlow<MaximoDeLaClienta?> = _paquetesEnSuMaximo.asStateFlow()
 
     /**
      * Cuántas membresías YA COBRADAS se quedaron sin entregar en el último
@@ -90,13 +103,31 @@ class CustomerCreditsViewModel @Inject constructor(
      * saldo vacío como "Sin paquetes activos" — callar el 403 la haría mentir.
      */
     fun load(customerId: String, background: Boolean = false) {
-        viewModelScope.launch {
+        // Codex r3 #5: la respuesta tardía de la clienta anterior no pinta a la que se abrió después (ni su máximo).
+        cargaDelSaldo?.cancel()
+        clienteActual = customerId
+        cargaDelSaldo = viewModelScope.launch {
             _isLoading.value = true
+            // Lo de la clienta anterior no vale para ésta: mientras carga, no se sabe.
+            _paquetesEnSuMaximo.value = null
             val result = articlesRepository.fetchCustomerCredits(customerId, background = background)
             _loadError.value = result == null
-            _balances.value = result ?: emptyList()
+            _balances.value = result?.compras ?: emptyList()
+            _paquetesEnSuMaximo.value = result?.let { MaximoDeLaClienta(customerId, it.paquetesEnSuMaximo) }
             _isLoading.value = false
         }
+    }
+
+    private var cargaDelSaldo: Job? = null
+
+    /** La última clienta abierta: lo que termina tarde de otra (un canje, una venta) no la vuelve a cargar encima (Codex r4 #3). */
+    private var clienteActual: String? = null
+
+    /** Al abrir «Vender»: la lista de paquetes y, otra vez, sus compras (pudo comprar en línea desde que se abrió la ficha; Codex r3 #4). */
+    fun abrirVenta(customerId: String) {
+        limpiarAvisoDeVenta()
+        loadPacks()
+        load(customerId)
     }
 
     fun loadPacks() {
@@ -105,10 +136,17 @@ class CustomerCreditsViewModel @Inject constructor(
         // tell us will be rejected (and would surface as a global 403 toast).
         // hz:5fad4f26:D4: antes de decidir no pedir nada, se tiran los paquetes que dejó en memoria quien salió.
         articlesRepository.vaciarSiCambioLaSesion()
-        if (!roleManager.canReadCreditPacks) return
+        // La última lectura manda: una anterior que llega tarde no pisa la lista que ya se enseñó (Codex r1 #5).
+        cargaDeLaLista?.cancel()
+        if (!roleManager.canReadCreditPacks) { _lista.value = Lista.SIN_PERMISO; return }
         // Y aunque el espejo de permisos del cliente se desfase del server, el
         // 403 tampoco puede saltar: esta precarga la dispara pintar la pantalla.
-        viewModelScope.launch { articlesRepository.fetchCreditPacks(background = true) }
+        _lista.value = Lista.CARGANDO
+        cargaDeLaLista = viewModelScope.launch {
+            val leida = articlesRepository.fetchCreditPacks(background = true).isSuccess
+            ensureActive()   // relevada: su petición pudo fallar ya cancelada, y ese fallo no es de la lectura nueva (Codex r2 #2)
+            _lista.value = if (leida) Lista.LEIDA else Lista.FALLO
+        }
     }
 
     /**
@@ -132,7 +170,7 @@ class CustomerCreditsViewModel @Inject constructor(
             when (desenlace) {
                 // null: la cola ya la entregó mientras tanto.
                 DesenlaceDeEntrega.ENTREGADA, null -> {
-                    load(customerId)
+                    if (customerId == clienteActual) load(customerId)
                     onDone()
                 }
                 // La cajera ya cobró: se queda en «Operaciones por revisar» aunque cierre esta ventana.
@@ -177,10 +215,50 @@ class CustomerCreditsViewModel @Inject constructor(
         viewModelScope.launch {
             val ok = articlesRepository.redeemCredit(balanceId)
             _busyBalanceId.value = null
-            if (ok) load(customerId)
+            if (ok && customerId == clienteActual) load(customerId)
         }
     }
 }
 
-/** D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes. */
-internal fun paquetesVendibles(packs: List<CreditPack>): List<CreditPack> = packs.filter { it.active != false }
+/**
+ * hz:e681e423:D2: por qué la ficha no deja vender este paquete, o null si se puede. La cajera cobra ANTES de tocar «Ya cobré», y
+ * el servidor rechaza la entrega de un paquete que la clienta ya compró hasta su máximo: se frena aquí, antes de cobrar. Un paquete
+ * sin máximo se vende siempre (también sin red); uno con máximo, sólo cuando se sabe que no lo ha alcanzado.
+ */
+internal fun motivoParaNoVender(pack: CreditPack, enSuMaximo: Set<String>?, sinRespuesta: Boolean): String? = when {
+    // Primero el saldo: es más nuevo que la lista de paquetes guardada (la dueña pudo ponerle máximo después; Codex r2 #6).
+    enSuMaximo != null && pack.id in enSuMaximo -> "Ya compró el máximo"
+    pack.maxPerCustomer == null -> null
+    enSuMaximo == null -> if (sinRespuesta) "No se pudo revisar si ya lo compró" else "Revisando sus compras…"
+    else -> null
+}
+
+/** Lo que se sabe del máximo, con la clienta a la que pertenece. `paquetes` null = el servidor no pudo revisarlo. */
+data class MaximoDeLaClienta(val customerId: String, val paquetes: Set<String>?)
+
+/** El motivo de la ficha abierta para [customerId]: lo que se sabe de otra clienta no cuenta (Codex r4 #3). */
+internal fun motivoEnLaFicha(pack: CreditPack, customerId: String, maximo: MaximoDeLaClienta?, falloLaCarga: Boolean): String? {
+    val deEsta = maximo?.takeIf { it.customerId == customerId }
+    // El SERVIDOR no pudo revisar: la copia de los paquetes puede no saber que la dueña le acaba de poner máximo (Codex r5 #3).
+    if (deEsta != null && deEsta.paquetes == null) return "No se pudo revisar si ya lo compró"
+    return motivoParaNoVender(pack, deEsta?.paquetes, sinRespuesta = falloLaCarga)
+}
+
+/**
+ * El motivo de la confirmación ya abierta para [pendiente], con la copia MÁS NUEVA del paquete: la dueña pudo ponerle máximo
+ * mientras la confirmación estaba abierta, y la fila ya lo sabe (Codex r7 #1). Si ya no viene en la lista, con la que se abrió.
+ */
+internal fun motivoDeLaConfirmacion(
+    pendiente: CreditPack,
+    packs: List<CreditPack>,
+    customerId: String,
+    maximo: MaximoDeLaClienta?,
+    falloLaCarga: Boolean,
+): String? = motivoEnLaFicha(packs.firstOrNull { it.id == pendiente.id } ?: pendiente, customerId, maximo, falloLaCarga)
+
+/**
+ * D15: sólo lo que el panel tiene prendido. `active == null` es un servidor viejo que no lo manda: se ofrece, como antes.
+ * hz:3a184f5b:D5: tampoco un paquete con una clase que no acepta paquetes: la clienta pagaría algo que no puede reservar.
+ */
+internal fun paquetesVendibles(packs: List<CreditPack>): List<CreditPack> =
+    packs.filter { it.active != false && it.clasesSinPaquetes.isNullOrEmpty() }

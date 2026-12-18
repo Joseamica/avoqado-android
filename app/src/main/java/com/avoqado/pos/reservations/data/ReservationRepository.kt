@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.data
 
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.reservations.data.model.CancelReservationRequest
@@ -27,12 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import java.io.IOException
-import java.net.ConnectException
-import java.net.NoRouteToHostException
-import java.net.UnknownHostException
 import javax.inject.Inject
-import javax.net.ssl.SSLHandshakeException
-import javax.net.ssl.SSLPeerUnverifiedException
 import javax.inject.Singleton
 
 data class ReservationTimeSlot(
@@ -417,15 +413,6 @@ class ReservationRepository @Inject constructor(
         /** Por qué una fila vieja espera a una persona: nunca tuvo respuesta, o lo que dijo el SERVIDOR al rechazarla. */
         fun motivoDeRevision(entry: PendingReservationActionEntity): String? =
             if (entry.attemptCount < MAX_ATTEMPTS) REVISAR_VERSION_ANTERIOR else entry.lastError?.takeIf { it.isNotBlank() }
-
-        /**
-         * Seguro no salió del aparato: no conectó. Si OkHttp ya había intentado antes con otra conexión (`suppressed`), ese
-         * intento pudo llegar: entonces es dudosa.
-         */
-        private fun nuncaSalio(e: Throwable): Boolean = e.suppressed.isEmpty() && (
-            e is ConnectException || e is UnknownHostException || e is NoRouteToHostException ||
-                e is SSLHandshakeException || e is SSLPeerUnverifiedException
-            )
 
         /** Pudo llegar o no: cualquier otra falla de red (el tope incluido), un 2xx ilegible, o un 408/5xx de un intermediario. */
         private fun esDudosa(e: Throwable): Boolean = when (e) {

@@ -258,12 +258,12 @@ class ConteoNoAplicadoTest {
     fun `la fila de la lista de un conteo con lineas no aplicadas lo dice, el resto no cambia`() {
         val retenida = item("""{"id":"i1","productId":"p1","countedAt":"t","shopifyHeld":{"motivo":"ENVIO_EN_CAMINO"}}""")
         val completo = StockCount(id = "c3", status = "COMPLETED", itemCount = 5, summary = StockCountSummary(itemCount = 5, countedCount = 5), items = listOf(retenida, linea("b")))
-        assertEquals("Completado - 5 artículos · 1 no se aplicó", ConteoEnCurso.lineaDeEstado(completo))
+        assertEquals("Completado - 5 renglones · 1 no se aplicó", ConteoEnCurso.lineaDeEstado(completo))
         val dos = completo.copy(items = listOf(retenida, retenida.copy(id = "i2")))
-        assertEquals("Completado - 5 artículos · 2 no se aplicaron", ConteoEnCurso.lineaDeEstado(dos))
-        assertEquals("Completado - 5 artículos", ConteoEnCurso.lineaDeEstado(completo.copy(items = listOf(linea("b")))))
+        assertEquals("Completado - 5 renglones · 2 no se aplicaron", ConteoEnCurso.lineaDeEstado(dos))
+        assertEquals("Completado - 5 renglones", ConteoEnCurso.lineaDeEstado(completo.copy(items = listOf(linea("b")))))
         // La fila pinta el aviso aparte (en ámbar): la base es la línea de siempre y el aviso, sólo con retenidas.
-        assertEquals("Completado - 5 artículos", ConteoEnCurso.lineaDeEstadoBase(completo))
+        assertEquals("Completado - 5 renglones", ConteoEnCurso.lineaDeEstadoBase(completo))
         assertEquals("1 no se aplicó", ConteoEnCurso.avisoNoAplicadas(completo))
         assertNull(ConteoEnCurso.avisoNoAplicadas(completo.copy(items = listOf(linea("b")))))
     }

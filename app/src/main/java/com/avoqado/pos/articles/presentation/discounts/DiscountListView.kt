@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.discounts
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
@@ -20,8 +21,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Percent
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -190,7 +190,7 @@ fun DiscountListView(viewModel: ArticlesViewModel) {
 
     // MARK: - Delete confirmation dialog
     deletingDiscount?.let { discount ->
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { deletingDiscount = null },
             title = {
                 Text(text = "Eliminar descuento")
@@ -306,7 +306,7 @@ private fun DiscountRow(
                 )
             }
 
-            DropdownMenu(
+            AvoqadoDropdownMenu(
                 expanded = showMenu && hayMenu,
                 onDismissRequest = { showMenu = false },
             ) {

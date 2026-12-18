@@ -572,17 +572,25 @@ class SyncOutbox @Inject constructor(
         if (!admitted && continuation.isActive) continuation.resumeWith(Result.failure(AdmisionDePrecioQ16.Changed()))
     }
 
+    /**
+     * hz:83064746:D4: como el efectivo de mostrador (`PaymentSyncService.elServidorRecibeCobros`): el 500 constante de OTRA cola («Pagar
+     * después») apaga la bandera en cada reconexión, y el efectivo de Mesas podía no salir nunca. Con algo por mandar decide la salud.
+     */
+    private suspend fun elServidorContesta(venueId: String): Boolean = connectivityMonitor.isServerReachable.value ||
+        (dao.pendingFifo(venueId, 1).isNotEmpty() && connectivityMonitor.elServidorContestaEn(
+            ConnectivityMonitor.PLAZO_DE_LA_SALUD_DE_FONDO_MS, prenderLaBandera = false))
+
     /** @return cuántos intents resolvió el servidor en esta corrida (lo usan las vueltas de `PaymentSyncService.syncNow`). */
+    /**
+     * hz:fa9f0001:D3 (dirección A): liga la sesión a la sucursal si el cambio de sucursal no lo logró (`AuthRepository.ligarSiFalta`).
+     * Lo pone [com.avoqado.pos.auth.presentation.AppState]; sin él (pruebas) no se detiene nada.
+     */
+    @Volatile var ligarLaSucursal: (suspend () -> Boolean)? = null
+
     suspend fun replayNow(venueId: String): Int {
         var resueltos = 0
         var huboReintenta = false // na31f0d7: alguna corrida del carril cortó por un RETRY (o un tropiezo local)
-        if (
-            activeVenueId != venueId ||
-            !connectivityMonitor.isConnected.value ||
-            !connectivityMonitor.isServerReachable.value
-        ) {
-            return 0
-        }
+        if (activeVenueId != venueId || !connectivityMonitor.isConnected.value || !elServidorContesta(venueId)) return 0
         // 🔴 D80: la corrida manda con UNA sesión: la de la pasada que la corre (`PaymentSyncService`) o, si viene de los disparadores
         // propios (reloj, reconexión, un intent nuevo), la que hay al empezar. Si a media corrida entra otra persona, sus lotes no
         // salen con la sesión de ella (`AuthInterceptor` ⇒ `SesionCambiada`): se quedan PENDIENTES y los sube la pasada de quien
@@ -600,6 +608,15 @@ class SyncOutbox @Inject constructor(
         // 🔴 La barrera de la apertura POR CAJA (efectivo sin red en el turno correcto): un intent con caja espera a la apertura de
         // SU caja, no a la de cualquiera. Barrera de datos, no de errores: si no se pudo leer, no detiene nada (como arriba).
         val cajasEsperando = runCatching { cajon.cajasQueEsperanSuApertura() }.getOrDefault(emptySet())
+        // hz:fa9f0001:D3 (dirección A): `sync/intents` compara la sucursal con la del token. Tras un cambio de sucursal cuya liga no ha
+        // salido bien, aquí se intenta; si no sale, los intents se quedan pendientes y el reintento corto (o la reconexión) vuelve.
+        ligarLaSucursal?.takeIf { secureStorage.sucursalPorLigar() }?.let { ligar ->
+            if (!runCatching { ligar() }.getOrDefault(false)) {
+                Log.w(TAG, "⏸️ El token sigue en la sucursal anterior: Mesas espera a ligarlo")
+                programarReintentoCorto(venueId)
+                return 0
+            }
+        }
         replayMutex.withLock {
             val soltadasEnEsteCiclo = mutableSetOf<String>()
             val lanes: List<Boolean?> = if (preparationLanesNegotiated(venueId)) listOf(false, true) else listOf(null)
@@ -894,6 +911,11 @@ class SyncOutbox @Inject constructor(
     suspend fun trabajoSinResolverDeLaOrden(venueId: String, ids: Set<String>): TrabajoSinResolver = withContext(Dispatchers.IO) {
         val filas = dao.sinResolver(venueId)
         resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }))
+    }
+
+    /** hz:b7db38c8:D2: ¿a esta tablet le rechazaron algo de CUALQUIER cuenta que nadie ha revisado? «Liberar mesa» y las marcas de cocina no pesan en un saldo. */
+    suspend fun hayCambiosDeCuentaRechazados(venueId: String): Boolean = withContext(Dispatchers.IO) {
+        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.liberaLaMesa() && !it.type.startsWith("KDS_") }
     }
 
     /**

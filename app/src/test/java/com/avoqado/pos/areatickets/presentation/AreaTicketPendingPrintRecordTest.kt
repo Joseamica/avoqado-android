@@ -469,7 +469,7 @@ class AreaTicketPendingPrintRecordTest {
             assertNull("negocio=«$sinNegocio»", guardado)
             assertEquals(CODIGO, vm.state.value.pendingReprintCode)
             assertEquals(CODIGO, codigoPendiente)
-            assertEquals("Selecciona un local antes de continuar.", vm.state.value.error)
+            assertEquals("Selecciona una sucursal antes de continuar.", vm.state.value.error)
         }
     }
 
