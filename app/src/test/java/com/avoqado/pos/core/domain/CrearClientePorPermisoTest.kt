@@ -10,7 +10,7 @@ import org.junit.Test
 
 /**
  * hz:a3cf9914:D28 (4c, founder 15-dic «A»): «Crear cliente» en «Clientes» y en el cobro sigue `customers:create`, el permiso
- * que el SERVIDOR pide en `POST /mobile/venues/:venueId/customers`. Vender o usar membresías se queda por puesto.
+ * que el SERVIDOR pide en `POST /mobile/venues/:venueId/customers`. Vender o usar membresías siguen su propio permiso (MembresiasPorPermisoTest).
  */
 class CrearClientePorPermisoTest {
 
@@ -53,11 +53,10 @@ class CrearClientePorPermisoTest {
     }
 
     @Test
-    fun `las membresias no cambian - siguen por puesto aunque el mesero cree clientes`() {
-        sesion("WAITER", porRol.getValue("WAITER"))
+    fun `crear cliente no regala las membresias - cada una sigue su permiso`() {
+        sesion("HOST", porRol.getValue("HOST"))
         assertTrue(roleManager.canManageCustomers)
-        assertFalse(roleManager.canMoverMembresias)
-        sesion("MANAGER", porRol.getValue("MANAGER"))
-        assertTrue(roleManager.canMoverMembresias)
+        assertFalse(roleManager.canVenderPaquetes)
+        assertFalse(roleManager.canUsarPaquetes)
     }
 }

@@ -57,9 +57,9 @@ fun CustomerCreditsSection(
     val busyId by viewModel.busyBalanceId.collectAsStateWithLifecycle()
     val falloLaCarga by viewModel.loadError.collectAsStateWithLifecycle()
     var showSell by remember { mutableStateOf(false) }
-    // Sell/redeem move paid credits — gate them (a WAITER could view a customer
-    // and trigger a sell/redeem the backend would then 403).
-    val canManage = viewModel.canManageCustomers
+    // Vender y usar mueven créditos pagados: cada botón sigue su permiso del SERVIDOR (hz:1c2e2347:D2).
+    val canSell = viewModel.canSell
+    val canRedeem = viewModel.canRedeem
     var showRedeemConfirm by remember { mutableStateOf<CreditBalanceItem?>(null) }
 
     LaunchedEffect(customer.id) { viewModel.load(customer.id) }
@@ -76,7 +76,7 @@ fun CustomerCreditsSection(
                 color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.weight(1f),
             )
-            if (canManage) {
+            if (canSell) {
                 TextButton(onClick = { showSell = true }) { Text("Vender paquete") }
             }
         }
@@ -128,7 +128,7 @@ fun CustomerCreditsSection(
                                     )
                                 }
                                 RedeemChip(
-                                    enabled = canManage && item.remainingQuantity > 0 && busyId == null,
+                                    enabled = canRedeem && item.remainingQuantity > 0 && busyId == null,
                                     busy = busyId == item.id,
                                     onClick = { showRedeemConfirm = item },
                                 )

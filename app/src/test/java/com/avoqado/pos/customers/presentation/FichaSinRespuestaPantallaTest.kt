@@ -33,7 +33,8 @@ class FichaSinRespuestaPantallaTest {
         every { isLoading } returns MutableStateFlow(false)
         every { busyBalanceId } returns MutableStateFlow(null)
         every { loadError } returns fallo
-        every { canManageCustomers } returns true
+        every { canSell } returns true
+        every { canRedeem } returns true
         every { packs } returns MutableStateFlow(emptyList())
         every { lista } returns this@FichaSinRespuestaPantallaTest.lista
         every { sellingPackId } returns MutableStateFlow(null)
