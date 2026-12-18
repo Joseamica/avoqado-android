@@ -3140,8 +3140,6 @@ class CartViewModel @Inject constructor(
         /** Lo que el servidor confirmó del premio (0 = lo rechazó); null = la venta no llevaba premio. */
         premioConfirmadoCents: Int? = null,
         carritoGuardadoDelCobro: String? = _cartState.value.carritoGuardadoId,
-        /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este pago; su venta se suelta al retirar la copia. */
-        cobrosConTarjeta: List<String> = emptyList(),
         identidadDeVentaDelCobro: String? = null,
         /** Lo que el servidor corrigió en las líneas de esta venta. Vacío = no se toca ni el carrito ni el descuento. */
         cambiosDePrecio: List<CambioDePrecio> = emptyList(),
@@ -3151,6 +3149,8 @@ class CartViewModel @Inject constructor(
         saldoDelServidor: Boolean = false,
         /** hz:08ce1314:D1: las personas que faltan si se cobró una de «Partes iguales». */
         personasQueFaltan: Int? = null,
+        /** hz:83064746:D5 (Codex r4 #4): los cobros con tarjeta de este pago; su venta se suelta al retirar la copia. */
+        cobrosConTarjeta: List<String> = emptyList(),
     ): CobroAplicado = delCobro {
         // 🔴 Se fotografía ANTES de tocar nada: cerrar la venta borra la validación,
         // el código y el staff, y la captura corre después. Ver [ReferralPendiente].

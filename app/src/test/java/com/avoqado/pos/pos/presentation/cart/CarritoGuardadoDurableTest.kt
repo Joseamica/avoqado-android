@@ -541,11 +541,11 @@ class CarritoGuardadoDurableTest {
         val vm = arnes().createViewModel(repo, terminal = terminal)
         vm.restoreSavedCart(repo.savedCarts.value.single())
         prefs.commitFalla = true
-        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", remainingBalanceCents = 0, cobrosConTarjeta = listOf("req-1"))
+        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", paidItemIds = emptySet(), remainingBalanceCents = 0, cobrosConTarjeta = listOf("req-1"))
         io.mockk.verify(exactly = 0) { terminal.adoptarCobro(any()) }
 
         prefs.commitFalla = false
-        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", remainingBalanceCents = 0, carritoGuardadoDelCobro = "s1", cobrosConTarjeta = listOf("req-1"))
+        vm.aplicarCobroConfirmado(splitType = "FULLPAYMENT", paidItemIds = emptySet(), remainingBalanceCents = 0, carritoGuardadoDelCobro = "s1", cobrosConTarjeta = listOf("req-1"))
         io.mockk.verify(exactly = 1) { terminal.adoptarCobro("req-1") }
     }
 
