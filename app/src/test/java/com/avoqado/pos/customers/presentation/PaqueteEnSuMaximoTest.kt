@@ -98,6 +98,7 @@ class PaqueteEnSuMaximoTest {
         val roles: RoleManager = mockk()
         every { roles.canManageCustomers } returns true
         every { roles.canReadCreditPacks } returns puedeVerPaquetes
+        every { roles.canVerSaldoDePaquetes } returns puedeVerPaquetes
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
         every { repo.vaciarSiCambioLaSesion() } returns false
         return CustomerCreditsViewModel(repo, mockk<PendingGrantQueue>(relaxed = true), roles)

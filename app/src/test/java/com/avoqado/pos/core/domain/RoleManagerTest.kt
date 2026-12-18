@@ -230,16 +230,17 @@ class RoleManagerTest {
             every { secureStorage.userRole } returns role
             every { secureStorage.venuePermissions } returns emptyList()
             every { secureStorage.listaDePermisosVigente } returns false
-            assertEquals("$role (respaldo por rol)", ve, roleManager.canReadCreditPacks)
+            assertEquals("$role (respaldo por rol)", ve, roleManager.canVerSaldoDePaquetes)
+            assertFalse("$role: sin lista no abre la venta", roleManager.canReadCreditPacks)
             every { secureStorage.venuePermissions } returns real
             every { secureStorage.listaDePermisosVigente } returns true
-            assertEquals("$role (permisos reales)", ve, roleManager.canReadCreditPacks)
+            assertEquals("$role (permisos reales)", ve, roleManager.canVerSaldoDePaquetes)
         }
         // Lista vigente y vacía: el SERVIDOR dijo que no.
         every { secureStorage.userRole } returns "OWNER"
         every { secureStorage.venuePermissions } returns emptyList()
         every { secureStorage.listaDePermisosVigente } returns true
-        assertFalse(roleManager.canReadCreditPacks)
+        assertFalse(roleManager.canVerSaldoDePaquetes)
     }
 
     @Test

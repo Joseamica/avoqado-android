@@ -34,7 +34,7 @@ class CustomerCreditsViewModel @Inject constructor(
     val canRedeem: Boolean get() = roleManager.canUsarPaquetes
 
     /** Ver el saldo de la clienta: `creditPacks:read`, lo que pide `GET /mobile/.../credit-balance` (hz:b81d3c03:D3). */
-    val puedeVerSaldo: Boolean get() = roleManager.canReadCreditPacks
+    val puedeVerSaldo: Boolean get() = roleManager.canVerSaldoDePaquetes
 
     private val _balances = MutableStateFlow<List<CreditPurchaseBalance>>(emptyList())
     val balances: StateFlow<List<CreditPurchaseBalance>> = _balances.asStateFlow()
