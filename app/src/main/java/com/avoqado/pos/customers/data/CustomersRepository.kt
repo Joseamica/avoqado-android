@@ -71,7 +71,10 @@ class CustomersRepository @Inject constructor(
      */
     private val editadoEn = HashMap<String, Long>()
 
-    /** Por id, el [reloj] con que entró (o se reescribió) en [guardados]: una búsqueda sólo olvida lo que ya estaba al salir. */
+    /**
+     * Por id, qué tan nuevo es su dato en [guardados]: la [salida] de la búsqueda que lo trajo, o el [reloj] del alta o la edición
+     * que lo escribió. Una búsqueda completa sólo olvida lo que ya era así de viejo cuando ella salió (Codex r1 H5).
+     */
     private val entroEn = HashMap<String, Long>()
 
     @Synchronized
@@ -164,7 +167,7 @@ class CustomersRepository @Inject constructor(
                 guardados.remove(guardados.keys.first()) // la edición entra; sale el más viejo (sigue el tope)
             }
             guardados[cliente.id] = cliente
-            entroEn[cliente.id] = tic()
+            entroEn[cliente.id] = if (salida != null && salida > 0) salida else tic()
         }
     }
 
@@ -182,10 +185,12 @@ class CustomersRepository @Inject constructor(
             .forEach { olvidar(it.id) }
     }
 
+    /** Como una edición: una búsqueda que salió antes ya no la regresa a [guardados] (Codex r1 H5). */
     @Synchronized
     private fun olvidar(id: String) {
         guardados.remove(id)
         entroEn.remove(id)
+        editadoEn[id] = tic()
     }
 
     /**

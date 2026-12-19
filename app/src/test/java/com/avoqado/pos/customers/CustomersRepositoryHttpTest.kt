@@ -337,4 +337,34 @@ class CustomersRepositoryHttpTest {
         assertTrue(error.yaNoExiste)
         assertEquals(emptyList<String>(), repository.clientesGuardados().map { it.id })
     }
+
+    // Codex r1 H5: «Actualizar» salió con Ana, el dueño la eliminó, editarla dio 409 y la tablet la olvidó; luego llega aquel GET.
+    @Test
+    fun `D1 una busqueda que salio antes de olvidarla no la regresa`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"ana","firstName":"Ana"}],"meta":{"totalCount":1}}""").setHeadersDelay(500, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Este cliente fue eliminado.","code":"CUSTOMER_DELETED"}"""))
+
+        val tardia = launch(Dispatchers.Default) { repository.fetchCustomers() }
+        server.takeRequest()
+        repository.updateCustomer(Customer(id = "ana", firstName = "Ana"), UpdateCustomerRequest(firstName = "Anita"))
+        tardia.join()
+
+        assertEquals(emptyList<String>(), repository.clientesGuardados().map { it.id })
+    }
+
+    // Codex r1 H5: una respuesta vieja que llega mientras otra búsqueda completa va en camino no la protege de olvidarse.
+    @Test
+    fun `D1 un dato viejo que llega antes que la busqueda completa no se salva de olvidarse`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"ana","firstName":"Ana"}],"meta":{"totalCount":1}}""").setHeadersDelay(300, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody("""{"data":[],"meta":{"totalCount":0}}""").setHeadersDelay(900, TimeUnit.MILLISECONDS))
+
+        val vieja = launch(Dispatchers.Default) { repository.fetchCustomers() }
+        server.takeRequest()
+        val completa = launch(Dispatchers.Default) { repository.fetchCustomers(search = "ana") }
+        server.takeRequest()
+        vieja.join()
+        completa.join()
+
+        assertEquals(emptyList<String>(), repository.clientesGuardados().map { it.id })
+    }
 }

@@ -425,6 +425,10 @@ class CustomersViewModel @Inject constructor(
      * «Guardar». Sólo viaja lo que cambió; con un dato vaciado o sin cambios no se llama al servidor (el botón ya está
      * apagado, esto es la red de seguridad). Online-only: sin red el formulario sigue abierto con lo escrito.
      */
+    /** La ficha que el servidor dijo eliminada al editarla: la pantalla la cierra si es la abierta (Codex r1 H3). */
+    private val _clienteEliminado = MutableStateFlow<String?>(null)
+    val clienteEliminado: StateFlow<String?> = _clienteEliminado.asStateFlow()
+
     fun guardarEdicion(editado: ContactoEditado, onGuardado: (Customer) -> Unit) {
         val original = _clienteEnEdicion.value ?: return
         if (_isSaving.value) return
@@ -440,6 +444,7 @@ class CustomersViewModel @Inject constructor(
             // hz:fee4d2f0:D1: la ficha ya no existe (se eliminó en el panel): sale de la lista; el formulario dice por qué.
             if ((resultado.exceptionOrNull() as? RechazoAlEditarCliente)?.yaNoExiste == true) {
                 _customers.value = _customers.value.filterNot { it.id == original.id }
+                _clienteEliminado.value = original.id
             }
             resultado.onSuccess { actualizado ->
                 // El cambio YA está en el servidor: la lista lo refleja aunque el formulario ya sea otro, y se vuelve a

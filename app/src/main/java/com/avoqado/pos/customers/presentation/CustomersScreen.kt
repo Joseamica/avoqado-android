@@ -142,6 +142,8 @@ private fun TabletCustomersLayout(
     val avisoDeMas by viewModel.avisoDeMasResultados.collectAsState()
     val estado = estadoDeLaListaDeClientes(cargando = isLoading, hayClientes = customers.isNotEmpty(), texto = searchText)
     var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
+    val clienteEliminado by viewModel.clienteEliminado.collectAsState()
+    LaunchedEffect(clienteEliminado) { if (clienteEliminado != null && selectedCustomer?.id == clienteEliminado) selectedCustomer = null }
     var showMenu by remember { mutableStateOf(false) }
     var showCreateCustomer by viewModel::formularioAbierto
     // El alta que pidió el formulario abierto: misma persistencia que su bandera, y se borra al abrir otro (Codex apps r5).
@@ -401,6 +403,8 @@ private fun PhoneCustomersLayout(
     val avisoDeMas by viewModel.avisoDeMasResultados.collectAsState()
     val estado = estadoDeLaListaDeClientes(cargando = isLoading, hayClientes = customers.isNotEmpty(), texto = searchText)
     var selectedCustomer by remember { mutableStateOf<Customer?>(null) }
+    val clienteEliminado by viewModel.clienteEliminado.collectAsState()
+    LaunchedEffect(clienteEliminado) { if (clienteEliminado != null && selectedCustomer?.id == clienteEliminado) selectedCustomer = null }
     var showMenu by remember { mutableStateOf(false) }
     var showCreateCustomer by viewModel::formularioAbierto
     // El alta que pidió el formulario abierto: misma persistencia que su bandera, y se borra al abrir otro (Codex apps r5).
