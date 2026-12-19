@@ -437,6 +437,10 @@ class CustomersViewModel @Inject constructor(
             _isSaving.value = true
             _errorDeEdicion.value = null
             val resultado = repository.updateCustomer(original, cambios)
+            // hz:fee4d2f0:D1: la ficha ya no existe (se eliminó en el panel): sale de la lista; el formulario dice por qué.
+            if ((resultado.exceptionOrNull() as? RechazoAlEditarCliente)?.yaNoExiste == true) {
+                _customers.value = _customers.value.filterNot { it.id == original.id }
+            }
             resultado.onSuccess { actualizado ->
                 // El cambio YA está en el servidor: la lista lo refleja aunque el formulario ya sea otro, y se vuelve a
                 // pedir para que una búsqueda que salió ANTES de guardar no regrese el dato viejo (Codex r3 #3).

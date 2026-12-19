@@ -2,6 +2,7 @@ package com.avoqado.pos.customers
 
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.customers.data.CustomersRepository
+import com.avoqado.pos.customers.data.RechazoAlEditarCliente
 import com.avoqado.pos.customers.data.model.CreateCustomerRequest
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.customers.data.model.DescuentoDelCliente
@@ -53,6 +54,11 @@ class CustomersRepositoryHttpTest {
             """{"id":"$it","firstName":"N$it"}"""
         }
 
+    private fun listaDe(total: Int, vararg ids: String) =
+        ids.joinToString(prefix = """{"data":[""", postfix = """],"meta":{"totalCount":$total}}""") {
+            """{"id":"$it","firstName":"N$it"}"""
+        }
+
     @Test
     fun `P1 pide pageSize 50, no limit, y manda la busqueda tal cual la escribio el cajero`() = runBlocking {
         server.enqueue(MockResponse().setBody(lista("c1")))
@@ -80,7 +86,7 @@ class CustomersRepositoryHttpTest {
     @Test
     fun `lo recibido queda guardado para buscar sin red, sin repetir clientes`() = runBlocking {
         server.enqueue(MockResponse().setBody(lista("c1", "c2")))
-        server.enqueue(MockResponse().setBody(lista("c2", "c3")))
+        server.enqueue(MockResponse().setBody(listaDe(total = 7, "c2", "c3")))
 
         repository.fetchCustomers()
         repository.fetchCustomers(search = "n")
@@ -274,5 +280,61 @@ class CustomersRepositoryHttpTest {
             "El correo no es válido",
             repository.errorAlEditar(400, """{"message":"Error de validación: email: El correo no es válido"}"""),
         )
+    }
+
+    // hz:fee4d2f0:D1: el dueño eliminó a «Ana» en el panel. La tablet la tenía guardada; la siguiente búsqueda con red que la
+    // cubre entera ya no la trae, así que tampoco debe salir sin red ni en la lista instantánea mientras contesta el servidor.
+    @Test
+    fun `D1 una busqueda completa que ya no trae a un guardado que cumple el texto lo olvida`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"ana","firstName":"Ana"},{"id":"beto","firstName":"Beto"}],"meta":{"totalCount":2}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":[],"meta":{"totalCount":0}}"""))
+
+        repository.fetchCustomers()
+        repository.fetchCustomers(search = "ana").getOrThrow()
+
+        assertEquals(listOf("beto"), repository.clientesGuardados().map { it.id })
+    }
+
+    @Test
+    fun `D1 una busqueda incompleta o topada no olvida a nadie`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"ana","firstName":"Ana"}],"meta":{"totalCount":1}}"""))
+        // 60 cumplen y sólo vinieron 50 (aquí ninguno es Ana): no se puede saber si Ana sigue.
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"x","firstName":"Anabel"}],"meta":{"totalCount":60}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":[],"meta":{"totalCount":5000,"totalMatches":0,"searchCapped":true}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":[]}""")) // servidor viejo: sin total
+
+        repository.fetchCustomers()
+        repository.fetchCustomers(search = "ana").getOrThrow()
+        repository.fetchCustomers(search = "ana").getOrThrow()
+        repository.fetchCustomers(search = "ana").getOrThrow()
+
+        assertTrue(repository.clientesGuardados().any { it.id == "ana" })
+    }
+
+    @Test
+    fun `D1 un alta que entro despues de que salio la busqueda no se olvida`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[],"meta":{"totalCount":0}}""").setHeadersDelay(500, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody("""{"customer":{"id":"ana","firstName":"Ana"}}"""))
+
+        val tardia = launch(Dispatchers.Default) { repository.fetchCustomers(search = "ana") }
+        server.takeRequest() // salió antes de que existiera Ana
+        repository.createCustomer(CreateCustomerRequest(firstName = "Ana")).getOrThrow()
+        tardia.join()
+
+        assertEquals(listOf("ana"), repository.clientesGuardados().map { it.id })
+    }
+
+    @Test
+    fun `D1 editar una ficha eliminada dice que fue eliminada y la olvida`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"ana","firstName":"Ana"}],"meta":{"totalCount":1}}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Este cliente fue eliminado.","code":"CUSTOMER_DELETED"}"""))
+        repository.fetchCustomers()
+
+        val error = repository.updateCustomer(Customer(id = "ana", firstName = "Ana"), UpdateCustomerRequest(firstName = "Anita"))
+            .exceptionOrNull() as RechazoAlEditarCliente
+
+        assertEquals("Este cliente fue eliminado.", error.message)
+        assertTrue(error.yaNoExiste)
+        assertEquals(emptyList<String>(), repository.clientesGuardados().map { it.id })
     }
 }
