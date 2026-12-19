@@ -344,12 +344,14 @@ class CustomersRepositoryHttpTest {
         server.enqueue(MockResponse().setBody("""{"data":[{"id":"ana","firstName":"Ana"}],"meta":{"totalCount":1}}""").setHeadersDelay(500, TimeUnit.MILLISECONDS))
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Este cliente fue eliminado.","code":"CUSTOMER_DELETED"}"""))
 
-        val tardia = launch(Dispatchers.Default) { repository.fetchCustomers() }
+        var pintada: List<String>? = null
+        val tardia = launch(Dispatchers.Default) { pintada = repository.fetchCustomers().getOrThrow().map { it.id } }
         server.takeRequest()
         repository.updateCustomer(Customer(id = "ana", firstName = "Ana"), UpdateCustomerRequest(firstName = "Anita"))
         tardia.join()
 
         assertEquals(emptyList<String>(), repository.clientesGuardados().map { it.id })
+        assertEquals("tampoco la pinta (Codex r2 H5)", emptyList<String>(), pintada)
     }
 
     // Codex r1 H5: una respuesta vieja que llega mientras otra búsqueda completa va en camino no la protege de olvidarse.
@@ -366,5 +368,24 @@ class CustomersRepositoryHttpTest {
         completa.join()
 
         assertEquals(emptyList<String>(), repository.clientesGuardados().map { it.id })
+    }
+
+    // Codex r2 H7: el dueño cambió «Ana» a «Anna». La búsqueda «ana» (vieja) la olvida; la de «anna», que salió después, sí la guarda.
+    @Test
+    fun `D1 olvidar por una busqueda vieja no tira la respuesta de una mas nueva`() = runBlocking {
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"c1","firstName":"Ana"}],"meta":{"totalCount":1}}"""))
+        server.enqueue(MockResponse().setBody("""{"data":[],"meta":{"totalCount":0}}""").setHeadersDelay(900, TimeUnit.MILLISECONDS))
+        server.enqueue(MockResponse().setBody("""{"data":[{"id":"c1","firstName":"Anna"}],"meta":{"totalCount":1}}""").setHeadersDelay(1500, TimeUnit.MILLISECONDS))
+        repository.fetchCustomers()
+
+        val vieja = launch(Dispatchers.Default) { repository.fetchCustomers(search = "ana") }
+        server.takeRequest()
+        server.takeRequest()
+        val nueva = launch(Dispatchers.Default) { repository.fetchCustomers(search = "anna") }
+        server.takeRequest()
+        vieja.join()
+        nueva.join()
+
+        assertEquals(listOf("Anna"), repository.clientesGuardados().map { it.firstName })
     }
 }

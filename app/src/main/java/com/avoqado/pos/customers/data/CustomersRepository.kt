@@ -77,6 +77,13 @@ class CustomersRepository @Inject constructor(
      */
     private val entroEn = HashMap<String, Long>()
 
+    /**
+     * Por id, desde cuándo se sabe que ya no existe: la [salida] de la búsqueda completa que la olvidó, o el [reloj] del 409 al editarla.
+     * Una búsqueda que salió ANTES ni la guarda ni la pinta; una que salió DESPUÉS sí (si viene, sigue viva: p. ej. cambió de nombre).
+     * Codex r1 H5 y r2 H5/H7.
+     */
+    private val olvidadoEn = HashMap<String, Long>()
+
     @Synchronized
     private fun tic(): Long = ++reloj
 
@@ -118,9 +125,10 @@ class CustomersRepository @Inject constructor(
                 if (decoded.meta?.searchCapped != true && total != null && decoded.data.size >= total) {
                     olvidarLosQueYaNoCumplen(venueId, search?.trim().orEmpty(), decoded.data.mapTo(HashSet()) { it.id }, salida)
                 }
+                val vigentes = synchronized(this) { decoded.data.filterNot { (olvidadoEn[it.id] ?: Long.MIN_VALUE) > salida } }
                 Result.success(
                     PaginaDeClientes(
-                        clientes = decoded.data,
+                        clientes = vigentes,
                         total = decoded.totalDelServidor,
                         busquedaTopada = decoded.meta?.searchCapped == true,
                     ),
@@ -161,6 +169,7 @@ class CustomersRepository @Inject constructor(
         }
         lista.forEach { cliente ->
             if (salida != null && (editadoEn[cliente.id] ?: Long.MIN_VALUE) > salida) return@forEach
+            if (salida != null && (olvidadoEn[cliente.id] ?: Long.MIN_VALUE) > salida) return@forEach
             if (!guardados.containsKey(cliente.id) && guardados.size >= TOPE_GUARDADOS) {
                 if (salida != null) return@forEach
                 entroEn.remove(guardados.keys.first())
@@ -182,15 +191,15 @@ class CustomersRepository @Inject constructor(
         if (venueId != secureStorage.venueId || venueId != negocioDeGuardados) return
         filtrarClientesLocal(guardados.values.toList(), texto)
             .filter { it.id !in recibidos && (entroEn[it.id] ?: Long.MAX_VALUE) < salida }
-            .forEach { olvidar(it.id) }
+            .forEach { olvidar(it.id, desde = salida) }
     }
 
-    /** Como una edición: una búsqueda que salió antes ya no la regresa a [guardados] (Codex r1 H5). */
+    /** [desde]: ver [olvidadoEn]. */
     @Synchronized
-    private fun olvidar(id: String) {
+    private fun olvidar(id: String, desde: Long) {
         guardados.remove(id)
         entroEn.remove(id)
-        editadoEn[id] = tic()
+        olvidadoEn[id] = maxOf(olvidadoEn[id] ?: Long.MIN_VALUE, desde)
     }
 
     /**
@@ -281,7 +290,7 @@ class CustomersRepository @Inject constructor(
             } else {
                 Log.e("👤", "Update customer failed: $code - $body")
                 val yaNoExiste = code == 404 || codigoDelServidor(body) == CLIENTE_ELIMINADO
-                if (yaNoExiste) olvidar(original.id)
+                if (yaNoExiste) olvidar(original.id, desde = tic())
                 Result.failure(RechazoAlEditarCliente(code, errorAlEditar(code, body), yaNoExiste))
             }
         } catch (e: CancellationException) {
