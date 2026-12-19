@@ -45,6 +45,8 @@ class ArmadosDelCarritoTest {
             // D5 de vales: «Recuperar» termina la venta en pantalla si es la misma mercancía del vale.
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:alRecuperarVale:finalizarVenta" to 1,
             "com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt:CheckoutScreen:saveCurrentCart" to 2,
+            // hz:e218a244:D1: entra OTRA persona y la venta a medias va a «Carritos guardados» por el mismo botón.
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:guardarAlEntrarOtraPersona:saveCurrentCart" to 1,
             "com/avoqado/pos/pos/presentation/checkout/ShortcutsGridView.kt:SavedCartsSubView:restoreSavedCart" to 2,
             // OnlineOrdersViewModel.carritoDelCobro: saldo excluido por origen (decisión 5 de ROOT).
             "com/avoqado/pos/onlineorders/presentation/OnlineOrdersViewModel.kt:<fuera>:CartState" to 1,
@@ -89,6 +91,7 @@ class ArmadosDelCarritoTest {
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:volverAlCarrito:_cartState.value =" to "regresa-la-venta / sin-vinculo / marca-T6-con-su-copia",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:alRecuperarVale:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",
             "com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt:CheckoutScreen:saveCurrentCart" to "guarda-sin-marca-y-finaliza / no-persiste / no-persiste",
+            "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:guardarAlEntrarOtraPersona:saveCurrentCart" to "guarda-sin-marca-y-finaliza / no-persiste / no-persiste",
             "com/avoqado/pos/pos/presentation/checkout/ShortcutsGridView.kt:SavedCartsSubView:restoreSavedCart" to "borra / borra / marca-T6",
             "com/avoqado/pos/onlineorders/presentation/OnlineOrdersViewModel.kt:<fuera>:CartState" to "ninguna / vínculo-en-origen-pedido / ninguna",
             "com/avoqado/pos/pos/presentation/cart/CartViewModel.kt:adoptarOrdenDeLaParte:finalizarVenta" to "borra-o-inicia-vacio / borra-o-inicia-vacio / borra-o-inicia-vacio",

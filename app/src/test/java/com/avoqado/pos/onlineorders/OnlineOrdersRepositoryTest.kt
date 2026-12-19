@@ -215,6 +215,18 @@ class OnlineOrdersRepositoryTest {
         assertEquals(AccionResultado.Error("Cobra el pedido antes de entregarlo."), r)
     }
 
+    // hz:b81d3c03:D2: el 403 del permiso trae `error: "Forbidden"` y `message: "Permission '…' required"`; la franja los pintaba crudos en inglés.
+    @Test
+    fun `403 por permiso se dice en español y nombra la accion, nunca Forbidden`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden","message":"Permission 'payments:create' required"}"""))
+        assertEquals(
+            AccionResultado.Error("No tienes permiso para hacer esto. Pídele a un administrador que te active «cobrar»."),
+            repo.accept("o1", 15),
+        )
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}"""))
+        assertEquals(AccionResultado.Error("No tienes permiso para hacer esto."), repo.ready("o1"))
+    }
+
     @Test
     fun `card order fields are read and an old server without them parses as null`() = runTest {
         val tarjeta = pedido().replace("\"paymentMode\":\"PAY_AT_PICKUP\"", "\"paymentMode\":\"CARD_ONLINE\",\"cardStatus\":\"CONFIRMING\"," +

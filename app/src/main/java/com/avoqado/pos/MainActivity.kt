@@ -205,6 +205,7 @@ class MainActivity : FragmentActivity() {
                 windowSizeClass = windowSizeClass,
             ) { CompositionLocalProvider(
                 LocalAjustesDelAparato provides ajustesDelAparato,
+                com.avoqado.pos.pos.presentation.scanner.LocalLectorHid provides lectorHid,
                 com.avoqado.pos.payment.presentation.LocalTonoDeNoCobro provides sonidoDeNoCobro::sonar,
             ) {
                 // 🔴 `imePadding` GLOBAL de la ventana principal. La app corre

@@ -534,6 +534,30 @@ class AppState @Inject constructor(
     @Inject
     lateinit var cashPaymentRepositoryParaAvisos: com.avoqado.pos.payment.data.CashPaymentRepository
 
+    /** hz:e218a244:D1: «La venta de $X que estaba en «Cobrar» quedó en «Carritos guardados»», para quien acaba de entrar. */
+    private val _avisoAlCambiarDePersona = MutableStateFlow<String?>(null)
+    val avisoAlCambiarDePersona: StateFlow<String?> = _avisoAlCambiarDePersona.asStateFlow()
+    fun cerrarAvisoAlCambiarDePersona() { _avisoAlCambiarDePersona.value = null }
+
+    /**
+     * hz:e218a244:D1: la venta a medias de la pestaña «Cobrar» de la pantalla montada. La anota esa pestaña al pintarse (nunca otro
+     * carrito, como el de una mesa); [refreshTabs] la usa y la borra al rehacer, y un inicio de sesión también la borra.
+     */
+    @Volatile var carritoDeCobrar: Pair<Any, () -> String?>? = null
+        private set
+    @Volatile private var motivoDelCarrito: (() -> String?)? = null
+
+    fun anotarCarritoDeCobrar(duenio: Any, guardar: () -> String?, motivoParaNoSalir: () -> String? = { null }) {
+        carritoDeCobrar = duenio to guardar
+        motivoDelCarrito = motivoParaNoSalir
+    }
+
+    /** Lo que frena «Cambiar usuario» antes del PIN (un cobro parcial, vales con abono…), o null. */
+    fun motivoParaNoCambiarUsuario(): String? = if (carritoDeCobrar == null) null else motivoDelCarrito?.invoke()
+
+    /** La pantalla que se desmonta (cambio de modo, de terminal…) suelta SU carrito, nunca el que ya anotó la nueva (Codex r2 #1). */
+    fun soltarCarritoDeCobrar(duenio: Any?) { if (duenio != null && carritoDeCobrar?.first == duenio) carritoDeCobrar = null }
+
     private val _sessionGuardMessage = MutableStateFlow<String?>(null)
     val sessionGuardMessage: StateFlow<String?> = _sessionGuardMessage.asStateFlow()
 
@@ -685,6 +709,17 @@ class AppState @Inject constructor(
         // C4: sube lo de la máquina de la sucursal que quedó activa.
         subidaDeLaMaquina?.disparar()
         if (rehacerLaPantalla) {
+            // hz:e218a244:D1: entró OTRA persona en la misma sucursal: rehacer destruye el carrito, así que antes se guarda su venta
+            // a medias en «Carritos guardados» (en otra sucursal la venta se termina a propósito: su cliente es de la anterior).
+            // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
+            // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
+            // El aviso sólo cambia en un relevo de verdad: el segundo refresco del candado (huella) no lo borra (Codex r2 #2).
+            val otraPersona = secureStorage.userId
+            val guardar = carritoDeCobrar?.second
+            carritoDeCobrar = null
+            if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla) {
+                _avisoAlCambiarDePersona.value = if (secureStorage.venueId == fotoDeLaPantalla.firstOrNull()) guardar?.invoke() else null
+            }
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
             personaDeLaPantalla = secureStorage.userId
             _roleVersion.value += 1
@@ -705,6 +740,9 @@ class AppState @Inject constructor(
     )
 
     fun onLoginSuccess() {
+        // hz:e218a244:D1 (Codex r1 #1 y #2): un carrito o un aviso de la sesión anterior no pasa a la nueva.
+        carritoDeCobrar = null
+        _avisoAlCambiarDePersona.value = null
         _isLoggedIn.value = true
         notifyDeviceSessionChanged()
         paymentSyncService.start()

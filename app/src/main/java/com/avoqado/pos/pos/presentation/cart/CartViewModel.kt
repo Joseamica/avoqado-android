@@ -18,7 +18,6 @@ import com.avoqado.pos.core.util.formatMoney
 
 import com.avoqado.pos.payment.data.DesenlacePagarDespues
 import com.avoqado.pos.payment.data.OrderRepository
-import com.avoqado.pos.payment.data.model.CreateOrderRequest
 import com.avoqado.pos.pos.data.ActiveCartState
 import com.avoqado.pos.pos.data.ClassCheckoutSeed
 import com.avoqado.pos.pos.data.DiscountsRepository
@@ -44,6 +43,7 @@ import com.avoqado.pos.pos.data.model.SavedCartItem
 import com.avoqado.pos.pos.data.model.SavedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
+import com.avoqado.pos.pos.data.model.pedidoDelAlta
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
 import com.avoqado.pos.pos.presentation.product.variantes.buscarEnCatalogo
@@ -342,14 +342,20 @@ data class CartState(
     val personasQueViajan: Int?
         get() = personasDeLaCita?.takeIf { !reservationId.isNullOrBlank() && renglonesDeLaCita.none { it.promotionInstanceId != null } }
 
-    fun conRenglones(restantes: List<CartItem>): CartState = copy(
-        items = restantes,
-        reservationId = if (restantes.isEmpty()) null else reservationId,
-        productoDeLaCita = if (restantes.isEmpty()) null else productoDeLaCita,
-        personasDeLaCita = if (restantes.isEmpty()) null else personasDeLaCita,
-        autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
-        generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
-    )
+    fun conRenglones(restantes: List<CartItem>): CartState {
+        // hz:0fd37c8c:D1 (Codex r1 #1): sin el renglón de la clase la venta deja de ser de la cita. Ligada a la reserva, su llegada
+        // reusaría esta cuenta (cobrada o por cobrar) y la clase nunca se cobraría. Carritos viejos sin `productoDeLaCita`: como antes.
+        val sinLaCita = restantes.isEmpty() ||
+            productoDeLaCita?.let { p -> restantes.none { (it.type as? CartItemType.ProductItem)?.productId == p } } == true
+        return copy(
+            items = restantes,
+            reservationId = if (sinLaCita) null else reservationId,
+            productoDeLaCita = if (sinLaCita) null else productoDeLaCita,
+            personasDeLaCita = if (sinLaCita) null else personasDeLaCita,
+            autorizacionDeCuenta = if (restantes.isEmpty()) null else autorizacionDeCuenta,
+            generacionDelPinDeCuenta = generacionDelPinDeCuenta + if (restantes.isEmpty() && items.isNotEmpty()) 1 else 0,
+        )
+    }
 
     /**
      * 🔴 DINERO (D6). Sin «Aplicar descuentos» ([conPermiso] false) y sin un PIN vigente de ESTE descuento (carrito restaurado, otra
@@ -770,6 +776,15 @@ const val VALES_VENTA_CAMBIO_AL_LEER = "La venta cambió mientras se leía el va
 const val VENTA_A_MEDIAS_NO_SE_GUARDA =
     "Esta venta ya tiene un cobro parcial: cobra primero su saldo pendiente. No se puede guardar ni dejar para pagar después."
 
+/** hz:e218a244:D1: lo que ve quien entra con su PIN cuando la persona anterior dejó una venta a medias en «Cobrar». */
+fun ventaGuardadaAlCambiarDePersona(total: String) =
+    "La venta de $total que estaba en «Cobrar» quedó en «Carritos guardados»."
+
+const val VENTA_NO_SE_GUARDO_EN_EL_APARATO = "El aparato no pudo guardarla en su memoria: vuelve a capturarla."
+
+fun ventaNoGuardadaAlCambiarDePersona(total: String, motivo: String) =
+    "La venta de $total que estaba en «Cobrar» no se pudo guardar. $motivo"
+
 /** Lo que el cajero ve al terminar «Pagar después». */
 sealed interface ResultadoPagarDespues {
     data object Creada : ResultadoPagarDespues
@@ -790,6 +805,8 @@ const val AVISO_COBRO_ABIERTO = "Se abrió el cobro: eso no entró a la venta. P
 const val PAGAR_DESPUES_CUPON_SIN_RED = "Sin conexión: el cupón necesita internet. Quita el cupón o espera la conexión para dejar esta cuenta abierta."
 const val PAGAR_DESPUES_PREMIO_SIN_RED = "Sin conexión: el premio de sellos necesita internet. Quita el premio o espera la red."
 const val PAQUETES_NO_PAGAR_DESPUES = "Los paquetes se cobran en el momento: no se pueden dejar para pagar después."
+const val MEMBRESIA_SIN_PERMISO_DE_VENDER = "Tu puesto no puede vender membresías: quítala del carrito o pide a quien pueda que la cobre."
+const val TITULO_MEMBRESIA_SIN_PERMISO = "Sin permiso para vender membresías"
 /** hz:e0b12f00:D2: el «Descuento de la cuenta» deja los productos en $0 y quien cobra no puede dar cortesías. */
 const val CORTESIA_NO_PAGAR_DESPUES =
     "Este descuento deja la cuenta en \$0: es una cortesía. Cóbrala para que un gerente la autorice con su PIN, o quita el descuento."
@@ -1131,9 +1148,52 @@ class CartViewModel @Inject constructor(
     }
 
     /** Un carrito que se va con el cobro abierto no deja la caja «sin reposo» para siempre (bloqueo de pantalla, hz:5e806e4b). */
+    /** hz:e218a244:D1 (Codex r6 #2): un carrito cuya pantalla ya se fue no frena «Cambiar usuario». */
+    @Volatile private var cerrado = false
+
     override fun onCleared() {
+        cerrado = true
         if (cobroAbierto) com.avoqado.pos.bloqueo.PantallaDelPos.cobroAbierto.value = false
         super.onCleared()
+    }
+
+    /**
+     * hz:e218a244:D1: entra OTRA persona con su PIN y la pantalla se rehace para sus permisos, lo que destruye este carrito. La venta
+     * a medias se guarda antes en «Carritos guardados» (como Shopify POS Pro; Odoo la conserva), con la misma copia y las mismas
+     * protecciones que el botón «Guardar carrito» (la tarjeta en duda de hz:83064746:D5 incluida). Lo que ese botón no deja guardar
+     * (cobro parcial, vales con abono…) se dice; antes se perdía sin aviso.
+     */
+    /**
+     * hz:e218a244:D1 (full-testing en la SAMSUNG): lo que impide soltar esta venta ANTES de que alguien teclee su PIN en «Cambiar
+     * usuario». Un cobro parcial no se puede guardar y, tras el relevo, quien entra no tiene de dónde cobrar su saldo: se frena aquí
+     * con el mismo texto del botón «Guardar carrito». null = se puede cambiar (lo demás se guarda solo al entrar otra persona).
+     */
+    fun motivoParaNoCambiarDePersona(): String? {
+        if (cerrado || _cartState.value.isEmpty) return null
+        if (cobroLoImpide(avisar = false)) return "Termina el cobro en curso antes de cambiar de usuario."
+        return bloqueoDeEntrega()
+            ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
+            ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
+            ?: PAGAR_DESPUES_EN_CURSO.takeIf { _pagarDespuesEnCurso.value != null }
+    }
+
+    fun guardarAlEntrarOtraPersona(): String? {
+        val venta = _cartState.value
+        if (venta.isEmpty) return null
+        val total = venta.totalDisplay
+        if (saveCurrentCart()) return ventaGuardadaAlCambiarDePersona(total)
+        return ventaNoGuardadaAlCambiarDePersona(
+            total,
+            "Tenía un cobro en curso: revisa en «Ventas» si se cobró antes de volver a capturarla.".takeIf { cobroLoImpide(avisar = false) }
+                ?: bloqueoDeEntrega()
+                ?: com.avoqado.pos.payment.presentation.VALES_CON_ABONO.takeIf { vaciarBloqueadoPorAbono() }
+                ?: VENTA_A_MEDIAS_NO_SE_GUARDA.takeIf { hayVentaAMedias() }
+                ?: "Se estaba dejando para pagar después: revisa en «Cuentas» si quedó.".takeIf { _pagarDespuesEnCurso.value != null }
+                // Los renglones de vale no se guardan: el vale sigue apartado y se vuelve a escanear.
+                ?: "Trae vales: vuelve a escanearlos.".takeIf { venta.items.any { it.locked } }
+                // Lo único que queda es el disco del aparato (Codex r1 #3 y r2 #3).
+                ?: VENTA_NO_SE_GUARDO_EN_EL_APARATO,
+        )
     }
 
     /**
@@ -4864,27 +4924,13 @@ class CartViewModel @Inject constructor(
             val venueId = secureStorage.venueId ?: return ResultadoPagarDespues.Error("No venue selected")
             val cola = payLaterQueue ?: return ResultadoPagarDespues.Error("No se pudo registrar la venta como pagar después")
 
-            // El MISMO mapeo que usa el cobro (`PaymentFlowViewModel.buildOrderRequest`): una copia olvidada dejaba «pagar
-            // después» cobrando el combo a precio de lista. Descuento: SÓLO el de ORDEN (el server suma los de línea).
-            val request = CreateOrderRequest(
-                items = buildOrderItemRequests(venta.items),
-                subtotal = venta.subtotalCents,
-                discount = venta.orderDiscountCents,
-                tip = 0,
-                total = venta.totalCents,
-                paymentMethod = "PAY_LATER",
-                note = venta.orderNote,
-                splitType = "FULLPAYMENT",
-                couponCode = venta.couponCode,
-                descuentoDelClienteId = venta.descuentoDelClienteQueViaja,
-                autorizacionDelDescuento = venta.autorizacionQueViaja,
-                ventaDelDescuento = venta.ventaDelDescuentoQueViaja,
-                descuentoDeCatalogoId = venta.descuentoDeCatalogoQueViaja,
-                descuentoDeCatalogoPideAprobacion = venta.orderDiscount?.pideAprobacion == true,
-                // f998c8: el motivo del descuento de la cuenta (o la razón de la cortesía de la cuenta), sólo si es del descuento de ahora.
-                orderDiscountReason = venta.motivoDeCuentaQueViaja,
-                orderDiscountReasonComment = venta.comentarioDeCuentaQueViaja,
-            )
+            // El MISMO pedido que el cobro (`pedidoDelAlta`, el de `PaymentFlowViewModel.buildOrderRequest`): una copia aparte dejaba
+            // «pagar después» cobrando el combo a precio de lista, y sin la reserva de la clase, que así no tenía las protecciones de la
+            // cita y su llegada podía abrir otra cuenta con la misma clase (hz:0fd37c8c:D1). La reserva viaja sólo si el carrito sabe cuál
+            // renglón es la clase (Codex r3 #1 y #2): una venta guardada por una versión anterior no lo sabe y se deja sin liga, como antes;
+            // ligada, quitarle la clase dejaría la cuenta de la cita sin ella.
+            val request = venta.copy(reservationId = venta.reservationId.takeIf { venta.productoDeLaCita != null })
+                .pedidoDelAlta(totalCents = venta.totalCents, paymentMethod = "PAY_LATER", splitType = "FULLPAYMENT")
             if (!OrderRepository.hasProductItems(request)) {
                 return ResultadoPagarDespues.Error("No hay productos válidos para crear la orden")
             }
@@ -5020,7 +5066,7 @@ class CartViewModel @Inject constructor(
                 }
                 // Un 401 o un 4xx de la API: ESTA única petición (sin reenvíos, R2-2) no creó la cuenta.
                 is DesenlacePagarDespues.SesionVencida -> ponerASalvo(cola, s, fila, venueId, d.mensaje) ?: noSeGuardo()
-                is DesenlacePagarDespues.Rechazada -> conPreciosDelRechazo(s, d)
+                is DesenlacePagarDespues.Rechazada -> conPreciosDelRechazo(s.also { recordarCitaEnOtraCuenta(it, d) }, d)
                     .let { (corregida, texto) -> ponerASalvo(cola, corregida, fila, venueId, texto) ?: noSeGuardo() }
             }
         } finally {
@@ -5050,6 +5096,7 @@ class CartViewModel @Inject constructor(
             return ResultadoPagarDespues.Error(
                 when (d) {
                     is DesenlacePagarDespues.Rechazada -> {
+                        recordarCitaEnOtraCuenta(s, d)
                         if (d.cambios.isNotEmpty()) {
                             // 🔴 409 de precio: se corrige SIN congelar la venta del carrito (si sigue siendo ella) y se pide el catálogo.
                             _cartState.update {
@@ -5120,7 +5167,9 @@ class CartViewModel @Inject constructor(
         motivo: String,
     ): ResultadoPagarDespues.Error? {
         // D8: con la sucursal del intento, no la de ahora: la respuesta pudo llegar después de cambiar de sucursal.
+        // hz:0fd37c8c:D1 (Codex r2 #2): con el motivo, para que «Carritos guardados» diga por qué volvió.
         val captura = comoCarritoGuardado(s.venta.copy(carritoGuardadoId = fila.carritoGuardadoId), s.cliente.name, s.cliente, venueId)
+            .copy(motivoPagarDespues = motivo)
         val recuperable = cola.cambiar(fila.id) {
             it.copy(estado = com.avoqado.pos.payment.data.PayLaterRow.Estado.RECUPERAR, motivo = motivo, venta = captura)
         }
@@ -5133,6 +5182,31 @@ class CartViewModel @Inject constructor(
         if (!carritoLibrePara(venueId)) return ResultadoPagarDespues.Error(pagarDespuesACarritosGuardados(s.cliente.name))
         val ligada = s.venta.copy(carritoGuardadoId = captura.id, vinoDeCarritoGuardado = true)
         return ResultadoPagarDespues.Error(volverAlCarrito(s, ligada, motivo))
+    }
+
+    /**
+     * hz:0fd37c8c:D1 (Codex r2 #3): la cita que «Pagar después» supo que se cobra en otra cuenta. «¿Vaciar carrito?» la usa como la del
+     * cobro (`PaymentFlowViewModel.citaEnOtraCuenta`): no dice que la clase queda SIN cobro. Sólo cuenta para su misma reserva.
+     */
+    private val _citaEnOtraCuenta = MutableStateFlow<Pair<String, com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta>?>(null)
+
+    /** El aviso, sólo si es de ESTA venta (Codex r3 #3): otra venta con la misma reserva (otra inscripción, un carrito restaurado) no lo hereda. */
+    fun citaEnOtraCuentaDe(venta: CartState): com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta? =
+        _citaEnOtraCuenta.value?.takeIf { it.first == venta.identidadDeVenta }?.second
+
+    /**
+     * El último rechazo DE LA CITA manda (Codex r4): si ya no dice «otra cuenta» (la cancelaron y ahora cambió de personas; el SERVIDOR
+     * sólo contesta eso si la cita no tiene cuenta viva), el aviso viejo se borra. Un rechazo de otra cosa (un extra que ya no existe,
+     * precios) no dice nada de la cita: el aviso se queda (Codex r5).
+     */
+    private fun recordarCitaEnOtraCuenta(s: VentaSeparada, d: DesenlacePagarDespues.Rechazada) {
+        if (!com.avoqado.pos.payment.presentation.PaymentFlowViewModel.esRechazoDeLaCita(d.codigo)) return
+        val reserva = s.venta.reservationId?.takeIf { it.isNotBlank() }
+        _citaEnOtraCuenta.value = if (reserva != null && com.avoqado.pos.payment.presentation.PaymentFlowViewModel.seCobraEnOtraCuenta(d.codigo)) {
+            s.venta.identidadDeVenta to com.avoqado.pos.payment.presentation.PaymentFlowViewModel.CitaEnOtraCuenta(reserva, d.mensaje)
+        } else {
+            null
+        }
     }
 
     /** Vuelve al carrito libre, en la misma sucursal, sin mezclarse con otra (R3-2). */
@@ -5194,6 +5268,14 @@ class CartViewModel @Inject constructor(
     fun bloqueoDeEntrega(): String? = com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.reservas(secureStorage.giftCardRequestsJson)
         .takeIf { rows -> rows.any { it.venueId == secureStorage.venueId } }
         ?.let { com.avoqado.pos.giftcards.domain.TextosDeTarjetas.NO_SE_PUDO_RECUPERAR }
+
+    /**
+     * hz:1c2e2347:D2 (Codex r2): una membresía en el carrito sin `creditPacks:sell` (un carrito guardado por otra persona, o que siguió
+     * tras «Cambiar usuario») no llega al cobro: se cobraría y su entrega (`credit-packs/:packId/sell`) quedaría por revisar.
+     */
+    fun bloqueoPorMembresia(): String? = MEMBRESIA_SIN_PERMISO_DE_VENDER.takeIf {
+        hasCreditPack && !com.avoqado.pos.core.domain.RoleManager(secureStorage).canVenderPaquetes
+    }
 
     fun getCartForPayment(): CartState = _cartState.value
 }

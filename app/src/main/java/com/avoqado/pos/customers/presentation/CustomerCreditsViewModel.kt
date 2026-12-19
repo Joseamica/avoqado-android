@@ -29,9 +29,12 @@ class CustomerCreditsViewModel @Inject constructor(
     private val roleManager: com.avoqado.pos.core.domain.RoleManager,
 ) : ViewModel() {
 
-    /// Role gate for selling/redeeming paid credit packs (WAITER can view a
-    /// customer but must not move their money).
-    val canManageCustomers: Boolean get() = roleManager.canMoverMembresias
+    /** «Vender paquete» y «Usar» siguen el permiso que pide el SERVIDOR en cada llamada (hz:1c2e2347:D2). */
+    val canSell: Boolean get() = roleManager.canVenderPaquetes
+    val canRedeem: Boolean get() = roleManager.canUsarPaquetes
+
+    /** Ver el saldo de la clienta: `creditPacks:read`, lo que pide `GET /mobile/.../credit-balance` (hz:b81d3c03:D3). */
+    val puedeVerSaldo: Boolean get() = roleManager.canVerSaldoDePaquetes
 
     private val _balances = MutableStateFlow<List<CreditPurchaseBalance>>(emptyList())
     val balances: StateFlow<List<CreditPurchaseBalance>> = _balances.asStateFlow()
@@ -106,6 +109,14 @@ class CustomerCreditsViewModel @Inject constructor(
         // Codex r3 #5: la respuesta tardía de la clienta anterior no pinta a la que se abrió después (ni su máximo).
         cargaDelSaldo?.cancel()
         clienteActual = customerId
+        // hz:b81d3c03:D3: sin el permiso, el SERVIDOR contesta 403 y la ficha lo decía como falta de red. Ni se pide.
+        if (!puedeVerSaldo) {
+            _isLoading.value = false
+            _loadError.value = false
+            _balances.value = emptyList()
+            _paquetesEnSuMaximo.value = null
+            return
+        }
         cargaDelSaldo = viewModelScope.launch {
             _isLoading.value = true
             // Lo de la clienta anterior no vale para ésta: mientras carga, no se sabe.

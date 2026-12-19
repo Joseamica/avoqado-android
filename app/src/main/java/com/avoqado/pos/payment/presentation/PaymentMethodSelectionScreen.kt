@@ -193,6 +193,8 @@ fun PaymentMethodSelectionScreen(
         ?.let { pagoMixto?.efectivoDeLaUltimaFila?.invoke() ?: it.montoCents }
     // Codex v5 #8: otra caja pudo cobrar y dejar los pagos listos por encima de lo que se debe: no se finaliza así.
     val sobreasignado = hayPreparados && importePreparado > porPagarCents
+    // hz:0e17ea18:D2: otro cobró de esta cuenta desde que se prepararon estos pagos: se revisa antes de cobrar.
+    val pagosDeOtros = if (preparando && pagoMixto != null) preparacion?.pagosDeOtros(pagoMixto.cuenta.pagos).orEmpty() else emptyList()
     // Sin red sólo se registra UN efectivo que liquida (el motor lo exige): con varias filas, se espera la red.
     val abiertaSinRed = pagoMixto?.abiertaSinRed == true
     val precisaRedParaRegistrar = hayPreparados && (sinRed || abiertaSinRed) &&
@@ -337,7 +339,8 @@ fun PaymentMethodSelectionScreen(
         ?.takeIf { !registrando && metodosHabilitados && terminalDeRevisionDisponible && !hayHojaMixta }
         ?.let { pago -> { if (metodosVigentes) pagoMixto?.onFinalizar?.invoke(pago) } }
     val finalizar = if (preparacion == null) finalizarUltimo else preparacion
-        .takeIf { preparando && !registrando && metodosHabilitados && !hayHojaMixta && hayPreparados && !precisaRedParaRegistrar && !sobreasignado }
+        .takeIf { preparando && !registrando && metodosHabilitados && !hayHojaMixta && hayPreparados && !precisaRedParaRegistrar &&
+            !sobreasignado && pagosDeOtros.isEmpty() }
         ?.let { foto ->
             {
                 if (metodosVigentes) {
@@ -459,11 +462,15 @@ fun PaymentMethodSelectionScreen(
                                 if ((preparacion?.pagos?.size ?: 0) > 1) " · ${abono.forma.etiquetaDePreparado()}" else ""
                         } ?: "Finalizar cobro",
                         avisoDeRegistro = when {
+                            pagosDeOtros.isNotEmpty() -> PaymentFlowViewModel.textoDePagosDeOtros(pagosDeOtros.sumOf { it.montoCents })
                             sobreasignado -> "Los pagos listos suman más de lo que debe la mesa. Corrige o quita uno."
                             precisaRedParaRegistrar && sinRed -> "Conéctate para cobrar estos pagos."
                             // Codex v5 r4: con internet de vuelta, una cuenta abierta sin red se cobra al volver a abrirla.
                             precisaRedParaRegistrar -> "Esta cuenta se abrió sin internet. Vuelve a abrirla desde Mesas para cobrarla."
                             else -> null
+                        },
+                        onSonOtrosPagos = pagosDeOtros.takeIf { it.isNotEmpty() && !registrando }?.let { vistos ->
+                            { pagoMixto.onConfirmarPagosDeOtros(vistos.mapTo(mutableSetOf()) { it.paymentId }) }
                         },
                     )
                 },

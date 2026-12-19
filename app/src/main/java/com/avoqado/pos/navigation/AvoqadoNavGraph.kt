@@ -70,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import com.avoqado.pos.core.util.findActivity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.font.FontWeight
@@ -161,6 +162,7 @@ fun AvoqadoNavGraph(
     }
     val q15HistoryUnavailable by appState.q15HistoryUnavailable.collectAsState()
     val sessionGuardMessage by appState.sessionGuardMessage.collectAsState()
+    val avisoAlCambiarDePersona by appState.avisoAlCambiarDePersona.collectAsState()
     val visibleTabs by appState.visibleTabs.collectAsState()
     val mainNavigation by appState.mainNavigation.collectAsState()
     val isSwitchingContext by appState.venueSwitchState.isSwitching.collectAsState()
@@ -223,6 +225,9 @@ fun AvoqadoNavGraph(
                         reservationIssueCount = reservationIssueCount,
                         q15HistoryUnavailable = q15HistoryUnavailable,
                         onTabsShouldRefresh = { appState.refreshTabsSiCambio() },
+                        anotarCarritoDeCobrar = appState::anotarCarritoDeCobrar,
+                        soltarCarritoDeCobrar = appState::soltarCarritoDeCobrar,
+                        motivoParaNoCambiarUsuario = appState::motivoParaNoCambiarUsuario,
                     )
                 }
             }
@@ -309,6 +314,21 @@ fun AvoqadoNavGraph(
             com.avoqado.pos.designsystem.components.AvoqadoLaunchSplash()
         }
 
+        // hz:e218a244:D1: la venta a medias de la persona anterior quedó en «Carritos guardados» (o no se pudo guardar, y por qué).
+        avisoAlCambiarDePersona?.takeIf { isLoggedIn && !estadoDelCandado.tapada }?.let { aviso ->
+            com.avoqado.pos.designsystem.components.AvoqadoDialog(
+                title = "Venta a medias",
+                description = aviso,
+                onDismiss = appState::cerrarAvisoAlCambiarDePersona,
+                actionButton = {
+                    com.avoqado.pos.designsystem.components.PrimaryButton(
+                        text = "Entendido",
+                        onClick = appState::cerrarAvisoAlCambiarDePersona,
+                        fullWidth = true,
+                    )
+                },
+            ) {}
+        }
         sessionGuardMessage?.takeIf { !(isLoggedIn && estadoDelCandado.tapada) }?.let { message ->
             com.avoqado.pos.designsystem.components.AvoqadoDialog(
                 title = "Sincronización pendiente",
@@ -351,6 +371,10 @@ private fun MainScaffold(
     reservationIssueCount: Int? = null,
     q15HistoryUnavailable:Boolean=false,
     onTabsShouldRefresh: () -> Unit = {},
+    /** hz:e218a244:D1: la pestaña «Cobrar» anota su carrito para que se guarde si entra otra persona; al desmontarse lo suelta. */
+    anotarCarritoDeCobrar: (Any, () -> String?, () -> String?) -> Unit = { _, _, _ -> },
+    soltarCarritoDeCobrar: (Any?) -> Unit = {},
+    motivoParaNoCambiarUsuario: () -> String? = { null },
 ) {
     // Status bar icons: follow theme (light icons on dark, dark icons on light)
     val view = LocalView.current
@@ -575,6 +599,12 @@ private fun MainScaffold(
         pestana(navController, tab.route, cobrando = { cobrandoEn(tab.route) }, contenido = contenido)
     }
     var carritoVivo by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.CartViewModel?>(null) }
+    // hz:e218a244:D1 (Codex r2 #1): esta pantalla se va (otro modo, otra terminal, otra persona): su carrito ya no es el de «Cobrar».
+    // La marca de ESTA pantalla: sobrevive al giro (el carrito también) y cambia con otro modo, terminal o persona (Codex r3 #1, r4 #1).
+    // Girar la tablet recrea la Activity pero el carrito sigue vivo: ahí no se suelta (igual que CheckoutScreen).
+    val pantallaDelCarrito = androidx.compose.runtime.saveable.rememberSaveable { java.util.UUID.randomUUID().toString() }
+    val actividadDelCarrito = LocalContext.current.findActivity()
+    DisposableEffect(Unit) { onDispose { if (actividadDelCarrito?.isChangingConfigurations != true) soltarCarritoDeCobrar(pantallaDelCarrito) } }
     var cuentaConSaldoDeArranque by rememberSaveable { mutableStateOf<String?>(null) }
     androidx.compose.runtime.CompositionLocalProvider(
         com.avoqado.pos.payment.presentation.LocalResultadoDeTarjetas provides ::abrirResultadoDeTarjetas,
@@ -662,7 +692,7 @@ private fun MainScaffold(
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
                         if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito }
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = true, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     pestana(MainTab.TABLES) {
@@ -718,6 +748,7 @@ private fun MainScaffold(
                         onOpenWaitlist = { navController.navigate("waitlist") },
                         onOpenMyClass = { navController.navigate("my-class-now") },
                         onTabsShouldRefresh = onTabsShouldRefresh,
+                        antesDeCambiarUsuario = motivoParaNoCambiarUsuario,
                     )
                 }
                 pestana(MainTab.CALENDAR) {
@@ -1020,7 +1051,7 @@ private fun MainScaffold(
                         val sinVentas = almacenDeTarjetas.avisoSinVentas
                         if (!sinVentas.isNullOrBlank()) return@pestana SucursalSinVentas(sinVentas)
                         val carrito: com.avoqado.pos.pos.presentation.cart.CartViewModel = hiltViewModel()
-                        SideEffect { carritoVivo = carrito }
+                        SideEffect { carritoVivo = carrito; anotarCarritoDeCobrar(pantallaDelCarrito, carrito::guardarAlEntrarOtraPersona, carrito::motivoParaNoCambiarDePersona) } // hz:e218a244:D1
                         CheckoutScreen(isTablet = false, cartViewModel = carrito, roleManager = roleManager, onResultadoDeTarjetas = ::abrirResultadoDeTarjetas)
                     }
                     pestana(MainTab.TABLES) {
@@ -1076,6 +1107,7 @@ private fun MainScaffold(
                         onOpenWaitlist = { navController.navigate("waitlist") },
                         onOpenMyClass = { navController.navigate("my-class-now") },
                         onTabsShouldRefresh = onTabsShouldRefresh,
+                        antesDeCambiarUsuario = motivoParaNoCambiarUsuario,
                     )
                 }
                 pestana(MainTab.CALENDAR) {

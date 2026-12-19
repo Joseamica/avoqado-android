@@ -32,10 +32,9 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import kotlinx.coroutines.delay
 
 /**
@@ -57,6 +56,8 @@ fun AvoqadoSuccessToast(
     onDismiss: () -> Unit,
     subtitle: String? = null,
     durationMs: Long = 1600L,
+    /** Como en [AvoqadoWarningToast]: sólo el de la ronda del mesero deja seguir a la pistola (hz:bddf63f4:D1). */
+    pasajero: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
 
@@ -74,15 +75,7 @@ fun AvoqadoSuccessToast(
     )
 
     BarreraDeAtajos()   // POS de Windows: mientras el aviso está encima, F12/F3/F5… esperan
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false,
-        ),
-    ) {
-        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
+    VentanaDeAviso(pasajero = pasajero, alCerrar = onDismiss) {
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)

@@ -589,8 +589,21 @@ class PagarDespuesFilaTest {
 
         // D1 (full-testing en la SAMSUNG, 31-oct): en la MISMA pasada, no hasta la siguiente (reabrir, reconectar o 15 min).
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")),
+            guardados.savedCarts.value)
         coVerify(exactly = 1) { ordenes.cerrarLlaveDePagarDespues("venue-A", "pay-later:1") }
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 la venta que vuelve a Carritos guardados dice por que no se dejo para despues`() = runTest {
+        val (q, guardados) = colaConGuardados()
+        q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))
+        responde(400, """{"message":"Esta cita ya tiene su cuenta RES-1: cóbrala ahí.","code":"RESERVATION_ORDER_EXISTS"}""")
+        cierra(200, """{"success":true,"released":true}""")
+
+        q.drenar()
+
+        assertEquals("Esta cita ya tiene su cuenta RES-1: cóbrala ahí.", guardados.savedCarts.value.single().motivoPagarDespues)
     }
 
     @Test
@@ -673,7 +686,7 @@ class PagarDespuesFilaTest {
         copias.discoSano = true
         q.mantenimientoLocal()
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test
@@ -693,7 +706,7 @@ class PagarDespuesFilaTest {
         every { storage.venueId } returns "venue-A"
         q.mantenimientoLocal()
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test
@@ -706,7 +719,7 @@ class PagarDespuesFilaTest {
         assertTrue(q.reintentar("pay-later:1") is DesenlacePagarDespues.Rechazada)
 
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test

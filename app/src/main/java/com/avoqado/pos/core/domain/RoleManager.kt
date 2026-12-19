@@ -206,18 +206,22 @@ class RoleManager internal constructor(
      * hz:a3cf9914:D28 (4c, founder 15-dic «A»): lo que el dueño marca es lo que el POS hace. De fábrica lo traen mesero, cajero,
      * recepción y de gerente para arriba («sin esto la venta queda anónima», 16-ago); antes la pantalla se lo escondía a los
      * tres primeros aunque el SERVIDOR los dejaba. Sin lista (sesión anterior al campo), por puesto como antes (MANAGER+).
-     * Editar es [canEditCustomers] (`customers:update`); vender o usar membresías, [canMoverMembresias].
+     * Editar es [canEditCustomers] (`customers:update`); vender o usar membresías, [canVenderPaquetes] y [canUsarPaquetes].
      */
     val canManageCustomers: Boolean
         get() = porLista(listOf("customers:create"), antes = MANAGER_UP)
 
     /**
-     * Vender o usar las membresías (paquetes de créditos) de un cliente desde su ficha. Se queda por puesto (MANAGER+), igual que
-     * hasta 4c: el founder sólo movió «Crear cliente» al permiso, y estos botones todavía no siguen `creditPacks:sell`/`redeem`
-     * (hallazgo aparte en el pizarrón, hz:a3cf9914:D28).
+     * «Vender paquete» en la ficha del cliente: `creditPacks:sell`, lo que pide `POST /mobile/.../credit-packs/:packId/sell`.
+     * hz:1c2e2347:D2: de fábrica lo traen mesero y cajero (founder, 16-ago: «el mostrador vende y canjea paquetes»); antes la app
+     * lo dejaba sólo a gerente para arriba. Sin lista (sesión anterior al campo), por puesto como antes (MANAGER+).
      */
-    val canMoverMembresias: Boolean
-        get() = role in MANAGER_UP
+    val canVenderPaquetes: Boolean
+        get() = porLista(listOf("creditPacks:sell"), antes = MANAGER_UP)
+
+    /** «Usar» una clase o sesión ya pagada de la ficha del cliente: `creditPacks:redeem` (`POST /mobile/.../credit-balances/:id/redeem`). */
+    val canUsarPaquetes: Boolean
+        get() = porLista(listOf("creditPacks:redeem"), antes = MANAGER_UP)
 
     /**
      * Editar cliente — espejo de `customers:update` (`PUT /mobile/venues/:id/customers/:customerId`, 26-oct-2026).
@@ -533,9 +537,17 @@ class RoleManager internal constructor(
     val canApproveDiscounts: Boolean
         get() = hasVenuePermission("tpv-orders:discount", fallbackRoles = MANAGER_UP)
 
-    /** Membership tiles are optional and must not trigger a forbidden request. */
+    /** Membership tiles are optional and must not trigger a forbidden request. Sin lista guardada: no (abre la VENTA; Codex r2 de D3). */
     val canReadCreditPacks: Boolean
         get() = hasVenuePermission("creditPacks:read")
+
+    /**
+     * Sólo VER el saldo de membresías de una clienta (ficha y carrito): `creditPacks:read` (`GET /mobile/.../credit-balance`). Sin
+     * lista (sesión anterior al campo) decide el puesto que lo trae de fábrica en el SERVIDOR: mesero, cajero y de gerente para
+     * arriba (hz:b81d3c03:D3, Codex r1 #1). No abre ninguna venta: para vender sigue [canReadCreditPacks] + [canVenderPaquetes].
+     */
+    val canVerSaldoDePaquetes: Boolean
+        get() = porLista(listOf("creditPacks:read"), antes = setOf("WAITER", "CASHIER") + MANAGER_UP)
 
     /**
      * hz:5fad4f26:D7: leer el menú — espejo EXACTO de `menu:read`, lo que el SERVIDOR pide en `GET /mobile/venues/:venueId/products`

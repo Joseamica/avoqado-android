@@ -470,7 +470,7 @@ private fun PackCard(
         // La vigencia va primero para que nunca se corte; el detalle, a lo más 2 renglones (Codex r1 #19: una descripción larga
         // se llevaba la altura). Codex r3 #39: el paquete ELEGIDO enseña su detalle completo (dos iguales se distinguen por él).
         Text(
-            listOfNotNull(vigenciaTexto(pack.validityDays), pack.detail).joinToString(" · "),
+            listOfNotNull(vigenciaTexto(pack.validityDays, pack.startsOnFirstClass == true), pack.detail).joinToString(" · "),
             fontSize = letraDetalle,
             lineHeight = letraDetalle * 1.25f,
             maxLines = if (selected) Int.MAX_VALUE else 2,

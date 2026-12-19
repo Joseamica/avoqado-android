@@ -312,6 +312,8 @@ internal fun SaldoDeMesa(
     saldoDeLaMesaCents: Int? = null,
     textoAccion: String = "Finalizar cobro",
     avisoDeRegistro: String? = null,
+    /** hz:0e17ea18:D2: «Son otros pagos», cuando otro cobró de la cuenta desde que se prepararon estos pagos. */
+    onSonOtrosPagos: (() -> Unit)? = null,
 ) {
     val espacio = AvoqadoTheme.spacing
     // Un destello verde cuando baja, para que se note que el pago agregado ya cuenta.
@@ -348,6 +350,13 @@ internal fun SaldoDeMesa(
             )
         }
         avisoDeRegistro?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+        onSonOtrosPagos?.let { alRevisar ->
+            androidx.compose.material3.OutlinedButton(
+                onClick = alRevisar,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).sinTeclasDeClic(LocalEsEscritorio.current),
+                shape = RoundedCornerShape(50),
+            ) { Text("Son otros pagos", style = MaterialTheme.typography.titleSmall) }
+        }
         if (!saldoPorConfirmar) Button(
             onClick = { finalizar?.invoke() },
             enabled = finalizar != null,
@@ -999,6 +1008,8 @@ class PagoMixtoVisible(
     val onRegistrarPreparados: (PreparacionDeMesa) -> Unit = {},
     val onVerRegistrado: (String) -> Unit = {},
     val onRegistrarAbono: (PreparacionDeMesa, Long) -> Unit = { _, _ -> },
+    /** hz:0e17ea18:D2: «Son otros pagos», con los pagos de otros que se ven en pantalla. */
+    val onConfirmarPagosDeOtros: (Set<String>) -> Unit = {},
     val efectivoParaPreparar: (Int) -> Int = { it },
     /** Codex v5 #5: lo que se pide en efectivo para la última fila ya preparada, con el reparto del registro. */
     val efectivoDeLaUltimaFila: () -> Int? = { null },

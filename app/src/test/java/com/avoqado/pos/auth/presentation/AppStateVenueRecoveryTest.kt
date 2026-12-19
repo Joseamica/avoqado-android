@@ -318,6 +318,103 @@ class AppStateVenueRecoveryTest {
         rehecha("se activaron las reservas") { reservas = true }
     }
 
+    // ── hz:e218a244:D1: si entra OTRA persona, la venta a medias se guarda ANTES de rehacer la pantalla (que destruye el carrito). ──
+
+    @Test
+    fun `D1 otra persona guarda la venta antes de rehacer y avisa, tu propio PIN y otra sucursal no`() = runTest {
+        var persona = "ana"
+        var sucursal = "venue-1"
+        val guardadas = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = {
+                every { userId } answers { persona }
+                every { venueId } answers { sucursal }
+            },
+        )
+        advanceUntilIdle()
+        val aviso = "La venta de $115.00 que estaba en «Cobrar» quedó en «Carritos guardados»."
+        // Lo que hace la pestaña «Cobrar» al pintarse. La llave todavía no cambia cuando se guarda: el carrito sigue vivo.
+        fun anotar() = appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "${persona}@${appState.mainNavigation.value.contentKey}"; aviso })
+        anotar()
+        val deAna = appState.mainNavigation.value.contentKey
+
+        appState.refreshTabsSiCambio() // Ana pone su propio PIN
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+
+        persona = "luis"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(listOf("luis@$deAna"), guardadas)
+        assertEquals(aviso, appState.avisoAlCambiarDePersona.value)
+        org.junit.Assert.assertNotEquals(deAna, appState.mainNavigation.value.contentKey)
+
+        // Codex r2 #2: el segundo refresco del candado (misma persona, otros permisos) no borra el aviso que no ha visto.
+        appState.refreshTabs()
+        advanceUntilIdle()
+        assertEquals(aviso, appState.avisoAlCambiarDePersona.value)
+
+        // Codex r1 #1: el carrito anotado era el de la pantalla que se fue; si la nueva no pinta «Cobrar», no hay qué guardar.
+        // Codex r1 #2: el aviso es sólo de ese relevo: el siguiente lo quita (o pone el suyo).
+        persona = "eva"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(1, guardadas.size)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+
+        // Otra persona Y otra sucursal: la venta se termina a propósito (su cliente es de la sucursal anterior), no se guarda aquí.
+        anotar()
+        persona = "rosa"
+        sucursal = "venue-2"
+        appState.refreshTabsSiCambio()
+        advanceUntilIdle()
+        assertEquals(1, guardadas.size)
+    }
+
+    @Test
+    fun `D1 un inicio de sesion olvida el carrito y el aviso de la sesion anterior`() = runTest {
+        var persona = "ana"
+        val guardadas = mutableListOf<String>()
+        val appState = createAppState(
+            true, {}, {}, {}, onOutboxStart = {},
+            configurarSesion = { every { userId } answers { persona } },
+        )
+        advanceUntilIdle()
+        appState.anotarCarritoDeCobrar(Any(), guardar = { guardadas += "vieja"; "aviso viejo" })
+
+        persona = "luis"
+        appState.onLoginSuccess()
+        advanceUntilIdle()
+
+        assertEquals(emptyList<String>(), guardadas)
+        assertEquals(null, appState.carritoDeCobrar)
+        assertEquals(null, appState.avisoAlCambiarDePersona.value)
+    }
+
+    @Test
+    fun `D1 la pantalla que se desmonta suelta su carrito y nunca el de la pantalla nueva`() = runTest {
+        val appState = createAppState(true, {}, {}, {}, onOutboxStart = {})
+        advanceUntilIdle()
+        val vieja = Any()
+        val nueva = Any()
+        appState.anotarCarritoDeCobrar(vieja, guardar = { "vieja" })
+        appState.anotarCarritoDeCobrar(nueva, guardar = { "nueva" })
+
+        appState.soltarCarritoDeCobrar(vieja) // la pantalla vieja se desmonta después de que la nueva anotó el suyo
+        assertEquals(nueva, appState.carritoDeCobrar?.first)
+
+        appState.soltarCarritoDeCobrar(nueva) // cambio de modo: la pantalla se va sin rehacer por refreshTabs (Codex r2 #1)
+        assertEquals(null, appState.carritoDeCobrar)
+
+        // Lo que frena «Cambiar usuario» viene del carrito anotado; sin carrito, nada.
+        appState.anotarCarritoDeCobrar(nueva, { null }, { "cobro parcial" })
+        assertEquals("cobro parcial", appState.motivoParaNoCambiarUsuario())
+        appState.soltarCarritoDeCobrar(nueva)
+        assertEquals(null, appState.motivoParaNoCambiarUsuario())
+    }
+
     @Test
     fun `una sesion que se cierra no rehace la pantalla`() = runTest {
         var dentro = true

@@ -37,4 +37,15 @@ class KioskCodigoTest {
         assertEquals("Sin vencimiento", vigenciaTexto(null))
         assertEquals("Sofía", primerNombre("Sofía P."))
     }
+
+    /** hz:79185340:D6: un paquete que empieza a contar en la primera clase lo dice así; los tres de hoy no cambian. */
+    @Test fun vigenciaDesdeLaPrimeraClase() {
+        assertEquals("30 días desde tu primera clase", vigenciaTexto(30, true))
+        assertEquals("1 día desde tu primera clase", vigenciaTexto(1, true))
+        assertEquals("Vigencia: 30 días", vigenciaTexto(30, false))
+        assertEquals("Vigencia: 1 día", vigenciaTexto(1, false))
+        assertEquals("Sin vencimiento", vigenciaTexto(null, false))
+        // Sin días no hay nada que contar: el interruptor sólo existe con días (SERVIDOR), así que se queda lo de hoy.
+        assertEquals("Sin vencimiento", vigenciaTexto(null, true))
+    }
 }

@@ -395,6 +395,7 @@ fun PaymentFlowScreen(
             onRegistrarAbono = { foto, numero ->
                 if (foto == preparacion && puedeEditarPreparacion(fase)) viewModel.registrarPreparadosDeMesa(foto, numero)
             },
+            onConfirmarPagosDeOtros = { vistos -> if (puedeEditarPreparacion(fase)) viewModel.confirmarPagosDeOtros(vistos) },
             efectivoParaPreparar = { monto -> viewModel.efectivoParaPrepararDeMesa(monto).first },
             efectivoDeLaUltimaFila = { viewModel.efectivoDeLaUltimaFilaDeMesa() },
             efectivoAlEditarFila = { numero, monto -> viewModel.efectivoAlEditarFilaDeMesa(numero, monto) },

@@ -143,6 +143,9 @@ fun CheckoutScreen(
     onResultadoDeTarjetas: (String) -> Unit = {},
 ) {
     val creditsViewModel: com.avoqado.pos.customers.presentation.CustomerCreditsViewModel = hiltViewModel()
+    // Las membresías del catálogo salen sólo a quien puede leerlas Y venderlas: venderla en el carrito cobra y después llama al
+    // mismo `credit-packs/:packId/sell` (`creditPacks:sell`); sin él se cobraba y la entrega quedaba por revisar (hz:1c2e2347:D2).
+    val vendeMembresias = roleManager?.let { it.canReadCreditPacks && it.canVenderPaquetes } == true
     // Membresías cobradas que NO se entregaron: dinero adentro sin su
     // contraparte. Se avisa aquí, en el mostrador, no sólo en el log.
     val membresiasSinEntregar by creditsViewModel.undeliveredGrants.collectAsState()
@@ -344,6 +347,7 @@ fun CheckoutScreen(
     }
     // D13: el choque con otra reserva ya no tira la clase: queda en «Clase pendiente» (`ClasePendiente`).
     var selectedProduct by remember { mutableStateOf<Product?>(null) }
+    var fichaAMedias by remember { mutableStateOf(false) }   // la nota, la cortesía o el motivo de esa ficha, a medio escribir
     // Venta por peso (báscula): producto por peso pendiente de capturar peso.
     // D7: cada apertura de la captura de peso lleva su número ([CapturaDePeso]).
     var capturaDePeso by remember { mutableStateOf<CapturaDePeso?>(null) }
@@ -694,6 +698,13 @@ fun CheckoutScreen(
             savedCartError = it
             return
         }
+        // hz:1c2e2347:D2 (Codex r3): la membresía sin permiso de vender se revisa DESPUÉS de la duda del cobro anterior y de
+        // «Esta venta ya se cobró»: una venta ya pagada se dice primero, nunca «pide a quien pueda que la cobre».
+        if (!isTablePaying) cartViewModel.bloqueoPorMembresia()?.let {
+            tituloDelAviso = com.avoqado.pos.pos.presentation.cart.TITULO_MEMBRESIA_SIN_PERMISO
+            savedCartError = it
+            return
+        }
         if (!cartViewModel.prepararCobroDelCarritoGuardado()) {
             savedCartError = "No se pudo preparar el cobro del carrito guardado. Intenta de nuevo."
             return
@@ -969,7 +980,7 @@ fun CheckoutScreen(
                                                 abrirCapturaDePeso,
                                             )
                                         },
-                                        onPackTap = if (roleManager?.canReadCreditPacks == true) {
+                                        onPackTap = if (vendeMembresias) {
                                             { cartViewModel.addCreditPack(it) }
                                         } else {
                                             null
@@ -1168,6 +1179,7 @@ fun CheckoutScreen(
                             }
                         } else null,
                         onDismiss = { showSearch = false },
+                        llevas = cartState.takeIf { !it.isEmpty }?.let { "Carrito (${it.itemCount})" },
                     )
                 } else {
                     // Search bar
@@ -1235,7 +1247,7 @@ fun CheckoutScreen(
                                             abrirCapturaDePeso,
                                         )
                                     },
-                                    onPackTap = { cartViewModel.addCreditPack(it) },
+                                    onPackTap = if (vendeMembresias) ({ cartViewModel.addCreditPack(it) }) else null,
                                     menuCategoryIds = categoriasDeLaCuadricula,
                                     onVerTodo = if (categoriasDeLaCuadricula != null) ({ verTodo = true }) else null,
                                     tileSize = tamanoTiles,
@@ -1320,6 +1332,7 @@ fun CheckoutScreen(
                 selectedProduct = null
             },
             onDismiss = { selectedProduct = null },
+            aMedias = { fichaAMedias = it },
             // Encargo 1afe04: se lee al abrir el producto (otra persona pudo entrar con su PIN).
             ajusteDePrecio = remember(product.id) { cartViewModel.accesoAlAjusteDePrecio() },
             // En el teléfono la ficha es otra ventana: sin esto, la pistola no llegaba con ella abierta (D5).
@@ -1764,6 +1777,7 @@ fun CheckoutScreen(
     val manejarLectura: (String, String?) -> Unit = manejar@{ barcode, lecturaUs ->
         if (com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@manejar
         if (!codigoEntraALaVenta(cobroAbierto = revisionDelCobroAnterior != null || showPaymentFlow || cartViewModel.cobroAbierto || aperturaDeTarjetas != null, emitiendoVale = areaOperationsState.issuing)) return@manejar
+        if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha = false)) return@manejar
         showBarcodeScanner = false
         checkoutScope.launch {
             val entra = {
@@ -1794,11 +1808,13 @@ fun CheckoutScreen(
             if (result is ScannedBarcodeResult.YaSeEstaLeyendo) return@launch
             // La consulta pudo tardar (red): si mientras tanto se abrió el cobro, no se aplica (pendientes, Codex r1 #2).
             if (!entra() || com.avoqado.pos.giftcards.domain.LectorParaTarjetas.abierta.value) return@launch
+            if (!disparoEntraConPanel(showCustomersSheet || showCreateProduct, result is ScannedBarcodeResult.ProductFound || result is ScannedBarcodeResult.WeightedProductFound)) return@launch
             // Una hoja abierta (la ficha cuando es hoja —teléfono o ventana angosta— y la de tallas) va encima de toda la caja:
             // lo que abra este código (la consulta de saldo y su cobro, «Crear nuevo», el peso, un aviso) quedaría DETRÁS, con su
             // «Agregar» vivo (D5/D6, Codex r1 #1 y r2). Se cierran aquí, al APLICAR el código: uno que el cobro descartó arriba no
             // cierra nada. Sólo un producto que abre la ficha la deja: cambia a él, o sigue igual si es el mismo (D3).
             val abreLaFicha = result is ScannedBarcodeResult.ProductFound && !result.product.soldByWeight && result.product.hasModifiers
+            if (borraLoEscrito(fichaAMedias, isTablet, abreLaFicha)) return@launch
             // La tarjeta de un cliente leída antes de que el cajero eligiera otro no se aplica (abajo): no cierra nada (Codex r3 #1).
             val seAplica = result !is ScannedBarcodeResult.CustomerCardFound || tarjetaSigueVigente()
             if (seAplica) {
@@ -2169,6 +2185,7 @@ fun CheckoutScreen(
             message = "Producto sin existencias",
             subtitle = aviso,
             onDismiss = cartViewModel::consumeStockWarning,
+            pasajero = true,   // sale por la pistola: el siguiente disparo entra (hz:bddf63f4:D1)
         )
     }
 
@@ -2952,7 +2969,7 @@ fun CheckoutScreen(
     } else if (showClearCartConfirm) {
         AvoqadoDialog(
             title = "¿Vaciar carrito?",
-            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta),
+            description = textoDeVaciarCarrito(cartState.reservationId, citaEnOtraCuenta?.takeIf { it.reservationId == cartState.reservationId } ?: cartViewModel.citaEnOtraCuentaDe(cartState)),
             onDismiss = { showClearCartConfirm = false },
             actionButton = {
                 PrimaryButton(text = "Vaciar", onClick = {
@@ -3828,6 +3845,20 @@ private fun AvisoBuscandoCliente() {
 }
 
 internal fun codigoEntraALaVenta(cobroAbierto: Boolean, emitiendoVale: Boolean): Boolean = !cobroAbierto && !emitiendoVale
+
+/**
+ * hz:bddf63f4:D1 (Codex r3 #4): con «Clientes» o «Crear producto» encima, un disparo no le agrega un PRODUCTO a la venta de atrás: la cajera
+ * no vería qué entró, como en la cuenta de la mesa. Lo demás sigue como antes, con su aviso (r4 #3 y #4): la tarjeta del cliente y su «Sin
+ * conexión», el vale (ya quedó apartado al leerlo) y su «¡Vale agregado!», «Producto no encontrado». PURA.
+ */
+internal fun disparoEntraConPanel(panelEncima: Boolean, esProducto: Boolean): Boolean = !panelEncima || !esProducto
+
+/**
+ * hz:bddf63f4:D1: con la nota, la cortesía o el motivo de la ficha a medio escribir, este disparo los borraría: en el teléfono la ficha
+ * tapa la caja y se cierra; en tableta la cambia otro producto con opciones. No entra, como en la cuenta de la mesa. PURA.
+ */
+internal fun borraLoEscrito(fichaAMedias: Boolean, isTablet: Boolean, abreLaFicha: Boolean): Boolean =
+    fichaAMedias && (!isTablet || abreLaFicha)
 
 /** hz:797e1cc9:D2: de quién es el premio que la cajera tocó, en qué venta estaba y qué contestó el SERVIDOR (null = leyendo). */
 internal data class PremioTocado(
