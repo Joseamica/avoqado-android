@@ -129,7 +129,8 @@ class CustomersRepository @Inject constructor(
                 Result.success(
                     PaginaDeClientes(
                         clientes = vigentes,
-                        total = decoded.totalDelServidor,
+                        // Lo que no se pinta tampoco se cuenta: nunca «0 de 1» con la lista vacía (Codex r3 H8).
+                        total = decoded.totalDelServidor?.let { it - (decoded.data.size - vigentes.size) },
                         busquedaTopada = decoded.meta?.searchCapped == true,
                     ),
                 )

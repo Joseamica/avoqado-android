@@ -345,13 +345,19 @@ class CustomersRepositoryHttpTest {
         server.enqueue(MockResponse().setResponseCode(409).setBody("""{"message":"Este cliente fue eliminado.","code":"CUSTOMER_DELETED"}"""))
 
         var pintada: List<String>? = null
-        val tardia = launch(Dispatchers.Default) { pintada = repository.fetchCustomers().getOrThrow().map { it.id } }
+        var total: Int? = -1
+        val tardia = launch(Dispatchers.Default) {
+            val pagina = repository.buscarClientes().getOrThrow()
+            pintada = pagina.clientes.map { it.id }
+            total = pagina.total
+        }
         server.takeRequest()
         repository.updateCustomer(Customer(id = "ana", firstName = "Ana"), UpdateCustomerRequest(firstName = "Anita"))
         tardia.join()
 
         assertEquals(emptyList<String>(), repository.clientesGuardados().map { it.id })
         assertEquals("tampoco la pinta (Codex r2 H5)", emptyList<String>(), pintada)
+        assertEquals("ni la cuenta (Codex r3 H8)", 0, total)
     }
 
     // Codex r1 H5: una respuesta vieja que llega mientras otra búsqueda completa va en camino no la protege de olvidarse.

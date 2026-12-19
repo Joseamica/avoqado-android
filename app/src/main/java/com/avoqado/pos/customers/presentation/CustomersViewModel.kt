@@ -445,6 +445,9 @@ class CustomersViewModel @Inject constructor(
             if ((resultado.exceptionOrNull() as? RechazoAlEditarCliente)?.yaNoExiste == true) {
                 _customers.value = _customers.value.filterNot { it.id == original.id }
                 _clienteEliminado.value = original.id
+                // «50 de 51» ya no es cierto: se vuelve a pedir, como tras guardar (Codex r3 H8).
+                _avisoDeMasResultados.value = null
+                fetchCustomers()
             }
             resultado.onSuccess { actualizado ->
                 // El cambio YA está en el servidor: la lista lo refleja aunque el formulario ya sea otro, y se vuelve a
