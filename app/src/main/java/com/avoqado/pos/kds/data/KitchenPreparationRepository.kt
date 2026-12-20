@@ -8,6 +8,7 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.kds.domain.*
 import kotlinx.coroutines.CancellationException
@@ -46,6 +47,26 @@ class KitchenPreparationRepository @Inject constructor(
     private suspend fun <T> atomic(block: suspend () -> T): T =
         if (database == null) block() else database.withTransaction { block() }
 
+    // Planes libres B3 (Codex b3 r1 #1): el plan que de verdad trae la pantalla de cocina, no un «Pro» fijo. Si ningún plan la trae, el
+    // 403 sigue diciendo que falta el acceso a las comandas (Codex b3 r2 #1: la función puede venir suelta y faltar el permiso).
+    private fun requierePlan(conAcceso: Boolean = false): String {
+        val plan = PlanManager(storage).requiredTierLabel("KITCHEN_DISPLAY") ?: "Pro"
+        return when {
+            plan != PlanManager.NINGUN_PLAN -> "La preparación por producto requiere $plan" + if (conAcceso) " y acceso a las comandas." else "."
+            conAcceso -> "La preparación por producto necesita acceso a las comandas."
+            else -> "La preparación por producto no se incluye en los planes."
+        }
+    }
+    // Codex b3 r3 #1: la lista contesta 403 por el PLAN (el candado de funciones manda `featureCode`) o por el PERMISO (no lo manda).
+    // Un cuerpo que no se entiende conserva el aviso con los dos motivos.
+    // Codex b3 r4 #1: y el candado del propio servicio (`FEATURE_ACCESS_REQUIRED`, sin `featureCode`) también es el plan.
+    private fun avisoDel403(body: String): String = when (runCatching {
+        json.parseToJsonElement(body).jsonObject.let { "featureCode" in it || it["code"]?.jsonPrimitive?.contentOrNull == "FEATURE_ACCESS_REQUIRED" }
+    }.getOrNull()) {
+        true -> requierePlan()
+        false -> "La preparación por producto necesita acceso a las comandas."
+        null -> requierePlan(conAcceso = true)
+    }
     private fun rowKey(venueId: String, line: PreparationLine) = "preparation:$venueId:${line.stableKey}"
     private fun cached(venueId: String, value: PreparationLocalLine) = CachedPayloadEntity(
         rowKey(venueId, value.base), venueId, json.encodeToString(PreparationLocalLine.serializer(), value), System.currentTimeMillis())
@@ -86,12 +107,12 @@ class KitchenPreparationRepository @Inject constructor(
                 if (code == 404 || code == 403) {
                     _capabilities.value = PreparationCapabilities()
                     _notice.value = if (code == 404) "El servidor necesita actualizarse para usar preparación por producto."
-                        else "La preparación por producto requiere Pro y acceso a las comandas."
+                        else requierePlan(conAcceso = true)
                 } else {
                     check(code in 200..299) { "No se pudo verificar preparación" }
                     val capability = json.decodeFromString<PreparationCapabilitiesResponse>(body).data
                     _capabilities.value = if (capability.version == 1) capability else PreparationCapabilities()
-                    _notice.value = if (!capability.enabled) "La preparación por producto requiere Pro." else null
+                    _notice.value = if (!capability.enabled) requierePlan() else null
                 }
                 cache.upsert(CachedPayloadEntity("preparation_capabilities:$venueId", venueId,
                     json.encodeToString(PreparationCapabilities.serializer(), _capabilities.value), System.currentTimeMillis()))
@@ -252,7 +273,7 @@ class KitchenPreparationRepository @Inject constructor(
             val (code, body) = get("venues/$venueId/kds/preparation?$suffix")
             if (code !in 200..299) throw PreparationRequestException(code, when (code) {
                 401 -> "Tu sesión necesita validarse para sincronizar. Lo guardado se conserva."
-                403 -> "La preparación por producto requiere Pro y acceso a las comandas."
+                403 -> avisoDel403(body)
                 else -> "No se pudieron cargar los productos"
             })
             check(storage.venueId == venueId) { "Cambió la sucursal" }
