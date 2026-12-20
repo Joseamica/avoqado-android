@@ -290,12 +290,15 @@ fun CheckoutScreen(
     // que un upgrade de plan o un cambio de permisos a media sesión se recogen en
     // el siguiente refresco en vez de quedarse congelados hasta reiniciar la app.
     // (El juez sigue siendo el server al aplicar; esto sólo decide qué se pinta.)
-    val promosPlanPermitido = remember(promociones, estadoPromociones) {
+    // Y la revisión de la foto del plan (planes libres B3, Codex b3 r2 #2): «Cobrar» se queda abierta todo el turno y las promociones
+    // sólo se recargan al entrar; sin ella, una oferta nueva seguía nombrando el plan viejo hasta reiniciar.
+    val revisionDelPlan = promotionsViewModel.revisionDelPlan
+    val promosPlanPermitido = remember(promociones, estadoPromociones, revisionDelPlan) {
         promotionsViewModel.planPermitido
     }
-    val promosPlanRequerido = remember(promociones, estadoPromociones) { promotionsViewModel.planRequerido }
-    val promosTierRequerido = remember(promociones, estadoPromociones) { promotionsViewModel.tierRequerido }
-    val promosPuedeAplicar = remember(promociones, estadoPromociones) {
+    val promosPlanRequerido = remember(promociones, estadoPromociones, revisionDelPlan) { promotionsViewModel.planRequerido }
+    val promosTierRequerido = remember(promociones, estadoPromociones, revisionDelPlan) { promotionsViewModel.tierRequerido }
+    val promosPuedeAplicar = remember(promociones, estadoPromociones, revisionDelPlan) {
         promotionsViewModel.puedeAplicar
     }
     // Al tocar una promoción: si algún grupo tiene más de una opción se abre la

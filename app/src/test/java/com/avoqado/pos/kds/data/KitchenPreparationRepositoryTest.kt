@@ -264,6 +264,14 @@ class KitchenPreparationRepositoryTest {
         every { storage.planSnapshot } returns null
         repo.refreshCapabilities("v1")
         assertEquals("La preparación por producto requiere Pro y acceso a las comandas.", repo.notice.value)
+        // Codex b3 r2 #1: si ningún plan la trae (función concedida suelta), el 403 sigue diciendo que falta el acceso a las comandas.
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "NONE"))
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto necesita acceso a las comandas.", repo.notice.value)
+        responde(200, """{"data":{"version":1,"enabled":false}}""")
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto no se incluye en los planes.", repo.notice.value)
     }
 
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)

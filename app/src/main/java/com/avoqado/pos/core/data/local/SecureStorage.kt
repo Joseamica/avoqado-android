@@ -324,6 +324,10 @@ class SecureStorage @Inject constructor(
 
     private val planRevision = mutableIntStateOf(0)
 
+    /** Sube cada vez que cambia la foto del plan guardada (leerla dentro de un Composable lo vuelve a pintar). */
+    val revisionDelPlan: Int
+        get() = planRevision.intValue
+
     val planSnapshot: PlanSnapshot?
         get() {
             // Track reads from Composables, including gates accessed through ViewModel getters.

@@ -503,6 +503,13 @@ class PlanManagerTest {
         assertEquals("Premium", planManager.requiredTierLabel("CFDI"))
     }
 
+    // Codex b3 r2 #2: «Cobrar» memoriza el candado de Promociones; la revisión de la foto es su llave para no quedarse con el plan viejo.
+    @Test fun `la revision del plan es la de la foto guardada`() {
+        every { secureStorage.revisionDelPlan } returnsMany listOf(3, 4)
+        assertEquals(3, planManager.revision)
+        assertEquals(4, planManager.revision)
+    }
+
     @Test fun `la foto lee el plan nuevo como lo manda el SERVIDOR y una vieja sin el`() {
         val json = Json { ignoreUnknownKeys = true }
         // El JSON literal de `getVenuePlanInfo` (A7) con una v2 vigente. Un `rango` fuera de `Int` no la tumba (Codex b3 r1 #3).

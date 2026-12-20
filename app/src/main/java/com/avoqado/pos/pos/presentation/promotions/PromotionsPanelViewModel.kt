@@ -70,6 +70,10 @@ class PromotionsPanelViewModel @Inject constructor(
     /** El plan que trae las promociones, con el nombre que manda el servidor (o «No se incluye en los planes»). */
     val planRequerido: String
         get() = planManager.requiredTierLabel("PROMOTIONS") ?: "Pro"
+
+    /** Cambia cuando llega otra foto del plan: llave de lo que «Cobrar» memoriza del candado. */
+    val revisionDelPlan: Int
+        get() = planManager.revision
     val tierRequerido: PlanTier?
         get() = planManager.requiredTier("PROMOTIONS")
 

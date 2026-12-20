@@ -94,6 +94,10 @@ class PlanManager @Inject constructor(
     val tier: PlanTier?
         get() = PlanTier.fromStorage(secureStorage.planTier)
 
+    /** La revisión de la foto del plan: llave de lo que memoriza un candado (Codex b3 r2 #2, «Cobrar»). */
+    val revision: Int
+        get() = secureStorage.revisionDelPlan
+
     /** Grandfathered legacy or demo venues bypass ALL gates and badges. */
     val isExempt: Boolean
         get() = secureStorage.planExempt
