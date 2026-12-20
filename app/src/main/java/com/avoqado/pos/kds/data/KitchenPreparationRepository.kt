@@ -59,7 +59,10 @@ class KitchenPreparationRepository @Inject constructor(
     }
     // Codex b3 r3 #1: la lista contesta 403 por el PLAN (el candado de funciones manda `featureCode`) o por el PERMISO (no lo manda).
     // Un cuerpo que no se entiende conserva el aviso con los dos motivos.
-    private fun avisoDel403(body: String): String = when (runCatching { "featureCode" in json.parseToJsonElement(body).jsonObject }.getOrNull()) {
+    // Codex b3 r4 #1: y el candado del propio servicio (`FEATURE_ACCESS_REQUIRED`, sin `featureCode`) también es el plan.
+    private fun avisoDel403(body: String): String = when (runCatching {
+        json.parseToJsonElement(body).jsonObject.let { "featureCode" in it || it["code"]?.jsonPrimitive?.contentOrNull == "FEATURE_ACCESS_REQUIRED" }
+    }.getOrNull()) {
         true -> requierePlan()
         false -> "La preparación por producto necesita acceso a las comandas."
         null -> requierePlan(conAcceso = true)

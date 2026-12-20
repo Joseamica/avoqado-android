@@ -293,6 +293,9 @@ class KitchenPreparationRepositoryTest {
             planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "basico"))
         responde(403, """{"error":"Feature trial expired","featureCode":"KITCHEN_DISPLAY","trialExpired":true}""")
         assertEquals("La preparación por producto requiere Básico.", aviso())
+        // Codex b3 r4 #1: el candado del propio servicio de preparación manda su código, sin featureCode: también es el plan.
+        responde(403, """{"message":"El seguimiento de preparación requiere Básico y Pantalla de cocina.","code":"FEATURE_ACCESS_REQUIRED"}""")
+        assertEquals("La preparación por producto requiere Básico.", aviso())
         // Un cuerpo que no se entiende: el aviso de siempre, con los dos motivos.
         responde(403, "no es json")
         assertEquals("La preparación por producto requiere Básico y acceso a las comandas.", aviso())
