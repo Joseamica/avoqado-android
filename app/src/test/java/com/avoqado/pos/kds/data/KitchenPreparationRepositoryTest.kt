@@ -274,6 +274,30 @@ class KitchenPreparationRepositoryTest {
         assertEquals("La preparación por producto no se incluye en los planes.", repo.notice.value)
     }
 
+    // Codex b3 r3 #1: la lista de preparación contesta 403 por el PLAN (trae featureCode) o por el PERMISO (no lo trae); el aviso dice cuál.
+    @Test fun `el 403 de la lista dice si falta el plan o el acceso a las comandas`() = runTest {
+        val repo = repository()
+        fun responde(code: Int, body: String) = every { call.execute() } answers {
+            Response.Builder().request(Request.Builder().url("http://localhost/fulltest").build())
+                .protocol(Protocol.HTTP_1_1).code(code).message("x").body(body.toResponseBody()).build()
+        }
+        suspend fun aviso() = runCatching { repo.page("v1") }.exceptionOrNull()?.message
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "NONE"))
+        responde(403, """{"error":"Feature not available","featureCode":"KITCHEN_DISPLAY","subscriptionRequired":true}""")
+        assertEquals("La preparación por producto no se incluye en los planes.", aviso())
+        responde(403, """{"error":"Forbidden","message":"Permission 'orders:read' required","required":"orders:read"}""")
+        assertEquals("La preparación por producto necesita acceso a las comandas.", aviso())
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planLadder = listOf(com.avoqado.pos.core.domain.PlanDeLaEscalera("basico", "Básico")),
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "basico"))
+        responde(403, """{"error":"Feature trial expired","featureCode":"KITCHEN_DISPLAY","trialExpired":true}""")
+        assertEquals("La preparación por producto requiere Básico.", aviso())
+        // Un cuerpo que no se entiende: el aviso de siempre, con los dos motivos.
+        responde(403, "no es json")
+        assertEquals("La preparación por producto requiere Básico y acceso a las comandas.", aviso())
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun `slow capability request does not block a locally authorized action`() = runTest {
         val repo = repository()

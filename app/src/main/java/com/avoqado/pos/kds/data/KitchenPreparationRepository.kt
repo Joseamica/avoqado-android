@@ -57,6 +57,13 @@ class KitchenPreparationRepository @Inject constructor(
             else -> "La preparación por producto no se incluye en los planes."
         }
     }
+    // Codex b3 r3 #1: la lista contesta 403 por el PLAN (el candado de funciones manda `featureCode`) o por el PERMISO (no lo manda).
+    // Un cuerpo que no se entiende conserva el aviso con los dos motivos.
+    private fun avisoDel403(body: String): String = when (runCatching { "featureCode" in json.parseToJsonElement(body).jsonObject }.getOrNull()) {
+        true -> requierePlan()
+        false -> "La preparación por producto necesita acceso a las comandas."
+        null -> requierePlan(conAcceso = true)
+    }
     private fun rowKey(venueId: String, line: PreparationLine) = "preparation:$venueId:${line.stableKey}"
     private fun cached(venueId: String, value: PreparationLocalLine) = CachedPayloadEntity(
         rowKey(venueId, value.base), venueId, json.encodeToString(PreparationLocalLine.serializer(), value), System.currentTimeMillis())
@@ -263,7 +270,7 @@ class KitchenPreparationRepository @Inject constructor(
             val (code, body) = get("venues/$venueId/kds/preparation?$suffix")
             if (code !in 200..299) throw PreparationRequestException(code, when (code) {
                 401 -> "Tu sesión necesita validarse para sincronizar. Lo guardado se conserva."
-                403 -> requierePlan(conAcceso = true)
+                403 -> avisoDel403(body)
                 else -> "No se pudieron cargar los productos"
             })
             check(storage.venueId == venueId) { "Cambió la sucursal" }
