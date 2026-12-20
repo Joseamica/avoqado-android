@@ -50,12 +50,14 @@ data class PlanSnapshot(
     val planFeaturePlans: Map<String, String>? = null,
 )
 
-/** Un plan de la escalera de planes libres, como lo manda el SERVIDOR (`planLadder`). */
+/**
+ * Un plan de la escalera de planes libres, como lo manda el SERVIDOR (`planLadder`). Su `rango` no se lee a propósito (Codex b3 r1 #3):
+ * la app no lo usa, y un número fuera de `Int` tumbaría todos los ajustes del aparato.
+ */
 @Serializable
 data class PlanDeLaEscalera(
     val id: String,
     val nombre: String,
-    val rango: Int,
 )
 
 /**

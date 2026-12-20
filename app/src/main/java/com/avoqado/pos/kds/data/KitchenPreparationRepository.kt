@@ -8,7 +8,9 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.core.domain.textoDePlan
 import com.avoqado.pos.kds.domain.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -46,6 +48,10 @@ class KitchenPreparationRepository @Inject constructor(
     private suspend fun <T> atomic(block: suspend () -> T): T =
         if (database == null) block() else database.withTransaction { block() }
 
+    // Planes libres B3 (Codex b3 r1 #1): el plan que de verdad trae la pantalla de cocina, no un «Pro» fijo.
+    private fun requierePlan(extra: String = "") = textoDePlan(PlanManager(storage).requiredTierLabel("KITCHEN_DISPLAY") ?: "Pro") {
+        "La preparación por producto requiere $it$extra."
+    }
     private fun rowKey(venueId: String, line: PreparationLine) = "preparation:$venueId:${line.stableKey}"
     private fun cached(venueId: String, value: PreparationLocalLine) = CachedPayloadEntity(
         rowKey(venueId, value.base), venueId, json.encodeToString(PreparationLocalLine.serializer(), value), System.currentTimeMillis())
@@ -86,12 +92,12 @@ class KitchenPreparationRepository @Inject constructor(
                 if (code == 404 || code == 403) {
                     _capabilities.value = PreparationCapabilities()
                     _notice.value = if (code == 404) "El servidor necesita actualizarse para usar preparación por producto."
-                        else "La preparación por producto requiere Pro y acceso a las comandas."
+                        else requierePlan(" y acceso a las comandas")
                 } else {
                     check(code in 200..299) { "No se pudo verificar preparación" }
                     val capability = json.decodeFromString<PreparationCapabilitiesResponse>(body).data
                     _capabilities.value = if (capability.version == 1) capability else PreparationCapabilities()
-                    _notice.value = if (!capability.enabled) "La preparación por producto requiere Pro." else null
+                    _notice.value = if (!capability.enabled) requierePlan() else null
                 }
                 cache.upsert(CachedPayloadEntity("preparation_capabilities:$venueId", venueId,
                     json.encodeToString(PreparationCapabilities.serializer(), _capabilities.value), System.currentTimeMillis()))
@@ -252,7 +258,7 @@ class KitchenPreparationRepository @Inject constructor(
             val (code, body) = get("venues/$venueId/kds/preparation?$suffix")
             if (code !in 200..299) throw PreparationRequestException(code, when (code) {
                 401 -> "Tu sesión necesita validarse para sincronizar. Lo guardado se conserva."
-                403 -> "La preparación por producto requiere Pro y acceso a las comandas."
+                403 -> requierePlan(" y acceso a las comandas")
                 else -> "No se pudieron cargar los productos"
             })
             check(storage.venueId == venueId) { "Cambió la sucursal" }

@@ -130,6 +130,10 @@ class MoreMenuViewModel @Inject constructor(
 
     val pedidosEnLineaTierLabel: String
         get() = planManager.requiredTierLabel("ONLINE_ORDERING") ?: "Pro"
+
+    /** El plan que trae la pantalla de cocina, para «Servicio y entregas» (planes libres B3, Codex b3 r1 #1). */
+    val cocinaTierLabel: String
+        get() = planManager.requiredTierLabel("KITCHEN_DISPLAY") ?: "Pro"
     val pedidosEnLineaTier: PlanTier?
         get() = planManager.requiredTier("ONLINE_ORDERING")
 

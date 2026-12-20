@@ -472,10 +472,10 @@ class PlanManagerTest {
     // (`planFeaturePlans`, "NONE" = ninguno) y el nombre de cada plan (`planLadder`). La etiqueta del candado los usa.
 
     private val escaleraV2 = listOf(
-        PlanDeLaEscalera(id = "FREE", nombre = "Gratis", rango = 0),
-        PlanDeLaEscalera(id = "BASICO_2", nombre = "Básico", rango = 1),
-        PlanDeLaEscalera(id = "PRO", nombre = "Pro", rango = 2),
-        PlanDeLaEscalera(id = "PREMIUM", nombre = "Premium", rango = 3),
+        PlanDeLaEscalera(id = "FREE", nombre = "Gratis"),
+        PlanDeLaEscalera(id = "BASICO_2", nombre = "Básico"),
+        PlanDeLaEscalera(id = "PRO", nombre = "Pro"),
+        PlanDeLaEscalera(id = "PREMIUM", nombre = "Premium"),
     )
 
     @Test fun `con planes libres la etiqueta nombra el plan nuevo que trae la funcion`() {
@@ -496,7 +496,7 @@ class PlanManagerTest {
     @Test fun `un plan que no esta en la escalera o sin nombre cae a la etiqueta de hoy`() {
         every { secureStorage.planSnapshot } returns PlanSnapshot(
             tier = "FREE",
-            planLadder = escaleraV2 + PlanDeLaEscalera(id = "SIN_NOMBRE", nombre = "  ", rango = 4),
+            planLadder = escaleraV2 + PlanDeLaEscalera(id = "SIN_NOMBRE", nombre = "  "),
             planFeaturePlans = mapOf("RESERVATIONS" to "OTRO_7", "CFDI" to "SIN_NOMBRE"),
         )
         assertEquals("Pro", planManager.requiredTierLabel("RESERVATIONS"))
@@ -505,9 +505,9 @@ class PlanManagerTest {
 
     @Test fun `la foto lee el plan nuevo como lo manda el SERVIDOR y una vieja sin el`() {
         val json = Json { ignoreUnknownKeys = true }
-        // El JSON literal de `getVenuePlanInfo` (A7) con una v2 vigente.
+        // El JSON literal de `getVenuePlanInfo` (A7) con una v2 vigente. Un `rango` fuera de `Int` no la tumba (Codex b3 r1 #3).
         val delServidor = json.decodeFromString<PlanSnapshot>(
-            """{"tier":"FREE","accessSchemaVersion":1,"accessObservedAt":"2026-12-20T18:00:00.000Z","grantedFeatureCodes":[],"planId":"FREE","planName":"Gratis","planLadder":[{"id":"FREE","nombre":"Gratis","rango":0},{"id":"BASICO_2","nombre":"Básico","rango":1}],"planFeaturePlans":{"RESERVATIONS":"BASICO_2"}}""",
+            """{"tier":"FREE","accessSchemaVersion":1,"accessObservedAt":"2026-12-20T18:00:00.000Z","grantedFeatureCodes":[],"planId":"FREE","planName":"Gratis","planLadder":[{"id":"FREE","nombre":"Gratis","rango":0},{"id":"BASICO_2","nombre":"Básico","rango":99999999999}],"planFeaturePlans":{"RESERVATIONS":"BASICO_2"}}""",
         )
         assertEquals("FREE", delServidor.planId)
         assertEquals("Gratis", delServidor.planName)

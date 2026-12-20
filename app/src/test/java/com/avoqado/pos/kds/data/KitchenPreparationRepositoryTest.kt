@@ -245,6 +245,27 @@ class KitchenPreparationRepositoryTest {
         assertEquals("Tu sesión necesita validarse para sincronizar. Lo guardado se conserva.", repo.notice.value)
     }
 
+    // Planes libres B3 (Codex b3 r1 #1): el aviso nombra el plan que de verdad trae la pantalla de cocina, no un «Pro» fijo.
+    @Test fun `el aviso de preparacion nombra el plan nuevo que trae la pantalla de cocina`() = runTest {
+        val repo = repository()
+        fun responde(code: Int, body: String) = every { call.execute() } answers {
+            Response.Builder().request(Request.Builder().url("http://localhost/fulltest").build())
+                .protocol(Protocol.HTTP_1_1).code(code).message("x").body(body.toResponseBody()).build()
+        }
+        every { storage.planSnapshot } returns com.avoqado.pos.core.domain.PlanSnapshot(tier = "FREE",
+            planLadder = listOf(com.avoqado.pos.core.domain.PlanDeLaEscalera("basico", "Básico")),
+            planFeaturePlans = mapOf("KITCHEN_DISPLAY" to "basico"))
+        responde(200, """{"data":{"version":1,"enabled":false}}""")
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto requiere Básico.", repo.notice.value)
+        responde(403, "{}")
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto requiere Básico y acceso a las comandas.", repo.notice.value)
+        every { storage.planSnapshot } returns null
+        repo.refreshCapabilities("v1")
+        assertEquals("La preparación por producto requiere Pro y acceso a las comandas.", repo.notice.value)
+    }
+
     @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test fun `slow capability request does not block a locally authorized action`() = runTest {
         val repo = repository()

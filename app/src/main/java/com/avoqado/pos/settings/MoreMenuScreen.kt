@@ -835,7 +835,7 @@ fun MoreMenuScreen(
         // una cafetería no pinta nada, porque `canAccessKDS` y las entregas por área se filtran.
         val preparacionYEntrega = buildList {
             add(MenuEntry(icon = Icons.Outlined.LocalFireDepartment, label = "Servicio y entregas",
-                subtitle = "Liberar productos y confirmar la entrega · Pro",
+                subtitle = "Liberar productos y confirmar la entrega · ${viewModel.cocinaTierLabel}",
                 onClick = { showPreparationService = true }))
             if (viewModel.canAccessKDS && visible(PreferenciasDelMenu.PANTALLA_DE_COCINA)) {
                 add(
