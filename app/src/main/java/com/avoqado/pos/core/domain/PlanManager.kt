@@ -40,6 +40,22 @@ data class PlanSnapshot(
     val planFeatureTiers: Map<String, String>? = null,
     /** Nombre de cada plan en la vigente ({"FREE": "Gratis", "PRO": "Pro", "PREMIUM": "Premium"} con la v1). Aditivo. */
     val planNames: Map<String, String>? = null,
+    // Planes libres (A7 del SERVIDOR, `getVenuePlanInfo`): sólo llegan con una oferta v2 vigente; con la v1 van null. Aditivos.
+    /** El plan de este negocio (id) y su nombre, en la versión de SU contrato. */
+    val planId: String? = null,
+    val planName: String? = null,
+    /** Los planes que se venden (y el del negocio), con su nombre y su orden. */
+    val planLadder: List<PlanDeLaEscalera>? = null,
+    /** Qué plan (id) trae cada función, como se le vendería a ESTE negocio; "NONE" = ningún plan. */
+    val planFeaturePlans: Map<String, String>? = null,
+)
+
+/** Un plan de la escalera de planes libres, como lo manda el SERVIDOR (`planLadder`). */
+@Serializable
+data class PlanDeLaEscalera(
+    val id: String,
+    val nombre: String,
+    val rango: Int,
 )
 
 /**
@@ -151,6 +167,12 @@ class PlanManager @Inject constructor(
      */
     fun requiredTierLabel(code: String): String? {
         val snapshot = secureStorage.planSnapshot
+        // Planes libres B3: con una oferta v2, el plan nuevo que trae la función y su nombre (el «Básico» de la escalera, no el
+        // tier clásico). Un id que no está en la escalera, o sin nombre, cae a lo de hoy.
+        snapshot?.planFeaturePlans?.get(code)?.let { id ->
+            if (id == NINGUNO) return NINGUN_PLAN
+            snapshot.planLadder?.firstOrNull { it.id == id }?.nombre?.trim()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
         if (snapshot?.planFeatureTiers?.get(code) == NINGUNO) return NINGUN_PLAN
         val tier = requiredTier(code) ?: return null
         return snapshot?.planNames?.get(tier.name)?.trim()?.takeIf { it.isNotEmpty() } ?: tier.displayLabel
