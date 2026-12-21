@@ -50,8 +50,11 @@ internal fun verCancelarEnLaTarjeta(pedido: OnlineOrder, muestraAcciones: Boolea
 
 internal fun esTarjetaEnLinea(pedido: OnlineOrder): Boolean = pedido.paymentMode == "CARD_ONLINE"
 
+/** hz:a79a8778:D1: un pedido «pagar al recoger» que todavía debe. El SERVIDOR no lo deja entregar (409 «Cobra el pedido antes de entregarlo.»). */
+internal fun faltaCobrar(pedido: OnlineOrder): Boolean = !esTarjetaEnLinea(pedido) && !estaPagado(pedido)
+
 /** «Cobrar» nunca se ofrece en un pedido de tarjeta en línea (la tarjeta se cobra sola al aceptar); en los demás, sólo con saldo. */
-internal fun sePuedeCobrar(pedido: OnlineOrder, permiso: Boolean): Boolean = permiso && !esTarjetaEnLinea(pedido) && !estaPagado(pedido)
+internal fun sePuedeCobrar(pedido: OnlineOrder, permiso: Boolean): Boolean = permiso && faltaCobrar(pedido)
 
 /** «Listo» sólo en preparación y sin marca de «Devolviendo…»/«Devuelto»/«No recogido» (como la tarjeta del folio): ese pedido no se entrega. */
 internal fun muestraListo(pedido: OnlineOrder, seccion: SeccionDePedido): Boolean =
@@ -92,7 +95,8 @@ private fun textoDeDineroEnLocal(pedido: OnlineOrder): String =
  * - En preparación: Listo, Cobrar, Entregado, y Cancelar (sin dinero, con `orders:cancel-unpaid`).
  * - Listos: Cobrar, Entregado, y Cancelar (igual).
  * - Hoy: sólo lectura.
- * «Cobrar» sólo se muestra si queda saldo. Permisos 4e-1 (hz:1c2e2347:D7): «Aceptar», «Rechazar», «Listo», «Entregado» y «Cancelar» se
+ * «Cobrar» sólo se muestra si queda saldo; mientras quede, «Entregado» sale apagado (hz:a79a8778:D1).
+ * Permisos 4e-1 (hz:1c2e2347:D7): «Aceptar», «Rechazar», «Listo», «Entregado» y «Cancelar» se
  * ven con el permiso O con el «PIN de gerente» prendido ([muestraAcciones], [muestraCancelar]: al tocar, un gerente pone su PIN);
  * «Reimprimir» y «Cobrar» siguen pidiendo `orders:update` ([puedeActualizar]).
  */
@@ -174,6 +178,8 @@ fun OnlineOrderCard(
             val verListo = muestraAcciones && muestraListo(pedido, seccion)
             val verCobrar = puedeActualizar && sePuedeCobrar(pedido, puedeCobrar)
             val verEntregado = muestraAcciones && sePuedeEntregar(pedido)
+            // hz:a79a8778:D1: mientras deba, «Entregado» sale apagado con su porqué (como el DASHBOARD): el SERVIDOR lo rechazaría.
+            val debe = faltaCobrar(pedido)
             val verCancelar = verCancelarEnLaTarjeta(pedido, muestraAcciones, muestraCancelar)
             val hayAcciones = when (seccion) {
                 SeccionDePedido.POR_ACEPTAR -> muestraAcciones
@@ -222,7 +228,7 @@ fun OnlineOrderCard(
                             }
                             // R2-2: un pedido devuelto, devolviéndose o no recogido no se entrega.
                             if (verEntregado) {
-                                OutlinedButton(onClick = onEntregado, enabled = enLinea, modifier = Modifier.testTag("entregado-${pedido.orderId}")) {
+                                OutlinedButton(onClick = onEntregado, enabled = enLinea && !debe, modifier = Modifier.testTag("entregado-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.ENTREGADO)
                                 }
                             }
@@ -235,12 +241,13 @@ fun OnlineOrderCard(
                         SeccionDePedido.HOY -> Unit
                     }
                 }
-                if (sinConexion && seccion != SeccionDePedido.HOY) {
-                    Text(
-                        TextosPedidosEnLinea.REINTENTA,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val porQueApagado = when {
+                    sinConexion -> TextosPedidosEnLinea.REINTENTA
+                    seccion != SeccionDePedido.POR_ACEPTAR && verEntregado && debe -> TextosPedidosEnLinea.FALTA_COBRARLO
+                    else -> null
+                }
+                if (porQueApagado != null) {
+                    Text(porQueApagado, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
