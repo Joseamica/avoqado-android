@@ -476,7 +476,7 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
         val outbox = mockk<SyncOutbox>(relaxed = true)
         val repo = TableServiceRepository(api, mockk(relaxed = true), outbox, TableSession(),
             mockk(relaxed = true), mockk(relaxed = true), coloresDeMesa)
-        coEvery { api.cancelOrderEsperando("v", "o", any()) } returns SimpleSuccessResponse(success = true)
+        coEvery { api.cancelOrderEsperando("v", "o", any()) } returns com.avoqado.pos.tables.data.CancelacionDeCuenta(success = true)
         assertTrue(repo.cancelarEnLinea("v", "o", "Prueba").isSuccess)
         coVerify(exactly = 1) { api.cancelOrderEsperando("v", "o", CancelOrderRequest("Prueba")) }
         coEvery { api.cancelOrderEsperando("v", "o", any()) } throws IOException("sin respuesta")

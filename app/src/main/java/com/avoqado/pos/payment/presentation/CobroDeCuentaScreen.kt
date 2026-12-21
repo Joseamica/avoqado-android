@@ -1327,8 +1327,10 @@ fun AccionesDeCuentaAbierta(
     // lista (`onActualizar`): su «Cargando» quitaría esta cuenta de la pantalla y la ventana se cerraría sin que se lea el motivo.
     val (saldoEnTarjetas, cobrosConSaldo) = detalle?.takeIf { it.id == order.id }?.let { it.saldoConTarjetasCents to it.cobrosConSaldo }
         ?: (order.saldoConTarjetasCents to order.cobrosConSaldo)
+    // Codex código 4e-2 r2 #2: la fila de la lista puede ir atrás; si la lectura dice que ya se cerró, también cuenta como cerrada.
     if (!order.esCuentaDeTarjetas) RegresarSaldoDeCuenta(order.id, cobrosConSaldo ?: 0, saldoEnTarjetas,
-        order.orderPaymentStatus == com.avoqado.pos.orders.data.model.PaymentStatus.PAID || order.status in listOf("CANCELLED", "DELETED"),
+        order.orderPaymentStatus == com.avoqado.pos.orders.data.model.PaymentStatus.PAID || order.status in listOf("CANCELLED", "DELETED") ||
+            mensaje == SIN_SALDO_PENDIENTE,
         lecturaAlDia = lecturaDelRegresoAlDia(consultasEnCurso, detalle?.id, order.id),
         onReleer = { if (enLinea) viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) },
         onCancelada = { onCancelada(); onActualizar() })
@@ -1467,7 +1469,9 @@ fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, saldoCents: Lo
         val puede = viewModel.puedeRegresarSinPin
         if (!enLinea) Text(TextosDeTarjetas.SIN_RED) else mensaje?.let { Text(it) }
         // Codex código 4e-2 r1 #4: si apagan el PIN de gerente con la ventana abierta, sin permiso ya no sale nada: se dice.
-        if (!puede && !pinPrendido) Text("No tienes permiso para regresar el saldo. Pídeselo a tu gerente.")
+        // Codex código 4e-2 r2 #2: otra caja ya la cerró (o la cobró): no hay saldo que regresar ni nada que volver a leer.
+        if (pagada) Text(SIN_SALDO_PENDIENTE)
+        else if (!puede && !pinPrendido) Text("No tienes permiso para regresar el saldo. Pídeselo a tu gerente.")
         // Codex código 4e-2 r1 #3: si la relectura falló, se puede volver a leer desde aquí.
         else if (!puede && !lecturaAlDia && preparada) TextButton(enabled = enLinea && !ocupada,
             onClick = { scope.launch { releer() } }) { Text("Volver a consultar") }
@@ -1475,7 +1479,7 @@ fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, saldoCents: Lo
         // (el SERVIDOR no revisa tope sin autorización): va como antes.
         PrimaryButton(text = TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR,
             enabled = controlDeRedDeCuenta(conectado, servidor,
-                preparada && !ocupada && (puede || lecturaAlDia && pinPrendido)),
+                preparada && !ocupada && !pagada && (puede || lecturaAlDia && pinPrendido)),
             onClick = {
                 ocupada = true
                 val tope = topeAlTocar

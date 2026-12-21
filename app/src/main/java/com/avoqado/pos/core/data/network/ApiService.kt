@@ -599,7 +599,7 @@ interface ApiService {
         @retrofit2.http.Header(ForbiddenInterceptor.LOCAL_ERROR_HEADER) errorLocal: String? = null,
         /** La sesión de quien pidió el PIN: si entró otra persona antes de salir, el interceptor no la manda. */
         @retrofit2.http.Tag sello: SelloDePeticion? = null,
-    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+    ): com.avoqado.pos.tables.data.CancelacionDeCuenta
 
     // MARK: - Huella (hz:45c542ef:D1)
     // Las siete rutas presentan su propio error (`X-Avoqado-Local-Error`): un 403 vuelve como respuesta y la página pide la autorización

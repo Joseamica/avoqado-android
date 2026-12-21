@@ -420,6 +420,10 @@ data class VoidItemResponse(val success: Boolean = true, val data: UpdatedOrder?
 @Serializable
 data class SimpleSuccessResponse(val success: Boolean = true, val message: String? = null)
 
+/** Permisos 4e-2 (Codex código r2 #1): la respuesta de «Cancelar cuenta». Sólo `success: true` la confirma (sin el campo, no se sabe). */
+@Serializable
+data class CancelacionDeCuenta(val success: Boolean = false, val message: String? = null)
+
 /**
  * POST .../orders/:orderId/details. hz:d8f737a3:D3: al cambiar o quitar la clienta, el SERVIDOR (D1, hz:1b1ff063:D1) quita lo que
  * sólo era de la anterior y dice QUÉ quitó en `data.removedDiscounts` (campo opcional: un SERVIDOR viejo no lo manda ⇒ lista vacía).

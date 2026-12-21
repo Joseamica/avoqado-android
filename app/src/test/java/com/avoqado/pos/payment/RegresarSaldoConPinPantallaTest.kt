@@ -53,9 +53,10 @@ class RegresarSaldoConPinPantallaTest {
     }
     private var saldo by mutableStateOf<Long?>(15000L)
     private var alDia by mutableStateOf(true)
+    private var cerrada by mutableStateOf(false)
 
     private fun pintar() = rule.setContent {
-        DialogoDeRegresoDeSaldo("o", 1, saldoCents = saldo, pagada = false, lecturaAlDia = alDia, onReleer = { lecturas++ },
+        DialogoDeRegresoDeSaldo("o", 1, saldoCents = saldo, pagada = cerrada, lecturaAlDia = alDia, onReleer = { lecturas++ },
             onDismiss = {}, onCancelada = {}, viewModel = vm)
     }
     private fun boton() = rule.onNode(hasText(TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR) and hasClickAction())
@@ -75,6 +76,17 @@ class RegresarSaldoConPinPantallaTest {
         rule.onNode(hasText("Volver a consultar") and hasClickAction()).performClick()
         rule.waitForIdle()
         assertEquals(1, lecturas)
+        boton().assertIsNotEnabled()
+    }
+
+    // Codex código 4e-2 r2 #2: si la lectura dice que otra caja ya cerró la cuenta, no se ofrece leerla otra vez: se dice.
+    @Test fun `cuenta cerrada por otra caja - dice que no hay saldo y no ofrece volver a consultar`() {
+        pintar()
+        alDia = false
+        cerrada = true
+        rule.waitForIdle()
+        rule.onNode(hasText("Esta cuenta no tiene saldo pendiente.")).assertExists()
+        rule.onNode(hasText("Volver a consultar")).assertDoesNotExist()
         boton().assertIsNotEnabled()
     }
 

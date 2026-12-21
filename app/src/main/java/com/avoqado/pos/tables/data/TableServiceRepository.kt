@@ -1272,9 +1272,9 @@ class TableServiceRepository @Inject constructor(
         /** La sesión que pidió el PIN: con otra, la petición no sale. */
         sello: Long? = null,
     ): Result<Unit> = runCatching {
-        apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason, autorizacion = autorizacion),
+        val r = apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason, autorizacion = autorizacion),
             errorLocal = autorizacion?.let { "1" }, sello = sello?.let { com.avoqado.pos.core.data.network.SelloDePeticion(it) })
-        Unit
+        check(r.success) { "El SERVIDOR no confirmó la cancelación" }
     }
 
     suspend fun cancelOrder(venueId: String, elegida: String, reason: String,

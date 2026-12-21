@@ -143,6 +143,8 @@ class CobroDeCuentaCancelarConPinTest {
             "html de un intermediario" to httpError(403, "<html>Forbidden</html>", "text/html"),
             // Codex código 4e-2 r1 #1: un 2xx que no se puede leer (p. ej. HTML) no es «no se canceló».
             "2xx ilegible" to kotlinx.serialization.SerializationException("<html>"),
+            // Codex código 4e-2 r2 #1: un 2xx que no confirma la cancelación tampoco.
+            "2xx sin confirmar" to IllegalStateException("El SERVIDOR no confirmó la cancelación"),
         )
         for ((nombre, error) in perdidas) {
             teclados.clear()
@@ -315,6 +317,16 @@ class CobroDeCuentaCancelarConPinTest {
             assertEquals("1", enviada.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
             assertEquals("tok", JSONObject(enviada.body.readUtf8()).getString("autorizacion"))
             assertEquals(1, server.requestCount)
+        }
+    }
+
+    // Codex código 4e-2 r2 #1: sólo `success: true` confirma; un 2xx que no lo dice no es «cancelada».
+    @Test fun `un 2xx que no confirma la cancelacion no es exito`() = runBlocking {
+        conServidor { server, tabla, _ ->
+            server.enqueue(MockResponse().setBody("{}"))
+            server.enqueue(MockResponse().setBody("""{"success":true,"message":"Orden cancelada exitosamente"}"""))
+            assertTrue(runBlocking { tabla.cancelarEnLinea("v", "o", "x", autorizacion = "tok", sello = 7L) }.exceptionOrNull() is IllegalStateException)
+            assertTrue(runBlocking { tabla.cancelarEnLinea("v", "o", "x", autorizacion = "tok", sello = 7L) }.isSuccess)
         }
     }
 
