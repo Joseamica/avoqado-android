@@ -212,9 +212,14 @@ class AbrirCajaAvisaLoCobradoTest {
 
         otraVueltaCon(null)
         assertTrue("una vuelta sin respuesta no borra lo que ya se dijo", hay("Fondo (sin los \$461.00)"))
+        assertTrue("ni avisa por una sola: con la red lenta saldría y se quitaría a cada rato", !hay(sinConexion, enParte = true))
+        otraVueltaCon(null)
+        rule.waitUntil(5_000) { hay(sinConexion, enParte = true) } // ~10 s seguidos: el importe puede estar viejo (Codex r3 #1)
+        assertTrue("y lo último que dijo el SERVIDOR se queda", hay("Fondo (sin los \$461.00)"))
 
         otraVueltaCon("""{"cents":51100,"desde":"$aLas911"}""")
         rule.waitUntil(5_000) { hay("Fondo (sin los \$511.00)") }
+        assertTrue("al volver la respuesta, la aclaración se quita", !hay(sinConexion, enParte = true))
         rule.onNodeWithText("Con esos \$511.00, la caja empieza con \$1,511.00.").assertExists()
 
         otraVueltaCon("null") // se devolvió: el SERVIDOR contesta que ya no hay nada que restar
@@ -242,6 +247,8 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.waitUntil(1_000) { hay("Fondo (sin los \$511.00)") }
     }
 
+    private val sinConexion = "Sin conexión: lo que cobre otro aparato todavía no sale aquí; réstalo también."
+
     /** Pasan 5 s con la hoja abierta: vuelve a preguntar y le contestan [respuesta]. */
     private fun otraVueltaCon(respuesta: String?) {
         responde = respuesta
@@ -251,16 +258,29 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.waitForIdle()
     }
 
-    /** Codex r1 #6: un punto solo abría con fondo de cero, y doce cifras con $21,474,836.47 (lo más que cabe en un entero). */
+    /** Codex r1 #6: un punto solo no es un importe: antes abría la caja con fondo de cero. */
     @Test
-    fun `un punto solo no deja abrir y mas de siete cifras no entran`() {
+    fun `un punto solo no deja abrir`() {
+        tocarAbrirCaja(tableta = true, antes = "null")
+        rule.onNodeWithText("Monto inicial (\$)").performTextInput(".")
+        rule.waitUntil(5_000) { !hay("Revisando…") }
+        boton("Abrir caja").assertIsNotEnabled()
+    }
+
+    /** Codex r2 #6 y r3 #2: lo que no cabe en centavos no entra (abría con $21,474,836.47), y un tope de cifras no se come el punto. */
+    @Test
+    fun `lo que se ve en el campo es el fondo con que abre`() {
         tocarAbrirCaja(tableta = true, antes = "null")
         rule.waitUntil(5_000) { !hay("Revisando…") }
         val campo = rule.onNodeWithText("Monto inicial (\$)")
         campo.performTextInput("123456789012")
         rule.onNodeWithText("123456789012").assertDoesNotExist()
-        campo.performTextInput(".")
-        boton("Abrir caja").assertIsNotEnabled()
+
+        "00001000.50".forEach { campo.performTextInput(it.toString()) }
+        rule.onNodeWithText("00001000.50").assertExists()
+        boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(5_000) { dao.sessions.isNotEmpty() }
+        assertEquals(100_050, dao.sessions.values.single().startingAmountCents)
     }
 
     /** En WINDOWS la ventana puede ser baja: con los renglones de más, el botón se alcanza desplazando, como en «Cerrar caja». */

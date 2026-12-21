@@ -480,10 +480,14 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
         revisando = false
     }
     val antes by produceState<EfectivoAntesDeAbrir?>(initialValue = null) {
+        var sinRespuesta = 0
         // ponytail: sigue aunque la app quede en segundo plano con la hoja abierta (una lectura chica cada 5 s); `repeatOnLifecycle` si pesa.
         while (true) coroutineScope {
             launch { delay(5_000) } // 5 s desde que EMPIEZA la consulta: con la red lenta el importe no envejece de más
-            viewModel.efectivoAntesDeAbrir()?.let { value = it } // sin respuesta se queda lo que ya se dijo
+            val dicho = viewModel.efectivoAntesDeAbrir()
+            sinRespuesta = if (dicho == null) sinRespuesta + 1 else 0
+            // Sin respuesta se queda lo último; a los ~10 s seguidos (founder, 12-oct: igual que la franja «Sin conexión») la hoja lo aclara.
+            value = dicho ?: value?.copy(alDia = sinRespuesta < 2)
             revisando = false
         }
     }

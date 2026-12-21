@@ -79,7 +79,8 @@ object PuertaDeLaCaja {
         if (antes == null || antes.cents <= 0) return null
         val monto = formatMoneyFromCents(antes.cents)
         val hora = horaCorta(antes.desdeMillis, zona)
-        return "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
+        val linea = "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
+        return if (antes.alDia) linea else "$linea Sin conexión: lo que cobre otro aparato todavía no sale aquí; réstalo también."
     }
 
     /** El nombre del campo del fondo: «Fondo (sin los $X)» si hay algo antes de abrir; si no, null (la hoja deja el suyo). */
@@ -104,4 +105,9 @@ object PuertaDeLaCaja {
  * Lo cobrado en efectivo en esta caja antes de abrirla hoy, tal como lo dice el SERVIDOR (`/current.efectivoAntesDeAbrir`). La app no
  * le suma lo de su cola (vc-r4 #4, founder: opción C).
  */
-data class EfectivoAntesDeAbrir(val cents: Int, val desdeMillis: Long)
+data class EfectivoAntesDeAbrir(
+    val cents: Int,
+    val desdeMillis: Long,
+    /** false = con la hoja abierta el SERVIDOR dejó de contestar: es lo último que dijo, y la línea lo aclara. */
+    val alDia: Boolean = true,
+)

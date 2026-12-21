@@ -96,6 +96,12 @@ class PuertaDeLaCajaTest {
             "Hoy ya se cobraron \$326.00 en efectivo en esta caja antes de abrir (desde las 9:11). Se suman solos: cuenta el fondo sin esos \$326.00.",
             PuertaDeLaCaja.lineaAntesDeAbrir(delServidor, zona),
         )
+        assertEquals(
+            "si el SERVIDOR dejó de contestar con la hoja abierta, lo aclara (Codex r3 #1)",
+            "Hoy ya se cobraron \$326.00 en efectivo en esta caja antes de abrir (desde las 9:11). Se suman solos: cuenta el fondo sin esos \$326.00. " +
+                "Sin conexión: lo que cobre otro aparato todavía no sale aquí; réstalo también.",
+            PuertaDeLaCaja.lineaAntesDeAbrir(delServidor.copy(alDia = false), zona),
+        )
         assertEquals("Fondo (sin los \$326.00)", PuertaDeLaCaja.etiquetaDelFondo(delServidor))
         assertNull("sin dato, sin línea", PuertaDeLaCaja.lineaAntesDeAbrir(null, zona))
         assertNull(PuertaDeLaCaja.etiquetaDelFondo(null))
