@@ -987,6 +987,36 @@ class OnlineOrdersRepositoryTest {
     }
 
     @Test
+    fun `P1 con PIN un 2xx sin estado legible es sin conexion y sin PIN sigue siendo hecho`() = runTest {
+        val cinco = listOf<suspend (String?) -> AccionResultado>(
+            { repo.accept("o1", 15, it) }, { repo.reject("o1", "TOO_BUSY", null, it) }, { repo.ready("o1", it) },
+            { repo.delivered("o1", it) }, { repo.cancel("o1", it) },
+        )
+        for ((i, llamar) in cinco.withIndex()) {
+            for (cuerpo in listOf("{}", """{"status":null}""")) {
+                server.enqueue(ok(cuerpo))
+                assertEquals("accion $i con PIN $cuerpo", AccionResultado.SinConexion, llamar("tok"))
+                server.enqueue(ok(cuerpo))
+                assertEquals("accion $i sin PIN $cuerpo", AccionResultado.Hecho, llamar(null))
+            }
+        }
+        // Con estado legible y sin `aplicadoAqui`, con PIN sigue siendo hecho.
+        server.enqueue(ok("""{"status":"READY"}"""))
+        assertEquals(AccionResultado.Hecho, repo.ready("o1", "tok"))
+    }
+
+    @Test
+    fun `P1 cancelar guardado con PIN y un outcome desconocido es sin respuesta y sin PIN sigue siendo rechazo`() = runTest {
+        server.enqueue(yaLlegoCon("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoCancelarGuardado.SIN_RESPUESTA, repo.cancelarGuardado("g1", "tok"))
+        server.enqueue(yaLlegoCon("""{"outcome":"OTRO"}"""))
+        assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
+        // Un outcome conocido con PIN sigue siendo el suyo.
+        server.enqueue(yaLlegoCon("""{"outcome":"CANCELADO"}"""))
+        assertEquals(ResultadoCancelarGuardado.CANCELADO, repo.cancelarGuardado("g1", "tok"))
+    }
+
+    @Test
     fun `P1 ya llego reenviado con el mismo PIN se lee por el estado de hoy del folio`() = runTest {
         fun y(estado: String) = """{"outcome":"OK","orderId":"o1","folio":"W4K7","pagado":true,"aplicadoAqui":true,"estadoFolio":"$estado"}"""
         assertEquals(ResultadoYaLlego.YaEntregado, yaLlego(y("ENTREGADO")))

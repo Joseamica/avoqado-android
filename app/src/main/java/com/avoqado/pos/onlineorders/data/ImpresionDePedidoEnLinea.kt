@@ -226,7 +226,9 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (permiso.vencioSinEmpezar()) return@run ResultadoImpresion.ReclamoVencido
                     if (papel == ResultadoImpresion.NoSalio) return@run papel
                     // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).
-                    if (venueId() == sucursal) confirmar(order.orderId, deviceId, conPin)
+                    // Permisos 4e-1 (hz:1c2e2347:D7): la confirmación usa a la persona de ESTE momento: si cambió a media impresión, va sin el PIN
+                    // de la anterior (con el token de la nueva, el SERVIDOR lo rechazaría y la comanda podría repetirse) (Codex código r1 #4).
+                    if (venueId() == sucursal) confirmar(order.orderId, deviceId, autorizaciones[order.orderId]?.takeIf { it.first == personaEnSesion() })
                     papel
                 }
                 if (resultado == ResultadoImpresion.NoSalio) fallosRecientes[order.orderId] = reloj() else fallosRecientes.remove(order.orderId)

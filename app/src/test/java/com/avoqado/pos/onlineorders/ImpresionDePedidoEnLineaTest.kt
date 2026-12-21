@@ -706,6 +706,25 @@ class ImpresionDePedidoEnLineaTest {
     }
 
     @Test
+    fun `P1 si cambia la persona entre el reclamo y la confirmacion la confirmacion va sin el PIN de la anterior`() = runTest {
+        coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returns ReclamoDeImpresion(true)
+        coEvery { repo.confirmPrint("p1", "dev-1", null) } returns true
+        val sut = ImpresionDePedidoEnLinea(
+            repositorio = repo,
+            hayImpresoraDeCocina = { true },
+            venueId = { "v1" },
+            // Cambio de usuario a media impresión: ya reclamó con el PIN de persona-1, pero al confirmar manda persona-2.
+            despachar = { _, _, _, _, _, _ -> personaEnSesion = "persona-2"; EstadoDeComanda.Salio },
+            reloj = { ahora },
+            personaEnSesion = { personaEnSesion },
+        )
+        sut.recordarAutorizacionDeComanda("p1", "persona-1", "tok")
+        assertEquals(ResultadoImpresion.Impresa, sut.imprimirSiToca(pedido(), "dev-1"))
+        coVerify(exactly = 1) { repo.confirmPrint("p1", "dev-1", null) }
+        coVerify(exactly = 0) { repo.confirmarComanda(any(), any(), any()) }
+    }
+
+    @Test
     fun `P1 el PIN que ya no sirve al reclamar se olvida y el siguiente intento va sin el`() = runTest {
         coEvery { repo.reclamarComanda("p1", "dev-1", "tok") } returns ReclamoDeImpresion(false, pinNoSirve = true)
         coEvery { repo.reclamarComanda("p1", "dev-1", null) } returns ReclamoDeImpresion(false)

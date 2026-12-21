@@ -373,6 +373,8 @@ class OnlineOrdersRepository @Inject constructor(
             // Permisos 4e-1: el reenvío con el MISMO PIN que ya lo había hecho trae el estado de HOY (como `siguioOtroEstado` de la TPV): si
             // ya no es el de la acción (otra caja lo entregó o lo canceló después), no es «hecho».
             val estado = data.textoONulo("status")?.let(OnlineOrderStatus::from)
+            // Permisos 4e-1 (hz:1c2e2347:D7): con PIN, un `data` sin estado legible tampoco dice si se aplicó: el PIN se conserva (Codex código r1 #1).
+            if (estado == null && autorizacion != null) return AccionResultado.SinConexion
             return if (estado != null && data.optBoolean("aplicadoAqui", false) && !esDeLaAccion(estado)) {
                 AccionResultado.YaNoDisponible(estado)
             } else {
@@ -497,7 +499,8 @@ class OnlineOrdersRepository @Inject constructor(
             val outcome = runCatching { JSONObject(cuerpo).getJSONObject("data").textoONulo("outcome") }.getOrNull()
                 ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
             return ResultadoCancelarGuardado.entries.firstOrNull { it.name == outcome && it.name in RESPUESTAS_DE_CANCELAR }
-                ?: ResultadoCancelarGuardado.RECHAZO
+                // Permisos 4e-1 (hz:1c2e2347:D7): con PIN, un `outcome` desconocido no dice si se canceló: el PIN se conserva (Codex código r1 #1).
+                ?: if (autorizacion != null) ResultadoCancelarGuardado.SIN_RESPUESTA else ResultadoCancelarGuardado.RECHAZO
         }
         val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
         return when {

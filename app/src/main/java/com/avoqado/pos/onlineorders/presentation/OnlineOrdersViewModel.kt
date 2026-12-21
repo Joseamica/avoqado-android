@@ -568,7 +568,11 @@ class OnlineOrdersViewModel internal constructor(
     }
 
     fun noCobrarElTotalNuevo() {
-        _cambioDeTotal.value?.let { totalesConfirmados.remove(it.guardado.guardadoId) }
+        _cambioDeTotal.value?.let {
+            totalesConfirmados.remove(it.guardado.guardadoId)
+            // Permisos 4e-1 (hz:1c2e2347:D7): «No cobrar» olvida también el PIN atado a ESE total (la llave que arma `mandarYaLlego`) (Codex código r1 #2).
+            runCatching { LlavesDeAutorizacion.deYaLlego(it.guardado.guardadoId, it.cambio.ahora, it.cambio.quitar) }.getOrNull()?.let { llave -> pines.remove(llave) }
+        }
         _cambioDeTotal.value = null
     }
 
@@ -614,7 +618,8 @@ class OnlineOrdersViewModel internal constructor(
                     return@launch
                 }
                 // Sin respuesta, el PIN se queda para el siguiente toque; cualquier otra respuesta es definitiva y lo olvida.
-                if (r != ResultadoYaLlego.SinRespuesta) llave?.let { pines.remove(it) }
+                // Permisos 4e-1 (hz:1c2e2347:D7): `Desconocido` (un 2xx incompleto) tampoco dice si se aplicó: también conserva el PIN (Codex código r1 #1).
+                if (r != ResultadoYaLlego.SinRespuesta && r != ResultadoYaLlego.Desconocido) llave?.let { pines.remove(it) }
                 if (r == ResultadoYaLlego.SinRespuesta && cambio != null && token != null) {
                     totalesConfirmados[g.guardadoId] = TotalConfirmado(persona(), cambio)
                 } else if (r != ResultadoYaLlego.SinRespuesta) {

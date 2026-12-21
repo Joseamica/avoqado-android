@@ -23,6 +23,7 @@ import com.avoqado.pos.onlineorders.presentation.horaDelNegocio
 import com.avoqado.pos.onlineorders.presentation.muestraCancelarFolio
 import com.avoqado.pos.onlineorders.presentation.pedidoDelDialogo
 import com.avoqado.pos.onlineorders.presentation.textoDeCobro
+import com.avoqado.pos.onlineorders.presentation.verCancelarEnLaTarjeta
 import com.avoqado.pos.onlineorders.presentation.textoDePago
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.domain.OrigenDelCobro
@@ -263,6 +264,19 @@ class CobroDeFolioTest {
 
         coVerify(exactly = 1) { repo.cancel("f1") }
         assertEquals(texto, vm.aviso.value)
+    }
+
+    @Test
+    fun `Cancelar de la tarjeta con el PIN apagado pide actualizar y cancelar como en la base`() {
+        val sinDinero = folio()
+        val conAbono = folio(total = 18500, falta = 8500, pago = "PARTIAL")
+        // PIN apagado: muestraAcciones == orders:update, muestraCancelar == orders:cancel-unpaid.
+        assertTrue(verCancelarEnLaTarjeta(sinDinero, muestraAcciones = true, muestraCancelar = true))
+        assertFalse("cancelar sí, actualizar no: no se veía", verCancelarEnLaTarjeta(sinDinero, muestraAcciones = false, muestraCancelar = true))
+        assertFalse("actualizar sí, cancelar no", verCancelarEnLaTarjeta(sinDinero, muestraAcciones = true, muestraCancelar = false))
+        assertFalse("con dinero nunca", verCancelarEnLaTarjeta(conAbono, muestraAcciones = true, muestraCancelar = true))
+        // PIN prendido: muestraAcciones es verdadero y manda muestraCancelar (el permiso o el PIN).
+        assertTrue(verCancelarEnLaTarjeta(sinDinero, muestraAcciones = true, muestraCancelar = true))
     }
 
     @Test

@@ -40,6 +40,14 @@ internal fun estaPagado(pedido: OnlineOrder): Boolean = pedido.paymentStatus == 
 /** Cancelar sólo aplica a un pedido SIN dinero: nada cobrado ni abonado. */
 internal fun sinDinero(pedido: OnlineOrder): Boolean = pedido.paymentStatus == "PENDING" && pedido.remainingCents >= pedido.totalCents
 
+/**
+ * Permisos 4e-1 (hz:1c2e2347:D7): «Cancelar» de la tarjeta. En la base sólo existía dentro del bloque de acciones (`orders:update`) Y pedía
+ * cancelar: con el PIN de gerente apagado ([muestraAcciones] == `orders:update`) se ve como hoy; con el PIN prendido [muestraAcciones] es
+ * verdadero y manda [muestraCancelar] (Codex código r1 #3).
+ */
+internal fun verCancelarEnLaTarjeta(pedido: OnlineOrder, muestraAcciones: Boolean, muestraCancelar: Boolean): Boolean =
+    muestraAcciones && muestraCancelar && sinDinero(pedido)
+
 internal fun esTarjetaEnLinea(pedido: OnlineOrder): Boolean = pedido.paymentMode == "CARD_ONLINE"
 
 /** «Cobrar» nunca se ofrece en un pedido de tarjeta en línea (la tarjeta se cobra sola al aceptar); en los demás, sólo con saldo. */
@@ -166,7 +174,7 @@ fun OnlineOrderCard(
             val verListo = muestraAcciones && muestraListo(pedido, seccion)
             val verCobrar = puedeActualizar && sePuedeCobrar(pedido, puedeCobrar)
             val verEntregado = muestraAcciones && sePuedeEntregar(pedido)
-            val verCancelar = muestraCancelar && sinDinero(pedido)
+            val verCancelar = verCancelarEnLaTarjeta(pedido, muestraAcciones, muestraCancelar)
             val hayAcciones = when (seccion) {
                 SeccionDePedido.POR_ACEPTAR -> muestraAcciones
                 SeccionDePedido.EN_PREPARACION, SeccionDePedido.LISTOS -> verListo || verCobrar || puedeActualizar || verEntregado || verCancelar
