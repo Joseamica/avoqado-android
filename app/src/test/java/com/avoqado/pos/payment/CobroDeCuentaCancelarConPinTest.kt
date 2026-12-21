@@ -141,6 +141,8 @@ class CobroDeCuentaCancelarConPinTest {
             "503" to httpError(503, """{"message":"Service Unavailable"}"""),
             "ngrok" to httpError(404, "<html>tunnel not found</html>", "text/html", ngrok = "ERR_NGROK_3200"),
             "html de un intermediario" to httpError(403, "<html>Forbidden</html>", "text/html"),
+            // Codex código 4e-2 r1 #1: un 2xx que no se puede leer (p. ej. HTML) no es «no se canceló».
+            "2xx ilegible" to kotlinx.serialization.SerializationException("<html>"),
         )
         for ((nombre, error) in perdidas) {
             teclados.clear()

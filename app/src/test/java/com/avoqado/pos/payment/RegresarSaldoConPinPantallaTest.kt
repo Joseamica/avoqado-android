@@ -12,11 +12,14 @@ import androidx.compose.ui.test.performClick
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
 import com.avoqado.pos.payment.presentation.DialogoDeRegresoDeSaldo
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
+import com.avoqado.pos.payment.presentation.lecturaDelRegresoAlDia
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -32,6 +35,7 @@ import org.robolectric.annotation.Config
 class RegresarSaldoConPinPantallaTest {
     @get:Rule val rule = createComposeRule()
 
+    private val pin = MutableStateFlow(true)
     private val topes = mutableListOf<Long?>()
     private var lecturas = 0
     private var respuestaYaNoSirve = false
@@ -40,6 +44,7 @@ class RegresarSaldoConPinPantallaTest {
         every { servidorDelSaldo } returns MutableStateFlow(true)
         every { cancelFailure } returns MutableStateFlow(null)
         every { prepararRegresoDeSaldo(any(), any(), any(), any()) } returns true
+        every { pinDeGerentePrendido } returns pin
         coEvery { regresarSaldoYCancelar(any(), any()) } coAnswers {
             topes += firstArg<Long?>()
             if (respuestaYaNoSirve) secondArg<suspend () -> Unit>().invoke()
@@ -61,6 +66,33 @@ class RegresarSaldoConPinPantallaTest {
         boton().assertIsNotEnabled()
         alDia = true
         boton().assertIsEnabled()
+    }
+
+    // Codex código 4e-2 r1 #3: si la relectura falla, «Regresar» sigue apagado y hay cómo volver a leer.
+    @Test fun `sin la lectura al dia se puede volver a consultar`() {
+        alDia = false
+        pintar()
+        rule.onNode(hasText("Volver a consultar") and hasClickAction()).performClick()
+        rule.waitForIdle()
+        assertEquals(1, lecturas)
+        boton().assertIsNotEnabled()
+    }
+
+    @Test fun `la cuenta de Pedidos esta al dia solo con su detalle leido`() {
+        assertTrue(lecturaDelRegresoAlDia(0, "o", "o"))
+        assertFalse("La relectura falló: queda la fila vieja de la lista", lecturaDelRegresoAlDia(0, null, "o"))
+        assertFalse(lecturaDelRegresoAlDia(1, "o", "o"))
+        assertFalse(lecturaDelRegresoAlDia(0, "otra", "o"))
+    }
+
+    // Codex código 4e-2 r1 #4: si apagan el PIN de gerente con la ventana abierta, el botón no se queda prendido sin hacer nada.
+    @Test fun `PIN apagado con la ventana abierta y sin permiso - Regresar se apaga y dice por que`() {
+        pintar()
+        boton().assertIsEnabled()
+        pin.value = false
+        rule.waitForIdle()
+        boton().assertIsNotEnabled()
+        rule.onNode(hasText("No tienes permiso para regresar el saldo. Pídeselo a tu gerente.")).assertExists()
     }
 
     @Test fun `con el permiso la lectura pendiente no apaga Regresar`() {

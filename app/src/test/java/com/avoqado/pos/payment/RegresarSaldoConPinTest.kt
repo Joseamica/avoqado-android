@@ -149,6 +149,20 @@ class RegresarSaldoConPinTest {
         assertEquals("tok-1", texto(b, "autorizacion"))
     }
 
+    // Codex código 4e-2 r1 #2: el 429 propio del SERVIDOR frena antes de gastar el PIN: el siguiente toque lo reusa.
+    @Test fun `un 429 del servidor conserva la llave y el PIN`() = runTest {
+        val m = vm()
+        assertTrue(m.prepararRegresoDeSaldo("o", 1, false, 15000))
+        responde(429, """{"success":false,"code":"RATE_LIMITED","message":"Espera un momento"}""")
+        assertFalse(m.regresarSaldoYCancelar(15000))
+        responde()
+        assertTrue(m.regresarSaldoYCancelar(15000))
+        assertEquals(1, teclados.size)
+        val a = cuerpo(); val b = cuerpo()
+        assertEquals(a, b)
+        assertEquals("tok-1", texto(b, "autorizacion"))
+    }
+
     @Test fun `autorizacion que ya no sirve - dice el motivo, relee la cuenta y el siguiente toque pide otro PIN`() = runTest {
         val m = vm()
         var lecturas = 0

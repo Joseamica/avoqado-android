@@ -490,7 +490,8 @@ class CobroDeCuentaViewModel @Inject constructor(
         // El cuerpo del error se lee UNA vez: de él salen la clasificación y el texto.
         val http = error as? retrofit2.HttpException
         val cuerpo = http?.let { e -> try { e.response()?.errorBody()?.string() } catch (_: Exception) { null } }
-        val sinRespuesta = error is java.io.IOException || http != null &&
+        // Codex código 4e-2 r1 #1: sin una respuesta HTTP (red, 2xx que no se pudo leer) no se sabe si se canceló.
+        val sinRespuesta = error != null && http == null || http != null &&
             com.avoqado.pos.payment.data.OrderRepository.leerCancelacionDeOrden(http.code(),
                 http.response()?.errorBody()?.contentType()?.toString() ?: http.response()?.headers()?.get("Content-Type"),
                 http.response()?.headers()?.get("ngrok-error-code"), cuerpo,
@@ -1328,7 +1329,7 @@ fun AccionesDeCuentaAbierta(
         ?: (order.saldoConTarjetasCents to order.cobrosConSaldo)
     if (!order.esCuentaDeTarjetas) RegresarSaldoDeCuenta(order.id, cobrosConSaldo ?: 0, saldoEnTarjetas,
         order.orderPaymentStatus == com.avoqado.pos.orders.data.model.PaymentStatus.PAID || order.status in listOf("CANCELLED", "DELETED"),
-        lecturaAlDia = consultasEnCurso == 0,
+        lecturaAlDia = lecturaDelRegresoAlDia(consultasEnCurso, detalle?.id, order.id),
         onReleer = { if (enLinea) viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) },
         onCancelada = { onCancelada(); onActualizar() })
     if (detalle?.esCuentaDeTarjetas == true) CancelarCuenta(viewModel) { onCancelada(); onActualizar() }
@@ -1456,18 +1457,25 @@ fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, saldoCents: Lo
     var ocupada by remember { mutableStateOf(false) }
     val mensaje by viewModel.cancelFailure.collectAsState()
     // Permisos 4e-2 (hz:1c2e2347:D7): el tope del PIN es el saldo más nuevo al tocar, no el de cuando se abrió la ventana.
+    val pinPrendido by viewModel.pinDeGerentePrendido.collectAsState()
     val topeAlTocar by rememberUpdatedState(saldoCents)
     val releer by rememberUpdatedState(onReleer)
     LaunchedEffect(orderId) { preparada = viewModel.prepararRegresoDeSaldo(orderId, cobrosConSaldo, pagada, saldoCents) }
     AvoqadoDialog(title = TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR,
         description = TextosDeTarjetas.REGRESAR_SALDO_CUERPO,
         onDismiss = { if (!ocupada) onDismiss() }, dismissOnClickOutside = !ocupada) {
+        val puede = viewModel.puedeRegresarSinPin
         if (!enLinea) Text(TextosDeTarjetas.SIN_RED) else mensaje?.let { Text(it) }
+        // Codex código 4e-2 r1 #4: si apagan el PIN de gerente con la ventana abierta, sin permiso ya no sale nada: se dice.
+        if (!puede && !pinPrendido) Text("No tienes permiso para regresar el saldo. Pídeselo a tu gerente.")
+        // Codex código 4e-2 r1 #3: si la relectura falló, se puede volver a leer desde aquí.
+        else if (!puede && !lecturaAlDia && preparada) TextButton(enabled = enLinea && !ocupada,
+            onClick = { scope.launch { releer() } }) { Text("Volver a consultar") }
         // Mientras la cuenta se vuelve a leer no se toca: el PIN saldría atado al saldo de antes. Con el permiso no hay PIN ni tope
         // (el SERVIDOR no revisa tope sin autorización): va como antes.
         PrimaryButton(text = TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR,
             enabled = controlDeRedDeCuenta(conectado, servidor,
-                preparada && !ocupada && (lecturaAlDia || viewModel.puedeRegresarSinPin)),
+                preparada && !ocupada && (puede || lecturaAlDia && pinPrendido)),
             onClick = {
                 ocupada = true
                 val tope = topeAlTocar
@@ -1480,6 +1488,13 @@ fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, saldoCents: Lo
 }
 
 internal fun controlDeRedDeCuenta(conectado: Boolean, servidor: Boolean, disponible: Boolean): Boolean = conectado && servidor && disponible
+
+/**
+ * Permisos 4e-2 (Codex código r1 #3): en Pedidos el tope del PIN sale del detalle leído de ESTA cuenta. Sin él (la relectura falló) la
+ * fila de la lista puede traer un saldo viejo: «Regresar» con PIN espera otra lectura buena.
+ */
+internal fun lecturaDelRegresoAlDia(consultasEnCurso: Int, detalleId: String?, orderId: String): Boolean =
+    consultasEnCurso == 0 && detalleId == orderId
 
 /** hz:a5bfa5e4:D6 (Codex r4 #3): la lectura de abrir la ventana. No se repite sobre un cobro ya abierto con su cuenta (al girar la tablet). */
 internal fun leeAlAbrir(enLinea: Boolean, cobrando: Boolean, hayCuenta: Boolean): Boolean = enLinea && !(cobrando && hayCuenta)

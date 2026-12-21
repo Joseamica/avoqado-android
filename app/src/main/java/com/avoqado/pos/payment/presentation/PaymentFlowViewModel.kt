@@ -4641,7 +4641,8 @@ class PaymentFlowViewModel @Inject constructor(
             // Entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran.
             if (token != null && pinDelRegreso.sello() != sello) { pinDelRegreso.olvidarTodo(); return false }
             // Una respuesta definitiva gasta el PIN; sin respuesta se queda para el siguiente toque de la misma persona.
-            if (llave != null && (r is Respuesta.Ok || r is Respuesta.Rechazo)) pinDelRegreso.olvidar(llave)
+            // Codex código 4e-2 r1 #2: el 429 propio del SERVIDOR frena antes de gastar el PIN: se conserva para el siguiente toque.
+            if (llave != null && (r is Respuesta.Ok || r is Respuesta.Rechazo && r.fallo.http != 429)) pinDelRegreso.olvidar(llave)
             when (r) {
                 is Respuesta.Ok -> { regresoDeSaldo = null; secureStorage.venueId == venue }
                 is Respuesta.Rechazo -> {
