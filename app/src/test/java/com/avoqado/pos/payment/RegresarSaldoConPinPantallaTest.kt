@@ -63,6 +63,13 @@ class RegresarSaldoConPinPantallaTest {
         boton().assertIsEnabled()
     }
 
+    @Test fun `con el permiso la lectura pendiente no apaga Regresar`() {
+        every { vm.puedeRegresarSinPin } returns true
+        alDia = false
+        pintar()
+        boton().assertIsEnabled()
+    }
+
     @Test fun `el tope es el saldo mas nuevo al tocar`() {
         pintar()
         saldo = 20000L

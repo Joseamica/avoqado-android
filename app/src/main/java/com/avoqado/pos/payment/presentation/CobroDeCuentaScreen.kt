@@ -1463,9 +1463,11 @@ fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, saldoCents: Lo
         description = TextosDeTarjetas.REGRESAR_SALDO_CUERPO,
         onDismiss = { if (!ocupada) onDismiss() }, dismissOnClickOutside = !ocupada) {
         if (!enLinea) Text(TextosDeTarjetas.SIN_RED) else mensaje?.let { Text(it) }
-        // Mientras la cuenta se vuelve a leer no se toca: el PIN saldría atado al saldo de antes.
+        // Mientras la cuenta se vuelve a leer no se toca: el PIN saldría atado al saldo de antes. Con el permiso no hay PIN ni tope
+        // (el SERVIDOR no revisa tope sin autorización): va como antes.
         PrimaryButton(text = TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR,
-            enabled = controlDeRedDeCuenta(conectado, servidor, preparada && !ocupada && lecturaAlDia),
+            enabled = controlDeRedDeCuenta(conectado, servidor,
+                preparada && !ocupada && (lecturaAlDia || viewModel.puedeRegresarSinPin)),
             onClick = {
                 ocupada = true
                 val tope = topeAlTocar
