@@ -28,6 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
+import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 
@@ -36,16 +38,20 @@ import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
 fun OpenDrawerSheet(
     onConfirm: (amountCents: Int) -> Unit,
     onDismiss: () -> Unit,
-    // Task 16 (hz:de3ca3e4:D1): lo que cambia cuando la hoja la pide un COBRO. Con los defaults se ve y se porta igual que en «Caja».
+    /**
+     * Lo ya cobrado en efectivo con la caja cerrada: el SERVIDOR lo suma solo al abrir, así que se pide el fondo SIN eso. 🔴 Sin valor por
+     * default a propósito (hz:nube0000:nadb8e1e): «Caja» no lo pasaba, compilaba igual y un corte firmó un faltante que no existía.
+     */
+    antes: EfectivoAntesDeAbrir?,
+    /** vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir: el botón dice «Revisando…» y no se puede tocar. */
+    revisando: Boolean,
+    // Task 16 (hz:de3ca3e4:D1): lo que cambia cuando la hoja la pide un COBRO.
     titulo: String = "Abrir caja",
-    lineaAntesDeAbrir: String? = null,
-    etiquetaDelCampo: String = "Monto inicial ($)",
     abriendo: Boolean = false,
     error: String? = null,
-    /** vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir: el botón dice «Revisando…» y no se puede tocar. */
-    revisando: Boolean = false,
 ) {
     var amountText by remember { mutableStateOf("") }
+    val fondoCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt() // Codex 3ª: toInt() truncaba centavos al abrir
 
     val abriendoAhora by rememberUpdatedState(abriendo)
     AvoqadoModalBottomSheet(
@@ -85,10 +91,10 @@ fun OpenDrawerSheet(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
 
-            if (lineaAntesDeAbrir != null) {
+            PuertaDeLaCaja.lineaAntesDeAbrir(antes)?.let { linea ->
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                 Text(
-                    text = lineaAntesDeAbrir,
+                    text = linea,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                 )
@@ -104,7 +110,10 @@ fun OpenDrawerSheet(
                         amountText = newValue
                     }
                 },
-                label = { Text(etiquetaDelCampo) },
+                label = { Text(PuertaDeLaCaja.etiquetaDelFondo(antes) ?: "Monto inicial ($)") },
+                supportingText = PuertaDeLaCaja.conCuantoEmpieza(fondoCents, antes)?.let { cuenta ->
+                    { Text(cuenta, style = MaterialTheme.typography.bodyMedium) }
+                },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
@@ -123,12 +132,8 @@ fun OpenDrawerSheet(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             Button(
-                onClick = {
-                    val amount = amountText.toDoubleOrNull() ?: 0.0
-                    val cents = (amount * 100).roundToInt() // Codex 3ª: toInt() truncaba centavos al abrir
-                    onConfirm(cents)
-                },
-                enabled = !abriendo && !revisando && amountText.isNotBlank() && (amountText.toDoubleOrNull() ?: 0.0) >= 0,
+                onClick = { onConfirm(fondoCents) },
+                enabled = !abriendo && !revisando && amountText.isNotBlank() && fondoCents >= 0,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,

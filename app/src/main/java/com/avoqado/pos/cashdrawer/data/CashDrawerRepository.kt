@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 import kotlinx.serialization.builtins.ListSerializer
@@ -47,6 +48,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.data.network.leerCancelable
 import okhttp3.Response
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -1340,10 +1342,11 @@ class CashDrawerRepository @Inject constructor(
             .url("${baseUrlDe(sucursal)}/current".toHttpUrl().newBuilder().addQueryParameter("caja", caja).build())
             .get()
             .build()
+        // 🔴 `leerCancelable` y no `execute()` (hz:nube0000:nadb8e1e): renovar la sesión corre DENTRO de la llamada, hasta 15 s, y el tope de la
+        // llamada no la corta: la hoja se quedaba en «Revisando…» y nadie podía abrir la caja. El plazo corre en IO, con el reloj de verdad.
         val (code, body) = withContext(Dispatchers.IO) {
-            client.newCall(request).apply { timeout().timeout(TOPE_ANTES_DE_ABRIR_S, TimeUnit.SECONDS) }.execute()
-                .use { it.code to (it.body?.string() ?: "") }
-        }
+            withTimeoutOrNull(TimeUnit.SECONDS.toMillis(TOPE_ANTES_DE_ABRIR_S)) { client.leerCancelable(request) }
+        } ?: return null
         if (code !in 200..299 || body.isBlank()) return null
         val raiz = json.parseToJsonElement(body).jsonObject
         // Salida A (r2 #3): este `/current` también trae la foto; aplicarla deja que la hoja vuelva a preguntarle a la puerta y se cierre

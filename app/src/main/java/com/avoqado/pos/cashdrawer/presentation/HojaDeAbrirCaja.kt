@@ -50,8 +50,6 @@ class HojaDeAbrirCaja(
             val revisando: Boolean = true,
         ) : Estado {
             val titulo: String get() = PuertaDeLaCaja.tituloAbrir(nombre)
-            val linea: String? get() = PuertaDeLaCaja.lineaAntesDeAbrir(antes)
-            val etiquetaDelFondo: String? get() = PuertaDeLaCaja.etiquetaDelFondo(antes)
         }
 
         data class Avisando(override val llave: Any?, val texto: String, val titulo: String = "Caja cerrada") : Estado

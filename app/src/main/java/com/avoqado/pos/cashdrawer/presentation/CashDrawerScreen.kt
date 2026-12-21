@@ -51,6 +51,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -75,6 +76,7 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerStatus
+import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
@@ -219,15 +221,7 @@ private fun TabletCashDrawerLayout(
 
     // Sheets
     val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) {
-        OpenDrawerSheet(
-            onConfirm = { amountCents ->
-                viewModel.openSession(amountCents)
-                showOpenSheet = false
-            },
-            onDismiss = { showOpenSheet = false },
-        )
-    }
+    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
 
     if (showPayInSheet) {
         PayInOutSheet(
@@ -470,6 +464,28 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
     }
 }
 
+/**
+ * «Abrir caja» desde la pantalla Caja, la misma pieza en tableta y teléfono (hz:nube0000:nadb8e1e): le pregunta al SERVIDOR lo ya cobrado
+ * en efectivo con la caja cerrada y, mientras contesta (4 s como mucho), el botón dice «Revisando…».
+ */
+@Composable
+private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> Unit) {
+    var revisando by remember { mutableStateOf(true) }
+    val antes by produceState<EfectivoAntesDeAbrir?>(initialValue = null) {
+        value = viewModel.efectivoAntesDeAbrir()
+        revisando = false
+    }
+    OpenDrawerSheet(
+        onConfirm = { fondoCents ->
+            viewModel.openSession(fondoCents)
+            onCerrar()
+        },
+        onDismiss = onCerrar,
+        antes = antes,
+        revisando = revisando,
+    )
+}
+
 // MARK: - Phone Layout
 
 @Composable
@@ -598,15 +614,7 @@ private fun PhoneCashDrawerLayout(
 
     // Sheets
     val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) {
-        OpenDrawerSheet(
-            onConfirm = { amountCents ->
-                viewModel.openSession(amountCents)
-                showOpenSheet = false
-            },
-            onDismiss = { showOpenSheet = false },
-        )
-    }
+    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
 
     if (showPayInSheet) {
         PayInOutSheet(

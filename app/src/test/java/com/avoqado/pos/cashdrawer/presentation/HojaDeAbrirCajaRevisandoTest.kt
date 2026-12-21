@@ -17,7 +17,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -47,7 +46,7 @@ class HojaDeAbrirCajaRevisandoTest {
         runCurrent()
         val revisando = hoja.estado.value as HojaDeAbrirCaja.Estado.Pidiendo
         assertTrue("el botón dice «Revisando…»", revisando.revisando)
-        assertNull(revisando.linea)
+        assertNull(revisando.antes)
 
         hoja.abrir(82_600)
         runCurrent()
@@ -57,8 +56,7 @@ class HojaDeAbrirCajaRevisandoTest {
         advanceTimeBy(3_001)
         val lista = hoja.estado.value as HojaDeAbrirCaja.Estado.Pidiendo
         assertFalse(lista.revisando)
-        assertNotNull("ya se ve la línea de lo cobrado antes", lista.linea)
-        assertNotNull("y el campo dice «Fondo (sin los …)»", lista.etiquetaDelFondo)
+        assertEquals("ya se sabe lo cobrado antes: la hoja pinta su línea y «Fondo (sin los …)»", antes, lista.antes)
 
         hoja.abrir(50_000)
         advanceUntilIdle()
@@ -74,7 +72,7 @@ class HojaDeAbrirCajaRevisandoTest {
         runCurrent()
         val lista = hoja.estado.value as HojaDeAbrirCaja.Estado.Pidiendo
         assertFalse(lista.revisando)
-        assertNull(lista.linea)
+        assertNull(lista.antes)
     }
 
     /**

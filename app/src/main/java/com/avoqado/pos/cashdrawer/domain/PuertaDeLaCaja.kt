@@ -1,6 +1,8 @@
 package com.avoqado.pos.cashdrawer.domain
 
 import com.avoqado.pos.cashdrawer.data.CajaDelAparato
+import com.avoqado.pos.core.util.VenueTimeZone
+import com.avoqado.pos.core.util.formatMoney
 import com.avoqado.pos.core.util.formatMoneyFromCents
 import java.time.Instant
 import java.time.ZoneId
@@ -72,8 +74,8 @@ object PuertaDeLaCaja {
 
     // MARK: - La línea «antes de abrir» de la hoja
 
-    /** La línea de la hoja, o null si no hay nada cobrado antes de abrir. */
-    fun lineaAntesDeAbrir(antes: EfectivoAntesDeAbrir?, zona: ZoneId = ZoneId.systemDefault()): String? {
+    /** La línea de la hoja, o null si no hay nada cobrado antes de abrir. La hora, en la zona del negocio (no la del aparato). */
+    fun lineaAntesDeAbrir(antes: EfectivoAntesDeAbrir?, zona: ZoneId = VenueTimeZone.zoneId()): String? {
         if (antes == null || antes.cents <= 0) return null
         val monto = formatMoneyFromCents(antes.cents)
         val hora = horaCorta(antes.desdeMillis, zona)
@@ -83,6 +85,15 @@ object PuertaDeLaCaja {
     /** El nombre del campo del fondo: «Fondo (sin los $X)» si hay algo antes de abrir; si no, null (la hoja deja el suyo). */
     fun etiquetaDelFondo(antes: EfectivoAntesDeAbrir?): String? =
         antes?.takeIf { it.cents > 0 }?.let { "Fondo (sin los ${formatMoneyFromCents(it.cents)})" }
+
+    /**
+     * hz:nube0000:nadb8e1e: con cuánto empieza la caja (el fondo más lo ya cobrado), debajo del campo: quien tecleó TODO el cajón ve que
+     * se pasó antes de abrir, no en el corte. null si no hay nada cobrado antes.
+     */
+    fun conCuantoEmpieza(fondoCents: Int, antes: EfectivoAntesDeAbrir?): String? =
+        antes?.takeIf { it.cents > 0 }?.let {
+            "Con esos ${formatMoneyFromCents(it.cents)}, la caja empieza con ${formatMoney((fondoCents.toLong() + it.cents) / 100.0)}."
+        }
 
     private val HORA = DateTimeFormatter.ofPattern("H:mm")
 

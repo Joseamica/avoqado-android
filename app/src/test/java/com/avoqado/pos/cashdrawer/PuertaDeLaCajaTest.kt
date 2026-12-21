@@ -17,6 +17,7 @@ import com.avoqado.pos.core.domain.RoleManager
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.put
@@ -34,8 +35,11 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
 import java.time.ZoneId
 import java.time.ZonedDateTime
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /**
  * Task 16 (hz:de3ca3e4:D1): la puerta del cobro. Decide con lo que el aparato tiene (sondeo, caja guardada, Room) y nunca espera a
@@ -95,6 +99,30 @@ class PuertaDeLaCajaTest {
         assertEquals("Fondo (sin los \$326.00)", PuertaDeLaCaja.etiquetaDelFondo(delServidor))
         assertNull("sin dato, sin línea", PuertaDeLaCaja.lineaAntesDeAbrir(null, zona))
         assertNull(PuertaDeLaCaja.etiquetaDelFondo(null))
+    }
+
+    /** hz:nube0000:nadb8e1e: la cuenta que deja ver a quien metió todo el cajón en el fondo que se pasó. */
+    @Test
+    fun `con cuanto empieza la caja - fondo mas lo de antes, sólo si hay algo de antes`() {
+        val antes = EfectivoAntesDeAbrir(46_101, 0)
+        assertEquals("Con esos \$461.01, la caja empieza con \$1,461.01.", PuertaDeLaCaja.conCuantoEmpieza(100_000, antes))
+        assertEquals("sin fondo", "Con esos \$461.01, la caja empieza con \$461.01.", PuertaDeLaCaja.conCuantoEmpieza(0, antes))
+        assertNull("sin dato", PuertaDeLaCaja.conCuantoEmpieza(100_000, null))
+        assertNull("nada que sumar", PuertaDeLaCaja.conCuantoEmpieza(100_000, EfectivoAntesDeAbrir(0, 0)))
+        assertEquals("un importe enorme no da la vuelta", "Con esos \$461.01, la caja empieza con \$21,475,297.48.", PuertaDeLaCaja.conCuantoEmpieza(Int.MAX_VALUE, antes))
+    }
+
+    /** hz:nube0000:nadb8e1e: la hora es la del negocio, no la del aparato (las Sunmi llegan de fábrica en hora de China). */
+    @Test
+    fun `la hora de la linea sale en la zona del negocio`() {
+        val deAntes = java.util.TimeZone.getDefault()
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"))
+            val a911 = ZonedDateTime.of(2026, 12, 5, 9, 11, 0, 0, com.avoqado.pos.core.util.VenueTimeZone.zoneId()).toInstant().toEpochMilli()
+            assertTrue(PuertaDeLaCaja.lineaAntesDeAbrir(EfectivoAntesDeAbrir(32_600, a911))!!.contains("(desde las 9:11)"))
+        } finally {
+            java.util.TimeZone.setDefault(deAntes)
+        }
     }
 
     // MARK: - Con el repositorio de verdad
@@ -731,6 +759,32 @@ class PuertaDeLaCajaTest {
         assertNull("«Ninguna» no tiene hoja", repo(dao, ningunaStore, client = cashDrawerClient(
             "/cash-drawer/current" to """{"success":true,"data":null,"efectivoAntesDeAbrir":{"cents":32600,"desde":"2026-12-05T15:11:00.000Z"}}""",
         )).efectivoAntesDeAbrir())
+    }
+
+    /**
+     * hz:nube0000:nadb8e1e: renovar la sesión corre DENTRO de la misma llamada (hasta 15 s) y el tope de la llamada no la corta: la hoja se
+     * quedaba en «Revisando…» y nadie podía abrir la caja. A los 4 s se suelta, aunque ese hilo siga atorado.
+     */
+    @Test
+    fun `antes de abrir - un paso intermedio atorado no detiene la hoja mas de 4 s`() = runBlocking<Unit> {
+        val sueltalo = CountDownLatch(1)
+        val atorado: OkHttpClient = mockk {
+            every { newCall(any()) } answers {
+                llamadaFalsa().also { call ->
+                    every { call.cancel() } returns Unit
+                    every { call.execute() } answers { sueltalo.await(12, TimeUnit.SECONDS); throw IOException("tarde") }
+                }
+            }
+        }
+        val store = almacen().apply { aplicarFoto(VENUE_ID, principal) }
+        val inicio = System.nanoTime()
+        try {
+            assertNull("sin respuesta, sin línea", repo(FakeCashDrawerDao(), store, client = atorado).efectivoAntesDeAbrir())
+            val segundos = (System.nanoTime() - inicio) / 1_000_000_000.0
+            assertTrue("se soltó a los $segundos s; tenía que ser ≈4", segundos in 3.5..6.0)
+        } finally {
+            sueltalo.countDown()
+        }
     }
 
     /**
