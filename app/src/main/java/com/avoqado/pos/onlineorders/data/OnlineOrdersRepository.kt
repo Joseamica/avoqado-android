@@ -533,8 +533,13 @@ class OnlineOrdersRepository @Inject constructor(
      * entregar». Un 409 con el pedido ya `ACCEPTED` (otra caja lo abrió) es [AccionResultado.Hecho]; «confirmando el pago» (otra caja lo
      * está cobrando) es [AccionResultado.ConfirmandoPago]. Sólo en línea: es un cobro con tarjeta y NUNCA se encola.
      */
-    suspend fun abrirPagadoEnLinea(orderId: String): AccionResultado =
-        accion("$orderId/accept", OnlineOrderStatus.ACCEPTED, JSONObject().put("abrirPagadoEnLinea", true))
+    suspend fun abrirPagadoEnLinea(orderId: String): AccionResultado {
+        // Permisos 4e-1 (hz:1c2e2347:D7): «Abrir y cobrar» no cambia en 4e-1 (nunca lleva PIN): el camino de hoy, sin las lecturas
+        // nuevas de [accion] (502–504 como sin conexión, `aplicadoAqui`, PIN que ya no sirve).
+        val (venueId, token) = sesion() ?: return AccionResultado.Error("Sin sesión o sin sucursal")
+        val cuerpo = JSONObject().put("abrirPagadoEnLinea", true)
+        return resultado(ejecutar(post(ruta(venueId, "online-orders/$orderId/accept"), token, cuerpo)), OnlineOrderStatus.ACCEPTED)
+    }
 
     /**
      * D661 (Ruling 14): UN pedido en línea por su propio camino (`GET …/mobile/venues/:venueId/online-orders/:orderId`, `orders:read`), con

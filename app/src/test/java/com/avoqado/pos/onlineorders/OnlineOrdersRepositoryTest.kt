@@ -326,6 +326,18 @@ class OnlineOrdersRepositoryTest {
     }
 
     @Test
+    fun `P1 opening a paid online order reads a 502 503 504 and any 2xx exactly as today`() = runTest {
+        // Permisos 4e-1 (hz:1c2e2347:D7): «Abrir y cobrar» no cambia en 4e-1: un 5xx de pasarela sigue siendo el error de hoy.
+        for (codigo in 502..504) {
+            server.enqueue(MockResponse().setResponseCode(codigo).setBody("<html>bad gateway</html>"))
+            assertEquals(AccionResultado.Error("Error del servidor ($codigo)"), repo.abrirPagadoEnLinea("o1"))
+        }
+        // Y todo 2xx es hecho, aunque traiga `aplicadoAqui` con otro estado (eso es del reenvío con PIN, que esta acción no manda).
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":{"status":"COMPLETED","aplicadoAqui":true}}"""))
+        assertEquals(AccionResultado.Hecho, repo.abrirPagadoEnLinea("o1"))
+    }
+
+    @Test
     fun `Ruling 14 one order is read through the mobile route with its items`() = runTest {
         server.enqueue(MockResponse().setBody("""{"success":true,"data":${pedido(status = "COMPLETED", remaining = "0")}}"""))
         val o = repo.pedidoEnLinea("o1").getOrThrow()
