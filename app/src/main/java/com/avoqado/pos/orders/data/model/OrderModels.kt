@@ -126,6 +126,9 @@ data class OrderSummary(
     val esDeVales: Boolean? = null,
     /** D39, aditivo: «Pagar después» a propósito (`Order.payLater`); la copia sin red lo guarda. null = no se sabe. */
     val payLater: Boolean? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
+     *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
+    val saldoConTarjetasCents: Long? = null,
 ) {
     @Transient
     val orderStatus: OrderStatus = when (status.uppercase()) {
@@ -209,6 +212,7 @@ fun OrderSummary.comoDetalle(): OrderDetail = OrderDetail(
     subtotal = subtotal, taxAmount = taxAmount, discountAmount = discountAmount, total = total, itemCount = itemCount,
     staffName = staffName, customerName = customerName, createdAt = createdAt, items = null, payments = null,
     refundState = refundState, refundedAmount = refundedAmount, deLaCopia = true, payLater = payLater,
+    saldoConTarjetasCents = saldoConTarjetasCents,
 )
 
 /** D12 (Codex r3 H1): lo que este detalle bueno sabe de la cuenta, para poner la copia al día. */
@@ -274,6 +278,9 @@ data class OrderDetail(
     val addedTaxAmount: Double? = null,
     /** D12: el saldo que el servidor ya manda en este detalle (el mismo que lee Mesas). Null = no vino o vino raro. */
     @Serializable(with = SaldoTolerante::class) val preBillBalance: PreBillBalance? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
+     *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
+    val saldoConTarjetasCents: Long? = null,
     /**
      * Final fix (F2, Codex #3): este detalle lo armó la copia sin red ([comoDetalle]), no el servidor. Nunca viaja en el JSON. Mientras
      * no llegue el detalle real, la compuerta EN LÍNEA ([puedeCobrarseDesdeLaLista]) no lo juzga: sus `payments` no son los de verdad.

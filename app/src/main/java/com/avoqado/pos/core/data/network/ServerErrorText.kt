@@ -154,6 +154,11 @@ object ServerErrorText {
         } catch (_: Exception) {
             null
         }
+        return humanizeCancelacionDeCuentaDesdeCuerpo(body, fallback)
+    }
+
+    /** Permisos 4e-2 (hz:1c2e2347:D7): lo mismo con el cuerpo ya leído (quien también lo clasifica lo lee una sola vez). */
+    fun humanizeCancelacionDeCuentaDesdeCuerpo(body: String?, fallback: String): String {
         val root = try {
             body?.takeIf { it.isNotBlank() }?.let(JSON::parseToJsonElement) as? kotlinx.serialization.json.JsonObject
         } catch (_: Exception) {

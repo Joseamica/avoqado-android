@@ -4564,37 +4564,96 @@ class PaymentFlowViewModel @Inject constructor(
     private var regresoDeSaldo: Triple<String, String, String>? = null
     private var regresandoSaldo = false
     private var mesaDelRegreso: Pair<com.avoqado.pos.tables.data.TableSession.Active, Long>? = null
-    fun ofreceRegresarSaldo(cobrosConSaldo: Int, pagada: Boolean): Boolean =
-        cobrosConSaldo > 0 && !pagada && rolesDeSaldo?.canRedeemGiftCards == true
-    fun prepararRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, pagada: Boolean): Boolean {
-        if (regresandoSaldo || orderId.isBlank() || !ofreceRegresarSaldo(cobrosConSaldo, pagada)) return false
+    /** Permisos 4e-2 (hz:1c2e2347:D7): sin `giftCards:redeem`, el PIN del gerente prendido en el negocio (y quién lo pida). */
+    private fun pinDeRegresoPrendido(): Boolean =
+        managerOverrideCoordinator != null && tpvSettingsRepository.managerPinOverrideEnabled.value
+    /** Permisos 4e-2 (hz:1c2e2347:D7): con `giftCards:redeem` el regreso va sin PIN y sin tope: no espera a que la cuenta se relea. */
+    val puedeRegresarSinPin: Boolean get() = rolesDeSaldo?.canRedeemGiftCards == true
+    /** Permisos 4e-2: el interruptor del PIN del gerente como estado: si lo prenden o apagan con la cuenta abierta, la pantalla cambia. */
+    val pinDeGerentePrendido: StateFlow<Boolean> get() = tpvSettingsRepository.managerPinOverrideEnabled
+    /** Permisos 4e-2: el PIN del gerente atado a ESTA cuenta, a su tope y a quien lo pidió, como el de «Cancelar cuenta». */
+    private val pinDelRegreso = com.avoqado.pos.core.domain.PinAtado(
+        pinPrendido = ::pinDeRegresoPrendido,
+        pedirPin = { permiso, llave, contexto ->
+            val c = managerOverrideCoordinator
+            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
+        },
+        persona = { secureStorage.userId },
+        generacion = { secureStorage.generacion },
+        enLinea = { connectivityMonitor?.isConnected?.value == true && connectivityMonitor.isServerReachable.value },
+    )
+    /**
+     * Permisos 4e-2 (hz:1c2e2347:D7): con el permiso, como siempre. Sin él, sólo con el PIN del gerente prendido y el saldo en tarjetas
+     * que dio el SERVIDOR ([saldoCents]): es el tope que el gerente autoriza. Un SERVIDOR viejo no lo manda y entonces no se ofrece.
+     */
+    fun ofreceRegresarSaldo(cobrosConSaldo: Int, pagada: Boolean, saldoCents: Long? = null): Boolean =
+        cobrosConSaldo > 0 && !pagada &&
+            (puedeRegresarSinPin || pinDeRegresoPrendido() && (saldoCents ?: 0) > 0)
+    /** El tope sólo decide si se ofrece: el que cuenta es el que trae la pantalla al tocar ([regresarSaldoYCancelar]). */
+    fun prepararRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, pagada: Boolean, saldoCents: Long? = null): Boolean {
+        if (regresandoSaldo || orderId.isBlank() || !ofreceRegresarSaldo(cobrosConSaldo, pagada, saldoCents)) return false
         val venue = secureStorage.venueId ?: return false
         regresoDeSaldo = Triple(venue, orderId, java.util.UUID.randomUUID().toString())
         mesaDelRegreso = tableSession.current()?.takeIf { it.orderId == orderId }?.let { it to tableSession.contextoActual() }
         _cancelFailure.value = null
         return true
     }
-    suspend fun regresarSaldoYCancelar(): Boolean {
+    /** La mesa del diálogo sigue siendo la misma (misma cuenta, mismo contexto) o el diálogo no es de una mesa. */
+    private fun mesaDelRegresoSigue(): Boolean = mesaDelRegreso?.let { (original, epoch) ->
+        val actual = tableSession.current()
+        tableSession.contextoActual() == epoch && actual?.tableId == original.tableId && actual.orderId == original.orderId
+    } ?: true
+    /**
+     * [saldoCents]: el saldo en tarjetas más nuevo que tiene la pantalla al tocar; sin el permiso es el tope del PIN (llave y texto
+     * salen de él). [releer]: si el SERVIDOR dice que la autorización ya no sirve (el saldo cambió), la pantalla vuelve a leer la cuenta
+     * antes de dejar tocar otra vez.
+     */
+    suspend fun regresarSaldoYCancelar(saldoCents: Long? = null, releer: suspend () -> Unit = {}): Boolean {
         val (venue, orderId, key) = regresoDeSaldo ?: return false
-        if (regresandoSaldo || secureStorage.venueId != venue || rolesDeSaldo?.canRedeemGiftCards != true) return false
-        mesaDelRegreso?.let { (original, epoch) ->
-            val actual = tableSession.current()
-            if (tableSession.contextoActual() != epoch || actual?.tableId != original.tableId ||
-                actual.orderId != original.orderId) return false
-        }
+        if (regresandoSaldo || secureStorage.venueId != venue) return false
+        val puede = puedeRegresarSinPin
+        val tope = saldoCents?.takeIf { it > 0 }
+        if (!puede && tope == null) return false
+        if (!mesaDelRegresoSigue()) return false
         if (connectivityMonitor?.isConnected?.value != true || connectivityMonitor.isServerReachable.value != true) {
             _cancelFailure.value = TextosDeTarjetas.SIN_RED; return false
         }
         if (cobroConSaldo?.cuentaTrabada(orderId) == true) { _cancelFailure.value = TextosDeTarjetas.COMPROBANDO_COBRO; return false }
         regresandoSaldo = true
         return try {
-            when (val r = tarjetasRepository?.regresarSaldoYCancelar(venue, orderId, key)) {
+            // Permisos 4e-2 (hz:1c2e2347:D7): con el permiso y un SERVIDOR viejo (sin tope) va como siempre, sin PIN.
+            val llave = tope?.let { com.avoqado.pos.core.domain.LlavesDeCuenta.regresarSaldo(orderId, it) }
+            val sello = pinDelRegreso.sello()
+            val token = if (tope == null || llave == null) null else when (val envio = pinDelRegreso.autorizar(llave, "giftCards:redeem",
+                puede, com.avoqado.pos.core.domain.LlavesDeCuenta.textoDeRegreso(tope))) {
+                com.avoqado.pos.core.domain.PinAtado.Envio.SinPin -> null
+                is com.avoqado.pos.core.domain.PinAtado.Envio.ConPin -> envio.token
+                com.avoqado.pos.core.domain.PinAtado.Envio.SinRed -> {
+                    _cancelFailure.value = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.PIN_SIN_RED
+                    return false
+                }
+                com.avoqado.pos.core.domain.PinAtado.Envio.NoMandar -> return false
+            }
+            // Mientras el gerente tecleaba pudo cambiar la mesa o la sucursal: lo autorizado era para la de antes.
+            if (!mesaDelRegresoSigue() || secureStorage.venueId != venue) return false
+            val r = tarjetasRepository?.regresarSaldoYCancelar(venue, orderId, key, token, tope.takeIf { token != null },
+                sello.takeIf { token != null })
+            // Entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran.
+            if (token != null && pinDelRegreso.sello() != sello) { pinDelRegreso.olvidarTodo(); return false }
+            // Una respuesta definitiva gasta el PIN; sin respuesta se queda para el siguiente toque de la misma persona.
+            // Codex código 4e-2 r1 #2: el 429 propio del SERVIDOR frena antes de gastar el PIN: se conserva para el siguiente toque.
+            if (llave != null && (r is Respuesta.Ok || r is Respuesta.Rechazo && r.fallo.http != 429)) pinDelRegreso.olvidar(llave)
+            when (r) {
                 is Respuesta.Ok -> { regresoDeSaldo = null; secureStorage.venueId == venue }
-                is Respuesta.Rechazo -> { _cancelFailure.value = when {
-                    r.fallo.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA
-                    else -> com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.texto(r.fallo)
-                }; false }
-                else -> { _cancelFailure.value = TextosDeTarjetas.SIN_RED; false }
+                is Respuesta.Rechazo -> {
+                    _cancelFailure.value = when {
+                        r.fallo.http == 404 -> TextosDeTarjetas.CUENTA_NO_ENCONTRADA
+                        else -> com.avoqado.pos.giftcards.data.CobroConSaldoCoordinator.texto(r.fallo)
+                    }
+                    if (r.fallo.code == "AUTORIZACION_NO_SIRVE") releer()
+                    false
+                }
+                else -> { _cancelFailure.value = TextosDeTarjetas.REGRESO_SIN_CONFIRMAR; false }
             }
         } finally { regresandoSaldo = false }
     }
@@ -4651,7 +4710,8 @@ class PaymentFlowViewModel @Inject constructor(
         // El «Sin conexión» de un intento fallido deja de ser cierto al volver la red. Un rechazo del servidor se queda.
         viewModelScope.launch {
             combine(conexionDelSaldo, servidorDelSaldo) { conectado, servidor -> conectado && servidor }.collect { enLinea ->
-                if (enLinea && _cancelFailure.value == TextosDeTarjetas.SIN_RED) _cancelFailure.value = null
+                if (enLinea && _cancelFailure.value in setOf(TextosDeTarjetas.SIN_RED,
+                        com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.PIN_SIN_RED)) _cancelFailure.value = null
             }
         }
     }
