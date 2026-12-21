@@ -120,6 +120,10 @@ object TextosDeTarjetas {
     const val REINTENTAR = "Reintentar"
     const val CONSULTANDO = "Consultando…"
     const val CUENTA_NO_SE_CANCELO_SIN_RED = "Sin conexión: la cuenta no se canceló. Inténtalo cuando vuelva la conexión."
+    /** Permisos 4e-2 (hz:1c2e2347:D7): la respuesta de «Cancelar cuenta» se perdió; no se sabe si se canceló. */
+    const val CUENTA_SIN_CONFIRMAR = "No pudimos confirmar si la cuenta se canceló. Vuelve a intentarlo."
+    /** Permisos 4e-2 (hz:1c2e2347:D7): lo que lee el gerente en el teclado del PIN. */
+    const val CONTEXTO_CANCELAR_CUENTA = "Cancelar la cuenta de tarjetas de regalo"
     const val COBRO_SIN_SINCRONIZAR = "Hay un cobro sin sincronizar de esta venta; espera a que se sincronice."
     const val POR_TERMINAR = "Por terminar"
     const val VENTA_RAPIDA_SIN_ARTICULOS = "Para pagar con tarjeta de regalo, la venta necesita productos del catálogo."

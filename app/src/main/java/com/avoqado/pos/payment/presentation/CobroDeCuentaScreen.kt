@@ -112,6 +112,10 @@ class CobroDeCuentaViewModel @Inject constructor(
     private val puertaDeRecompensas: com.avoqado.pos.pos.presentation.cart.PuertaDeRecompensas? = null,
     /** D39 C1: el canje en vuelo o sin respuesta es de la CAJA (lo ven Pedidos y la cuenta del atajo). Default por ViewModel en las pruebas. */
     canjesDeLaCaja: CanjesDeLaCaja? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7): el teclado del PIN del gerente. null (pruebas viejas) = nunca se pide. */
+    private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
+    /** Permisos 4e-2: el interruptor «PIN de gerente» de la sucursal. null (pruebas viejas) = apagado. */
+    private val tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
 ) : ViewModel() {
     private val canjes = canjesDeLaCaja ?: CanjesDeLaCaja()
     /**
@@ -153,6 +157,20 @@ class CobroDeCuentaViewModel @Inject constructor(
     val venueActual: String? get() = storage.venueId
     val puedeCobrar: Boolean get() = roles.hasVenuePermission("payments:create")
     val puedeCancelar: Boolean get() = roles.hasVenuePermission("orders:cancel-unpaid")
+    private fun pinPrendido(): Boolean = tpvSettings?.managerPinOverrideEnabled?.value == true && coordinador != null
+    /** Permisos 4e-2 (hz:1c2e2347:D7): «Cancelar cuenta» se ofrece con el permiso o con el PIN del gerente prendido. */
+    val muestraCancelar: Boolean get() = puedeCancelar || pinPrendido()
+    /** Permisos 4e-2: el PIN del gerente atado a ESTA cuenta y a quien lo pidió, como el de pedidos en línea (4e-1). */
+    private val pin = com.avoqado.pos.core.domain.PinAtado(
+        pinPrendido = ::pinPrendido,
+        pedirPin = { permiso, llave, contexto ->
+            val c = coordinador
+            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
+        },
+        persona = { storage.userId },
+        generacion = { storage.generacion },
+        enLinea = { red.isConnected.value && red.isServerReachable.value },
+    )
     private var venueDeLaCuenta: String? = null
     private val ofertaActual = MutableStateFlow(com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.NADA)
     val oferta = ofertaActual.asStateFlow()
@@ -437,12 +455,48 @@ class CobroDeCuentaViewModel @Inject constructor(
         val cuenta = foto.value ?: return false
         val venue = venueDeLaCuenta
         if (venue == null || venue != storage.venueId) { aviso.value = TextosDeTarjetas.CUENTA_NO_ENCONTRADA; return false }
-        if (!cuenta.esCuentaDeTarjetas || !puedeCancelar || reason.isBlank()) return false
+        if (!cuenta.esCuentaDeTarjetas || reason.isBlank()) return false
         if (!red.isConnected.value || !red.isServerReachable.value) {
             aviso.value = TextosDeTarjetas.CUENTA_NO_SE_CANCELO_SIN_RED
             return false
         }
-        val resultado = repo.cancelarEnLinea(venue, cuenta.id, reason)
+        // Permisos 4e-2 (hz:1c2e2347:D7): sin el permiso, el PIN del gerente atado a esta cuenta. Con el permiso va como hoy (sin
+        // token ni `X-Avoqado-Local-Error`): si el SERVIDOR lo niega, su 403 abre el teclado de siempre (decisión 7).
+        val llave = com.avoqado.pos.core.domain.LlavesDeCuenta.cancelar(cuenta.id)
+        val sello = pin.sello()
+        val token = when (val envio = pin.autorizar(llave, "orders:cancel-unpaid", puedeCancelar, TextosDeTarjetas.CONTEXTO_CANCELAR_CUENTA)) {
+            com.avoqado.pos.core.domain.PinAtado.Envio.SinPin -> null
+            is com.avoqado.pos.core.domain.PinAtado.Envio.ConPin -> envio.token
+            com.avoqado.pos.core.domain.PinAtado.Envio.SinRed -> {
+                aviso.value = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.PIN_SIN_RED
+                return false
+            }
+            com.avoqado.pos.core.domain.PinAtado.Envio.NoMandar -> return false
+        }
+        val resultado = repo.cancelarEnLinea(venue, cuenta.id, reason, token, sello.takeIf { token != null })
+        // Entró o salió alguien con la petición en camino: su respuesta no se pinta, sus PIN se tiran y la cuenta se vuelve a leer.
+        if (token != null && pin.sello() != sello) {
+            pin.olvidarTodo()
+            cargar(cuenta.id)
+            return false
+        }
+        val error = resultado.exceptionOrNull()
+        if (error is CancellationException) throw error // La pantalla se fue: no se sabe cómo quedó, el PIN se queda.
+        // El cuerpo del error se lee UNA vez: de él salen la clasificación y el texto.
+        val http = error as? retrofit2.HttpException
+        val cuerpo = http?.let { e -> try { e.response()?.errorBody()?.string() } catch (_: Exception) { null } }
+        val sinRespuesta = error is java.io.IOException || http != null &&
+            com.avoqado.pos.payment.data.OrderRepository.leerCancelacionDeOrden(http.code(),
+                http.response()?.errorBody()?.contentType()?.toString() ?: http.response()?.headers()?.get("Content-Type"),
+                http.response()?.headers()?.get("ngrok-error-code"), cuerpo,
+            ).let { it is com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden.ErrorDeServidor ||
+                it is com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden.SinRed }
+        // Sin respuesta no se sabe si se canceló: el PIN se queda para el siguiente toque de la misma persona. Lo demás es definitivo.
+        if (sinRespuesta) {
+            aviso.value = TextosDeTarjetas.CUENTA_SIN_CONFIRMAR
+            return false
+        }
+        pin.olvidar(llave)
         if (resultado.isSuccess) {
             foto.value = null
             val ventas = store.delNegocio(venue).filter { it.tipo == "GIFT_CARD_SALE" && it.orderId == cuenta.id }
@@ -453,9 +507,7 @@ class CobroDeCuentaViewModel @Inject constructor(
             aviso.value = null
             return true
         }
-        val error = resultado.exceptionOrNull()
-        aviso.value = if (error is java.io.IOException || (error is retrofit2.HttpException && error.code() in 502..504))
-            TextosDeTarjetas.CUENTA_NO_SE_CANCELO_SIN_RED
+        aviso.value = if (http != null) com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuentaDesdeCuerpo(cuerpo, "No se pudo cancelar la cuenta.")
         else com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(error, "No se pudo cancelar la cuenta.")
         return false
     }
@@ -1067,14 +1119,15 @@ private fun CancelarCuenta(viewModel: CobroDeCuentaViewModel, onCancelada: () ->
     var confirmar by rememberSaveable { mutableStateOf(false) }
     var motivo by rememberSaveable { mutableStateOf("") }
     var enviando by remember { mutableStateOf(false) }
-    TextButton(enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCancelar && !enviando),
+    // Permisos 4e-2 (hz:1c2e2347:D7): con el PIN del gerente prendido sigue disponible; al confirmar se pide el PIN.
+    TextButton(enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.muestraCancelar && !enviando),
         onClick = { confirmar = true }) { Text(TextosDeTarjetas.CANCELAR_CUENTA) }
-    if (!viewModel.puedeCancelar) Text("No tienes permiso para cancelar cuentas. Pídeselo a tu gerente.")
+    if (!viewModel.muestraCancelar) Text("No tienes permiso para cancelar cuentas. Pídeselo a tu gerente.")
     if (confirmar) AvoqadoDialog(onDismiss = { if (!enviando) confirmar = false },
         title = TextosDeTarjetas.CANCELAR_CUENTA, dismissOnClickOutside = !enviando) {
         if (!enLinea) Text(TextosDeTarjetas.SIN_RED)
         AvoqadoPillTextField(value = motivo, onValueChange = { motivo = it }, placeholder = "Motivo")
-        PrimaryButton(text = TextosDeTarjetas.CANCELAR_CUENTA, enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCancelar && motivo.isNotBlank() && !enviando), onClick = {
+        PrimaryButton(text = TextosDeTarjetas.CANCELAR_CUENTA, enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.muestraCancelar && motivo.isNotBlank() && !enviando), onClick = {
             if (!viewModel.conectado.value || !viewModel.servidor.value) return@PrimaryButton
             confirmar = false
             enviando = true

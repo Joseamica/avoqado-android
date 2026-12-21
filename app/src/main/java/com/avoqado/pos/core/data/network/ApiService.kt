@@ -595,6 +595,10 @@ interface ApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.CancelOrderRequest,
+        /** Permisos 4e-2 (hz:1c2e2347:D7): con el PIN del gerente, su 403 vuelve como respuesta (sin el teclado viejo). null = no viaja. */
+        @retrofit2.http.Header(ForbiddenInterceptor.LOCAL_ERROR_HEADER) errorLocal: String? = null,
+        /** La sesión de quien pidió el PIN: si entró otra persona antes de salir, el interceptor no la manda. */
+        @retrofit2.http.Tag sello: SelloDePeticion? = null,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // MARK: - Huella (hz:45c542ef:D1)

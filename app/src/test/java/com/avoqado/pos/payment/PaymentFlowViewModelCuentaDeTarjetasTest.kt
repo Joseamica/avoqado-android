@@ -356,7 +356,8 @@ class PaymentFlowViewModelCuentaDeTarjetasTest {
         coEvery { repo.cancelarEnLinea("v", "o", "Prueba") } returns Result.failure(IOException("sin respuesta"))
         assertFalse(m.cancelar("Prueba"))
         assertEquals(detalle, m.detalle.value)
-        assertEquals(TextosDeTarjetas.CUENTA_NO_SE_CANCELO_SIN_RED, m.mensaje.value)
+        // Permisos 4e-2 (hz:1c2e2347:D7): con la respuesta perdida no se sabe si se canceló.
+        assertEquals(TextosDeTarjetas.CUENTA_SIN_CONFIRMAR, m.mensaje.value)
         coEvery { repo.cancelarEnLinea("v", "o", "Prueba") } returns Result.success(Unit)
         assertTrue(m.cancelar("Prueba"))
         assertNull(m.detalle.value)

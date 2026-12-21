@@ -313,6 +313,9 @@ data class CancelOrderRequest(
     /** Ola 4: dónde estaba la cuenta cuando se eligió (el SERVIDOR contesta 409 `ORDER_MOVED` si cambió). Null = no viaja (como hoy). */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val esperado: EsperadoDeAnular? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7): el token del PIN del gerente atado a la cuenta. Null = no viaja (como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autorizacion: String? = null,
 )
 
 /** Ola 4 (el SERVIDOR como juez): la mesa o ficha donde estaba la cuenta en la foto; `tableId = null` = cuenta sin mesa. */

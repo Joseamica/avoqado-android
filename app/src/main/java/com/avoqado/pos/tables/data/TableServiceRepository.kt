@@ -1265,8 +1265,15 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ voidItem failed: ${it.message}") }
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */
-    suspend fun cancelarEnLinea(venueId: String, orderId: String, reason: String): Result<Unit> = runCatching {
-        apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason))
+    suspend fun cancelarEnLinea(
+        venueId: String, orderId: String, reason: String,
+        /** Permisos 4e-2 (hz:1c2e2347:D7): el token del PIN del gerente; con él, un 403 vuelve aquí y no abre el teclado viejo. */
+        autorizacion: String? = null,
+        /** La sesión que pidió el PIN: con otra, la petición no sale. */
+        sello: Long? = null,
+    ): Result<Unit> = runCatching {
+        apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason, autorizacion = autorizacion),
+            errorLocal = autorizacion?.let { "1" }, sello = sello?.let { com.avoqado.pos.core.data.network.SelloDePeticion(it) })
         Unit
     }
 
