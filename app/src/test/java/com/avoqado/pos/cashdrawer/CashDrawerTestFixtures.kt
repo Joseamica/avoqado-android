@@ -2,6 +2,7 @@ package com.avoqado.pos.cashdrawer
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore
 import com.avoqado.pos.cashdrawer.data.CashDrawerDao
 import com.avoqado.pos.cashdrawer.data.PendingDrawerOp
 import kotlinx.serialization.builtins.ListSerializer
@@ -407,12 +408,14 @@ internal fun cashDrawerRepo(
     pendingCashSales: PendingCashSales = sinCobrosEnCola(),
     conectividad: ConnectivityMonitor = conectividadDePrueba(),
     secureStorage: SecureStorage = cashDrawerSecureStorage(),
+    cajaDelAparatoStore: CajaDelAparatoStore? = null,
 ) = CashDrawerRepository(
     dao = dao,
     secureStorage = secureStorage,
     client = client,
     pendingCashSales = pendingCashSales,
     conectividad = conectividad,
+    cajaDelAparatoStore = cajaDelAparatoStore,
 )
 
 // MARK: - Payloads del server (forma real de `formatSession`/`formatEvent`)

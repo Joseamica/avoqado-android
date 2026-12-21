@@ -109,8 +109,8 @@ fun OpenDrawerSheet(
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { newValue ->
-                    // Allow only digits and one decimal point
-                    if (newValue.isEmpty() || newValue.matches(Regex("^\\d*\\.?\\d{0,2}$"))) {
+                    // Allow only digits and one decimal point (hasta siete cifras: con más, los centavos no caben en un entero)
+                    if (newValue.isEmpty() || newValue.matches(Regex("^\\d{0,7}\\.?\\d{0,2}$"))) {
                         amountText = newValue
                     }
                 },

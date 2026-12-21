@@ -1329,15 +1329,20 @@ class CashDrawerRepository @Inject constructor(
      * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: SÓLO lo que diga el SERVIDOR
      * (`/current.efectivoAntesDeAbrir`, con un tope corto). La app no suma lo de su cola (vc-r4 #4, founder: opción C): eso lo suma el
      * SERVIDOR cuando le llega. null = no contestó; con `cents` 0, contestó que nada. En los dos la hoja va sin línea. Nunca lanza.
+     * [guardarFoto] = la hoja del cobro, que con esa foto vuelve a preguntarle a la puerta; la de «Caja» no la usa y no espera al disco.
      */
-    suspend fun efectivoAntesDeAbrir(): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? = runCatching {
+    suspend fun efectivoAntesDeAbrir(guardarFoto: Boolean = true): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? = runCatching {
         val sucursal = venueId
         if (sucursal.isBlank() || enNinguna()) return@runCatching null
-        leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL)
+        leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto)
     }.getOrNull()
 
     /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?». null = no contestó a tiempo; `cents` 0 = nada. */
-    private suspend fun leerAntesDeAbrir(sucursal: String, caja: String): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? {
+    private suspend fun leerAntesDeAbrir(
+        sucursal: String,
+        caja: String,
+        guardarFoto: Boolean,
+    ): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? {
         val request = Request.Builder()
             .url("${baseUrlDe(sucursal)}/current".toHttpUrl().newBuilder().addQueryParameter("caja", caja).build())
             .get()
@@ -1351,7 +1356,7 @@ class CashDrawerRepository @Inject constructor(
         val raiz = json.parseToJsonElement(body).jsonObject
         // Salida A (r2 #3): este `/current` también trae la foto; aplicarla deja que la hoja vuelva a preguntarle a la puerta y se cierre
         // sola si otra caja ya abrió la gaveta. Sólo la foto: Room no se toca aquí.
-        guardarFotoDe(raiz, sucursal, OrigenDeLaFoto.ACTUAL)
+        if (guardarFoto) guardarFotoDe(raiz, sucursal, OrigenDeLaFoto.ACTUAL)
         val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(0, 0)
         val cents = antes["cents"]?.jsonPrimitive?.doubleOrNull?.roundToInt() ?: return null
         val desde = antes["desde"]?.jsonPrimitive?.content?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }

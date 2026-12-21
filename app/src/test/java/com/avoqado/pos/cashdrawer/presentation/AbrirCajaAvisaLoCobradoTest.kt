@@ -15,8 +15,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
+import com.avoqado.pos.cashdrawer.VENUE_ID
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
+import com.avoqado.pos.cashdrawer.data.CajaDelAparato
+import com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.core.util.VenueTimeZone
@@ -28,6 +31,8 @@ import java.time.ZonedDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.runBlocking
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -62,6 +67,10 @@ class AbrirCajaAvisaLoCobradoTest {
     @Volatile private var responde: String? = null
     private val vueltas = AtomicInteger()
 
+    /** La caja que el aparato ya conocía. Con [discoAtorado], `/current` trae una foto nueva y el aparato nunca acaba de guardarla. */
+    @Volatile private var discoAtorado = false
+    private val almacenDeLaCaja = CajaDelAparatoStore(leer = { null }, escribir = { _, _ -> if (discoAtorado) awaitCancellation() })
+
     @After fun soltar() = contesta.countDown()
 
     private val aLas911 = ZonedDateTime.of(2026, 12, 5, 9, 11, 0, 0, VenueTimeZone.zoneId()).toInstant()
@@ -79,6 +88,7 @@ class AbrirCajaAvisaLoCobradoTest {
                     if (antes == null) throw IOException("sin red")
                     if (retener) contesta.await(10, TimeUnit.SECONDS)
                     val cuerpo = """{"success":true,"data":null,"caja":{"id":null,"nombre":"Caja principal","ninguna":false},""" +
+                        (if (discoAtorado) """"fotoDeLaCaja":{"id":null,"nombre":"Caja principal","ninguna":false,"version":"2"},""" else "") +
                         """"efectivoAntesDeAbrir":$antes,"ultimaCerradaId":null}"""
                     Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(200).message("OK")
                         .body(cuerpo.toResponseBody("application/json".toMediaType())).build()
@@ -92,11 +102,12 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.onAllNodesWithText(texto, substring = enParte).fetchSemanticsNodes().isNotEmpty()
 
     /** Entra a «Caja» y toca «Abrir caja», como la cajera. */
-    private fun tocarAbrirCaja(tableta: Boolean, antes: String?) {
+    private fun tocarAbrirCaja(tableta: Boolean, antes: String?, conElDiscoAtorado: Boolean = false) {
         responde = antes
+        runBlocking { almacenDeLaCaja.aplicarFoto(VENUE_ID, CajaDelAparato(id = null, nombre = "Caja", ninguna = false)) }
         val almacen = cashDrawerSecureStorageConCola()
         val viewModel = CashDrawerViewModel(
-            repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen),
+            repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen, cajaDelAparatoStore = almacenDeLaCaja),
             printerService = mockk(relaxed = true),
             roleManager = mockk(relaxed = true),
             tpvSettingsRepository = mockk(relaxed = true),
@@ -108,6 +119,7 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = tableta, onDismiss = {}, viewModel = viewModel) } }
         if (!tableta) boton("Caja actual").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(5_000) { hay("No hay caja abierta") }
+        discoAtorado = conElDiscoAtorado
         boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(5_000) { hay("Ingresa el monto inicial de efectivo en caja.") }
     }
@@ -210,6 +222,26 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.onNodeWithText("1000").assertExists()
     }
 
+    /** Codex r2 #1: el importe llegó a tiempo pero esperaba a que el aparato guardara la caja: a los 4 s se podía abrir sin el aviso. */
+    @Test
+    fun `el importe no espera al disco del aparato`() {
+        tocarAbrirCaja(tableta = true, antes = deAntes461, conElDiscoAtorado = true)
+        rule.waitUntil(3_000) { hay("Fondo (sin los \$461.00)") }
+    }
+
+    /** Codex r2 #2: las vueltas son cada 5 s desde que EMPIEZA la consulta; con la red lenta se iban a 8 s y el importe envejecía de más. */
+    @Test
+    fun `con la red lenta tambien vuelve a preguntar a los 5 segundos`() {
+        tocarAbrirCajaRetenida()
+        rule.mainClock.advanceTimeBy(3_000) // la respuesta tarda 3 s
+        contesta.countDown()
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+
+        responde = """{"cents":51100,"desde":"$aLas911"}""" // otro aparato cobró $50
+        rule.mainClock.advanceTimeBy(2_000)
+        rule.waitUntil(1_000) { hay("Fondo (sin los \$511.00)") }
+    }
+
     /** Pasan 5 s con la hoja abierta: vuelve a preguntar y le contestan [respuesta]. */
     private fun otraVueltaCon(respuesta: String?) {
         responde = respuesta
@@ -219,12 +251,15 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.waitForIdle()
     }
 
-    /** Codex r1 #6: un punto solo no es un importe: antes abría la caja con fondo de cero. */
+    /** Codex r1 #6: un punto solo abría con fondo de cero, y doce cifras con $21,474,836.47 (lo más que cabe en un entero). */
     @Test
-    fun `un punto solo no deja abrir`() {
+    fun `un punto solo no deja abrir y mas de siete cifras no entran`() {
         tocarAbrirCaja(tableta = true, antes = "null")
-        rule.onNodeWithText("Monto inicial (\$)").performTextInput(".")
         rule.waitUntil(5_000) { !hay("Revisando…") }
+        val campo = rule.onNodeWithText("Monto inicial (\$)")
+        campo.performTextInput("123456789012")
+        rule.onNodeWithText("123456789012").assertDoesNotExist()
+        campo.performTextInput(".")
         boton("Abrir caja").assertIsNotEnabled()
     }
 

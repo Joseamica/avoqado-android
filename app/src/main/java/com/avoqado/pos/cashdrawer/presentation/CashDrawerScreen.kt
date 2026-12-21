@@ -60,6 +60,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
@@ -480,10 +481,10 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
     }
     val antes by produceState<EfectivoAntesDeAbrir?>(initialValue = null) {
         // ponytail: sigue aunque la app quede en segundo plano con la hoja abierta (una lectura chica cada 5 s); `repeatOnLifecycle` si pesa.
-        while (true) {
+        while (true) coroutineScope {
+            launch { delay(5_000) } // 5 s desde que EMPIEZA la consulta: con la red lenta el importe no envejece de más
             viewModel.efectivoAntesDeAbrir()?.let { value = it } // sin respuesta se queda lo que ya se dijo
             revisando = false
-            delay(5_000)
         }
     }
     OpenDrawerSheet(
