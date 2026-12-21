@@ -1000,6 +1000,13 @@ class OnlineOrdersRepositoryTest {
                 assertEquals("accion $i sin PIN $cuerpo", AccionResultado.Hecho, llamar(null))
             }
         }
+        // Un estado que la app no conoce (UNKNOWN) tampoco dice cómo quedó: con PIN conserva el PIN, sin PIN es hecho.
+        for ((i, llamar) in cinco.withIndex()) {
+            server.enqueue(ok("""{"status":"ALGO_NUEVO"}"""))
+            assertEquals("accion $i con PIN y estado nuevo", AccionResultado.SinConexion, llamar("tok"))
+            server.enqueue(ok("""{"status":"ALGO_NUEVO"}"""))
+            assertEquals("accion $i sin PIN y estado nuevo", AccionResultado.Hecho, llamar(null))
+        }
         // Con estado legible y sin `aplicadoAqui`, con PIN sigue siendo hecho.
         server.enqueue(ok("""{"status":"READY"}"""))
         assertEquals(AccionResultado.Hecho, repo.ready("o1", "tok"))

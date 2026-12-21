@@ -618,11 +618,13 @@ class OnlineOrdersViewModel internal constructor(
                     return@launch
                 }
                 // Sin respuesta, el PIN se queda para el siguiente toque; cualquier otra respuesta es definitiva y lo olvida.
-                // Permisos 4e-1 (hz:1c2e2347:D7): `Desconocido` (un 2xx incompleto) tampoco dice si se aplicó: también conserva el PIN (Codex código r1 #1).
-                if (r != ResultadoYaLlego.SinRespuesta && r != ResultadoYaLlego.Desconocido) llave?.let { pines.remove(it) }
-                if (r == ResultadoYaLlego.SinRespuesta && cambio != null && token != null) {
+                // Permisos 4e-1 (hz:1c2e2347:D7): `Desconocido` se trata EXACTAMENTE como `SinRespuesta`: conserva el PIN y también el total confirmado,
+                // para que el siguiente «Ya llegó» reabra ESE diálogo y reuse el token (Codex código r2 #2).
+                val sinSaber = r == ResultadoYaLlego.SinRespuesta || r == ResultadoYaLlego.Desconocido
+                if (!sinSaber) llave?.let { pines.remove(it) }
+                if (sinSaber && cambio != null && token != null) {
                     totalesConfirmados[g.guardadoId] = TotalConfirmado(persona(), cambio)
-                } else if (r != ResultadoYaLlego.SinRespuesta) {
+                } else if (!sinSaber) {
                     totalesConfirmados.remove(g.guardadoId)
                 }
                 entregada = atenderYaLlego(g, r, clave, conPin = token != null)

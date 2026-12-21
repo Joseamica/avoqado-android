@@ -374,7 +374,8 @@ class OnlineOrdersRepository @Inject constructor(
             // ya no es el de la acción (otra caja lo entregó o lo canceló después), no es «hecho».
             val estado = data.textoONulo("status")?.let(OnlineOrderStatus::from)
             // Permisos 4e-1 (hz:1c2e2347:D7): con PIN, un `data` sin estado legible tampoco dice si se aplicó: el PIN se conserva (Codex código r1 #1).
-            if (estado == null && autorizacion != null) return AccionResultado.SinConexion
+            // Permisos 4e-1 (hz:1c2e2347:D7): `from` da UNKNOWN (nunca null) para un estado que la app no conoce: con PIN tampoco dice si se aplicó (Codex código r2 #1).
+            if ((estado == null || estado == OnlineOrderStatus.UNKNOWN) && autorizacion != null) return AccionResultado.SinConexion
             return if (estado != null && data.optBoolean("aplicadoAqui", false) && !esDeLaAccion(estado)) {
                 AccionResultado.YaNoDisponible(estado)
             } else {

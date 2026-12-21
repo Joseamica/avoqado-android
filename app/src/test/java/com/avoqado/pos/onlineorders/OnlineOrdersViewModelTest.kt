@@ -2060,6 +2060,29 @@ class OnlineOrdersViewModelTest {
     }
 
     @Test
+    fun `P1 Cobrar 90 con PIN y respuesta 2xx incompleta reabre ESE dialogo y reusa su token`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        vm.descubrirPorPagar()
+        val cambio = com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false)
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns cambio
+        coEvery { repo.yaLlego("g1", "90.00", listOf("PUNTOS"), any(), any()) } returns
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Desconocido
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
+        assertEquals(2, teclado.pedidos.size)
+
+        // El siguiente «Ya llegó» vuelve a abrir ESE diálogo, sin mandar nada.
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(cambio, vm.cambioDeTotal.value?.cambio)
+        coVerify(exactly = 1) { repo.yaLlego("g1", null, null, any(), any()) }
+
+        // Al confirmarlo, el MISMO token y ningún PIN nuevo.
+        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
+        assertEquals(2, teclado.pedidos.size)
+        coVerify(exactly = 2) { repo.yaLlego("g1", "90.00", listOf("PUNTOS"), "tok2", 1L) }
+    }
+
+    @Test
     fun `P1 No cobrar tambien olvida el PIN de ESE total y el mismo Cobrar vuelve a pedirlo`() = runTest(dispatcher) {
         val vm = armarConPin()
         vm.descubrirPorPagar()
