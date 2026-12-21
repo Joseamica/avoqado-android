@@ -268,6 +268,8 @@ object TextosPedidosEnLinea {
     const val GUARDADO_YA_VENCIO = "Este pedido ya venció"
     /** Cancelar contestó algo que esta versión no conoce: no se dice que se canceló. */
     const val NO_SE_PUDO_CANCELAR = "No se pudo cancelar el pedido"
+    /** Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente ya no sirve para esa acción (mismo texto que la TPV). */
+    const val PIN_YA_NO_SIRVE = "La autorización ya no sirve. Pide el PIN otra vez."
     /** Cancelar sin respuesta: pudo cancelarse; la relectura lo dice. */
     const val NO_SE_PUDO_CONFIRMAR_CANCELACION = "No se pudo confirmar si se canceló"
     /** «Ya llegó» con otro cobro abierto: la cuenta ya existe y espera ahí. */

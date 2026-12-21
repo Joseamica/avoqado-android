@@ -576,6 +576,7 @@ class OnlineOrdersViewModel internal constructor(
             ResultadoCancelarGuardado.YA_NO_ESTA -> TextosPedidosEnLinea.YA_NO_ESTA_EN_LA_LISTA
             ResultadoCancelarGuardado.SIN_PERMISO -> TextosPedidosEnLinea.SIN_PERMISO_CANCELAR_GUARDADO
             ResultadoCancelarGuardado.SIN_RESPUESTA -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_CANCELACION
+            ResultadoCancelarGuardado.NO_SIRVE_EL_PIN -> TextosPedidosEnLinea.PIN_YA_NO_SIRVE
             else -> TextosPedidosEnLinea.NO_SE_PUDO_CANCELAR
         }
         releerAlLlegar()
@@ -1670,6 +1671,8 @@ class OnlineOrdersViewModel internal constructor(
                     AccionResultado.SinConexion -> textoSinConexion
                     is AccionResultado.ConfirmandoPago -> resultado.mensaje
                     is AccionResultado.Error -> resultado.mensaje
+                    // Permisos 4e-1 (hz:1c2e2347:D7): el texto del SERVIDOR; el botón sigue para pedir el PIN otra vez.
+                    is AccionResultado.PinNoSirve -> resultado.texto
                 }
                 alResponder()
                 // Siempre se relee: el servidor es el que dice dónde quedó el pedido.

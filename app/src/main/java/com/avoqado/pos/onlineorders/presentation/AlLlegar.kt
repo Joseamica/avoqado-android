@@ -87,6 +87,8 @@ fun textoDeDesenlace(r: ResultadoYaLlego, folio: String): String? = when (r) {
     ResultadoYaLlego.SinRespuesta -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
     ResultadoYaLlego.SinPermiso -> TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
     is ResultadoYaLlego.Rechazo -> TextosPedidosEnLinea.noSePudoAbrir(folio)
+    // Permisos 4e-1 (hz:1c2e2347:D7): el texto del SERVIDOR; pedir el PIN otra vez es de la pantalla.
+    is ResultadoYaLlego.NoSirveElPin -> r.texto
 }
 
 /** El diálogo «Cambió desde la noche»: el guardado y lo que contestó el SERVIDOR. */
