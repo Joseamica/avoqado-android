@@ -41,7 +41,7 @@ class PaymentFlowConSaldoTest {
     private val filasDelEfectivo = linkedMapOf<String, PendingPaymentEntity>()
     internal val roles = mockk<RoleManager>(relaxed = true)
     internal val connected = MutableStateFlow(true)
-    private val reachable = MutableStateFlow(true)
+    internal val reachable = MutableStateFlow(true)
     private val network = mockk<ConnectivityMonitor>()
     internal val session = TableSession()
     private val subjects = mutableListOf<PaymentFlowViewModel>()

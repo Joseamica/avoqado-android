@@ -10,6 +10,7 @@ import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -136,7 +137,10 @@ class RegresarSaldoConPinTest {
         assertTrue(m.prepararRegresoDeSaldo("o", 1, false, 15000))
         responde(503, """{"success":false}""")
         assertFalse(m.regresarSaldoYCancelar(15000))
-        assertEquals(TextosDeTarjetas.SIN_RED, m.cancelFailure.value)
+        assertEquals(TextosDeTarjetas.REGRESO_SIN_CONFIRMAR, m.cancelFailure.value)
+        // QA en la SAMSUNG (21-dic): el reintento de conexión borraba el «Sin conexión» y la cajera se quedaba sin aviso.
+        f.reachable.value = false; runCurrent(); f.reachable.value = true; runCurrent()
+        assertEquals("Al volver la red sigue sin saberse si el saldo regresó", TextosDeTarjetas.REGRESO_SIN_CONFIRMAR, m.cancelFailure.value)
         responde()
         assertTrue(m.regresarSaldoYCancelar(15000))
         assertEquals(1, teclados.size)

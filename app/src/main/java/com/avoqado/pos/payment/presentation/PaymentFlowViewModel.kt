@@ -4652,7 +4652,7 @@ class PaymentFlowViewModel @Inject constructor(
                     if (r.fallo.code == "AUTORIZACION_NO_SIRVE") releer()
                     false
                 }
-                else -> { _cancelFailure.value = TextosDeTarjetas.SIN_RED; false }
+                else -> { _cancelFailure.value = TextosDeTarjetas.REGRESO_SIN_CONFIRMAR; false }
             }
         } finally { regresandoSaldo = false }
     }
