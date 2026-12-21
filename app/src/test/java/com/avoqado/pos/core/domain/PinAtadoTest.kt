@@ -96,18 +96,49 @@ class PinAtadoTest {
     }
 
     @Test
-    fun `cambio la sesion con el teclado abierto olvida todo y no manda`() = runTest {
-        pedir("k1")
+    fun `cambio la sesion con el teclado abierto olvida los PIN de todas las llaves y no manda`() = runTest {
+        val pedidosP = mutableListOf<String>()
         val p = PinAtado(
             pinPrendido = { true },
-            pedirPin = { _, _, _ -> generacion++; "tok9" },
+            pedirPin = { _, llave, _ ->
+                pedidosP += llave
+                if (llave == "k2") generacion++
+                "tok-$llave"
+            },
             persona = { persona },
             generacion = { generacion },
             enLinea = { true },
         )
+        assertEquals(PinAtado.Envio.ConPin("tok-k1"), p.autorizar("k1", "orders:cancel", false, "ctx"))
         assertEquals(PinAtado.Envio.NoMandar, p.autorizar("k2", "orders:cancel", false, "ctx"))
-        // el PIN de k2 no quedo guardado: el siguiente toque vuelve a pedir
+        // k1 tambien se olvido: vuelve a pedir el PIN
+        assertEquals(PinAtado.Envio.ConPin("tok-k1"), p.autorizar("k1", "orders:cancel", false, "ctx"))
+        assertEquals(listOf("k1", "k2", "k1"), pedidosP)
+        // y el de k2 no quedo guardado
         assertEquals(PinAtado.Envio.NoMandar, p.autorizar("k2", "orders:cancel", false, "ctx"))
+    }
+
+    @Test
+    fun `con permiso y sin red va sin PIN, el permiso se revisa antes que la red`() = runTest {
+        enLinea = false
+        assertEquals(PinAtado.Envio.SinPin, pedir(tiene = true))
+        assertEquals(0, pedidos.size)
+    }
+
+    @Test
+    fun `un PIN guardado se manda aunque no haya red`() = runTest {
+        pedir()
+        enLinea = false
+        assertEquals(PinAtado.Envio.ConPin("tok1"), pedir())
+        assertEquals(1, pedidos.size)
+    }
+
+    @Test
+    fun `PIN apagado y sin red dice NoMandar, el PIN apagado se revisa antes que la red`() = runTest {
+        pinPrendido = false
+        enLinea = false
+        assertEquals(PinAtado.Envio.NoMandar, pedir())
+        assertEquals(0, pedidos.size)
     }
 
     @Test

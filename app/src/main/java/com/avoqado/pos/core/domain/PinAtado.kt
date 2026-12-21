@@ -29,6 +29,7 @@ class PinAtado(
 
     private data class Pin(val persona: String?, val token: String)
 
+    /** Se usa desde un solo hilo (el principal); quien lo usa evita el doble toque. */
     private val pines = mutableMapOf<String, Pin>()
 
     /** La sesión del aparato ahora mismo: quien la ve cambiar sabe que el teclado se abrió con otra. */
