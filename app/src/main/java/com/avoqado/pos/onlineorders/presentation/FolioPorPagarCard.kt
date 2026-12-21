@@ -76,6 +76,8 @@ fun FolioPorPagarCard(
     onListo: () -> Unit,
     onEntregado: () -> Unit,
     modifier: Modifier = Modifier,
+    /** Permisos 4e-1 (hz:1c2e2347:D7): «Listo» y «Entregado» se ven con el permiso o con el PIN de gerente prendido; por defecto, el permiso. */
+    muestraAcciones: Boolean = puedeActualizar,
     /** Lo cobrado en efectivo en ESTE aparato que la cola aún no sube (`amountCents` de su fila); null = nada. */
     cobradoEnElAparatoCents: Long? = null,
     puedeCobrar: Boolean = false,
@@ -172,7 +174,7 @@ fun FolioPorPagarCard(
                     }
                 }
                 // R2-2: sin «Listo» ni «Entregado» en un pedido devuelto, devolviéndose o no recogido.
-                if (puedeActualizar && sePuedeEntregar(pedido)) {
+                if (muestraAcciones && sePuedeEntregar(pedido)) {
                     // Los dos pesan igual en la TPV y en el panel: «Listo» con borde y «Entregado» relleno, en ese orden.
                     // Lo cobrado aquí que el servidor todavía no cuenta (efectivo sin subir, tarjeta sin releer): esperan a que lo cuente.
                     val enLinea = !sinConexion && !ocupado && cobradoEnElAparatoCents == null && cobradoConTarjetaCents == null
@@ -268,6 +270,8 @@ internal fun LazyListScope.seccionesDeFolios(
     ahora: Instant,
     sinConexion: Boolean,
     puedeActualizar: Boolean,
+    /** Permisos 4e-1: «Listo»/«Entregado» de «Por entregar» (el permiso o el PIN de gerente); «Abrir y cobrar» sigue con [puedeActualizar]. */
+    muestraAcciones: Boolean = puedeActualizar,
     ocupados: Set<String>,
     cargandoMas: Boolean,
     onBuscar: (String) -> Unit,
@@ -391,6 +395,7 @@ internal fun LazyListScope.seccionesDeFolios(
             FolioPorPagarCard(
                 pedido, true, ahora, sinConexion, puedeActualizar, pedido.orderId in ocupados,
                 onListo = { onListo(pedido.orderId) }, onEntregado = { onEntregado(pedido) },
+                muestraAcciones = muestraAcciones,
                 cobradoEnElAparatoCents = cobradosEnElAparato[pedido.orderId],
                 cobradoConTarjetaCents = cobradosConTarjeta[pedido.orderId],
             )
