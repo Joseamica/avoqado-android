@@ -20,6 +20,8 @@ object TextosPedidosEnLinea {
     const val PARA_RECOGER = "Para recoger"
     const val PAGADO = "Pagado"
     fun cobrarAlRecoger(monto: String) = "Cobrar al recoger $monto"
+    /** Junto a «Entregado» apagado de un pedido que debe: las mismas palabras que el DASHBOARD (hz:a79a8778:D1). */
+    const val FALTA_COBRARLO = "Falta cobrarlo"
 
     // Pedidos en línea fase 2 (tarjeta): iOS debe copiarlos igual.
     const val TARJETA_SE_COBRA_AL_ACEPTAR = "Con tarjeta: se cobra al aceptar"

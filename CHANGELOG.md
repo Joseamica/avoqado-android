@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
+  recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
+  contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se
+  prende como siempre. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Partes iguales» recuerda cuántas personas faltan (ANDROID y WINDOWS, tarjeta hz:08ce1314:D1).** En Cobrar y en la cuenta de una
   mesa, después de cobrar una parte, «Dividir» abre en «Partes iguales» con «Faltan por pagar» y el número que queda: $400 entre 4
   cobra $100 a cada quien (antes volvía a 2 y pedía $150). Si falta una persona, el botón dice «Cobrar lo que falta». El número se puede
