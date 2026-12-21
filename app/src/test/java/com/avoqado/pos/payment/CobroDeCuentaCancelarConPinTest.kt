@@ -230,6 +230,29 @@ class CobroDeCuentaCancelarConPinTest {
         }
     }
 
+    /** Permisos 4e-2 (revisión de la tarea 5): la cuenta SÍ se canceló aunque cambió la sesión: su venta del aparato se quita igual. */
+    @Test fun `cambio la sesion y la cancelacion si entro - se quita su venta de tarjetas del aparato`() = runTest {
+        val venta = com.avoqado.pos.giftcards.domain.SolicitudDeTarjeta(
+            tipo = "GIFT_CARD_SALE", llave = "venta", venueId = "v", creadaEn = 1, orderId = "o", cuerpo = "{}")
+        var raw = com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.agregar(null, venta)
+        raw = com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.agregar(raw, venta.copy(llave = "otra", orderId = "otra"))
+        val conDiario = mockk<SecureStorage>(relaxed = true) {
+            every { venueId } returns "v"
+            every { userId } returns "cajera"
+            every { generacion } answers { this@CobroDeCuentaCancelarConPinTest.generacion }
+            every { giftCardRequestsJson } answers { raw }
+            every { escribirSolicitudesDeTarjeta(any()) } answers { raw = firstArg<(String?) -> String?>().invoke(raw); true }
+        }
+        val store = SolicitudesDeTarjetaStore(conDiario)
+        coEvery { repo.getOrderDetail("v", "o") } returns Result.success(cuenta)
+        val m = CobroDeCuentaViewModel(repo, conDiario, red, roles, store, coordinador = gerente, tpvSettings = ajustes)
+        m.cargar("o")
+        coEvery { repo.cancelarEnLinea("v", "o", "x", any(), any()) } answers { generacion = 8L; Result.success(Unit) }
+        assertFalse(m.cancelar("x"))
+        assertNull(m.mensaje.value)
+        assertEquals(listOf("otra"), store.delNegocio("v").map { it.llave })
+    }
+
     @Test fun `cambio la sesion con el teclado abierto - no sale ninguna peticion`() = runTest {
         val m = vm()
         alTeclear = { generacion = 8L }

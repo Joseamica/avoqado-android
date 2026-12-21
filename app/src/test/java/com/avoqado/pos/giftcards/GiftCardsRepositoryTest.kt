@@ -382,4 +382,24 @@ class GiftCardsRepositoryTest {
         assertTrue((repo.estadoDeAjustes.value as EstadoDeAjustes.Disponible).ajustes.enabled)
         assertTrue(GiftCardsApi.parsearAjustes(cache["v"]!!).enabled)
     }
+
+    // Permisos 4e-2 (hz:1c2e2347:D7): con el PIN del gerente el cuerpo lleva su token y el tope que vio, y la petición va sellada
+    // con la sesión que pidió el PIN. Sin token el cuerpo es el de hoy, sin tope ni sello.
+    @Test fun `regresar saldo con autorizacion manda token tope y sello`() = runBlocking {
+        val sellos = mutableListOf<SelloDePeticion?>()
+        val cliente = OkHttpClient.Builder().addInterceptor { chain ->
+            sellos += chain.request().tag(SelloDePeticion::class.java); chain.proceed(chain.request())
+        }.build()
+        val repo = GiftCardsRepository(cliente, storage)
+        ok("{\"cancelled\":true}")
+        assertTrue(repo.regresarSaldoYCancelar("v", "o", "operation") is Respuesta.Ok)
+        assertEquals("{\"operationKey\":\"operation\"}", server.takeRequest().body.readUtf8())
+        ok("{\"cancelled\":true}")
+        assertTrue(repo.regresarSaldoYCancelar("v", "o", "operation", autorizacion = "tok", hastaCentavos = 15000, sello = 7) is Respuesta.Ok)
+        val conPin = server.takeRequest()
+        assertEquals("/api/v1/mobile/venues/v/orders/o/gift-balance-return-and-cancel", conPin.path)
+        assertEquals("{\"operationKey\":\"operation\",\"autorizacion\":\"tok\",\"hastaCentavos\":15000}", conPin.body.readUtf8())
+        assertEquals("1", conPin.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        assertEquals(listOf(null, SelloDePeticion(7)), sellos)
+    }
 }

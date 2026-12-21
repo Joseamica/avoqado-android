@@ -39,13 +39,13 @@ class PaymentFlowConSaldoTest {
     internal val storage = preferences.almacen()
     private val dao = mockk<PendingPaymentDao>(relaxed=true)
     private val filasDelEfectivo = linkedMapOf<String, PendingPaymentEntity>()
-    private val roles = mockk<RoleManager>(relaxed = true)
+    internal val roles = mockk<RoleManager>(relaxed = true)
     internal val connected = MutableStateFlow(true)
     private val reachable = MutableStateFlow(true)
     private val network = mockk<ConnectivityMonitor>()
-    private val session = TableSession()
+    internal val session = TableSession()
     private val subjects = mutableListOf<PaymentFlowViewModel>()
-    private lateinit var server: MockWebServer
+    internal lateinit var server: MockWebServer
     private lateinit var store: SolicitudesDeTarjetaStore
     private lateinit var repo: GiftCardsRepository
     private lateinit var coordinator: CobroConSaldoCoordinator
@@ -70,6 +70,7 @@ class PaymentFlowConSaldoTest {
     }
     private var cuentaNacida: CuentaNacidaDeSaldo? = null
     private val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true)
+    internal val sellos = java.util.Collections.synchronizedList(mutableListOf<Long?>())
     private val settings = AjustesDeTarjetas(true,emptyList(),1.0,10000.0,sale=VentaPermitida(true))
     @Before fun setUp() {
         val prefsField=storage.javaClass.getDeclaredField("prefs").apply {isAccessible=true}
@@ -116,7 +117,10 @@ class PaymentFlowConSaldoTest {
         }
         every { network.isConnected } returns connected;every { network.isServerReachable } returns reachable
         server=MockWebServer().also {it.start()};System.setProperty("avoqado.test.baseUrl",server.url("/api/v1").toString())
-        store=SolicitudesDeTarjetaStore(storage);repo=GiftCardsRepository(OkHttpClient(),storage)
+        // Permisos 4e-2 (hz:1c2e2347:D7): el sello con que sale cada petición de tarjetas (sólo se anota).
+        store=SolicitudesDeTarjetaStore(storage);repo=GiftCardsRepository(OkHttpClient.Builder().addInterceptor { chain ->
+            sellos += chain.request().tag(com.avoqado.pos.core.data.network.SelloDePeticion::class.java)?.generacion; chain.proceed(chain.request())
+        }.build(),storage)
         local=CobrosLocalesDeLaCuenta(dao,storage,store);coordinator=CobroConSaldoCoordinator(repo,store,storage,local)
     }
     private fun guardarFilaDelEfectivo(fila: PendingPaymentEntity) {
@@ -142,10 +146,12 @@ class PaymentFlowConSaldoTest {
     private val pantallaDelCliente by lazy { com.avoqado.pos.customerdisplay.CustomerDisplayState() } // después de que la regla ponga Dispatchers.Main
     internal fun vm(orderId:String?=null, flags:Set<String> = emptySet(), efectivoReal:Boolean=false,
         colaDeMesas:com.avoqado.pos.core.data.sync.SyncOutbox=mockk(relaxed=true), alFrenarPorDescuento:() -> Unit = {}, cliente:String?=null,
-        motivoDeLaCita:String?=null):PaymentFlowViewModel {
+        motivoDeLaCita:String?=null, pinPrendido:Boolean=false,
+        coordinador:com.avoqado.pos.core.data.network.ManagerOverrideCoordinator?=null):PaymentFlowViewModel {
         coEvery {terminal.fetchOnlineTerminals(any())} returns TerminalListResult.Success(emptyList())
         val tpv=mockk<com.avoqado.pos.tpvsettings.data.TpvSettingsRepository>()
         every {tpv.getCurrentSettings()} returns TpvSettings(showReviewScreen=false,showTipScreen=false)
+        every {tpv.managerPinOverrideEnabled} returns MutableStateFlow(pinPrendido)
         val areas=mockk<com.avoqado.pos.areatickets.data.AreaTicketRepository>(relaxed=true)
         every { areas.session.current() } returns null
         val orders=if(efectivoReal) OrderRepository(storage,OkHttpClient.Builder().addInterceptor { chain ->
@@ -178,7 +184,8 @@ class PaymentFlowConSaldoTest {
             customerDisplay=pantallaDelCliente,areaTicketRepository=areas,
             cancelacionDeCobro=mockk(relaxed=true),savedStateHandle=androidx.lifecycle.SavedStateHandle(),tableSession=session,
             syncOutbox=colaDeMesas,connectivityMonitor=network,cobroConSaldo=coordinator,tarjetasRepository=repo,
-            rolesDeSaldo=roles,cobrosLocalesDeSaldo=local,productsRepository=productos,tableServiceRepository=mesas)
+            rolesDeSaldo=roles,cobrosLocalesDeSaldo=local,productsRepository=productos,tableServiceRepository=mesas,
+            managerOverrideCoordinator=coordinador)
         result.startPaymentFlow(cart,customerId=cliente,resumeOrderId=orderId,cuentaDeTarjetas="regalo" in flags,cuentaNacidaDeSaldo=cuentaNacida)
         result.configurarSaldo(ventaViva={cart},foto={cart.aFoto(null)},vaciar={
             val rows=store.delNegocio("a");clearSawDurable=rows.size==1 && rows.single().mandado && rows.single().foto!=null
