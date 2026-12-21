@@ -181,8 +181,11 @@ enum class DesenlaceDeGuardado { VENCIDO, CANCELADO }
 
 /** Lo que contestó «Ya llegó» (el SERVIDOR contesta 200 con un `outcome` para todo desenlace). Cada caso tiene su texto fijo. */
 sealed interface ResultadoYaLlego {
-    /** `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta existe y se cobra. */
-    data class Cobrar(val orderId: String, val folio: String) : ResultadoYaLlego
+    /**
+     * `OK` sin pagar · `YA_LLEGO` + `POR_PAGAR`: la cuenta existe y se cobra. Permisos 4e-1 (hz:1c2e2347:D7): [puedeCobrar] es lo que
+     * dijo el SERVIDOR sobre esta caja cuando el «Ya llegó» fue con el PIN del gerente; null = no lo dijo (sin PIN, o un SERVIDOR viejo).
+     */
+    data class Cobrar(val orderId: String, val folio: String, val puedeCobrar: Boolean? = null) : ResultadoYaLlego
     /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
     data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
     data object YaEntregado : ResultadoYaLlego
@@ -199,9 +202,14 @@ sealed interface ResultadoYaLlego {
     data object SinRespuesta : ResultadoYaLlego
     data object SinPermiso : ResultadoYaLlego
     data class Rechazo(val mensaje: String) : ResultadoYaLlego
+    /** Permisos 4e-1 (hz:1c2e2347:D7): `403 AUTORIZACION_NO_SIRVE`, con el texto del SERVIDOR: hay que pedir el PIN otra vez. */
+    data class NoSirveElPin(val texto: String) : ResultadoYaLlego
 }
 
-enum class ResultadoCancelarGuardado { CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO }
+/** Permisos 4e-1 (hz:1c2e2347:D7): [NO_SIRVE_EL_PIN] = `403 AUTORIZACION_NO_SIRVE` (el texto lo pone la pantalla). */
+enum class ResultadoCancelarGuardado {
+    CANCELADO, CANCELADO_POR_CLIENTA, YA_LLEGO, VENCIDO, YA_NO_ESTA, SIN_RESPUESTA, SIN_PERMISO, RECHAZO, NO_SIRVE_EL_PIN,
+}
 
 /**
  * Tienda híbrida: folios que se pagan en caja ([porPagar], con [OnlineOrder.remainingCents] = «Falta $X» y
@@ -270,7 +278,18 @@ data class ComandaPorImprimir(val orderId: String, val orderNumber: String)
  * Lo que contestó el reclamo de la comanda. [reclamado] = este aparato la imprime. [posibleRepetida] (Ruling 9): el reclamo se concedió
  * sobre otro que venció sin confirmarse, así que el papel pudo haber salido ya: la comanda dice arriba «POSIBLE REPETIDA».
  */
-data class ReclamoDeImpresion(val reclamado: Boolean, val posibleRepetida: Boolean = false)
+data class ReclamoDeImpresion(
+    val reclamado: Boolean,
+    val posibleRepetida: Boolean = false,
+    /** Permisos 4e-1 (hz:1c2e2347:D7): el reclamo fue con el PIN del gerente y el SERVIDOR dijo `AUTORIZACION_NO_SIRVE`. */
+    val pinNoSirve: Boolean = false,
+)
+
+/**
+ * Permisos 4e-1 (hz:1c2e2347:D7): cómo terminó confirmar una comanda reclamada con el PIN del gerente. [SIN_CONFIRMAR] = no quedó sellada
+ * o no se sabe (sin red, 5xx, otro aparato); [PIN_NO_SIRVE] = `403 AUTORIZACION_NO_SIRVE`.
+ */
+enum class ConfirmacionDeComanda { CONFIRMADA, SIN_CONFIRMAR, PIN_NO_SIRVE }
 
 /** R100/R101 (Codex r2 #3): cómo se veía un folio ANTES de una acción: su sección (`toPay`/`toDeliver`), su estado y lo que falta. */
 data class HuellaDeFolio(val seccion: String, val status: OnlineOrderStatus, val remainingCents: Long)
@@ -282,4 +301,6 @@ sealed interface AccionResultado {
     /** `409 ONLINE_ORDER_CONFIRMING_PAYMENT`: el banco aún confirma el pago; no es error rojo. */
     data class ConfirmandoPago(val mensaje: String) : AccionResultado
     data class Error(val mensaje: String) : AccionResultado
+    /** Permisos 4e-1 (hz:1c2e2347:D7): `403 AUTORIZACION_NO_SIRVE`, con el texto del SERVIDOR: hay que pedir el PIN otra vez. */
+    data class PinNoSirve(val texto: String) : AccionResultado
 }

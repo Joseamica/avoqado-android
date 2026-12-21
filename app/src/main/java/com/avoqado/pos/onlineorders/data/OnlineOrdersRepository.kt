@@ -7,10 +7,12 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.BeneficioDelFolio
 import com.avoqado.pos.onlineorders.domain.ClienteDelFolio
 import com.avoqado.pos.onlineorders.domain.ComandaPorImprimir
+import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
 import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
@@ -185,8 +187,10 @@ class OnlineOrdersRepository @Inject constructor(
     private fun post(
         url: String, token: String, cuerpo: JSONObject? = null, deviceId: String? = null, errorLocal: Boolean = true,
         avisaTarjetas: Boolean = false,
+        /** Permisos 4e-1 (hz:1c2e2347:D7): con el PIN de un gerente, la petición sólo sale con la sesión que lo pidió ([conSello]). */
+        sello: Long? = null,
     ): Request =
-        Request.Builder().url(url).header("Authorization", "Bearer $token").apply {
+        Request.Builder().url(url).header("Authorization", "Bearer $token").conSello(sello).apply {
             // La pantalla explica su propio error; sólo «pausar» deja pasar el 403 `overridable` para pedir el PIN del gerente.
             if (errorLocal) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
             if (deviceId != null) header(DEVICE_HEADER, deviceId)
@@ -310,21 +314,28 @@ class OnlineOrdersRepository @Inject constructor(
     }
 
     // MARK: - Acciones (sólo en línea; no se encolan)
+    // Permisos 4e-1 (hz:1c2e2347:D7): [autorizacion] es el token del PIN del gerente atado a ESE pedido y ESA acción
+    // ([LlavesDeAutorizacion.deFolio]); sin él, el cuerpo de siempre. [sello]: la sesión que pidió el PIN (si entra otra, no sale).
 
-    suspend fun accept(orderId: String, minutes: Int): AccionResultado =
-        accion("$orderId/accept", OnlineOrderStatus.ACCEPTED, JSONObject().put("estimatedMinutes", minutes))
+    suspend fun accept(orderId: String, minutes: Int, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/accept", OnlineOrderStatus.ACCEPTED, JSONObject().put("estimatedMinutes", minutes), autorizacion, sello) {
+            it in ESTADOS_DE_ACEPTADO
+        }
 
-    suspend fun reject(orderId: String, reason: String, note: String?): AccionResultado {
+    suspend fun reject(orderId: String, reason: String, note: String?, autorizacion: String? = null, sello: Long? = null): AccionResultado {
         val cuerpo = JSONObject().put("reason", reason)
         note?.trim()?.takeIf { it.isNotEmpty() }?.let { cuerpo.put("note", it) }
-        return accion("$orderId/reject", OnlineOrderStatus.REJECTED, cuerpo)
+        return accion("$orderId/reject", OnlineOrderStatus.REJECTED, cuerpo, autorizacion, sello)
     }
 
-    suspend fun ready(orderId: String): AccionResultado = accion("$orderId/ready", OnlineOrderStatus.READY)
+    suspend fun ready(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/ready", OnlineOrderStatus.READY, autorizacion = autorizacion, sello = sello)
 
-    suspend fun delivered(orderId: String): AccionResultado = accion("$orderId/delivered", OnlineOrderStatus.COMPLETED)
+    suspend fun delivered(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/delivered", OnlineOrderStatus.COMPLETED, autorizacion = autorizacion, sello = sello)
 
-    suspend fun cancel(orderId: String): AccionResultado = accion("$orderId/cancel", OnlineOrderStatus.CANCELLED_BY_STAFF)
+    suspend fun cancel(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/cancel", OnlineOrderStatus.CANCELLED_BY_STAFF, autorizacion = autorizacion, sello = sello) { it.name.startsWith("CANCELLED") }
 
     /** [minutes] 15/30/60, o `null` para reanudar. Sin permiso `online-orders:pause` el 403 `overridable` pide el PIN del gerente. */
     suspend fun pause(minutes: Int?): AccionResultado {
@@ -338,11 +349,51 @@ class OnlineOrdersRepository @Inject constructor(
         return resultado(r, quiso = null)
     }
 
-    /** [quiso]: el estado al que llevaba la acción. Un 409 `ORDER_STATE_CHANGED` que ya está ahí cuenta como hecho (OP-D6). */
-    private suspend fun accion(resto: String, quiso: OnlineOrderStatus, cuerpo: JSONObject? = null): AccionResultado {
+    /**
+     * [quiso]: el estado al que llevaba la acción. Un 409 `ORDER_STATE_CHANGED` que ya está ahí cuenta como hecho (OP-D6).
+     * [esDeLaAccion]: los estados en que un reenvío con el mismo PIN (`aplicadoAqui`) sí es «hecho».
+     */
+    private suspend fun accion(
+        resto: String,
+        quiso: OnlineOrderStatus,
+        cuerpo: JSONObject? = null,
+        autorizacion: String? = null,
+        sello: Long? = null,
+        esDeLaAccion: (OnlineOrderStatus) -> Boolean = { it == quiso },
+    ): AccionResultado {
         val (venueId, token) = sesion() ?: return AccionResultado.Error("Sin sesión o sin sucursal")
-        return resultado(ejecutar(post(ruta(venueId, "online-orders/$resto"), token, cuerpo)), quiso)
+        val conPin = autorizacion?.let { (cuerpo ?: JSONObject()).put("autorizacion", it) } ?: cuerpo
+        val r = ejecutar(post(ruta(venueId, "online-orders/$resto"), token, conPin, sello = sello))
+        val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo
+        r.onSuccess { texto ->
+            val data = runCatching { JSONObject(texto).getJSONObject("data") }.getOrNull()
+            // Permisos 4e-1 (hz:1c2e2347:D7): con PIN, un 2xx que no se lee no dice si se aplicó: como sin respuesta (el PIN se conserva).
+            // Sin PIN, lo de hoy: todo 2xx es hecho.
+            if (data == null) return if (autorizacion != null) AccionResultado.SinConexion else AccionResultado.Hecho
+            // Permisos 4e-1: el reenvío con el MISMO PIN que ya lo había hecho trae el estado de HOY (como `siguioOtroEstado` de la TPV): si
+            // ya no es el de la acción (otra caja lo entregó o lo canceló después), no es «hecho».
+            val estado = data.textoONulo("status")?.let(OnlineOrderStatus::from)
+            // Permisos 4e-1 (hz:1c2e2347:D7): con PIN, un `data` sin estado legible tampoco dice si se aplicó: el PIN se conserva (Codex código r1 #1).
+            // Permisos 4e-1 (hz:1c2e2347:D7): `from` da UNKNOWN (nunca null) para un estado que la app no conoce: con PIN tampoco dice si se aplicó (Codex código r2 #1).
+            if ((estado == null || estado == OnlineOrderStatus.UNKNOWN) && autorizacion != null) return AccionResultado.SinConexion
+            return if (estado != null && data.optBoolean("aplicadoAqui", false) && !esDeLaAccion(estado)) {
+                AccionResultado.YaNoDisponible(estado)
+            } else {
+                AccionResultado.Hecho
+            }
+        }
+        return when {
+            rechazo != null && rechazo.status == 403 && rechazo.codigo == AUTORIZACION_NO_SIRVE -> AccionResultado.PinNoSirve(rechazo.mensaje)
+            // Permisos 4e-1: un 502/503/504 no dice si se aplicó (como ya hacen «Ya llegó» y cancelar guardado), con o sin PIN.
+            rechazo != null && rechazo.status in 502..504 -> AccionResultado.SinConexion
+            // Permisos 4e-1: con PIN, TODO desenlace desconocido conserva el PIN; un 4xx es definitivo. Sin PIN, lo de hoy.
+            autorizacion != null && (rechazo == null || rechazo.desconocido()) -> AccionResultado.SinConexion
+            else -> resultado(r, quiso)
+        }
     }
+
+    /** Permisos 4e-1 (hz:1c2e2347:D7): no dice si la petición se aplicó (tiempo agotado, demasiadas peticiones o un 5xx). */
+    private fun Rechazo.desconocido(): Boolean = status == 408 || status == 429 || status >= 500
 
     private fun resultado(r: Result<String>, quiso: OnlineOrderStatus?): AccionResultado {
         r.onSuccess { return AccionResultado.Hecho }
@@ -371,19 +422,30 @@ class OnlineOrdersRepository @Inject constructor(
      * es idempotente: si ya se convirtió contesta `YA_LLEGO` con el folio y su estado).
      * [totalAceptado] va con el texto `ahora` tal como llegó.
      */
-    suspend fun yaLlego(guardadoId: String, totalAceptado: String? = null, quitarBeneficios: List<String>? = null): ResultadoYaLlego {
+    suspend fun yaLlego(
+        guardadoId: String,
+        totalAceptado: String? = null,
+        quitarBeneficios: List<String>? = null,
+        autorizacion: String? = null,
+        sello: Long? = null,
+    ): ResultadoYaLlego {
         val (venueId, token) = sesion() ?: return ResultadoYaLlego.SinRespuesta
         val cuerpo = JSONObject().apply {
             if (totalAceptado != null) put("totalAceptado", totalAceptado)
             if (quitarBeneficios != null) put("quitarBeneficios", org.json.JSONArray(quitarBeneficios))
+            // Permisos 4e-1 (hz:1c2e2347:D7): el PIN atado a ESTE total y ESTOS beneficios ([LlavesDeAutorizacion.deYaLlego]).
+            if (autorizacion != null) put("autorizacion", autorizacion)
         }
-        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/ya-llego"), token, cuerpo), clienteDelCobro)
+        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/ya-llego"), token, cuerpo, sello = sello), clienteDelCobro)
         r.onSuccess { return runCatching { leerYaLlego(JSONObject(it).getJSONObject("data")) }.getOrDefault(ResultadoYaLlego.SinRespuesta) }
         val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo ?: return ResultadoYaLlego.SinRespuesta
         return when {
+            rechazo.status == 403 && rechazo.codigo == AUTORIZACION_NO_SIRVE -> ResultadoYaLlego.NoSirveElPin(rechazo.mensaje)
             rechazo.status == 404 && rechazo.codigo == GUARDADO_NOT_FOUND -> ResultadoYaLlego.YaNoEsta
             rechazo.status == 403 -> ResultadoYaLlego.SinPermiso
             rechazo.status >= 500 -> ResultadoYaLlego.SinRespuesta
+            // Permisos 4e-1: con PIN, un 408 o 429 tampoco dice si llegó; el PIN se conserva.
+            autorizacion != null && rechazo.desconocido() -> ResultadoYaLlego.SinRespuesta
             else -> ResultadoYaLlego.Rechazo(rechazo.mensajeDelServidor ?: rechazo.mensaje)
         }
     }
@@ -391,18 +453,24 @@ class OnlineOrdersRepository @Inject constructor(
     private fun leerYaLlego(d: JSONObject): ResultadoYaLlego {
         val orderId = d.textoONulo("orderId")
         val folio = d.textoONulo("folio")
+        // Permisos 4e-1 (hz:1c2e2347:D7): sólo con el PIN dice el SERVIDOR si esta caja puede cobrar el folio; sin el campo, null.
+        val puedeCobrar = if (d.isNull("puedeCobrar")) null else d.optBoolean("puedeCobrar")
+        // La cuenta ya existía: lo que diga su estado de HOY.
+        fun segunSuEstado() = when (d.textoONulo("estadoFolio")) {
+            "POR_PAGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Cobrar(orderId, folio, puedeCobrar)
+            "POR_ENTREGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Entregar(orderId, folio, enCero = false)
+            "ENTREGADO" -> ResultadoYaLlego.YaEntregado
+            "CANCELADO" -> ResultadoYaLlego.SeCancelo
+            else -> ResultadoYaLlego.Desconocido
+        }
         return when (d.textoONulo("outcome")) {
             "OK" ->
                 if (orderId == null || folio == null) ResultadoYaLlego.Desconocido
+                // Permisos 4e-1: el reenvío con el MISMO PIN que ya lo había convertido se lee como `YA_LLEGO` (como la TPV).
+                else if (d.optBoolean("aplicadoAqui", false)) segunSuEstado()
                 else if (d.optBoolean("pagado", false)) ResultadoYaLlego.Entregar(orderId, folio, enCero = true)
-                else ResultadoYaLlego.Cobrar(orderId, folio)
-            "YA_LLEGO" -> when (d.textoONulo("estadoFolio")) {
-                "POR_PAGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Cobrar(orderId, folio)
-                "POR_ENTREGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Entregar(orderId, folio, enCero = false)
-                "ENTREGADO" -> ResultadoYaLlego.YaEntregado
-                "CANCELADO" -> ResultadoYaLlego.SeCancelo
-                else -> ResultadoYaLlego.Desconocido
-            }
+                else ResultadoYaLlego.Cobrar(orderId, folio, puedeCobrar)
+            "YA_LLEGO" -> segunSuEstado()
             "CANCELADO" -> ResultadoYaLlego.SeCancelo
             "VENCIDO" -> ResultadoYaLlego.Vencido
             "CAMBIO_DE_TOTAL" -> {
@@ -423,20 +491,26 @@ class OnlineOrdersRepository @Inject constructor(
     }
 
     /** Cancela un guardado: sólo el SERVIDOR sabe si la clienta ya había llegado (`YA_LLEGO`) o venció. Sin red: [ResultadoCancelarGuardado.SIN_RESPUESTA]. */
-    suspend fun cancelarGuardado(guardadoId: String): ResultadoCancelarGuardado {
+    suspend fun cancelarGuardado(guardadoId: String, autorizacion: String? = null, sello: Long? = null): ResultadoCancelarGuardado {
         val (venueId, token) = sesion() ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
-        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/cancel"), token), clienteDelCobro)
+        // Permisos 4e-1 (hz:1c2e2347:D7): el PIN atado a ESTE guardado ([LlavesDeAutorizacion.deGuardado]).
+        val cuerpo = autorizacion?.let { JSONObject().put("autorizacion", it) }
+        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/cancel"), token, cuerpo, sello = sello), clienteDelCobro)
         r.onSuccess { cuerpo ->
             val outcome = runCatching { JSONObject(cuerpo).getJSONObject("data").textoONulo("outcome") }.getOrNull()
                 ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
             return ResultadoCancelarGuardado.entries.firstOrNull { it.name == outcome && it.name in RESPUESTAS_DE_CANCELAR }
-                ?: ResultadoCancelarGuardado.RECHAZO
+                // Permisos 4e-1 (hz:1c2e2347:D7): con PIN, un `outcome` desconocido no dice si se canceló: el PIN se conserva (Codex código r1 #1).
+                ?: if (autorizacion != null) ResultadoCancelarGuardado.SIN_RESPUESTA else ResultadoCancelarGuardado.RECHAZO
         }
         val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
         return when {
+            rechazo.status == 403 && rechazo.codigo == AUTORIZACION_NO_SIRVE -> ResultadoCancelarGuardado.NO_SIRVE_EL_PIN
             rechazo.status == 404 && rechazo.codigo == GUARDADO_NOT_FOUND -> ResultadoCancelarGuardado.YA_NO_ESTA
             rechazo.status == 403 -> ResultadoCancelarGuardado.SIN_PERMISO
             rechazo.status >= 500 -> ResultadoCancelarGuardado.SIN_RESPUESTA
+            // Permisos 4e-1: con PIN, un 408 o 429 tampoco dice si se canceló; el PIN se conserva.
+            autorizacion != null && rechazo.desconocido() -> ResultadoCancelarGuardado.SIN_RESPUESTA
             else -> ResultadoCancelarGuardado.RECHAZO
         }
     }
@@ -447,19 +521,19 @@ class OnlineOrdersRepository @Inject constructor(
      * El reclamo con lo que dijo el servidor (Ruling 9: `posibleRepetida`). `reclamado` = este aparato ganó y debe imprimir; cualquier
      * fallo = no reclamado: nunca se imprime sin reclamo.
      */
-    suspend fun reclamarComanda(orderId: String, deviceId: String): ReclamoDeImpresion {
+    suspend fun reclamarComanda(orderId: String, deviceId: String, autorizacion: String? = null): ReclamoDeImpresion {
         val (venueId, token) = sesion() ?: return ReclamoDeImpresion(false)
         // D661 · R2-3 (Ruling 37): «esta caja imprime la marca POSIBLE REPETIDA»: el SERVIDOR sólo le da un reclamo REPETIDO de un pedido
         // pagado en línea a quien la imprime. Un SERVIDOR viejo ignora la cabecera.
-        return ejecutar(post(ruta(venueId, "online-orders/$orderId/print/claim"), token, deviceId = deviceId, avisaTarjetas = true))
-            .mapCatching { cuerpo ->
-                val data = JSONObject(cuerpo).optJSONObject("data")
-                ReclamoDeImpresion(
-                    reclamado = data?.optBoolean("claimed", false) ?: false,
-                    posibleRepetida = data?.optBoolean("posibleRepetida", false) ?: false,
-                )
-            }
-            .getOrDefault(ReclamoDeImpresion(false))
+        val r = ejecutar(post(ruta(venueId, "online-orders/$orderId/print/claim"), token, conAutorizacion(autorizacion), deviceId, avisaTarjetas = true))
+        if (pinNoSirve(r)) return ReclamoDeImpresion(false, pinNoSirve = true)
+        return r.mapCatching { cuerpo ->
+            val data = JSONObject(cuerpo).optJSONObject("data")
+            ReclamoDeImpresion(
+                reclamado = data?.optBoolean("claimed", false) ?: false,
+                posibleRepetida = data?.optBoolean("posibleRepetida", false) ?: false,
+            )
+        }.getOrDefault(ReclamoDeImpresion(false))
     }
 
     /**
@@ -468,8 +542,13 @@ class OnlineOrdersRepository @Inject constructor(
      * entregar». Un 409 con el pedido ya `ACCEPTED` (otra caja lo abrió) es [AccionResultado.Hecho]; «confirmando el pago» (otra caja lo
      * está cobrando) es [AccionResultado.ConfirmandoPago]. Sólo en línea: es un cobro con tarjeta y NUNCA se encola.
      */
-    suspend fun abrirPagadoEnLinea(orderId: String): AccionResultado =
-        accion("$orderId/accept", OnlineOrderStatus.ACCEPTED, JSONObject().put("abrirPagadoEnLinea", true))
+    suspend fun abrirPagadoEnLinea(orderId: String): AccionResultado {
+        // Permisos 4e-1 (hz:1c2e2347:D7): «Abrir y cobrar» no cambia en 4e-1 (nunca lleva PIN): el camino de hoy, sin las lecturas
+        // nuevas de [accion] (502–504 como sin conexión, `aplicadoAqui`, PIN que ya no sirve).
+        val (venueId, token) = sesion() ?: return AccionResultado.Error("Sin sesión o sin sucursal")
+        val cuerpo = JSONObject().put("abrirPagadoEnLinea", true)
+        return resultado(ejecutar(post(ruta(venueId, "online-orders/$orderId/accept"), token, cuerpo)), OnlineOrderStatus.ACCEPTED)
+    }
 
     /**
      * D661 (Ruling 14): UN pedido en línea por su propio camino (`GET …/mobile/venues/:venueId/online-orders/:orderId`, `orders:read`), con
@@ -484,14 +563,22 @@ class OnlineOrdersRepository @Inject constructor(
     }
 
     /** `true` = quedó sellada. `false` = ya estaba sellada o este aparato perdió el reclamo (NO significa «reimprime»). */
-    suspend fun confirmPrint(orderId: String, deviceId: String): Boolean = impresion("$orderId/print/confirm", deviceId, "ok")
+    suspend fun confirmPrint(orderId: String, deviceId: String, autorizacion: String? = null): Boolean =
+        confirmarComanda(orderId, deviceId, autorizacion) == ConfirmacionDeComanda.CONFIRMADA
 
-    private suspend fun impresion(resto: String, deviceId: String, campo: String): Boolean {
-        val (venueId, token) = sesion() ?: return false
-        return ejecutar(post(ruta(venueId, "online-orders/$resto"), token, deviceId = deviceId))
-            .map { JSONObject(it).optJSONObject("data")?.optBoolean(campo, false) ?: false }
-            .getOrDefault(false)
+    /** Permisos 4e-1 (hz:1c2e2347:D7): [confirmPrint] que además distingue el PIN que ya no sirve (la comanda lo olvida). */
+    suspend fun confirmarComanda(orderId: String, deviceId: String, autorizacion: String?): ConfirmacionDeComanda {
+        val (venueId, token) = sesion() ?: return ConfirmacionDeComanda.SIN_CONFIRMAR
+        val r = ejecutar(post(ruta(venueId, "online-orders/$orderId/print/confirm"), token, conAutorizacion(autorizacion), deviceId))
+        if (pinNoSirve(r)) return ConfirmacionDeComanda.PIN_NO_SIRVE
+        val ok = r.map { JSONObject(it).optJSONObject("data")?.optBoolean("ok", false) ?: false }.getOrDefault(false)
+        return if (ok) ConfirmacionDeComanda.CONFIRMADA else ConfirmacionDeComanda.SIN_CONFIRMAR
     }
+
+    private fun conAutorizacion(autorizacion: String?): JSONObject? = autorizacion?.let { JSONObject().put("autorizacion", it) }
+
+    private fun pinNoSirve(r: Result<String>): Boolean =
+        (r.exceptionOrNull() as? RechazoException)?.rechazo?.let { it.status == 403 && it.codigo == AUTORIZACION_NO_SIRVE } == true
 
     // MARK: - Rappi 2b: «Rappi · por cobrar»
 
@@ -855,6 +942,10 @@ class OnlineOrdersRepository @Inject constructor(
         /** Toda lectura de `to-pay` la manda, con o sin permiso de cobro: el SERVIDOR anota si esta caja puede o no (spec §3.9). */
         const val AL_LLEGAR_HEADER = "x-online-orders-al-llegar"
         const val GUARDADO_NOT_FOUND = "GUARDADO_NOT_FOUND"
+        /** Permisos 4e-1 (hz:1c2e2347:D7): el `code` del 403 cuando el PIN del gerente ya no sirve para esa acción. */
+        const val AUTORIZACION_NO_SIRVE = "AUTORIZACION_NO_SIRVE"
+        /** Permisos 4e-1: un reenvío de «Aceptar» con el mismo PIN es hecho si el pedido sigue aceptado o ya avanzó (como el SERVIDOR). */
+        val ESTADOS_DE_ACEPTADO = setOf(OnlineOrderStatus.ACCEPTED, OnlineOrderStatus.READY, OnlineOrderStatus.COMPLETED)
         val RESPUESTAS_DE_CANCELAR = setOf("CANCELADO", "CANCELADO_POR_CLIENTA", "YA_LLEGO", "VENCIDO")
         /**
          * D661: en `to-pay`, la caja suena y abre los pagados en línea (el SERVIDOR la cuenta como «caja que avisa» sólo con `orders:update`);
