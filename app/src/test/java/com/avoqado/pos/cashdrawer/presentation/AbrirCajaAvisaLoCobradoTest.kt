@@ -27,6 +27,7 @@ import java.io.IOException
 import java.time.ZonedDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -57,18 +58,25 @@ class AbrirCajaAvisaLoCobradoTest {
     private val contesta = CountDownLatch(1)
     @Volatile private var retener = false
 
+    /** Lo que contesta `/current` en este momento (`efectivoAntesDeAbrir`); `null` = sin red. Y cuántas veces se le ha preguntado. */
+    @Volatile private var responde: String? = null
+    private val vueltas = AtomicInteger()
+
     @After fun soltar() = contesta.countDown()
 
     private val aLas911 = ZonedDateTime.of(2026, 12, 5, 9, 11, 0, 0, VenueTimeZone.zoneId()).toInstant()
     private val deAntes461 = """{"cents":46100,"desde":"$aLas911"}"""
 
-    /** `/current` contesta [antes] (con [retener], sólo al soltarlo); lo demás es «sin red». `null` = tampoco `/current` contesta. */
-    private fun cliente(antes: String?): OkHttpClient = mockk {
+    /** `/current` contesta [responde] (con [retener], sólo al soltarlo); lo demás es «sin red». */
+    private fun cliente(): OkHttpClient = mockk {
         every { newCall(any()) } answers {
             val request = firstArg<Request>()
             llamadaFalsa().also { call ->
                 every { call.execute() } answers {
-                    if (antes == null || !request.url.encodedPath.endsWith("/cash-drawer/current")) throw IOException("sin red")
+                    if (!request.url.encodedPath.endsWith("/cash-drawer/current")) throw IOException("sin red")
+                    val antes = responde
+                    vueltas.incrementAndGet()
+                    if (antes == null) throw IOException("sin red")
                     if (retener) contesta.await(10, TimeUnit.SECONDS)
                     val cuerpo = """{"success":true,"data":null,"caja":{"id":null,"nombre":"Caja principal","ninguna":false},""" +
                         """"efectivoAntesDeAbrir":$antes,"ultimaCerradaId":null}"""
@@ -85,9 +93,10 @@ class AbrirCajaAvisaLoCobradoTest {
 
     /** Entra a «Caja» y toca «Abrir caja», como la cajera. */
     private fun tocarAbrirCaja(tableta: Boolean, antes: String?) {
+        responde = antes
         val almacen = cashDrawerSecureStorageConCola()
         val viewModel = CashDrawerViewModel(
-            repository = cashDrawerRepo(dao = dao, client = cliente(antes), secureStorage = almacen),
+            repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen),
             printerService = mockk(relaxed = true),
             roleManager = mockk(relaxed = true),
             tpvSettingsRepository = mockk(relaxed = true),
@@ -165,6 +174,58 @@ class AbrirCajaAvisaLoCobradoTest {
         boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertEquals(100_000, fondo)
+    }
+
+    /** Codex r1 #5: el tope es de la PANTALLA. Aunque la consulta (o el disco del aparato) no termine, a los 4 s ya se puede abrir. */
+    @Test
+    fun `a los 4 segundos suelta el boton aunque la consulta no termine`() {
+        tocarAbrirCajaRetenida()
+        rule.onNodeWithText("Monto inicial (\$)").performTextInput("500")
+        boton("Revisando…").assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(4_000)
+        rule.waitForIdle()
+        assertTrue("el botón de la hoja ya no espera (el «Abrir caja» de atrás siempre está)", !hay("Revisando…"))
+        boton("Abrir caja").assertIsEnabled()
+    }
+
+    /**
+     * Codex r1 #1: contar el cajón tarda. Si otro aparato cobra en efectivo mientras tanto, el importe viejo haría restar de menos y el
+     * corte volvería a firmar un faltante falso.
+     */
+    @Test
+    fun `mientras la hoja esta abierta el importe se pone al dia solo`() {
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+        rule.onNodeWithText("Fondo (sin los \$461.00)").performTextInput("1000")
+
+        otraVueltaCon(null)
+        assertTrue("una vuelta sin respuesta no borra lo que ya se dijo", hay("Fondo (sin los \$461.00)"))
+
+        otraVueltaCon("""{"cents":51100,"desde":"$aLas911"}""")
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$511.00)") }
+        rule.onNodeWithText("Con esos \$511.00, la caja empieza con \$1,511.00.").assertExists()
+
+        otraVueltaCon("null") // se devolvió: el SERVIDOR contesta que ya no hay nada que restar
+        rule.waitUntil(5_000) { hay("Monto inicial (\$)") }
+        rule.onNodeWithText("1000").assertExists()
+    }
+
+    /** Pasan 5 s con la hoja abierta: vuelve a preguntar y le contestan [respuesta]. */
+    private fun otraVueltaCon(respuesta: String?) {
+        responde = respuesta
+        val antes = vueltas.get()
+        rule.mainClock.advanceTimeBy(5_000)
+        rule.waitUntil(5_000) { vueltas.get() > antes }
+        rule.waitForIdle()
+    }
+
+    /** Codex r1 #6: un punto solo no es un importe: antes abría la caja con fondo de cero. */
+    @Test
+    fun `un punto solo no deja abrir`() {
+        tocarAbrirCaja(tableta = true, antes = "null")
+        rule.onNodeWithText("Monto inicial (\$)").performTextInput(".")
+        rule.waitUntil(5_000) { !hay("Revisando…") }
+        boton("Abrir caja").assertIsNotEnabled()
     }
 
     /** En WINDOWS la ventana puede ser baja: con los renglones de más, el botón se alcanza desplazando, como en «Cerrar caja». */

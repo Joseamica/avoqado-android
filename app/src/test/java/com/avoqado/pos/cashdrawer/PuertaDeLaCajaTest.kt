@@ -751,7 +751,10 @@ class PuertaDeLaCajaTest {
         val sinNada = repo(dao, store, client = cashDrawerClient(
             "/cash-drawer/current" to """{"success":true,"data":null,"efectivoAntesDeAbrir":null}""",
         ))
-        assertNull("el servidor dice que nada: sin línea", sinNada.efectivoAntesDeAbrir())
+        // «Contestó que nada» no es lo mismo que «no contestó»: sólo lo primero quita un importe que la hoja ya enseñaba (Codex r1 #1).
+        val nada = sinNada.efectivoAntesDeAbrir()
+        assertEquals("el servidor dice que nada", 0, nada?.cents)
+        assertNull("y la hoja va sin línea", PuertaDeLaCaja.lineaAntesDeAbrir(nada))
 
         assertNull("sin respuesta del SERVIDOR, sin línea", repo(dao, store).efectivoAntesDeAbrir())
 

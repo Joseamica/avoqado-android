@@ -4,6 +4,7 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
+import com.avoqado.pos.cashdrawer.data.TOPE_ANTES_DE_ABRIR_S
 import com.avoqado.pos.cashdrawer.data.textoDeAdopcion
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.draw.clip
@@ -59,6 +60,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -466,14 +468,23 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
 
 /**
  * «Abrir caja» desde la pantalla Caja, la misma pieza en tableta y teléfono (hz:nube0000:nadb8e1e): le pregunta al SERVIDOR lo ya cobrado
- * en efectivo con la caja cerrada y, mientras contesta (4 s como mucho), el botón dice «Revisando…».
+ * en efectivo con la caja cerrada y, mientras contesta (4 s como mucho), el botón dice «Revisando…». Contar el cajón tarda, así que sigue
+ * preguntando cada 5 s: un cobro de otro aparato no deja viejo el importe, y si el SERVIDOR no contestó a la primera el aviso sale después.
  */
 @Composable
 private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> Unit) {
     var revisando by remember { mutableStateOf(true) }
-    val antes by produceState<EfectivoAntesDeAbrir?>(initialValue = null) {
-        value = viewModel.efectivoAntesDeAbrir()
+    LaunchedEffect(Unit) {
+        delay(TOPE_ANTES_DE_ABRIR_S * 1_000) // de la pantalla, no sólo de la red: nadie se queda sin poder abrir
         revisando = false
+    }
+    val antes by produceState<EfectivoAntesDeAbrir?>(initialValue = null) {
+        // ponytail: sigue aunque la app quede en segundo plano con la hoja abierta (una lectura chica cada 5 s); `repeatOnLifecycle` si pesa.
+        while (true) {
+            viewModel.efectivoAntesDeAbrir()?.let { value = it } // sin respuesta se queda lo que ya se dijo
+            revisando = false
+            delay(5_000)
+        }
     }
     OpenDrawerSheet(
         onConfirm = { fondoCents ->

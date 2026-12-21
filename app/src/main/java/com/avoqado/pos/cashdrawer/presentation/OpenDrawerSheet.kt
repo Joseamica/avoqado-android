@@ -137,7 +137,7 @@ fun OpenDrawerSheet(
 
             Button(
                 onClick = { onConfirm(fondoCents) },
-                enabled = !abriendo && !revisando && amountText.isNotBlank() && fondoCents >= 0,
+                enabled = !abriendo && !revisando && amountText.toDoubleOrNull() != null,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,

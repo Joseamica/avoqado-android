@@ -520,7 +520,7 @@ class CashDrawerViewModel @Inject constructor(
     private val _abriendoCaja = MutableStateFlow(false)
     val abriendoCaja: StateFlow<Boolean> = _abriendoCaja.asStateFlow()
 
-    /** Lo ya cobrado en efectivo con la caja cerrada, para «Abrir caja» (hz:nube0000:nadb8e1e). null = nada, o sin respuesta del SERVIDOR. */
+    /** Lo ya cobrado en efectivo con la caja cerrada, para «Abrir caja» (hz:nube0000:nadb8e1e). null = sin respuesta del SERVIDOR. */
     suspend fun efectivoAntesDeAbrir(): EfectivoAntesDeAbrir? = repository.efectivoAntesDeAbrir()
 
     fun openSession(startingAmountCents: Int) {
