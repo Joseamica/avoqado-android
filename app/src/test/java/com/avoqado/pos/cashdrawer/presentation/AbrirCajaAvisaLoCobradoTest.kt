@@ -2,6 +2,7 @@ package com.avoqado.pos.cashdrawer.presentation
 
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
@@ -10,6 +11,7 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
@@ -163,6 +165,15 @@ class AbrirCajaAvisaLoCobradoTest {
         boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitForIdle()
         assertEquals(100_000, fondo)
+    }
+
+    /** En WINDOWS la ventana puede ser baja: con los renglones de más, el botón se alcanza desplazando, como en «Cerrar caja». */
+    @Test
+    @Config(qualifiers = "w1024dp-h300dp")
+    fun `en una ventana baja el boton sigue al alcance`() {
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+        boton("Abrir caja").performScrollTo().assertIsDisplayed()
     }
 
     @Test fun `sin nada cobrado antes abre como siempre`() = abreComoSiempre(antes = "null")
