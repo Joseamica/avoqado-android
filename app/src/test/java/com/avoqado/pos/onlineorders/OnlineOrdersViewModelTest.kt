@@ -1795,6 +1795,359 @@ class OnlineOrdersViewModelTest {
         )
     }
 
+    // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): la cajera ve las acciones y el gerente autoriza con su PIN atado al folio
+
+    /** El teclado del gerente: anota cada vez que se abre; contesta lo que haya en [respuestas] o «tokN» (N = cuántas van). */
+    private inner class Teclado {
+        val pedidos = mutableListOf<Triple<String, String, String>>()
+        val respuestas = ArrayDeque<String?>()
+        var compuerta: CompletableDeferred<String?>? = null
+        suspend fun pedir(permiso: String, llave: String, contexto: String): String? {
+            pedidos += Triple(permiso, llave, contexto)
+            compuerta?.let { return it.await() }
+            return if (respuestas.isEmpty()) "tok${pedidos.size}" else respuestas.removeFirst()
+        }
+    }
+
+    private val teclado = Teclado()
+    private var personaActual: String? = "cajera-1"
+    private var generacionActual = 1L
+    private val recordadas = mutableListOf<Triple<String, String, String>>()
+    private val orden = mutableListOf<String>()
+
+    private fun armarConPin(
+        actualizar: Boolean = false,
+        cancelar: Boolean = false,
+        cobrar: Boolean = true,
+        pin: Boolean = true,
+        permisoActualizar: () -> Boolean = { actualizar },
+    ): OnlineOrdersViewModel {
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.success(bandeja(pedido("o1", OnlineOrderStatus.ACCEPTED)))
+        return OnlineOrdersViewModel(
+            repositorio = repo,
+            permisoActualizar = permisoActualizar,
+            permisoCancelar = { cancelar },
+            tienePlan = { true },
+            hayPedidosAbiertos = { true },
+            permisoCobrar = { cobrar },
+            leerPorPagar = { _, seccion, _ -> lecturasAL += seccion; lecturaAL },
+            pinPrendido = { pin },
+            pedirPin = teclado::pedir,
+            persona = { personaActual },
+            generacion = { generacionActual },
+            recordarAutorizacionDeComanda = { o, p, t -> recordadas += Triple(o, p, t); orden += "recordar" },
+        )
+    }
+
+    @Test
+    fun `P1 sin orders update Listo pide el PIN atado al pedido y manda su token`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        coEvery { repo.ready("o1", any(), any()) } returns AccionResultado.Hecho
+        assertFalse(vm.puedeActualizar)
+        assertTrue(vm.muestraAccionesDePedido)
+
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+
+        assertEquals(listOf("orders:update" to "pedido-en-linea:listo:o1"), teclado.pedidos.map { it.first to it.second })
+        coVerify(exactly = 1) { repo.ready("o1", "tok1", 1L) }
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 con orders update no pide PIN y manda sin token`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        coEvery { repo.ready("o1") } returns AccionResultado.Hecho
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertTrue(teclado.pedidos.isEmpty())
+        coVerify(exactly = 1) { repo.ready("o1", null, null) }
+    }
+
+    @Test
+    fun `P1 sin red no pide PIN y dice que hace falta conexion`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        vm.refrescar(); advanceUntilIdleAL()
+        assertTrue(vm.sinConexion.value)
+
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+
+        assertEquals("Necesitas conexión para pedir autorización", vm.aviso.value)
+        assertTrue(teclado.pedidos.isEmpty())
+        coVerify(exactly = 0) { repo.ready(any(), any(), any()) }
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 el gerente cierra el teclado y no se manda nada`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        teclado.respuestas.addLast(null)
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertEquals(1, teclado.pedidos.size)
+        coVerify(exactly = 0) { repo.ready(any(), any(), any()) }
+        assertNull(vm.aviso.value)
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 dos toques rapidos abren un solo teclado`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        coEvery { repo.ready("o1", any(), any()) } returns AccionResultado.Hecho
+        val compuerta = CompletableDeferred<String?>()
+        teclado.compuerta = compuerta
+        vm.marcarListo("o1"); runCurrent()
+        assertTrue("la llave entra antes de esperar al gerente", "o1" in vm.ocupados.value)
+        vm.marcarListo("o1"); runCurrent()
+        assertEquals(1, teclado.pedidos.size)
+        compuerta.complete("tok1"); advanceUntilIdleAL()
+        coVerify(exactly = 1) { repo.ready(any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 respuesta perdida y segundo toque de la misma persona reusa el token aunque recupero el permiso`() = runTest(dispatcher) {
+        var permiso = false
+        val vm = armarConPin(permisoActualizar = { permiso })
+        coEvery { repo.ready("o1", any(), any()) } returnsMany
+            listOf(AccionResultado.SinConexion, AccionResultado.Hecho, AccionResultado.Hecho)
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertEquals(TextosPedidosEnLinea.REINTENTA, vm.aviso.value)
+
+        permiso = true // en la espera le devolvieron el permiso: el PIN guardado se manda igual
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertEquals(1, teclado.pedidos.size)
+        coVerify(exactly = 2) { repo.ready("o1", "tok1", 1L) }
+
+        // «Hecho» lo olvidó: sin el permiso, el siguiente toque pide otro PIN.
+        permiso = false
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertEquals(2, teclado.pedidos.size)
+        coVerify(exactly = 1) { repo.ready("o1", "tok2", 1L) }
+    }
+
+    @Test
+    fun `P1 confirmando pago conserva el PIN y el segundo toque lo reusa`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        coEvery { repo.reject("o1", "TOO_BUSY", null, any(), any()) } returnsMany
+            listOf(AccionResultado.ConfirmandoPago("Se está confirmando el pago"), AccionResultado.Hecho)
+        vm.rechazar("o1", "TOO_BUSY"); advanceUntilIdleAL()
+        vm.rechazar("o1", "TOO_BUSY"); advanceUntilIdleAL()
+        assertEquals(listOf("pedido-en-linea:rechazar:o1"), teclado.pedidos.map { it.second })
+        coVerify(exactly = 2) { repo.reject("o1", "TOO_BUSY", null, "tok1", 1L) }
+    }
+
+    @Test
+    fun `P1 PinNoSirve dice el texto del SERVIDOR deja el boton y el siguiente toque pide otro PIN`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        coEvery { repo.ready("o1", any(), any()) } returnsMany
+            listOf(AccionResultado.PinNoSirve("Ese PIN ya no autoriza esta acción"), AccionResultado.Hecho)
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertEquals("Ese PIN ya no autoriza esta acción", vm.aviso.value)
+        assertTrue(vm.muestraAccionesDePedido)
+
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertEquals(2, teclado.pedidos.size)
+        coVerify(exactly = 1) { repo.ready("o1", "tok2", 1L) }
+    }
+
+    @Test
+    fun `P1 otra persona entra entre los dos toques y se pide otro PIN`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        coEvery { repo.ready("o1", any(), any()) } returnsMany listOf(AccionResultado.SinConexion, AccionResultado.Hecho)
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+
+        personaActual = "cajera-2"
+        generacionActual = 2L
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+
+        assertEquals(2, teclado.pedidos.size)
+        coVerify(exactly = 1) { repo.ready("o1", "tok1", 1L) }
+        coVerify(exactly = 1) { repo.ready("o1", "tok2", 2L) }
+    }
+
+    @Test
+    fun `P1 con el PIN de gerente apagado todo se ve como hoy`() = runTest(dispatcher) {
+        val vm = armarConPin(pin = false)
+        assertFalse(vm.muestraAccionesDePedido)
+        assertFalse(vm.muestraCancelar)
+        assertFalse(vm.muestraYaLlego)
+        assertFalse(vm.muestraCancelarGuardado)
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        vm.cancelar("o1"); advanceUntilIdleAL()
+        assertTrue(teclado.pedidos.isEmpty())
+        coVerify(exactly = 0) { repo.ready(any(), any(), any()) }
+        coVerify(exactly = 0) { repo.cancel(any(), any(), any()) }
+
+        // Prendido: las cuatro se ven aunque falten los permisos propios.
+        val vm2 = armarConPin(pin = true)
+        assertTrue(vm2.muestraAccionesDePedido)
+        assertTrue(vm2.muestraCancelar)
+        assertTrue(vm2.muestraYaLlego)
+        assertTrue(vm2.muestraCancelarGuardado)
+    }
+
+    @Test
+    fun `P1 Cancelar folio pide el PIN de orders cancel-unpaid`() = runTest(dispatcher) {
+        val vm = armarConPin(actualizar = true)
+        coEvery { repo.cancel("o1", any(), any()) } returns AccionResultado.Hecho
+        vm.cancelar("o1"); advanceUntilIdleAL()
+        assertEquals(listOf("orders:cancel-unpaid" to "pedido-en-linea:cancelar:o1"), teclado.pedidos.map { it.first to it.second })
+        coVerify(exactly = 1) { repo.cancel("o1", "tok1", 1L) }
+    }
+
+    @Test
+    fun `P1 Ya llego y Cancelar pedido sin permiso propio llegan al repositorio con su token`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("orders:update" to "pedido-guardado:ya-llego:g1:t-:q-", teclado.pedidos[0].let { it.first to it.second })
+        coVerify(exactly = 1) { repo.yaLlego("g1", null, null, "tok1", 1L) }
+
+        coEvery { repo.cancelarGuardado("g1", any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoCancelarGuardado.CANCELADO
+        vm.cancelarGuardado(guardado()); advanceUntilIdleAL()
+        assertEquals("orders:cancel-unpaid" to "pedido-guardado:cancelar:g1", teclado.pedidos[1].let { it.first to it.second })
+        coVerify(exactly = 1) { repo.cancelarGuardado("g1", "tok2", 1L) }
+        assertEquals(TextosPedidosEnLinea.CANCELADO, vm.aviso.value)
+    }
+
+    @Test
+    fun `P1 Cobrar 90 con PIN y respuesta perdida vuelve a abrir ESE dialogo y reusa su token`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        vm.descubrirPorPagar()
+        val cambio = com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false)
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns cambio
+        coEvery { repo.yaLlego("g1", "90.00", listOf("PUNTOS"), any(), any()) } returns
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
+        assertEquals("pedido-guardado:ya-llego:g1:t9000:qPUNTOS", teclado.pedidos[1].second)
+        assertNull(vm.cambioDeTotal.value)
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
+
+        // El siguiente «Ya llegó» de la misma persona vuelve a abrir ESE diálogo, sin mandar nada.
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(cambio, vm.cambioDeTotal.value?.cambio)
+        coVerify(exactly = 1) { repo.yaLlego("g1", null, null, any(), any()) }
+
+        // Al confirmarlo, el MISMO token y ningún PIN nuevo.
+        coEvery { repo.yaLlego("g1", "90.00", listOf("PUNTOS"), any(), any()) } returns
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SeCancelo
+        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
+        assertEquals(2, teclado.pedidos.size)
+        coVerify(exactly = 2) { repo.yaLlego("g1", "90.00", listOf("PUNTOS"), "tok2", 1L) }
+
+        // La respuesta definitiva lo olvidó: «Ya llegó» va sin cuerpo (y con otro PIN).
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        coVerify(exactly = 2) { repo.yaLlego("g1", null, null, any(), any()) }
+    }
+
+    @Test
+    fun `P1 No cobrar olvida el total confirmado con PIN`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        vm.descubrirPorPagar()
+        val cambio = com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.CambioDeTotal("84.00", "90.00", listOf("PUNTOS"), false)
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns cambio
+        coEvery { repo.yaLlego("g1", "90.00", listOf("PUNTOS"), any(), any()) } returns
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        vm.cobrarConElTotalNuevo(vm.cambioDeTotal.value!!); advanceUntilIdleAL()
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(cambio, vm.cambioDeTotal.value?.cambio)
+
+        vm.noCobrarElTotalNuevo()
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        coVerify(exactly = 2) { repo.yaLlego("g1", null, null, any(), any()) }
+    }
+
+    @Test
+    fun `P1 cambia la sesion con el teclado abierto y no se manda nada`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        val compuerta = CompletableDeferred<String?>()
+        teclado.compuerta = compuerta
+        vm.marcarListo("o1"); runCurrent()
+        generacionActual = 2L
+        personaActual = "cajera-2"
+        compuerta.complete("tok1"); advanceUntilIdleAL()
+        coVerify(exactly = 0) { repo.ready(any(), any(), any()) }
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 cambia la sesion con la peticion en camino y la respuesta se descarta con sus PIN`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        val respuesta = CompletableDeferred<AccionResultado>()
+        coEvery { repo.ready("o1", any(), any()) } coAnswers { respuesta.await() }
+        vm.marcarListo("o1"); runCurrent()
+        coVerify(exactly = 1) { repo.ready("o1", "tok1", 1L) }
+
+        // Sale y vuelve a entrar la misma persona: otra sesión.
+        generacionActual = 2L
+        respuesta.complete(AccionResultado.SinConexion); advanceUntilIdleAL()
+        assertNull("la respuesta de la sesión anterior no se pinta", vm.aviso.value)
+        assertTrue(vm.ocupados.value.isEmpty())
+
+        coEvery { repo.ready("o1", any(), any()) } returns AccionResultado.Hecho
+        vm.marcarListo("o1"); advanceUntilIdleAL()
+        assertEquals("el PIN de la sesión anterior se tiró", 2, teclado.pedidos.size)
+        coVerify(exactly = 1) { repo.ready("o1", "tok2", 2L) }
+    }
+
+    @Test
+    fun `P1 Ya llego con PIN y respuesta perdida avisa sin confirmar nunca sin permiso`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.SinRespuesta
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals(TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA, vm.aviso.value)
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 aceptar con PIN recuerda la autorizacion de la comanda antes de mandar`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        coEvery { repo.accept("p1", 15, any(), any()) } coAnswers { orden += "aceptar"; AccionResultado.SinConexion }
+        vm.aceptar("p1", 15); advanceUntilIdleAL()
+        assertEquals(listOf("recordar", "aceptar"), orden)
+        assertEquals(listOf(Triple("p1", "cajera-1", "tok1")), recordadas)
+        assertEquals("pedido-en-linea:aceptar:p1", teclado.pedidos.single().second)
+        coVerify(exactly = 1) { repo.accept("p1", 15, "tok1", 1L) }
+
+        // Sin PIN (tiene el permiso): nada que recordar.
+        val vm2 = armarConPin(actualizar = true)
+        coEvery { repo.accept("p2", 15) } returns AccionResultado.Hecho
+        vm2.aceptar("p2", 15); advanceUntilIdleAL()
+        assertEquals(1, recordadas.size)
+    }
+
+    @Test
+    fun `P1 Ya llego con PIN que no puede cobrar aqui deja el folio en Por pagar y lo dice`() = runTest(dispatcher) {
+        // El SERVIDOR dice que esta caja no cobra (puedeCobrar=false).
+        val vm = armarConPin()
+        vm.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = false)
+        }
+        coEvery { repo.saldoDelPedido("o1") } returns Result.success(com.avoqado.pos.onlineorders.domain.SaldoDelPedido(8400))
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertNull(vm.cobroAbierto.value)
+        assertEquals("El folio W4K7 ya está en «Por pagar»: lo cobra alguien con permiso de cobrar", vm.aviso.value)
+        assertTrue(vm.ocupados.value.isEmpty())
+        coVerify(exactly = 0) { repo.saldoDelPedido(any()) }
+
+        // El SERVIDOR dice que sí, pero esta caja no tiene sus permisos propios de cobrar: el mismo aviso, no el de sin confirmar.
+        lecturaAL = Result.success(listaAL(listOf(guardado())))
+        val vm2 = armarConPin(actualizar = true, cobrar = false)
+        vm2.descubrirPorPagar()
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } coAnswers {
+            lecturaAL = Result.success(listaAL(porPagar = listOf(folioO1)))
+            com.avoqado.pos.onlineorders.domain.ResultadoYaLlego.Cobrar("o1", "W4K7", puedeCobrar = true)
+        }
+        vm2.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("payments:create", teclado.pedidos.last().first)
+        assertNull(vm2.cobroAbierto.value)
+        assertEquals("El folio W4K7 ya está en «Por pagar»: lo cobra alguien con permiso de cobrar", vm2.aviso.value)
+    }
+
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */
     private fun kotlinx.coroutines.test.TestScope.advanceUntilIdleAL() = testScheduler.advanceUntilIdle()
 }

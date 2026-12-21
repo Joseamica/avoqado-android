@@ -3,6 +3,7 @@ package com.avoqado.pos.onlineorders
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.sello
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.PlanTier
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
@@ -907,6 +908,31 @@ class OnlineOrdersRepositoryTest {
         assertEquals("90.00", llego.getString("totalAceptado"))
         assertEquals("PUNTOS", llego.getJSONArray("quitarBeneficios").getString(0))
         assertEquals("tok", llego.getString("autorizacion"))
+    }
+
+    @Test
+    fun `P1 con PIN la peticion sale con el sello de la sesion que lo pidio y sin sello como hoy`() = runTest {
+        // Permisos 4e-1 (hz:1c2e2347:D7): el sello viaja en un tag que lee `AuthInterceptor` (si entró otra persona, no sale).
+        val sellos = mutableListOf<Long?>()
+        val conSello = OnlineOrdersRepository(
+            secureStorage,
+            OkHttpClient.Builder().addInterceptor { c -> sellos += c.request().sello; c.proceed(c.request()) }
+                .readTimeout(2, TimeUnit.SECONDS).retryOnConnectionFailure(false).build(),
+            cache,
+        )
+        repeat(5) { server.enqueue(ok()) }
+        repeat(2) { server.enqueue(ok("""{"outcome":"CANCELADO"}""")) }
+        conSello.accept("o1", 15, "tok", 7L)
+        conSello.reject("o1", "TOO_BUSY", null, "tok", 7L)
+        conSello.ready("o1", "tok", 7L)
+        conSello.delivered("o1", "tok", 7L)
+        conSello.cancel("o1", "tok", 7L)
+        conSello.yaLlego("g1", null, null, "tok", 7L)
+        conSello.cancelarGuardado("g1", "tok", 7L)
+        assertEquals(List(7) { 7L }, sellos)
+        server.enqueue(ok())
+        conSello.ready("o1")
+        assertNull(sellos.last())
     }
 
     @Test

@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.BeneficioDelFolio
 import com.avoqado.pos.onlineorders.domain.ClienteDelFolio
@@ -186,8 +187,10 @@ class OnlineOrdersRepository @Inject constructor(
     private fun post(
         url: String, token: String, cuerpo: JSONObject? = null, deviceId: String? = null, errorLocal: Boolean = true,
         avisaTarjetas: Boolean = false,
+        /** Permisos 4e-1 (hz:1c2e2347:D7): con el PIN de un gerente, la petición sólo sale con la sesión que lo pidió ([conSello]). */
+        sello: Long? = null,
     ): Request =
-        Request.Builder().url(url).header("Authorization", "Bearer $token").apply {
+        Request.Builder().url(url).header("Authorization", "Bearer $token").conSello(sello).apply {
             // La pantalla explica su propio error; sólo «pausar» deja pasar el 403 `overridable` para pedir el PIN del gerente.
             if (errorLocal) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
             if (deviceId != null) header(DEVICE_HEADER, deviceId)
@@ -312,27 +315,27 @@ class OnlineOrdersRepository @Inject constructor(
 
     // MARK: - Acciones (sólo en línea; no se encolan)
     // Permisos 4e-1 (hz:1c2e2347:D7): [autorizacion] es el token del PIN del gerente atado a ESE pedido y ESA acción
-    // ([LlavesDeAutorizacion.deFolio]); sin él, el cuerpo de siempre.
+    // ([LlavesDeAutorizacion.deFolio]); sin él, el cuerpo de siempre. [sello]: la sesión que pidió el PIN (si entra otra, no sale).
 
-    suspend fun accept(orderId: String, minutes: Int, autorizacion: String? = null): AccionResultado =
-        accion("$orderId/accept", OnlineOrderStatus.ACCEPTED, JSONObject().put("estimatedMinutes", minutes), autorizacion) {
+    suspend fun accept(orderId: String, minutes: Int, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/accept", OnlineOrderStatus.ACCEPTED, JSONObject().put("estimatedMinutes", minutes), autorizacion, sello) {
             it in ESTADOS_DE_ACEPTADO
         }
 
-    suspend fun reject(orderId: String, reason: String, note: String?, autorizacion: String? = null): AccionResultado {
+    suspend fun reject(orderId: String, reason: String, note: String?, autorizacion: String? = null, sello: Long? = null): AccionResultado {
         val cuerpo = JSONObject().put("reason", reason)
         note?.trim()?.takeIf { it.isNotEmpty() }?.let { cuerpo.put("note", it) }
-        return accion("$orderId/reject", OnlineOrderStatus.REJECTED, cuerpo, autorizacion)
+        return accion("$orderId/reject", OnlineOrderStatus.REJECTED, cuerpo, autorizacion, sello)
     }
 
-    suspend fun ready(orderId: String, autorizacion: String? = null): AccionResultado =
-        accion("$orderId/ready", OnlineOrderStatus.READY, autorizacion = autorizacion)
+    suspend fun ready(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/ready", OnlineOrderStatus.READY, autorizacion = autorizacion, sello = sello)
 
-    suspend fun delivered(orderId: String, autorizacion: String? = null): AccionResultado =
-        accion("$orderId/delivered", OnlineOrderStatus.COMPLETED, autorizacion = autorizacion)
+    suspend fun delivered(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/delivered", OnlineOrderStatus.COMPLETED, autorizacion = autorizacion, sello = sello)
 
-    suspend fun cancel(orderId: String, autorizacion: String? = null): AccionResultado =
-        accion("$orderId/cancel", OnlineOrderStatus.CANCELLED_BY_STAFF, autorizacion = autorizacion) { it.name.startsWith("CANCELLED") }
+    suspend fun cancel(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
+        accion("$orderId/cancel", OnlineOrderStatus.CANCELLED_BY_STAFF, autorizacion = autorizacion, sello = sello) { it.name.startsWith("CANCELLED") }
 
     /** [minutes] 15/30/60, o `null` para reanudar. Sin permiso `online-orders:pause` el 403 `overridable` pide el PIN del gerente. */
     suspend fun pause(minutes: Int?): AccionResultado {
@@ -355,11 +358,12 @@ class OnlineOrdersRepository @Inject constructor(
         quiso: OnlineOrderStatus,
         cuerpo: JSONObject? = null,
         autorizacion: String? = null,
+        sello: Long? = null,
         esDeLaAccion: (OnlineOrderStatus) -> Boolean = { it == quiso },
     ): AccionResultado {
         val (venueId, token) = sesion() ?: return AccionResultado.Error("Sin sesión o sin sucursal")
         val conPin = autorizacion?.let { (cuerpo ?: JSONObject()).put("autorizacion", it) } ?: cuerpo
-        val r = ejecutar(post(ruta(venueId, "online-orders/$resto"), token, conPin))
+        val r = ejecutar(post(ruta(venueId, "online-orders/$resto"), token, conPin, sello = sello))
         val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo
         r.onSuccess { texto ->
             val data = runCatching { JSONObject(texto).getJSONObject("data") }.getOrNull()
@@ -420,6 +424,7 @@ class OnlineOrdersRepository @Inject constructor(
         totalAceptado: String? = null,
         quitarBeneficios: List<String>? = null,
         autorizacion: String? = null,
+        sello: Long? = null,
     ): ResultadoYaLlego {
         val (venueId, token) = sesion() ?: return ResultadoYaLlego.SinRespuesta
         val cuerpo = JSONObject().apply {
@@ -428,7 +433,7 @@ class OnlineOrdersRepository @Inject constructor(
             // Permisos 4e-1 (hz:1c2e2347:D7): el PIN atado a ESTE total y ESTOS beneficios ([LlavesDeAutorizacion.deYaLlego]).
             if (autorizacion != null) put("autorizacion", autorizacion)
         }
-        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/ya-llego"), token, cuerpo), clienteDelCobro)
+        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/ya-llego"), token, cuerpo, sello = sello), clienteDelCobro)
         r.onSuccess { return runCatching { leerYaLlego(JSONObject(it).getJSONObject("data")) }.getOrDefault(ResultadoYaLlego.SinRespuesta) }
         val rechazo = (r.exceptionOrNull() as? RechazoException)?.rechazo ?: return ResultadoYaLlego.SinRespuesta
         return when {
@@ -483,11 +488,11 @@ class OnlineOrdersRepository @Inject constructor(
     }
 
     /** Cancela un guardado: sólo el SERVIDOR sabe si la clienta ya había llegado (`YA_LLEGO`) o venció. Sin red: [ResultadoCancelarGuardado.SIN_RESPUESTA]. */
-    suspend fun cancelarGuardado(guardadoId: String, autorizacion: String? = null): ResultadoCancelarGuardado {
+    suspend fun cancelarGuardado(guardadoId: String, autorizacion: String? = null, sello: Long? = null): ResultadoCancelarGuardado {
         val (venueId, token) = sesion() ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
         // Permisos 4e-1 (hz:1c2e2347:D7): el PIN atado a ESTE guardado ([LlavesDeAutorizacion.deGuardado]).
         val cuerpo = autorizacion?.let { JSONObject().put("autorizacion", it) }
-        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/cancel"), token, cuerpo), clienteDelCobro)
+        val r = ejecutar(post(ruta(venueId, "online-orders/guardados/$guardadoId/cancel"), token, cuerpo, sello = sello), clienteDelCobro)
         r.onSuccess { cuerpo ->
             val outcome = runCatching { JSONObject(cuerpo).getJSONObject("data").textoONulo("outcome") }.getOrNull()
                 ?: return ResultadoCancelarGuardado.SIN_RESPUESTA
