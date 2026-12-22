@@ -1,6 +1,8 @@
 package com.avoqado.pos.giftcards
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.data.network.sello
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
@@ -8,7 +10,10 @@ import com.avoqado.pos.giftcards.presentation.VenderTarjetaViewModel
 import io.mockk.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.*
 import org.junit.*
@@ -302,4 +307,256 @@ class VenderTarjetaViewModelTest {
         } finally { seguir.countDown();primero.join() }
     }
 
+    // Permisos 4e-3 (hz:1c2e2347:D7): sin `giftCards:sell`, el PIN del gerente autoriza SÓLO esta venta (su llave y su total).
+    private val persona = "c000000000000000000000000a"
+    private val dosTarjetas = FormularioDeVenta(listOf(100000, 50000).map { SobreEnFormulario(it, "PRINTED", "", "", "", "") }, "")
+    private var puedeVender = false
+    private val pinPrendido = MutableStateFlow(true)
+    private val teclados = mutableListOf<Triple<String, String?, String?>>()
+    private var alTeclear: suspend () -> Unit = {}
+    private var autoriza = true
+    private val gerente = mockk<ManagerOverrideCoordinator> {
+        coEvery { preauthorize(any(), any(), any()) } coAnswers {
+            teclados += Triple(firstArg(), secondArg(), thirdArg()); alTeclear(); autoriza
+        }
+        every { tomarPreautorizado(any(), any()) } answers { "tok-${teclados.size}" }
+    }
+    private val sellos = java.util.Collections.synchronizedList(mutableListOf<Long?>())
+    private fun conPin(): VenderTarjetaViewModel {
+        val client = OkHttpClient.Builder().addInterceptor { sellos += it.request().sello; it.proceed(it.request()) }.build()
+        repoActual = GiftCardsRepository(client, almacen)
+        return VenderTarjetaViewModel(repoActual, store, almacen, red,
+            roles = mockk<com.avoqado.pos.core.domain.RoleManager> { every { canSellGiftCards } answers { puedeVender } },
+            tpvSettings = mockk<com.avoqado.pos.tpvsettings.data.TpvSettingsRepository> { every { managerPinOverrideEnabled } returns pinPrendido },
+            coordinador = gerente,
+        ).also { it.alAbrir("a", ajustes); it.cambiar(dosTarjetas) }
+    }
+    /** Alguien entra a la caja: cambia la sesión aunque sea la misma persona. */
+    private fun entra(userId: String) {
+        fake.values["userId"] = userId
+        SecureStorage::class.java.getDeclaredField("generacion").apply { isAccessible = true }.setLong(almacen, almacen.generacion + 1)
+    }
+    private fun responde(http: Int, cuerpo: String) =
+        MockResponse().setResponseCode(http).setHeader("Content-Type", "application/json").setBody(cuerpo)
+    private val noSirve = "La autorización ya no sirve para esta venta de tarjetas de regalo. Pide el PIN otra vez."
+    private fun pinNoSirve() = responde(403, """{"code":"AUTORIZACION_NO_SIRVE","message":"$noSirve"}""")
+    private fun sinPermiso() = responde(403,
+        """{"error":"Forbidden","message":"Permission 'giftCards:sell' required","required":"giftCards:sell","overridable":true}""")
+    private fun enviado() = server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()
+
+    @Test fun `sin permiso con PIN - pide el PIN con la llave y el texto de la venta y el token ya está guardado cuando sale la petición`() = runBlocking {
+        var guardado: String? = null; var enviado: String? = null
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                guardado = store.delNegocio("a").single().cuerpo; enviado = request.body.readUtf8()
+                return exito()
+            }
+        }
+        entra(persona)
+        val vm = conPin(); val llave = vm.llave; vm.cobrar()
+        assertEquals(listOf(Triple("giftCards:sell", "tarjetas:vender:$llave:150000", LlavesDeTarjetas.textoDeVender(150000))), teclados)
+        assertEquals("Vender tarjetas de regalo por $1,500.00", teclados.single().third)
+        assertTrue(guardado!!.contains("\"autorizacion\":\"tok-1\""))
+        assertEquals(guardado, enviado)
+        assertEquals("Sale con la sesión que pidió el PIN", listOf<Long?>(1L), sellos)
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), vm.estado.value)
+    }
+
+    @Test fun `respuesta perdida - el reintento manda el mismo cuerpo y no pide otro PIN`() = runBlocking {
+        repeat(2) { server.enqueue(responde(503, "{}")) }; server.enqueue(exito())
+        val vm = conPin(); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Error(TextosDeTarjetas.SIN_RED), vm.estado.value)
+        vm.cobrar()
+        // La app se cerró y volvió: el PIN ya no está en memoria, va en el cuerpo guardado.
+        val otra = conPin(); assertTrue(otra.reanudar(vm.llave)); otra.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), otra.estado.value)
+        val cuerpos = List(3) { enviado() }
+        assertEquals("tok-1", autorizacionDelCuerpo(cuerpos.first()))
+        assertEquals("Los tres envíos son idénticos", 1, cuerpos.toSet().size)
+        assertEquals("Los reintentos también salen con la sesión de quien toca", List<Long?>(3) { 0L }, sellos)
+        assertEquals(1, teclados.size)
+    }
+
+    @Test fun `con giftCards sell - no pide PIN y el cuerpo es el de hoy`() = runBlocking {
+        puedeVender = true
+        server.enqueue(exito())
+        val vm = conPin(); val llave = vm.llave; vm.cobrar()
+        assertTrue(teclados.isEmpty())
+        val cuerpo = enviado()
+        assertFalse(cuerpo.contains("autorizacion"))
+        assertEquals(dosTarjetas.cuerpo(llave, persona, "Ana López"), cuerpo)
+        assertEquals("Sin sello, como hoy", listOf<Long?>(null), sellos)
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), vm.estado.value)
+    }
+
+    @Test fun `AUTORIZACION_NO_SIRVE de la misma persona - quita la venta, muestra el texto del servidor y el siguiente intento pide PIN otra vez`() = runBlocking {
+        server.enqueue(pinNoSirve()); server.enqueue(exito())
+        val vm = conPin(); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Error(noSirve), vm.estado.value)
+        assertTrue(store.delNegocio("a").isEmpty())
+        vm.cobrar()
+        assertEquals(2, teclados.size)
+        assertEquals(listOf<String?>("tok-1", "tok-2"), List(2) { autorizacionDelCuerpo(enviado()) })
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), vm.estado.value)
+    }
+
+    @Test fun `AUTORIZACION_NO_SIRVE con otra persona - la venta se queda con su llave y sale «Esta venta la empezó Ana…»`() = runBlocking {
+        server.enqueue(responde(503, "{}")); server.enqueue(pinNoSirve()); server.enqueue(exito())
+        val vm = conPin(); val llave = vm.llave; vm.cobrar()
+        val guardada = store.delNegocio("a").single()
+        entra("c000000000000000000000000b"); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Error("Esta venta la empezó Ana López: que la retome con su sesión."), vm.estado.value)
+        assertEquals(listOf(guardada), store.delNegocio("a"))
+        assertEquals(llave, vm.llave)
+        // Vuelve quien la empezó: sale con el mismo PIN.
+        entra(persona); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), vm.estado.value)
+        assertEquals(setOf(guardada.cuerpo), List(3) { enviado() }.toSet())
+        assertEquals(1, teclados.size)
+    }
+
+    @Test fun `permisos viejos (la tablet cree que puede) - va sin token y el 403 sin código muestra SIN_PERMISO_VENDER sin teclado, como develop`() = runBlocking {
+        puedeVender = true
+        server.enqueue(sinPermiso())
+        val vm = conPin(); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Error(TextosDeTarjetas.SIN_PERMISO_VENDER), vm.estado.value)
+        assertTrue(teclados.isEmpty()); assertTrue(store.delNegocio("a").isEmpty())
+        val peticion = server.takeRequest(1, TimeUnit.SECONDS)!!
+        assertEquals("El 403 tampoco abre el teclado genérico", "1", peticion.getHeader("X-Avoqado-Local-Error"))
+        assertNull(autorizacionDelCuerpo(peticion.body.readUtf8()))
+    }
+
+    @Test fun `cambia el formulario después del PIN - llave nueva y PIN nuevo`() = runBlocking {
+        val vm = conPin(); val primera = vm.llave
+        fake.ok = false; vm.cobrar() // El gerente autorizó, pero el aparato no pudo guardar: el formulario se puede corregir.
+        assertEquals(VenderTarjetaViewModel.Estado.Error(TextosDeTarjetas.NO_SE_PUDO_GUARDAR), vm.estado.value)
+        fake.ok = true; vm.cambiar(form)
+        val segunda = vm.llave
+        server.enqueue(exito()); vm.cobrar()
+        assertNotEquals(primera, segunda)
+        assertEquals(listOf("tarjetas:vender:$primera:150000", "tarjetas:vender:$segunda:50000"), teclados.map { it.second })
+        assertEquals("Vender tarjetas de regalo por $500.00", teclados.last().third)
+        assertEquals("tok-2", autorizacionDelCuerpo(enviado()))
+        assertEquals(1, server.requestCount)
+    }
+
+    @Test fun `entra otra persona con la petición en camino - no se pinta y los PIN se tiran`() = runBlocking {
+        // También si es la misma persona que volvió a entrar, y si la petición era el reintento de una respuesta perdida.
+        for (entrante in listOf("c000000000000000000000000b", persona)) for (perdidas in 0..1)
+            for ((respuesta, folio) in listOf(exito() to "o", pinNoSirve() to null, responde(503, "{}") to null)) {
+                val caso = "entra $entrante, $perdidas perdidas, ${respuesta.status}"
+                fake.values["userId"] = persona; teclados.clear()
+                var antes = perdidas; var enCamino = true
+                server.dispatcher = object : Dispatcher() {
+                    override fun dispatch(request: RecordedRequest): MockResponse = when {
+                        antes > 0 -> { antes--; responde(503, "{}") }
+                        enCamino -> { enCamino = false; entra(entrante); respuesta }
+                        else -> exito()
+                    }
+                }
+                val vm = conPin(); repeat(perdidas + 1) { vm.cobrar() }
+                assertEquals(caso, VenderTarjetaViewModel.Estado.Editando, vm.estado.value)
+                val guardada = store.delNegocio("a").single()
+                assertEquals("$caso: si entró, su folio no se pierde; si no, la resuelve el recuperador", folio, guardada.orderId)
+                assertEquals(caso, "tok-1", autorizacionDelCuerpo(guardada.cuerpo))
+                assertEquals(caso, 1, teclados.size)
+                // Resuelta, el mismo formulario es otra venta: su PIN ya no está.
+                assertTrue(store.quitar(vm.llave)); vm.cobrar()
+                assertEquals(caso, 2, teclados.size)
+                assertTrue(store.quitar(vm.llave))
+            }
+    }
+
+    @Test fun `se cae la red entre el toque y el teclado - «Necesitas conexión para pedir autorización» sin abrir el teclado`() = runBlocking {
+        for (bandera in listOf(conectado, alcanzable)) {
+            val vm = conPin()
+            alReclamar { bandera.value = false }
+            vm.cobrar()
+            assertEquals(VenderTarjetaViewModel.Estado.Error("Necesitas conexión para pedir autorización"), vm.estado.value)
+            assertFalse("Al volver la red se puede tocar otra vez", vm.bloqueado)
+            bandera.value = true
+        }
+        assertTrue(teclados.isEmpty()); assertTrue(store.delNegocio("a").isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun `mientras el gerente teclea el formulario y el segundo toque esperan, y si cancela vuelve a Editando`() = runBlocking {
+        val abierto = CompletableDeferred<Unit>(); val cerrar = CompletableDeferred<Unit>()
+        alTeclear = { abierto.complete(Unit); cerrar.await() }; autoriza = false
+        val vm = conPin(); val llave = vm.llave
+        val cobro = launch { vm.cobrar() }
+        try {
+            withTimeout(5_000) {
+                abierto.await()
+                assertEquals(VenderTarjetaViewModel.Estado.Autorizando, vm.estado.value)
+                vm.cambiar(form); vm.cobrar()
+            }
+            assertEquals(dosTarjetas, vm.formulario.value); assertEquals(llave, vm.llave)
+        } finally { cerrar.complete(Unit) }
+        cobro.join()
+        assertEquals(VenderTarjetaViewModel.Estado.Editando, vm.estado.value)
+        assertFalse(vm.bloqueado)
+        assertEquals("Un solo teclado", 1, teclados.size)
+        assertTrue(store.delNegocio("a").isEmpty()); assertTrue(store.enVueloDeEsteProceso.isEmpty())
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun `«Enviando» empieza cuando sale la petición, y con el teclado abierto tampoco se retoma otra venta guardada`() = runBlocking {
+        val estados = java.util.Collections.synchronizedList(mutableListOf<VenderTarjetaViewModel.Estado>())
+        assertTrue(store.guardar(pendiente()))
+        val vm = conPin(); var retomada = true
+        alTeclear = { estados += vm.estado.value; assertTrue(vm.bloqueado); retomada = vm.reanudar("k") }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse { estados += vm.estado.value; return exito() }
+        }
+        vm.cobrar()
+        assertFalse(retomada)
+        assertEquals(listOf(VenderTarjetaViewModel.Estado.Autorizando, VenderTarjetaViewModel.Estado.Enviando), estados)
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), vm.estado.value)
+    }
+
+    @Test fun `cambia la sucursal, la llave o la sesión mientras el gerente teclea - no sale ni se guarda nada`() = runBlocking {
+        for (caso in listOf("sucursal", "llave", "sesión")) {
+            val vm = conPin()
+            alTeclear = {
+                when (caso) {
+                    "sucursal" -> fake.values["venueId"] = "b"
+                    "llave" -> VenderTarjetaViewModel::class.java.getDeclaredField("llave").apply { isAccessible = true }.set(vm, "otra")
+                    else -> entra("c000000000000000000000000b")
+                }
+            }
+            vm.cobrar()
+            assertEquals(caso, VenderTarjetaViewModel.Estado.Editando, vm.estado.value)
+            fake.values["venueId"] = "a"; fake.values["userId"] = persona
+            assertTrue(caso, store.delNegocio("a").isEmpty())
+        }
+        assertEquals(3, teclados.size)
+        assertEquals(0, server.requestCount)
+    }
+
+    // Codex código 4e-3 r1 #3: el límite de peticiones frena ANTES de procesar: se queda la venta con su PIN, no sólo el PIN en memoria.
+    @Test fun `un 429 del servidor conserva la venta guardada con su PIN, también si la app se reinicia`() = runBlocking {
+        repeat(2) { server.enqueue(responde(429, """{"code":"RATE_LIMITED","message":"Espera un momento"}""")) }; server.enqueue(exito())
+        val vm = conPin(); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Error("Espera un momento"), vm.estado.value)
+        vm.cobrar()
+        // La app se cerró y volvió: otro ViewModel y otro almacén, sobre lo mismo guardado en el aparato.
+        store = SolicitudesDeTarjetaStore(almacen)
+        val otra = conPin(); assertTrue("La venta sigue guardada", otra.reanudar(vm.llave)); otra.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), otra.estado.value)
+        val cuerpos = List(3) { enviado() }
+        assertEquals("tok-1", autorizacionDelCuerpo(cuerpos.first()))
+        assertEquals("Los tres envíos son idénticos", 1, cuerpos.toSet().size)
+        assertEquals(1, teclados.size)
+    }
+
+    @Test fun `con el PIN apagado y sin permiso la venta sale sin PIN y el 403 se dice, como develop`() = runBlocking {
+        // Le quitaron el permiso, o apagaron el PIN, con la pantalla de la venta ya abierta.
+        pinPrendido.value = false
+        server.enqueue(sinPermiso())
+        val vm = conPin(); vm.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Error(TextosDeTarjetas.SIN_PERMISO_VENDER), vm.estado.value)
+        assertTrue(teclados.isEmpty())
+        assertNull(autorizacionDelCuerpo(enviado()))
+    }
 }

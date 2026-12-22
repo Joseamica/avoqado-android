@@ -1325,10 +1325,15 @@ class AppStateVenueRecoveryTest {
         }
         val appState = createAppState(repairResult = true, onRepair = {}, onPaymentStart = {}, onInventoryStart = {}, onOutboxStart = {}, printConfigRepository = printConfig)
         appState.transporteLan = transporte
+        val guardadas = MutableStateFlow(emptyList<com.avoqado.pos.printing.data.model.SavedPrinter>())
+        appState.printerService = mockk { every { savedPrinters } returns guardadas }
 
         // Con tope: si la banda nunca llega al texto esperado, la prueba falla en vez de colgar la corrida entera.
         runBlocking {
             withTimeout(10_000) {
+                // hz:74e85c6b:D2: sin ninguna impresora no salen en papel: la banda no lo dice.
+                assertEquals(null, kotlinx.coroutines.withTimeoutOrNull(500) { appState.avisoDeCocinaSinRed.first { it != null } })
+                guardadas.value = listOf(com.avoqado.pos.printing.data.model.SavedPrinter(id = "r", name = "Recibos", connectionType = "wifi", address = "192.168.1.60", roles = listOf("receipt")))
                 assertEquals("Las comandas de Barra salen en papel si la pantalla no contesta", appState.avisoDeCocinaSinRed.first { it != null })
                 receptorActivo.value = true
                 assertEquals(null, appState.avisoDeCocinaSinRed.first { it == null })

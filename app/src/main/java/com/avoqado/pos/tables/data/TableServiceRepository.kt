@@ -1043,7 +1043,7 @@ class TableServiceRepository @Inject constructor(
      */
     suspend fun splitOrderBySeat(venueId: String, orderId: String, seats: List<Int>): Result<Unit> = runCatching {
         apiService.splitOrderBySeat(venueId, orderId)
-        Unit
+        syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_BY_SEAT", orderId)
     }.orQueueOffline(venueId, "SPLIT_BY_SEAT", Unit) {
         putOrderRef(orderId)
         put(
@@ -1107,7 +1107,7 @@ class TableServiceRepository @Inject constructor(
 
         return runCatching {
             apiService.splitOrder(venueId, orderId, SplitOrderRequest(serverIds))
-            Unit
+            syncOutbox.anotarHechoEnLinea(venueId, "SPLIT_ORDER", orderId)
         }.orQueueOffline(venueId, "SPLIT_ORDER", Unit) {
             putOrderRef(orderId)
             put(
@@ -1275,6 +1275,7 @@ class TableServiceRepository @Inject constructor(
         val r = apiService.cancelOrderEsperando(venueId, orderId, CancelOrderRequest(reason, autorizacion = autorizacion),
             errorLocal = autorizacion?.let { "1" }, sello = sello?.let { com.avoqado.pos.core.data.network.SelloDePeticion(it) })
         check(r.success) { "El SERVIDOR no confirmó la cancelación" }
+        syncOutbox.anotarHechoEnLinea(venueId, "CANCEL_ORDER", orderId)
     }
 
     suspend fun cancelOrder(venueId: String, elegida: String, reason: String,
@@ -1286,6 +1287,7 @@ class TableServiceRepository @Inject constructor(
         return runCatching {
         if (envio.porCola) throw PorLaCola()
         apiService.cancelOrder(venueId, envio.id, CancelOrderRequest(reason, esperado))
+        syncOutbox.anotarHechoEnLinea(venueId, "CANCEL_ORDER", envio.id)
         Aplicado.AHORA
     }.orQueueOffline(venueId, "CANCEL_ORDER", Aplicado.AL_SINCRONIZAR) {
         put(if (envio.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(envio.id))

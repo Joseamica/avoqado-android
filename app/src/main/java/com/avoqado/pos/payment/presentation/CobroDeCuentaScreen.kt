@@ -116,9 +116,9 @@ class CobroDeCuentaViewModel @Inject constructor(
     /** D39 C1: el canje en vuelo o sin respuesta es de la CAJA (lo ven Pedidos y la cuenta del atajo). Default por ViewModel en las pruebas. */
     canjesDeLaCaja: CanjesDeLaCaja? = null,
     /** Permisos 4e-2 (hz:1c2e2347:D7): el teclado del PIN del gerente. null (pruebas viejas) = nunca se pide. */
-    private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
+    coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
     /** Permisos 4e-2: el interruptor «PIN de gerente» de la sucursal. null (pruebas viejas) = apagado. */
-    private val tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
+    tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
 ) : ViewModel() {
     private val canjes = canjesDeLaCaja ?: CanjesDeLaCaja()
     /**
@@ -160,22 +160,12 @@ class CobroDeCuentaViewModel @Inject constructor(
     val venueActual: String? get() = storage.venueId
     val puedeCobrar: Boolean get() = roles.hasVenuePermission("payments:create")
     val puedeCancelar: Boolean get() = roles.hasVenuePermission("orders:cancel-unpaid")
-    private fun pinPrendido(): Boolean = tpvSettings?.managerPinOverrideEnabled?.value == true && coordinador != null
     /** Permisos 4e-2 (hz:1c2e2347:D7): «Cancelar cuenta» se ofrece con el permiso o con el PIN del gerente prendido. */
-    val muestraCancelar: Boolean get() = puedeCancelar || pinPrendido()
+    val muestraCancelar: Boolean get() = puedeCancelar || pin.prendido()
     /** Permisos 4e-2: el interruptor del PIN del gerente, para que la pantalla cambie si lo prenden o apagan con la cuenta abierta. */
     val pinDeGerentePrendido: StateFlow<Boolean> = tpvSettings?.managerPinOverrideEnabled ?: MutableStateFlow(false)
     /** Permisos 4e-2: el PIN del gerente atado a ESTA cuenta y a quien lo pidió, como el de pedidos en línea (4e-1). */
-    private val pin = com.avoqado.pos.core.domain.PinAtado(
-        pinPrendido = ::pinPrendido,
-        pedirPin = { permiso, llave, contexto ->
-            val c = coordinador
-            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
-        },
-        persona = { storage.userId },
-        generacion = { storage.generacion },
-        enLinea = { red.isConnected.value && red.isServerReachable.value },
-    )
+    private val pin = com.avoqado.pos.core.domain.pinAtado(coordinador, tpvSettings, storage, red)
     private var venueDeLaCuenta: String? = null
     private val ofertaActual = MutableStateFlow(com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.NADA)
     val oferta = ofertaActual.asStateFlow()
@@ -1377,7 +1367,7 @@ fun AccionesDeCuentaAbierta(
         order.esCuentaDeTarjetas, detalle?.cobrosConSaldo ?: order.cobrosConSaldo,
         sePuedeCobrar = elegible && (detalle == null || (cents ?: 0) > 0)))?.let { Text(it) }
     // hz:nube0000:na59c6c6: la cuenta que nació al llegar una cita acepta productos (lo dice el SERVIDOR). Su comanda que no salga se avisa aquí.
-    val aceptaProductos = detalle?.takeIf { it.id == order.id && it.aceptaProductos == true }
+    val aceptaProductos = ultimaQueAceptaProductos(order.id, detalle)
     if (aceptaProductos != null) com.avoqado.pos.printing.presentation.AvisoDeComandaEnElPlano()
     // D39 fase 1: el canje de Mesas en una cuenta abierta de Mostrador con cliente (las de «Pagar después»). Sin red, gris con su texto.
     // D39 r11 (Codex r10 #2): con un canje en duda, su «Reintentar el canje» sigue a la vista aunque la relectura traiga la cuenta en $0.
@@ -1399,7 +1389,7 @@ fun AccionesDeCuentaAbierta(
     // Codex código 4e-2 r2 #2: la fila de la lista puede ir atrás; si la lectura dice que ya se cerró, también cuenta como cerrada.
     // Las demás acciones, del mismo tamaño y de dos en dos (una por renglón si no caben), como en Square: sólo «Cobrar» va en negro.
     AccionesDeDosEnDos { celda ->
-        aceptaProductos?.let { BotonAgregarProductos(it, enLinea, agregar, celda) }
+        aceptaProductos?.let { BotonAgregarProductos(it, enLinea, agregar, celda, leyendo = detalle?.id != order.id) }
         reimprimir?.invoke(celda)
         if (ofrece) RecompensasDeLaCuenta(order.id, enLinea, viewModel, onActualizar, celda)
         if (!order.esCuentaDeTarjetas) RegresarSaldoDeCuenta(order.id, cobrosConSaldo ?: 0, saldoEnTarjetas,
