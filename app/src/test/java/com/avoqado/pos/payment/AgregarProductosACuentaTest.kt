@@ -323,6 +323,27 @@ class AgregarProductosACuentaTest {
         verify(exactly = 1) { comandas.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    @Test fun `P1 un no al segundo toque sin poder leer la cuenta no aclara el primero - sigue en duda`() = runTest(reloj) {
+        contesta({ Result.failure(IOException("se cortó")) }, { Result.failure(http(403, "<html>portal</html>")) }, { Result.failure(chocoDeVersion) })
+        alReleer { null }
+        val m = vm().conShampoo()
+        m.agregar(); advanceUntilIdle()
+        m.agregar(); advanceUntilIdle()
+        assertEquals(TextosDeAgregar.EN_DUDA, m.estado.value.aviso)
+        assertTrue(m.estado.value.congelado)
+        m.ponerNota(m.estado.value.lineas.single().id, null)
+        // El primero sí había entrado y la otra caja cobró los $600.
+        alReleer { cuenta(version = 5, items = conLlave(llaveDe(0)), estado = "COMPLETED", pago = "PAID", acepta = false) }
+        m.agregar(); advanceUntilIdle()
+        assertEquals(llaveDe(0), llaveDe(2))
+        assertEquals("o1", m.agregado.value?.orderId)
+    }
+
+    @Test fun `en duda, ni leyendo la cuenta igual se da por no entrado - el primero puede seguir en camino`() {
+        assertEquals(DesenlaceDelEnvio.EnDuda, desenlaceDelEnvio(cuenta(), "k1", "Un no", cuenta(), habiaDuda = true))
+        assertEquals(DesenlaceDelEnvio.Cambio, desenlaceDelEnvio(cuenta(), "k1", "Un no", cuenta(version = 4), habiaDuda = true))
+    }
+
     @Test fun `en duda se puede salir`() = runTest(reloj) {
         contesta({ Result.failure(IOException()) })
         alReleer { cuenta() }
@@ -421,6 +442,22 @@ class AgregarProductosACuentaTest {
         alReleer { cuenta(version = 4, items = conLlave(llaveDe(0))) }
         m.agregar(); advanceUntilIdle()
         verify(exactly = 1) { comandas.despacharEnFondo("v1", any(), any(), "o1", any(), any(), any(), any()) }
+    }
+
+    @Test fun `P1 el DUENO apago la pantalla y la caja no lo sabe - lo dice el SERVIDOR y sale en papel`() = runTest(reloj) {
+        configDeCocina = barra(pantalla = true)
+        contesta({ Result.success(UpdatedOrder("o1", 4, estacionesConPantalla = emptyList())) })
+        vm().conShampoo().agregar(); advanceUntilIdle()
+        verify(exactly = 1) {
+            comandas.despacharEnFondo("v1", any(), match { it.single().configCongelada == barra(pantalla = false) }, "o1", any(), any(), any(), any())
+        }
+    }
+
+    @Test fun `la prendio y la caja no lo sabe - no sale en papel, aparece al cobrar`() = runTest(reloj) {
+        configDeCocina = barra(pantalla = false)
+        contesta({ Result.success(UpdatedOrder("o1", 4, estacionesConPantalla = listOf("barra"))) })
+        vm().conShampoo().agregar(); advanceUntilIdle()
+        verify(exactly = 0) { comandas.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `al abrir se ponen al dia las estaciones`() = runTest(reloj) {

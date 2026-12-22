@@ -108,13 +108,18 @@ internal sealed interface DesenlaceDelEnvio {
     data object EnDuda : DesenlaceDelEnvio
 }
 
-/** Qué pasó con un envío que no contestó «sí». [motivo]: el «no» del SERVIDOR ([motivoDelNo]). [leida]: la cuenta vuelta a leer, o null. */
-internal fun desenlaceDelEnvio(vista: OrderDetail, llave: String, motivo: String?, leida: OrderDetail?): DesenlaceDelEnvio = when {
+/**
+ * Qué pasó con un envío que no contestó «sí». [motivo]: el «no» del SERVIDOR ([motivoDelNo]). [leida]: la cuenta vuelta a leer, o null.
+ * [habiaDuda]: ya se mandó antes con esta llave y no se supo. Un «no» es de este intento y del primero, que puede seguir en camino, no dice
+ * nada: la duda sólo termina con una prueba en la cuenta (trae la llave, cambió, se cobró o se canceló) o saliendo.
+ */
+internal fun desenlaceDelEnvio(vista: OrderDetail, llave: String, motivo: String?, leida: OrderDetail?, habiaDuda: Boolean = false): DesenlaceDelEnvio = when {
     // Primero su llave: entró aunque se perdiera la respuesta y otra caja ya la haya cobrado.
     leida?.items.orEmpty().any { it.externalId?.startsWith("sync:$llave:") == true } -> DesenlaceDelEnvio.Agregado
     leida?.paymentStatus == "PAID" -> DesenlaceDelEnvio.No(TextosDeAgregar.YA_SE_COBRO)
     leida?.status == "CANCELLED" || leida?.status == "DELETED" -> DesenlaceDelEnvio.No(TextosDeAgregar.SE_CANCELO)
     leida != null && leida.version != vista.version -> DesenlaceDelEnvio.Cambio
+    habiaDuda -> DesenlaceDelEnvio.EnDuda
     else -> motivo?.let(DesenlaceDelEnvio::No) ?: DesenlaceDelEnvio.EnDuda
 }
 
@@ -143,6 +148,10 @@ internal fun loQueSaleEnPapelAlAgregar(items: List<RoutableItem>, config: PrintC
     val deOtraHora = enPantalla.flatMap { plan -> plan.lines.flatMap { it.orderItemIds } }.toSet()
     return items.filter { it.orderItemId !in deOtraHora }
 }
+
+/** Las pantallas que dijo el SERVIDOR sobre las que la caja recordaba; null = no lo dijo. */
+private fun PrintConfig.conPantallas(ids: List<String>?): PrintConfig =
+    if (ids == null) this else copy(stations = stations.map { it.copy(hasKitchenDisplay = it.id in ids) })
 
 // MARK: - El selector
 
@@ -262,14 +271,14 @@ class AgregarProductosViewModel @Inject constructor(
     }
 
     private suspend fun enviar(venue: String, vista: OrderDetail, lineas: List<CartItem>, llave: String, deCuandoSalio: PrintConfig?) {
-        // Papel o pantalla se decide con lo que se sabe ANTES de mandar: si el dueño prende una pantalla con esto en camino, la pantalla sólo
-        // enseña lo que llegue desde entonces; con las estaciones de después no saldría en ninguna de las dos.
+        // Papel o pantalla lo dice el SERVIDOR al contestar. Si su respuesta se pierde, lo que la caja sabía ANTES de mandar: una pantalla que el
+        // dueño prenda con esto en camino sólo enseña lo que llegue desde entonces, y no saldría en ninguna de las dos.
         val config = deCuandoSalio ?: try { impresion.savedConfig(venue) } catch (_: Exception) { impresion.getCurrentConfig() }
         val pedido = RondaConLlave.conLlaves(buildTableRoundRequests(lineas), llave)
         val respuesta = withTimeoutOrNull(TOPE_DEL_ENVIO_MS) { repository.addRound(venue, vista.id, pedido, vista.version ?: 0) }
             ?: Result.failure(SocketTimeoutException("Sin respuesta en $TOPE_DEL_ENVIO_MS ms"))
         val leida = if (respuesta.isSuccess) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, vista.id) }
-        val desenlace = respuesta.exceptionOrNull()?.let { desenlaceDelEnvio(vista, llave, motivoDelNo(it), leida) } ?: DesenlaceDelEnvio.Agregado
+        val desenlace = respuesta.exceptionOrNull()?.let { desenlaceDelEnvio(vista, llave, motivoDelNo(it), leida, habiaDuda = deCuandoSalio != null) } ?: DesenlaceDelEnvio.Agregado
         // Si entró otra persona, el selector ya se cerró y a ella no se le dice nada.
         val sigueAqui = _estado.value.let { it.enviando && it.llave == llave }
         if (sigueAqui) {
@@ -288,7 +297,7 @@ class AgregarProductosViewModel @Inject constructor(
         if (desenlace != DesenlaceDelEnvio.Agregado) return
         if (sigueAqui) _agregado.value =
             Agregado(vista.id, respuesta.getOrNull()?.priceChanges?.takeIf { it.isNotEmpty() }?.let { avisoDeCambioDePrecio(it) })
-        imprimir(venue, vista, lineas, config)
+        imprimir(venue, vista, lineas, config.conPantallas(respuesta.getOrNull()?.estacionesConPantalla))
     }
 
     /** Sólo cuando ya consta que entró. Lo lleva el despachador, con sus reintentos y su hoja en disco: el aviso «No salió la comanda» es el de siempre. */
