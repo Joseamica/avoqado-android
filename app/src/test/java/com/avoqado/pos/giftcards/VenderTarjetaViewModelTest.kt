@@ -443,7 +443,7 @@ class VenderTarjetaViewModelTest {
     @Test fun `entra otra persona con la petición en camino - no se pinta y los PIN se tiran`() = runBlocking {
         // También si es la misma persona que volvió a entrar, y si la petición era el reintento de una respuesta perdida.
         for (entrante in listOf("c000000000000000000000000b", persona)) for (perdidas in 0..1)
-            for (respuesta in listOf(exito(), pinNoSirve(), responde(503, "{}"))) {
+            for ((respuesta, folio) in listOf(exito() to "o", pinNoSirve() to null, responde(503, "{}") to null)) {
                 val caso = "entra $entrante, $perdidas perdidas, ${respuesta.status}"
                 fake.values["userId"] = persona; teclados.clear()
                 var antes = perdidas; var enCamino = true
@@ -457,7 +457,7 @@ class VenderTarjetaViewModelTest {
                 val vm = conPin(); repeat(perdidas + 1) { vm.cobrar() }
                 assertEquals(caso, VenderTarjetaViewModel.Estado.Editando, vm.estado.value)
                 val guardada = store.delNegocio("a").single()
-                assertNull("$caso: la resuelve el recuperador", guardada.orderId)
+                assertEquals("$caso: si entró, su folio no se pierde; si no, la resuelve el recuperador", folio, guardada.orderId)
                 assertEquals(caso, "tok-1", autorizacionDelCuerpo(guardada.cuerpo))
                 assertEquals(caso, 1, teclados.size)
                 // Resuelta, el mismo formulario es otra venta: su PIN ya no está.

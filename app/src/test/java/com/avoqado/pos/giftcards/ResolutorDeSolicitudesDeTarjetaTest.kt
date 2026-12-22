@@ -250,7 +250,8 @@ class ResolutorDeSolicitudesDeTarjetaTest {
     }
 
     // Permisos 4e-3 (hz:1c2e2347:D7): la venta con el PIN del gerente lleva su token en el cuerpo y es de quien la empezó.
-    private val conPin = fila(null).copy(cuerpo = "{ \"iniciadoPor\":\"Ana\", \"autorizacion\":\"tok-1\", \"amount\":500.00 }")
+    private val conPin = fila(null).copy(creadaEn = System.currentTimeMillis(),
+        cuerpo = "{ \"iniciadoPor\":\"Ana\", \"autorizacion\":\"tok-1\", \"amount\":500.00 }")
     private fun rechazo(http: Int, code: String) = Respuesta.Rechazo(FalloDeTarjeta(http, code, "Texto del servidor", null, null))
 
     @Test fun `reenvía la venta con su autorizacion tal cual`() = runBlocking {
@@ -274,6 +275,18 @@ class ResolutorDeSolicitudesDeTarjetaTest {
             sobres = listOf(SobreVendido("g", ultimos4 = "1234", monto = 500.0, deliveryChannel = "PRINTED", status = "PENDING"))))
         vm.resolverAhora()
         assertEquals("o", store.delNegocio("a").single().orderId)
+    }
+
+    @Test fun `AUTORIZACION_NO_SIRVE con más de 7 días - se quita`() = runBlocking {
+        coEvery { repo.vender("a", conPin.cuerpo) } returns rechazo(403, "AUTORIZACION_NO_SIRVE")
+        val sieteDias = 7 * 24 * 60 * 60 * 1000L; val unMinuto = 60_000L
+        // Un minuto antes se conserva: ese PIN todavía vive en el SERVIDOR y quien la empezó puede volver.
+        val porVencer = conPin.copy(creadaEn = System.currentTimeMillis() - sieteDias + unMinuto)
+        assertTrue(store.guardar(porVencer)); vm().resolverAhora()
+        assertEquals(listOf(porVencer), store.delNegocio("a"))
+        assertTrue(store.quitar("k"))
+        assertTrue(store.guardar(porVencer.copy(creadaEn = porVencer.creadaEn - 2 * unMinuto))); vm().resolverAhora()
+        assertTrue(store.delNegocio("a").isEmpty())
     }
 
     @Test fun `otro rechazo con código la borra como hoy`() = runBlocking {

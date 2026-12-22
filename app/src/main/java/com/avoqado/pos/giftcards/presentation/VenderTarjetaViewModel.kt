@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.PinAtado
+import com.avoqado.pos.core.domain.pinAtado
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
@@ -27,8 +28,8 @@ import javax.inject.Inject
     private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null,
     /** Permisos 4e-3 (hz:1c2e2347:D7): quién vende, el interruptor «PIN de gerente» y su teclado. null (pruebas viejas) = como siempre. */
     private val roles: com.avoqado.pos.core.domain.RoleManager? = null,
-    private val tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
-    private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
+    tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
+    coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
 ) : ViewModel() {
     private val hojaDeLaCaja = puertaDeLaCaja?.let { com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope) }
 
@@ -41,18 +42,8 @@ import javax.inject.Inject
     /** Cerrar la hoja o el aviso: no se creó la orden y el formulario queda como estaba. */
     fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }
 
-    private fun pinPrendido(): Boolean = tpvSettings?.managerPinOverrideEnabled?.value == true && coordinador != null
     /** Permisos 4e-3 (hz:1c2e2347:D7): el PIN del gerente atado a ESTA venta (su llave y su total) y a quien lo pidió, como en 4e-2. */
-    private val pin = PinAtado(
-        pinPrendido = ::pinPrendido,
-        pedirPin = { permiso, llave, contexto ->
-            val c = coordinador
-            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
-        },
-        persona = { almacen.userId },
-        generacion = { almacen.generacion },
-        enLinea = { red.isConnected.value && red.isServerReachable.value },
-    )
+    private val pin = pinAtado(coordinador, tpvSettings, almacen, red)
 
     sealed interface Estado {
         data object Editando : Estado
@@ -150,7 +141,7 @@ import javax.inject.Inject
                 val total = campos.value.sobres.sumOf { (it.montoCents ?: 0).toLong() }
                 // Con el PIN apagado sale como siempre, y el SERVIDOR dice si falta el permiso.
                 val autorizacion = when (val envio = pin.autorizar(LlavesDeTarjetas.vender(llave, total), "giftCards:sell",
-                    (roles?.canSellGiftCards ?: true) || !pinPrendido(), LlavesDeTarjetas.textoDeVender(total))) {
+                    (roles?.canSellGiftCards ?: true) || !pin.prendido(), LlavesDeTarjetas.textoDeVender(total))) {
                     PinAtado.Envio.SinPin -> null
                     is PinAtado.Envio.ConPin -> envio.token
                     PinAtado.Envio.SinRed -> {
@@ -169,9 +160,12 @@ import javax.inject.Inject
             // Una venta con PIN, nueva o guardada, sale con la sesión de quien toca o no sale.
             val conPin = autorizacionDelCuerpo(s.cuerpo) != null
             val r = repo.vender(v, s.cuerpo, sello.takeIf { conPin })
-            // Entró o salió alguien con la petición en camino: su respuesta no se pinta, sus PIN se tiran y la venta guardada la resuelve
-            // el recuperador.
-            if (conPin && pin.sello() != sello) { pin.olvidarTodo(); valor.value = Estado.Editando; return }
+            // Entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran. Si la venta entró, su folio sí
+            // se guarda (a quien entró ese PIN no le sirve para volver a preguntarlo); si no, la resuelve el recuperador.
+            if (conPin && pin.sello() != sello) {
+                if (r is Respuesta.Ok) store.anotarOrden(s.llave, r.valor.orderId, r.valor.orderNumber)
+                pin.olvidarTodo(); valor.value = Estado.Editando; return
+            }
             // Una respuesta definitiva gasta el PIN; el 429 frena antes de gastarlo y sin respuesta se queda para el siguiente toque.
             if (r is Respuesta.Ok || r is Respuesta.Rechazo && r.fallo.http != 429) pin.olvidarTodo()
             when (r) {

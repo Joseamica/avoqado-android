@@ -403,11 +403,13 @@ class ResultadoDeVentaViewModelTest {
     }
 
     // Permisos 4e-3 (hz:1c2e2347:D7): el PIN con que se vendió también entrega esa venta el mismo día; sin él, el camino de hoy.
-    private fun conPin(): ResultadoDeVentaViewModel {
+    private val quienVendio = "c423456789012345678901234"
+    private fun conPin(laAbre: String = quienVendio, viva: Boolean = true): ResultadoDeVentaViewModel {
+        fake.values["userId"]=laAbre
         gerente=true // Sin `giftCards:sell`, el camino de hoy es `reveal-manager`, con teclado.
         val cuerpo=JsonObject(Json.parseToJsonElement(solicitud.cuerpo).jsonObject + ("autorizacion" to JsonPrimitive("tok-1")))
-        assertTrue(store.guardar(solicitud.copy(cuerpo=cuerpo.toString())))
-        return vm()
+        assertTrue(store.guardar(solicitud.copy(cuerpo=cuerpo.toString(),iniciadoPor=quienVendio)))
+        return vm(viva)
     }
     /** Cada petición que muestra un código: por dónde salió y con qué token. */
     private fun revelaciones() = peticiones.filter { it.method=="POST" }.map {
@@ -456,12 +458,34 @@ class ResultadoDeVentaViewModelTest {
         assertEquals(listOf(porLaCuentaConPin,conGerente,conGerente),revelaciones())
         impresa.cerrar();peticiones.clear();canal="HANDED_TO_BUYER"
         val enMano=conPin();enMano.refrescar()
-        repeat(2) { enMano.abrirDialogo(tarjeta,"SHOW_QR");enMano.mostrarQr(tarjeta);assertEquals(liga,fila(enMano).qr) }
+        repeat(2) {
+            enMano.abrirDialogo(tarjeta,"SHOW_QR");enMano.mostrarQr(tarjeta);assertEquals(liga,fila(enMano).qr)
+            assertNull("El texto del rechazo no se enseña junto al QR",enMano.aviso.value)
+        }
         assertEquals(listOf(porLaCuentaConPin,conGerente,conGerente),revelaciones())
     }
     @Test fun `otra cuenta no hereda el token de la venta anterior`() = runBlocking {
         val vm=conPin();vm.refrescar();vm.cerrar();peticiones.clear();canal="HANDED_TO_BUYER"
         vm.abrir(null,orden);vm.refrescar();vm.mostrarQr(tarjeta)
         assertEquals(listOf("orders/$orden/reveal" to null),revelaciones())
+    }
+    @Test fun `la abre otra persona - no manda el PIN de quien vendió`() = runBlocking {
+        canal="HANDED_TO_BUYER";permisoCuentaDenegado=true
+        // Desde el aviso de la venta (con su llave) y desde Pedidos (sin ella): sale por el camino de hoy.
+        for (viva in listOf(true,false)) {
+            val vm=conPin(laAbre="c623456789012345678901234",viva=viva);vm.refrescar();vm.mostrarQr(tarjeta)
+            assertEquals("viva=$viva",liga,fila(vm).qr)
+            assertEquals("viva=$viva",listOf("orders/$orden/reveal" to null,"$tarjeta/reveal-manager" to null),revelaciones())
+            vm.cerrar();peticiones.clear()
+        }
+    }
+    @Test fun `reabierta desde Pedidos con la venta guardada - sale con su token, sin teclado`() = runBlocking {
+        outcome=PrinterService.PrintOutcome.OutOfPaper
+        val sinPapel=conPin();sinPapel.refrescar();sinPapel.cerrar()
+        assertEquals("Sin papel, la venta sigue guardada",1,store.delNegocio(venue).size)
+        outcome=PrinterService.PrintOutcome.Printed(1);peticiones.clear();papel.clear()
+        val vm=vm(viva=false);vm.refrescar();assertTrue("Desde Pedidos no imprime sola, como hoy",papel.isEmpty())
+        vm.abrirDialogo(tarjeta,"REPRINT");vm.imprimir(tarjeta)
+        assertEquals(1,papel.size);assertEquals(listOf(porLaCuentaConPin),revelaciones())
     }
 }

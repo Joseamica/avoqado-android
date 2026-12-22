@@ -75,9 +75,11 @@ data class SobreEnResultado(val sobre: SobreDeLaCuenta?, val activando: Boolean,
         if (orden == orderId && venue == almacen.venueId && usuario == almacen.userId) return
         cerrar()
         orden = orderId; venue = almacen.venueId; usuario = almacen.userId
-        val s = venue?.let { v -> store.delNegocio(v).firstOrNull { it.llave == llave && it.orderId == orderId && it.tipo == "GIFT_CARD_SALE" } }
+        val guardadas = venue?.let(store::delNegocio).orEmpty().filter { it.orderId == orderId && it.tipo == "GIFT_CARD_SALE" }
+        val s = guardadas.firstOrNull { it.llave == llave }
         this.llave = s?.llave
-        tokenDeLaVenta = s?.cuerpo?.let(::autorizacionDelCuerpo)
+        // Ese PIN sólo le sirve a quien empezó la venta, y también si la reabre desde Pedidos, donde no hay llave.
+        tokenDeLaVenta = guardadas.firstOrNull { it.iniciadoPor == usuario }?.cuerpo?.let(::autorizacionDelCuerpo)
         reclamada = s != null && store.enVueloDeEsteProceso.add(s.llave)
         impresas.addAll(s?.impresos.orEmpty())
     }
