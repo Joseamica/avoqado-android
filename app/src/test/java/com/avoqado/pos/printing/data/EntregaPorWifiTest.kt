@@ -7,6 +7,7 @@ import com.avoqado.pos.core.data.lan.KdsLanProtocol
 import com.avoqado.pos.core.data.lan.LanPeer
 import com.avoqado.pos.core.data.lan.RachaSinAcuse
 import com.avoqado.pos.core.data.lan.TransporteLan
+import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
 import com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao
 import com.avoqado.pos.printing.routing.ConsolidatedLine
@@ -325,10 +326,15 @@ class EntregaPorWifiTest {
     }
 
     private fun hoja(estacion: String, vararg ids: String) = TicketPlan(estacion, false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, ids.toList())))
+    /** Barra y Postres son «sólo pantalla»: su hoja es de respaldo. Mixta tiene impresora y pantalla: su hoja es propia. */
+    private val estaciones = PrintConfig(stations = listOf(
+        StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true), StationInfo(id = "st_postres", name = "Postres", hasKitchenDisplay = true),
+        StationInfo(id = "st_mixta", name = "Mixta", printerId = "pr_1", hasKitchenDisplay = true),
+    ))
     private fun filaDe(plan: TicketPlan, mensajeJson: String) = EntregaKdsPendienteEntity(
         entregaId = "round:r:${plan.stationId}|${plan.lines.flatMap { it.orderItemIds }}", sourceKey = "round:r:${plan.stationId}", venueId = "venue-1",
         stationId = plan.stationId!!, mensajeJson = mensajeJson,
-        trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = listOf(plan))), creadaEnMillis = 1,
+        trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = listOf(plan), config = estaciones)), creadaEnMillis = 1,
     )
 
     /** hz:74e85c6b:D2: la hoja de respaldo que se va a imprimir sobra si su pantalla ya recibió TODOS sus renglones, de esa misma orden. */
@@ -336,6 +342,7 @@ class EntregaPorWifiTest {
     fun `P1 yaEnSuPantalla solo si su pantalla recibio todos los renglones de esa hoja`() = runTest {
         coEvery { dao.delVenue("venue-1") } returns listOf(
             filaDe(hoja("st_barra", "oi_1"), ""), filaDe(hoja("st_barra", "oi_2"), ""), filaDe(hoja("st_barra", "oi_3"), "{}"), filaDe(hoja("st_postres", "oi_4"), ""),
+            filaDe(hoja("st_mixta", "oi_5"), ""),
         )
         suspend fun ya(plan: TicketPlan, orden: String = "1234") = entrega.yaEnSuPantalla("venue-1", orden, plan)
 
@@ -343,9 +350,38 @@ class EntregaPorWifiTest {
         assertEquals("todavía no recibe uno", false, ya(hoja("st_barra", "oi_1", "oi_3")))
         assertEquals("la recibió otra estación", false, ya(hoja("st_barra", "oi_4")))
         assertEquals("es de otra orden", false, ya(hoja("st_barra", "oi_1"), orden = "9999"))
+        assertEquals("su hoja no era de respaldo: se debe aunque su pantalla la tenga", false, ya(hoja("st_mixta", "oi_5")))
         assertEquals("sin renglones no hay con qué comparar", false, ya(hoja("st_barra")))
         coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
         assertEquals("sin poder leer no se sabe", null, ya(hoja("st_barra", "oi_1")))
+    }
+
+    /** Codex código r2 #6: alguien puede estar por imprimir esa hoja. La propia, en cambio, sí termina: ya salió y su pantalla la tiene. */
+    @Test
+    fun `P1 decidir el papel no borra la prueba de que su pantalla la tiene`() = runTest {
+        val respaldo = hoja("st_barra", "oi_1")
+        val propia = hoja("st_mixta", "oi_5")
+        coEvery { dao.delVenue("venue-1") } returns listOf(filaDe(respaldo, ""), filaDe(propia, ""))
+
+        entrega.quitarPapel("venue-1", "1234", listOf(respaldo, propia))
+        entrega.cerrarPorPapel("venue-1", "1234", listOf(respaldo))
+
+        coVerify(exactly = 1) { dao.borrar(any()) }
+        coVerify(exactly = 1) { dao.borrar(filaDe(propia, "").entregaId) }
+        coVerify(exactly = 0) { dao.soltarConTrabajo(any(), any(), any()) }
+    }
+
+    /** Codex código r2 #5: si la app se cerraba entre escribirla y borrarla, la comanda de una ronda ya descartada llegaba a la cocina. */
+    @Test
+    fun `P1 la copia de una ronda ya resuelta no se escribe, ni si la resuelven mientras se escribe`() = runTest {
+        val cola = mockk<SyncOutbox> { every { seDioPorResuelta(any()) } returns true }
+        val conCola = EntregaPorWifi(transporte, dao, cliente, cola)
+        assertEquals(emptySet<String>(), conCola.guardar(listOf(EntregaKds(mensaje("st_barra"), trabajo))))
+        coVerify(exactly = 0) { dao.guardar(any()) }
+
+        every { cola.seDioPorResuelta(any()) } returnsMany listOf(false, true)
+        assertEquals(emptySet<String>(), conCola.guardar(listOf(EntregaKds(mensaje("st_barra"), trabajo))))
+        coVerifyOrder { dao.guardar(any()); dao.borrar("sale:ext-1:st_barra|") }
     }
 
     /** Codex código r1 #9: una de un solo «Listo» no se parte. Si no cabe en una línea ninguna pantalla la va a recibir, y nadie lo promete. */
@@ -370,17 +406,12 @@ class EntregaPorWifiTest {
         assertEquals(false, entrega.leLlegaSola("venue-1", "1234", plan))
     }
 
-    /** Ya la tiene su pantalla: no hay quien espere esa fila, y cuando su hoja sale (o se canta) termina, también la de por producto. */
+    /** Ya la tiene su pantalla: no hay quien espere esa fila. */
     @Test
-    fun `P1 la que ya tiene su pantalla no cuenta como pendiente de ella y se borra con su papel`() = runTest {
+    fun `P1 la que ya tiene su pantalla no cuenta como pendiente de ella`() = runTest {
         val plan = hoja("st_barra", "oi_2")
         coEvery { dao.delVenue("venue-1") } returns listOf(filaDe(plan, ""))
         assertEquals(false, entrega.tieneFila("venue-1", "1234", plan))
-
-        entrega.quitarPapel("venue-1", "1234", listOf(plan))
-
-        coVerify(exactly = 1) { dao.borrar("round:r:st_barra|[oi_2]") }
-        coVerify(exactly = 0) { dao.soltarConTrabajo(any(), any(), any()) }
     }
 
     /** hz:74e85c6b:D2: como las nombra el aviso, por folio y estación; deban papel o no, y sin las que su pantalla ya tiene. */

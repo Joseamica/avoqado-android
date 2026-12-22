@@ -290,7 +290,8 @@ class ReintentoDeComanda @Inject constructor(
         /**
          * hz:74e85c6b:D2 (Codex código r1 #7): ¿la pantalla de esta hoja de RESPALDO ya la recibió? Se pregunta justo antes de mandar CADA una, en
          * cada intento: la pudo recibir mientras salía la de otra estación o mientras se insistía. `true` = la hoja sobra y no sale; `null` =
-         * no se sabe: se pospone sólo ésa. Las que van a su propia impresora salen siempre, y primero.
+         * no se sabe: se pospone sólo ésa. Las que van a su propia impresora salen siempre, y primero. Si quitaron su estación no se sabe de cuál
+         * era (r2 #7): también se pregunta, y ante la duda sale.
          */
         yaEnSuPantalla: (suspend (TicketPlan) -> Boolean?)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
@@ -329,13 +330,15 @@ class ReintentoDeComanda @Inject constructor(
                 salieron += lote - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
                 return r
             }
-            val (deRespaldo, propias) = planes.partition { it.stationId in soloPantalla }
-            if (yaEnSuPantalla == null || marcha != null || deRespaldo.isEmpty()) return sacar(planes)
+            val (porRevisar, propias) = planes.partition { p ->
+                p.stationId in soloPantalla || p.stationId != null && !esImpresoraDeLaCaja(p.stationId) && config.stations.none { it.id == p.stationId }
+            }
+            if (yaEnSuPantalla == null || marcha != null || porRevisar.isEmpty()) return sacar(planes)
             var r = if (propias.isEmpty()) ComandaPrinter.Result(attempted = 0, printed = 0, skippedNoPrinter = 0, lastError = null) else sacar(propias)
-            for (plan in deRespaldo) when (yaEnSuPantalla(plan)) {
-                true -> Unit
-                false -> r += sacar(listOf(plan))
-                null -> r += ComandaPrinter.Result(
+            for (plan in porRevisar) {
+                val laTiene = yaEnSuPantalla(plan)
+                if (laTiene == true) continue
+                r += if (laTiene == false || plan.stationId !in soloPantalla) sacar(listOf(plan)) else ComandaPrinter.Result(
                     attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "No se pudo revisar si su pantalla ya la tiene.",
                     failedStations = listOf(config.stations.first { it.id == plan.stationId }.name), failedPlans = listOf(plan),
                     copiasPendientes = copias.filterKeys { it == plan.stationId },

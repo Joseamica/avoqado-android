@@ -31,7 +31,8 @@ private const val TAG = "ReplayDeEntregasKds"
  * con el mismo reloj ([iniciar], hz:74e85c6b:D2). Las de otro venue se quedan (suspendidas), como en `ComandasPendientesStore`.
  *
  * Una fila se borra SÓLO cuando ya no debe papel ni pantalla, pasó la vigencia de 8 h, es ilegible, o es de un solo «Listo» y su papel
- * salió. Con el papel decidido (salió, o su estación no tiene impresora) las demás se quedan sin él, para su pantalla ([papelDecidido]).
+ * salió. La que prueba que su hoja de respaldo sobra ([respaldoQueSobra]) se queda las 8 h. Con el papel decidido (salió, o su estación no
+ * tiene impresora) las demás se quedan sin él, para su pantalla ([papelDecidido]).
  * Si el papel no sale, el trabajo va a la libreta (si su única ranura está libre) y la fila se queda: la cierra el papel cuando por
  * fin sale ([EntregaPorWifi.cerrarPorPapel]).
  *
@@ -155,7 +156,8 @@ class ReplayDeEntregasKds @Inject constructor(
             }
             for (fila in filas) {
                 if (!sigueVigente(venueId)) return // las filas que faltan quedan SUSPENDIDAS: su sucursal las retoma
-                if (fila.creadaEnMillis >= arranqueDelProceso && fila.soltadaEnMillis == null) {
+                // Con más de 8 h ya no es de nadie: ningún despacho dura tanto, y la prueba de que su pantalla la tiene no la suelta nadie.
+                if (fila.creadaEnMillis >= arranqueDelProceso && fila.soltadaEnMillis == null && ahora - fila.creadaEnMillis <= VIGENCIA_MS) {
                     Log.d(TAG, "⏭️ ${fila.entregaId} es de un despacho en curso: se deja")
                     continue
                 }
@@ -176,6 +178,8 @@ class ReplayDeEntregasKds @Inject constructor(
         // I4: una comanda de hace más de 8 h ya se resolvió (la cocina la preparó, alguien la cantó, el cliente se fue).
         // Imprimirla sola en la cocina manda comida que nadie pidió: se retira sin papel ni marca.
         if (ahora - fila.creadaEnMillis > VIGENCIA_MS) {
+            // La prueba de que una hoja sobra espera además a que la libreta la suelte: la pudo apuntar horas después.
+            if (fila.respaldoQueSobra()?.let(::laLibretaLoTiene) == true) return
             Log.w(TAG, "🗑️ ${fila.entregaId} tiene más de 8 h: se descarta sin imprimir")
             dao.borrar(fila.entregaId)
             return
@@ -186,6 +190,7 @@ class ReplayDeEntregasKds @Inject constructor(
             dao.borrar(fila.entregaId)
             return
         }
+        if (fila.respaldoQueSobra() != null) return
         if (fila.entregaId in yaSalieron) {
             dao.papelDecidido(fila, guardado, salio = true) // si vuelve a tronar, se queda en el conjunto y el siguiente tic insiste
             yaSalieron.remove(fila.entregaId)
@@ -193,7 +198,7 @@ class ReplayDeEntregasKds @Inject constructor(
         }
         // D28: su hoja ya salió (o se cantó) en este proceso aunque la base no lo diga (la escritura falló): sólo la pantalla.
         val trabajo = if (entregaPorWifi.papelYaSalio(guardado)) guardado.copy(planes = emptyList()) else guardado
-        if (trabajo.planes.isEmpty()) { // no debe papel (ya salió, no hay en qué, o espera su tiempo): sólo la espera su pantalla
+        if (trabajo.planes.isEmpty()) { // no debe papel (ya salió, no hay en qué, o espera su tiempo): sólo falta su pantalla
             if (fila.enSuPantalla) dao.borrar(fila.entregaId) // el papel salió y la pantalla la recibió casi a la vez: ya no falta nada
             return
         }
@@ -263,19 +268,15 @@ class ReplayDeEntregasKds @Inject constructor(
     private fun papelResuelto(trabajo: TrabajoPendiente) =
         comandasPendientesStore.seEstaCerrando(trabajo) || laLibretaLoTiene(trabajo) || entregaPorWifi.papelYaSalio(trabajo)
 
-    private fun TrabajoPendiente.tieneImpresoraPropia(fila: EntregaKdsPendienteEntity) =
-        config.stations.any { it.id == fila.stationId && !KitchenDeliveryPolicy.esSoloPantalla(it) }
-
     /**
      * nab17320 y D28: el trabajo de la fila tal como está AHORA en la base, o `null` si ya no está (se resolvió por otro camino), es
-     * ilegible, o su pantalla ya la recibió y su hoja era de respaldo (hz:74e85c6b:D2: la fila se queda como prueba para la libreta; la de
-     * una estación con impresora sale siempre). Si la base no deja leer, esta pasada NO la imprime (Codex r5 #1: pudo haberse cantado); la fila, si de verdad
-     * sigue, la retoma el siguiente tic (un minuto): espera, nunca pérdida.
+     * ilegible, o su hoja sobra ([respaldoQueSobra]; la de una estación con impresora sale siempre). Si la base no deja leer, esta pasada NO la
+     * imprime (Codex r5 #1: pudo haberse cantado); la fila, si de verdad sigue, la retoma el siguiente tic (un minuto): espera, nunca pérdida.
      */
     private suspend fun releer(fila: EntregaKdsPendienteEntity): TrabajoPendiente? = try {
         val actual = dao.porId(fila.entregaId)
         if (actual == null) Log.i(TAG, "✋ ${fila.entregaId} ya se resolvió por otro camino: no se imprime")
-        actual?.trabajo()?.takeUnless { actual.enSuPantalla && !it.tieneImpresoraPropia(fila) }
+        actual?.takeIf { it.respaldoQueSobra() == null }?.trabajo()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {

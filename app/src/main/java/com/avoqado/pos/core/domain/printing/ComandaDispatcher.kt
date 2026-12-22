@@ -565,12 +565,9 @@ class ComandaDispatcher @Inject constructor(
                 negocioSinCocina = { (callarSinCocina ?: omitirSinComanda) && sinImpresoraDeCocina(printerService.savedPrinters.value, config) },
                 pantallaLaRecibe = { saltados -> pantallaLaTomaDelServidor(servidorLaTiene, decidido.respaldo, saltados) },
                 leLlegaSola = { plan -> venueId != null && entregaPorWifi?.leLlegaSola(venueId, orderNumber, plan) == true },
-                // Si se prendió mientras esto insistía, [PantallasAlDia] ya se la dio: su hoja sobra y su fila termina aquí. Una venta en vivo no
-                // espera a la base: si no deja leer, la hoja sale.
-                yaEnSuPantalla = { plan ->
-                    if (venueId == null || entregaPorWifi?.yaEnSuPantalla(venueId, orderNumber, plan) != true) false
-                    else { entregaPorWifi.quitarPapel(venueId, orderNumber, listOf(plan)); true }
-                },
+                // Si se prendió mientras esto insistía, [PantallasAlDia] ya se la dio y su hoja sobra. Una venta en vivo no espera a la base: si no
+                // deja leer, la hoja sale.
+                yaEnSuPantalla = { plan -> venueId != null && entregaPorWifi?.yaEnSuPantalla(venueId, orderNumber, plan) == true },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
                 alFaltar = apuntar,
@@ -818,7 +815,7 @@ class ComandaDispatcher @Inject constructor(
                 leLlegaSola = { plan ->
                     trabajo.venueId?.let { entregaPorWifi?.leLlegaSola(it, trabajo.orderNumber, originales[plan] ?: plan) } == true
                 },
-                // Sólo la libreta: el replay ya lo revisó con su turno, y «Volver a imprimir» lo pide una persona.
+                // Sólo la libreta (su reloj y su «Volver a imprimir»): el replay ya lo revisó con su turno.
                 yaEnSuPantalla = if (!seDebia || trabajo.venueId == null || entregaPorWifi == null) null else ({ plan ->
                     entregaPorWifi.yaEnSuPantalla(trabajo.venueId, trabajo.orderNumber, originales[plan] ?: plan)
                 }),

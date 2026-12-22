@@ -241,6 +241,28 @@ class ReplayDeEntregasKdsTest {
         coVerify(exactly = 0) { dao.borrar("sale:respaldo:st_barra|") }
     }
 
+    /**
+     * Codex código r2 #6: la prueba de que su pantalla la tiene dura lo mismo que su hoja. No se borra antes aunque la hayan cantado, y a las 8 h
+     * se va aunque su despacho nunca la haya soltado, salvo que la libreta todavía deba esa hoja (la pudo apuntar horas después).
+     */
+    @Test
+    fun `P1 la prueba de que su pantalla la tiene se queda 8 horas, ni mas ni menos`() = runTest {
+        val soloPantalla = PrintConfig(stations = listOf(StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true)))
+        coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:respaldo:st_barra", 0).yaEnSuPantalla(soloPantalla))
+        every { entregaPorWifi.papelYaSalio(any()) } returns true
+        val ochoHoras = 8L * 60 * 60 * 1_000
+
+        replay.reproducirAlAbrir("venue-1", ahora = ochoHoras, arranqueDelProceso = 1)
+        replay.reproducirAlAbrir("venue-1", ahora = ochoHoras, arranqueDelProceso = 0)
+        val laDebe = MutableStateFlow(listOf(EstadoDeComanda.NoSalio(listOf("Barra"), "offline", "1234", trabajo)))
+        every { pendientes.pendientes } returns laDebe
+        replay.reproducirAlAbrir("venue-1", ahora = ochoHoras + 1, arranqueDelProceso = 0)
+        coVerify(exactly = 0) { dao.borrar(any()) }
+        laDebe.value = emptyList()
+        replay.reproducirAlAbrir("venue-1", ahora = ochoHoras + 1, arranqueDelProceso = 0)
+        coVerify(exactly = 1) { dao.borrar("sale:respaldo:st_barra|") }
+    }
+
     /** La pantalla la recibe justo cuando esta pasada va a imprimirla: con lo RELEÍDO, la hoja ya no sale. */
     @Test
     fun `P1 si su pantalla la recibe a media pasada la hoja de respaldo ya no sale`() = runTest {

@@ -675,6 +675,23 @@ class ReintentoDeComandaTest {
         assertEquals(listOf("Barra"), estado.estaciones)
     }
 
+    /**
+     * Codex código r2 #7: quitaron Barra ([config] sólo trae Cocina). No se sabe si su hoja era de respaldo, así que se pregunta; sin poder leer, sale (duplicado, nunca
+     * pérdida). La de una impresora de la caja no es de ninguna estación: no se pregunta.
+     */
+    @Test
+    fun `P1 la hoja de una estacion que ya no existe se revisa, y sin poder leer sale`() = runTest {
+        val deLaCaja = planCocina.copy(stationId = IMPRESORA_DE_LA_CAJA + "p1")
+        for ((laTiene, sale) in listOf(true to false, false to true, null to true)) {
+            val pasos = mutableListOf<String>()
+            val estado = anotando(pasos).insistir(
+                listOf(planBarra, deLaCaja), config, "ORD-1", "Mesa 5", null, emptyMap(), yaEnSuPantalla = { pasos += "mira ${it.stationId}"; laTiene },
+            )
+            assertEquals("laTiene=$laTiene", listOf("sale impresora:p1", "mira st_barra") + listOf("sale st_barra").filter { sale }, pasos)
+            assertEquals(EstadoDeComanda.Salio, estado)
+        }
+    }
+
     /** Es otra orden: que la pantalla ya tenga la comanda no dice que la mandaron preparar. */
     @Test
     fun `P1 la hoja de un tiempo que se marcha sale aunque su pantalla ya tenga la comanda`() = runTest {

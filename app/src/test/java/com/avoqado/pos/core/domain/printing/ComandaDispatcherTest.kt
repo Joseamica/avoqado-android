@@ -1723,15 +1723,21 @@ class ComandaDispatcherTest {
         var sinImpresora: Set<String> = emptySet()
         /** Tampoco hay impresora de la caja donde saque el RESPALDO. */
         var sinCaja = false
+        /** La caja tiene su impresora de cocina: ahí cae la hoja de una estación que ya no existe, como en `ComandaPrinter`. */
+        var hayCocinaLocal = false
         /** Estaciones cuya impresora TRUENA aunque la impresora en general esté prendida. */
         var tronando: Set<String> = emptySet()
         var pantallaContesta = false
+        /** La pantalla que sigue apagada aunque las demás contesten. */
+        var apagada: LanPeer? = null
         val hojas = mutableListOf<Pair<String?, Boolean>>()
         /** Lo que pasa UNA vez, mientras sale la siguiente hoja (p. ej., la libreta imprime otra mientras la pasada avanza). */
         var alImprimir: (suspend () -> Unit)? = null
         private val cliente = mockk<ClienteDeComandas> {
-            coEvery { entregar(any(), any(), any()) } answers { pantallaContesta }
-            coEvery { ofrecer(any(), any(), any()) } answers { if (pantallaContesta) RespuestaDePantalla.ACUSE else RespuestaDePantalla.SILENCIO }
+            coEvery { entregar(any(), any(), any()) } answers { pantallaContesta && firstArg<LanPeer>() != apagada }
+            coEvery { ofrecer(any(), any(), any()) } answers {
+                if (pantallaContesta && firstArg<LanPeer>() != apagada) RespuestaDePantalla.ACUSE else RespuestaDePantalla.SILENCIO
+            }
         }
         val wifi = EntregaPorWifi(transporteLan, tabla, cliente)
         /** La ronda insiste lo de siempre (`despacharEnFondo` no acota los intentos), pero sin esperas reales. */
@@ -1766,10 +1772,10 @@ class ComandaDispatcherTest {
                     // Sin estación (la borraron) o sin impresora, y sin cocina local: se SALTA, como `ComandaPrinter`. La hoja de
                     // RESPALDO no se salta: cae a la impresora de la caja (`ComandaPrinter`, «el ÚLTIMO papel que hay»).
                     val (saltadas, resto) = planes.partition { p ->
-                        estacion(p) == null || (p.stationId in sinImpresora && (sinCaja || estacion(p)?.respaldoLocal != true))
+                        (estacion(p) == null && !hayCocinaLocal) || (p.stationId in sinImpresora && (sinCaja || estacion(p)?.respaldoLocal != true))
                     }
                     val (truenan, salen) = resto.partition { it.stationId in tronando }
-                    salen.forEach { p -> hojas += p.stationId to estacion(p)!!.respaldoLocal }
+                    salen.forEach { p -> hojas += p.stationId to (estacion(p)?.respaldoLocal == true) }
                     ComandaPrinter.Result(
                         attempted = planes.size, printed = salen.size, skippedNoPrinter = saltadas.size,
                         lastError = if (truenan.isEmpty()) null else "sin papel",
@@ -1827,6 +1833,9 @@ class ComandaDispatcherTest {
 
         /** La primera pasada tras reiniciar: las filas que encuentra son del proceso anterior, también las que nadie soltó. */
         suspend fun ticAlReabrir() = tic(arranqueDelProceso = Long.MAX_VALUE)
+
+        /** Nadie espera nada: a lo más queda la prueba de que su pantalla ya la tiene, que dura lo mismo que su hoja en la libreta (8 h). */
+        fun soloQuedanPruebas(): Boolean = tabla.filas.values.all { it.enSuPantalla }
 
         /** ¿Cada fila de la tabla conserva su papel? */
         fun filasConPapel(): List<Boolean> = tabla.filas.values.sortedBy { it.entregaId }.map { f ->
@@ -1939,7 +1948,7 @@ class ComandaDispatcherTest {
 
             assertEquals("mientras=$mientrasSaleLaOtra", listOf("st_postres" to false), cocina.hojas)
             assertEquals("mientras=$mientrasSaleLaOtra", emptyList<EstadoDeComanda.NoSalio>(), cocina.libreta.pendientes.value)
-            assertTrue("Barra la tiene en su pantalla y Postres en papel", cocina.tabla.filas.isEmpty())
+            assertTrue("Barra la tiene en su pantalla y Postres en papel", cocina.soloQuedanPruebas())
         }
     }
 
@@ -1958,7 +1967,7 @@ class ComandaDispatcherTest {
         cocina.tabla.fallaDelVenue = false
         assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
         assertEquals("la de Barra ya no hacía falta", listOf("st_postres" to false), cocina.hojas)
-        assertTrue(cocina.tabla.filas.isEmpty())
+        assertTrue(cocina.soloQuedanPruebas())
     }
 
     /** En vivo, la duda se resuelve imprimiendo: nadie la ha intentado todavía. */
@@ -1996,9 +2005,101 @@ class ComandaDispatcherTest {
 
             assertEquals("en cuanto la tiene su pantalla se deja de insistir", 3, esperas)
             assertEquals(emptyList<Pair<String?, Boolean>>(), cocina.hojas)
-            assertTrue("no queda nada pendiente", cocina.tabla.filas.isEmpty())
+            assertTrue("no queda nada pendiente", cocina.soloQuedanPruebas())
         }
         coVerify(exactly = 0) { cola.enqueue(any(), any(), any(), any(), any()) }
+    }
+
+    // Codex código r2 #6 y #7: la prueba de que su pantalla ya la tiene dura lo mismo que la hoja que puede salir. Nadie la borra antes.
+
+    /** Barra ya la tiene en su pantalla y su hoja se revisa al último; alguien toca «Ya la canté» mientras sale la de Postres. */
+    @Test
+    fun `P1 Ya la cante mientras sale otra hoja no revive la que ya tiene su pantalla`() = runTest {
+        for (producto in listOf(cafe, cafePorProducto)) {
+            val cocina = CocinaDelEnsayo(barraDePantallaYPostres)
+            cocina.despachar(listOf(producto, pastel))
+            cocina.pantallaContesta = true
+            cocina.tic()
+            cocina.impresoraPrendida = true
+            cocina.alImprimir = { cocina.cantar(); cocina.tic() }
+
+            cocina.laLibretaImprime()
+            cocina.tic()
+
+            assertEquals(producto.toString(), listOf("st_postres" to false), cocina.hojas)
+            assertEquals(emptyList<EstadoDeComanda.NoSalio>(), cocina.libreta.pendientes.value)
+        }
+    }
+
+    /**
+     * Dos estaciones «sólo pantalla» y la impresora apagada. La caja insiste; Barra se prende y la recibe; prenden la impresora y la app se cierra
+     * mientras sale la de Postres. En disco la libreta todavía debe las dos: al abrir sólo sale la de Postres.
+     */
+    @Test
+    fun `P1 si la app se cierra mientras insiste, al abrir no sale la hoja que ya tiene su pantalla`() {
+        val config = conBarraSoloPantalla.copy(
+            stations = conBarraSoloPantalla.stations + StationInfo(id = "st_postres", name = "Postres", active = true, hasKitchenDisplay = true),
+            productOverrides = conBarraSoloPantalla.productOverrides + ProductOverride(productId = "prod_postre", printStationId = "st_postres"),
+        )
+        val pantallaPostres = LanPeer("postres", "10.0.0.6", 9000, kdsStations = setOf("st_postres"))
+        every { transporteLan.pantallasDe("st_postres") } returns listOf(pantallaPostres)
+        for (producto in listOf(cafe, cafePorProducto)) {
+            val tabla = EntregasEnMemoria()
+            val disco = AlmacenEnMemoria()
+            lateinit var antes: CocinaDelEnsayo
+            antes = CocinaDelEnsayo(config, alEsperar = {
+                if (!antes.pantallaContesta) runBlocking {
+                    antes.pantallaContesta = true
+                    antes.tic(ahora = System.currentTimeMillis() + 19_000)
+                    antes.impresoraPrendida = true
+                    antes.alImprimir = { tabla.filas.putAll(antes.tabla.filas); antes.almacen.leer()?.let { disco.escribir(it) } }
+                }
+            })
+            antes.apagada = pantallaPostres
+            antes.despacharRonda(listOf(ComandaDispatcher.Pedido(listOf(producto, pastel), "T1", hoja = antes.libreta.hoja())))
+            assertEquals("antes de cerrarse", listOf("st_postres" to true), antes.hojas)
+
+            val despues = CocinaDelEnsayo(config, tabla = tabla, almacen = disco)
+            despues.impresoraPrendida = true
+            runBlocking {
+                despues.ticAlReabrir()
+                despues.laLibretaImprime()
+                despues.tic()
+            }
+            assertEquals("sólo la que la cocina no tiene", listOf("st_postres" to true), despues.hojas)
+        }
+    }
+
+    /** Quitan la estación en el panel cuando su pantalla ya la recibió: sin estación, la caja tomaba su hoja de respaldo por una propia. */
+    @Test
+    fun `P1 la hoja de respaldo que ya tiene su pantalla tampoco sale si despues quitan la estacion`() = runTest {
+        for (cocinaLocal in listOf(false, true)) {
+            val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+            cocina.despachar()
+            cocina.pantallaContesta = true
+            cocina.tic()
+            every { printConfigRepository.getCurrentConfig() } returns conBarraSoloPantalla.copy(stations = conBarraSoloPantalla.stations - barraSoloPantalla)
+            cocina.impresoraPrendida = true
+            cocina.hayCocinaLocal = cocinaLocal
+
+            assertEquals("cocinaLocal=$cocinaLocal", EstadoDeComanda.Salio, cocina.laLibretaImprime())
+            assertEquals("cocinaLocal=$cocinaLocal", emptyList<Pair<String?, Boolean>>(), cocina.hojas)
+        }
+    }
+
+    /** La de una estación con impresora y pantalla se debe siempre: que su pantalla la tenga no la quita, tampoco sin la estación. */
+    @Test
+    fun `P1 la hoja propia sale aunque su pantalla la tenga y despues quiten la estacion`() = runTest {
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+        cocina.despachar()
+        cocina.pantallaContesta = true
+        cocina.tic()
+        every { printConfigRepository.getCurrentConfig() } returns conBarraSoloPantalla.copy(stations = conBarraSoloPantalla.stations - barraSoloPantalla)
+        cocina.impresoraPrendida = true
+        cocina.hayCocinaLocal = true
+
+        assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
+        assertEquals(listOf("st_barra" to false), cocina.hojas)
     }
 
     /**

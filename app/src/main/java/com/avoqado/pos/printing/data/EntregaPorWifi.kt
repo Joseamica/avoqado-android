@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
 import com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao
 import com.avoqado.pos.kds.data.local.enSuPantalla
+import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -27,6 +28,14 @@ private val json = Json { ignoreUnknownKeys = true }
 internal fun EntregaKdsPendienteEntity.trabajo(): TrabajoPendiente? =
     runCatching { json.decodeFromString(TrabajoPendiente.serializer(), trabajoJson) }.getOrNull()
 
+/**
+ * hz:74e85c6b:D2: su pantalla ya la recibió y la hoja que debía era de RESPALDO: esa hoja sobra, y esta fila es la prueba. Dura lo mismo que la
+ * hoja (8 h, o lo que la deba la libreta: [ReplayDeEntregasKds]); nadie la borra antes, porque alguien puede estar por imprimirla. `null` = no lo es.
+ */
+internal fun EntregaKdsPendienteEntity.respaldoQueSobra(): TrabajoPendiente? = if (!enSuPantalla) null else trabajo()?.takeIf { t ->
+    t.planes.isNotEmpty() && t.config.stations.any { it.id == stationId && KitchenDeliveryPolicy.esSoloPantalla(it) }
+}
+
 /** Una entrega por WiFi: el mensaje y, si la estación es «sólo pantalla», el trabajo de papel que sale si nadie acusa. */
 data class EntregaKds(val mensaje: KdsComanda, val trabajoDeRespaldo: TrabajoPendiente?) {
     /** La llave de su fila (ronda 2, N1), o `null` si no se guarda (impresora + pantalla: sin trabajo de respaldo). */
@@ -44,10 +53,11 @@ internal fun entregaIdDe(sourceKey: String, planes: List<TicketPlan>): String =
 
 /**
  * hz:74e85c6b:D2: papel y pantalla son DOS obligaciones. Decidido el papel, la fila se queda sin él (`planes` vacíos, soltada) para la
- * pantalla que todavía no la recibe. Aquí terminan la que su pantalla ya tiene y la de un solo «Listo» cuya hoja SALIÓ: su marca la esconde
- * de la cocina.
+ * pantalla que todavía no la recibe. Aquí terminan la que su pantalla ya tiene (menos la prueba de [respaldoQueSobra]) y la de un solo «Listo»
+ * cuya hoja SALIÓ: su marca la esconde de la cocina.
  */
 internal suspend fun EntregasKdsPendientesDao.papelDecidido(fila: EntregaKdsPendienteEntity, trabajo: TrabajoPendiente, salio: Boolean) {
+    if (fila.respaldoQueSobra() != null) return
     if (fila.enSuPantalla || salio && KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion != 1) {
         borrar(fila.entregaId)
     } else {
@@ -101,6 +111,8 @@ class EntregaPorWifi @Inject constructor(
         val enDisco = mutableSetOf<String>()
         for (e in entregas) {
             val trabajo = e.trabajoDeRespaldo ?: continue
+            // hz:74e85c6b:D2 (Codex código r1 #3, r2 #5): su despacho sigue vivo cuando alguien descarta la ronda que el SERVIDOR rechazó.
+            if (syncOutbox?.seDioPorResuelta(e.mensaje.sourceKey) == true) continue
             val id = requireNotNull(e.entregaId)
             sinTumbar("No se pudo guardar la entrega ${e.mensaje.sourceKey}") {
                 dao.guardar(
@@ -112,8 +124,7 @@ class EntregaPorWifi @Inject constructor(
                         creadaEnMillis = ahora,
                     ),
                 )
-                // hz:74e85c6b:D2 (Codex código r1 #3): su despacho sigue vivo cuando alguien descarta la ronda que el SERVIDOR rechazó. Se revisa
-                // DESPUÉS de escribir: lo que se descarte de aquí en adelante la encuentra y la borra.
+                // Y otra vez DESPUÉS de escribir: la pudieron descartar en medio. Lo que se descarte de aquí en adelante la encuentra y la borra.
                 if (syncOutbox?.seDioPorResuelta(e.mensaje.sourceKey) == true) dao.borrar(id) else enDisco += id
             }
         }
@@ -238,7 +249,7 @@ class EntregaPorWifi @Inject constructor(
     suspend fun yaEnSuPantalla(venueId: String, orderNumber: String, plan: TicketPlan): Boolean? {
         var recibidos: Set<String>? = null
         sinTumbar("No se pudo leer qué tiene ya la pantalla de $orderNumber") {
-            recibidos = dao.delVenue(venueId).filter { it.enSuPantalla && it.stationId == plan.stationId }.mapNotNull { it.trabajo() }
+            recibidos = dao.delVenue(venueId).filter { it.stationId == plan.stationId }.mapNotNull { it.respaldoQueSobra() }
                 .filter { it.orderNumber == orderNumber }.flatMap { it.planes }.flatMap { p -> p.lines.flatMap { it.orderItemIds } }.toSet()
         }
         val ids = plan.lines.flatMap { it.orderItemIds }
