@@ -313,6 +313,9 @@ data class CancelOrderRequest(
     /** Ola 4: dónde estaba la cuenta cuando se eligió (el SERVIDOR contesta 409 `ORDER_MOVED` si cambió). Null = no viaja (como hoy). */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val esperado: EsperadoDeAnular? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7): el token del PIN del gerente atado a la cuenta. Null = no viaja (como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autorizacion: String? = null,
 )
 
 /** Ola 4 (el SERVIDOR como juez): la mesa o ficha donde estaba la cuenta en la foto; `tableId = null` = cuenta sin mesa. */
@@ -417,6 +420,10 @@ data class VoidItemResponse(val success: Boolean = true, val data: UpdatedOrder?
 @Serializable
 data class SimpleSuccessResponse(val success: Boolean = true, val message: String? = null)
 
+/** Permisos 4e-2 (Codex código r2 #1): la respuesta de «Cancelar cuenta». Sólo `success: true` la confirma (sin el campo, no se sabe). */
+@Serializable
+data class CancelacionDeCuenta(val success: Boolean = false, val message: String? = null)
+
 /**
  * POST .../orders/:orderId/details. hz:d8f737a3:D3: al cambiar o quitar la clienta, el SERVIDOR (D1, hz:1b1ff063:D1) quita lo que
  * sólo era de la anterior y dice QUÉ quitó en `data.removedDiscounts` (campo opcional: un SERVIDOR viejo no lo manda ⇒ lista vacía).
@@ -506,6 +513,9 @@ data class OrderDetail(
     /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
      *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
     val externalId: String? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
+     *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
+    val saldoConTarjetasCents: Long? = null,
 )
 
 @Serializable

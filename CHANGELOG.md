@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
+  recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
+  contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se
+  prende como siempre. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **«Partes iguales» recuerda cuántas personas faltan (ANDROID y WINDOWS, tarjeta hz:08ce1314:D1).** En Cobrar y en la cuenta de una
   mesa, después de cobrar una parte, «Dividir» abre en «Partes iguales» con «Faltan por pagar» y el número que queda: $400 entre 4
   cobra $100 a cada quien (antes volvía a 2 y pedía $150). Si falta una persona, el botón dice «Cobrar lo que falta». El número se puede
@@ -77,6 +81,15 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **Caja · «Abrir caja» avisa lo que ya se cobró en efectivo antes de abrir (ANDROID y WINDOWS, tarjeta hz:nube0000:nadb8e1e).** Si hoy ya se
+  cobró con la caja cerrada, la hoja dice cuánto y pide el fondo sin ese dinero, porque al abrir se suma solo: «Fondo (sin los $461.00)» y
+  «Con esos $461.00, la caja empieza con $1,461.00.». Antes, quien contaba todo el cajón lo tecleaba otra vez y el corte firmaba un
+  «Faltante» que no existía. Mientras se cuenta el cajón, el importe se pone al día solo si otro aparato cobra o devuelve, y el aviso dice
+  hasta qué hora cuenta («de 9:11 a 16:40»). La primera vez que pregunta, el botón dice «Revisando…» (4 s como mucho). Sin red desde el
+  principio se abre como siempre, sin el aviso. Un punto solo ya no abre con fondo de cero, y el campo no acepta un importe que no quepa.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **WINDOWS · la Tienda sale con el número de versión de Android.** Si la publicación de Android tardaba más de 30 minutos, el paquete decía
+  «73»; ahora la espera hasta 90.
 - **Mesas · unir dos cuentas ya no deja avisos falsos ni cobra de menos (ANDROID y WINDOWS, tarjetas hz:b7db38c8:D1 y D2).** Si la unión
   entró y se perdió la respuesta, el reenvío se confirma solo; antes salía «1 operación necesita revisión» aunque las cuentas sí se
   juntaron. Y si el servidor rechazó una ronda de una de las cuentas unidas, «Pagar» y la pre-cuenta de la cuenta donde quedó todo lo

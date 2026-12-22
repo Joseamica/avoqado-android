@@ -144,9 +144,13 @@ fun OnlineOrdersScreen(
     var cobroAnteriorResuelto by remember { mutableStateOf<String?>(null) }
     val puedeActualizar = viewModel.puedeActualizar
     val puedeCancelar = viewModel.puedeCancelar
-    // Lectura en ESTE ámbito, junto a `ocupados`: un 403 los apaga y la tarjeta se recompone sin «Ya llegó» ni «Cancelar pedido».
-    val puedeYaLlego = viewModel.puedeYaLlego
-    val puedeCancelarGuardado = viewModel.puedeCancelarGuardado
+    // Permisos 4e-1 (hz:1c2e2347:D7): lo AUTORIZABLE se ve con el permiso o con el PIN de gerente prendido; «Reimprimir», «Cobrar» y
+    // «Abrir y cobrar» siguen con los `puede…` de arriba. Lectura en ESTE ámbito, junto a `ocupados`: un 403 apaga «Ya llegó» y
+    // «Cancelar pedido» (los `muestra…` leen los mismos `puede…`) y la tarjeta se recompone sin ellos.
+    val muestraAcciones = viewModel.muestraAccionesDePedido
+    val muestraCancelar = viewModel.muestraCancelar
+    val muestraYaLlego = viewModel.muestraYaLlego
+    val muestraCancelarGuardado = viewModel.muestraCancelarGuardado
     val coincidenciasAlLlegar by viewModel.coincidenciasAlLlegar.collectAsState()
     val cambioDeTotal by viewModel.cambioDeTotal.collectAsState()
     val dialogo = rememberDialogoDePedido()
@@ -234,6 +238,8 @@ fun OnlineOrdersScreen(
                             puedeActualizar = puedeActualizar,
                             puedeCancelar = puedeCancelar,
                             puedeCobrar = viewModel.puedeCobrar,
+                            muestraAcciones = muestraAcciones,
+                            muestraCancelar = muestraCancelar,
                             onPedirDialogo = dialogo::abrir,
                             onListo = viewModel::marcarListo,
                             onEntregado = viewModel::marcarEntregado,
@@ -255,6 +261,7 @@ fun OnlineOrdersScreen(
                                         ahora = ahora,
                                         sinConexion = sinConexion,
                                         puedeActualizar = puedeActualizar,
+                                        muestraAcciones = muestraAcciones,
                                         ocupados = ocupados,
                                         cargandoMas = cargandoMas,
                                         onBuscar = viewModel::buscarFolio,
@@ -265,13 +272,13 @@ fun OnlineOrdersScreen(
                                         cobradosEnElAparato = cobradosEnElAparato,
                                         cobradosConTarjeta = cobradosConTarjeta,
                                         puedeCobrar = viewModel.puedeCobrar && puedeActualizar,
-                                        puedeCancelar = puedeCancelar,
+                                        puedeCancelar = muestraCancelar,
                                         onCobrar = viewModel::cobrarFolio,
                                         onCancelar = { dialogo.abrir(it, TipoDeDialogo.CANCELAR_FOLIO) },
                                         onAbrirYCobrar = viewModel::abrirYCobrar,
                                         coincidenciasAlLlegar = coincidenciasAlLlegar,
-                                        puedeYaLlego = puedeYaLlego,
-                                        puedeCancelarGuardado = puedeCancelarGuardado,
+                                        puedeYaLlego = muestraYaLlego,
+                                        puedeCancelarGuardado = muestraCancelarGuardado,
                                         onYaLlego = viewModel::yaLlego,
                                         onCancelarGuardado = { dialogo.abrir(it.guardadoId, TipoDeDialogo.CANCELAR_GUARDADO) },
                                     )
@@ -534,6 +541,9 @@ internal fun ListaDeBandeja(
     puedeActualizar: Boolean,
     puedeCancelar: Boolean,
     puedeCobrar: Boolean,
+    /** Permisos 4e-1: ver las acciones autorizables (permiso o PIN de gerente prendido); por defecto, los `puede…` de hoy. */
+    muestraAcciones: Boolean = puedeActualizar,
+    muestraCancelar: Boolean = puedeCancelar,
     onPedirDialogo: (orderId: String, tipo: TipoDeDialogo) -> Unit,
     onListo: (String) -> Unit,
     onEntregado: (String) -> Unit,
@@ -587,6 +597,8 @@ internal fun ListaDeBandeja(
                     puedeActualizar = puedeActualizar,
                     puedeCancelar = puedeCancelar,
                     puedeCobrar = puedeCobrar,
+                    muestraAcciones = muestraAcciones,
+                    muestraCancelar = muestraCancelar,
                     sinConexion = sinConexion,
                     ocupado = pedido.orderId in ocupados,
                     onPedirDialogo = { onPedirDialogo(pedido.orderId, it) },

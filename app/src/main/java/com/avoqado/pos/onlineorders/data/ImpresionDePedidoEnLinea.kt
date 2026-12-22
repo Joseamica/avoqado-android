@@ -3,6 +3,7 @@ package com.avoqado.pos.onlineorders.data
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.kds.presentation.laComandaSalio
+import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
@@ -117,6 +118,8 @@ class ImpresionDePedidoEnLinea internal constructor(
     private val refrescarConfig: suspend () -> Unit = {},
     /** Ruling 50: reloj monotónico (ms) para la edad del reclamo; no salta con la hora del aparato. */
     private val relojMonotono: () -> Long = { android.os.SystemClock.elapsedRealtime() },
+    /** Permisos 4e-1 (hz:1c2e2347:D7): quién está en la sesión ahora (el mismo id que la caché de PIN de la pantalla). */
+    private val personaEnSesion: () -> String? = { null },
 ) {
     @Inject
     constructor(
@@ -135,6 +138,7 @@ class ImpresionDePedidoEnLinea internal constructor(
             )
         },
         venueId = { secureStorage.venueId },
+        personaEnSesion = { secureStorage.userId },
         configSinDescargar = { secureStorage.venueId?.let { !printConfigRepository.descargadaDelServidor(it) } ?: false },
         refrescarConfig = { secureStorage.venueId?.let { printConfigRepository.refreshConTope(it) } },
         despachar = { venue, lineas, folio, tipo, orderId, encabezado ->
@@ -172,6 +176,20 @@ class ImpresionDePedidoEnLinea internal constructor(
     /** orderId -> cuándo (reloj) falló aquí por última vez. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val fallosRecientes = ConcurrentHashMap<String, Long>()
 
+    /**
+     * Permisos 4e-1 (hz:1c2e2347:D7): orderId -> (persona, token) del PIN del gerente con que se aceptó el pedido. Sólo en memoria y una
+     * por proceso. Sirve para reclamar y confirmar ESA comanda sólo mientras siga en la sesión la misma persona; con otra, la comanda va
+     * sin token (los permisos propios de hoy).
+     * ponytail: un token de un pedido que nunca llega a imprimirse aquí (sin impresora de cocina) se queda hasta reiniciar la app;
+     * son unos cuantos textos cortos al día. Si un día pesa, se tiran los de más de 15 min.
+     */
+    private val autorizaciones = ConcurrentHashMap<String, Pair<String, String>>()
+
+    /** «Aceptar» con el PIN del gerente lo llama ANTES de mandar la aceptación: sirve aunque se pierda la respuesta. */
+    fun recordarAutorizacionDeComanda(orderId: String, persona: String, token: String) {
+        autorizaciones[orderId] = persona to token
+    }
+
     suspend fun imprimirSiToca(order: OnlineOrder, deviceId: String): ResultadoImpresion {
         // Sin nada que preparar (ni renglones, o sólo paquetes) no hay comanda que sacar: reclamar sólo retendría el pedido a otro aparato.
         // R2-6: descansa como una que no salió
@@ -189,7 +207,11 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (!hayCocinaConfirmada() || venueId() != sucursal) return@run ResultadoImpresion.NoSalio
                     // Ruling 50: la edad del reclamo se cuenta desde ANTES de pedirlo (lo que tarda la respuesta también se lo come).
                     val pedidoEn = relojMonotono()
-                    val reclamo = repositorio.reclamarComanda(order.orderId, deviceId)
+                    // Permisos 4e-1 (hz:1c2e2347:D7): el PIN de «Aceptar», sólo si sigue en la sesión quien lo pidió.
+                    val conPin = autorizaciones[order.orderId]?.takeIf { it.first == personaEnSesion() }
+                    val reclamo = repositorio.reclamarComanda(order.orderId, deviceId, conPin?.second)
+                    // Ya no sirve: el siguiente intento va sin él (los permisos de hoy). Sin respuesta o 5xx lo conserva.
+                    if (reclamo.pinNoSirve && conPin != null) autorizaciones.remove(order.orderId, conPin)
                     if (!reclamo.reclamado) return@run ResultadoImpresion.OtroAparato
                     if (venueId() != sucursal) return@run ResultadoImpresion.NoSalio
                     val permiso = PermisoDelReclamo(pedidoEn, relojMonotono)
@@ -204,7 +226,9 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (permiso.vencioSinEmpezar()) return@run ResultadoImpresion.ReclamoVencido
                     if (papel == ResultadoImpresion.NoSalio) return@run papel
                     // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).
-                    if (venueId() == sucursal) repositorio.confirmPrint(order.orderId, deviceId)
+                    // Permisos 4e-1 (hz:1c2e2347:D7): la confirmación usa a la persona de ESTE momento: si cambió a media impresión, va sin el PIN
+                    // de la anterior (con el token de la nueva, el SERVIDOR lo rechazaría y la comanda podría repetirse) (Codex código r1 #4).
+                    if (venueId() == sucursal) confirmar(order.orderId, deviceId, autorizaciones[order.orderId]?.takeIf { it.first == personaEnSesion() })
                     papel
                 }
                 if (resultado == ResultadoImpresion.NoSalio) fallosRecientes[order.orderId] = reloj() else fallosRecientes.remove(order.orderId)
@@ -212,6 +236,21 @@ class ImpresionDePedidoEnLinea internal constructor(
             }
         } finally {
             enCurso.remove(order.orderId)
+        }
+    }
+
+    /**
+     * Permisos 4e-1 (hz:1c2e2347:D7): sin PIN, el `confirmPrint` de hoy. Con PIN, se olvida al quedar confirmada o si ya no sirve; sin
+     * respuesta, 5xx u otro aparato lo conservan para el siguiente intento.
+     */
+    private suspend fun confirmar(orderId: String, deviceId: String, conPin: Pair<String, String>?) {
+        if (conPin == null) {
+            if (repositorio.confirmPrint(orderId, deviceId)) autorizaciones.remove(orderId)
+            return
+        }
+        when (repositorio.confirmarComanda(orderId, deviceId, conPin.second)) {
+            ConfirmacionDeComanda.CONFIRMADA, ConfirmacionDeComanda.PIN_NO_SIRVE -> autorizaciones.remove(orderId, conPin)
+            ConfirmacionDeComanda.SIN_CONFIRMAR -> Unit
         }
     }
 

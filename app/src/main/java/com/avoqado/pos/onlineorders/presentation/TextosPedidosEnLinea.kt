@@ -20,6 +20,8 @@ object TextosPedidosEnLinea {
     const val PARA_RECOGER = "Para recoger"
     const val PAGADO = "Pagado"
     fun cobrarAlRecoger(monto: String) = "Cobrar al recoger $monto"
+    /** Junto a «Entregado» apagado de un pedido que debe: las mismas palabras que el DASHBOARD (hz:a79a8778:D1). */
+    const val FALTA_COBRARLO = "Falta cobrarlo"
 
     // Pedidos en línea fase 2 (tarjeta): iOS debe copiarlos igual.
     const val TARJETA_SE_COBRA_AL_ACEPTAR = "Con tarjeta: se cobra al aceptar"
@@ -268,6 +270,25 @@ object TextosPedidosEnLinea {
     const val GUARDADO_YA_VENCIO = "Este pedido ya venció"
     /** Cancelar contestó algo que esta versión no conoce: no se dice que se canceló. */
     const val NO_SE_PUDO_CANCELAR = "No se pudo cancelar el pedido"
+    /** Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente ya no sirve para esa acción (mismo texto que la TPV). */
+    const val PIN_YA_NO_SIRVE = "La autorización ya no sirve. Pide el PIN otra vez."
+    /** Permisos 4e-1: sin red no se pide el PIN (el mismo texto que el teclado y que la TPV). */
+    const val PIN_SIN_RED = "Necesitas conexión para pedir autorización"
+    /** Permisos 4e-1: «Ya llegó» con el PIN de un gerente, pero esta caja no cobra: la cuenta nació y espera en «Por pagar». */
+    fun loCobraQuienPuede(folio: String) = "El folio $folio ya está en «Por pagar»: lo cobra alguien con permiso de cobrar"
+    /** Permisos 4e-1: lo que lee el gerente en el teclado del PIN (la acción y el folio). */
+    fun motivoDeAccion(accion: com.avoqado.pos.onlineorders.data.AccionDeFolio, folio: String) = when (accion) {
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.ACEPTAR -> "Aceptar el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.RECHAZAR -> "Rechazar el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.LISTO -> "Marcar listo el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.ENTREGADO -> "Marcar entregado el pedido $folio"
+        com.avoqado.pos.onlineorders.data.AccionDeFolio.CANCELAR -> motivoDeCancelarPedido(folio)
+    }
+    fun motivoDeCancelarPedido(folio: String) = "Cancelar el pedido $folio"
+    fun motivoYaLlego(folio: String, hasta: String, sin: List<String>) =
+        "Ya llegó el pedido $folio · hasta $hasta" + if (sin.isEmpty()) "" else " · sin ${sin.joinToString(" / ")}"
+    /** Lo que se quita en «Ya llegó» (`quitar` del SERVIDOR), como lo lee el gerente en el teclado del PIN. */
+    val BENEFICIO_QUE_SE_QUITA = mapOf("CUPON" to "cupón", "PREMIO" to "premio", "PUNTOS" to "puntos")
     /** Cancelar sin respuesta: pudo cancelarse; la relectura lo dice. */
     const val NO_SE_PUDO_CONFIRMAR_CANCELACION = "No se pudo confirmar si se canceló"
     /** «Ya llegó» con otro cobro abierto: la cuenta ya existe y espera ahí. */

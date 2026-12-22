@@ -112,6 +112,10 @@ class CobroDeCuentaViewModel @Inject constructor(
     private val puertaDeRecompensas: com.avoqado.pos.pos.presentation.cart.PuertaDeRecompensas? = null,
     /** D39 C1: el canje en vuelo o sin respuesta es de la CAJA (lo ven Pedidos y la cuenta del atajo). Default por ViewModel en las pruebas. */
     canjesDeLaCaja: CanjesDeLaCaja? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7): el teclado del PIN del gerente. null (pruebas viejas) = nunca se pide. */
+    private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
+    /** Permisos 4e-2: el interruptor «PIN de gerente» de la sucursal. null (pruebas viejas) = apagado. */
+    private val tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
 ) : ViewModel() {
     private val canjes = canjesDeLaCaja ?: CanjesDeLaCaja()
     /**
@@ -153,6 +157,22 @@ class CobroDeCuentaViewModel @Inject constructor(
     val venueActual: String? get() = storage.venueId
     val puedeCobrar: Boolean get() = roles.hasVenuePermission("payments:create")
     val puedeCancelar: Boolean get() = roles.hasVenuePermission("orders:cancel-unpaid")
+    private fun pinPrendido(): Boolean = tpvSettings?.managerPinOverrideEnabled?.value == true && coordinador != null
+    /** Permisos 4e-2 (hz:1c2e2347:D7): «Cancelar cuenta» se ofrece con el permiso o con el PIN del gerente prendido. */
+    val muestraCancelar: Boolean get() = puedeCancelar || pinPrendido()
+    /** Permisos 4e-2: el interruptor del PIN del gerente, para que la pantalla cambie si lo prenden o apagan con la cuenta abierta. */
+    val pinDeGerentePrendido: StateFlow<Boolean> = tpvSettings?.managerPinOverrideEnabled ?: MutableStateFlow(false)
+    /** Permisos 4e-2: el PIN del gerente atado a ESTA cuenta y a quien lo pidió, como el de pedidos en línea (4e-1). */
+    private val pin = com.avoqado.pos.core.domain.PinAtado(
+        pinPrendido = ::pinPrendido,
+        pedirPin = { permiso, llave, contexto ->
+            val c = coordinador
+            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
+        },
+        persona = { storage.userId },
+        generacion = { storage.generacion },
+        enLinea = { red.isConnected.value && red.isServerReachable.value },
+    )
     private var venueDeLaCuenta: String? = null
     private val ofertaActual = MutableStateFlow(com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.NADA)
     val oferta = ofertaActual.asStateFlow()
@@ -437,28 +457,69 @@ class CobroDeCuentaViewModel @Inject constructor(
         val cuenta = foto.value ?: return false
         val venue = venueDeLaCuenta
         if (venue == null || venue != storage.venueId) { aviso.value = TextosDeTarjetas.CUENTA_NO_ENCONTRADA; return false }
-        if (!cuenta.esCuentaDeTarjetas || !puedeCancelar || reason.isBlank()) return false
+        if (!cuenta.esCuentaDeTarjetas || reason.isBlank()) return false
         if (!red.isConnected.value || !red.isServerReachable.value) {
             aviso.value = TextosDeTarjetas.CUENTA_NO_SE_CANCELO_SIN_RED
             return false
         }
-        val resultado = repo.cancelarEnLinea(venue, cuenta.id, reason)
+        // Permisos 4e-2 (hz:1c2e2347:D7): sin el permiso, el PIN del gerente atado a esta cuenta. Con el permiso va como hoy (sin
+        // token ni `X-Avoqado-Local-Error`): si el SERVIDOR lo niega, su 403 abre el teclado de siempre (decisión 7).
+        val llave = com.avoqado.pos.core.domain.LlavesDeCuenta.cancelar(cuenta.id)
+        val sello = pin.sello()
+        val token = when (val envio = pin.autorizar(llave, "orders:cancel-unpaid", puedeCancelar, TextosDeTarjetas.CONTEXTO_CANCELAR_CUENTA)) {
+            com.avoqado.pos.core.domain.PinAtado.Envio.SinPin -> null
+            is com.avoqado.pos.core.domain.PinAtado.Envio.ConPin -> envio.token
+            com.avoqado.pos.core.domain.PinAtado.Envio.SinRed -> {
+                aviso.value = com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.PIN_SIN_RED
+                return false
+            }
+            com.avoqado.pos.core.domain.PinAtado.Envio.NoMandar -> return false
+        }
+        val resultado = repo.cancelarEnLinea(venue, cuenta.id, reason, token, sello.takeIf { token != null })
+        // Entró o salió alguien con la petición en camino: su respuesta no se pinta, sus PIN se tiran y la cuenta se vuelve a leer.
+        if (token != null && pin.sello() != sello) {
+            pin.olvidarTodo()
+            // Permisos 4e-2 (revisión de la tarea 5): si la cancelación SÍ entró, su venta de tarjetas del aparato se quita igual (en
+            // silencio: la relectura de abajo dice cómo quedó la cuenta).
+            if (resultado.isSuccess) quitarVentasDeTarjetas(venue, cuenta.id)
+            cargar(cuenta.id)
+            return false
+        }
+        val error = resultado.exceptionOrNull()
+        if (error is CancellationException) throw error // La pantalla se fue: no se sabe cómo quedó, el PIN se queda.
+        // El cuerpo del error se lee UNA vez: de él salen la clasificación y el texto.
+        val http = error as? retrofit2.HttpException
+        val cuerpo = http?.let { e -> try { e.response()?.errorBody()?.string() } catch (_: Exception) { null } }
+        // Codex código 4e-2 r1 #1: sin una respuesta HTTP (red, 2xx que no se pudo leer) no se sabe si se canceló.
+        val sinRespuesta = error != null && http == null || http != null &&
+            com.avoqado.pos.payment.data.OrderRepository.leerCancelacionDeOrden(http.code(),
+                http.response()?.errorBody()?.contentType()?.toString() ?: http.response()?.headers()?.get("Content-Type"),
+                http.response()?.headers()?.get("ngrok-error-code"), cuerpo,
+            ).let { it is com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden.ErrorDeServidor ||
+                it is com.avoqado.pos.payment.domain.ResultadoDeCancelarOrden.SinRed }
+        // Sin respuesta no se sabe si se canceló: el PIN se queda para el siguiente toque de la misma persona. Lo demás es definitivo.
+        if (sinRespuesta) {
+            aviso.value = TextosDeTarjetas.CUENTA_SIN_CONFIRMAR
+            return false
+        }
+        pin.olvidar(llave)
         if (resultado.isSuccess) {
             foto.value = null
-            val ventas = store.delNegocio(venue).filter { it.tipo == "GIFT_CARD_SALE" && it.orderId == cuenta.id }
-            if (ventas.any { !store.quitar(it.llave) }) {
+            if (!quitarVentasDeTarjetas(venue, cuenta.id)) {
                 aviso.value = "La cuenta se canceló. No se pudo actualizar el registro del aparato; vuelve a consultarla."
                 return false
             }
             aviso.value = null
             return true
         }
-        val error = resultado.exceptionOrNull()
-        aviso.value = if (error is java.io.IOException || (error is retrofit2.HttpException && error.code() in 502..504))
-            TextosDeTarjetas.CUENTA_NO_SE_CANCELO_SIN_RED
+        aviso.value = if (http != null) com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuentaDesdeCuerpo(cuerpo, "No se pudo cancelar la cuenta.")
         else com.avoqado.pos.core.data.network.ServerErrorText.humanizeCancelacionDeCuenta(error, "No se pudo cancelar la cuenta.")
         return false
     }
+
+    /** La cuenta se canceló: sus ventas de tarjetas de regalo del aparato (`GIFT_CARD_SALE`) se quitan. false = alguna no se pudo quitar. */
+    private fun quitarVentasDeTarjetas(venue: String, orderId: String): Boolean =
+        store.delNegocio(venue).filter { it.tipo == "GIFT_CARD_SALE" && it.orderId == orderId }.all { store.quitar(it.llave) }
 
     // MARK: - D39 fase 1: «Recompensas» en las cuentas de «Pagar después» de Pedidos, con el canje de Mesas
 
@@ -815,6 +876,7 @@ fun CobroDeCuentaScreen(
     val servidor by viewModel.servidor.collectAsState()
     val enLinea = controlDeRedDeCuenta(conectado, servidor, true)
     val detalle by viewModel.detalle.collectAsState()
+    val consultasEnCurso by viewModel.consultasEnCurso.collectAsState()
     val oferta by viewModel.oferta.collectAsState()
     val cuentaDelCarrito = LocalCuentaDelCarrito.current
     val cerrarResultadoDeSaldo = LocalCerrarCuentaDeSaldo.current
@@ -878,6 +940,11 @@ fun CobroDeCuentaScreen(
         }
         val cuenta = detalle
         val cents = cuenta?.let(::restanteCents)
+        // Permisos 4e-2 (hz:1c2e2347:D7): mientras la cuenta se vuelve a leer (la foto queda vacía), «Regresar el saldo» sigue con la
+        // última lectura para que su ventana no se cierre a media relectura; su botón no se toca hasta que llegue la nueva.
+        var ultimaCuentaLeida by remember(orderId) { mutableStateOf<com.avoqado.pos.tables.data.OrderDetail?>(null) }
+        LaunchedEffect(cuenta) { if (cuenta != null) ultimaCuentaLeida = cuenta }
+        val cuentaDelRegreso = cuenta ?: ultimaCuentaLeida?.takeIf { consultasEnCurso > 0 }
         if (cobrar && cuenta != null && cents != null && (cents > 0 || cierraEnCero(cuenta))) {
             val cart = remember(cuenta.id, cents) { CartState(items = listOf(CartItem(
                 type = CartItemType.CustomAmount, name = if (cuenta.esCuentaDeTarjetas) TextosDeTarjetas.NOMBRE_EN_CUENTAS else "Saldo pendiente", unitPrice = cents))) }
@@ -934,8 +1001,13 @@ fun CobroDeCuentaScreen(
                     if (oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.COBRO_SIN_SINCRONIZAR) Text(TextosDeTarjetas.COBRO_SIN_SINCRONIZAR)
                     if (!viewModel.puedeCobrar) Text("No tienes permiso para cobrar. Pídeselo a tu gerente.")
                     TextButton(enabled = enLinea, onClick = { scope.launch { avisoLocal = null; if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) } }) { Text("Volver a consultar") }
-                    if (cuenta != null && !cuenta.esCuentaDeTarjetas) RegresarSaldoDeCuenta(cuenta.id, cuenta.cobrosConSaldo ?: 0,
-                        cuenta.paymentStatus == "PAID" || cuenta.status in listOf("CANCELLED", "DELETED"),
+                    // Permisos 4e-2 (hz:1c2e2347:D7): el tope del PIN sale de esta misma cuenta recién leída; si el SERVIDOR dice que la
+                    // autorización ya no sirve, se vuelve a leer y mientras tanto «Regresar» no se toca.
+                    if (cuentaDelRegreso != null && !cuentaDelRegreso.esCuentaDeTarjetas) RegresarSaldoDeCuenta(cuentaDelRegreso.id,
+                        cuentaDelRegreso.cobrosConSaldo ?: 0, cuentaDelRegreso.saldoConTarjetasCents,
+                        cuentaDelRegreso.paymentStatus == "PAID" || cuentaDelRegreso.status in listOf("CANCELLED", "DELETED"),
+                        lecturaAlDia = cuenta != null && consultasEnCurso == 0,
+                        onReleer = { if (enLinea) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) },
                         onCancelada = { salir(CierreDeCuenta.CANCELADA) })
                     if (cuenta?.esCuentaDeTarjetas == true && cuenta.paymentStatus != "PAID" &&
                         cuenta.status !in listOf("CANCELLED", "DELETED")) CancelarCuenta(viewModel) { salir(CierreDeCuenta.CANCELADA) }
@@ -1067,14 +1139,18 @@ private fun CancelarCuenta(viewModel: CobroDeCuentaViewModel, onCancelada: () ->
     var confirmar by rememberSaveable { mutableStateOf(false) }
     var motivo by rememberSaveable { mutableStateOf("") }
     var enviando by remember { mutableStateOf(false) }
-    TextButton(enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCancelar && !enviando),
+    // Permisos 4e-2 (hz:1c2e2347:D7): con el PIN del gerente prendido sigue disponible; al confirmar se pide el PIN. Se lee el
+    // interruptor como estado: si lo prenden o apagan con la cuenta abierta, el botón cambia sin salir de ella.
+    val pinPrendido by viewModel.pinDeGerentePrendido.collectAsState()
+    val muestraCancelar = pinPrendido.let { viewModel.muestraCancelar }
+    TextButton(enabled = controlDeRedDeCuenta(conectado, servidor, muestraCancelar && !enviando),
         onClick = { confirmar = true }) { Text(TextosDeTarjetas.CANCELAR_CUENTA) }
-    if (!viewModel.puedeCancelar) Text("No tienes permiso para cancelar cuentas. Pídeselo a tu gerente.")
+    if (!muestraCancelar) Text("No tienes permiso para cancelar cuentas. Pídeselo a tu gerente.")
     if (confirmar) AvoqadoDialog(onDismiss = { if (!enviando) confirmar = false },
         title = TextosDeTarjetas.CANCELAR_CUENTA, dismissOnClickOutside = !enviando) {
         if (!enLinea) Text(TextosDeTarjetas.SIN_RED)
         AvoqadoPillTextField(value = motivo, onValueChange = { motivo = it }, placeholder = "Motivo")
-        PrimaryButton(text = TextosDeTarjetas.CANCELAR_CUENTA, enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCancelar && motivo.isNotBlank() && !enviando), onClick = {
+        PrimaryButton(text = TextosDeTarjetas.CANCELAR_CUENTA, enabled = controlDeRedDeCuenta(conectado, servidor, muestraCancelar && motivo.isNotBlank() && !enviando), onClick = {
             if (!viewModel.conectado.value || !viewModel.servidor.value) return@PrimaryButton
             confirmar = false
             enviando = true
@@ -1246,8 +1322,17 @@ fun AccionesDeCuentaAbierta(
             viewModel.aperturaAtendida(order.id)
         }
     }
-    if (!order.esCuentaDeTarjetas) RegresarSaldoDeCuenta(order.id, order.cobrosConSaldo ?: 0,
-        order.orderPaymentStatus == com.avoqado.pos.orders.data.model.PaymentStatus.PAID || order.status in listOf("CANCELLED", "DELETED"),
+    // Permisos 4e-2 (hz:1c2e2347:D7): el tope del PIN sale de la lectura más nueva de esta cuenta (el detalle, si ya llegó y es de ella;
+    // si no, la fila de la lista). Si el SERVIDOR dice que la autorización ya no sirve, se vuelve a leer el detalle. No se recarga la
+    // lista (`onActualizar`): su «Cargando» quitaría esta cuenta de la pantalla y la ventana se cerraría sin que se lea el motivo.
+    val (saldoEnTarjetas, cobrosConSaldo) = detalle?.takeIf { it.id == order.id }?.let { it.saldoConTarjetasCents to it.cobrosConSaldo }
+        ?: (order.saldoConTarjetasCents to order.cobrosConSaldo)
+    // Codex código 4e-2 r2 #2: la fila de la lista puede ir atrás; si la lectura dice que ya se cerró, también cuenta como cerrada.
+    if (!order.esCuentaDeTarjetas) RegresarSaldoDeCuenta(order.id, cobrosConSaldo ?: 0, saldoEnTarjetas,
+        order.orderPaymentStatus == com.avoqado.pos.orders.data.model.PaymentStatus.PAID || order.status in listOf("CANCELLED", "DELETED") ||
+            mensaje == SIN_SALDO_PENDIENTE,
+        lecturaAlDia = lecturaDelRegresoAlDia(consultasEnCurso, detalle?.id, order.id),
+        onReleer = { if (enLinea) viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) },
         onCancelada = { onCancelada(); onActualizar() })
     if (detalle?.esCuentaDeTarjetas == true) CancelarCuenta(viewModel) { onCancelada(); onActualizar() }
     if (!conCopia && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.COBRO_SIN_SINCRONIZAR) Text(TextosDeTarjetas.COBRO_SIN_SINCRONIZAR)
@@ -1340,23 +1425,31 @@ private fun RecompensasDeLaCuenta(orderId: String, enLinea: Boolean, viewModel: 
 
 const val TEXTO_CANJEANDO = "Canjeando los puntos…"
 
+/**
+ * Permisos 4e-2 (hz:1c2e2347:D7): [saldoCents] es lo que el SERVIDOR dice que hay en tarjetas de regalo en la cuenta más nueva que
+ * tiene la pantalla (el tope del PIN del gerente). [lecturaAlDia] es false mientras esa cuenta se vuelve a leer, y [onReleer] la
+ * vuelve a leer cuando el SERVIDOR dice que la autorización ya no sirve.
+ */
 @Composable
-fun RegresarSaldoDeCuenta(orderId: String, cobrosConSaldo: Int, pagada: Boolean, onCancelada: () -> Unit,
-    viewModel: PaymentFlowViewModel = hiltViewModel(key = "regreso-$orderId")) {
+fun RegresarSaldoDeCuenta(orderId: String, cobrosConSaldo: Int, saldoCents: Long?, pagada: Boolean, lecturaAlDia: Boolean,
+    onReleer: suspend () -> Unit, onCancelada: () -> Unit, viewModel: PaymentFlowViewModel = hiltViewModel(key = "regreso-$orderId")) {
     val conectado by viewModel.conexionDelSaldo.collectAsState()
     val servidor by viewModel.servidorDelSaldo.collectAsState()
+    // Permisos 4e-2: si el gerente prende o apaga su PIN con la cuenta abierta, el botón aparece o se va sin salir de ella.
+    val pinPrendido by viewModel.pinDeGerentePrendido.collectAsState()
     val enLinea = controlDeRedDeCuenta(conectado, servidor, true)
     var abierta by remember(orderId) { mutableStateOf(false) }
-    if (viewModel.ofreceRegresarSaldo(cobrosConSaldo, pagada)) TextButton(enabled = enLinea, onClick = { abierta = true }) {
+    if (pinPrendido.let { viewModel.ofreceRegresarSaldo(cobrosConSaldo, pagada, saldoCents) }) TextButton(enabled = enLinea, onClick = { abierta = true }) {
         Text(TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR)
     }
-    if (abierta) DialogoDeRegresoDeSaldo(orderId, cobrosConSaldo, pagada,
+    if (abierta) DialogoDeRegresoDeSaldo(orderId, cobrosConSaldo, saldoCents, pagada, lecturaAlDia, onReleer,
         onDismiss = { abierta = false }, onCancelada = { abierta = false; onCancelada() }, viewModel = viewModel)
 }
 
 @Composable
-fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, pagada: Boolean, onDismiss: () -> Unit,
-    onCancelada: () -> Unit, viewModel: PaymentFlowViewModel = hiltViewModel(key = "regreso-$orderId")) {
+fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, saldoCents: Long?, pagada: Boolean, lecturaAlDia: Boolean,
+    onReleer: suspend () -> Unit, onDismiss: () -> Unit, onCancelada: () -> Unit,
+    viewModel: PaymentFlowViewModel = hiltViewModel(key = "regreso-$orderId")) {
     val cerrarResultadoDeSaldo = LocalCerrarCuentaDeSaldo.current
     val conectado by viewModel.conexionDelSaldo.collectAsState()
     val servidor by viewModel.servidorDelSaldo.collectAsState()
@@ -1365,20 +1458,47 @@ fun DialogoDeRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, pagada: Boolea
     var preparada by remember(orderId) { mutableStateOf(false) }
     var ocupada by remember { mutableStateOf(false) }
     val mensaje by viewModel.cancelFailure.collectAsState()
-    LaunchedEffect(orderId) { preparada = viewModel.prepararRegresoDeSaldo(orderId, cobrosConSaldo, pagada) }
+    // Permisos 4e-2 (hz:1c2e2347:D7): el tope del PIN es el saldo más nuevo al tocar, no el de cuando se abrió la ventana.
+    val pinPrendido by viewModel.pinDeGerentePrendido.collectAsState()
+    val topeAlTocar by rememberUpdatedState(saldoCents)
+    val releer by rememberUpdatedState(onReleer)
+    LaunchedEffect(orderId) { preparada = viewModel.prepararRegresoDeSaldo(orderId, cobrosConSaldo, pagada, saldoCents) }
     AvoqadoDialog(title = TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR,
         description = TextosDeTarjetas.REGRESAR_SALDO_CUERPO,
         onDismiss = { if (!ocupada) onDismiss() }, dismissOnClickOutside = !ocupada) {
+        val puede = viewModel.puedeRegresarSinPin
         if (!enLinea) Text(TextosDeTarjetas.SIN_RED) else mensaje?.let { Text(it) }
-        PrimaryButton(text = TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR, enabled = controlDeRedDeCuenta(conectado, servidor, preparada && !ocupada),
+        // Codex código 4e-2 r1 #4: si apagan el PIN de gerente con la ventana abierta, sin permiso ya no sale nada: se dice.
+        // Codex código 4e-2 r2 #2: otra caja ya la cerró (o la cobró): no hay saldo que regresar ni nada que volver a leer.
+        if (pagada) Text(SIN_SALDO_PENDIENTE)
+        else if (!puede && !pinPrendido) Text("No tienes permiso para regresar el saldo. Pídeselo a tu gerente.")
+        // Codex código 4e-2 r1 #3: si la relectura falló, se puede volver a leer desde aquí.
+        else if (!puede && !lecturaAlDia && preparada) TextButton(enabled = enLinea && !ocupada,
+            onClick = { scope.launch { releer() } }) { Text("Volver a consultar") }
+        // Mientras la cuenta se vuelve a leer no se toca: el PIN saldría atado al saldo de antes. Con el permiso no hay PIN ni tope
+        // (el SERVIDOR no revisa tope sin autorización): va como antes.
+        PrimaryButton(text = TextosDeTarjetas.REGRESAR_SALDO_Y_CANCELAR,
+            enabled = controlDeRedDeCuenta(conectado, servidor,
+                preparada && !ocupada && !pagada && (puede || lecturaAlDia && pinPrendido)),
             onClick = {
                 ocupada = true
-                scope.launch { try { if (viewModel.regresarSaldoYCancelar()) { cerrarResultadoDeSaldo(orderId); onCancelada() } } finally { ocupada = false } }
+                val tope = topeAlTocar
+                scope.launch {
+                    try { if (viewModel.regresarSaldoYCancelar(tope) { releer() }) { cerrarResultadoDeSaldo(orderId); onCancelada() } }
+                    finally { ocupada = false }
+                }
             })
     }
 }
 
 internal fun controlDeRedDeCuenta(conectado: Boolean, servidor: Boolean, disponible: Boolean): Boolean = conectado && servidor && disponible
+
+/**
+ * Permisos 4e-2 (Codex código r1 #3): en Pedidos el tope del PIN sale del detalle leído de ESTA cuenta. Sin él (la relectura falló) la
+ * fila de la lista puede traer un saldo viejo: «Regresar» con PIN espera otra lectura buena.
+ */
+internal fun lecturaDelRegresoAlDia(consultasEnCurso: Int, detalleId: String?, orderId: String): Boolean =
+    consultasEnCurso == 0 && detalleId == orderId
 
 /** hz:a5bfa5e4:D6 (Codex r4 #3): la lectura de abrir la ventana. No se repite sobre un cobro ya abierto con su cuenta (al girar la tablet). */
 internal fun leeAlAbrir(enLinea: Boolean, cobrando: Boolean, hayCuenta: Boolean): Boolean = enLinea && !(cobrando && hayCuenta)

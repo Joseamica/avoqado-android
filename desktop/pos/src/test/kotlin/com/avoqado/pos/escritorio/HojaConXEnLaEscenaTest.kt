@@ -214,7 +214,11 @@ class HojaConXEnLaEscenaTest {
         var abriendo by mutableStateOf(true)
         setContent {
             CompositionLocalProvider(LocalEsEscritorio provides true) {
-                MaterialTheme { com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(onConfirm = {}, onDismiss = {}, abriendo = abriendo) }
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.OpenDrawerSheet(
+                        onConfirm = {}, onDismiss = {}, antes = null, revisando = false, abriendo = abriendo,
+                    )
+                }
             }
         }
         waitForIdle()

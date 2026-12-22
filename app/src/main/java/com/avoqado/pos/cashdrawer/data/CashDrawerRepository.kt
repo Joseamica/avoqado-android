@@ -16,6 +16,7 @@ import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlin.math.roundToInt
 import kotlinx.serialization.builtins.ListSerializer
@@ -47,6 +49,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import com.avoqado.pos.core.data.network.RespuestaProhibida
+import com.avoqado.pos.core.data.network.leerCancelable
 import okhttp3.Response
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -1326,34 +1329,49 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: SÓLO lo que diga el SERVIDOR
      * (`/current.efectivoAntesDeAbrir`, con un tope corto). La app no suma lo de su cola (vc-r4 #4, founder: opción C): eso lo suma el
-     * SERVIDOR cuando le llega. null = nada, o no contestó (la hoja va sin línea). Nunca lanza.
+     * SERVIDOR cuando le llega. null = no contestó; con `cents` 0, contestó que nada. Con una apertura de este aparato por subir espera a
+     * que suba, sin tope propio: lo pone la hoja. Nunca lanza, y corre en IO: ni la red ni el candado de la cola detienen la pantalla.
+     * [guardarFoto] = la hoja del cobro, que con esa foto vuelve a preguntarle a la puerta; la de «Caja» no la usa y no espera al disco.
      */
-    suspend fun efectivoAntesDeAbrir(): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? = runCatching {
-        val sucursal = venueId
-        if (sucursal.isBlank() || enNinguna()) return@runCatching null
-        leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL)
-    }.getOrNull()
+    suspend fun efectivoAntesDeAbrir(guardarFoto: Boolean = true): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val sucursal = venueId
+                if (sucursal.isBlank() || enNinguna()) return@runCatching null
+                // Con una apertura de este aparato por subir, el SERVIDOR contesta con el efectivo de ESA caja como si nadie la hubiera abierto, y
+                // restarlo deja un sobrante falso (hz:nube0000:nadb8e1e, r4 #1): primero sube, luego se pregunta. Sólo la apertura: con la caja
+                // abierta allá el SERVIDOR contesta que nada y, cerrada, lo que la siguiente va a sumar. Un cierre o un retiro en la cola no lo
+                // cambian, y esconder por ellos lo de hoy es un faltante falso (r5 #1, r6 #1 y #2). La rechazada no va a subir, salvo que ya
+                // hayan tocado «Reintentar» (r7 #1).
+                while (pendientesDe(sucursal).any { it.kind == "OPEN" && (it.rechazadaEn == null || llaveDe(it) in reintentando) }) delay(250)
+                leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto)
+            }.getOrNull()
+        }
 
-    /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?». null = nada, o no contestó a tiempo. */
-    private suspend fun leerAntesDeAbrir(sucursal: String, caja: String): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? {
+    /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?». null = no contestó a tiempo; `cents` 0 = nada. */
+    private suspend fun leerAntesDeAbrir(
+        sucursal: String,
+        caja: String,
+        guardarFoto: Boolean,
+    ): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? {
         val request = Request.Builder()
             .url("${baseUrlDe(sucursal)}/current".toHttpUrl().newBuilder().addQueryParameter("caja", caja).build())
             .get()
             .build()
-        val (code, body) = withContext(Dispatchers.IO) {
-            client.newCall(request).apply { timeout().timeout(TOPE_ANTES_DE_ABRIR_S, TimeUnit.SECONDS) }.execute()
-                .use { it.code to (it.body?.string() ?: "") }
-        }
+        val hasta = reloj()
+        // 🔴 `leerCancelable` y no `execute()` (hz:nube0000:nadb8e1e): renovar la sesión corre DENTRO de la llamada, hasta 15 s, y el tope de la
+        // llamada no la corta: la hoja se quedaba en «Revisando…» y nadie podía abrir la caja.
+        val (code, body) = withTimeoutOrNull(TimeUnit.SECONDS.toMillis(TOPE_ANTES_DE_ABRIR_S)) { client.leerCancelable(request) } ?: return null
         if (code !in 200..299 || body.isBlank()) return null
         val raiz = json.parseToJsonElement(body).jsonObject
         // Salida A (r2 #3): este `/current` también trae la foto; aplicarla deja que la hoja vuelva a preguntarle a la puerta y se cierre
         // sola si otra caja ya abrió la gaveta. Sólo la foto: Room no se toca aquí.
-        guardarFotoDe(raiz, sucursal, OrigenDeLaFoto.ACTUAL)
-        val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return null
+        if (guardarFoto) guardarFotoDe(raiz, sucursal, OrigenDeLaFoto.ACTUAL)
+        val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(0, hasta, hasta)
         val cents = antes["cents"]?.jsonPrimitive?.doubleOrNull?.roundToInt() ?: return null
         val desde = antes["desde"]?.jsonPrimitive?.content?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
             ?: return null
-        return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde)
+        return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde, hasta)
     }
 
     // MARK: - Tender breakdown (corte de caja — all payment methods, not just cash)
@@ -3696,15 +3714,25 @@ class CashDrawerRepository @Inject constructor(
      * cola y mandaría lo de detrás (el cierre de otra caja, con su último pase) antes que esta apertura, rompiendo el FIFO. Sólo cambia
      * la cola bajo el candado; el replay que sigue lo dispara quien llama (no se anidan).
      */
-    suspend fun reintentarApertura(localKey: String) = candadoDelReplay.withLock {
-        synchronized(candadoDeLaCola) {
-            guardarPendientes(
-                pendientes().map {
-                    if (it.kind == "OPEN" && llaveDe(it) == localKey) it.copy(rechazadaEn = null, motivoDelRechazo = null) else it
-                },
-            )
+    suspend fun reintentarApertura(localKey: String) {
+        reintentando += localKey
+        try {
+            candadoDelReplay.withLock {
+                synchronized(candadoDeLaCola) {
+                    guardarPendientes(
+                        pendientes().map {
+                            if (it.kind == "OPEN" && llaveDe(it) == localKey) it.copy(rechazadaEn = null, motivoDelRechazo = null) else it
+                        },
+                    )
+                }
+            }
+        } finally {
+            reintentando -= localKey
         }
     }
+
+    /** Aperturas cuyo «Reintentar» espera su turno: el disco todavía las dice rechazadas, pero ya van a subir ([efectivoAntesDeAbrir]). */
+    private val reintentando = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // MARK: - Avisos de adopción (hallazgo I1)
 
