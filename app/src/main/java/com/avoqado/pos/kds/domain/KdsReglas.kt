@@ -126,7 +126,10 @@ fun KDSOrder.comoLlegoTarde(tarjeta: KDSOrder): KDSOrder {
     return copy(createdAt = minOf(createdAt, tarjeta.createdAt), items = items.map { it.copy(tardia = preparationVersion != 1 || it.externalId in tarde) })
 }
 
-// MARK: - hz:6ee38407:D2 «Terminar comanda» (sólo con internet)
+/** Lo que «Terminar comanda» de una que llegó tarde no toca: sigue esperando que lo liberen. */
+fun enEsperaDeLiberar(comanda: KDSOrder): Int = comanda.items.sumOf { if (it.removedAt != null) 0 else it.preparation?.HELD ?: 0 }
+
+// MARK: - hz:6ee38407:D2 «Terminar comanda» (la del SERVIDOR, sólo con internet)
 
 /** El botón es sólo este estado; el texto de cada gris lo pone la tarjeta. */
 enum class BotonTerminar { OCULTO, GRIS_SIN_RED, GRIS_PENDIENTE, HABILITADO }
@@ -135,10 +138,15 @@ enum class BotonTerminar { OCULTO, GRIS_SIN_RED, GRIS_PENDIENTE, HABILITADO }
  * Se enseña en una comanda con tiempos del SERVIDOR (regla C: una `lan:` no tiene id que terminar), sin reparto por aceptar, con algo
  * vigente sin terminar, a quien puede marcar listo y si el SERVIDOR lo sabe hacer. En gris sin red, o si algo de la comanda espera
  * sincronizarse: así un avance encolado nunca se reproduce encima del «Terminar».
+ *
+ * hz:74e85c6b:D2: la excepción a la regla C es la `lan:` que llegó tarde. Puede estar hecha con el papel, y sin internet cerrarla era producto por
+ * producto: ésa se termina aquí mismo, con los avances de siempre (`KDSViewModel.terminarComanda`). La que llegó a tiempo se queda igual.
  */
 fun botonTerminar(comanda: KDSOrder, capacidades: PreparationCapabilities, puedeMarcarListo: Boolean, sinConexion: Boolean): BotonTerminar {
+    if (esLocal(comanda.id)) return if (puedeMarcarListo && capacidades.enabled && comanda.items.any { it.tardia } && comanda.items.any { it.porPreparar > 0 })
+        BotonTerminar.HABILITADO else BotonTerminar.OCULTO
     val algoSinTerminar = comanda.items.any { it.removedAt == null && (it.preparation?.unfinished ?: 0) > 0 }
-    if (comanda.preparationVersion != 1 || esLocal(comanda.id) || comanda.needsAcceptance || !algoSinTerminar ||
+    if (comanda.preparationVersion != 1 || comanda.needsAcceptance || !algoSinTerminar ||
         !puedeMarcarListo || !capacidades.enabled || capacidades.finishVersion < 1) return BotonTerminar.OCULTO
     if (sinConexion) return BotonTerminar.GRIS_SIN_RED
     if (comanda.items.any { it.pendingPreparation }) return BotonTerminar.GRIS_PENDIENTE
@@ -322,6 +330,9 @@ object TextosDeCocina {
     const val CANCELAR = "Cancelar"
     /** hz:74e85c6b:D2: se mandó cuando esta pantalla no estaba; puede que ya la hayan hecho con el papel. */
     const val LLEGO_TARDE = "Llegó tarde · revisa si ya se preparó"
+    private fun quedanEnEspera(n: Int) = if (n == 1) "Queda 1 en espera de liberar." else "Quedan $n en espera de liberar."
+    fun terminarTardeDetalle(enEspera: Int) = "Lo pendiente y lo que se está preparando queda listo." + if (enEspera == 0) "" else " " + quedanEnEspera(enEspera)
+    fun terminadaTarde(enEspera: Int) = if (enEspera == 0) COMANDA_TERMINADA else "Listo. " + quedanEnEspera(enEspera)
     // hz:6ee38407:D2 «Terminar comanda»
     const val TERMINAR_COMANDA = "Terminar comanda"
     const val TERMINAR_SIN_RED = "Sin conexión: márcala producto por producto o espera a que regrese la red"

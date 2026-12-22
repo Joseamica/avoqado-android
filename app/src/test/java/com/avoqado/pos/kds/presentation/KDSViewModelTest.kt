@@ -21,6 +21,9 @@ import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KDSOrderItem
 import com.avoqado.pos.kds.domain.KDSOrderStatus
 import com.avoqado.pos.kds.domain.KdsTicketLocal
+import com.avoqado.pos.kds.domain.PreparationAction
+import com.avoqado.pos.kds.domain.PreparationCounts as Conteos
+import com.avoqado.pos.kds.domain.PreparationLine
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
@@ -2065,5 +2068,116 @@ class KDSViewModelTest {
         disco.complete(Unit)
         colgada.complete(Result.failure(IOException("sin red")))
         advanceUntilIdle()
+    }
+
+    // MARK: - hz:74e85c6b:D2 P6: «Terminar comanda» sin internet, sólo en lo que llegó tarde
+
+    private val folioTarde = "round:t:st-barra"
+    private val avances = mutableListOf<String>()
+
+    /** Sin internet, con una comanda que llegó tarde por el WiFi; los avances mueven de verdad los conteos de cada producto. */
+    private suspend fun conUnaTardia(vararg conteos: Conteos): KDSViewModel {
+        val lineas = mutableMapOf<String, PreparationLine>()
+        coEvery { preparacion.merge(any(), any(), any()) } answers {
+            secondArg<List<PreparationLine>>().map { lineas.getOrPut(it.stableKey) { it } }
+        }
+        coEvery { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { avanza(lineas, invocation.args) }
+        val renglones = conteos.mapIndexed { i, c -> KDSOrderItem("r$i", "Plato $i", listOf(c.HELD, c.PENDING, c.PREPARING, c.READY).sum(),
+            externalId = "sync:t:$i", preparation = c, tardia = true,
+            serviceCourse = com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("immediate", "Inmediato", "IMMEDIATE", 1)) }
+        val vm = armar(lectura = sinInternet, preparacion = preparacion)
+        locales.value = listOf(local(folioTarde, 1_000).copy(items = renglones))
+        return vm
+    }
+
+    private fun avanza(lineas: MutableMap<String, PreparationLine>, args: List<Any?>): List<PreparationLine> {
+        val fila = (args[1] as List<*>).single() as PreparationLine
+        val accion = args[2] as PreparationAction
+        val cantidad = args[3] as Int
+        check(lineas[fila.stableKey]!!.preparationRevision == fila.preparationRevision) { "Este producto cambió. Actualiza su estado." }
+        assertEquals("sin la hoja de la caja y con el permiso de la cocina", listOf(false, true), listOf(args[6], args[7]))
+        avances += "${fila.productName} ${accion.name} $cantidad"
+        val nueva = fila.copy(preparation = fila.preparation.move(accion, cantidad), preparationRevision = fila.preparationRevision + 1)
+        lineas[fila.stableKey] = nueva
+        return listOf(nueva)
+    }
+
+    @Test fun `P1 termina producto por producto lo que falta y no toca lo que espera su tiempo`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 2), Conteos(PREPARING = 1), Conteos(HELD = 1, PENDING = 1, PREPARING = 1), Conteos(READY = 1), Conteos(HELD = 2))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        val tarjeta = vm.comandas.value.single()
+        assertEquals("lan:$folioTarde", tarjeta.id)
+
+        vm.terminarComanda(tarjeta)
+        runCurrent()
+
+        assertEquals(listOf("Plato 0 START 2", "Plato 0 READY 2", "Plato 1 READY 1", "Plato 2 START 1", "Plato 2 READY 2"), avances)
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("Listo. Quedan 3 en espera de liberar.", vm.exito.value)
+        assertNull(vm.aviso.value)
+        assertEquals(listOf(0, 0, 1, 0, 2), vm.comandas.value.single().items.map { it.preparation!!.unfinished })
+        assertTrue(vm.terminando.value.isEmpty())
+        job.cancelAndJoin()
+    }
+
+    @Test fun `P1 sin nada en espera la tarjeta que llego tarde se va del tablero`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1), Conteos(PREPARING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        vm.terminarComanda(vm.comandas.value.single())
+        runCurrent()
+        assertEquals("Comanda terminada", vm.exito.value)
+        assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
+        job.cancelAndJoin()
+    }
+
+    @Test fun `P1 si se corta a la mitad lo hecho queda, se dice por que y el boton sigue`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1), Conteos(PENDING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        coEvery { preparacion.act(any(), match { it.single().productName == "Plato 1" }, any(), any(), any(), any(), any(), any()) } throws
+            IllegalStateException("Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar.")
+        vm.terminarComanda(vm.comandas.value.single())
+        runCurrent()
+        assertEquals("Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar.", vm.aviso.value?.texto)
+        assertNull(vm.exito.value)
+        val quedo = vm.comandas.value.single()
+        assertEquals(listOf(0, 1), quedo.items.map { it.preparation!!.unfinished })
+        assertEquals(com.avoqado.pos.kds.domain.BotonTerminar.HABILITADO, com.avoqado.pos.kds.domain.botonTerminar(quedo,
+            com.avoqado.pos.kds.domain.PreparationCapabilities(version = 1, enabled = true), puedeMarcarListo = true, sinConexion = true))
+        assertTrue(vm.terminando.value.isEmpty())
+        job.cancelAndJoin()
+    }
+
+    @Test fun `P1 dos toques seguidos terminan una vez, y mientras no se guarda otro avance de esa tarjeta`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        val puerta = CompletableDeferred<Unit>()
+        coEvery { preparacion.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            avances += thirdArg<PreparationAction>().name; puerta.await(); throw IllegalStateException("fin") }
+        val tarjeta = vm.comandas.value.single()
+        vm.terminarComanda(tarjeta)
+        vm.terminarComanda(tarjeta)
+        vm.progress(tarjeta.id, tarjeta.items.single(), PreparationAction.READY, 1, null, null)
+        runCurrent()
+        assertEquals("sólo el primero de «Terminar»", listOf("START"), avances)
+        puerta.complete(Unit); runCurrent()
+        job.cancelAndJoin()
+    }
+
+    /** Volvió internet con el diálogo abierto: la tarjeta ya es la del SERVIDOR. */
+    @Test fun `si al confirmar la tarjeta ya es la del SERVIDOR no se aplica encima y se dice`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        val delDialogo = vm.comandas.value.single()
+        coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(delDialogo.copy(id = "k5")))
+        vm.refrescar(); runCurrent()
+        vm.terminarComanda(delDialogo); runCurrent()
+        assertEquals("La comanda cambió. Revisa el tablero.", vm.aviso.value?.texto)
+        assertEquals(emptyList<String>(), avances)
+        job.cancelAndJoin()
     }
 }

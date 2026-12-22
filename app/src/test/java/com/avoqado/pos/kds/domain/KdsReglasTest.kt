@@ -375,4 +375,42 @@ class KdsReglasTest {
         // Con un solo «Listo» los renglones no traen identificador: la comanda llega entera.
         assertTrue(delServidor("k2", "sale:b:s", 9_000).comoLlegoTarde(delServidor("lan:sale:b:s", "sale:b:s", 1_000).tarde(0)).items.all { it.tardia })
     }
+
+    // MARK: - hz:74e85c6b:D2 P6: «Terminar comanda» sin internet, sólo en lo que llegó tarde
+
+    @Test fun `el boton sale en una comanda que llego tarde por el WiFi, con o sin internet, y no en una que llego a tiempo`() {
+        val viva = conTiempos(PreparationCounts(PENDING = 1), PreparationCounts(HELD = 1)).copy(id = ID_LAN + "round:r1:st-barra")
+        assertEquals("la que llegó a tiempo se queda como estaba", BotonTerminar.OCULTO, boton(viva))
+        for (sinRed in listOf(true, false)) assertEquals(BotonTerminar.HABILITADO, boton(viva.tarde(0, 1), sinRed = sinRed))
+        assertEquals("sus avances van por la cola: nada que esperar", BotonTerminar.HABILITADO,
+            boton(viva.tarde(0, 1).let { it.copy(items = it.items.map { i -> i.copy(pendingPreparation = true) }) }, sinRed = true))
+        assertEquals("no pide que el SERVIDOR sepa terminar", BotonTerminar.HABILITADO, boton(viva.tarde(0), conTerminar.copy(finishVersion = 0)))
+        assertEquals("con internet la del SERVIDOR sigue igual", BotonTerminar.GRIS_SIN_RED, boton(viva.tarde(0).copy(id = "k1"), sinRed = true))
+    }
+
+    @Test fun `en una tarjeta mezclada el boton sigue cuando ya solo falta lo que llego a tiempo`() {
+        val mezclada = conTiempos(PreparationCounts(READY = 1), PreparationCounts(PREPARING = 1)).copy(id = ID_LAN + "round:r1:st-barra").tarde(0)
+        assertFalse("lo tardío ya está", llegoTarde(mezclada))
+        assertEquals(BotonTerminar.HABILITADO, boton(mezclada, sinRed = true))
+    }
+
+    @Test fun `sin permiso o sin nada que preparar el boton de la que llego tarde no sale`() {
+        fun tardia(vararg c: PreparationCounts) = conTiempos(*c).copy(id = ID_LAN + "round:r1:st-barra").tarde(0)
+        val viva = tardia(PreparationCounts(PENDING = 1))
+        assertEquals(BotonTerminar.OCULTO, boton(viva, puede = false))
+        assertEquals(BotonTerminar.OCULTO, boton(viva, conTerminar.copy(enabled = false)))
+        assertEquals("sólo espera su tiempo", BotonTerminar.OCULTO, boton(tardia(PreparationCounts(HELD = 2))))
+        assertEquals("un solo Listo ya tiene su botón", BotonTerminar.OCULTO, boton(delServidor(ID_LAN + "sale:b:s", "sale:b:s", 1).tarde(0)))
+        val cancelada = viva.copy(items = viva.items.map { it.copy(removedAt = "2026-12-22T12:00:00.000Z") })
+        assertEquals(BotonTerminar.OCULTO, boton(cancelada))
+    }
+
+    @Test fun `el dialogo de la que llego tarde dice que queda listo y cuantos siguen en espera`() {
+        assertEquals("Lo pendiente y lo que se está preparando queda listo.", TextosDeCocina.terminarTardeDetalle(0))
+        assertEquals("Lo pendiente y lo que se está preparando queda listo. Queda 1 en espera de liberar.", TextosDeCocina.terminarTardeDetalle(1))
+        assertEquals("Lo pendiente y lo que se está preparando queda listo. Quedan 3 en espera de liberar.", TextosDeCocina.terminarTardeDetalle(3))
+        val cuenta = conTiempos(PreparationCounts(HELD = 2, PENDING = 1), PreparationCounts(HELD = 1), PreparationCounts(HELD = 4))
+        assertEquals("lo cancelado no espera nada", 3, enEsperaDeLiberar(cuenta.copy(items = cuenta.items.mapIndexed { i, it ->
+            if (i == 2) it.copy(removedAt = "2026-12-22T12:00:00.000Z") else it })))
+    }
 }

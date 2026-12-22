@@ -90,6 +90,8 @@ import com.avoqado.pos.kds.domain.EstadoDeCasilla
 import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.MotivoSoloApagar
 import com.avoqado.pos.kds.domain.TextosDeCocina
+import com.avoqado.pos.kds.domain.enEsperaDeLiberar
+import com.avoqado.pos.kds.domain.esLocal
 import com.avoqado.pos.kds.domain.etiquetaDeEstacion
 import com.avoqado.pos.kds.domain.idsParaMarcarTodas
 import com.avoqado.pos.kds.domain.puedeApagar
@@ -337,8 +339,8 @@ fun KDSScreen(
         AvoqadoDialog(
             title = TextosDeCocina.terminarTitulo(c),
             onDismiss = cerrar,
-            description = TextosDeCocina.TERMINAR_DETALLE +
-                (if (porLiberar.isEmpty()) "" else "\n\n" + TextosDeCocina.cajaTieneQueLiberar(porLiberar)),
+            description = if (esLocal(c.id)) TextosDeCocina.terminarTardeDetalle(enEsperaDeLiberar(c))
+                else TextosDeCocina.TERMINAR_DETALLE + (if (porLiberar.isEmpty()) "" else "\n\n" + TextosDeCocina.cajaTieneQueLiberar(porLiberar)),
             actionButton = {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     OutlinedButton(onClick = cerrar, modifier = Modifier.weight(1f).heightIn(min = AvoqadoTheme.dimensions.buttonLarge)) {

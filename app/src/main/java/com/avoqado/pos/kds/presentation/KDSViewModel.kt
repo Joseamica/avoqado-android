@@ -24,6 +24,7 @@ import com.avoqado.pos.kds.domain.KdsTicketLocal
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.kds.domain.avisoDeFallo
 import com.avoqado.pos.kds.domain.comoLlegoTarde
+import com.avoqado.pos.kds.domain.enEsperaDeLiberar
 import com.avoqado.pos.kds.domain.esLocal
 import com.avoqado.pos.kds.domain.sinTerminadasEnCocina
 import com.avoqado.pos.kds.domain.esSinRed
@@ -643,6 +644,7 @@ class KDSViewModel @Inject constructor(
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
         val filas = vista.items.filter { it.removedAt == null }.mapNotNull { preparationLine(vista, it) }
+        if (esLocal(id)) return terminarEnEsteAparato(vista, filas, venueId, repository)
         // El diálogo pudo quedarse abierto al caerse la red: sólo con internet.
         if (_sinConexion.value) {
             _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_SIN_RED, esError = false)
@@ -711,6 +713,32 @@ class KDSViewModel @Inject constructor(
                 _terminando.value = _terminando.value - id
             }
             if (releer) releerTrasTerminar()
+        }
+    }
+
+    /**
+     * hz:74e85c6b:D2: la que llegó tarde por el WiFi no tiene id del SERVIDOR que terminar. Son los mismos toques de siempre, producto por
+     * producto, y van por la cola: lo pendiente a «Preparando» y lo que se prepara a «Listo». Lo retenido no se toca. Si uno no se puede, lo ya
+     * hecho queda y lo demás sigue en la tarjeta.
+     */
+    private fun terminarEnEsteAparato(vista: KDSOrder, filas: List<com.avoqado.pos.kds.domain.PreparationLine>, venueId: String,
+        repository: com.avoqado.pos.kds.data.KitchenPreparationRepository) {
+        _terminando.value += vista.id
+        viewModelScope.launch {
+            suspend fun avanza(fila: com.avoqado.pos.kds.domain.PreparationLine, accion: com.avoqado.pos.kds.domain.PreparationAction) =
+                fila.preparation.available(accion).takeIf { it > 0 }
+                    ?.let { repository.act(venueId, listOf(fila), accion, it, withPaper = false, fromKitchen = true).single() } ?: fila
+            try {
+                filas.forEach {
+                    avanza(avanza(it, com.avoqado.pos.kds.domain.PreparationAction.START), com.avoqado.pos.kds.domain.PreparationAction.READY)
+                }
+                _exito.value = TextosDeCocina.terminadaTarde(enEsperaDeLiberar(vista))
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { _aviso.value = AvisoDeCocina(e.message ?: "No se pudo guardar el avance", esError = true) }
+            finally {
+                _terminando.value -= vista.id
+                publicar(desdeServidor = false, sonar = false)
+            }
         }
     }
 
