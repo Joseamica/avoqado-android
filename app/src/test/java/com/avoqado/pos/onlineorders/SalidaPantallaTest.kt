@@ -21,6 +21,7 @@ import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import io.mockk.coEvery
 import io.mockk.mockk
 import java.time.Instant
+import org.junit.After
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -39,7 +40,11 @@ class SalidaPantallaTest {
 
     @get:Rule val rule = createComposeRule()
 
+    private val zonaDeAntes = VenueTimeZone.current
+
     @Before fun zonaDelNegocio() = VenueTimeZone.set("America/Mexico_City")
+
+    @After fun restaurar() = VenueTimeZone.set(zonaDeAntes)
 
     /** La clase termina el 6 de diciembre a las 09:00. */
     private val deManana = SalidaDeClase(Instant.parse("2026-12-06T15:00:00Z"), "Yoga")

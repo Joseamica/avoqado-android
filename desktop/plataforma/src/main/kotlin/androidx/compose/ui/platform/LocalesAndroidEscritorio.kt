@@ -12,4 +12,5 @@ val LocalContext = staticCompositionLocalOf<Context> { Escritorio.contexto }
 /** Lo llena ConfiguracionDeAndroid con el tamaño real de la ventana (14 pantallas deciden tablet/teléfono con esto). */
 val LocalConfiguration = compositionLocalOf { Escritorio.contexto.resources.configuration }
 
+/** Una sola para todas las ventanas: Windows lleva el permiso de no dormirse por HILO; con una vista por ventana, quitar una lo soltaría para todas. */
 val LocalView = staticCompositionLocalOf { View(Escritorio.contexto) }

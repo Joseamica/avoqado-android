@@ -75,6 +75,7 @@ class CobroDeFolioTest {
     private val secureStorage = mockk<SecureStorage>(relaxed = true)
     private val dao = mockk<PendingPaymentDao>(relaxed = true)
     private val cola = CashPaymentRepository(secureStorage, dao)
+    private val zonaDeAntes = VenueTimeZone.current
 
     /** Las filas de `pending_payments` del negocio, tal como las devolvería Room. */
     private var filas: List<PendingPaymentEntity> = emptyList()
@@ -97,7 +98,10 @@ class CobroDeFolioTest {
         }
     }
 
-    @After fun tearDown() { Dispatchers.resetMain() }
+    @After fun tearDown() {
+        Dispatchers.resetMain()
+        VenueTimeZone.set(zonaDeAntes)
+    }
 
     private fun folio(
         id: String = "f1", numero: String = "W7K3P", nombre: String? = "Ana", total: Long = 13400, falta: Long = 13400,
