@@ -14,6 +14,7 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.presentation.conLoCobradoEnElAparato
+import com.avoqado.pos.onlineorders.presentation.diasHasta
 import com.avoqado.pos.onlineorders.presentation.numeroDeSeccion
 import com.avoqado.pos.onlineorders.presentation.seccionAlLlegarVisible
 import com.avoqado.pos.onlineorders.presentation.cobradosConTarjetaEnLaLista
@@ -21,6 +22,7 @@ import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import javax.inject.Provider
 import java.io.IOException
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -124,6 +126,9 @@ class VigilanteDePedidosEnLinea internal constructor(
      * Sólo decide el encabezado que ofrece la tarjeta: el sondeo, el timbre y la banda no cambian.
      */
     private val ventanaActiva: () -> Boolean = { VentanaActiva.activa.value },
+    /** hz:a5bfc2b4:D1: ¿este aparato tiene impresora de cocina? Sólo se pregunta con un pedido de salida de hoy esperando ([noSeDuerme]). */
+    private val hayCocina: suspend () -> Boolean = { false },
+    private val ahoraMs: () -> Long = System::currentTimeMillis,
 ) : DefaultLifecycleObserver {
 
     @Inject
@@ -166,6 +171,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         puedeImprimirComanda = impresion::puedeIntentar,
         descansarComanda = impresion::descansar,
         retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales,
+        hayCocina = impresion::hayCocinaConfirmada,
     )
 
     private val _pendientes = MutableStateFlow<List<OnlineOrder>>(emptyList())
@@ -193,10 +199,22 @@ class VigilanteDePedidosEnLinea internal constructor(
     /** D661: la sucursal de la que vienen [tarjetasPorAbrir]; null = de ninguna. */
     @Volatile private var venueDeLasTarjetas: String? = null
 
+    private val _noSeDuerme = MutableStateFlow(false)
+
+    /**
+     * hz:a5bfc2b4:D1: un pedido para la salida de una clase se prepara solo HOY y este aparato imprimiría su comanda. Con la pantalla apagada ANDROID
+     * detiene este vigilante (y una PC dormida también): mientras sea cierto, la pantalla no se apaga sola (`AvoqadoNavGraph`).
+     */
+    val noSeDuerme: StateFlow<Boolean> = _noSeDuerme.asStateFlow()
+
+    /** hz:a5bfc2b4:D1: cuánto va el SERVIDOR delante del reloj del aparato, según la última bandeja leída; 0 = todavía ninguna. */
+    @Volatile private var desfaseDelServidorMs = 0L
+
     private fun olvidarTarjetas() {
         _tarjetasPorAbrir.value = emptyList()
         tarjetasVigentes.value = false
         venueDeLasTarjetas = null
+        _noSeDuerme.value = false // lo que esperaba venía en esa misma lista
     }
 
     /**
@@ -225,7 +243,22 @@ class VigilanteDePedidosEnLinea internal constructor(
         scope.launch { sondearFoliosEnTurno(delCompas = false) }
     }
 
-    private suspend fun sondearFoliosEnTurno(delCompas: Boolean): Long = turnoDeFolios.withLock { sondearFolios(delCompas) }
+    private suspend fun sondearFoliosEnTurno(delCompas: Boolean): Long =
+        turnoDeFolios.withLock { sondearFolios(delCompas).also { revisarSiSeDuerme() } }
+
+    /**
+     * hz:a5bfc2b4:D1: al final de CADA vuelta, también de una sin respuesta: conserva lo último leído, y a la medianoche deja de contar. «Hoy» es la
+     * fecha del negocio con la hora del SERVIDOR: la de hoy que ya pasó cuenta (el SERVIDOR la suelta hasta 30 s después); la de mañana no, o la
+     * pantalla se quedaría prendida toda la noche.
+     */
+    private suspend fun revisarSiSeDuerme() {
+        val venue = venueActual()
+        val proxima = ultimaListaDeFolios?.takeIf { venue != null && venueDeLasTarjetas == venue }?.proximaSalida
+        val esDeHoy = proxima != null && diasHasta(proxima, Instant.ofEpochMilli(ahoraMs() + desfaseDelServidorMs)) == 0L
+        // La impresora al final: sin nada de hoy no se pregunta (un «no» puede volver a bajar la configuración de impresoras).
+        val loImprime = esDeHoy && try { hayCocina() } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+        _noSeDuerme.value = loImprime && venueActual() == venue
+    }
 
     private val _pausadaSola = MutableStateFlow(false)
 
@@ -429,6 +462,7 @@ class VigilanteDePedidosEnLinea internal constructor(
         resultado.onSuccess { inbox ->
             ultimosConteos = inbox
             venueDeLosDatos = venue
+            desfaseDelServidorMs = inbox.serverTime.toEpochMilli() - ahoraMs()
             val lista = inbox.orders.filter { it.status == OnlineOrderStatus.PENDING_ACCEPTANCE }
             _pendientes.value = lista
             silenciados.value = silenciados.value intersect lista.map { it.orderId }.toSet()

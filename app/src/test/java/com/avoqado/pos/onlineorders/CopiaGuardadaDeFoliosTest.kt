@@ -170,10 +170,11 @@ class CopiaGuardadaDeFoliosTest {
         val guardado = """{"guardadoId":"g1","folio":"W4K7","customerName":"Ana","total":84,"lines":[],"desenlace":null,$yoga}"""
         val deSalida = folio("f1", "PENDING_ACCEPTANCE", "134", "PENDING").dropLast(1) + ""","esDeSalida":true,$yoga}"""
         val comoAntes = folio("e1", "ACCEPTED", "0", "PAID")
-        toPay = MockResponse().setBody(cuerpo(porPagar = deSalida, porEntregar = comoAntes).getBody()!!.readUtf8().replace(""""store":null""", """"alLlegar":[$guardado]"""))
+        toPay = MockResponse().setBody(cuerpo(porPagar = deSalida, porEntregar = comoAntes).getBody()!!.readUtf8().replace(""""store":null""", """"alLlegar":[$guardado],"proximaSalida":"2026-12-24T14:45:00.000Z""""))
         repo.porPagar(conLatido = false).getOrThrow()
 
         server.shutdown()
+        assertEquals("con ella el aparato no se duerme", java.time.Instant.parse("2026-12-24T14:45:00Z"), repo.porPagarGuardado()!!.proximaSalida)
         val vm = pantalla()
         vm.descubrirPorPagar()
 

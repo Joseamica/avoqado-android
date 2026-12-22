@@ -915,6 +915,19 @@ class OnlineOrdersRepositoryTest {
     }
 
     @Test
+    fun `P1 la lista dice la hora mas proxima de lo que espera, y sin ella o ilegible es como hoy`() = runTest {
+        for ((campo, esperada) in listOf(
+            ""","proximaSalida":"2026-12-24T15:45:00.000Z"""" to Instant.parse("2026-12-24T15:45:00Z"),
+            "" to null, ""","proximaSalida":null""" to null, ""","proximaSalida":"al rato"""" to null, ""","proximaSalida":945""" to null,
+        )) {
+            server.enqueue(MockResponse().setBody(toPay().replace(""""pollSeconds":600""", """"pollSeconds":600$campo""")))
+            val l = repo.porPagar(conLatido = false).getOrThrow()
+            assertEquals(campo, esperada, l.proximaSalida)
+            assertEquals("la lista se lee igual", 600, l.pollSeconds)
+        }
+    }
+
+    @Test
     fun `P1 Ya llego de uno que se queda esperando dice a que hora sale, con PIN o sin el`() = runTest {
         val espera = """"orderId":"o1","folio":"W4K7","pagado":true,"estadoFolio":"EN_ESPERA",${yoga.dropLast(1)},"sale":"2026-12-24T14:45:00.000Z"}"""
         val enEspera = ResultadoYaLlego.EnEspera(Instant.parse("2026-12-24T14:45:00Z"))

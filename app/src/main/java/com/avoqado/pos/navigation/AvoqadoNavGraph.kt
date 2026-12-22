@@ -90,6 +90,7 @@ import com.avoqado.pos.auth.presentation.LandingScreen
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.designsystem.components.ConnectivityBanner
+import com.avoqado.pos.designsystem.components.PantallaPrendida
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.announcements.presentation.AnnouncementGate
 import com.avoqado.pos.areatickets.presentation.LocalPapelDelAparato
@@ -181,6 +182,12 @@ fun AvoqadoNavGraph(
     LaunchedEffect(candado) { candado.arrancar() }
     val estadoDelCandado by candado.estado.collectAsState()
 
+    // hz:a5bfc2b4:D1: con un pedido de salida de hoy esperando, el aparato que lo va a imprimir no se duerme, esté donde esté la cajera.
+    val vigilanteDePedidos = remember {
+        EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).vigilanteDePedidosEnLinea()
+    }
+    val noSeDuerme by vigilanteDePedidos.noSeDuerme.collectAsState()
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -198,7 +205,7 @@ fun AvoqadoNavGraph(
             },
     ) {
         if (isLoggedIn) {
-
+            if (noSeDuerme) PantallaPrendida()
             CompositionLocalProvider(LocalPapelDelAparato provides papelDelAparato) {
                 // 🔴 Cambiar de sucursal o de modo RECREA todo (como Square): la
                 // llave incluye venueId + modo, así que el NavHost y cada pantalla
@@ -291,7 +298,9 @@ fun AvoqadoNavGraph(
             val secureStorageDelCandado = remember {
                 EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).secureStorage()
             }
+            // La ventana del candado también la pide: es opaca, tapa a la de la caja y ANDROID sólo obedece a la que se ve.
             com.avoqado.pos.bloqueo.VentanaDelCandado {
+                if (noSeDuerme) PantallaPrendida()
                 com.avoqado.pos.bloqueo.PantallaDelCandado(
                     estado = estadoDelCandado,
                     encabezado = listOfNotNull("Pantalla bloqueada", secureStorageDelCandado.venueDisplayName).joinToString(" · "),

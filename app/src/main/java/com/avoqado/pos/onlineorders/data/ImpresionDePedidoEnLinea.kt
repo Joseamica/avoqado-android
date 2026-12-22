@@ -272,9 +272,9 @@ class ImpresionDePedidoEnLinea internal constructor(
      * agregar y ligar la impresora de cocina en el panel a media jornada, y una caja que sólo atiende pedidos en línea nunca refresca sola.
      * La primera vez sólo se le cree sin preguntar al NO de una configuración que este proceso DESCARGÓ del SERVIDOR; el de la copia del
      * aparato o el de nada se pregunta ya. Lo usan las tres puertas: [puedeIntentar] (el vigilante), [imprimirSiToca] («Mi equipo» y la
-     * bandeja) y [reimprimir].
+     * bandeja) y [reimprimir]; y el vigilante, para que el aparato que va a imprimir no se duerma (hz:a5bfc2b4:D1).
      */
-    private suspend fun hayCocinaConfirmada(): Boolean {
+    suspend fun hayCocinaConfirmada(): Boolean {
         if (hayImpresoraDeCocina()) return true
         // Ruling 94: el vigilante y «Reimprimir» corren en hilos distintos. La revisión se aparta bajo el candado: un intervalo, una descarga.
         // El que espera entra con la revisión del otro ya hecha y vuelve a mirar (si esa descarga trajo cocina, imprime).

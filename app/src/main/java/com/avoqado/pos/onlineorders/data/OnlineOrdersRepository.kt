@@ -848,6 +848,7 @@ class OnlineOrdersRepository @Inject constructor(
             comandasPorImprimir = renglones(data, "comandasPorImprimir") { c ->
                 ComandaPorImprimir(c.getString("orderId"), c.optString("orderNumber"))
             },
+            proximaSalida = data.textoONulo("proximaSalida")?.let { runCatching { Instant.parse(it) }.getOrNull() },
         )
     }
 

@@ -28,7 +28,8 @@ fun cuandoSale(sale: Instant, ahora: Instant): String {
     }
 }
 
-private fun diasHasta(instante: Instant, ahora: Instant): Long =
+/** Por fecha en la zona del negocio: 0 = hoy, aunque su hora ya haya pasado; negativo = ayer o antes. */
+internal fun diasHasta(instante: Instant, ahora: Instant): Long =
     ChronoUnit.DAYS.between(VenueTimeZone.at(ahora).toLocalDate(), VenueTimeZone.at(instante).toLocalDate())
 
 private fun fechaCorta(instante: Instant): String = VenueTimeZone.at(instante).let { "${it.dayOfMonth} ${MESES[it.monthValue - 1]}" }

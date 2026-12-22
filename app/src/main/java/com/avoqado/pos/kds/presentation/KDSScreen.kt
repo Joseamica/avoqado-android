@@ -56,7 +56,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -80,6 +79,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
+import com.avoqado.pos.designsystem.components.PantallaPrendida
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.TierBadge
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -167,11 +167,7 @@ fun KDSScreen(
 
     // Etapa 3 del KDS (3.5, D13): la pantalla de cocina no se apaga sola. Si el aparato duerme igual, `ON_STOP` apaga el
     // receptor (I3): sin acuse, la caja imprime papel.
-    val view = LocalView.current
-    DisposableEffect(Unit) {
-        view.keepScreenOn = true
-        onDispose { view.keepScreenOn = false }
-    }
+    PantallaPrendida()
     val recibiendoPorWifi by viewModel.recibiendoPorWifi.collectAsState()
 
     var showSettings by remember { mutableStateOf(false) }

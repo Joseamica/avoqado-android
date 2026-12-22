@@ -273,6 +273,11 @@ data class ListaPorPagar(
     val tarjetasPorAbrir: List<TarjetaPorAbrir> = emptyList(),
     /** D661: pedidos ya cobrados cuya comanda falta (últimas 24 h, tope 50); también los que el cierre del día ya cerró. */
     val comandasPorImprimir: List<ComandaPorImprimir> = emptyList(),
+    /**
+     * hz:a5bfc2b4:D1: a qué hora se prepara solo el más próximo de los pedidos de salida que esperan en el negocio. null = ninguno espera, un
+     * servidor viejo o una hora que no se entiende. Con ella el aparato que imprime no se duerme (`VigilanteDePedidosEnLinea.noSeDuerme`).
+     */
+    val proximaSalida: Instant? = null,
 )
 
 /**
