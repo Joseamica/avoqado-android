@@ -1,5 +1,12 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.collectLatest
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.DisposableEffect
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
@@ -51,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -99,18 +107,36 @@ fun CashDrawerScreen(
     // 🔴 Cada entrada pregunta al SERVIDOR, no sólo a Room: el VM de Hilt sobrevive días, y lo que
     // escribe el servidor (el egreso de un reembolso, la venta de la terminal) no llegaba nunca —
     // Testarudo, 28-sep-2026, «Faltante $145» contra $0.00. Ver `CashDrawerViewModel.alEntrar`.
-    LaunchedEffect(Unit) { viewModel.alEntrar() }
+    // Y mientras se ve, se pone al día sola (hz:fb02e3e1:D1). En WINDOWS minimizada sigue RESUMED: se mira la ventana.
+    val duenoDelCicloDeVida = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, duenoDelCicloDeVida) {
+        duenoDelCicloDeVida.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            VentanaALaVista.aLaVista.collectLatest { seVe -> if (seVe) viewModel.seguirAlDia() }
+        }
+    }
 
-    if (isTablet) {
-        TabletCashDrawerLayout(
-            viewModel = viewModel,
-            onDismiss = onDismiss,
-        )
-    } else {
-        PhoneCashDrawerLayout(
-            viewModel = viewModel,
-            onDismiss = onDismiss,
-        )
+    // Lo tecleado y las hojas abiertas sobreviven al giro, no a la muerte del proceso: con otro ViewModel la llave cambia y
+    // «Entrada» o «Cerrar» no reviven sobre lo que podría ser OTRA caja.
+    key(viewModel.instancia) {
+        if (isTablet) {
+            TabletCashDrawerLayout(
+                viewModel = viewModel,
+                onDismiss = onDismiss,
+            )
+        } else {
+            PhoneCashDrawerLayout(
+                viewModel = viewModel,
+                onDismiss = onDismiss,
+            )
+        }
+    }
+    // Al girar con una hoja abierta no se pregunta: la caja no cambia debajo de lo que se está capturando.
+    // 🔴 Va DESPUÉS de los layouts: así las hojas restauradas ya se anunciaron cuando esto corre.
+    var yaEntro by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        // Cuando no toca preguntar (sin red, algo abierto), lo del aparato se relee igual: lo cobrado aquí no puede faltar.
+        if (!yaEntro || viewModel.puedePonerseAlDia()) viewModel.alEntrar() else viewModel.releerSinTronar()
+        yaEntro = true
     }
 }
 
@@ -123,9 +149,9 @@ private fun TabletCashDrawerLayout(
 ) {
     val selectedSection by viewModel.selectedSection.collectAsState()
 
-    var showOpenSheet by remember { mutableStateOf(false) }
-    var showPayInSheet by remember { mutableStateOf(false) }
-    var showCloseSheet by remember { mutableStateOf(false) }
+    var showOpenSheet by rememberSaveable { mutableStateOf(false) }
+    var showPayInSheet by rememberSaveable { mutableStateOf(false) }
+    var showCloseSheet by rememberSaveable { mutableStateOf(false) }
     var showDailyReport by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
@@ -226,9 +252,13 @@ private fun TabletCashDrawerLayout(
 
     // Sheets
     val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    if (showOpenSheet) {
+        SinPonerseAlDia(viewModel)
+        AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    }
 
     if (showPayInSheet) {
+        SinPonerseAlDia(viewModel)
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
@@ -251,6 +281,7 @@ private fun TabletCashDrawerLayout(
     AvisoDeTurnoDeCaja(viewModel, drawerError)
 
     if (showCloseSheet) {
+        SinPonerseAlDia(viewModel)
         val expectedCents by viewModel.expectedAmountCents.collectAsState()
         val eventsForReport = viewModel.events.collectAsState().value
         CloseDrawerSheet(
@@ -299,6 +330,7 @@ private fun CorteDeCajaEnPantalla(
 ): Boolean {
     val fuente = remember(sessionId) { viewModel.corte(sessionId) }
     val corte = fuente.collectAsState(initial = null).value ?: return false
+    SinPonerseAlDia(viewModel)
     val caja = corte.caja
     // hz:nube0000:na12fc7f: sólo el desglose de ESTE corte; mientras no llega, «Consultando…» (nunca el del corte anterior).
     val llave = llaveDelCorte(caja)
@@ -351,6 +383,15 @@ private fun CorteDeCajaEnPantalla(
     return true
 }
 
+/** Mientras esto está en pantalla, la caja no se pone al día sola ([CashDrawerViewModel.seguirAlDia]). */
+@Composable
+private fun SinPonerseAlDia(viewModel: CashDrawerViewModel) {
+    DisposableEffect(Unit) {
+        viewModel.pausarAlDia()
+        onDispose { viewModel.seguirDespuesDeLaPausa() }
+    }
+}
+
 /** El diálogo de los avisos de Caja (errores y «Tu conteo no se guardó»), igual en los dos layouts y sobre el corte. */
 @Composable
 private fun AvisoDeTurnoDeCaja(viewModel: CashDrawerViewModel, aviso: String?) {
@@ -383,30 +424,33 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
     val hoja = (retiro as? RetiroUi.Hoja) ?: (retiro as? RetiroUi.PidiendoPin)?.hoja
     // La hoja sigue debajo del teclado del gerente: al cancelar vuelve con lo escrito.
     if (hoja != null) {
-        PayInOutSheet(
-            isPayIn = false,
-            ocupado = hoja.ocupado,
-            error = hoja.error,
-            conPin = hoja.conPin,
-            onConfirm = { amountCents, concepto ->
-                // 🔴 Sacar más efectivo del que hay deja la caja en NEGATIVO.
-                //
-                // Medido en la tablet: con $600 en caja se registró un egreso de
-                // $10,000 y el efectivo esperado quedó en -$9,400, sin un solo
-                // aviso. Un cero de más al teclear descuadra el corte del día y
-                // nadie se entera hasta contar el dinero.
-                //
-                // Se AVISA en vez de bloquear: el esperado puede ir corto si hay
-                // ventas en efectivo sin sincronizar, y un guard duro dejaría al
-                // cajero sin poder registrar un egreso legítimo.
-                if (!hoja.conPin && viewModel.puedeVerEsperado && amountCents > expectedAmountCents) { // sin permiso no hay aviso: sería un oráculo del esperado (Codex 3ª)
-                    masDeLoQueHay = amountCents to concepto.orEmpty()
-                } else {
-                    viewModel.confirmarRetiro(amountCents, concepto.orEmpty())
-                }
-            },
-            onDismiss = { viewModel.cerrarRetiro() },
-        )
+        // Lo tecleado es de ESTE retiro: si terminó mientras se giraba, el siguiente sale en blanco.
+        key(hoja.localId) {
+            PayInOutSheet(
+                isPayIn = false,
+                ocupado = hoja.ocupado,
+                error = hoja.error,
+                conPin = hoja.conPin,
+                onConfirm = { amountCents, concepto ->
+                    // 🔴 Sacar más efectivo del que hay deja la caja en NEGATIVO.
+                    //
+                    // Medido en la tablet: con $600 en caja se registró un egreso de
+                    // $10,000 y el efectivo esperado quedó en -$9,400, sin un solo
+                    // aviso. Un cero de más al teclear descuadra el corte del día y
+                    // nadie se entera hasta contar el dinero.
+                    //
+                    // Se AVISA en vez de bloquear: el esperado puede ir corto si hay
+                    // ventas en efectivo sin sincronizar, y un guard duro dejaría al
+                    // cajero sin poder registrar un egreso legítimo.
+                    if (!hoja.conPin && viewModel.puedeVerEsperado && amountCents > expectedAmountCents) { // sin permiso no hay aviso: sería un oráculo del esperado (Codex 3ª)
+                        masDeLoQueHay = amountCents to concepto.orEmpty()
+                    } else {
+                        viewModel.confirmarRetiro(amountCents, concepto.orEmpty())
+                    }
+                },
+                onDismiss = { viewModel.cerrarRetiro() },
+            )
+        }
     }
 
     masDeLoQueHay?.let { (amountCents, concepto) ->
@@ -509,9 +553,9 @@ private fun PhoneCashDrawerLayout(
     onDismiss: () -> Unit,
 ) {
     var showingSection by remember { mutableStateOf<CashDrawerSection?>(null) }
-    var showOpenSheet by remember { mutableStateOf(false) }
-    var showPayInSheet by remember { mutableStateOf(false) }
-    var showCloseSheet by remember { mutableStateOf(false) }
+    var showOpenSheet by rememberSaveable { mutableStateOf(false) }
+    var showPayInSheet by rememberSaveable { mutableStateOf(false) }
+    var showCloseSheet by rememberSaveable { mutableStateOf(false) }
     var showDailyReport by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
@@ -629,9 +673,13 @@ private fun PhoneCashDrawerLayout(
 
     // Sheets
     val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    if (showOpenSheet) {
+        SinPonerseAlDia(viewModel)
+        AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    }
 
     if (showPayInSheet) {
+        SinPonerseAlDia(viewModel)
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
@@ -654,6 +702,7 @@ private fun PhoneCashDrawerLayout(
     AvisoDeTurnoDeCaja(viewModel, drawerError)
 
     if (showCloseSheet) {
+        SinPonerseAlDia(viewModel)
         val expectedCents by viewModel.expectedAmountCents.collectAsState()
         val eventsForReport = viewModel.events.collectAsState().value
         CloseDrawerSheet(
@@ -789,6 +838,7 @@ private fun CurrentDrawerContent(
 
     val partialSession = session
     if (showPartialReport && partialSession != null) {
+        SinPonerseAlDia(viewModel)
         // hz:nube0000:na12fc7f: sólo el desglose de ESTE parcial; mientras no llega, «Consultando…».
         val corteParcial = llaveDelCorte(partialSession)
         val desgloses by viewModel.desgloses.collectAsState()
