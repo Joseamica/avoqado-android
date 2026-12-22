@@ -2167,6 +2167,27 @@ class KDSViewModelTest {
         job.cancelAndJoin()
     }
 
+    /** La red volvió (la tarjeta ya es la del SERVIDOR) y se fue otra vez: sigue diciendo «Llegó tarde» y se termina igual. */
+    @Test fun `P1 sin internet tambien termina la que llego tarde cuando su tarjeta ya es la del SERVIDOR`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1), Conteos(HELD = 1))
+        val job = launch { vm.mientrasSeVe() }
+        runCurrent()
+        coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(vm.comandas.value.single().copy(id = "k5")))
+        vm.refrescar(); runCurrent()
+        coEvery { repo.fetchOrders(any()) } returns sinInternet
+        vm.refrescar(); runCurrent()
+        val tarjeta = vm.comandas.value.single()
+        assertEquals("k5", tarjeta.id)
+        assertTrue(vm.sinConexion.value)
+
+        vm.terminarComanda(tarjeta); runCurrent()
+
+        assertEquals(listOf("Plato 0 START 1", "Plato 0 READY 1"), avances)
+        coVerify(exactly = 0) { repo.terminar(any(), any()) }
+        assertEquals("Listo. Queda 1 en espera de liberar.", vm.exito.value)
+        job.cancelAndJoin()
+    }
+
     /** Volvió internet con el diálogo abierto: la tarjeta ya es la del SERVIDOR. */
     @Test fun `si al confirmar la tarjeta ya es la del SERVIDOR no se aplica encima y se dice`() = runTest {
         val vm = conUnaTardia(Conteos(PENDING = 1))

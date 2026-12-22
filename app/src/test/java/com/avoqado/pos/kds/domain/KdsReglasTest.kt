@@ -385,7 +385,21 @@ class KdsReglasTest {
         assertEquals("sus avances van por la cola: nada que esperar", BotonTerminar.HABILITADO,
             boton(viva.tarde(0, 1).let { it.copy(items = it.items.map { i -> i.copy(pendingPreparation = true) }) }, sinRed = true))
         assertEquals("no pide que el SERVIDOR sepa terminar", BotonTerminar.HABILITADO, boton(viva.tarde(0), conTerminar.copy(finishVersion = 0)))
-        assertEquals("con internet la del SERVIDOR sigue igual", BotonTerminar.GRIS_SIN_RED, boton(viva.tarde(0).copy(id = "k1"), sinRed = true))
+    }
+
+    /** Visto en aparato: volvió internet, la copia del SERVIDOR tomó su lugar y la red se volvió a ir. El letrero sigue y el botón salía en gris. */
+    @Test fun `sin internet la que llego tarde se termina aunque ya sea la del SERVIDOR, y la que llego a tiempo espera la red`() {
+        val aTiempo = conTiempos(PreparationCounts(PENDING = 1), PreparationCounts(HELD = 1))
+        val tarde = aTiempo.tarde(0, 1)
+        fun KDSOrder.encolada() = copy(items = items.map { it.copy(pendingPreparation = true) })
+        assertEquals(BotonTerminar.HABILITADO, boton(tarde, sinRed = true))
+        assertEquals(BotonTerminar.HABILITADO, boton(tarde.encolada(), sinRed = true))
+        assertEquals(BotonTerminar.GRIS_SIN_RED, boton(aTiempo, sinRed = true))
+        assertEquals("sólo le falta lo que espera su tiempo: eso lo cierra el SERVIDOR", BotonTerminar.GRIS_SIN_RED,
+            boton(conTiempos(PreparationCounts(READY = 1), PreparationCounts(HELD = 1)).tarde(0, 1), sinRed = true))
+        assertEquals("con internet la termina el SERVIDOR, como siempre", BotonTerminar.GRIS_PENDIENTE, boton(tarde.encolada()))
+        assertTrue(seTerminaAqui(tarde, sinConexion = true))
+        assertFalse(seTerminaAqui(tarde, sinConexion = false))
     }
 
     @Test fun `en una tarjeta mezclada el boton sigue cuando ya solo falta lo que llego a tiempo`() {

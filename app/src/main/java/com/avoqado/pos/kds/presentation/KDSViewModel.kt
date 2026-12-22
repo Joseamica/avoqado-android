@@ -26,6 +26,7 @@ import com.avoqado.pos.kds.domain.avisoDeFallo
 import com.avoqado.pos.kds.domain.comoLlegoTarde
 import com.avoqado.pos.kds.domain.enEsperaDeLiberar
 import com.avoqado.pos.kds.domain.esLocal
+import com.avoqado.pos.kds.domain.seTerminaAqui
 import com.avoqado.pos.kds.domain.sinTerminadasEnCocina
 import com.avoqado.pos.kds.domain.esSinRed
 import com.avoqado.pos.kds.domain.estacionElegida
@@ -644,7 +645,7 @@ class KDSViewModel @Inject constructor(
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
         val filas = vista.items.filter { it.removedAt == null }.mapNotNull { preparationLine(vista, it) }
-        if (esLocal(id)) return terminarEnEsteAparato(vista, filas, venueId, repository)
+        if (seTerminaAqui(vista, _sinConexion.value)) return terminarEnEsteAparato(vista, filas, venueId, repository)
         // El diálogo pudo quedarse abierto al caerse la red: sólo con internet.
         if (_sinConexion.value) {
             _aviso.value = AvisoDeCocina(TextosDeCocina.TERMINAR_SIN_RED, esError = false)
@@ -717,8 +718,8 @@ class KDSViewModel @Inject constructor(
     }
 
     /**
-     * hz:74e85c6b:D2: la que llegó tarde por el WiFi no tiene id del SERVIDOR que terminar. Son los mismos toques de siempre, producto por
-     * producto, y van por la cola: lo pendiente a «Preparando» y lo que se prepara a «Listo». Lo retenido no se toca. Si uno no se puede, lo ya
+     * hz:74e85c6b:D2: la que llegó tarde ([seTerminaAqui]), sin el SERVIDOR. Son los mismos toques de siempre, producto por producto, y van
+     * por la cola: lo pendiente a «Preparando» y lo que se prepara a «Listo». Lo retenido no se toca. Si uno no se puede, lo ya
      * hecho queda y lo demás sigue en la tarjeta.
      */
     private fun terminarEnEsteAparato(vista: KDSOrder, filas: List<com.avoqado.pos.kds.domain.PreparationLine>, venueId: String,

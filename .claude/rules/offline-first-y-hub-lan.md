@@ -237,8 +237,9 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   anota en cuanto sale, no al terminar de insistir con las demás impresoras (hz:ffa5d034:D7: un reinicio en ese minuto repetía la hoja).
   Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo `NonCancellable`).
 - **Un solo reloj** (`ReplayDeEntregasKds.iniciar`: un tic al abrir y otro cada 10 s), en serie y en este orden: las pantallas
-  (`PantallasAlDia`), los avisos de lo que ya les llegó y, cada 6 tics (60 s), el papel que sigue debiéndose. Toma filas de un proceso
-  muerto o ya soltadas; una de este proceso sin soltar es de un despacho vivo y no se toca. Revalida la sucursal por fila.
+  (`PantallasAlDia`), los avisos de lo que ya les llegó y, cada 6 tics (~1 min), el papel que sigue debiéndose. Si a una estación le falta su
+  pantalla, el tic la busca hasta 3 s y le manda en ESE mismo tic (buscarla en uno y mandarle en el siguiente: 22 s medidos). Toma filas de un
+  proceso muerto o ya soltadas; una de este proceso sin soltar es de un despacho vivo y no se toca. Revalida la sucursal por fila.
 - 🔴 **La pantalla que se prende tarde se pone al día sola** (`PantallasAlDia`, hz:74e85c6b:D2), de lo más viejo a lo más nuevo, hasta 8 h:
   - Lo que viaja es lo que HOY sabe la caja (`KitchenPreparationRepository.paraPantalla`): cada producto con su estado y su revisión
     CONFIRMADOS, primero los avances de otros aparatos que el servidor no ha confirmado, y sin lo quitado de la cuenta. La de una cuenta
@@ -255,6 +256,8 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
     haberse hecho con el papel), y suena una vez por montón (10 s). Ésas, y sólo ésas, se pueden terminar enteras sin internet: son los
     mismos avances de siempre, producto por producto, sin tocar lo retenido. Al volver internet conserva su hora y su letrero (`comoLlegoTarde`).
   - Sin impresora, la caja dice «Su pantalla no contesta. En cuanto la prendan, la comanda le llega sola.» y el aviso se quita solo al llegar.
+    Al liberar un tiempo, igual (`PreparationDeliveryService`): se le sigue mandando hasta que su pantalla lo ENSEÑE; el acuse solo no basta,
+    porque un aparato guarda el avance de un producto que todavía no tiene.
 - **La pantalla** (`kds/data/ReceptorDeComandas` + `KdsTicketsLocalesStore`): el receptor vive SÓLO con el Tablero a la
   vista (se apaga en `ON_STOP`, al cambiar de estación y si la observación de lo guardado se cae). Guarda en
   `kds_tickets_locales` ANTES de acusar, y acusa sólo si el mismo receptor sigue enganchado con esa estación (la

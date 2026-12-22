@@ -135,18 +135,21 @@ fun enEsperaDeLiberar(comanda: KDSOrder): Int = comanda.items.sumOf { if (it.rem
 enum class BotonTerminar { OCULTO, GRIS_SIN_RED, GRIS_PENDIENTE, HABILITADO }
 
 /**
+ * hz:74e85c6b:D2: la que llegó tarde puede estar hecha con el papel, y sin internet cerrarla era producto por producto: se termina aquí mismo,
+ * con los avances de siempre (`KDSViewModel.terminarComanda`). Con internet, la que ya es del SERVIDOR la termina él. La que llegó a tiempo no.
+ */
+fun seTerminaAqui(comanda: KDSOrder, sinConexion: Boolean): Boolean = (sinConexion || esLocal(comanda.id)) &&
+    comanda.items.any { it.tardia } && comanda.items.any { it.porPreparar > 0 }
+
+/**
  * Se enseña en una comanda con tiempos del SERVIDOR (regla C: una `lan:` no tiene id que terminar), sin reparto por aceptar, con algo
  * vigente sin terminar, a quien puede marcar listo y si el SERVIDOR lo sabe hacer. En gris sin red, o si algo de la comanda espera
- * sincronizarse: así un avance encolado nunca se reproduce encima del «Terminar».
- *
- * hz:74e85c6b:D2: la excepción a la regla C es la `lan:` que llegó tarde. Puede estar hecha con el papel, y sin internet cerrarla era producto por
- * producto: ésa se termina aquí mismo, con los avances de siempre (`KDSViewModel.terminarComanda`). La que llegó a tiempo se queda igual.
+ * sincronizarse: así un avance encolado nunca se reproduce encima del «Terminar». La excepción es [seTerminaAqui].
  */
 fun botonTerminar(comanda: KDSOrder, capacidades: PreparationCapabilities, puedeMarcarListo: Boolean, sinConexion: Boolean): BotonTerminar {
-    if (esLocal(comanda.id)) return if (puedeMarcarListo && capacidades.enabled && comanda.items.any { it.tardia } && comanda.items.any { it.porPreparar > 0 })
-        BotonTerminar.HABILITADO else BotonTerminar.OCULTO
+    if (seTerminaAqui(comanda, sinConexion)) return if (puedeMarcarListo && capacidades.enabled) BotonTerminar.HABILITADO else BotonTerminar.OCULTO
     val algoSinTerminar = comanda.items.any { it.removedAt == null && (it.preparation?.unfinished ?: 0) > 0 }
-    if (comanda.preparationVersion != 1 || comanda.needsAcceptance || !algoSinTerminar ||
+    if (comanda.preparationVersion != 1 || esLocal(comanda.id) || comanda.needsAcceptance || !algoSinTerminar ||
         !puedeMarcarListo || !capacidades.enabled || capacidades.finishVersion < 1) return BotonTerminar.OCULTO
     if (sinConexion) return BotonTerminar.GRIS_SIN_RED
     if (comanda.items.any { it.pendingPreparation }) return BotonTerminar.GRIS_PENDIENTE
