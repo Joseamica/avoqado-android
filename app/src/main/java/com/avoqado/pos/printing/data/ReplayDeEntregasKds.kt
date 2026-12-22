@@ -33,9 +33,10 @@ private const val TAG = "ReplayDeEntregasKds"
  * no acusen salen en papel con su trabajo congelado y se marcan `FALLBACK_PRINTED`. Las de otro venue se quedan
  * (suspendidas), como en `ComandasPendientesStore`.
  *
- * Una fila se borra SÓLO cuando su destino ya se decidió (ronda 1): acusó, su papel salió, su estación no tiene
- * impresora, pasó la vigencia de 8 h, o es ilegible. Si el papel no sale, el trabajo va a la libreta (si su única ranura
- * está libre) y la fila se queda: la cierra el papel cuando por fin sale ([EntregaPorWifi.cerrarPorPapel]).
+ * Una fila se borra SÓLO cuando acusó, pasó la vigencia de 8 h, es ilegible, o es de un solo «Listo» y su papel salió. Con el papel
+ * decidido (salió, o su estación no tiene impresora) las demás se quedan sin él, para su pantalla ([papelDecidido], hz:74e85c6b:D2).
+ * Si el papel no sale, el trabajo va a la libreta (si su única ranura está libre) y la fila se queda: la cierra el papel cuando por
+ * fin sale ([EntregaPorWifi.cerrarPorPapel]).
  *
  * Ronda 2 (N2): corre con un RELOJ ([iniciar]) — una pasada al abrir y otra cada minuto, como `ReplayDeComandasPendientes`
  * — así que una impresora que se cae y regresa saca su papel sin reabrir la app. Cada pasada reintenta lo elegible; la
@@ -65,8 +66,8 @@ class ReplayDeEntregasKds @Inject constructor(
     @Volatile private var venueDelReloj: String? = null
 
     /**
-     * Paridad con iOS (ronda 1 de la Task 7): filas cuyo papel SALIÓ en este proceso pero no se pudieron borrar (disco).
-     * La siguiente pasada sólo reintenta BORRARLAS; sin esto, con el reloj de 60 s, sería un papel repetido por minuto
+     * Paridad con iOS (ronda 1 de la Task 7): filas cuyo papel SALIÓ en este proceso pero no se pudo anotar (disco).
+     * La siguiente pasada sólo reintenta ANOTARLO; sin esto, con el reloj de 60 s, sería un papel repetido por minuto
      * durante 8 h. Sólo se toca dentro de una pasada, bajo [candado]. ponytail: en memoria — si el proceso muere antes
      * de borrarla, la siguiente apertura la imprime UNA vez más (duplicado, nunca pérdida).
      */
@@ -155,15 +156,9 @@ class ReplayDeEntregasKds @Inject constructor(
     }
 
     private suspend fun reproducir(fila: EntregaKdsPendienteEntity, venueId: String, ahora: Long) {
-        if (fila.entregaId in yaSalieron) {
-            dao.borrar(fila.entregaId) // si vuelve a tronar, se queda en el conjunto y el siguiente tic insiste
-            yaSalieron.remove(fila.entregaId)
-            return
-        }
         // I4: una comanda de hace más de 8 h ya se resolvió (la cocina la preparó, alguien la cantó, el cliente se fue).
         // Imprimirla sola en la cocina manda comida que nadie pidió: se retira sin papel ni marca.
-        val preparation = KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 1
-        if (!preparation && ahora - fila.creadaEnMillis > VIGENCIA_MS) {
+        if (ahora - fila.creadaEnMillis > VIGENCIA_MS) {
             Log.w(TAG, "🗑️ ${fila.entregaId} tiene más de 8 h: se descarta sin imprimir")
             dao.borrar(fila.entregaId)
             return
@@ -175,6 +170,12 @@ class ReplayDeEntregasKds @Inject constructor(
             dao.borrar(fila.entregaId)
             return
         }
+        if (fila.entregaId in yaSalieron) {
+            dao.papelDecidido(fila, guardado, salio = true) // si vuelve a tronar, se queda en el conjunto y el siguiente tic insiste
+            yaSalieron.remove(fila.entregaId)
+            return
+        }
+        val preparation = mensaje.preparationVersion == 1
         // D28: su hoja ya salió (o se cantó) en este proceso aunque la base no lo diga (la escritura falló): sólo la pantalla.
         val trabajo = if (entregaPorWifi.papelYaSalio(guardado)) guardado.copy(planes = emptyList()) else guardado
         // La libreta ya tiene ESTE papel (se guardó cuando no salió): su reloj lo imprime y cierra la fila. Imprimirlo
@@ -194,12 +195,11 @@ class ReplayDeEntregasKds @Inject constructor(
             dao.borrar(fila.entregaId)
             return
         }
-        // A retained course is visible on KDS, but never becomes a preparation ticket on paper.
-        if (preparation && trabajo.planes.isEmpty()) return
+        if (trabajo.planes.isEmpty()) return // no debe papel (ya salió, no hay en qué, o espera su tiempo): sólo la espera su pantalla
         // nab17320 (nube, 17-nov; Codex r1–r4): las filas se leyeron AL EMPEZAR la pasada, y empujar otra fila o refrescar la config
-        // tarda segundos. Si en ese rato alguien la resolvió —«Ya la canté» suelta la libreta y borra su fila; o su papel salió por
+        // tarda segundos. Si en ese rato alguien la resolvió —«Ya la canté» suelta la libreta y le quita el papel; o su papel salió por
         // otro camino—, esta copia ya es vieja: imprimirla sacaba una comanda que la cocina ya tiene. Revisar e imprimir se hace con
-        // el TURNO que también toma el borrado de «Ya la canté» ([CandadoDeCierres]): el cierre no puede terminar en medio.
+        // el TURNO que también toma el cierre de «Ya la canté» ([CandadoDeCierres]): no puede terminar en medio.
         candadoDeCierres.turno.withLock { decidirPapel(fila, venueId) }
     }
 
@@ -227,18 +227,17 @@ class ReplayDeEntregasKds @Inject constructor(
                 // papel), y la marca esconde el folio ENTERO: sale en papel sin marca (duplicado, nunca pérdida).
                 if (!fila.sourceKey.startsWith("round:")) marcar(venueId, fila.sourceKey, fila.stationId, trabajo.orderNumber)
                 try {
-                    dao.borrar(fila.entregaId)
+                    dao.papelDecidido(fila, trabajo, salio = true)
                 } catch (e: Throwable) {
-                    yaSalieron += fila.entregaId // el papel ya salió: el siguiente tic sólo reintenta borrarla
+                    yaSalieron += fila.entregaId // el papel ya salió: el siguiente tic sólo reintenta anotarlo
                     throw e
                 }
             }
             is EstadoDeComanda.NoSalio -> when {
-                // Sin ninguna impresora: no hay papel que reintentar (reenviarlo no le inventa una). Decidida, sin marca;
-                // su pantalla la verá cuando el servidor tenga la venta (N5: aceptado, y se deja rastro).
+                // Sin ninguna impresora: no hay papel que reintentar (reenviarlo no le inventa una). Sin marca, y se queda para su pantalla.
                 estado.trabajo == null -> {
-                    Log.w(TAG, "🧾 ${fila.entregaId}: su estación no tiene impresora — se da por decidida y se borra")
-                    dao.borrar(fila.entregaId)
+                    Log.w(TAG, "🧾 ${fila.entregaId}: su estación no tiene impresora — se queda sin papel, para su pantalla")
+                    dao.papelDecidido(fila, trabajo, salio = false)
                 }
                 // 🔴 Sin papel no se marca (escondería una comanda que nadie vio). Sólo se guarda en la libreta si está
                 // libre (M4); si no, la fila se queda y este replay insiste por su cuenta. (D1: la libreta ya es una

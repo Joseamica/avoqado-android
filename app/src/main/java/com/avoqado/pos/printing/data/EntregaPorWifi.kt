@@ -36,6 +36,19 @@ internal fun entregaIdDe(sourceKey: String, planes: List<TicketPlan>): String =
     sourceKey + "|" + planes.flatMap { p -> p.lines.flatMap { it.orderItemIds } }.sorted().joinToString(",")
 
 /**
+ * hz:74e85c6b:D2: papel y pantalla son DOS obligaciones. Decidido el papel, la fila se queda sin él (`planes` vacíos, soltada) para la
+ * pantalla que todavía no la recibe. Aquí sólo termina la de un solo «Listo» cuya hoja SALIÓ: su marca la esconde de la cocina.
+ */
+internal suspend fun EntregasKdsPendientesDao.papelDecidido(fila: EntregaKdsPendienteEntity, trabajo: TrabajoPendiente, salio: Boolean) {
+    if (salio && KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion != 1) {
+        borrar(fila.entregaId)
+    } else {
+        val sinPapel = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = emptyList()))
+        soltarConTrabajo(fila.entregaId, sinPapel, System.currentTimeMillis())
+    }
+}
+
+/**
  * Etapa 3 del KDS (3.5, D5/D7) — la caja le empuja las comandas a las pantallas del local: GUARDA primero (las que
  * tienen trabajo de respaldo), empuja todas en paralelo con el presupuesto del cliente (≤ 1.5 s en total) y devuelve
  * qué estaciones acusaron. Basta UN acuse por estación. Sin pantalla para una estación se re-resuelve lo conocido y se
@@ -53,8 +66,13 @@ class EntregaPorWifi @Inject constructor(
 
     val deviceId: String get() = transporte.deviceId
 
-    suspend fun entregar(entregas: List<EntregaKds>, ahora: Long = System.currentTimeMillis()): Set<String> {
-        guardar(entregas, ahora)
+    suspend fun entregar(
+        entregas: List<EntregaKds>,
+        ahora: Long = System.currentTimeMillis(),
+        /** Las que la ronda ya dejó en disco ([guardar]): escribirlas otra vez reviviría la que una cancelación acaba de borrar. */
+        yaGuardadas: Set<String> = emptySet(),
+    ): Set<String> {
+        guardar(entregas.filterNot { it.entregaId in yaGuardadas }, ahora)
         val acusadas = coroutineScope {
             entregas.map { e -> async { if (empujar(e.mensaje)) e.mensaje.stationId else null } }.awaitAll()
         }.filterNotNull().toSet()
@@ -69,22 +87,28 @@ class EntregaPorWifi @Inject constructor(
      * 🔴 ANTES de tocar la red (`todo-funciona-sin-red.md`, pregunta 2): si el proceso muere después, al abrir se reintenta
      * o sale en papel. Sólo las que llevan trabajo de respaldo. [entregar] lo hace solo; una ronda con cursos lo hace para
      * TODOS antes del primer empuje (revisión final, I3). Guardar la misma entrega otra vez la refresca (`REPLACE`).
+     *
+     * @return los `entregaId` que de verdad quedaron en disco.
      */
-    suspend fun guardar(entregas: List<EntregaKds>, ahora: Long = System.currentTimeMillis()) {
+    suspend fun guardar(entregas: List<EntregaKds>, ahora: Long = System.currentTimeMillis()): Set<String> {
+        val enDisco = mutableSetOf<String>()
         for (e in entregas) {
             val trabajo = e.trabajoDeRespaldo ?: continue
+            val id = requireNotNull(e.entregaId)
             sinTumbar("No se pudo guardar la entrega ${e.mensaje.sourceKey}") {
                 dao.guardar(
                     EntregaKdsPendienteEntity(
-                        entregaId = requireNotNull(e.entregaId),
+                        entregaId = id,
                         sourceKey = e.mensaje.sourceKey, venueId = e.mensaje.venueId, stationId = e.mensaje.stationId,
                         mensajeJson = KdsLanProtocol.encode(e.mensaje),
                         trabajoJson = json.encodeToString(TrabajoPendiente.serializer(), trabajo),
                         creadaEnMillis = ahora,
                     ),
                 )
+                enDisco += id
             }
         }
+        return enDisco
     }
 
     /**
@@ -116,7 +140,7 @@ class EntregaPorWifi @Inject constructor(
         return coroutineScope { pantallas.map { p -> async { cliente.entregar(p, mensaje, presupuesto) } }.awaitAll() }.any { it }
     }
 
-    /** Las filas de ESTE despacho ya se decidieron (el papel salió, o se decidió que no hacía falta): se borran. */
+    /** Las filas de un solo «Listo» cuya hoja ya salió en ESTE despacho: se borran (las de por producto, [quitarPapel]). */
     suspend fun cerrar(entregas: List<EntregaKds>) {
         for (e in entregas) borrar(e)
     }
@@ -139,8 +163,8 @@ class EntregaPorWifi @Inject constructor(
 
     /**
      * Ronda 1 (I2): el papel de respaldo que sale DESPUÉS del despacho («Volver a imprimir», el reloj de la libreta, el
-     * replay) cierra SU fila. El trabajo no lleva el folio, así que se reconoce por venue + orden + plan EXACTO: dos rondas
-     * de la misma mesa comparten orden y estación pero no renglones, y no se confunden.
+     * replay) cierra SU fila ([papelDecidido]). El trabajo no lleva el folio, así que se reconoce por venue + orden + plan EXACTO: dos
+     * rondas de la misma mesa comparten orden y estación pero no renglones, y no se confunden.
      */
     /**
      * @return `true` si la base TROPEZÓ (no dejó leer o borrar): nab17320, «Ya la canté» reintenta y sigue cubriendo esas filas
@@ -153,7 +177,7 @@ class EntregaPorWifi @Inject constructor(
             for (fila in dao.delVenue(venueId)) {
                 val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() ?: continue
                 if (trabajo.orderNumber == orderNumber && trabajo.planes.isNotEmpty() && trabajo.planes.all { it in planes }) {
-                    dao.borrar(fila.entregaId)
+                    dao.papelDecidido(fila, trabajo, salio = true)
                 }
             }
             cerrado = true
@@ -166,6 +190,7 @@ class EntregaPorWifi @Inject constructor(
      * («Ya la canté»): sus filas pendientes se quedan SIN papel (`planes` vacíos; su hora de creación no cambia), sólo para
      * entregarle la tarjeta a la pantalla. Hasta entonces la fila conserva su papel, que rescata la hoja si la libreta no llega a
      * imprimirla. Una fila pierde su papel sólo si TODOS sus renglones están entre los que salieron en su estación.
+     * hz:74e85c6b:D2: lo mismo al salir en vivo una de por producto, y cuando su estación no tiene en qué imprimirla.
      *
      * Se anota también en memoria ([papelYaSalio]) ANTES de escribir: cubre al replay que leyó la fila antes de este cambio y a
      * una escritura que falla. Sólo las últimas [TOPE_DE_PAPELES] (sale la más vieja); si la app muere sin que la base se
@@ -186,8 +211,7 @@ class EntregaPorWifi @Inject constructor(
                 val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() ?: continue
                 if (!papel.cubre(trabajo)) continue
                 anotar(papel)
-                val sinPapel = json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = emptyList()))
-                dao.soltarConTrabajo(fila.entregaId, sinPapel, System.currentTimeMillis())
+                dao.papelDecidido(fila, trabajo, salio = false)
             }
             hecho = true
         }

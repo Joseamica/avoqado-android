@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.data
 
 import com.avoqado.pos.core.data.lan.ClienteDeComandas
 import com.avoqado.pos.core.data.lan.KdsComanda
+import com.avoqado.pos.core.data.lan.KdsLanProtocol
 import com.avoqado.pos.core.data.lan.LanPeer
 import com.avoqado.pos.core.data.lan.RachaSinAcuse
 import com.avoqado.pos.core.data.lan.TransporteLan
@@ -180,6 +181,52 @@ class EntregaPorWifiTest {
         coEvery { cliente.entregar(otra, any(), any()) } coAnswers { puerta.complete(Unit); true }
 
         assertEquals(setOf("st_barra"), entrega.entregar(listOf(EntregaKds(mensaje("st_barra"), trabajo))))
+    }
+
+    // MARK: - hz:74e85c6b:D2: papel y pantalla son dos obligaciones
+
+    /**
+     * Lo que la ronda guardó por adelantado no se escribe otra vez: si entre tanto cancelaron la cuenta, su copia ya no está, y el
+     * segundo guardado (`REPLACE`) la revivía (Codex plan r1 #3). Lo que no se pudo guardar antes, sí.
+     */
+    @Test
+    fun `P1 guardar dice cuales quedaron en disco y entregar no reescribe las que ya estaban`() = runTest {
+        val barra = EntregaKds(mensaje("st_barra"), trabajo)
+        val postres = EntregaKds(mensaje("st_postres"), trabajo)
+        val escritas = mutableListOf<String>()
+        var discoLleno = true
+        coEvery { dao.guardar(any()) } coAnswers {
+            val fila = firstArg<EntregaKdsPendienteEntity>()
+            if (discoLleno && fila.stationId == "st_postres") throw IllegalStateException("disco lleno")
+            escritas += fila.stationId
+        }
+        coEvery { cliente.entregar(any(), any(), any()) } returns false
+
+        val enDisco = entrega.guardar(listOf(barra, postres, EntregaKds(mensaje("st_cocina"), null)))
+        assertEquals(setOf("sale:ext-1:st_barra|"), enDisco)
+        discoLleno = false
+        entrega.entregar(listOf(barra, postres), yaGuardadas = enDisco)
+
+        assertEquals("Barra una vez, Postres en el segundo intento", listOf("st_barra", "st_postres"), escritas)
+    }
+
+    private val planDeBarra = TicketPlan("st_barra", false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, listOf("oi_2"))))
+    private fun porProducto(m: KdsComanda) = m.copy(preparationVersion = 1)
+
+    /** El papel que sale después (la libreta, «Volver a imprimir») deja lo mismo que el que sale en vivo. */
+    @Test
+    fun `P1 cerrarPorPapel deja sin papel la de por producto y borra la de un solo Listo`() = runTest {
+        fun fila(id: String, m: KdsComanda) = EntregaKdsPendienteEntity(
+            entregaId = id, sourceKey = m.sourceKey, venueId = "venue-1", stationId = "st_barra", mensajeJson = KdsLanProtocol.encode(m),
+            trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = listOf(planDeBarra))), creadaEnMillis = 1,
+        )
+        coEvery { dao.delVenue("venue-1") } returns listOf(fila("v0", mensaje("st_barra")), fila("v1", porProducto(mensaje("st_barra"))))
+
+        assertEquals(false, entrega.cerrarPorPapel("venue-1", "1234", listOf(planDeBarra)))
+
+        coVerify(exactly = 1) { dao.borrar("v0") }
+        coVerify(exactly = 1) { dao.borrar(any()) }
+        coVerify(exactly = 1) { dao.soltarConTrabajo("v1", match { Json.decodeFromString(TrabajoPendiente.serializer(), it).planes.isEmpty() }, any()) }
     }
 
     /** Sólo las guardadas tienen fila: la de impresora + pantalla (sin trabajo de respaldo) nunca se escribió. */

@@ -1017,9 +1017,9 @@ class ComandaDispatcherTest {
         coVerify(exactly = 1) { entrega.soltar(match { l -> l.map { it.mensaje.sourceKey } == listOf("sale:ext-1:st_postres") }, any()) }
     }
 
-    /** Decidida: sin impresora no hay papel que reintentar (reenviarla no le inventa una); su pantalla la verá por el servidor. */
+    /** Sin impresora no hay papel que reintentar (reenviarla no le inventa una); su copia se queda para su pantalla (hz:74e85c6b:D2). */
     @Test
-    fun `una estacion solo pantalla sin ninguna impresora a la mano se da por decidida y su fila se borra`() = runTest {
+    fun `P1 una estacion solo pantalla sin ninguna impresora a la mano deja su fila sin papel, para su pantalla`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns conBarraSoloPantalla
         // Como `ComandaPrinter`: lo saltado va por nombre Y por plan.
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
@@ -1028,15 +1028,14 @@ class ComandaDispatcherTest {
                 skippedStations = listOf("Barra"), skippedPlans = firstArg(), failedPlans = emptyList(),
             )
         }
-        val cerradas = slot<List<EntregaKds>>()
-        coEvery { entrega.cerrar(capture(cerradas)) } returns Unit
 
         despachadorConCola().dispatch(
             venueId = "venue-1", lines = listOf(cafe), orderNumber = "1234", orderType = "En tienda",
             servidorLaTiene = true, origenDelFolio = "sale:ext-1",
         )
 
-        assertEquals(listOf("sale:ext-1:st_barra"), cerradas.captured.map { it.mensaje.sourceKey })
+        coVerify(exactly = 1) { entrega.quitarPapel("venue-1", "1234", match { p -> p.map { it.stationId } == listOf("st_barra") }) }
+        coVerify(exactly = 0) { entrega.cerrar(any()) }
     }
 
     /** Ninguna impresora a la mano: TODOS los planes se saltan (con su plan, como `ComandaPrinter`), con estos nombres. */
@@ -1278,8 +1277,11 @@ class ComandaDispatcherTest {
     /** La tabla de entregas en memoria. Como Room, lanza si el contexto ya está cancelado (sin `NonCancellable` no escribe). */
     private class EntregasEnMemoria : EntregasKdsPendientesDao {
         val filas = java.util.concurrent.ConcurrentHashMap<String, EntregaKdsPendienteEntity>()
+        /** hz:74e85c6b:D2: cuántos guardados siguen fallando (disco lleno). */
+        var fallanLosProximos = 0
         override suspend fun guardar(fila: EntregaKdsPendienteEntity) {
             currentCoroutineContext().ensureActive()
+            if (fallanLosProximos > 0) { fallanLosProximos--; throw IllegalStateException("disco lleno") }
             filas[fila.entregaId] = fila
         }
         /** D28 (Codex código r3): la base no deja leer la lista (así cada `quitarPapel` se anota en memoria). */
@@ -2061,7 +2063,7 @@ class ComandaDispatcherTest {
         cocina.tic()
 
         assertEquals("una hoja de RESPALDO de Barra", listOf("st_barra" to true), cocina.hojas)
-        assertTrue(cocina.tabla.filas.isEmpty())
+        assertEquals("hz:74e85c6b:D2: por producto, la copia se queda sin papel para su pantalla", listOf(false), cocina.filasConPapel())
     }
 
     // MARK: - hz:ffa5d034:D7: la hoja de Barra ya salió y la caja se reinicia mientras insiste con Postres
@@ -2130,7 +2132,7 @@ class ComandaDispatcherTest {
         assertEquals("sólo Postres, una por tiempo", listOf("st_postres" to false, "st_postres" to false), despues.hojas)
     }
 
-    /** Barra tiene impresora Y pantalla. El reinicio deja lo mismo que terminar el despacho sin reinicio: su papel salió, su fila se cerró. */
+    /** Barra tiene impresora Y pantalla. El reinicio deja lo mismo que terminar el despacho sin reinicio: su papel salió, y su fila espera a la pantalla. */
     @Test
     fun `P1 D7 impresora y pantalla - tras el reinicio Barra no repite su hoja`() {
         val despues = reinicioMientrasInsisteConPostres(listOf(cafePorProducto, pastel), config = barraConImpresoraYPantalla.conPostres())
@@ -2143,7 +2145,7 @@ class ComandaDispatcherTest {
         }
 
         assertEquals("sólo Postres, que es la que faltaba", listOf("st_postres" to false), despues.hojas)
-        assertTrue("como al terminar el despacho", despues.tabla.filas.isEmpty())
+        assertEquals("como al terminar el despacho: sin papel, para su pantalla", listOf(false), despues.filasConPapel())
     }
 
     /** Si fue Barra la que no salió, el reinicio la sigue debiendo: cerrar antes nunca puede perder papel. */
@@ -2291,6 +2293,99 @@ class ComandaDispatcherTest {
         cocina.pantallaContesta = true
         cocina.tic()
         assertTrue("la tarjeta llegó a la pantalla", cocina.tabla.filas.isEmpty())
+    }
+
+    // MARK: - hz:74e85c6b:D2: papel y pantalla son dos obligaciones; la copia vive hasta que su pantalla la recibe
+
+    private fun enMesa(vararg lineas: RoutableItem) = listOf(ComandaDispatcher.Pedido(lineas.toList(), "Mesa 5", etiquetaPantalla = "Mesa 5", omitirSinComanda = true))
+    private fun EntregasEnMemoria.todasSoltadas() = filas.values.all { it.soltadaEnMillis != null }
+    private val retenido = com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("mains", "Principales", "STANDARD", preparationVersion = 1)
+
+    /** El caso reportado: la impresora de Barra sacó su hoja y su pantalla estaba apagada. Antes, la copia se borraba con el papel. */
+    @Test
+    fun `P1 por producto la hoja que salio deja su copia sin papel, y la de un solo Listo la borra`() {
+        for ((config, deRespaldo) in listOf(barraConImpresoraYPantalla to false, conBarraSoloPantalla to true)) {
+            val cocina = CocinaDelEnsayo(config)
+            cocina.impresoraPrendida = true
+            cocina.despacharRonda(enMesa(cafePorProducto))
+            assertEquals(listOf("st_barra" to deRespaldo), cocina.hojas)
+            assertEquals("respaldo=$deRespaldo: sin papel, para su pantalla", listOf(false), cocina.filasConPapel())
+            assertTrue(cocina.tabla.todasSoltadas())
+        }
+        val v0 = CocinaDelEnsayo(conBarraSoloPantalla)
+        v0.impresoraPrendida = true
+        v0.despacharRonda(enMesa(cafe))
+        assertEquals(listOf("st_barra" to true), v0.hojas)
+        assertTrue(v0.tabla.filas.isEmpty())
+    }
+
+    @Test
+    fun `P1 sin ninguna impresora la copia se queda sin papel, de un solo Listo y por producto`() {
+        conImpresoras()
+        for (linea in listOf(cafe, cafePorProducto)) {
+            val cocina = CocinaDelEnsayo(conBarraSoloPantalla)
+            cocina.impresoraPrendida = true
+            cocina.sinImpresora = setOf("st_barra")
+            cocina.sinCaja = true
+            cocina.despacharRonda(enMesa(linea))
+            assertEquals(listOf(false), cocina.filasConPapel())
+            assertTrue(cocina.tabla.todasSoltadas())
+            cocina.sinCaja = false // ya hay en qué: una copia sin papel no se imprime tarde, sólo la espera su pantalla
+            runBlocking { cocina.tic() }
+            assertEquals(emptyList<Pair<String?, Boolean>>(), cocina.hojas)
+            assertEquals(1, cocina.tabla.filas.size)
+        }
+    }
+
+    /** Lo que espera su tiempo no lleva papel. Al salir la hoja de Barra, la copia de Postres se borraba por «ya decidida». */
+    @Test
+    fun `P1 lo que espera su tiempo conserva su copia aunque salga la hoja de otra estacion`() {
+        every { transporteLan.pantallasDe("st_postres") } returns listOf(pantallaBarra)
+        val postres = StationInfo(id = "st_postres", name = "Postres", printerId = "pr_3", active = true, hasKitchenDisplay = true)
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla.copy(
+            stations = barraConImpresoraYPantalla.stations + postres,
+            productOverrides = barraConImpresoraYPantalla.productOverrides + ProductOverride(productId = "prod_postre", printStationId = "st_postres"),
+        ))
+        cocina.impresoraPrendida = true
+        cocina.despacharRonda(enMesa(cafePorProducto, pastel.copy(serviceCourse = retenido)))
+        assertEquals(listOf("st_barra" to false), cocina.hojas)
+        assertEquals(setOf("round:rk:st_barra|oi_2", "round:rk:st_postres|oi_5"), cocina.tabla.filas.keys.toSet())
+    }
+
+    /** Puros tiempos retenidos: no hay papel que decidir y el despacho regresaba sin soltar la copia; quedaba «en curso» hasta reiniciar. */
+    @Test
+    fun `P1 una venta de puros tiempos retenidos sin acuse suelta su copia`() = runTest {
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+        assertNull(cocina.despachador.dispatch(
+            venueId = "venue-1", lines = listOf(cafe.copy(serviceCourse = retenido)), orderNumber = "1234", orderType = "En tienda",
+            servidorLaTiene = true, origenDelFolio = "sale:ext-1",
+        ))
+        assertEquals(1, cocina.tabla.filas.size)
+        assertTrue(cocina.tabla.todasSoltadas())
+    }
+
+    /** Codex plan r1 #3: mientras se espera al recibo cancelan la cuenta y su copia se borra. El despacho no la vuelve a escribir. */
+    @Test
+    fun `P1 una copia borrada mientras se despacha no se vuelve a crear`() = runTest {
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+        cocina.despachador.fondo = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler))
+        val recibo = kotlinx.coroutines.Job()
+        val job = cocina.despachador.despacharEnFondo(
+            "venue-1", "1234", enMesa(cafe.copy(serviceCourse = retenido)), servidorLaTiene = true, origenDelFolio = "round:rk", despuesDe = recibo,
+        )
+        assertEquals(1, cocina.tabla.filas.size)
+        cocina.tabla.filas.clear()
+        recibo.complete()
+        job.join()
+        assertTrue(cocina.tabla.filas.isEmpty())
+    }
+
+    @Test
+    fun `P1 si no se pudo guardar por adelantado, el despacho la guarda`() {
+        val cocina = CocinaDelEnsayo(barraConImpresoraYPantalla)
+        cocina.tabla.fallanLosProximos = 1
+        cocina.despacharRonda(enMesa(cafe.copy(serviceCourse = retenido)))
+        assertEquals(setOf("round:rk:st_barra|oi_2"), cocina.tabla.filas.keys.toSet())
     }
 
     private val pastelPorProducto = RoutableItem(orderItemId = "oi_3", productId = "prod_postre", categoryId = null, productName = "Pastel",

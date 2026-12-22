@@ -267,12 +267,12 @@ class ComandasPendientesStoreTest {
     // MARK: - Etapa 3 del KDS (3.5), ronda 3 de la Task 6 (I2 de la revisión de la Task 7)
 
     /**
-     * «Ya la canté»: una PERSONA resolvió la comanda. Además de soltar la libreta, se cierran las entregas por WiFi de ESE
-     * papel de respaldo (venue + orden + plan exacto): si no, el reloj del replay la imprimiría sola en el siguiente tic o
-     * en la próxima apertura — el duplicado que esta libreta existe para evitar.
+     * «Ya la canté»: una PERSONA resolvió el PAPEL de la comanda. Además de soltar la libreta, sus entregas por WiFi se quedan sin papel:
+     * si no, el reloj del replay la imprimiría sola en el siguiente tic o en la próxima apertura — el duplicado que esta libreta
+     * existe para evitar. hz:74e85c6b:D2: su pantalla todavía no la tiene; la copia sigue para ella, sea de respaldo o propia.
      */
     @Test
-    fun `P1 ya la cante suelta la libreta y cierra las entregas del respaldo de ESA comanda`() = runBlocking {
+    fun `P1 ya la cante suelta la libreta y deja sin papel las copias de respaldo y las propias de ESA comanda`() = runBlocking {
         val entrega = mockk<EntregaPorWifi>(relaxed = true)
         val planCocina = TicketPlan("st_cocina", false, listOf(ConsolidatedLine("Taco", 1, emptyList(), null, listOf("oi_9"))))
         val conRespaldo = fallo.copy(
@@ -288,10 +288,8 @@ class ComandasPendientesStoreTest {
         store.yaLaCante()?.join()
 
         assertNull(store.pendiente.value)
-        // Sólo el plan de la estación de RESPALDO se borra.
-        coVerify(exactly = 1) { entrega.cerrarPorPapel("venue-1", "ORD-42", listOf(plan)) }
-        // D28: la de estación con impresora propia sólo pierde su papel (su pantalla aún puede esperarla).
-        coVerify(exactly = 1) { entrega.quitarPapel("venue-1", "ORD-42", listOf(planCocina)) }
+        coVerify(exactly = 1) { entrega.quitarPapel("venue-1", "ORD-42", listOf(plan, planCocina)) }
+        coVerify(exactly = 0) { entrega.cerrarPorPapel(any(), any(), any()) }
     }
 
     /**
@@ -303,7 +301,7 @@ class ComandasPendientesStoreTest {
     fun `P1 ya la cante dice que se esta cerrando hasta que el borrado de sus filas termina`() = runBlocking {
         val entrega = mockk<EntregaPorWifi>(relaxed = true)
         val compuerta = kotlinx.coroutines.CompletableDeferred<Unit>()
-        coEvery { entrega.cerrarPorPapel(any(), any(), any()) } coAnswers { compuerta.await(); false } // false = cerró (true = la base tropezó)
+        coEvery { entrega.quitarPapel(any(), any(), any()) } coAnswers { compuerta.await(); false } // false = cerró (true = la base tropezó)
         val conRespaldo = fallo.copy(
             trabajo = fallo.trabajo!!.copy(config = KitchenDeliveryPolicy.conRespaldo(config, listOf("st_barra"))),
         )
@@ -329,7 +327,7 @@ class ComandasPendientesStoreTest {
         val segundo = kotlinx.coroutines.CompletableDeferred<Unit>()
         var llamadas = 0
         // Tropieza; el segundo intento espera a la prueba (Codex r4: sin compuerta, la aserción intermedia dependía del reloj real).
-        coEvery { entrega.cerrarPorPapel(any(), any(), any()) } coAnswers { if (++llamadas == 1) true else { segundo.await(); false } }
+        coEvery { entrega.quitarPapel(any(), any(), any()) } coAnswers { if (++llamadas == 1) true else { segundo.await(); false } }
         val conRespaldo = fallo.copy(
             trabajo = fallo.trabajo!!.copy(config = KitchenDeliveryPolicy.conRespaldo(config, listOf("st_barra"))),
         )
@@ -342,7 +340,7 @@ class ComandasPendientesStoreTest {
         assertTrue(store.seEstaCerrando(delReplay))
         segundo.complete(Unit); cierre.join()
 
-        coVerify(exactly = 2) { entrega.cerrarPorPapel("venue-1", "ORD-42", listOf(plan)) }
+        coVerify(exactly = 2) { entrega.quitarPapel("venue-1", "ORD-42", listOf(plan)) }
         assertFalse(store.seEstaCerrando(delReplay))
     }
 
@@ -360,6 +358,7 @@ class ComandasPendientesStoreTest {
         store.limpiar()
 
         coVerify(exactly = 0) { entrega.cerrarPorPapel(any(), any(), any()) }
+        coVerify(exactly = 0) { entrega.quitarPapel(any(), any(), any()) }
     }
 
     // MARK: - D1 (hz:033d44ca:D1, 16-nov-2026): la libreta guarda TODAS las comandas que no salieron, no sólo la última

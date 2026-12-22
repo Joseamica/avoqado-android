@@ -211,16 +211,58 @@ class ReplayDeEntregasKdsTest {
         coVerify(exactly = 1) { pendientes.guardar(noSalio, any()) }
     }
 
-    /** Sin ninguna impresora no hay papel que reintentar: decidida, igual que en el despacho. */
+    /** La misma [fila], de una comanda con preparación por producto. */
+    private fun EntregaKdsPendienteEntity.porProducto() =
+        copy(mensajeJson = KdsLanProtocol.encode(KdsLanProtocol.decodeComanda(mensajeJson)!!.copy(preparationVersion = 1)))
+    private fun sinPlanes(trabajoJson: String) = Json.decodeFromString(TrabajoPendiente.serializer(), trabajoJson).planes.isEmpty()
+
+    /** Sin ninguna impresora no hay papel que reintentar, pero su pantalla todavía no la recibe: se queda para ella (hz:74e85c6b:D2). */
     @Test
-    fun `una estacion sin impresora se da por decidida - se borra sin marca`() = runTest {
-        coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:vieja:st_barra", 0))
+    fun `P1 una estacion sin impresora se queda sin papel, esperando a su pantalla`() = runTest {
+        coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:vieja:st_barra", 0), fila("sale:producto:st_barra", 0).porProducto())
+        coEvery { entregaPorWifi.empujar(any(), any()) } returns false
         coEvery { despachador.reintentar(any(), any(), false, canceladas = any()) } returns EstadoDeComanda.NoSalio(listOf("Barra"), "sin impresora", "1234", trabajo = null)
 
         replay.reproducirAlAbrir("venue-1", ahora = 20 * 60_000)
 
         coVerify(exactly = 0) { cola.enqueue(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 1) { dao.borrar("sale:vieja:st_barra|") }
+        coVerify(exactly = 0) { dao.borrar(any()) }
+        for (folio in listOf("sale:vieja:st_barra|", "sale:producto:st_barra|")) coVerify(exactly = 1) { dao.soltarConTrabajo(folio, match(::sinPlanes), any()) }
+    }
+
+    /** Su papel salió: la de por producto se queda para su pantalla, sin papel. */
+    @Test
+    fun `P1 la hoja de una comanda por producto salio y su copia sigue, sin papel, para su pantalla`() = runTest {
+        coEvery { dao.delVenue("venue-1") } returns listOf(fila("round:rk:st_barra", 0).porProducto())
+        coEvery { entregaPorWifi.empujar(any(), any()) } returns false
+        coEvery { despachador.reintentar(any(), any(), false, canceladas = any()) } returns EstadoDeComanda.Salio
+
+        replay.reproducirAlAbrir("venue-1", ahora = 20 * 60_000)
+
+        coVerify(exactly = 0) { dao.borrar(any()) }
+        coVerify(exactly = 1) { dao.soltarConTrabajo("round:rk:st_barra|", match(::sinPlanes), any()) }
+    }
+
+    /** Salió pero la base no dejó anotarlo: el siguiente tic sólo reintenta anotarlo, como con la que se borra. */
+    @Test
+    fun `P1 por producto, si la base no deja quitar el papel que ya salio no se imprime otra vez`() = runTest {
+        val laFila = fila("round:rk:st_barra", 0).porProducto()
+        var enTabla = laFila
+        coEvery { dao.delVenue("venue-1") } answers { listOf(enTabla) }
+        coEvery { dao.porId(any()) } answers { enTabla }
+        coEvery { entregaPorWifi.empujar(any(), any()) } returns false
+        coEvery { despachador.reintentar(any(), any(), false, canceladas = any()) } returns EstadoDeComanda.Salio
+        var intentos = 0
+        coEvery { dao.soltarConTrabajo("round:rk:st_barra|", any(), any()) } coAnswers {
+            if (++intentos <= 2) throw IllegalStateException("disco lleno")
+            enTabla = enTabla.copy(trabajoJson = secondArg()); 1
+        }
+
+        repeat(4) { tic -> replay.reproducirAlAbrir("venue-1", ahora = (20L + tic) * 60_000) }
+
+        coVerify(exactly = 1) { despachador.reintentar(any(), any(), any(), canceladas = any()) }
+        assertEquals(3, intentos)
+        coVerify(exactly = 0) { dao.borrar(any()) }
     }
 
     @Test
@@ -335,11 +377,14 @@ class ReplayDeEntregasKdsTest {
 
     /** I4: la comanda de ayer ya se resolvió; imprimirla sola en la cocina manda comida que nadie pidió (vigencia de la libreta). */
     @Test
-    fun `P1 una entrega de mas de 8 h no se imprime ni se empuja - se borra`() = runTest {
+    fun `P1 una entrega de mas de 8 h no se imprime ni se empuja - se borra, tambien la de por producto`() = runTest {
         val ahora = 10L * 60 * 60 * 1_000
-        coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:ayer:st_barra", ahora - 9L * 60 * 60 * 1_000))
+        val hace9h = ahora - 9L * 60 * 60 * 1_000
+        coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:ayer:st_barra", hace9h), fila("round:ayer:st_barra", hace9h).porProducto())
 
         replay.reproducirAlAbrir("venue-1", ahora = ahora)
+
+        coVerify(exactly = 1) { dao.borrar("round:ayer:st_barra|") }
 
         coVerify(exactly = 0) { entregaPorWifi.empujar(any(), any()) }
         coVerify(exactly = 0) { despachador.reintentar(any(), any(), any(), canceladas = any()) }
