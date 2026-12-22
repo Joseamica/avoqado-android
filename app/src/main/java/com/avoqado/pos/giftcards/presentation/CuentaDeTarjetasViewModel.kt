@@ -209,7 +209,8 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         // Entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran. Si volvió la misma persona, la
         // ventana termina: lo que se revisó en ella pudo cambiar.
         if (token != null && pin.sello() != sello) { pin.olvidarTodo();if (vigente(c)) terminarVentana(c);return null }
-        // Una respuesta definitiva gasta el PIN; el 429 frena antes de gastarlo y sin respuesta se queda para reintentar en esta ventana.
+        // Con una respuesta definitiva se olvida el PIN (si se gastó lo decide el SERVIDOR). El 429 frena antes de gastarlo y sin respuesta no
+        // se sabe: ahí se queda para reintentar en esta ventana.
         if (r is Respuesta.Ok || r is Respuesta.Rechazo && r.fallo.http != 429) pin.olvidar(llave)
         // Codex código 4e-3 r1 #1: que ya hayan cerrado la ventana no tira la respuesta: el SERVIDOR ya contestó.
         if (!vigente(c)) return null

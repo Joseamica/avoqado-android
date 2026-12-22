@@ -547,7 +547,7 @@ class CuentaDeTarjetasViewModelTest {
     }
 
     @Test fun `409 GIFT_CARD_SALE_ALREADY_CANCELLED al liberar (un gerente ya reembolsó en otra caja) - ventana cerrada sin éxito, cuenta releída, sin devoluciones y el aviso del SERVIDOR se queda`() = runBlocking {
-        val yaDevuelta="Esta venta ya se canceló y su dinero ya se devolvió: no hay nada que liberar."
+        val yaDevuelta="Esta venta ya se canceló: no hay nada que liberar."
         for (pin in ambas) {
             if (pin) conPin() else conPermiso()
             abrirVentana(liberar=true)
@@ -587,7 +587,7 @@ class CuentaDeTarjetasViewModelTest {
         }
     }
 
-    @Test fun `entra alguien con la petición en camino - no se pinta y se tiran los PIN, y si es la misma persona esa ventana termina con una sola relectura`() = runBlocking {
+    @Test fun `entra alguien con la petición en camino - no se pinta, si es la misma persona esa ventana termina con una sola relectura, y la siguiente pide su propio PIN`() = runBlocking {
         conPin()
         val cajera=usuario;val otra="c723456789012345678901234"
         // null = el SERVIDOR sí la hizo. La misma persona que vuelve a entrar también es otra sesión.
@@ -607,7 +607,7 @@ class CuentaDeTarjetasViewModelTest {
             assertEquals("$caso: la otra persona la abre en su pantalla",if (misma) 2 else 1,lecturas)
             if (!misma) vm.abrir(order).join()
             vm.abrirDialogo(liberar);contesta(Respuesta.SinRespuesta);tocar(liberar)
-            assertEquals("$caso: el PIN de antes ya no sirve",listOf("tok-1","tok-2"),envios.map { it.token })
+            assertEquals("$caso: la siguiente ventana pide su propio PIN",listOf("tok-1","tok-2"),envios.map { it.token })
         }
         // Sí se canceló y volvió la misma persona: la relectura lo enseña y esa ventana ya no manda.
         usuario=cajera;abrirVentana(liberar=false)
@@ -718,6 +718,7 @@ class CuentaDeTarjetasViewModelTest {
             var alCerrar: Job? = null
             val rechaza={ cancellation=queda;if (durante) alCerrar=vm.cerrarDialogo();r }
             alCancelar={rechaza()};alLiberar={rechaza()};tocar(liberar)
+            assertEquals("$caso: el intento sí salió",perdidas+1,envios.size)
             if (durante) { assertNull("$caso: la relee quien recibe la respuesta",alCerrar);assertTrue("$caso: y la pantalla se entera",vm.ventanaTerminada) }
             else {
                 assertEquals("$caso: con la ventana abierta se reintenta en ella",1,lecturas);assertFalse(caso,vm.ventanaTerminada)
