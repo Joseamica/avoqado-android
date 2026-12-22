@@ -3468,7 +3468,9 @@ class CashDrawerRepository @Inject constructor(
         // id del servidor a media corrida, la provisional ya no tiene sus movimientos.
         // hz:211a4ce9:D3: si esa marca no quedó en el disco, no es un cierre bueno: la cajera lo sabe y el cierre sigue en la cola.
         if (marcaDelCierreSinGuardar(session.id)) throw CierreNoGuardado()
-        return CierreDeLaCaja(filaDeLaCaja(session.id) ?: updated, laCerroOtroAparato = laCerroOtroAparato(session.id))
+        // El cierre ya se registró: si falla sólo esta lectura, vale la fila que se cerró aquí. Decir «Intenta de nuevo» mandaría otro.
+        val fila = runCatching { filaDeLaCaja(session.id) }.getOrNull() ?: updated
+        return CierreDeLaCaja(fila, laCerroOtroAparato = laCerroOtroAparato(session.id))
     }
 
     /**

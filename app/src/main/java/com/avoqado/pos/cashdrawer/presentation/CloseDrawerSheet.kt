@@ -24,6 +24,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,15 +104,19 @@ fun CloseDrawerSheet(
         onClosed?.invoke(actualCents)
     }
 
+    // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
     val cerrandoAhora by rememberUpdatedState(cerrando)
+    val quitar = { if (!cerrandoAhora) onDismiss() }
+    val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !cerrandoAhora }
+    // Si ya venía bajando cuando empezó a guardar (la X de Windows, un arrastre), regresa: escondida taparía la app sin verse.
+    LaunchedEffect(cerrando) { if (cerrando) hoja.show() }
     AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
-        sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !cerrandoAhora },
+        onDismissRequest = quitar,
+        sheetState = hoja,
         // En Windows la X baja la hoja sin preguntar: mientras guarda, sin X.
         conXPropia = cerrando,
         // Atrás y Esc tampoco preguntan: con [alAtras] la hoja no se esconde sola.
-        alAtras = { if (!cerrandoAhora) onDismiss() },
+        alAtras = quitar,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(
@@ -186,6 +191,7 @@ fun CloseDrawerSheet(
                     onValueChange = { newValue ->
                         if (newValue.isEmpty() || newValue.matches(Regex("^\\d*\\.?\\d{0,2}$"))) fondoText = newValue
                     },
+                    enabled = !cerrando,
                     label = { Text(CierreConFondo.ETIQUETA_FONDO) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
@@ -212,6 +218,8 @@ fun CloseDrawerSheet(
                         amountText = newValue
                     }
                 },
+                // Se manda lo que contó al confirmar: cambiarlo mientras guarda enseñaría otro retiro.
+                enabled = !cerrando,
                 label = { Text("Conteo real ($)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
@@ -224,6 +232,7 @@ fun CloseDrawerSheet(
             OutlinedTextField(
                 value = noteText,
                 onValueChange = { noteText = it },
+                enabled = !cerrando,
                 label = { Text("Nota (opcional)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),

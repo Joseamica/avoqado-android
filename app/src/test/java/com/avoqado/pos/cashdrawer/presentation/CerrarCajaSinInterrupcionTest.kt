@@ -7,6 +7,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.StateRestorationTester
@@ -20,6 +22,8 @@ import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
+import com.avoqado.pos.cashdrawer.data.CierreConFondo
+import com.avoqado.pos.cashdrawer.data.PreferenciasDelCierre
 import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.cashdrawer.sesionLocal
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -98,11 +102,15 @@ class CerrarCajaSinInterrupcionTest {
 
     private fun botonCerrar() = rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).onLast()
 
-    /** CAJERA: «Cerrar caja», cuenta $123 y confirma. */
-    private fun contarYCerrar() {
+    /** CAJERA: «Cerrar caja» y cuenta $123. */
+    private fun contar() {
         hasta("salga el botón") { rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
         botonCerrar().performClick()
         rule.onNodeWithText("Conteo real ($)").performScrollTo().performTextInput("123")
+    }
+
+    private fun contarYCerrar() {
+        contar()
         // Por su acción y no con un toque: en estas pruebas el toque no siempre cae dentro de la ventana de la hoja.
         botonCerrar().performSemanticsAction(SemanticsActions.OnClick)
     }
@@ -131,6 +139,76 @@ class CerrarCajaSinInterrupcionTest {
 
     @Test fun `girar la tableta mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = true)
     @Test fun `girar el telefono mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = false)
+
+    /** WINDOWS: angostar la ventana cambia de diseño sin destruir la pantalla (Codex r1 #1). */
+    @Test
+    fun `angostar la ventana mientras guarda no quita la hoja ni lo contado y al terminar sale el corte`() {
+        val vm = pantalla()
+        var isTablet by mutableStateOf(true)
+        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = isTablet, onDismiss = {}, viewModel = vm) } }
+        contarYCerrar()
+        hasta("mande el cierre") { llavesDeCierre.isNotEmpty() }
+
+        rule.runOnIdle { isTablet = false }
+        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
+        rule.onNodeWithText("123").assertExists()
+
+        contesta.countDown()
+        esperar("Operador: ")
+        rule.runOnIdle { isTablet = true }
+        esperar("Operador: ") // y el corte tampoco se va al regresar
+        assertEquals("un solo cierre", 1, llavesDeCierre.size)
+    }
+
+    /** Un teléfono que al girar pasa al diseño de tableta: se guarda con uno y nace con el otro. */
+    @Test
+    fun `girar un telefono que cambia de diseno conserva la hoja y lo contado`() {
+        val vm = pantalla()
+        var isTablet = true // sin estado de Compose: sólo lo ve la pantalla que nace al girar
+        val aparato = StateRestorationTester(rule)
+        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = isTablet, onDismiss = {}, viewModel = vm) } }
+        contarYCerrar()
+        hasta("mande el cierre") { llavesDeCierre.isNotEmpty() }
+        isTablet = false
+        aparato.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
+        rule.onNodeWithText("123").assertExists()
+        contesta.countDown()
+        esperar("Operador: ")
+    }
+
+    /** Atrás en el instante de confirmar, antes de que la pantalla se entere de que ya guarda (Codex r1 #2). */
+    @Test
+    fun `atras justo al confirmar no esconde la hoja ni pierde el corte`() {
+        val vm = pantalla()
+        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        contar()
+        rule.runOnIdle {
+            vm.cerrarCaja(12_300, null, null)
+            (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+        }
+        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
+        contesta.countDown()
+        esperar("Operador: ")
+    }
+
+    /** Se manda lo que contó al confirmar: cambiarlo después enseñaba otro retiro que el del cierre (Codex r1 #6). */
+    @Test
+    fun `mientras guarda no se cambia lo contado`() {
+        var cerrando by mutableStateOf(true)
+        rule.setContent {
+            AvoqadoTheme {
+                CloseDrawerSheet(
+                    expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {}, cerrando = cerrando,
+                    preferencias = PreferenciasDelCierre(prendido = true, fondoCents = 10_000),
+                )
+            }
+        }
+        val campos = listOf("Conteo real ($)", "Nota (opcional)", CierreConFondo.ETIQUETA_FONDO)
+        campos.forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
+        rule.runOnIdle { cerrando = false }
+        campos.forEach { rule.onNodeWithText(it).assertIsEnabled() }
+    }
 
     @Test
     fun `si el cierre no se guarda la hoja sigue abierta con lo contado`() {
