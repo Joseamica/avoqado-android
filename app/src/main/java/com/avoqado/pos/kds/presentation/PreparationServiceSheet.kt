@@ -388,7 +388,11 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, onD
                         } }
                     }
                     if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    if (state.items.isEmpty() && !state.loading) item { Text("No hay productos con seguimiento de preparación en esta cuenta.") }
+                    if (state.items.isEmpty() && !state.loading) item {
+                        // hz:9a3fa1e1:D1: sin internet y sin nada guardado no se sabe si hay productos; decir que «no hay» sería falso.
+                        Text(if (state.serverTotalKnown) "No hay productos con seguimiento de preparación en esta cuenta."
+                            else "Sin conexión: este aparato no tiene los productos de esta cuenta. Libéralos desde la caja que los mandó.")
+                    }
                     if (state.hasMore) item { OutlinedButton(onClick = { viewModel.refresh(more = true) }, enabled = !state.loading,
                         modifier = Modifier.fillMaxWidth()) { Text("Cargar más") } }
                     item { Spacer(Modifier.height(AvoqadoTheme.spacing.xxl)) }
