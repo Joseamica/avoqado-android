@@ -60,8 +60,10 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -479,10 +481,12 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
     var antes by remember { mutableStateOf<EfectivoAntesDeAbrir?>(null) }
     var aviso by remember { mutableStateOf<String?>(null) }
     var revisando by remember { mutableStateOf(true) }
-    // El tope es de la pantalla, no sólo de la red: aunque la consulta no termine, nadie se queda sin poder abrir.
+    // El tope es de la pantalla, no sólo de la red: aunque la consulta no termine, nadie se queda sin poder abrir. Corre en Default para no
+    // depender de los hilos de la red, que un SERVIDOR colgado puede tener ocupados.
     suspend fun preguntar(): EfectivoAntesDeAbrir? {
         val consulta = scope.async { viewModel.efectivoAntesDeAbrir() }
-        return withTimeoutOrNull(TOPE_ANTES_DE_ABRIR_S * 1_000) { consulta.await() }.also { consulta.cancel() }
+        return withContext(Dispatchers.Default) { withTimeoutOrNull(TOPE_ANTES_DE_ABRIR_S * 1_000) { consulta.await() } }
+            .also { consulta.cancel() }
     }
     LaunchedEffect(Unit) {
         antes = preguntar()

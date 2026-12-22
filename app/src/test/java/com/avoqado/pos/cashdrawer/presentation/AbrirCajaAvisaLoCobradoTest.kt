@@ -203,9 +203,7 @@ class AbrirCajaAvisaLoCobradoTest {
         tocarAbrirCajaRetenida()
         rule.onNodeWithText("Monto inicial (\$)").performTextInput("500")
         boton("Revisando…").assertIsNotEnabled()
-        rule.mainClock.advanceTimeBy(4_000)
-        rule.waitForIdle()
-        assertTrue("el botón de la hoja ya no espera (el «Abrir caja» de atrás siempre está)", !hay("Revisando…"))
+        rule.waitUntil(6_000) { !hay("Revisando…") } // el reloj de verdad: el tope no corre con el de la prueba
         boton("Abrir caja").assertIsEnabled()
     }
 
@@ -297,8 +295,7 @@ class AbrirCajaAvisaLoCobradoTest {
         retener = true
         boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(5_000) { hay("Revisando…") }
-        rule.mainClock.advanceTimeBy(4_000)
-        rule.waitUntil(1_000) { hay(viejo, enParte = true) }
+        rule.waitUntil(6_000) { hay(viejo, enParte = true) }
         boton("Abrir caja").assertIsEnabled()
     }
 
