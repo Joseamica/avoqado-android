@@ -84,6 +84,26 @@ class AvanceDeProductoNoCargadoRoomTest {
         assertFalse(persistencia.aplicado(urge)); persistencia.receive(urge); assertTrue(persistencia.aplicado(urge))
     }
 
+    // Codex código r2 #1: dos cajas aisladas avisaron desde el mismo estado. De la que contradice a la que quedó no se dice «ya lo enseño».
+    @Test fun `P1 de dos avances del mismo estado solo cuenta como aplicado el que quedo, o los dos si dejan lo mismo`() = runBlocking {
+        prende()
+        fun libera(id: String, cuantos: Int, renglon: Int) = avance(id, PreparationAction.RELEASE, 0, PreparationCounts(HELD = 2)).copy(quantity = cuantos,
+            items = listOf(PreparationPeerItem("round:r:s", "sync:r:$renglon", "s", 2, 0, PreparationCounts(HELD = 2))))
+        suspend fun llega(renglon: Int) = repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 2)).copy(externalId = "sync:r:$renglon", quantity = 2))).single()
+        val uno = libera("a", 1, renglon = 0); val dos = libera("b", 2, renglon = 0)
+        persistencia.receive(uno); persistencia.receive(dos)
+        assertEquals(PreparationCounts(HELD = 1, PENDING = 1), llega(0).preparation)
+        assertTrue(persistencia.aplicado(uno)); assertFalse(persistencia.aplicado(dos), "la cocina ve sólo uno liberado")
+
+        val todo = libera("c", 2, renglon = 1); val tambien = libera("d", 2, renglon = 1)
+        persistencia.receive(todo); persistencia.receive(tambien)
+        assertEquals(PreparationCounts(PENDING = 2), llega(1).preparation)
+        assertTrue(persistencia.aplicado(todo)); assertTrue(persistencia.aplicado(tambien))
+        // Confirmado y ya sumado a lo del SERVIDOR: su avance ya no está aparte.
+        repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 2), revision = 1).copy(externalId = "sync:r:1", quantity = 2)), acceptBaseline = true)
+        assertTrue(persistencia.aplicado(todo.copy(phase = "ACKED")))
+    }
+
     // Codex código r1 #6: en 12 horas se juntan miles de avances. Para armar o guardar UNA comanda sólo se leen los de su folio.
     @Test fun `de los avances recibidos se leen solo los del folio que se pide`() = runBlocking {
         prende(); persistencia.receive(libera)

@@ -97,8 +97,11 @@ class PreparationDeliveryService @Inject constructor(
             // D16: hijo del reloj, así `stop()` lo apaga con él (nada de la sucursal anterior despierta a la nueva). Se suscribe
             // ANTES de la primera pasada (UNDISPATCHED): un ACK de esa pasada no se pierde.
             outbox?.let { cola -> launch(start = CoroutineStart.UNDISPATCHED) { cola.acks.collect { ack ->
-                if ((ack.status == SyncIntentEntity.STATUS_ACKED || ack.status == SyncIntentEntity.STATUS_REJECTED) &&
-                    enEspera.containsKey(ack.id) && current(venueId)) wake(venueId)
+                if (!current(venueId)) return@collect
+                // hz:74e85c6b:D2 (Codex código r2 #2): un rechazo se apunta en su tarea en el acto. «Marcar resuelta» borra el intent, y sin eso ya
+                // nadie sabría qué decirle a la pantalla que guardó el avance.
+                if (ack.status == SyncIntentEntity.STATUS_REJECTED) enEspera.putIfAbsent(ack.id, nanoTime())
+                if (ack.status in setOf(SyncIntentEntity.STATUS_ACKED, SyncIntentEntity.STATUS_REJECTED) && enEspera.containsKey(ack.id)) wake(venueId)
             } } }
             while (isActive) {
                 try { pass(venueId) } catch (e: CancellationException) { throw e }
@@ -141,10 +144,11 @@ class PreparationDeliveryService @Inject constructor(
             check(job.venueId == v && job.intentId == intentId && job.deviceId == transport.deviceId)
             check(job.paperState in setOf("FAILED", "UNCERTAIN", "REVIEW")) { "Espera a que termine el envío antes de resolverlo" }
             val origin = database.syncIntentDao().preparationStatuses(v, listOf(intentId)).singleOrNull()
-                ?: error("No se pudo confirmar la acción original. Lo guardado se conserva.")
-            check(origin.type == "KDS_ITEM_PROGRESS" && origin.staffId == job.staffId) { "El envío no corresponde a la acción original" }
+            // hz:74e85c6b:D2: sin el intent (se limpió o se marcó resuelto) sólo se puede dar por visto; si no, el aviso no se quitaba nunca.
+            check(origin != null || !reprint) { "No se pudo confirmar la acción original. Lo guardado se conserva." }
+            check(origin == null || origin.type == "KDS_ITEM_PROGRESS" && origin.staffId == job.staffId) { "El envío no corresponde a la acción original" }
             check(!reprint || job.paper != null && !(job.paperState == "REVIEW" && job.urgencyNeedsScreen == true)) { "Este aviso no necesita otro ticket. Avisa a cocina y confirma." }
-            check(!reprint || origin.status != SyncIntentEntity.STATUS_REJECTED && job.phase != "REJECTED") { "Esta acción no fue aceptada. Avisa a cocina." }
+            check(!reprint || origin?.status != SyncIntentEntity.STATUS_REJECTED && job.phase != "REJECTED") { "Esta acción no fue aceptada. Avisa a cocina." }
             check(current(v) && storage.userId == actor && PreparationAction.RELEASE.permissions.all { roles.hasVenuePermission(it) }) { "Cambió la sesión o tu acceso a la liberación" }
             val resolved = if (reprint) job.copy(paperState = "QUEUED", manualPaper = true, resolvedByStaffId = actor, message = null, esperaPantalla = false)
                 else job.copy(paperState = "CONFIRMED", resolvedByStaffId = actor, message = null, esperaPantalla = false)
@@ -239,7 +243,9 @@ class PreparationDeliveryService @Inject constructor(
                     if (origin == null && job.paperState == "CANCELLED" && job.message == AVISO_LIBERACION_SIN_CONFIRMAR) {
                         avisar(job.intentId, AVISO_LIBERACION_SIN_CONFIRMAR); return
                     }
-                    check(orphan || origin != null && origin.type == "KDS_ITEM_PROGRESS" && origin.staffId == job.staffId) {
+                    // hz:74e85c6b:D2: sin intent, pero esta tarea ya vio cómo acabó: sigue hasta decírselo a quien lo guardó.
+                    check(orphan || origin == null && job.phase != "ACTION" ||
+                        origin != null && origin.type == "KDS_ITEM_PROGRESS" && origin.staffId == job.staffId) {
                         "No se pudo confirmar la acción original. Lo guardado se conserva."
                     }
                     deliver(row, job, origin)
@@ -272,15 +278,16 @@ class PreparationDeliveryService @Inject constructor(
         var job = original.copy(phase = when (origin?.status) {
             SyncIntentEntity.STATUS_ACKED -> "ACKED"
             SyncIntentEntity.STATUS_REJECTED -> "REJECTED"
-            // D16: un intent ya confirmado y después limpiado conserva su evidencia de ACK.
-            else -> if (origin == null && original.phase == "ACKED") "ACKED" else "ACTION"
+            // Sin intent vale lo que esta tarea ya había visto: confirmado y después limpiado (D16), o rechazado y marcado resuelto (hz:74e85c6b:D2).
+            // Que falte no prueba ninguno de los dos.
+            else -> if (origin == null) original.phase else "ACTION"
         })
         if (job.paperState == "PRINTING") job = job.copy(paperState = "UNCERTAIN",
             message = "La app se cerró durante la impresión. Revisa el ticket antes de repetirlo.")
-        if (job.phase == "REJECTED") job = job.copy(
+        if (origin?.status == SyncIntentEntity.STATUS_REJECTED) job = job.copy(
             paperState = if (job.paperState == "QUEUED") "CANCELLED" else job.paperState,
             // Conjunto, punto 1: el texto del servidor ya trae su punto final («…Revisa su estado.»): sin «..».
-            message = "La preparación no fue aceptada: ${origin?.message?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() } ?: "revisa la cola"}. Avisa a cocina.",
+            message = "La preparación no fue aceptada: ${origin.message?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() } ?: "revisa la cola"}. Avisa a cocina.",
             esperaPantalla = false)
         save(row, job)
         val peers = transport.peers.value.filter { it.preparationVersion == 1 }.sortedBy { it.deviceId }
@@ -298,8 +305,8 @@ class PreparationDeliveryService @Inject constructor(
                     job.esperaPantalla && job.paper?.planes.orEmpty().any { it.stationId == command.items.first().stationId }
                 if (job.receipts[key] == job.phase && (!faltaQueLoEnsene || command.deliveryId in job.screenReceipts)) continue
                 // hz:74e85c6b:D2 (Codex código r1 #2): ese aparato lo puede guardar y perderse su respuesta. Queda anotado ANTES de mandárselo:
-                // aunque se apague, después hay que decirle cómo acabó.
-                if (key !in job.receipts) { job = job.copy(receipts = job.receipts + (key to ENVIADO)); save(row, job) }
+                // aunque se apague, después hay que decirle cómo acabó. Si lo primero que recibe ya es el final, no hay nada que corregirle.
+                if (job.phase == "ACTION" && key !in job.receipts) { job = job.copy(receipts = job.receipts + (key to ENVIADO)); save(row, job) }
                 val wire = command.copy(phase = job.phase)
                 val ack = client.enviar(peer, json.encodeToString(PreparationPeerProgress.serializer(), wire))
                 if (PreparationPeerProtocol.acknowledged(ack, wire)) {
@@ -400,8 +407,9 @@ class PreparationDeliveryService @Inject constructor(
             job = if (displayed) job.copy(paperState = if (job.paper == null) "NONE" else "DONE", message = null)
                 else job.copy(paperState = "REVIEW", message = "Urgencia guardada. Ninguna pantalla compatible confirmó todos los productos; avisa a cocina.")
         }
-        // Al que no contestó se le espera lo que vive una comanda en la pantalla: después, ese avance ya no se aplica allá.
-        val esperaRespuesta = System.currentTimeMillis() - job.createdAtMillis < VENTANA_DE_RECIBOS_MS
+        // Al que no contestó sólo falta decirle que se RECHAZÓ (confirmado, lo que guardó está bien). Se le espera lo que vive su recibo: lo pudo
+        // guardar horas después de que se hizo (Codex código r2 #4).
+        val esperaRespuesta = job.phase == "REJECTED" && System.currentTimeMillis() - job.createdAtMillis < RECIBOS_VIEJOS_MS
         val pendingReceipts = job.receipts.values.any { it != job.phase && (it != ENVIADO || esperaRespuesta) } ||
             sends.any { (command, peer) -> job.receipts["${peer.deviceId}|${command.deliveryId}"] != job.phase }
         job = job.copy(done = job.phase != "ACTION" && !pendingReceipts && job.paperState in setOf("NONE", "DONE", "CANCELLED", "CONFIRMED"))

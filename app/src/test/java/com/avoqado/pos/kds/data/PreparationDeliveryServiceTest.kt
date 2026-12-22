@@ -448,14 +448,77 @@ class PreparationDeliveryServiceTest {
             assertEquals("REJECTED", llegan.last()); assertTrue(f.job().done)
         } finally { f.service.stop() }
     }
-    @Test fun `D2 a las 12 horas deja de esperar al que nunca contesto`() = runTest {
-        val f = fixture(backgroundScope, paperState = "NONE", ageMs = 13L * 60 * 60 * 1_000)
+    // Codex código r2 #4: lo pudo guardar horas después de que se hizo. Si lo rechazaron se le espera lo que vive su recibo; si se confirmó, o si
+    // lo primero que se le mandó ya fue el rechazo, no hay nada que corregirle (y las tareas no se juntan por un aparato que ya se fue).
+    @Test fun `D2 al que no contesto se le espera 7 dias, solo si guardo algo que rechazaron`() = runTest {
+        data class Caso(val horas: Long, val loRecibioAntes: Boolean, val acabo: String, val termina: Boolean)
+        for (c in listOf(Caso(13, true, "REJECTED", false), Caso(8 * 24, true, "REJECTED", true), Caso(13, true, "ACKED", true), Caso(1, false, "REJECTED", true))) {
+            val f = fixture(backgroundScope, paperState = "NONE", ageMs = c.horas * 60 * 60 * 1_000)
+            fun acaba() { f.origins["a"] = f.origins.getValue("a").copy(status = c.acabo) }
+            try {
+                f.contesta { null }
+                if (!c.loRecibioAntes) acaba()
+                f.service.start("v1"); f.service.pass("v1")
+                every { f.transport!!.peers } returns MutableStateFlow(emptyList())
+                acaba(); f.service.pass("v1")
+                assertEquals("$c", c.termina, f.job().done)
+            } finally { f.service.stop() }
+        }
+    }
+    // Codex código r2 #2: descartar el rechazo borra su intent; lo que falta es decírselo a la pantalla que guardó el avance.
+    @Test fun `D2 aunque marquen resuelto el rechazo se le dice a quien ya lo habia guardado`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        val llegan = mutableListOf<String>(); val pantalla = f.transport!!.peers.value
+        try {
+            f.contesta { llegan += it.phase; null }
+            f.service.start("v1"); runCurrent()
+            every { f.transport.peers } returns MutableStateFlow(emptyList())
+            f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_REJECTED, message = "Otro aparato cambió el producto")
+            f.acks.emit(com.avoqado.pos.core.data.sync.SyncAck("a", "REJECTED")); runCurrent()
+            assertEquals("se apunta en el acto, sin esperar al reloj", "REJECTED", f.job().phase)
+            val aviso = f.job().message
+            f.origins.remove("a") // «Marcar resuelta»
+            f.service.pass("v1")
+            assertFalse(f.job().done); assertEquals(aviso, f.job().message)
+            every { f.transport.peers } returns MutableStateFlow(pantalla)
+            f.contesta { llegan += it.phase; it.recibido() }
+            f.service.pass("v1")
+            assertEquals("REJECTED", llegan.last()); assertTrue(f.job().done)
+        } finally { f.service.stop() }
+    }
+    // El negocio cierra una semana: al volver, la limpieza de la cola ya se llevó el intent. Con el «sí» ya visto no hay nada que revisar.
+    @Test fun `D2 un avance confirmado cuyo intent ya se limpio termina solo y no avisa en cada apertura`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
         try {
             f.contesta { null }
-            f.service.start("v1"); f.service.pass("v1")
+            f.service.start("v1"); f.service.pass("v1") // se le mandó y no contestó
             every { f.transport!!.peers } returns MutableStateFlow(emptyList())
-            acked(f); f.service.pass("v1")
-            assertTrue(f.job().done)
+            val key = "preparation:v1:delivery:a"
+            f.records[key] = f.records.getValue(key).copy(json = json.encodeToString(PreparationDeliveryJob.serializer(), f.job().copy(phase = "ACKED")))
+            f.origins.remove("a")
+            f.service.pass("v1")
+            assertTrue(f.job().done); assertNull(f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+    // Codex dirección (22-dic): que falte el intent no prueba un rechazo (uno confirmado también se limpia): no se le avisa a nadie.
+    @Test fun `D2 si el intent ya no esta y nadie vio su final no se inventa un rechazo`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        val llegan = mutableListOf<String>()
+        f.contesta { llegan += it.phase; it.recibido() }
+        f.origins.remove("a")
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertTrue(llegan.toString(), llegan.isEmpty()); assertFalse(f.job().done)
+        } finally { f.service.stop() }
+    }
+    @Test fun `D2 un envio por revisar cuyo intent ya no esta se puede dar por visto, y no reimprimir`() = runTest {
+        val f = fixture(backgroundScope, paperState = "UNCERTAIN", phase = "REJECTED")
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            f.origins.remove("a")
+            assertTrue(runCatching { f.service.resolvePaper("v1", "a", reprint = true) }.isFailure)
+            f.service.resolvePaper("v1", "a", reprint = false)
+            assertEquals("CONFIRMED", f.job().paperState)
         } finally { f.service.stop() }
     }
     @Test fun `D16 si el envio falla a media espera decide en la siguiente pasada`() = runTest {

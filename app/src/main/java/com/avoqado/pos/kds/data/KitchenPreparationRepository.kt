@@ -395,7 +395,8 @@ class KitchenPreparationRepository @Inject constructor(
             val confirmados = aceptados + deOtros.filter { it.phase == "ACKED" }.map { it.intentId }
             val confirmada = linea.copy(effects = linea.effects.filter { it.expectedRevision >= linea.base.preparationRevision }
                 .takeWhile { it.intentId in confirmados }).hastaDondeEncadena()
-            deOtros.filter { it.phase != "REJECTED" }.forEach { recibo ->
+            // También el rechazado: la vez anterior pudo llegarle el avance y cortarse antes de la comanda (Codex código r2 #3).
+            deOtros.forEach { recibo ->
                 val revision = recibo.items.first { it.stableKey == llave }.expectedRevision
                 if (revision >= confirmada.preparationRevision) porReenviar += revision to recibo
             }

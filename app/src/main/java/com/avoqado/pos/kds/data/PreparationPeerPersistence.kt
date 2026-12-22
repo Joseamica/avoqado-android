@@ -72,15 +72,19 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
     }
 
     /**
-     * hz:74e85c6b:D2 (Codex código r1 #1): ¿[command] ya está en TODOS sus productos? [receive] también guarda el que espera a su producto o a
-     * un avance anterior: ése está recibido, pero la cocina sigue viendo el producto como estaba.
+     * hz:74e85c6b:D2 (Codex código r1 #1 y r2 #1): ¿[command] ya está en TODOS sus productos? [receive] también guarda el que espera a su producto
+     * o a un avance anterior, y el que contradice al que quedó: ésos están recibidos, pero la cocina no ve lo que dicen. Está si aplicarlo otra
+     * vez no cambia nada, o si el SERVIDOR ya lo sumó a lo confirmado.
      */
     suspend fun aplicado(command: PreparationPeerProgress): Boolean {
         val filas = database.cachedPayloadDao().preparationSnapshots(command.venueId, command.items.map { "preparation:${command.venueId}:${it.stableKey}" })
             .associateBy { it.cacheKey }
         return command.items.all { item ->
             val fila = filas["preparation:${command.venueId}:${item.stableKey}"] ?: return@all false
-            runCatching { json.decodeFromString<PreparationLocalLine>(fila.json).projected().preparationRevision > item.expectedRevision }.getOrDefault(false)
+            runCatching {
+                val linea = json.decodeFromString<PreparationLocalLine>(fila.json)
+                command.phase == "ACKED" && linea.base.preparationRevision > item.expectedRevision || applyPreparationPeerProgress(linea, item, command) == linea
+            }.getOrDefault(false)
         }
     }
 }
