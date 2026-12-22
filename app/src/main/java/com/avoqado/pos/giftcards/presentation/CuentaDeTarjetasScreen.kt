@@ -51,8 +51,6 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
             if (siguiente) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
         }
     }
-    // Permisos 4e-3 (hz:1c2e2347:D7): en curso y sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
-    val sinFecha=viewModel.muestraLiberar && cuenta?.cancel?.desde == null
     Column(verticalArrangement=Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         cuenta?.let {
             Text("Venta #${it.orderNumber}",style=MaterialTheme.typography.titleLarge)
@@ -72,7 +70,8 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
                 }) { Text("Reembolsar completo · ${pago.methodDescription} · ${formatMoney(pago.remainingRefundable)}") }
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
-            TextButton(enabled=!ocupado && conectado && servidor && !sinFecha,onClick={
+            // Permisos 4e-3 (hz:1c2e2347:D7): sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
+            TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null,onClick={
                 viewModel.abrirDialogo(liberar=true);dialogo=true;comprobado=false
             }) { Text(TextosDeTarjetas.LIBERAR) }
         }
@@ -81,10 +80,10 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
     }
     dialogo?.let { liberar ->
         val titulo=if (liberar) TextosDeTarjetas.LIBERAR else TextosDeTarjetas.CANCELAR_VENTA
-        val seOfrece=if (liberar) viewModel.muestraLiberar && !sinFecha else viewModel.muestraCancelar
+        val seOfrece=if (liberar) viewModel.muestraLiberar else viewModel.muestraCancelar
         AvoqadoDialog(title=titulo,onDismiss={
             dialogo=null
-            // Permisos 4e-3 (hz:1c2e2347:D7): la cerró sin saber si se hizo: con la cuenta releída, la venta también se vuelve a leer.
+            // Permisos 4e-3 (hz:1c2e2347:D7): si de ella salió algo, la cuenta se relee; con ella, la venta también se vuelve a leer.
             viewModel.cerrarDialogo()?.let { lectura -> scope.launch { lectura.join();if (vigente()) onActualizada() } }
         },actionButton={
             PrimaryButton(text=titulo,enabled=!ocupado && conectado && servidor && seOfrece && (!liberar || comprobado),onClick={

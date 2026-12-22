@@ -61,6 +61,8 @@ class CuentaDeTarjetasConPinPantallaTest {
     private var alLeer: suspend () -> Respuesta<CuentaDeTarjetas>? = { null }
     /** Lo que contesta el SERVIDOR al cancelar o liberar. null = lo de siempre: cancela, y al liberar otra caja ya la había resuelto. */
     private var alMandar: suspend () -> Respuesta<Nothing>? = { null }
+    /** La cancelación que se revisó en cada «Liberar» que salió. */
+    private val fechas = mutableListOf<String?>()
     private var actualizadas = 0
     private var puedeReembolsar = false
     private var sesion = 1L
@@ -72,6 +74,7 @@ class CuentaDeTarjetasConPinPantallaTest {
             }
             coEvery { cancelarVenta(any(), any(), any(), any(), any()) } coAnswers { alMandar() ?: run { cancelacion = enCurso; Respuesta.Ok(listOf("t")) } }
             coEvery { liberarCancelacion(any(), any(), any(), any(), any(), any()) } coAnswers {
+                fechas += arg<String?>(3)
                 alMandar() ?: run {
                     cancelacion = enCurso.copy(desde = "2026-12-21T11:30:00.000Z")
                     Respuesta.Rechazo(FalloDeTarjeta(409, "GIFT_CARD_CANCEL_CHANGED", cambio, null, null))
@@ -302,15 +305,23 @@ class CuentaDeTarjetasConPinPantallaTest {
         enPantalla(CANCELAR_VENTA).assertIsEnabled()
     }
 
-    @Test fun `vuelve a entrar la misma persona y la relectura falla - el botón de la ventana de «Liberar» se apaga`() {
+    // Codex código 4e-3 r3 #3: la casilla y la fecha de esa ventana eran de la cancelación que se revisó antes.
+    @Test fun `vuelve a entrar la misma persona con la petición en camino - la ventana se cierra sola y la siguiente es de la cancelación de ahora`() {
+        val deAhora = "2026-12-21T11:30:00.000Z"
         cancelacion = enCurso
         pintar()
         enPantalla(LIBERAR).performClick()
         casilla().performClick()
-        enVentana(LIBERAR).assertIsEnabled()
-        alMandar = { sesion++; alLeer = { Respuesta.SinRespuesta }; Respuesta.SinRespuesta }
+        alMandar = { sesion++; cancelacion = enCurso.copy(desde = deAhora); Respuesta.SinRespuesta }
         tocarEnVentana(LIBERAR)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertEquals("La pantalla de la venta se vuelve a leer", 1, actualizadas)
+        enPantalla(LIBERAR).performClick()
+        casilla().assertIsOff()
         enVentana(LIBERAR).assertIsNotEnabled()
+        casilla().performClick()
+        tocarEnVentana(LIBERAR)
+        assertEquals(listOf(enCurso.desde, deAhora), fechas)
     }
 
     @Test fun `la ventana de «Liberar» no repite el aviso de la página, y el suyo se ve aunque sea el mismo`() {
@@ -318,16 +329,26 @@ class CuentaDeTarjetasConPinPantallaTest {
         val rechazada = "Esta venta no se puede liberar ahora."
         cancelacion = enCurso
         pintar()
-        // La página dice lo de la cuenta, también tras una respuesta perdida (al cerrar se relee), y lo que contestó el SERVIDOR al rechazar.
-        for ((enLaPagina, enSuVentana) in listOf(DEVUELVE_COMPLETO to perdida, DEVUELVE_COMPLETO to rechazada, rechazada to rechazada)) {
-            alMandar = { if (enSuVentana == perdida) Respuesta.SinRespuesta else Respuesta.Rechazo(FalloDeTarjeta(422, "OTRO", rechazada, null, null)) }
+        // Al cerrar se relee: la página dice lo de la cuenta, o lo que contestó el SERVIDOR si la cerraron antes de que rechazara.
+        for ((enLaPagina, enSuVentana, cierraAntes) in listOf(Triple(DEVUELVE_COMPLETO, perdida, false), Triple(DEVUELVE_COMPLETO, rechazada, true),
+            Triple(rechazada, rechazada, false))) {
+            var enCamino = CompletableDeferred(Unit)
+            alMandar = {
+                enCamino.await()
+                if (enSuVentana == perdida) Respuesta.SinRespuesta else Respuesta.Rechazo(FalloDeTarjeta(422, "OTRO", rechazada, null, null))
+            }
             rule.onNode(hasText(enLaPagina)).assertExists()
             enPantalla(LIBERAR).performClick()
             avisoEnVentana(enLaPagina).assertDoesNotExist()
             casilla().performClick()
             repeat(2) { tocarEnVentana(LIBERAR); avisoEnVentana(enSuVentana).assertExists() }
+            if (cierraAntes) { enCamino = CompletableDeferred(); tocarEnVentana(LIBERAR) }
             cerrarVentana()
+            enCamino.complete(Unit)
+            rule.waitForIdle()
             rule.onNode(hasText(perdida)).assertDoesNotExist()
         }
+        rule.onNode(hasText(DEVUELVE_COMPLETO)).assertExists()
+        assertEquals("Al cerrar cada una también se vuelve a leer la venta", 3, actualizadas)
     }
 }
