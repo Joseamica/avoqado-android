@@ -639,6 +639,18 @@ class CuentaDeTarjetasViewModelTest {
             assertNull("liberar=$liberar",teclado.prompt.value);assertTrue(intento.isCompleted);assertTrue(envios.isEmpty())
         }
     }
+    @Test fun `la pantalla se va con la petición ya en camino - no se corta`() = runBlocking {
+        conPin()
+        for (liberar in ambas) {
+            val llega=CompletableDeferred<Unit>()
+            alCancelar={ llega.await();Respuesta.SinRespuesta };alLiberar={ llega.await();Respuesta.SinRespuesta }
+            abrirVentana(liberar)
+            val intento=(if (liberar) vm.liberar(true) else vm.confirmarCancelacion())!!
+            assertEquals("liberar=$liberar",1,envios.size)
+            vm.cerrar();assertTrue("liberar=$liberar",intento.isActive)
+            llega.complete(Unit);intento.join()
+        }
+    }
 
     @Test fun `un 429 conserva el PIN y cualquier otro rechazo lo olvida, en la misma ventana`() = runBlocking {
         conPin()
