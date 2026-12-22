@@ -455,7 +455,8 @@ class CashDrawerViewModel @Inject constructor(
     /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
     fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
         _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
-        printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon
+        printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon &&
+        conectividad.isConnected.value && conectividad.isServerReachable.value
 
     // MARK: - Navigation
 

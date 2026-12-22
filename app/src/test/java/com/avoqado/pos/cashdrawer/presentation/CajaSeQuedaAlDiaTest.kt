@@ -180,6 +180,21 @@ class CajaSeQuedaAlDiaTest {
         rule.onNodeWithText("cambio").assertDoesNotExist()
     }
 
+    @Test
+    fun `girar con el servidor callado no pregunta`() {
+        val vm = pantalla()
+        val tablet = StateRestorationTester(rule)
+        tablet.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.waitUntil(5_000) { preguntas.get() >= 1 }
+        contestaElServidor.value = false
+        Thread.sleep(1_000)
+        rule.waitForIdle()
+        val antes = preguntas.get()
+        tablet.emulateSavedInstanceStateRestore()
+        Thread.sleep(1_000)
+        assertEquals(antes, preguntas.get())
+    }
+
     /** Girar la tableta recrea la pantalla: es lo que hace [StateRestorationTester]. */
     private fun sobreviveAlGiro(campo: String, tecleado: String, contenido: @androidx.compose.runtime.Composable () -> Unit) {
         val tablet = StateRestorationTester(rule)

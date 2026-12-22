@@ -423,30 +423,33 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
     val hoja = (retiro as? RetiroUi.Hoja) ?: (retiro as? RetiroUi.PidiendoPin)?.hoja
     // La hoja sigue debajo del teclado del gerente: al cancelar vuelve con lo escrito.
     if (hoja != null) {
-        PayInOutSheet(
-            isPayIn = false,
-            ocupado = hoja.ocupado,
-            error = hoja.error,
-            conPin = hoja.conPin,
-            onConfirm = { amountCents, concepto ->
-                // 🔴 Sacar más efectivo del que hay deja la caja en NEGATIVO.
-                //
-                // Medido en la tablet: con $600 en caja se registró un egreso de
-                // $10,000 y el efectivo esperado quedó en -$9,400, sin un solo
-                // aviso. Un cero de más al teclear descuadra el corte del día y
-                // nadie se entera hasta contar el dinero.
-                //
-                // Se AVISA en vez de bloquear: el esperado puede ir corto si hay
-                // ventas en efectivo sin sincronizar, y un guard duro dejaría al
-                // cajero sin poder registrar un egreso legítimo.
-                if (!hoja.conPin && viewModel.puedeVerEsperado && amountCents > expectedAmountCents) { // sin permiso no hay aviso: sería un oráculo del esperado (Codex 3ª)
-                    masDeLoQueHay = amountCents to concepto.orEmpty()
-                } else {
-                    viewModel.confirmarRetiro(amountCents, concepto.orEmpty())
-                }
-            },
-            onDismiss = { viewModel.cerrarRetiro() },
-        )
+        // Lo tecleado es de ESTE retiro: si terminó mientras se giraba, el siguiente sale en blanco.
+        key(hoja.localId) {
+            PayInOutSheet(
+                isPayIn = false,
+                ocupado = hoja.ocupado,
+                error = hoja.error,
+                conPin = hoja.conPin,
+                onConfirm = { amountCents, concepto ->
+                    // 🔴 Sacar más efectivo del que hay deja la caja en NEGATIVO.
+                    //
+                    // Medido en la tablet: con $600 en caja se registró un egreso de
+                    // $10,000 y el efectivo esperado quedó en -$9,400, sin un solo
+                    // aviso. Un cero de más al teclear descuadra el corte del día y
+                    // nadie se entera hasta contar el dinero.
+                    //
+                    // Se AVISA en vez de bloquear: el esperado puede ir corto si hay
+                    // ventas en efectivo sin sincronizar, y un guard duro dejaría al
+                    // cajero sin poder registrar un egreso legítimo.
+                    if (!hoja.conPin && viewModel.puedeVerEsperado && amountCents > expectedAmountCents) { // sin permiso no hay aviso: sería un oráculo del esperado (Codex 3ª)
+                        masDeLoQueHay = amountCents to concepto.orEmpty()
+                    } else {
+                        viewModel.confirmarRetiro(amountCents, concepto.orEmpty())
+                    }
+                },
+                onDismiss = { viewModel.cerrarRetiro() },
+            )
+        }
     }
 
     masDeLoQueHay?.let { (amountCents, concepto) ->
