@@ -152,6 +152,8 @@ data class PreparationLine(
         val round = sourceKey.substringBeforeLast(':')
         "${round.length}:$round:${externalId.length}:$externalId"
     } else orderItemId ?: id
+    /** La ronda de la que depende si el SERVIDOR todavía no la confirma aquí; null si ya la confirmó. */
+    val rondaPorSincronizar: String? get() = sourceKey?.takeIf { id.startsWith("local:") }?.substringBeforeLast(':')
 }
 
 /** A component is selected by its immutable identity, never by SKU or the whole combo. */

@@ -827,29 +827,10 @@ class SyncOutbox @Inject constructor(
                 }
             }
             dao.resolve(ack.id,if(ack.isAcked) SyncIntentEntity.STATUS_ACKED else SyncIntentEntity.STATUS_REJECTED,ack.errorCode,ack.message,resultJson)
-            if (!ack.isAcked && row.type == SyncIntentTypes.ADD_ITEMS) rechazarAvancesDe(venueId, ack.id)
         }
         // D22: cualquier operación de la cola que el servidor confirmó (no sólo el cobro: artículos y descuentos cambian el
         // informe). Avisar de más cuesta una recarga agrupada; de menos, cifras viejas.
         if (ack.isAcked) avisosDeVentas.subio(row.venueId)
-    }
-
-    /**
-     * hz:f9598584:D1 (Codex r1 #1): lo que se liberó sin internet de una ronda que el SERVIDOR no aceptó. Su comanda nunca va a existir:
-     * el SERVIDOR contestaría «reintenta» para siempre y detendría los avances de cocina de las demás mesas de esta caja. Se rechaza con
-     * su ronda, a la vista del gerente. También al darla por resuelta, por si la app murió entre los dos pasos.
-     */
-    private suspend fun rechazarAvancesDe(venueId: String, ronda: String) {
-        dao.pendingPayloads(venueId, SyncIntentTypes.KDS_ITEM_PROGRESS).filter { avance ->
-            runCatching {
-                ((json.parseToJsonElement(avance.payloadJson) as JsonObject)["items"] as JsonArray).any {
-                    ((it as JsonObject)["sourceKey"] as? JsonPrimitive)?.content?.startsWith("round:$ronda:") == true
-                }
-            }.getOrDefault(false)
-        }.forEach {
-            dao.resolve(it.id, SyncIntentEntity.STATUS_REJECTED, PREPARATION_ROUND_REJECTED, AVISO_AVANCE_SIN_RONDA, null)
-            if (activeVenueId == venueId) _acks.emit(SyncAck(it.id, SyncIntentEntity.STATUS_REJECTED, PREPARATION_ROUND_REJECTED, AVISO_AVANCE_SIN_RONDA))
-        }
     }
 
     /** El `cashRoundingCents` (entero con signo) del payload de un `PAY_CASH`; 0 si no trae o no se lee. */
@@ -892,7 +873,6 @@ class SyncOutbox @Inject constructor(
         if (fila?.type == SyncIntentTypes.ADD_ITEMS) cuentaDeLaRonda(fila.payloadJson)?.let { cuenta ->
             withContext(Dispatchers.IO) { tableDrafts.descartarRonda(venueId, cuenta, id) }
         }
-        if (fila?.type == SyncIntentTypes.ADD_ITEMS) rechazarAvancesDe(venueId, id)
         dao.dismiss(id)
         // D5 · B3 (C3): resolver el «Liberar mesa» que se ve resuelve también sus gemelos escondidos (misma mesa, mismo motivo).
         if (fila?.esMesaConSaldo() == true) dao.rejectedIntents(venueId)
@@ -1073,8 +1053,6 @@ class SyncOutbox @Inject constructor(
         }
 
         const val LOCAL_DRAFT_RECOVERY_FAILED = "LOCAL_DRAFT_RECOVERY_FAILED"
-        internal const val PREPARATION_ROUND_REJECTED = "PREPARATION_ROUND_REJECTED"
-        internal const val AVISO_AVANCE_SIN_RONDA = "El servidor no aceptó la ronda de estos productos. Avisa a cocina que no los prepare."
         /**
          * D5 · B2b: lo que la foto de la mesa ya sabe contar (ronda y cobro posteriores) o no cambia su dinero (cocina, y liberar la
          * MESA: el SERVIDOR la rechaza si la cuenta debe y si no sólo cambia el estado de la mesa; B3 C1).
