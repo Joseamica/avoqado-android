@@ -118,5 +118,8 @@ class EntradaDeMermaConPinTest {
             assertTrue(ruta, "viewModel.pinDeGerentePrendido.collectAsState()" in pantalla)
             assertFalse("$ruta lo lee sin observarlo", "pinDeGerentePrendido.value" in pantalla)
         }
+        // Las tres de Inventario comparten una función: buscar su nombre no notaría que a un botón se le quitó.
+        val inventario = File("src/main/java/com/avoqado/pos/inventory/presentation/InventoryScreen.kt").readText()
+        assertEquals("entradas de Inventario", 3, inventario.split("muestraRegistrarMerma(viewModel)").size - 1)
     }
 }
