@@ -313,43 +313,56 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.waitUntil(3_000) { hay("Fondo (sin los \$461.00)") }
     }
 
-    /** Lo que dejó en la cola de ESTA tableta la caja anterior: su apertura y su cierre. */
-    private fun cajaAnteriorEnLaCola(aperturaRechazada: Boolean) {
+    /** Lo que dejó en la cola de ESTA tableta la caja anterior. */
+    private fun enLaCola(vararg operaciones: String, rechazada: String? = null) {
         val hace2h = ahora - 7_200_000
-        val rechazo = if (aperturaRechazada) ""","rechazadaEn":${hace2h + 90_000},"motivoDelRechazo":"no"""" else ""
         almacen.setPendingDrawerOpsJson(
             VENUE_ID,
-            """[{"kind":"OPEN","sessionId":"anterior","amountCents":100000,"localId":"abre","at":$hace2h$rechazo},""" +
-                """{"kind":"CLOSE","sessionId":"anterior","amountCents":146100,"localId":"cierra","at":${hace2h + 60_000}}]""",
+            operaciones.withIndex().joinToString(",", "[", "]") { (i, que) ->
+                val rechazo = if (que == rechazada) ""","rechazadaEn":${hace2h + 600_000},"motivoDelRechazo":"no"""" else ""
+                """{"kind":"$que","sessionId":"anterior","amountCents":100000,"localId":"$que","at":${hace2h + i * 60_000}$rechazo}"""
+            },
         )
     }
 
     /**
-     * Codex r4 #1: la apertura y el cierre de antes todavía van a subir. El SERVIDOR no los conoce y contesta con el efectivo de esa caja como si
-     * nadie la hubiera abierto: restarlo dejaba un sobrante falso. Sin la línea hasta que suban; luego sale sola.
+     * Codex r4 #1: la apertura de antes todavía va a subir. El SERVIDOR no la conoce y contesta con el efectivo de esa caja como si nadie la
+     * hubiera abierto: restarlo dejaba un sobrante falso. Primero sube («Revisando…») y luego se pregunta, sin esperar a otra vuelta.
      */
     @Test
-    fun `con la caja anterior sin subir no pide restar su efectivo`() {
-        cajaAnteriorEnLaCola(aperturaRechazada = false)
+    fun `con la apertura anterior por subir espera a que suba y luego pregunta`() {
+        enLaCola("OPEN", "CLOSE")
         tocarAbrirCaja(tableta = true, antes = deAntes461)
-        rule.waitUntil(5_000) { !hay("Revisando…") }
-        assertTrue("ese efectivo es de la caja anterior", !hay("antes de abrir", enParte = true) && hay("Monto inicial (\$)"))
+        Thread.sleep(1_000)
+        rule.waitForIdle()
+        boton("Revisando…").assertIsNotEnabled()
+        assertTrue("ese efectivo es de la caja anterior", !hay("antes de abrir", enParte = true))
 
-        almacen.setPendingDrawerOpsJson(VENUE_ID, null) // subieron mientras contaba: lo que diga ahora sí es de la caja que se va a abrir
-        otraVueltaCon(deAntes461)
-        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+        almacen.setPendingDrawerOpsJson(VENUE_ID, null) // subieron: lo que diga ahora sí es de la caja que se va a abrir
+        rule.waitUntil(2_000) { hay("Fondo (sin los \$461.00)") }
+    }
+
+    @Test
+    fun `si la apertura anterior no sube, a los 4 segundos se puede abrir sin la linea`() {
+        enLaCola("OPEN", "CLOSE")
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(6_000) { !hay("Revisando…") }
+        assertTrue("ese efectivo es de la caja anterior", !hay("antes de abrir", enParte = true) && hay("Monto inicial (\$)"))
+    }
+
+    private fun siAvisaCon(vararg operaciones: String, rechazada: String? = null) {
+        enLaCola(*operaciones, rechazada = rechazada)
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(3_000) { hay("Fondo (sin los \$461.00)") }
     }
 
     /**
-     * Codex r5 #1: al revés. El SERVIDOR rechazó la apertura de ayer y su cierre se quedó atrás de ella en la cola para siempre: ésos no van a
-     * subir, y por ellos la hoja escondía el efectivo cobrado HOY y el corte volvía a firmar un faltante falso.
+     * Codex r5 #1, r6 #1 y #2: por lo que se quedó en la cola la hoja escondía el efectivo cobrado HOY y el corte volvía a firmar un faltante
+     * falso. Con la caja abierta allá el SERVIDOR contesta que nada; cerrada, lo que la siguiente va a sumar. Sólo una apertura que él no conoce lo cambia.
      */
-    @Test
-    fun `una apertura rechazada de ayer no esconde lo cobrado hoy`() {
-        cajaAnteriorEnLaCola(aperturaRechazada = true)
-        tocarAbrirCaja(tableta = true, antes = deAntes461)
-        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
-    }
+    @Test fun `un cierre por subir no esconde lo cobrado hoy`() = siAvisaCon("CLOSE")
+    @Test fun `un retiro rechazado y su cierre detenido no esconden lo cobrado hoy`() = siAvisaCon("PAY_OUT", "CLOSE", rechazada = "PAY_OUT")
+    @Test fun `una apertura rechazada de ayer no esconde lo cobrado hoy`() = siAvisaCon("OPEN", "CLOSE", rechazada = "OPEN")
 
     /** Codex r1 #6: un punto solo no es un importe: antes abría la caja con fondo de cero. */
     @Test

@@ -16,6 +16,7 @@ import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.core.data.network.selloDeLaPasadaEnCurso
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.Flow
@@ -1328,7 +1329,7 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: SÓLO lo que diga el SERVIDOR
      * (`/current.efectivoAntesDeAbrir`, con un tope corto). La app no suma lo de su cola (vc-r4 #4, founder: opción C): eso lo suma el
-     * SERVIDOR cuando le llega. null = no contestó, o la caja anterior de este aparato todavía va a subir; con `cents` 0, contestó
+     * SERVIDOR cuando le llega. null = no contestó, o la apertura anterior de este aparato no subió a tiempo; con `cents` 0, contestó
      * que nada. Nunca lanza, y corre en IO: ni la red ni el candado de la cola detienen la pantalla.
      * [guardarFoto] = la hoja del cobro, que con esa foto vuelve a preguntarle a la puerta; la de «Caja» no la usa y no espera al disco.
      */
@@ -1337,11 +1338,14 @@ class CashDrawerRepository @Inject constructor(
             runCatching {
                 val sucursal = venueId
                 if (sucursal.isBlank() || enNinguna()) return@runCatching null
-                // Se mira ANTES de preguntar: si la apertura o el cierre anterior de este aparato todavía va a subir, el SERVIDOR contesta con el
-                // efectivo de ESA caja como si nadie la hubiera abierto, y restarlo deja un sobrante falso (hz:nube0000:nadb8e1e, r4 #1). Lo que
-                // se quedó detrás de una apertura rechazada no cuenta: no va a subir, y esconder por eso lo de hoy es un faltante falso (r5 #1).
-                val anterior = pendientesDe(sucursal).filter { it.kind == "OPEN" || it.kind == "CLOSE" }
-                leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto).takeIf { contarSinSubir(anterior) == 0 }
+                // Con una apertura de este aparato por subir, el SERVIDOR contesta con el efectivo de ESA caja como si nadie la hubiera abierto, y
+                // restarlo deja un sobrante falso (hz:nube0000:nadb8e1e, r4 #1): primero sube, luego se pregunta. Sólo la apertura: con la caja
+                // abierta allá el SERVIDOR contesta que nada y, cerrada, lo que la siguiente va a sumar. Un cierre o un retiro en la cola no lo
+                // cambian, y esconder por ellos lo de hoy es un faltante falso (r5 #1, r6 #1 y #2). La rechazada no va a subir.
+                withTimeoutOrNull(TimeUnit.SECONDS.toMillis(TOPE_ANTES_DE_ABRIR_S)) {
+                    while (pendientesDe(sucursal).any { it.kind == "OPEN" && it.rechazadaEn == null }) delay(250)
+                } ?: return@runCatching null
+                leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto)
             }.getOrNull()
         }
 
