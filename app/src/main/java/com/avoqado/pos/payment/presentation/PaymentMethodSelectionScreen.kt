@@ -1731,7 +1731,7 @@ private fun PaymentItemCard(item: PaymentItem) {
                     color = MaterialTheme.colorScheme.onSurface,
                 )
                 Text(
-                    text = "${item.quantity} x ${formatAmount(item.unitPrice)}",
+                    text = item.weightSummary ?: "${item.quantity} x ${formatAmount(item.unitPrice)}",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
