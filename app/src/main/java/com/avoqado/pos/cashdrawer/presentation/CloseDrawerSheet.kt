@@ -19,6 +19,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -27,6 +28,7 @@ import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -101,9 +103,15 @@ fun CloseDrawerSheet(
         onClosed?.invoke(actualCents)
     }
 
+    val cerrandoAhora by rememberUpdatedState(cerrando)
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = estadoDeHojaDeCaja(),
+        // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
+        sheetState = estadoDeHojaDeCaja { it != SheetValue.Hidden || !cerrandoAhora },
+        // En Windows la X baja la hoja sin preguntar: mientras guarda, sin X.
+        conXPropia = cerrando,
+        // Atrás y Esc tampoco preguntan: con [alAtras] la hoja no se esconde sola.
+        alAtras = { if (!cerrandoAhora) onDismiss() },
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(

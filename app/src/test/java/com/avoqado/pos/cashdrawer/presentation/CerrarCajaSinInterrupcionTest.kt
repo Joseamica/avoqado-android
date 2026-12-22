@@ -5,6 +5,7 @@ import androidx.activity.ComponentDialog
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -14,6 +15,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
@@ -90,18 +92,19 @@ class CerrarCajaSinInterrupcionTest {
     )
 
     /** Cada vuelta deja correr lo pendiente de la pantalla y del ViewModel: la caja se lee y se cierra desde otro hilo. */
-    private fun hasta(listo: () -> Boolean) = rule.waitUntil(10_000) { rule.waitForIdle(); listo() }
+    private fun hasta(que: String, listo: () -> Boolean) = rule.waitUntil(que, 10_000) { rule.waitForIdle(); listo() }
 
-    private fun esperar(texto: String) = hasta { rule.onAllNodes(hasText(texto, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+    private fun esperar(texto: String) = hasta("salga «$texto»") { rule.onAllNodes(hasText(texto, substring = true)).fetchSemanticsNodes().isNotEmpty() }
 
     private fun botonCerrar() = rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).onLast()
 
     /** CAJERA: «Cerrar caja», cuenta $123 y confirma. */
     private fun contarYCerrar() {
-        hasta { rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        hasta("salga el botón") { rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
         botonCerrar().performClick()
         rule.onNodeWithText("Conteo real ($)").performScrollTo().performTextInput("123")
-        botonCerrar().performScrollTo().performClick()
+        // Por su acción y no con un toque: en estas pruebas el toque no siempre cae dentro de la ventana de la hoja.
+        botonCerrar().performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun giraMientrasGuarda(isTablet: Boolean) {
@@ -113,7 +116,7 @@ class CerrarCajaSinInterrupcionTest {
             rule.onNodeWithText(CashDrawerSection.CURRENT.label).performClick()
         }
         contarYCerrar()
-        hasta { llavesDeCierre.isNotEmpty() }
+        hasta("mande el cierre") { llavesDeCierre.isNotEmpty() }
 
         aparato.emulateSavedInstanceStateRestore()
         rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
@@ -147,9 +150,9 @@ class CerrarCajaSinInterrupcionTest {
     fun `abrir la hoja otra vez olvida el corte anterior`() {
         contesta.countDown()
         val vm = pantalla()
-        hasta { vm.currentSession.value != null }
+        hasta("cargue la caja") { vm.currentSession.value != null }
         rule.runOnIdle { vm.abrirHojaDeCierre(); vm.cerrarCaja(12_300, null, null) }
-        hasta { vm.corteCerrado.value?.sessionId == "srv-1" }
+        hasta("llegue el corte") { vm.corteCerrado.value?.sessionId == "srv-1" }
         rule.runOnIdle { vm.abrirHojaDeCierre() }
         assertNull(vm.corteCerrado.value)
     }

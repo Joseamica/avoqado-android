@@ -62,7 +62,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
@@ -153,7 +152,6 @@ private fun TabletCashDrawerLayout(
     var showPayInSheet by rememberSaveable { mutableStateOf(false) }
     var showCloseSheet by rememberSaveable { mutableStateOf(false) }
     var showDailyReport by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
     // La caja cuyo corte está en pantalla. El corte mismo se lee de UNA fuente ([CorteDeCajaEnPantalla]).
     var reportId by remember { mutableStateOf<String?>(null) }
@@ -251,7 +249,6 @@ private fun TabletCashDrawerLayout(
     }
 
     // Sheets
-    val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
     if (showOpenSheet) {
         SinPonerseAlDia(viewModel)
         AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
@@ -281,36 +278,12 @@ private fun TabletCashDrawerLayout(
     AvisoDeTurnoDeCaja(viewModel, drawerError)
 
     if (showCloseSheet) {
-        SinPonerseAlDia(viewModel)
-        val expectedCents by viewModel.expectedAmountCents.collectAsState()
-        val eventsForReport = viewModel.events.collectAsState().value
-        CloseDrawerSheet(
-            expectedAmountCents = expectedCents,
-            retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
-            efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
-            cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            preferencias = preferenciasDelCierre,
-            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
-                value = viewModel.actividadDeOtrosAparatos()
-            }.value,
-            onConfirm = { actualCents, note, fondoCents ->
-                scope.launch {
-                    // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
-                    // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
-                    // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
-                    val corte = viewModel.closeSession(actualCents, note, fondoCents)
-                    // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
-                    if (corte != null) showCloseSheet = false
-                    if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
-                        reportId = corte.sessionId
-                        reportCuenta = corte.cuenta
-                        reportPuedeRetirar = viewModel.puedeRetirarAhora()
-                        showDailyReport = true
-                    }
-                }
-            },
-            onDismiss = { showCloseSheet = false },
-        )
+        CerrarCajaDesdeCaja(viewModel, onCerrar = { showCloseSheet = false }) { corte ->
+            reportId = corte.sessionId
+            reportCuenta = corte.cuenta
+            reportPuedeRetirar = viewModel.puedeRetirarAhora()
+            showDailyReport = true
+        }
     }
 }
 
@@ -545,6 +518,40 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
     )
 }
 
+/**
+ * «Cerrar caja», la misma pieza en tableta y teléfono. El cierre corre en el ViewModel y su resultado se recoge de
+ * [CashDrawerViewModel.corteCerrado], sólo con la hoja abierta: girar a media espera no lo corta (hz:d07a9dd4:D2) y un corte que nadie
+ * recogió no le sale a quien entre después.
+ */
+@Composable
+private fun CerrarCajaDesdeCaja(
+    viewModel: CashDrawerViewModel,
+    onCerrar: () -> Unit,
+    onCorte: (CashDrawerViewModel.CorteCerrado) -> Unit,
+) {
+    SinPonerseAlDia(viewModel)
+    val corte by viewModel.corteCerrado.collectAsState()
+    LaunchedEffect(corte) {
+        // 🔴 Sólo hay corte si el cierre se registró, y se arma con lo que quedó DESPUÉS de que el servidor contestó, no con una foto
+        // de antes: si lo aceptó, ya trae los movimientos que sólo él conocía y su diferencia.
+        val cerrada = corte ?: return@LaunchedEffect
+        onCerrar()
+        // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
+        if (!cerrada.yaLaHabiaCerradoOtroAparato) onCorte(cerrada)
+    }
+    val eventos = viewModel.events.collectAsState().value
+    CloseDrawerSheet(
+        expectedAmountCents = viewModel.expectedAmountCents.collectAsState().value,
+        retiros = ConteoSospechoso.retirosDelDia(eventos),
+        efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventos),
+        cerrando = viewModel.cerrandoCaja.collectAsState().value,
+        preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
+        actividadDeOtrosAparatos = produceState(emptyList<String>()) { value = viewModel.actividadDeOtrosAparatos() }.value,
+        onConfirm = viewModel::cerrarCaja,
+        onDismiss = onCerrar,
+    )
+}
+
 // MARK: - Phone Layout
 
 @Composable
@@ -557,7 +564,6 @@ private fun PhoneCashDrawerLayout(
     var showPayInSheet by rememberSaveable { mutableStateOf(false) }
     var showCloseSheet by rememberSaveable { mutableStateOf(false) }
     var showDailyReport by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
     // La caja cuyo corte está en pantalla. El corte mismo se lee de UNA fuente ([CorteDeCajaEnPantalla]).
     var reportId by remember { mutableStateOf<String?>(null) }
@@ -672,7 +678,6 @@ private fun PhoneCashDrawerLayout(
     }
 
     // Sheets
-    val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
     if (showOpenSheet) {
         SinPonerseAlDia(viewModel)
         AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
@@ -702,36 +707,12 @@ private fun PhoneCashDrawerLayout(
     AvisoDeTurnoDeCaja(viewModel, drawerError)
 
     if (showCloseSheet) {
-        SinPonerseAlDia(viewModel)
-        val expectedCents by viewModel.expectedAmountCents.collectAsState()
-        val eventsForReport = viewModel.events.collectAsState().value
-        CloseDrawerSheet(
-            expectedAmountCents = expectedCents,
-            retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
-            efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
-            cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            preferencias = preferenciasDelCierre,
-            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
-                value = viewModel.actividadDeOtrosAparatos()
-            }.value,
-            onConfirm = { actualCents, note, fondoCents ->
-                scope.launch {
-                    // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
-                    // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
-                    // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
-                    val corte = viewModel.closeSession(actualCents, note, fondoCents)
-                    // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
-                    if (corte != null) showCloseSheet = false
-                    if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
-                        reportId = corte.sessionId
-                        reportCuenta = corte.cuenta
-                        reportPuedeRetirar = viewModel.puedeRetirarAhora()
-                        showDailyReport = true
-                    }
-                }
-            },
-            onDismiss = { showCloseSheet = false },
-        )
+        CerrarCajaDesdeCaja(viewModel, onCerrar = { showCloseSheet = false }) { corte ->
+            reportId = corte.sessionId
+            reportCuenta = corte.cuenta
+            reportPuedeRetirar = viewModel.puedeRetirarAhora()
+            showDailyReport = true
+        }
     }
 }
 
