@@ -82,4 +82,16 @@ class TocarCobrarTest {
         assertEquals(cuenta(8_000), m.cobroAbierto.value?.cuenta)
         assertEquals(false, m.abriendoCobro.value)
     }
+
+    // Codex botones r5 #1 #2: cerró la ventana, o cobró en efectivo sin red, antes de que contestara el SERVIDOR.
+    @Test fun `si la cajera ya salio, la respuesta que llega tarde no abre el cobro`() = runTest {
+        val respuesta = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repo.getOrderDetail("a", "o") } coAnswers { respuesta.await() }
+        val toque = async { m.tocarCobrar("o", 8_000, false) }
+        runCurrent()
+        m.cerrarCobro()
+        respuesta.complete(Result.success(cuenta(8_000)))
+        assertNull(toque.await())
+        assertNull(m.cobroAbierto.value)
+    }
 }

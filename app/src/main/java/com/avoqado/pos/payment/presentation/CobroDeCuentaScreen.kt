@@ -236,7 +236,9 @@ class CobroDeCuentaViewModel @Inject constructor(
         val dinero: com.avoqado.pos.payment.domain.DineroConocido, val soloConConexion: Boolean)
     private val cobro = MutableStateFlow<CobroAbierto?>(null)
     internal val cobroAbierto: StateFlow<CobroAbierto?> = cobro.asStateFlow()
-    internal fun cerrarCobro() { cobro.value = null }
+    private var salidas = 0
+    /** Cierra el cobro y deja sin efecto el toque que siga leyendo: la cajera ya eligió otra salida (Codex botones r5 #1 #2). */
+    internal fun cerrarCobro() { salidas++; cobro.value = null }
     private val tocando = MutableStateFlow(false)
     /** Se está leyendo la cuenta por un toque de «Cobrar»: otro toque no cuenta y ninguna relectura automática le quita su turno. */
     val abriendoCobro: StateFlow<Boolean> = tocando.asStateFlow()
@@ -251,14 +253,18 @@ class CobroDeCuentaViewModel @Inject constructor(
         if (!tocando.compareAndSet(expect = false, update = true)) return null
         try {
             cerrarCobro()
+            val alTocar = salidas
             // D39 (Codex r2 #2, r3 #1): mientras viaja un canje no se abre el cobro; se mira otra vez después de esperar.
             if (!puedeCobrar || cobroBloqueadoPorCanje(orderId)) return null
             if (ofertaParaCobrar(orderId, laTraeUnCarrito) != com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER || cobroBloqueadoPorCanje(orderId)) return null
             val leida = foto.value?.takeIf { it.id == orderId } ?: return null // Antes de otra espera: después pudo vaciarse.
             val dinero = dineroConocido
+            if (alTocar != salidas) return null
             if (tocado == null) return ToqueDeCobrar(aviso = null)
             avisoDeSaldoDistinto(tocado, restanteCents(leida))?.let { return ToqueDeCobrar(it) }
-            cobro.value = CobroAbierto(leida, dinero, soloConConexion = tieneCanjeAqui(orderId))
+            val abierto = CobroAbierto(leida, dinero, soloConConexion = tieneCanjeAqui(orderId))
+            if (alTocar != salidas) return null
+            cobro.value = abierto
             return ToqueDeCobrar(aviso = null)
         } finally { tocando.value = false }
     }
@@ -1350,8 +1356,8 @@ fun AccionesDeCuentaAbierta(
         if (enLinea) scope.launch { viewModel.tocarCobrar(order.id, tocado, cuentaDelCarrito() == order.id)?.let { avisoDelToque = it.aviso; abierta = true } }
     }
     // I2: con internet, la caja que la abrió también ofrece «No se cobró: cobrar aquí» cuando otra la comprometió y no confirmó.
-    if (enLinea && elegible) NoConfirmoEnLinea(order.id, viewModel) { tocar(null) }
-    if (conCopia) CobrarCuentaSinRed(order.id, copia!!, viewModel) { saldo -> cobroSinRed = saldo }
+    if (enLinea && elegible) NoConfirmoEnLinea(order.id, viewModel) { if (!abierta) tocar(null) } // Con el cobro ya abierto no se quita (r5 #3).
+    if (conCopia) CobrarCuentaSinRed(order.id, copia!!, viewModel) { saldo -> viewModel.cerrarCobro(); abierta = false; cobroSinRed = saldo }
     else if (elegible) {
         if (detalle == null && cuentaEnConsulta(consultasEnCurso, enLinea, consultaPedida)) PrimaryButton(text = TextosDeTarjetas.CONSULTANDO, enabled = false, onClick = {}, fullWidth = true)
         else if (detalle == null) TextButton(enabled = enLinea, onClick = {
