@@ -22,8 +22,9 @@ data class ReservationDetailUiState(
     val justCompletedAction: ReservationAction? = null,
     /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
     val cuentaCancelada: String? = null,
-    /** hz:97e5caff:D1: la cuenta que se acabó de cobrar desde esta ficha. Ya no se pide, aunque la lectura tarde o el efectivo siga sin subir. */
-    val cobradaAqui: String? = null,
+    /** hz:97e5caff:D1: la cuenta que se acabó de cobrar aquí, como se debía. Ya no se pide aunque la lectura tarde o el efectivo siga sin
+     *  subir; si luego debe otra cantidad (otra caja le agregó algo), se vuelve a decir. */
+    val cobradaAqui: com.avoqado.pos.reservations.data.model.CuentaSinCobrar? = null,
     /** D4: «Marcar resuelto» del pendiente en camino (un solo POST). */
     val resolvingPending: Boolean = false,
     /** Palomita que no sale de un [ReservationAction] («Pendiente resuelto»). */
@@ -42,7 +43,7 @@ data class ReservationDetailUiState(
     /** hz:97e5caff:D1: desde que llega y también ya completada, hasta que se cobre. */
     val cuentaSinCobrar: CuentaSinCobrar?
         get() = reservation?.takeIf { it.status == ReservationStatus.CHECKED_IN || it.status == ReservationStatus.COMPLETED }?.unpaidOrder
-            ?.takeIf { it.id != cobradaAqui }
+            ?.takeIf { it != cobradaAqui }
 
     /** La franja ámbar: lo que la corrección dejó pendiente y nadie ha marcado resuelto. */
     val openPendingTexts: List<String>

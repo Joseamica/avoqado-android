@@ -125,8 +125,8 @@ class ReservationDetailViewModel @Inject constructor(
     }
 
     /** Se cerró el cobro de su cuenta. */
-    fun salioDelCobro(orderId: String, pagada: Boolean) {
-        if (pagada) _state.update { it.copy(cobradaAqui = orderId) }
+    fun salioDelCobro(pagada: Boolean) {
+        if (pagada) _state.update { it.copy(cobradaAqui = it.cuentaSinCobrar) }
         refrescar()
     }
 

@@ -146,18 +146,23 @@ class ReservationDetailViewModelTest {
         val debe = stub(ReservationStatus.COMPLETED).copy(unpaidOrder = com.avoqado.pos.reservations.data.model.CuentaSinCobrar("o1", "RES-77", 35000))
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
-        coEvery { repo.fetchOne("r1") } returnsMany listOf(Result.success(debe), Result.failure(java.io.IOException("sin red")), Result.success(debe))
+        coEvery { repo.fetchOne("r1") } returnsMany listOf(Result.success(debe), Result.failure(java.io.IOException("sin red")), Result.success(debe),
+            Result.success(debe.copy(unpaidOrder = debe.unpaidOrder!!.copy(amountDueCents = 10000))))
         val vm = buildVm(repo)
         advanceUntilIdle()
 
-        vm.salioDelCobro("o1", pagada = false) // salió sin cobrar (y la lectura falló): se sigue debiendo
+        vm.salioDelCobro(pagada = false) // salió sin cobrar (y la lectura falló): se sigue debiendo
         advanceUntilIdle()
         assertEquals("o1", vm.state.value.cuentaSinCobrar?.id)
 
-        vm.salioDelCobro("o1", pagada = true)
+        vm.salioDelCobro(pagada = true)
         assertNull("al instante, sin esperar la lectura", vm.state.value.cuentaSinCobrar)
         advanceUntilIdle()
         assertNull("el efectivo guardado sin red todavía no sube", vm.state.value.cuentaSinCobrar)
+
+        vm.refrescar() // subió, y otra caja le había agregado $100
+        advanceUntilIdle()
+        assertEquals(10000, vm.state.value.cuentaSinCobrar?.amountDueCents)
     }
 
     @Test

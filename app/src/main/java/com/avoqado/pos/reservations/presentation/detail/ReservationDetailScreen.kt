@@ -255,7 +255,7 @@ fun ReservationDetailScreen(
     cobrando?.let { (id, saldo) ->
         cobroDeLaCuenta(id, saldo) { pagada ->
             cobrando = null
-            viewModel.salioDelCobro(id, pagada)
+            viewModel.salioDelCobro(pagada)
         }
     }
     successLabel?.let { (label, detalle) ->

@@ -100,7 +100,7 @@ class CuentaSinCobrarPantallaTest {
         rule.onNodeWithText("VENTANA o1 20050").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("VENTANA o1 20050").assertDoesNotExist()
-        verify(exactly = 1) { vm.salioDelCobro("o1", true) }
+        verify(exactly = 1) { vm.salioDelCobro(true) }
     }
 
     @Test
