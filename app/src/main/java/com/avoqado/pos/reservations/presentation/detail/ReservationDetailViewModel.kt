@@ -173,7 +173,12 @@ class ReservationDetailViewModel @Inject constructor(
                     sinCuenta -> current.copy(reservation = r.getOrNull(), pendingAction = null, error = LLEGADA_SIN_CUENTA)
                     r.isSuccess -> {
                         val updated = r.getOrNull() ?: before
-                        current.copy(reservation = updated, pendingAction = null, justCompletedAction = action)
+                        current.copy(
+                            reservation = updated,
+                            pendingAction = null,
+                            justCompletedAction = action,
+                            cuentaCancelada = updated?.cuentaCancelada,
+                        )
                     }
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
@@ -192,7 +197,11 @@ class ReservationDetailViewModel @Inject constructor(
                     else -> current.copy(
                         reservation = before,
                         pendingAction = null,
-                        error = ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo."),
+                        error = if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
+                            DESHACER_PIDE_GERENTE
+                        } else {
+                            ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo.")
+                        },
                     )
                 }
             }
@@ -214,6 +223,13 @@ class ReservationDetailViewModel @Inject constructor(
             ) {
                 viewModelScope.launch { printCheckInComandas(marcada) }
             }
+        }
+    }
+
+    /** «Deshacer llegada»: también cancela la cuenta sin cobrar que abrió. [vista]: la que enseñaba la ficha al preguntar. */
+    fun undoCheckIn(vista: Reservation) {
+        if (_state.value.canUndoCheckIn) {
+            runAction(ReservationAction.UNDO_CHECK_IN, ReservationRepository.ActionPayload.UndoCheckIn(vista.checkedInAt))
         }
     }
 
@@ -332,6 +348,9 @@ class ReservationDetailViewModel @Inject constructor(
         const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la cita. Ábrela de nuevo cuando vuelva el internet."
         /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
         const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
+        const val DESHACER_PIDE_GERENTE =
+            "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente."
     }
 }
 

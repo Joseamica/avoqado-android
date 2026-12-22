@@ -11,6 +11,7 @@ import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
+import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
@@ -111,10 +112,20 @@ class ReservationRepository @Inject constructor(
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
         val toque = Toque(reservationId, action, payload)
-        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque)) { llave ->
+        val deshace = action == ReservationAction.UNDO_CHECK_IN
+        // Una llegada sin respuesta guardó su llave. Si ahora se deshace, la SIGUIENTE llegada es otro toque: con aquella llave el
+        // SERVIDOR repetiría su respuesta vieja y diría «registrado» sin registrarla.
+        if (deshace) llaves.remove(Toque(reservationId, ReservationAction.CHECK_IN, null))
+        val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
+        val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
+                ReservationAction.UNDO_CHECK_IN -> api.undoCheckIn(
+                    reservationId,
+                    UndoCheckInRequest((payload as ActionPayload.UndoCheckIn).expectedCheckedInAt),
+                    llave,
+                ).map { it as Reservation? }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
                 ReservationAction.NO_SHOW -> api.noShow(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
@@ -191,10 +202,11 @@ class ReservationRepository @Inject constructor(
         reservationId: String?,
         sinSaber: String,
         llave: Pair<String, Long>,
+        plazo: Long = PLAZO_DE_ESCRITURA_MS,
         intento: suspend (String) -> Result<Reservation?>,
     ): Result<Reservation?> = withContext(NonCancellable) {
-        val r = withTimeoutOrNull(PLAZO_DE_ESCRITURA_MS) { intento(llave.first) }
-            ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta en ${PLAZO_DE_ESCRITURA_MS / 1000} s"))
+        val r = withTimeoutOrNull(plazo) { intento(llave.first) }
+            ?: Result.failure(java.net.SocketTimeoutException("Sin respuesta en ${plazo / 1000} s"))
         val e = r.exceptionOrNull()
         if (e == null) {
             val primera = toque == null || llaves.remove(toque, llave)
@@ -334,6 +346,9 @@ class ReservationRepository @Inject constructor(
             fun toRequest() = CancelReservationRequest(reason)
         }
 
+        /** [expectedCheckedInAt]: la llegada que enseña la ficha. Otra llegada = otro toque, con otra llave. */
+        data class UndoCheckIn(val expectedCheckedInAt: String?) : ActionPayload
+
         data class Reschedule(
             val startsAt: String,
             val endsAt: String,
@@ -375,6 +390,9 @@ class ReservationRepository @Inject constructor(
 
         /** El tope de un toque, renovar la sesión incluido (Codex A3 #7); el cliente de escritura tiene el mismo. */
         const val PLAZO_DE_ESCRITURA_MS = 10_000L
+        /** «Deshacer llegada»: la petición, lo que tarde el PIN del gerente y el reenvío con él. Un SERVIDOR callado lo corta antes el cliente. */
+        const val PLAZO_CON_GERENTE_MS =
+            com.avoqado.pos.core.data.network.ManagerOverrideCoordinator.PROMPT_TIMEOUT_MS + 2 * PLAZO_DE_ESCRITURA_MS
         const val PLAZO_DE_RELECTURA_MS = 5_000L
         private const val VIGENCIA_DE_LLAVE_MS = 10 * 60_000L
 
@@ -400,6 +418,7 @@ class ReservationRepository @Inject constructor(
             val para = when (action) {
                 ReservationAction.CONFIRM -> "confirmar la reserva"
                 ReservationAction.CHECK_IN -> "marcar la llegada"
+                ReservationAction.UNDO_CHECK_IN -> "deshacer la llegada"
                 ReservationAction.COMPLETE -> "completar la reserva"
                 ReservationAction.NO_SHOW -> "marcar «No se presentó»"
                 ReservationAction.CANCEL -> "cancelar la reserva"

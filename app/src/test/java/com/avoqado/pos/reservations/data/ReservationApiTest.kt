@@ -5,6 +5,7 @@ import com.avoqado.pos.reservations.data.model.CancelReservationRequest
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
+import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
@@ -412,6 +413,63 @@ class ReservationApiTest {
 
         assertEquals("already", api.checkIn("res-1", "k").getOrThrow().outcome)
         assertNull(api.checkIn("res-1", "k2").getOrThrow().outcome)
+    }
+
+    // MARK: - hz:nube0000:na59c6c6 · «Deshacer llegada»
+
+    @Test
+    fun `deshacer llegada - POST a check-in undo con su llave y la llegada que ensena la pantalla, y trae la cuenta cancelada`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"outcome":"UNDONE","reservation":$una,"cancelledOrder":{"id":"o1","orderNumber":"RES-12345678"}}"""))
+
+        val r = api.undoCheckIn("res-1", UndoCheckInRequest("2026-04-29T16:02:00.000Z"), "k-deshacer").getOrThrow()
+
+        val req = server.takeRequest()
+        assertEquals("POST", req.method)
+        assertTrue(req.path!!.endsWith("/dashboard/venues/v1/reservations/res-1/check-in/undo"))
+        assertEquals("k-deshacer", req.getHeader("Idempotency-Key"))
+        assertEquals("""{"expectedCheckedInAt":"2026-04-29T16:02:00.000Z"}""", req.body.readUtf8())
+        assertEquals("applied", r.outcome)
+        assertEquals("RES-12345678", r.cuentaCancelada)
+        assertEquals(ReservationStatus.CONFIRMED, r.status)
+    }
+
+    @Test
+    fun `deshacer llegada - ya estaba deshecha, y sin cuenta que cancelar`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"outcome":"ALREADY_UNDONE","reservation":$una,"cancelledOrder":null}"""))
+        server.enqueue(MockResponse().setBody("""{"outcome":"UNDONE","reservation":$una,"cancelledOrder":null}"""))
+
+        assertEquals("already", api.undoCheckIn("res-1", UndoCheckInRequest(null), "k").getOrThrow().outcome)
+        val sinCuenta = api.undoCheckIn("res-1", UndoCheckInRequest(null), "k2").getOrThrow()
+        assertEquals("applied", sinCuenta.outcome)
+        assertNull(sinCuenta.cuentaCancelada)
+    }
+
+    /** El PIN del gerente se pide DENTRO de esta llamada (403 `overridable`): un tope total la cortaría a los 10 s, con el gerente en camino. */
+    @Test
+    fun `deshacer llegada no lleva tope total - el gerente puede tardar en poner su PIN`() = runTest {
+        val plazos = mutableListOf<Triple<Int, Int, Long>>()
+        val base = OkHttpClient.Builder()
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                plazos += Triple(chain.connectTimeoutMillis(), chain.readTimeoutMillis(), chain.call().timeout().timeoutNanos() / 1_000_000)
+                chain.proceed(chain.request())
+            }
+            .build()
+        val conPlazos = ReservationApi(secureStorage, base, { server.url("/api/v1").toString().removeSuffix("/") })
+        server.enqueue(MockResponse().setBody("""{"outcome":"UNDONE","reservation":$una,"cancelledOrder":null}"""))
+
+        conPlazos.undoCheckIn("res-1", UndoCheckInRequest(null), "k")
+
+        assertEquals("5 s para conectar, 10 s sin un byte y sin tope de la llamada entera", listOf(Triple(5_000, 10_000, 0L)), plazos)
+    }
+
+    @Test
+    fun `la reserva dice como se marco la llegada, y un valor nuevo no rompe la lectura`() = runTest {
+        server.enqueue(MockResponse().setBody(una.trimEnd().removeSuffix("}") + ""","checkInMethod":"PASS"}"""))
+        server.enqueue(MockResponse().setBody(una.trimEnd().removeSuffix("}") + ""","checkInMethod":"ALGO_NUEVO"}"""))
+        server.enqueue(MockResponse().setBody(una))
+
+        assertEquals(listOf("PASS", "ALGO_NUEVO", null), (1..3).map { api.get("res-1").getOrThrow().checkInMethod })
     }
 
     @Test

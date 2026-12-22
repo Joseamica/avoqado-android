@@ -569,6 +569,82 @@ class ReservationDetailViewModelTest {
         assertEquals(listOf("Corte de cabello"), printedNames)
     }
 
+    // MARK: - hz:nube0000:na59c6c6 · «Deshacer llegada»
+
+    private val yaLlego get() = stub(ReservationStatus.CHECKED_IN).copy(checkedInAt = "2026-04-29T10:02:00.000Z", checkInMethod = "STAFF")
+    private val deshacer = ReservationRepository.ActionPayload.UndoCheckIn("2026-04-29T10:02:00.000Z")
+
+    @Test
+    fun `Deshacer llegada solo si ya llego, con permiso, y donde el SERVIDOR puede decir que si`() = runTest(dispatcher) {
+        suspend fun sale(r: Reservation): Boolean {
+            val vm = buildVm(repoCon(r))
+            testScheduler.advanceUntilIdle()
+            return vm.state.value.canUndoCheckIn
+        }
+        assertTrue(sale(yaLlego))
+        assertTrue("la marcó la clienta en el kiosco", sale(yaLlego.copy(checkInMethod = "KIOSK_LIST")))
+        assertFalse(sale(stub(ReservationStatus.CONFIRMED)))
+        assertFalse(sale(stub(ReservationStatus.COMPLETED)))
+        assertFalse("la visita de un pase se rechaza en su pantalla", sale(yaLlego.copy(checkInMethod = "PASS")))
+        assertFalse("corrigió un «No se presentó»", sale(yaLlego.copy(noShowCorrection = NoShowCorrection())))
+        canUpdate = false
+        assertFalse("sin permiso de editar reservas", sale(yaLlego))
+    }
+
+    @Test
+    fun `deshacer manda la llegada que ensena la ficha, una sola vez aunque toquen dos, y dice que cuenta se cancelo`() = runTest(dispatcher) {
+        val repo = repoCon(yaLlego)
+        coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
+            Result.success(stub(ReservationStatus.CONFIRMED).copy(outcome = "applied", cuentaCancelada = "RES-12345678"))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.undoCheckIn(yaLlego)
+        assertEquals(ReservationAction.UNDO_CHECK_IN, vm.state.value.pendingAction)
+        vm.undoCheckIn(yaLlego)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { repo.runAction(any(), any(), any()) }
+        val s = vm.state.value
+        assertNull(s.pendingAction)
+        assertEquals(ReservationStatus.CONFIRMED, s.reservation?.status)
+        assertEquals("RES-12345678", s.cuentaCancelada)
+        assertEquals(ReservationAction.UNDO_CHECK_IN, s.justCompletedAction)
+    }
+
+    @Test
+    fun `no se deshizo porque su cuenta ya tiene un cobro - lo dice el SERVIDOR y la reserva sigue igual`() = runTest(dispatcher) {
+        val repo = repoCon(yaLlego)
+        val porque = "Esta reserva ya tiene un cobro: para deshacer la llegada, primero reembólsalo."
+        coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
+            Result.failure(ReservationApiException(409, porque, code = "CHECK_IN_UNDO_HAS_PAYMENT"))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.undoCheckIn(yaLlego); advanceUntilIdle()
+
+        assertEquals(porque, vm.state.value.error)
+        assertFalse(vm.state.value.errorSinRed)
+        assertEquals(ReservationStatus.CHECKED_IN, vm.state.value.reservation?.status)
+        assertNull(vm.state.value.justCompletedAction)
+    }
+
+    @Test
+    fun `sin el PIN del gerente dice por que hacia falta, no el permiso en ingles`() = runTest(dispatcher) {
+        val repo = repoCon(yaLlego)
+        coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
+            Result.failure(ReservationApiException(403, "Permission 'orders:cancel-unpaid' required"))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.undoCheckIn(yaLlego); advanceUntilIdle()
+
+        assertEquals(
+            "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente.",
+            vm.state.value.error,
+        )
+    }
+
     // MARK: - D4 · «Sí llegó»
 
     private fun karla(

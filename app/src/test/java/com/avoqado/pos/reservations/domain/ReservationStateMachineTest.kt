@@ -54,6 +54,15 @@ class ReservationStateMachineTest {
     }
 
     @Test
+    fun `deshacer llegada solo desde Llego`() {
+        assertTrue(ReservationStateMachine.canExecute(CHECKED_IN, ReservationAction.UNDO_CHECK_IN))
+        for (otro in listOf(PENDING, CONFIRMED, COMPLETED, CANCELLED, NO_SHOW)) {
+            assertFalse("$otro", ReservationStateMachine.canExecute(otro, ReservationAction.UNDO_CHECK_IN))
+        }
+        assertEquals(CONFIRMED, ReservationStateMachine.predictedNextStatus(CHECKED_IN, ReservationAction.UNDO_CHECK_IN))
+    }
+
+    @Test
     fun `predicted next status follows happy path`() {
         assertEquals(CONFIRMED, ReservationStateMachine.predictedNextStatus(PENDING, ReservationAction.CONFIRM))
         assertEquals(CHECKED_IN, ReservationStateMachine.predictedNextStatus(CONFIRMED, ReservationAction.CHECK_IN))

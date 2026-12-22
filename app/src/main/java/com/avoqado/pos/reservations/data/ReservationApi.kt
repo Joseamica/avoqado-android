@@ -11,6 +11,8 @@ import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
+import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
+import com.avoqado.pos.reservations.data.model.UndoCheckInResult
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
 import com.avoqado.pos.reservations.data.model.UndoNoShowResult
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
@@ -53,6 +55,9 @@ class ReservationApi @Inject constructor(
      */
     private val clienteDeEscritura by lazy { conPlazo(totalSeg = 10) }
     private val clienteDeRelectura by lazy { conPlazo(totalSeg = 5) }
+
+    /** El de las escrituras, sin tope total: el PIN de un gerente se pide DENTRO de la llamada y puede tardar 2 min. 10 s sin un byte sí la cortan. */
+    private val clienteQueEsperaAlGerente by lazy { clienteDeEscritura.newBuilder().callTimeout(0, java.util.concurrent.TimeUnit.SECONDS).build() }
 
     private fun conPlazo(totalSeg: Long): OkHttpClient = client.newBuilder()
         .apply { interceptors().removeAll { it is com.avoqado.pos.core.data.network.ConnectivityInterceptor } }
@@ -161,6 +166,18 @@ class ReservationApi @Inject constructor(
 
     suspend fun confirm(id: String, llave: String? = null) = stateTransition(id, "confirm", llave)
     suspend fun checkIn(id: String, llave: String? = null) = stateTransition(id, "check-in", llave)
+    /** «Deshacer llegada»: la reserva como quedó, con `outcome` como en la llegada y el folio de la cuenta cancelada con ella. */
+    suspend fun undoCheckIn(id: String, body: UndoCheckInRequest, llave: String? = null): Result<Reservation> = escribir(llave, clienteQueEsperaAlGerente) {
+        val payload = json.encodeToString(UndoCheckInRequest.serializer(), body).toRequestBody(jsonMedia)
+        Request.Builder().url("${base() ?: error("No venue")}/$id/check-in/undo").post(payload)
+    }.mapCatching {
+        val r = json.decodeFromString(UndoCheckInResult.serializer(), it)
+        r.reservation.copy(
+            outcome = if (r.outcome == "ALREADY_UNDONE") "already" else "applied",
+            cuentaCancelada = r.cancelledOrder?.orderNumber,
+        )
+    }
+
     suspend fun complete(id: String, llave: String? = null) = stateTransition(id, "complete", llave)
     suspend fun noShow(id: String, llave: String? = null) = stateTransition(id, "no-show", llave)
 
@@ -184,10 +201,14 @@ class ReservationApi @Inject constructor(
         Request.Builder().url("${base() ?: error("No venue")}/$id").put(payload)
     }.mapCatching { json.decodeFromString(Reservation.serializer(), it) }
 
-    private suspend inline fun escribir(llave: String?, crossinline builder: () -> Request.Builder): Result<String> =
+    private suspend inline fun escribir(
+        llave: String?,
+        cliente: OkHttpClient = clienteDeEscritura,
+        crossinline builder: () -> Request.Builder,
+    ): Result<String> =
         // Cancelable (Codex A3 #7): el tope del repositorio la corta aunque esté renovando la sesión; sin saber si llegó, la
         // respuesta es dudosa y la llave se queda para el siguiente toque.
-        call(cancelable = true, cliente = clienteDeEscritura) { builder().apply { if (llave != null) header("Idempotency-Key", llave) }.build() }
+        call(cancelable = true, cliente = cliente) { builder().apply { if (llave != null) header("Idempotency-Key", llave) }.build() }
 
     // MARK: - D4 · «Sí llegó» (deshacer un «No asistió»). El `x-device-platform` lo pone el cliente compartido.
 

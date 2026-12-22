@@ -62,6 +62,11 @@ data class Reservation(
      * (`ORDER_CREATION_FAILED`). Null si se abrió, si no lleva cuenta o en un SERVIDOR viejo.
      */
     val orderError: String? = null,
+    /** Cómo se marcó la llegada: STAFF · QR · PHONE · KIOSK_LIST · KIOSK_CODE · PASS. Texto suelto: un valor nuevo no rompe la lectura. */
+    val checkInMethod: String? = null,
+    /** Sólo tras «Deshacer llegada»: el folio de la cuenta que se canceló con ella. La pone [com.avoqado.pos.reservations.data.ReservationApi]. */
+    @kotlinx.serialization.Transient
+    val cuentaCancelada: String? = null,
 ) {
     val displayName: String get() = customer?.fullName ?: guestName ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone
