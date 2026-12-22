@@ -113,6 +113,35 @@ class CanjeDeCreditoUnaVezTest {
         assertEquals("""{"lastSeenTransactionId":"mov-1"}""", mandado().second)
     }
 
+    // La tabla completa (Codex código r9): con el primero en duda, qué deja cada respuesta del siguiente toque. Sólo la resuelve lo que el
+    // SERVIDOR contesta después de mirar la llave; el permiso va después de ella, así que un 403 nuestro sí dice que no quedó.
+    @Test fun `P1 en la duda - que deja cada respuesta del siguiente toque`() = runTest {
+        suspend fun enDuda(): String {
+            repo.abrirCanje()
+            repeat(2) { server.enqueue(corte) }
+            assertEquals(ResultadoDeCanje.SinConfirmar, repo.redeemCredit("saldo-1", null))
+            mandado()
+            return mandado().first!!
+        }
+        for ((codigo, cuerpo) in listOf(
+            200 to "<html>WiFi</html>", 401 to "{}", 403 to "<html>Access denied</html>", 408 to "{}", 429 to "{}", 503 to "{}",
+            409 to """{"error":"IDEMPOTENCY_IN_FLIGHT"}""",
+        )) {
+            val llave = enDuda()
+            repeat(2) { responde(codigo, cuerpo) } // la suya y la de la repetición sola
+            assertEquals("$codigo", ResultadoDeCanje.SinConfirmar, repo.redeemCredit("saldo-1", null))
+            responde(200, hecho)
+            assertEquals("$codigo", ResultadoDeCanje.Hecho, repo.redeemCredit("saldo-1", null))
+            repeat(3) { assertEquals("$codigo", llave, mandado().first) }
+        }
+        for (codigo in listOf(400, 403, 404)) {
+            val llave = enDuda()
+            responde(codigo, """{"success":false,"message":"No se puede"}""")
+            assertEquals("$codigo", ResultadoDeCanje.Error("No se puede"), repo.redeemCredit("saldo-1", null))
+            assertEquals("$codigo", llave, mandado().first)
+        }
+    }
+
     @Test fun `un 200 que no es de nuestra ruta no es un si`() = runTest {
         repeat(2) { responde(200, "<html>Acepta los términos del WiFi</html>") }
         assertEquals(ResultadoDeCanje.SinConfirmar, repo.redeemCredit("saldo-1", null))

@@ -83,6 +83,7 @@ class CanjearCreditoPantallaTest {
         rule.onNodeWithText(SE_DESCONTARA).assertIsDisplayed()
         resultado.value = ResultadoDeCanje.Error("Los créditos han expirado")
         rule.onNodeWithText("Los créditos han expirado").assertIsDisplayed()
+        rule.onNodeWithText(SE_DESCONTARA).assertDoesNotExist()
 
         // «¿Es otro?»: en lugar de la ventana, no encima.
         resultado.value = ResultadoDeCanje.Repetido(YA, "mov-1")
