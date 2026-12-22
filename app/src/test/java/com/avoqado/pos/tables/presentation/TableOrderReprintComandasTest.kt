@@ -1309,6 +1309,30 @@ class TableOrderReprintComandasTest {
         assertTrue(vm.pending.value.isEmpty())
     }
 
+    // MARK: - Por kilo (hz:a9657299:D1)
+
+    /** Dos arracheras de distinto peso y dos del mismo: cocina tiene que saber cuánto servir de cada una. */
+    private val porKilo = listOf(0.850, 0.500, 0.850).mapIndexed { i, kg ->
+        linea("k$i", "Arrachera", "Postres").copy(productId = "arrachera", weightQuantity = kg)
+    }
+
+    @Test
+    fun `P1 reimprimir dice los kilos y no junta pesos distintos`() = runTest {
+        val hojas = hojasImpresas()
+        buildVm(items = porKilo).reprintComandas()
+        assertEquals(listOf("2 Arrachera (0.850 kg)", "1 Arrachera (0.500 kg)"), hojas.single().third)
+    }
+
+    @Test
+    fun `P1 marchar dice los kilos de lo que ya esta en la cuenta y de lo que sigue por sincronizar`() = runTest {
+        val hojas = hojasImpresas()
+        val pesada = enCola("c1", "Arrachera").let { it.copy(item = it.item.copy(weightKg = 0.320)) }
+        val vm = buildVm(items = porKilo.take(2), rondas = mapOf("r1" to listOf(pesada)))
+        vm.marcharCourse("Postres")
+        esperarAviso(vm, "¡Marchando Postres!")
+        assertEquals(listOf("1 Arrachera (0.850 kg)", "1 Arrachera (0.500 kg)", "1 Arrachera (0.320 kg)"), hojas.single().third)
+    }
+
     // MARK: - Nada que reimprimir
 
     @Test
