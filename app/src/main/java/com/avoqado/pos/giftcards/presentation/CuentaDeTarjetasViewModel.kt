@@ -24,6 +24,7 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -71,6 +72,8 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     }
     private var dialogo: Ventana? = null
     private var dialogoTerminado = false
+    /** El trabajo que tiene abierto el teclado del gerente. Al irse la pantalla (salir o girar la tableta) se va con ella: su PIN no serviría. */
+    private var conTeclado: Job? = null
     fun vigente(): Boolean = contexto?.let(::vigente) == true
     private fun vigente(c: Contexto) = contexto == c && almacen.venueId == c.venue && almacen.userId == c.usuario
     val puedeCancelar: Boolean get() = vigente() && roles.canReadGiftCards && roles.canManageGiftCards && valor.value?.cancel?.allowed == true
@@ -196,7 +199,9 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         val llave=if (d.liberar) LlavesDeTarjetas.liberarCancelacion(c.orden,d.operationKey) else LlavesDeTarjetas.cancelarVenta(c.orden,d.operationKey)
         val texto=if (d.liberar) LlavesDeTarjetas.textoDeLiberar(folio) else LlavesDeTarjetas.textoDeCancelar(folio)
         val sello=pin.sello()
-        val token=when (val envio=pin.autorizar(llave,"giftCards:manage",if (d.liberar) puedeLiberar else puedeCancelar,texto)) {
+        conTeclado=currentCoroutineContext()[Job]
+        val envio=try { pin.autorizar(llave,"giftCards:manage",if (d.liberar) puedeLiberar else puedeCancelar,texto) } finally { conTeclado=null }
+        val token=when (envio) {
             PinAtado.Envio.SinPin -> null
             is PinAtado.Envio.ConPin -> envio.token
             PinAtado.Envio.SinRed -> { avisarEnVentana(TextosPedidosEnLinea.PIN_SIN_RED);return null }
@@ -256,6 +261,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     }
     fun consumirExito() { exitoValor.value=null }
     fun cerrar() {
+        conTeclado?.cancel()
         generacion++;contexto=null;dialogo=null
         valor.value=null;pagos.value=emptyList();avisoValor.value=null
         exitoValor.value=null;ocupacion.value=false
