@@ -138,10 +138,11 @@ internal fun motivoDelNo(error: Throwable): String? {
 /**
  * Lo que sale en papel al agregar: lo que el SERVIDOR selló al guardarlo. Lo que dejó sin sello aparece en la pantalla de cocina al cobrar (o
  * no lleva comanda). Lo decide él una vez y queda en el renglón, así que se sabe igual por la respuesta que leyendo la cuenta.
+ * [releida]: [guardados] es la cuenta vuelta a leer, completa: lo que ya no trae lo canceló alguien antes de releer (hz:97e5caff:D4).
  */
-internal fun loQueSaleEnPapelAlAgregar(items: List<RoutableItem>, guardados: List<RenglonGuardado>): List<RoutableItem> {
+internal fun loQueSaleEnPapelAlAgregar(items: List<RoutableItem>, guardados: List<RenglonGuardado>, releida: Boolean = false): List<RoutableItem> {
     val alCobrar = guardados.filter { it.sentToKitchenAt == null }.mapNotNull { it.externalId }.toSet()
-    return items.filter { it.externalId !in alCobrar }
+    return items.filter { item -> item.externalId !in alCobrar && (!releida || guardados.any { it.externalId == item.externalId }) }
 }
 
 /** Al cobrar también se sella lo que salió en la pantalla: ése es posterior al renglón; el de agregar se tomó justo antes de guardarlo. */
@@ -287,16 +288,16 @@ class AgregarProductosViewModel @Inject constructor(
         if (sigueAqui) _agregado.value =
             Agregado(vista.id, respuesta.getOrNull()?.priceChanges?.takeIf { it.isNotEmpty() }?.let { avisoDeCambioDePrecio(it) })
         val guardados = respuesta.getOrNull()?.items ?: leida?.items.orEmpty().map { RenglonGuardado(it.externalId, it.selloAlAgregar) }
-        imprimir(venue, vista, lineas, llave, guardados)
+        imprimir(venue, vista, lineas, llave, guardados, releida = respuesta.isFailure)
     }
 
     /** Sólo cuando ya consta que entró. Lo lleva el despachador, con sus reintentos y su hoja en disco: el aviso «No salió la comanda» es el de siempre. */
-    private fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>, llave: String, guardados: List<RenglonGuardado>) {
+    private fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>, llave: String, guardados: List<RenglonGuardado>, releida: Boolean) {
         val enPapel = loQueSaleEnPapelAlAgregar(
             lineas.mapIndexed { i, linea ->
                 renglonDeCocinaDeRonda(TableOrderViewModel.PendingLine(linea, course = null, externalId = RondaConLlave.llave(llave, i)))
             },
-            guardados,
+            guardados, releida,
         )
         if (enPapel.isEmpty()) return
         comandas.despacharEnFondo(
