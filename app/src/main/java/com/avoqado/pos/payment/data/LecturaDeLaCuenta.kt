@@ -75,6 +75,7 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
                 modifiers = renglon.modifiers.orEmpty(),
                 note = renglon.note,
                 isCortesia = renglon.isCortesia,
+                weightSummary = renglon.weightSummary,
             )
         },
     )
