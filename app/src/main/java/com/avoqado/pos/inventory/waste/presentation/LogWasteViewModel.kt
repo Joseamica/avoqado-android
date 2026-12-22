@@ -3,13 +3,18 @@ package com.avoqado.pos.inventory.waste.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.domain.PinAtado
 import com.avoqado.pos.core.domain.PlanManager
+import com.avoqado.pos.core.domain.RoleManager
+import com.avoqado.pos.core.domain.pinAtado
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.inventory.presentation.PriceLabelViewModel.AvisoImpresion
 import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.waste.data.BloqueoDeMermaPorPlan
 import com.avoqado.pos.inventory.waste.data.CatalogoDeMerma
+import com.avoqado.pos.inventory.waste.data.FolioDeMermaRepetido
 import com.avoqado.pos.inventory.waste.data.ProductoDelMenu
 import com.avoqado.pos.inventory.waste.data.ProductoNoRegistrable
 import com.avoqado.pos.inventory.waste.data.WasteCatalogEntity
@@ -18,17 +23,21 @@ import com.avoqado.pos.inventory.waste.data.SubidaDeMerma
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
 import com.avoqado.pos.inventory.waste.data.buscarEnCatalogo
 import com.avoqado.pos.inventory.waste.data.productosNoRegistrables
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
 import com.avoqado.pos.inventory.waste.domain.TOPE_DE_NOTA
 import com.avoqado.pos.inventory.waste.domain.TextosMerma
 import com.avoqado.pos.inventory.waste.domain.WasteReason
 import com.avoqado.pos.inventory.waste.domain.antiguedadDelCatalogo
+import com.avoqado.pos.inventory.waste.domain.llaveDeRegistrarMerma
 import com.avoqado.pos.inventory.waste.domain.normalizarCantidad
 import com.avoqado.pos.inventory.waste.domain.recortarNota
 import com.avoqado.pos.inventory.waste.domain.textoDeConfirmacion
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.printing.data.ComprobanteDeMerma
 import com.avoqado.pos.printing.data.MermaRegistrada
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.PrinterService
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,14 +46,27 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 
 /** Lo que se le dice al cajero al terminar: título y, si hace falta, por qué todavía no subió. */
 data class AvisoDeMerma(val titulo: String, val detalle: String? = null)
 
+/** Si el formulario se puede usar. `Cerrado` lleva SU apertura: la pantalla no atiende el cierre de una anterior. */
+sealed interface AccesoDeMerma {
+    data object Abierto : AccesoDeMerma
+
+    /** El teclado del gerente está abierto: se ve sólo el encabezado, con «Registrar» apagado. */
+    data object PidiendoPin : AccesoDeMerma
+
+    /** No hubo PIN. [motivo] `null` = el gerente canceló: se cierra sola; si no, lo dice y se cierra con «Entendido». */
+    data class Cerrado(val apertura: Long, val motivo: String?) : AccesoDeMerma
+}
+
 /** La pantalla de captura, entera: buscador → cantidad → motivo → nota → confirmación. */
 data class EstadoDeCaptura(
+    val acceso: AccesoDeMerma = AccesoDeMerma.Abierto,
     val busqueda: String = "",
     val resultados: List<WasteCatalogEntity> = emptyList(),
     /** Productos del menú que coinciden con lo buscado pero no se pueden registrar (con su motivo). */
@@ -78,7 +100,8 @@ data class EstadoDeCaptura(
      * podría levantarlo (spec §5).
      */
     val puedeConfirmar: Boolean
-        get() = articulo != null &&
+        get() = acceso == AccesoDeMerma.Abierto &&
+            articulo != null &&
             normalizarCantidad(cantidad) != null &&
             motivo != null &&
             (motivo?.exigeNota != true || recortarNota(nota).isNotEmpty()) &&
@@ -152,7 +175,74 @@ class LogWasteViewModel @Inject constructor(
     private val impresora: PrinterService,
     private val horaDelNegocio: VenueDateTimeFormatter,
     private val productos: ProductsRepository,
+    /** Los tres, `null` sólo en pruebas viejas (Hilt siempre los entrega): sin ellos cuenta como con permiso y nunca pide PIN. */
+    private val roles: RoleManager? = null,
+    ajustes: TpvSettingsRepository? = null,
+    coordinador: ManagerOverrideCoordinator? = null,
 ) : ViewModel() {
+
+    // MARK: - PIN de gerente (permisos 4e-4, hz:1c2e2347:D7)
+
+    private val pin = pinAtado(coordinador, ajustes, secureStorage, red)
+
+    /** Con él nunca se pide PIN; sin él, cada merma lleva el suyo. */
+    val tienePermiso: Boolean get() = roles?.canLogWaste ?: true
+
+    /**
+     * El folio de la captura: a él se ata su PIN. Es de ESTA apertura y de ESTA sesión, y cambia tras cada merma guardada; girar la tablet
+     * no lo cambia.
+     */
+    private var folioEnCurso = UUID.randomUUID().toString()
+
+    /** El último PIN que recibió esta apertura, gastado o no. Sólo para LEER, y para saber que ya recibió uno: nunca alimenta un registro. */
+    private var pinDeLectura: PinDeMerma? = null
+
+    /** El PIN de lectura, si es de la sesión de AHORA: el de quien estaba antes no se usa. */
+    private fun pinDeEstaSesion(): PinDeMerma? = pinDeLectura?.takeIf { it.sello == pin.sello() }
+
+    private enum class Falta { NADA, PIN, PERMISO }
+
+    /**
+     * La ÚNICA regla de qué falta para registrar, con el permiso y el interruptor de ESTE momento. La usan «Confirmar», que la vuelve a
+     * mirar cuando regresa el teclado, y el renglón sin red.
+     */
+    private fun queFalta(recibido: PinDeMerma? = pinDeLectura): Falta = when {
+        tienePermiso -> Falta.NADA
+        pin.prendido() -> Falta.PIN
+        recibido != null -> Falta.PERMISO // entró con el PIN de un gerente y ya lo apagaron
+        else -> Falta.NADA // nunca hubo PIN: como siempre, decide el SERVIDOR
+    }
+
+    /** Lo que dice la pantalla sin red: lo mismo que hará «Confirmar». Se calcula al pintar; los permisos no avisan cuando cambian. */
+    val renglonSinRed: String
+        get() = when (queFalta()) {
+            Falta.NADA -> TextosMerma.SIN_RED
+            Falta.PIN -> if (pinDeEstaSesion()?.folio == folioEnCurso) TextosMerma.SIN_RED else TextosPedidosEnLinea.PIN_SIN_RED
+            Falta.PERMISO -> TextosMerma.SIN_PERMISO
+        }
+
+    /**
+     * El PIN de la merma en curso: el que sigue vivo o, si no, el que ponga un gerente. Queda como el de lectura si su apertura es la que
+     * se ve. Si no hay, [sinPin] recibe por qué (`null` = el gerente canceló).
+     */
+    private suspend fun pedirPin(contexto: String, deLaApertura: Long?, sinPin: (motivo: String?) -> Unit): PinDeMerma? {
+        val sello = pin.sello()
+        // Lo de otra sesión no sirve, tampoco su folio: el SERVIDOR deja descartar la merma a quien pidió su PIN.
+        if (pinDeLectura?.sello != sello) estrenarFolio()
+        val folio = folioEnCurso
+        val envio = pin.autorizar(llaveDeRegistrarMerma(folio), "inventory:log-waste", tienePermiso = false, contexto)
+        if (envio !is PinAtado.Envio.ConPin) {
+            sinPin(if (envio == PinAtado.Envio.SinRed) TextosPedidosEnLinea.PIN_SIN_RED else null)
+            return null
+        }
+        return PinDeMerma(folio, envio.token, sello).also { if (aperturaMostrada == deLaApertura) pinDeLectura = it }
+    }
+
+    /** 🔴 Con el folio de la anterior, el SERVIDOR contestaría con ella y la merma nueva se perdería en silencio. */
+    private fun estrenarFolio() {
+        pin.olvidar(llaveDeRegistrarMerma(folioEnCurso))
+        folioEnCurso = UUID.randomUUID().toString()
+    }
 
     /** Inyectable para las pruebas: la antigüedad del catálogo se mide contra este reloj. */
     internal var reloj: () -> Long = System::currentTimeMillis
@@ -213,13 +303,19 @@ class LogWasteViewModel @Inject constructor(
      * limpia. El letrero de rechazos NO se toca: sólo se va cuando el cajero lo ve.
      */
     fun abrirFormulario(idApertura: Long, preseleccion: ArticuloPreseleccionado?): Job {
-        // 🔴 Codex r9: volver a MOSTRAR la misma apertura (girar, regresar de otra pestaña) no la abre de nuevo.
-        if (idApertura == aperturaMostrada) return alAbrir()
+        // 🔴 Codex r9: volver a MOSTRAR la misma apertura (girar, regresar de otra pestaña) no la abre de nuevo. Con el teclado del
+        // gerente abierto lo sigue esperando; si no hubo PIN, se queda cerrada.
+        if (idApertura == aperturaMostrada) return carga?.takeIf { _estado.value.acceso != AccesoDeMerma.Abierto } ?: alAbrir()
         aperturaMostrada = idApertura
         carga?.cancel()
         preseleccionPendiente = preseleccion
+        estrenarFolio()
+        pin.olvidarTodo()
+        pinDeLectura = null
+        val pidePin = queFalta() == Falta.PIN
         _estado.update {
             it.copy(
+                acceso = if (pidePin) AccesoDeMerma.PidiendoPin else AccesoDeMerma.Abierto,
                 busqueda = "",
                 resultados = buscarEnCatalogo(enMemoria, "", LIMITE),
                 noRegistrables = noRegistrables(""),
@@ -234,20 +330,33 @@ class LogWasteViewModel @Inject constructor(
                 avisoDeImpresion = null,
             )
         }
-        return alAbrir().also { carga = it }
+        return (if (pidePin) abrirConPin(idApertura) else alAbrir()).also { carga = it }
+    }
+
+    /** Primero el PIN y después el catálogo, que baja con él: sin el permiso, el SERVIDOR no lo da de otra forma. */
+    private fun abrirConPin(idApertura: Long): Job = viewModelScope.launch {
+        pedirPin(TextosMerma.PIN_AL_ABRIR, idApertura) { motivo ->
+            _estado.update { it.copy(acceso = AccesoDeMerma.Cerrado(idApertura, motivo)) }
+        } ?: return@launch
+        _estado.update { it.copy(acceso = AccesoDeMerma.Abierto) }
+        leer()
     }
 
     /**
      * Al abrir: primero lo que hay en disco (sirve sin red); con red, le pregunta al servidor por el plan y baja el
      * catálogo. También es el «Actualizar» del aviso de plan: la petición que puede levantarlo está siempre disponible.
+     * Lee con el PIN que ya recibió esta apertura, si lo hay; nunca abre el teclado.
      */
-    fun alAbrir(): Job = viewModelScope.launch {
-        val venueId = secureStorage.venueId ?: return@launch
+    fun alAbrir(): Job = viewModelScope.launch { leer() }
+
+    private suspend fun leer() {
+        val venueId = secureStorage.venueId ?: return
         cargar(venueId, recienBajado = false)
         preseleccionar()
-        if (!hayRed()) return@launch
-        bloqueo.revalidar(venueId)
-        if (!bloqueo.estaBloqueado(venueId) && catalogo.refrescarCatalogo(venueId, reloj())) {
+        if (!hayRed()) return
+        val pinParaLeer = pinDeEstaSesion()
+        bloqueo.revalidar(venueId, pinParaLeer)
+        if (!bloqueo.estaBloqueado(venueId) && catalogo.refrescarCatalogo(venueId, reloj(), pinParaLeer)) {
             cargar(venueId, recienBajado = true)
             preseleccionar()
         }
@@ -409,7 +518,21 @@ class LogWasteViewModel @Inject constructor(
             _estado.update { it.copy(confirmacion = null, error = TextosMerma.SIN_SESION) }
             return null
         }
+        val cantidad = normalizarCantidad(e.cantidad) ?: e.cantidad
         _estado.update { it.copy(confirmacion = null, enviando = true, error = null) }
+        // Permisos 4e-4 (hz:1c2e2347:D7): un PIN por merma, y el gerente lee en el teclado cuál es la que autoriza.
+        var falta = queFalta()
+        var recibido: PinDeMerma? = null
+        if (falta == Falta.PIN) {
+            // Sin el punto: el teclado le agrega «. Pide a un encargado su código.»
+            val contexto = textoDeConfirmacion(cantidad, articulo.unit, articulo.name).removeSuffix(".")
+            recibido = pedirPin(contexto, deLaApertura) { noSeGuarda(deLaApertura, it) } ?: return null
+            falta = queFalta(recibido) // con el teclado abierto le pudieron dar el permiso, o apagar el PIN
+        }
+        if (falta == Falta.PERMISO) {
+            noSeGuarda(deLaApertura, TextosMerma.SIN_PERMISO)
+            return null
+        }
         return motor.registrar(
             venueId = venueId,
             staffId = staffId,
@@ -417,6 +540,7 @@ class LogWasteViewModel @Inject constructor(
             cantidadTecleada = e.cantidad,
             motivo = motivo,
             nota = e.nota,
+            pin = recibido.takeIf { falta == Falta.PIN },
         ).fold(
             onSuccess = { folio ->
                 // 🔴 Codex (r3): si mientras se escribía el cajero cerró y abrió OTRA vez el formulario, esta merma ya no
@@ -427,6 +551,7 @@ class LogWasteViewModel @Inject constructor(
                     _estado.update { it.copy(enviando = false) }
                     return@fold Registrada(venueId, folio, articulo.name)
                 }
+                estrenarFolio()
                 // La fila ya está en disco. Lista para la siguiente: al final del día se registran varias
                 // seguidas. El aviso llega después (`avisoTrasRegistrar`): cuándo sube se DICE.
                 _estado.update {
@@ -442,7 +567,7 @@ class LogWasteViewModel @Inject constructor(
                         ultima = MermaRegistrada(
                             folio = folio,
                             articulo = articulo.name,
-                            cantidad = normalizarCantidad(e.cantidad) ?: e.cantidad,
+                            cantidad = cantidad,
                             unit = articulo.unit,
                             motivo = motivo.etiqueta,
                             nota = recortarNota(e.nota).takeIf { n -> n.isNotEmpty() },
@@ -455,11 +580,17 @@ class LogWasteViewModel @Inject constructor(
                 Registrada(venueId, folio, articulo.name)
             },
             onFailure = { fallo ->
-                _estado.update { if (aperturaMostrada == deLaApertura) it.copy(enviando = false, error = fallo.message) else it.copy(enviando = false) }
+                // Con el mismo folio, «Vuelve a intentarlo» chocaría siempre.
+                if (fallo is FolioDeMermaRepetido && aperturaMostrada == deLaApertura) estrenarFolio()
+                noSeGuarda(deLaApertura, fallo.message)
                 null
             },
         )
     }
+
+    /** La captura se queda igual. [motivo] sólo se dice en la apertura en que se capturó (`null` = el gerente canceló). */
+    private fun noSeGuarda(deLaApertura: Long?, motivo: String?) =
+        _estado.update { if (aperturaMostrada == deLaApertura) it.copy(enviando = false, error = motivo) else it.copy(enviando = false) }
 
     private suspend fun cargar(venueId: String, recienBajado: Boolean) {
         val lista = catalogo.catalogo(venueId)

@@ -29,9 +29,6 @@ private data class AutorEsperado(val staffId: String)
 /** La credencial que iba a salir no es la de quien registró (o anula) la merma: la petición no sale. */
 class CredencialAjena : IOException("La credencial no es la de quien registró la merma")
 
-/** Permisos 4e-4 (hz:1c2e2347:D7): en una LECTURA el PIN del gerente viaja en este encabezado, y su folio en la query. */
-private const val AUTORIZACION_ATADA_HEADER = "X-Autorizacion-Atada"
-
 /**
  * Lo que la pantalla de captura y el bloqueo de plan necesitan del catálogo: lo guardado (sirve
  * sin red), bajarlo de nuevo, y preguntarle al servidor si el plan incluye la merma.
@@ -223,14 +220,14 @@ class WasteRepository @Inject constructor(
     }
 
     /**
-     * Una lectura del catálogo. Con [pin] presenta la autorización del gerente y sale con el sello de quien la pidió: si a media
-     * descarga entra otra persona, la página siguiente no sale (Codex r3 #3) y el catálogo de antes se queda.
+     * Una lectura del catálogo. Con [pin] presenta la autorización del gerente (el folio va en la query) y sale con el sello de quien
+     * la pidió: si a media descarga entra otra persona, la página siguiente no sale (Codex r3 #3) y el catálogo de antes se queda.
      */
     private fun peticionDeArticulos(venueId: String, page: Int, pageSize: Int, pin: PinDeMerma?): Request =
         Request.Builder()
             .url(WasteApi.urlDeArticulos(venueBaseUrl(venueId), page, pageSize, pin?.folio))
             .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
-            .apply { if (pin != null) header(AUTORIZACION_ATADA_HEADER, pin.token) }
+            .apply { if (pin != null) header(ForbiddenInterceptor.AUTORIZACION_ATADA_HEADER, pin.token) }
             .conSello(pin?.sello)
             .build()
 

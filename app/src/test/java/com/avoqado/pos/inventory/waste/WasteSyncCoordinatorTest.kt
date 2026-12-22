@@ -16,6 +16,7 @@ import com.avoqado.pos.inventory.waste.domain.WasteReason
 import com.avoqado.pos.inventory.waste.presentation.explicacionDeFila
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -39,6 +40,7 @@ import java.time.ZoneId
  * La cola corre el SQL real ([ColaDeMermaSobreSqlite]); la red es un transporte falso que apunta
  * qué se le mandó. Espejo exacto de `WasteSyncCoordinatorTests.swift` de avoqado-ios.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class WasteSyncCoordinatorTest {
 
     private companion object {
@@ -605,18 +607,20 @@ class WasteSyncCoordinatorTest {
 
     /**
      * 🔴 Review Focus 4 — al arrancar, lo que quedó en `SENDING` (el proceso murió entre el POST y la
-     * respuesta) vuelve a la cola y sale con el MISMO folio.
+     * respuesta) vuelve a la cola y sale con el MISMO folio, y con el PIN del gerente que la autorizó.
      */
     @Test
     fun `al arrancar, lo que quedo en SENDING vuelve a salir con su folio`() = runTest {
-        cola.encolar(fila().copy(estado = EstadoMerma.SENDING))
-        val transporte = TransporteFalso()
+        cola.encolar(fila().copy(estado = EstadoMerma.SENDING, autorizacion = "tok-1"))
+        val tokens = mutableListOf<String?>()
+        val transporte = TransporteFalso(alEnviar = { tokens += it.autorizacion })
         val motor = motor(transporte)
 
         motor.start(backgroundScope)
         runCurrent()
 
         assertEquals(listOf(FOLIO), transporte.foliosEnviados)
+        assertEquals(listOf<String?>("tok-1"), tokens)
         assertNull(cola.todas().singleOrNull())
         motor.stop()
     }

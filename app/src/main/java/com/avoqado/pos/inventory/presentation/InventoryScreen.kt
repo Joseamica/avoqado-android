@@ -305,13 +305,20 @@ fun InventoryScreen(
         StockItemDetailSheet(
             item = item,
             onDismiss = { viewModel.selectStockItem(null) },
-            onRegistrarMerma = if (viewModel.canLogWaste && preseleccion != null) {
+            onRegistrarMerma = if (muestraRegistrarMerma(viewModel) && preseleccion != null) {
                 { viewModel.abrirMerma(preseleccion) }
             } else {
                 null
             },
         )
     }
+}
+
+/** Lo decide el ViewModel. Leer aquí el interruptor hace que se vuelva a preguntar si lo prenden o apagan con la pantalla abierta. */
+@Composable
+private fun muestraRegistrarMerma(viewModel: InventoryViewModel): Boolean {
+    @Suppress("UNUSED_EXPRESSION") viewModel.pinDeGerentePrendido.collectAsState().value
+    return viewModel.muestraRegistrarMerma
 }
 
 @Composable
@@ -513,7 +520,7 @@ private fun InventorySectionContentOrLoading(
                 AvoqadoBrandLoader(size = 72.dp)
                 // 🔴 Codex r8: con WiFi sin internet las existencias tardan hasta el timeout, y la merma no las
                 // necesita (su catálogo vive en el aparato): el botón se queda a la vista mientras cargan.
-                if (selectedSection == InventorySection.OVERVIEW && viewModel.canLogWaste) {
+                if (selectedSection == InventorySection.OVERVIEW && muestraRegistrarMerma(viewModel)) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
@@ -652,7 +659,7 @@ private fun SectionContent(
                     onSearchChange = { viewModel.updateSearch(it) },
                     onSortChange = { viewModel.updateSort(it) },
                     onItemTap = { viewModel.selectStockItem(it) },
-                    onRegistrarMerma = if (viewModel.canLogWaste) ({ viewModel.abrirMerma(null) }) else null,
+                    onRegistrarMerma = if (muestraRegistrarMerma(viewModel)) ({ viewModel.abrirMerma(null) }) else null,
                 )
             }
             InventorySection.COUNTS -> {

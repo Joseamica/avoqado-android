@@ -27,9 +27,14 @@ import java.io.File
  *
  * Lo que sí existe sin aparato: el esquema que ROOM MISMO exporta al compilar
  * (`room.schemaLocation` → `app/schemas/…/N.json`). Se lee el MÁS RECIENTE, que es contra
- * el que Room valida al abrir la base, y se compara su `createSql` con la constante que
- * ejecuta cada migración — si alguien cambia una columna de una entidad y no su migración,
- * cae aquí y no en la tablet de un cliente.
+ * el que Room valida al abrir la base, y se compara su `createSql` con la constante de cada
+ * tabla. En `waste_catalog_item` esa constante es la que ejecuta su migración: cambiar una
+ * columna de la entidad y no la migración cae aquí y no en la tablet de un cliente.
+ *
+ * 🔴 En `pending_waste` ya no (permisos 4e-4, hz:1c2e2347:D7): su 11→12 crea la tabla de la 12,
+ * congelada, lo que llegó después lo agrega un `ALTER`, y la constante de la tabla de hoy no la
+ * ejecuta ninguna migración. Ponerla al día basta para pasar aquí aunque falte la migración: a
+ * ésa la atrapa `MigracionesDeAndroidTest` (WINDOWS), que corre la cadena sobre una base de verdad.
  */
 class WasteMigracionTest {
 

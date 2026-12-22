@@ -69,6 +69,9 @@ internal fun desenlaceVisible(fila: PendingWasteEntity?): SubidaDeMerma? = when 
 /** La merma no se puede registrar así: el servidor la rechazaría con un 422 permanente. */
 class EntradaDeMermaInvalida(mensaje: String) : IllegalArgumentException(mensaje)
 
+/** Permisos 4e-4 (hz:1c2e2347:D7): ese folio ya está en la cola y no se escribió nada. Quien lo trajo estrena otro antes de reintentar. */
+class FolioDeMermaRepetido : IllegalStateException(TextosMerma.NO_SE_GUARDO)
+
 private const val PRIMERA_ESPERA = 30_000L
 private const val TOPE_DE_ESPERA = 15 * 60_000L
 
@@ -164,7 +167,7 @@ class WasteSyncCoordinator @Inject constructor(
             ),
         )
         // 🔴 `encolar` es IGNORE: con un folio que ya está no escribe ni avisa. Contestar «guardada» sería perder la merma en silencio.
-        if (guardada == -1L) return Result.failure(IllegalStateException(TextosMerma.NO_SE_GUARDO))
+        if (guardada == -1L) return Result.failure(FolioDeMermaRepetido())
         solicitarDrenado()
         return Result.success(folio)
     }

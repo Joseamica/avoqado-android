@@ -49,6 +49,7 @@ import com.avoqado.pos.core.domain.refresh.RefreshGateFactory
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.waste.presentation.ArticuloPreseleccionado
 import com.avoqado.pos.scale.ScaleSettingsRepository
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import com.avoqado.pos.inventory.presentation.purchaseorders.BorradorDeOrden
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -166,6 +167,8 @@ class InventoryViewModel @Inject constructor(
     private val inventoryCountSyncCoordinator: InventoryCountSyncCoordinator? = null,
     /** null sólo en pruebas JVM viejas; Hilt siempre lo entrega. Decide «Registrar merma» por PERMISO. */
     private val roleManager: RoleManager? = null,
+    /** null sólo en pruebas JVM viejas; Hilt siempre lo entrega. Trae el interruptor «PIN de gerente» del negocio. */
+    tpvSettings: TpvSettingsRepository? = null,
 ) : ViewModel() {
 
     private val gate = refreshGateFactory.create(viewModelScope)
@@ -373,6 +376,13 @@ class InventoryViewModel @Inject constructor(
     /** Spec §5: «Registrar merma» se decide por PERMISO, igual que la entrada de «Más». */
     val canLogWaste: Boolean
         get() = roleManager?.canLogWaste == true
+
+    /** El interruptor «PIN de gerente», como estado: la pantalla lo observa para volver a preguntar [muestraRegistrarMerma]. */
+    val pinDeGerentePrendido: StateFlow<Boolean> = tpvSettings?.managerPinOverrideEnabled ?: MutableStateFlow(false)
+
+    /** Permisos 4e-4 (hz:1c2e2347:D7): sin el permiso también se ofrece, si un gerente puede poner su PIN (lo pide el formulario). */
+    val muestraRegistrarMerma: Boolean
+        get() = canLogWaste || pinDeGerentePrendido.value
 
     /**
      * hz:99a60f18:D1, Codex r8 #10: «Mandar por correo» pide `inventory:update` en el SERVIDOR; sin él, ni el botón ni la pregunta (un
