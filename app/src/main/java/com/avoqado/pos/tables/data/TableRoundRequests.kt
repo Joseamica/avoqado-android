@@ -32,6 +32,7 @@ fun buildTableRoundRequests(
         AddOrderItemRequest(
             productId = (item.type as? CartItemType.ProductItem)?.productId,
             quantity = item.quantity,
+            weightQuantity = item.weightKg,
             notes = item.itemNote,
             modifierIds = item.selectedModifiers.map { it.modifierId }.ifEmpty { null },
             modifierNotes = item.selectedModifiers.notasPorExtra().ifEmpty { null },
@@ -102,7 +103,7 @@ fun buildRepeatedTableLines(items: List<OrderDetailItem>, delCatalogo: (productI
 /** Lo que «Repetir» copia de un renglón que sigue en la cola, como si ya estuviera en la cuenta: sin su cortesía ni sus rebajas. */
 fun comoRenglonDeLaCuenta(line: com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine) = OrderDetailItem(
     id = line.item.id, productId = (line.item.type as? CartItemType.ProductItem)?.productId, productName = line.item.name,
-    quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, notes = line.item.itemNote,
+    quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, weightQuantity = line.item.weightKg, notes = line.item.itemNote,
     modifiers = line.item.selectedModifiers.map { OrderDetailModifier(it.modifierId, it.modifierName, it.priceInCents / 100.0, it.note) },
     serviceCourse = line.item.serviceCourse, orderPromotionId = line.item.promotionInstanceId,
 )
@@ -140,7 +141,7 @@ fun seedTableRoundPreparation(
     val inputs = stamped.mapNotNull { line ->
         val product = line.item.type as? CartItemType.ProductItem ?: return@mapNotNull null
         com.avoqado.pos.printing.routing.RoutableItem(line.item.id, product.productId, line.item.categoryId,
-            line.item.name, line.item.quantity, line.item.selectedModifiers.etiquetasEnCocina(), line.item.itemNote,
+            line.item.nombreEnCocina, line.item.quantity, line.item.selectedModifiers.etiquetasEnCocina(), line.item.itemNote,
             line.item.promotionName, line.item.serviceCourse, line.externalId, line.item.promotionInstanceId)
     }
     // «No lleva comanda»: lo de estaciones sin comanda nunca se siembra (ni en «Servicio y entregas» ni en papel).
@@ -152,7 +153,7 @@ fun seedTableRoundPreparation(
                     id = "local:$roundKey:$id:${plan.stationId.orEmpty()}", orderId = orderId,
                     localOrderId = orderId.takeIf { provisional }, externalId = line.externalId,
                     sourceKey = com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.folio("round:$roundKey", plan.stationId),
-                    stationId = plan.stationId, orderNumber = orderNumber, productName = line.item.name,
+                    stationId = plan.stationId, orderNumber = orderNumber, productName = line.item.nombreEnCocina,
                     quantity = line.item.quantity, serviceCourse = line.item.serviceCourse,
                     orderPromotionId = line.item.promotionInstanceId,
                     modifiers = line.item.selectedModifiers.etiquetasEnCocina(), notes = line.item.itemNote,
