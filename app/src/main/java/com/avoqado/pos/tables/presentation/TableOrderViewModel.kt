@@ -17,10 +17,13 @@ import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
+import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
+import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
@@ -724,6 +727,7 @@ class TableOrderViewModel @Inject constructor(
                         if (tableSession.contextoActual() != contextoDeSesion || venueId != vId) return@collect
                         restoreDraft(vId, tableSession.current() ?: session, force = true)
                     }
+                    aplicarPreciosCobrados(ack.id, cambiosDePrecioDelAcuse(result))
                     // The ack triggers a refresh; only matching lines in the full check retire the local amount.
                     loadCheck()
                     // 27c (11-nov): «cambios sin sincronizar» se quedaba junto a «Pagar $90.00» ya sincronizado. Se quita ESE aviso
@@ -806,6 +810,14 @@ class TableOrderViewModel @Inject constructor(
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
+
+    /**
+     * «Café bajó de precio: ahora cuesta $15.00.»: lo que el SERVIDOR cobró distinto de lo que mostró la tableta. Va aparte de
+     * [actionMessage] porque llega solo: espera a que se quite el que se está leyendo, y dos rondas confirmadas juntas se suman.
+     */
+    private val _avisoDePrecio = MutableStateFlow<String?>(null)
+    val avisoDePrecio: StateFlow<String?> = _avisoDePrecio.asStateFlow()
+    fun descartarAvisoDePrecio() { _avisoDePrecio.value = null }
 
     private val venueId: String? get() = secureStorage.venueId
 
@@ -1215,13 +1227,16 @@ class TableOrderViewModel @Inject constructor(
             // D55: sumarle al renglón que ya va en la ronda en vuelo perdía la unidad (el desenlace lo quita por id).
             !vaEnLaRonda(line.item.id) && line.course == course &&
                 (line.item.type as? CartItemType.ProductItem)?.productId == product.id &&
+                // Si el catálogo trajo otro precio va en su renglón: cada uno se cobra a lo que se vio (como Cobrar).
+                line.item.unitPrice == product.priceInCents &&
                 line.item.selectedModifiers.isEmpty() && line.item.promotionInstanceId == null && line.item.serviceCourse == selectedSnapshot() &&
                 // Una línea anotada («sin aceite») es de UN platillo: el siguiente toque va en su propia línea.
                 line.item.itemNote.isNullOrBlank()
         }
         pendingLines = if (existing != null) {
             _pending.value.map { line ->
-                if (line === existing) line.copy(item = line.item.copy(quantity = line.item.quantity + 1)) else line
+                if (line === existing) line.copy(item = line.item.copy(quantity = line.item.quantity + 1,
+                    catalogAt = catalogAtMasNueva(line.item.catalogAt, product.catalogAt))) else line
             }
         } else {
             _pending.value + PendingLine(
@@ -1233,6 +1248,7 @@ class TableOrderViewModel @Inject constructor(
                     colorHex = product.color,
                     categoryId = categoriaDelCatalogo(product),
                     serviceCourse = selectedSnapshot(),
+                    catalogAt = product.catalogAt,
                 ),
                 course = course,
             )
@@ -1267,6 +1283,7 @@ class TableOrderViewModel @Inject constructor(
                 isCortesia = isCortesia,
                 cortesiaReason = cortesiaReason,
                 serviceCourse = selectedSnapshot(),
+                catalogAt = product.catalogAt,
             ),
             course = _selectedCourse.value,
         )
@@ -1536,6 +1553,7 @@ class TableOrderViewModel @Inject constructor(
                 rondasConfirmadas += roundKey
                 _queued.value += com.avoqado.pos.tables.data.stampTableRoundLines(lines, roundKey)
                 sacarDePendientes(lines) // D16: ya está en el servidor, aunque el disco no deje guardar
+                aplicarPreciosCobrados(roundKey, desenlace.valor.priceChanges)
                 _isSending.value = false
                 onDone(true, if (lines.any { it.item.serviceCourse?.preparationVersion == 1 })
                     "$COMANDA_REGISTRADA${session.etiqueta}" else "$RONDA_ENVIADA${session.etiqueta}")
@@ -1990,7 +2008,9 @@ class TableOrderViewModel @Inject constructor(
         // y sin repetir lo que una recarga del borrador ya pintó.
         if (tableSession.current()?.idsDeLaOrden?.any { it in session.idsDeLaOrden } == true && !rondasEnCuentaAparte.containsKey(intentId)) {
             val yaPintados = _queued.value.mapNotNull { it.externalId }.toSet()
-            _queued.value = _queued.value + com.avoqado.pos.tables.data.stampTableRoundLines(lines, intentId).filterNot { it.externalId in yaPintados }
+            // Del borrador: el SERVIDOR pudo confirmarla a otro precio mientras se leía el disco, y ahí ya está corregida (Codex r2 #3).
+            val vigentes = draftRounds[intentId] ?: lines
+            _queued.value = _queued.value + com.avoqado.pos.tables.data.stampTableRoundLines(vigentes, intentId).filterNot { it.externalId in yaPintados }
         }
         _isSending.value = false
         // Codex r5: la ronda que el SERVIDOR ya puso en una cuenta aparte dice dónde quedó, aunque la apertura sin red se haya promovido
@@ -2746,6 +2766,27 @@ class TableOrderViewModel @Inject constructor(
      */
     private val rondasEnCuentaAparte = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /**
+     * Lo que el SERVIDOR cobró distinto de lo que mostró la tableta: se dice, y pasa al borrador —de donde sale el saldo con que se cobra
+     * sin internet— y a la cuenta que se ve. Primero el disco: si no deja, las dos se quedan como estaban hasta releer la cuenta, y nunca se
+     * ve un precio y se cobra otro.
+     */
+    private fun aplicarPreciosCobrados(roundKey: String, cambios: List<CambioDePrecio>) {
+        if (cambios.isEmpty()) return
+        _avisoDePrecio.value = listOfNotNull(_avisoDePrecio.value, avisoDeCambioDePrecio(cambios)).joinToString("\n")
+        draftRounds[roundKey]?.let { ronda ->
+            val sellada = com.avoqado.pos.tables.data.stampTableRoundLines(ronda, roundKey)
+            val corregidas = draftRounds + (roundKey to com.avoqado.pos.tables.data.conPreciosCobrados(sellada, cambios))
+            try { persistDraft(rounds = corregidas) } catch (_: Exception) { return }
+            draftRounds = corregidas
+        }
+        _queued.value = com.avoqado.pos.tables.data.conPreciosCobrados(_queued.value, cambios)
+    }
+
+    private fun cambiosDePrecioDelAcuse(result: kotlinx.serialization.json.JsonObject): List<CambioDePrecio> = runCatching {
+        wireJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(CambioDePrecio.serializer()), result.getValue("priceChanges"))
+    }.getOrDefault(emptyList())
+
     private fun cuentaAparteDelAcuse(llave: String, result: kotlinx.serialization.json.JsonObject, session: TableSession.Active) {
         val aparte = result["cuentaAparte"] as? kotlinx.serialization.json.JsonObject ?: return
         val id = (aparte["orderId"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: return
@@ -2795,6 +2836,7 @@ class TableOrderViewModel @Inject constructor(
         // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
         if (!mismaCuenta) _check.value = null
         _actionMessage.value = null
+        _avisoDePrecio.value = null
         invalidateBlockedNotice()
         loadCheck()
         return next
@@ -3384,9 +3426,7 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val copies = try {
-            com.avoqado.pos.tables.data.buildRepeatedTableLines(courseItems) { id ->
-                productsRepository.getProduct(id)?.let { categoriaDelCatalogo(it) }
-            }.map { PendingLine(it, course) }
+            com.avoqado.pos.tables.data.buildRepeatedTableLines(courseItems, productsRepository::getProduct).map { PendingLine(it, course) }
         } catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
         pendingLines = _pending.value + copies
         _selectedCourse.value = course
