@@ -39,6 +39,27 @@ class PreparationServiceViewModelTest {
             coVerify { repository.page("v", "order", page.nextCursor, false) }
         } finally { model.close() }
     }
+    /** hz:f9598584:D1: al sincronizar cambia el id de la cuenta; la hoja abierta lee la nueva con su folio. */
+    @Test fun `la hoja abierta sigue a la cuenta cuando sincroniza`() = runTest {
+        val repository = mockk<KitchenPreparationRepository>(relaxed = true)
+        every { repository.notice } returns MutableStateFlow(null)
+        every { repository.negotiated("v") } returns true
+        fun fila(orden: String) = PreparationLine("line-$orden", orderId = orden, productName = "Café", quantity = 1, preparation = PreparationCounts(HELD = 1))
+        coEvery { repository.localPage(any(), any(), any(), any(), any()) } returns null
+        coEvery { repository.localPage("v", "L-1", null, false, "84-002") } returns PreparationPage(1, listOf(fila("L-1")), 1, false)
+        coEvery { repository.savedPage(any(), any(), any(), any()) } returns null
+        coEvery { repository.page("v", "L-1", any(), any()) } returns PreparationPage(1, emptyList(), 0, false)
+        coEvery { repository.page("v", "o1", any(), any()) } returns PreparationPage(1, listOf(fila("o1")), 1, false)
+        val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+        val outbox = mockk<SyncOutbox>(); every { outbox.acks } returns MutableSharedFlow<SyncAck>()
+        val model = PreparationServiceViewModel(repository, storage, outbox)
+        try {
+            model.open("L-1", "84-002"); runCurrent()
+            assertEquals(listOf("L-1"), model.state.value.items.map { it.orderId })
+            model.open("o1", "ORD-1"); runCurrent()
+            assertEquals(listOf("o1"), model.state.value.items.map { it.orderId })
+        } finally { model.close() }
+    }
     @Test fun `D68 sin internet la hoja dice Sin conexion en espanol y nunca Connection reset`() = runTest {
         val repository = mockk<KitchenPreparationRepository>(relaxed = true)
         every { repository.notice } returns MutableStateFlow(null)

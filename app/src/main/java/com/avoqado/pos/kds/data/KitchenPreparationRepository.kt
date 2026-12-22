@@ -174,7 +174,7 @@ class KitchenPreparationRepository @Inject constructor(
         }
     }
 
-    suspend fun localPage(venueId: String, orderId: String?, cursor: String? = null, history: Boolean = false): PreparationPage? {
+    suspend fun localPage(venueId: String, orderId: String?, cursor: String? = null, history: Boolean = false, folio: String? = null): PreparationPage? {
         check(storage.venueId == venueId) { "Cambió la sucursal" }
         if (orderId == null || draftStore == null) return null
         val offset = if (cursor == null) 0 else {
@@ -192,7 +192,7 @@ class KitchenPreparationRepository @Inject constructor(
                 if (stamped.isNotEmpty() && stamped.all { it.externalId in acceptedIds }) acceptedRounds.add(key)
                 val config = snapshot.preparationRouting[key]
                 val seeded = com.avoqado.pos.tables.data.seedTableRoundPreparation(lines, key, canonical,
-                    snapshot.cachedCheck?.orderNumber ?: "Pedido local", config ?: com.avoqado.pos.printing.routing.PrintConfig())
+                    snapshot.cachedCheck?.orderNumber ?: folio ?: "Pedido local", config ?: com.avoqado.pos.printing.routing.PrintConfig())
                 for (row in seeded) {
                     if (count >= offset && rows.size < 50) rows.add(row.copy(draftRoundKey = key,
                         unavailableReason = "Actualiza la cuenta para confirmar su estación de preparación.".takeIf { config == null }))

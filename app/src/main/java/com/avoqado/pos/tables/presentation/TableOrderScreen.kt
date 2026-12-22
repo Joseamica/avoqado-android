@@ -993,10 +993,13 @@ fun TableOrderScreen(
                 pasajero = true,
             )
         }
+    // hz:f9598584:D1: `active` es la foto de cuando se abrió la mesa; con su id local, al volver el internet la hoja salía vacía.
+    val sesionViva by viewModel.tableSession.active.collectAsState()
+    val cuentaAlDia = active.alDia(sesionViva)
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = active.orderId, onDismiss = { showPreparation = false })
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = active.orderId, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
 
     // Nota de una línea pendiente («sin aceite»): la misma hoja que el carrito de Mostrador.
     // Si la línea ya se envió mientras la hoja estaba abierta, simplemente no se pinta.

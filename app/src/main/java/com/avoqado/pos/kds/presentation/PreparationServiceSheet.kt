@@ -63,6 +63,7 @@ class PreparationServiceViewModel @Inject constructor(
     private val _state = MutableStateFlow(PreparationServiceState())
     val state = _state.asStateFlow()
     private var orderId: String? = null
+    private var folio: String? = null
     private var visible = false
     private var epoch = 0L
     private var remoteRows = emptyList<PreparationLine>()
@@ -112,8 +113,9 @@ class PreparationServiceViewModel @Inject constructor(
      * tablero de la cocina. Se apaga al cerrarla.
      */
     private var sondeo: kotlinx.coroutines.Job? = null
-    fun open(order: String?) {
-        orderId = order; visible = true; epoch++; resetPages(); _state.value = PreparationServiceState(); refresh(negotiate = true); refreshPaper()
+    /** [folio]: el de la cuenta en pantalla; una mesa abierta sin internet todavía no tiene otro. */
+    fun open(order: String?, folio: String? = null) {
+        orderId = order; this.folio = folio; visible = true; epoch++; resetPages(); _state.value = PreparationServiceState(); refresh(negotiate = true); refreshPaper()
         sondeo?.cancel()
         // Con «Cargar más» ya abierto no se relee: refresh() vuelve a la primera página y se perderían las demás.
         sondeo = viewModelScope.launch { while (visible) { delay(SONDEO_DE_LA_HOJA_MS); if (visible && !masDeUnaPagina) refresh() } }
@@ -190,7 +192,7 @@ class PreparationServiceViewModel @Inject constructor(
                 repository.restoreCapabilities(venueId)
                 if (!current()) return@launch
                 if (readLocal) try {
-                    val page = repository.localPage(venueId, orderId, draftCursor, previous.history)
+                    val page = repository.localPage(venueId, orderId, draftCursor, previous.history, folio)
                     if (!current()) return@launch
                     localRows = if (more) appendRows(localRows, page?.items.orEmpty()) else page?.items.orEmpty()
                     localCursor = page?.nextCursor; localHasMore = page?.hasMore ?: false
@@ -267,7 +269,7 @@ class PreparationServiceViewModel @Inject constructor(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urgentSelection: Boolean = false,
+fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, onDismiss: () -> Unit, urgentSelection: Boolean = false,
     viewModel: PreparationServiceViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
     var urgentKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -276,7 +278,7 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
     }.sortedWith(compareBy({ it.serviceCourse?.sortOrder ?: 0 }, { it.urgencyProductKey }))
     var showPaper by remember { mutableStateOf(false) }
     var retryPaper by remember { mutableStateOf<PreparationPaperIssue?>(null) }
-    LaunchedEffect(orderId) { viewModel.open(orderId) }
+    LaunchedEffect(orderId) { viewModel.open(orderId, folio) }
     DisposableEffect(Unit) { onDispose { viewModel.close() } }
     BackHandler(onBack = onDismiss)
     Surface(Modifier.fillMaxSize().zIndex(10f)) {

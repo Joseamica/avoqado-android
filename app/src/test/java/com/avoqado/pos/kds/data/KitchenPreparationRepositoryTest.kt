@@ -186,8 +186,10 @@ class KitchenPreparationRepositoryTest {
             coEvery { intents.preparationStatuses("v1", listOf("round")) } returns listOf(
                 com.avoqado.pos.core.data.local.database.SyncIntentEntity("round", "v1", "staff-a", 1, "ADD_ITEMS", """{"localOrderId":"local-order"}"""))
             val repo = repository(drafts)
-            val retenido = repo.localPage("v1", "local-order")!!.items.single()
+            val retenido = repo.localPage("v1", "local-order", folio = "84-002")!!.items.single()
             assertEquals(1, retenido.preparation.HELD)
+            // El papel «LIBERAR» lleva el folio con el que la cocina ya tiene la comanda; antes todas decían «Pedido local».
+            assertEquals("84-002", retenido.orderNumber)
             val liberado = repo.act("v1", listOf(retenido), PreparationAction.RELEASE, 1).single()
             assertEquals(PreparationCounts(PENDING = 1), liberado.preparation)
             coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match {
