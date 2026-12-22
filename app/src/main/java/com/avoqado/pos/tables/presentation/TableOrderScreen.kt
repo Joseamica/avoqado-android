@@ -4093,7 +4093,7 @@ internal fun VentanaDePeso(
     }
     val plato = remember { com.avoqado.pos.scale.PlatoPorCambiar(pieza.kgYaAgregados) }
     val bascula = plato.filtra(scaleState)
-    val faltaCambiarla = plato.esperando && scaleState is com.avoqado.pos.scale.ScaleConnectionState.Stable
+    val faltaCambiarla = bascula != scaleState
     val cerrar = { if (atiende) onDismiss(apertura) }
     BackHandler { cerrar() }
     com.avoqado.pos.pos.presentation.product.WeightCapturePanel(

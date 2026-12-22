@@ -8,7 +8,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.avoqado.pos.pos.data.model.DEFAULT_SCALE_READING_MAX_AGE_MILLIS
 import com.avoqado.pos.pos.data.model.NormalizedScaleReading
+import com.avoqado.pos.pos.data.model.ScaleProtocol
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 /**
  * D15: lo que una pantalla puede ofrecer de la báscula AHORA. Una lectura (estable o no) sólo cuenta si es NUEVA, distinta
@@ -57,8 +59,9 @@ fun ScaleConnectionState.vigentePara(lecturaAlAbrir: NormalizedScaleReading?): S
 
 /**
  * hz:a9657299:D1: en la fila de «Repetir», la ventana siguiente se abre con la pieza anterior todavía en el plato, y su trama nueva
- * (cada 250 ms) ya cuenta como lectura de esta ventana. Mientras el plato siga dando [kgYaAgregados], se pinta «Lista»; deja de esperar
- * en cuanto la lectura cambia, se mueve o se calla más de 2 s (plato vacío: esas tramas no llegan).
+ * (cada 250 ms) ya cuenta como lectura de esta ventana. Mientras el plato siga dando [kgYaAgregados], se pinta «Lista». El último dígito
+ * de la Rhino brinca hasta 5 g con la pieza quieta: dentro de esa tolerancia es la MISMA pieza (auditoría r2). Deja de esperar con una
+ * lectura fuera de ella o tras más de 2 s callada (plato vacío: esas tramas no llegan); conectando o sin báscula no hay peso que ofrecer.
  */
 class PlatoPorCambiar(private val kgYaAgregados: Double?) {
     private var ultima: NormalizedScaleReading? = null
@@ -66,15 +69,16 @@ class PlatoPorCambiar(private val kgYaAgregados: Double?) {
         private set
 
     fun filtra(estado: ScaleConnectionState): ScaleConnectionState {
-        if (!esperando) return estado
-        val lectura = (estado as? ScaleConnectionState.Stable)?.reading
-        val callada = ultima?.let { lectura != null && lectura.observedAtEpochMillis - it.observedAtEpochMillis > DEFAULT_SCALE_READING_MAX_AGE_MILLIS } ?: false
-        if (lectura == null || callada || lectura.netKg.toDoubleOrNull() != kgYaAgregados) {
+        val (perfil, lectura) = estado.perfilYLectura() ?: return estado
+        if (!esperando || kgYaAgregados == null) return estado
+        val callada = ultima?.let { lectura.observedAtEpochMillis - it.observedAtEpochMillis > DEFAULT_SCALE_READING_MAX_AGE_MILLIS } ?: false
+        val kg = lectura.netKg.toDoubleOrNull()
+        if (callada || kg == null || abs(kg - kgYaAgregados) > ScaleProtocol.RHINO_BAR8RS_ASCII.stabilityToleranceKg) {
             esperando = false
             return estado
         }
         ultima = lectura
-        return ScaleConnectionState.Ready(estado.profileName)
+        return ScaleConnectionState.Ready(perfil)
     }
 }
 
