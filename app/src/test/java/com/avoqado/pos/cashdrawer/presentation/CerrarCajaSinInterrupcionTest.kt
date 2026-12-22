@@ -1,0 +1,177 @@
+package com.avoqado.pos.cashdrawer.presentation
+
+import androidx.activity.ComponentActivity
+import androidx.activity.ComponentDialog
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextInput
+import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
+import com.avoqado.pos.cashdrawer.cashDrawerRepo
+import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
+import com.avoqado.pos.cashdrawer.llamadaFalsa
+import com.avoqado.pos.cashdrawer.sesionLocal
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import io.mockk.every
+import io.mockk.mockk
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
+
+/**
+ * hz:d07a9dd4:D2: con «Guardando el cierre…» en pantalla, la CAJERA escondía la hoja o giraba la tableta. Girar cortaba la espera y
+ * decía «No se pudo cerrar la caja» de un cierre que sí iba en camino; esconderla perdía lo contado si fallaba.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h900dp")
+class CerrarCajaSinInterrupcionTest {
+
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    /** El SERVIDOR colgado: `/close` no contesta hasta soltarlo, y entonces la conexión se corta (el cierre queda en la cola). */
+    private val contesta = CountDownLatch(1)
+    private val llavesDeCierre = ConcurrentHashMap.newKeySet<String>()
+    private val dao = FakeCashDrawerDao().also { runBlocking { it.insertSession(sesionLocal("srv-1", System.currentTimeMillis())) } }
+
+    @After fun soltar() = contesta.countDown()
+
+    private fun cliente(): OkHttpClient = mockk {
+        every { newCall(any()) } answers {
+            val peticion = firstArg<okhttp3.Request>()
+            llamadaFalsa().also { call ->
+                every { call.execute() } answers {
+                    if (peticion.url.encodedPath.endsWith("/close")) {
+                        val cuerpo = okio.Buffer().also { peticion.body!!.writeTo(it) }.readUtf8()
+                        llavesDeCierre += Regex("\"localId\":\"([^\"]+)\"").find(cuerpo)!!.groupValues[1]
+                        contesta.await(20, TimeUnit.SECONDS)
+                    }
+                    throw IOException("sin red")
+                }
+            }
+        }
+    }
+
+    private fun pantalla(almacen: SecureStorage = cashDrawerSecureStorageConCola()) = CashDrawerViewModel(
+        repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen),
+        printerService = mockk(relaxed = true),
+        roleManager = mockk(relaxed = true) { every { puedeOperarCajon } returns true },
+        tpvSettingsRepository = mockk(relaxed = true),
+        conectividad = mockk<ConnectivityMonitor>(relaxed = true).also {
+            every { it.isConnected } returns MutableStateFlow(true)
+            every { it.isServerReachable } returns MutableStateFlow(true)
+        },
+        permissionOverrideRepository = mockk(relaxed = true),
+        comprobantes = mockk(relaxed = true),
+        secureStorage = almacen,
+    )
+
+    /** Cada vuelta deja correr lo pendiente de la pantalla y del ViewModel: la caja se lee y se cierra desde otro hilo. */
+    private fun hasta(listo: () -> Boolean) = rule.waitUntil(10_000) { rule.waitForIdle(); listo() }
+
+    private fun esperar(texto: String) = hasta { rule.onAllNodes(hasText(texto, substring = true)).fetchSemanticsNodes().isNotEmpty() }
+
+    private fun botonCerrar() = rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).onLast()
+
+    /** CAJERA: «Cerrar caja», cuenta $123 y confirma. */
+    private fun contarYCerrar() {
+        hasta { rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        botonCerrar().performClick()
+        rule.onNodeWithText("Conteo real ($)").performScrollTo().performTextInput("123")
+        botonCerrar().performScrollTo().performClick()
+    }
+
+    private fun giraMientrasGuarda(isTablet: Boolean) {
+        val vm = pantalla()
+        val aparato = StateRestorationTester(rule)
+        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = isTablet, onDismiss = {}, viewModel = vm) } }
+        if (!isTablet) {
+            esperar(CashDrawerSection.CURRENT.label)
+            rule.onNodeWithText(CashDrawerSection.CURRENT.label).performClick()
+        }
+        contarYCerrar()
+        hasta { llavesDeCierre.isNotEmpty() }
+
+        aparato.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
+
+        contesta.countDown()
+        esperar("Operador: ") // el corte
+        assertNull("no dice que falló un cierre que quedó guardado", vm.errorMessage.value)
+        assertEquals("un solo cierre", 1, llavesDeCierre.size)
+        assertEquals("CLOSED" to 12_300, runBlocking { dao.getSession("srv-1")!!.let { it.status to it.actualAmountCents } })
+        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertDoesNotExist()
+    }
+
+    @Test fun `girar la tableta mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = true)
+    @Test fun `girar el telefono mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = false)
+
+    @Test
+    fun `si el cierre no se guarda la hoja sigue abierta con lo contado`() {
+        val almacen = cashDrawerSecureStorageConCola()
+        every { almacen.setPendingDrawerOpsJson(any(), any()) } throws SecureStorage.NoSeGuardoEnDisco("la cola del cajón")
+        val vm = pantalla(almacen)
+        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        contarYCerrar()
+        esperar("No se pudo guardar el cierre")
+        rule.runOnIdle { vm.cerrarAviso() }
+        rule.onNodeWithText("123").assertExists()
+        assertEquals("OPEN", runBlocking { dao.getSession("srv-1")!!.status })
+    }
+
+    /** El corte de un cierre anterior no reaparece al abrir otra vez la hoja. */
+    @Test
+    fun `abrir la hoja otra vez olvida el corte anterior`() {
+        contesta.countDown()
+        val vm = pantalla()
+        hasta { vm.currentSession.value != null }
+        rule.runOnIdle { vm.abrirHojaDeCierre(); vm.cerrarCaja(12_300, null, null) }
+        hasta { vm.corteCerrado.value?.sessionId == "srv-1" }
+        rule.runOnIdle { vm.abrirHojaDeCierre() }
+        assertNull(vm.corteCerrado.value)
+    }
+
+    @Test
+    fun `atras no esconde la hoja mientras guarda y si fallo si la cierra`() {
+        var cerrando by mutableStateOf(true)
+        var salidas = 0
+        rule.setContent {
+            AvoqadoTheme { CloseDrawerSheet(expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = { salidas++ }, cerrando = cerrando) }
+        }
+        atras()
+        rule.onNodeWithText("Conteo real ($)").assertIsDisplayed()
+        assertEquals(0, salidas)
+
+        rule.runOnIdle { cerrando = false }
+        atras()
+        assertEquals(1, salidas)
+    }
+
+    private fun atras() {
+        rule.runOnIdle { (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed() }
+        rule.waitForIdle()
+    }
+}

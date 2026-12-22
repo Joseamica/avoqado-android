@@ -942,11 +942,24 @@ class CashDrawerViewModel @Inject constructor(
     /** Se llama al abrir la hoja de cierre, ANTES de recargar: fija el id de la caja que se va a contar (hz:de3ca3e4:D1). */
     fun abrirHojaDeCierre() {
         cajaContada = _currentSession.value?.id
+        _corteCerrado.value = null
     }
 
     /** El cierre va en camino: la hoja apaga su botón. Al terminar sin cerrar, se prende otra vez con el importe capturado. */
     private val _cerrandoCaja = MutableStateFlow(false)
     val cerrandoCaja: StateFlow<Boolean> = _cerrandoCaja.asStateFlow()
+
+    /** El cierre que pidió la hoja abierta, ya terminado. Vive aquí para que la pantalla que nace al girar lo encuentre (hz:d07a9dd4:D2). */
+    private val _corteCerrado = MutableStateFlow<CorteCerrado?>(null)
+    val corteCerrado: StateFlow<CorteCerrado?> = _corteCerrado.asStateFlow()
+
+    /**
+     * Lo que llama la hoja. 🔴 Corre aquí y no en la pantalla: girar la destruye, cortaba la espera y salía «No se pudo cerrar la caja»
+     * de un cierre que ya iba en camino (hz:d07a9dd4:D2).
+     */
+    fun cerrarCaja(actualAmountCents: Int, note: String?, fondoCents: Int?) {
+        viewModelScope.launch { closeSession(actualAmountCents, note, fondoCents)?.let { _corteCerrado.value = it } }
+    }
 
     /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
     suspend fun closeSession(actualAmountCents: Int, note: String?, fondoCents: Int? = null): CorteCerrado? {

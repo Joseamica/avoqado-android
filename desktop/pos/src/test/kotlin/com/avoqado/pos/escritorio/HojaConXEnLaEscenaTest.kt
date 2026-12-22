@@ -20,6 +20,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -32,7 +33,9 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.swipeDown
@@ -227,4 +230,43 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         onAllNodesWithContentDescription("Cerrar").assertCountEquals(1)
     }
+
+    /**
+     * hz:d07a9dd4:D2: con «Guardando el cierre…», arrastrar, tocar fuera, Esc y la X escondían «Cerrar caja»; si fallaba, se perdía lo
+     * contado. Cada prueba corre en las dos ramas de la hoja.
+     */
+    private fun cerrarCajaMientrasGuarda(enWindows: Boolean) = runDesktopComposeUiTest(1280, 800) {
+        var cerrando by mutableStateOf(true)
+        var salidas = 0
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides enWindows) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = { salidas++ }, cerrando = cerrando,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val titulo = onNodeWithText("Conteo real ($)")
+        val arriba = titulo.getUnclippedBoundsInRoot().top
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(0)
+        titulo.performTouchInput { swipeDown(startY = 0f, endY = 700f) }
+        waitForIdle()
+        titulo.performTouchInput { click(androidx.compose.ui.geometry.Offset(-250f, 10f)) } // fuera de la hoja (640 dp al centro)
+        waitForIdle()
+        titulo.performKeyInput { pressKey(Key.Escape) }
+        waitForIdle()
+        assertEquals(0, salidas, "la hoja se escondió mientras guardaba")
+        assertEquals(arriba, titulo.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
+
+        cerrando = false
+        waitForIdle()
+        onAllNodesWithContentDescription("Cerrar").assertCountEquals(if (enWindows) 1 else 0)
+        titulo.performTouchInput { click(androidx.compose.ui.geometry.Offset(-250f, 10f)) }
+        waitForIdle()
+        assertEquals(1, salidas, "sin guardar, tocar fuera la cierra")
+    }
+    @Test fun `Cerrar caja no se esconde mientras guarda en Windows`() = cerrarCajaMientrasGuarda(enWindows = true)
+    @Test fun `Cerrar caja no se esconde mientras guarda en Android`() = cerrarCajaMientrasGuarda(enWindows = false)
 }
