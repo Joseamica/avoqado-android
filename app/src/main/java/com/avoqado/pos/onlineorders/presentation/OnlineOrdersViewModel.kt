@@ -296,6 +296,14 @@ class OnlineOrdersViewModel internal constructor(
     /** La última lectura falló por algo que NO es falta de red (403, 5xx, JSON roto): aviso neutro. */
     val noSePudoLeer: StateFlow<Boolean> = _noSePudoLeer.asStateFlow()
 
+    private val _desfaseDelServidorMs = MutableStateFlow(0L)
+
+    /** hz:a5bfc2b4:D1: lo que se le suma al reloj de este aparato para dar la hora del SERVIDOR, según la última bandeja leída. */
+    val desfaseDelServidorMs: StateFlow<Long> = _desfaseDelServidorMs.asStateFlow()
+
+    /** La hora del SERVIDOR: con ella se decide «hoy» y «mañana» de una salida. Sin ninguna lectura todavía, la del aparato. */
+    fun horaDelServidor(): java.time.Instant = java.time.Instant.ofEpochMilli(ahoraMs() + _desfaseDelServidorMs.value)
+
     val puedeActualizar: Boolean get() = permisoActualizar()
     val puedeCobrar: Boolean get() = permisoCobrar()
     val puedeCancelar: Boolean get() = permisoCancelar()
@@ -1213,6 +1221,7 @@ class OnlineOrdersViewModel internal constructor(
             Result.failure(e)
         }
         primera.onSuccess { inbox ->
+            _desfaseDelServidorMs.value = inbox.serverTime.toEpochMilli() - ahoraMs()
             var ordenes = inbox.orders
             var cursor = inbox.nextCursor
             var pagina = 0

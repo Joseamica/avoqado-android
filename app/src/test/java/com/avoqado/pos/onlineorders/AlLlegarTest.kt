@@ -7,18 +7,21 @@ import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.EntradaPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.ayudaSinResultados
 import com.avoqado.pos.onlineorders.presentation.entradaDePedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.filtrarGuardados
 import com.avoqado.pos.onlineorders.presentation.nombreDelRenglon
+import com.avoqado.pos.onlineorders.presentation.notasDeAlLlegar
 import com.avoqado.pos.onlineorders.presentation.numeroDelMenu
 import com.avoqado.pos.onlineorders.presentation.seccionAlLlegarVisible
 import com.avoqado.pos.onlineorders.presentation.textoDeCambioDeTotal
 import com.avoqado.pos.onlineorders.presentation.textoDeDesenlace
 import com.avoqado.pos.onlineorders.presentation.textoDeYaLlego
 import com.avoqado.pos.onlineorders.presentation.yaLlegoHabilitado
+import java.time.Instant
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -46,6 +49,17 @@ class AlLlegarTest {
         assertFalse(seccionAlLlegarVisible(lista(alLlegar = 0)))
         assertFalse("showTile no cuenta guardados", seccionAlLlegarVisible(lista(showTile = true)))
         assertFalse(seccionAlLlegarVisible(null))
+    }
+
+    @Test
+    fun laNotaDeLaSeccionDependeDeSiSonDeSalida() {
+        val deSiempre = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+        val deSalida = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
+        val conSalida = guardado("g2").copy(salida = SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga"))
+        assertEquals(listOf(deSiempre), notasDeAlLlegar(listOf(guardado())))
+        assertEquals(listOf(deSalida), notasDeAlLlegar(listOf(conSalida)))
+        assertEquals("de los dos, las dos", listOf(deSiempre, deSalida), notasDeAlLlegar(listOf(conSalida, guardado())))
+        assertEquals("sin ninguno cargado todavía, como hoy", listOf(deSiempre), notasDeAlLlegar(emptyList()))
     }
 
     @Test

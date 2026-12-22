@@ -230,6 +230,9 @@ object TextosPedidosEnLinea {
     // «Se prepara al llegar» (pedir sin caja prendida): la tabla «Textos fijos», igual en ANDROID y TPV. iOS los copia igual.
     fun seccionAlLlegar(n: Int) = "Se prepara al llegar · $n"
     const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
+    /** hz:a5bfc2b4:D1: la nota de los que se pidieron para la salida de una clase ([notasDeAlLlegar]). */
+    const val NOTA_DE_SALIDA = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
+    fun paraLaSalida(dia: String, hora: String, clase: String?) = "Para la salida $dia, $hora${clase?.let { " · $it" }.orEmpty()}"
     const val YA_LLEGO = "Ya llegó"
     fun valeHastaLas(hora: String) = "Vale hasta las $hora"
     const val NECESITA_CONEXION = "Necesita conexión"

@@ -10,6 +10,7 @@ import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.filtrarFolios
@@ -731,6 +732,35 @@ class PorPagarBandejaTest {
         assertNull("pasada la hora", textoDeVencimiento(abono, Instant.parse("2026-11-06T18:40:00Z"), sinConexion = false))
         // Sin abono, como siempre.
         assertNotNull(textoDeVencimiento(folio("b", vence = "2026-11-06T18:30:00Z"), Instant.parse("2026-11-06T18:10:00Z"), false))
+    }
+
+    /** hz:a5bfc2b4:D1: su salida ya dice para cuándo es, y puede ser de otro día: «Vence…» sólo entra en la última media hora. */
+    @Test
+    fun `P2 un folio con su salida a la vista no dice Vence si faltan mas de 30 min`() {
+        val ahora = Instant.parse("2026-11-06T18:00:00Z")
+        val salida = SalidaDeClase(Instant.parse("2026-11-06T18:01:00Z"), "Yoga")
+        fun deSalida(vence: String) = folio("s", vence = vence).copy(esDeSalida = true, salida = salida)
+        assertNull(textoDeVencimiento(deSalida("2026-11-06T18:30:01Z"), ahora, sinConexion = false))
+        assertNull("sin red tampoco", textoDeVencimiento(deSalida("2026-11-06T18:30:01Z"), ahora, sinConexion = true))
+        assertEquals("Vence en 30 min", textoDeVencimiento(deSalida("2026-11-06T18:30:00Z"), ahora, sinConexion = false)!!.texto)
+        assertTrue(textoDeVencimiento(deSalida("2026-11-06T18:30:00Z"), ahora, sinConexion = true)!!.texto.startsWith("Vence a las "))
+        assertTrue(textoDeVencimiento(deSalida("2026-11-06T17:59:00Z"), ahora, sinConexion = false)!!.texto.startsWith("Venció a las "))
+        // Con la clase cancelada (es de salida, pero no dice de cuál) y en uno de siempre, como hoy.
+        assertEquals("Vence en 31 min", textoDeVencimiento(folio("c", vence = "2026-11-06T18:31:00Z").copy(esDeSalida = true), ahora, false)!!.texto)
+        assertEquals("Vence en 31 min", textoDeVencimiento(folio("d", vence = "2026-11-06T18:31:00Z"), ahora, false)!!.texto)
+    }
+
+    /** hz:a5bfc2b4:D1: «hoy» y «mañana» de una salida se deciden con la hora del SERVIDOR: el reloj de la caja puede ir corrido. */
+    @Test
+    fun `P2 la hora del SERVIDOR sale de la ultima bandeja leida y avanza con el reloj de la caja`() = runTest(dispatcher) {
+        val vm = armar()
+        assertEquals("sin haber leído nada, la de la caja", Instant.ofEpochMilli(reloj), vm.horaDelServidor())
+        vm.refrescar()
+        assertEquals(Instant.parse("2026-11-06T18:00:00Z"), vm.horaDelServidor())
+        reloj += 60_000
+        coEvery { repo.inbox(any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        vm.refrescar()
+        assertEquals("sin red sigue con lo último que supo", Instant.parse("2026-11-06T18:01:00Z"), vm.horaDelServidor())
     }
 
     @Test

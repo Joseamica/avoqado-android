@@ -88,6 +88,8 @@ fun FolioPorPagarCard(
     cobradoConTarjetaCents: Long? = null,
     /** hz:23731050:D2: ESTE folio se está abriendo para cobrar ([llaveDeAbriendo] en `ocupados`): su «Cobrar» dice «Abriendo…». */
     abriendo: Boolean = false,
+    /** hz:a5bfc2b4:D1: la hora del SERVIDOR, para «hoy» y «mañana» de su salida ([ahora] es la del aparato). */
+    ahoraDelServidor: Instant = ahora,
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -133,6 +135,11 @@ fun FolioPorPagarCard(
             lineaDeCuenta(pedido)?.let {
                 Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.testTag("folio-cuenta-${pedido.orderId}"))
+            }
+            // hz:a5bfc2b4:D1: para cuándo es, también ya cobrado en «Por entregar»: nadie lo prepara antes de la salida de su clase.
+            pedido.salida?.let {
+                Text(lineaDeSalida(it, ahoraDelServidor), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag("folio-salida-${pedido.orderId}"))
             }
             if (pedido.items.isNotEmpty()) {
                 Text(
@@ -268,6 +275,8 @@ internal fun LazyListScope.seccionesDeFolios(
     leyendo: Boolean,
     busqueda: String,
     ahora: Instant,
+    /** hz:a5bfc2b4:D1: la hora del SERVIDOR, sólo para «hoy» y «mañana» de una salida. */
+    ahoraDelServidor: Instant,
     sinConexion: Boolean,
     puedeActualizar: Boolean,
     /** Permisos 4e-1: «Listo»/«Entregado» de «Por entregar» (el permiso o el PIN de gerente); «Abrir y cobrar» sigue con [puedeActualizar]. */
@@ -378,6 +387,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 puedeCobrar = puedeCobrar, puedeCancelar = puedeCancelar,
                 onCobrar = { onCobrar(pedido) }, onCancelar = { onCancelar(pedido.orderId) },
                 abriendo = llaveDeAbriendo(pedido.orderId) in ocupados,
+                ahoraDelServidor = ahoraDelServidor,
             )
         }
         if (hayMasPorPagar) {
@@ -398,6 +408,7 @@ internal fun LazyListScope.seccionesDeFolios(
                 muestraAcciones = muestraAcciones,
                 cobradoEnElAparatoCents = cobradosEnElAparato[pedido.orderId],
                 cobradoConTarjetaCents = cobradosConTarjeta[pedido.orderId],
+                ahoraDelServidor = ahoraDelServidor,
             )
         }
         if (hayMasPorEntregar) {
@@ -421,6 +432,7 @@ internal fun LazyListScope.seccionesDeFolios(
             puedeCancelar = puedeCancelarGuardado,
             onYaLlego = onYaLlego,
             onCancelar = onCancelarGuardado,
+            ahoraDelServidor = ahoraDelServidor,
         ) { onCargarMas(OnlineOrdersViewModel.SECCION_AL_LLEGAR) }
     }
 }

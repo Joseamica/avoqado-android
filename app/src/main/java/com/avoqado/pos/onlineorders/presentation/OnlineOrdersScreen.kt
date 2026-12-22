@@ -110,6 +110,8 @@ fun OnlineOrdersScreen(
     // «Vence en N min» se recalcula solo aunque la lista no cambie.
     var ahora by remember { mutableStateOf(Instant.now()) }
     LaunchedEffect(Unit) { while (true) { delay(15_000); ahora = Instant.now() } }
+    // hz:a5bfc2b4:D1: «hoy» y «mañana» de una salida van con la hora del SERVIDOR.
+    val desfaseDelServidorMs by viewModel.desfaseDelServidorMs.collectAsState()
     // Se relee en cada recomposición: deja de ser teaser en cuanto el descubrimiento encuentra pedidos por cobrar.
     @Suppress("UNUSED_EXPRESSION") porCobrar
     val teaser = viewModel.esTeaser
@@ -259,6 +261,7 @@ fun OnlineOrdersScreen(
                                         leyendo = leyendoFolios,
                                         busqueda = busqueda,
                                         ahora = ahora,
+                                        ahoraDelServidor = ahora.plusMillis(desfaseDelServidorMs),
                                         sinConexion = sinConexion,
                                         puedeActualizar = puedeActualizar,
                                         muestraAcciones = muestraAcciones,

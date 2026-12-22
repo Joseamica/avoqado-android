@@ -16,6 +16,15 @@ import java.math.BigDecimal
 fun seccionAlLlegarVisible(lista: ListaPorPagar?): Boolean =
     lista != null && (lista.alLlegar.isNotEmpty() || lista.counts.alLlegar > 0)
 
+/**
+ * Las notas de la sección. hz:a5bfc2b4:D1: los que se pidieron para la salida de una clase llevan la suya, y la de siempre sale si alguno
+ * no es de salida (o si todavía no hay ninguno cargado).
+ */
+fun notasDeAlLlegar(guardados: List<GuardadoParaCaja>): List<String> = listOfNotNull(
+    TextosPedidosEnLinea.NOTA_AL_LLEGAR.takeIf { guardados.isEmpty() || guardados.any { it.salida == null } },
+    TextosPedidosEnLinea.NOTA_DE_SALIDA.takeIf { guardados.any { it.salida != null } },
+)
+
 /** El filtro local: la misma regla que [filtrarFolios] (3 letras o más, sin tildes ni mayúsculas, por folio o nombre). */
 fun filtrarGuardados(lista: List<GuardadoParaCaja>, texto: String): List<GuardadoParaCaja> {
     val nombre = normalizar(texto).trim()

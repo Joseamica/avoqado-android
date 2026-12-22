@@ -32,12 +32,14 @@ import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.domain.DesenlaceDeGuardado
 import com.avoqado.pos.onlineorders.domain.GuardadoParaCaja
+import java.time.Instant
 
 /** Toque mínimo de 48 dp (los botones de Material miden 40), como [FolioPorPagarCard]. */
 private val ALTO_MINIMO = 48.dp
 
 /**
- * Un pedido hecho antes de abrir caja («Se prepara al llegar»): folio en letras separadas, nombre, renglones, total y hasta cuándo vale.
+ * Un pedido hecho antes de abrir caja («Se prepara al llegar»): folio en letras separadas, nombre, renglones, total y hasta cuándo vale
+ * (o, si lo pidió para cuando termine su clase, para qué salida es: hz:a5bfc2b4:D1).
  * «Ya llegó» abre su cobro (sin red, en gris con «Necesita conexión»; sin permiso de cobro, no se pinta) y «Cancelar pedido» va a
  * 16 dp debajo, igual que «Cancelar folio». Con desenlace (`Venció`/`Cancelado`) sólo se ve la etiqueta, sin botones.
  */
@@ -53,6 +55,8 @@ fun GuardadoCard(
     modifier: Modifier = Modifier,
     /** Codex r2: el «Ya llegó» de OTRO guardado va en camino: éste espera (en gris, sin «Abriendo…»). */
     otroEnCurso: Boolean = false,
+    /** hz:a5bfc2b4:D1: la hora del SERVIDOR, para «hoy» y «mañana» de su salida. */
+    ahoraDelServidor: Instant = Instant.now(),
 ) {
     val espacio = AvoqadoTheme.spacing
     Card(
@@ -98,13 +102,10 @@ fun GuardadoCard(
                 }
             }
             Text(formatoPesos(guardado.totalCents), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            guardado.valeHasta?.let {
-                Text(
-                    TextosPedidosEnLinea.valeHastaLas(horaDelNegocio(it)),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
+            // hz:a5bfc2b4:D1: uno de salida dice para cuándo es; «Vale hasta las…» de otro día confunde.
+            val paraCuando = guardado.salida?.let { lineaDeSalida(it, ahoraDelServidor) }
+                ?: guardado.valeHasta?.let { TextosPedidosEnLinea.valeHastaLas(horaDelNegocio(it)) }
+            paraCuando?.let { Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (guardado.desenlace == null) {
                 if (puedeYaLlego) {
                     Button(
@@ -131,7 +132,7 @@ fun GuardadoCard(
     }
 }
 
-/** «Se prepara al llegar · N», su nota y las tarjetas (claves `h-al-llegar`, `guardado-…`, `guardados-mas`), dentro de la lista de folios. */
+/** «Se prepara al llegar · N», sus notas y las tarjetas (claves `h-al-llegar`, `guardado-…`, `guardados-mas`), dentro de la lista de folios. */
 internal fun LazyListScope.seccionAlLlegar(
     guardados: List<GuardadoParaCaja>,
     numero: Int,
@@ -145,6 +146,7 @@ internal fun LazyListScope.seccionAlLlegar(
     puedeCancelar: Boolean,
     onYaLlego: (GuardadoParaCaja) -> Unit,
     onCancelar: (GuardadoParaCaja) -> Unit,
+    ahoraDelServidor: Instant,
     onCargarMas: () -> Unit,
 ) {
     item(key = "h-al-llegar") {
@@ -160,7 +162,9 @@ internal fun LazyListScope.seccionAlLlegar(
                     Text(TextosPedidosEnLinea.deHaceMin(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            Text(TextosPedidosEnLinea.NOTA_AL_LLEGAR, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            notasDeAlLlegar(guardados).forEach {
+                Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
     items(guardados, key = { "guardado-${it.guardadoId}" }) { g ->
@@ -173,6 +177,7 @@ internal fun LazyListScope.seccionAlLlegar(
             otroEnCurso = hayYaLlegoEnCurso(ocupados),
             onYaLlego = { onYaLlego(g) },
             onCancelar = { onCancelar(g) },
+            ahoraDelServidor = ahoraDelServidor,
         )
     }
     if (hayMas) {
