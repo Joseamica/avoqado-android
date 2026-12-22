@@ -1087,6 +1087,10 @@ fun TableOrderScreen(
                 )
             },
         ) {
+            if (perProduct && viewModel.hayPorMarchar(course)) TextButton(
+                onClick = { courseMenuTarget = null; viewModel.marcharCourse(course) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("¡MARCHAR!") }
             // "Repetir" es la acción secundaria: queda sobre el botón primario,
             // no compitiendo a su lado como en el AlertDialog anterior.
             TextButton(
@@ -2511,6 +2515,8 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
         // hz:ffa5d034:D4 y hz:f9598584:D1: cada tiempo trae el mismo «…» que lo ya enviado, también el que se libera por producto. Sin él, lo rechazado.
         if (rechazada) queuedLines.forEach { QueuedLineRow(it) }
         else queuedLines.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
+            // Un importe suelto no va a cocina: su «…» no tendría nada que liberar, marchar ni repetir (Codex r1 #8).
+            if (lines.none { it.item.type is com.avoqado.pos.pos.data.model.CartItemType.ProductItem }) return@forEach lines.forEach { QueuedLineRow(it) }
             val label = lines.first().item.serviceCourse?.label ?: course ?: "Inmediato"
             EncabezadoDelTiempo(label) { onCourseMenu(course, label) }
             lines.forEach { QueuedLineRow(it, conTiempo = false) }

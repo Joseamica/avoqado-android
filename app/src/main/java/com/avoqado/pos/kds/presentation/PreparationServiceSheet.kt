@@ -21,6 +21,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.kds.data.KitchenPreparationRepository
 import com.avoqado.pos.kds.domain.*
+import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -267,6 +268,14 @@ class PreparationServiceViewModel @Inject constructor(
     }
 }
 
+/** Codex r1 #7: extras y nota. Sin ellos, dos «1 × Flan» del mismo tiempo son iguales y se libera el que no es. */
+@Composable
+internal fun ComoLoPidieron(row: PreparationLine) {
+    juntarExtrasRepetidos(row.modifiers.orEmpty()).takeIf { it.isNotEmpty() }?.let {
+        Text(it.joinToString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    row.notes?.takeIf { it.isNotBlank() }?.let { Text("Nota: $it", style = MaterialTheme.typography.bodySmall) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, onDismiss: () -> Unit, urgentSelection: Boolean = false,
@@ -346,6 +355,7 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, onD
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                                         Text(row.serviceCourse?.label ?: "Inmediato", style = MaterialTheme.typography.labelLarge)
                                         Text("${row.quantity} × ${row.productName}", style = MaterialTheme.typography.titleMedium)
+                                        ComoLoPidieron(row)
                                         if (row.orderPromotionId != null) Text("Componente de combo o paquete", style = MaterialTheme.typography.bodySmall)
                                         PreparationBadges(row.preparation, row.stableKey in state.pendingKeys)
                                         row.unavailableReason?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -361,6 +371,7 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, onD
                             Text("#" + row.orderNumber + " · " + (row.serviceCourse?.label ?: "Inmediato"), style = MaterialTheme.typography.labelLarge)
                             // D2 (un mismo nombre): el SERVIDOR todavía antepone «ANULADO · »; en pantalla se lee «CANCELADO · ».
                             Text(row.quantity.toString() + " × " + row.productName.replaceFirst("ANULADO · ", "CANCELADO · "), style = MaterialTheme.typography.titleMedium)
+                            ComoLoPidieron(row)
                             PreparationBadges(row.preparation, row.stableKey in state.pendingKeys)
                             row.unavailableReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                             if (row.stationCount > 1) Text("${row.stationCount} estaciones · Entregar exige que todas estén listas", style = MaterialTheme.typography.bodySmall)

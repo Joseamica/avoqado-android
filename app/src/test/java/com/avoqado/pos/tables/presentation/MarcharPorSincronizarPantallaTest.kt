@@ -63,6 +63,16 @@ class MarcharPorSincronizarPantallaTest {
         compose.onAllNodesWithContentDescription("Acciones del tiempo").assertCountEquals(0)
     }
 
+    /** Codex r1 #8: «Importe personalizado» en un tiempo por producto estrenaba un menú con «0 productos». */
+    @Test
+    fun `un tiempo que solo tiene un importe suelto no trae menu`() {
+        val importe = CartItem(id = "9", type = CartItemType.CustomAmount, name = "Importe personalizado", unitPrice = 5000,
+            serviceCourse = postres.copy(preparationVersion = 1))
+        pintar(listOf(PendingLine(importe, null, externalId = "sync:r1:9")))
+        compose.onAllNodesWithContentDescription("Acciones del tiempo").assertCountEquals(0)
+        compose.onNodeWithText("1× Importe personalizado · Postres").assertExists()
+    }
+
     @Test
     fun `una ronda rechazada no trae menu`() {
         pintar(listOf(linea("0", "Flan", postres)), rechazada = true)

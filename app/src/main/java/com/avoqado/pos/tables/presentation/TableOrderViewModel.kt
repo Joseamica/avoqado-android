@@ -3303,8 +3303,9 @@ class TableOrderViewModel @Inject constructor(
     fun marcharCourse(course: String?) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
-        val deLaCuenta = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
         // Lo que se libera por producto en «Ver preparación y liberar» ([seLiberaPorProducto]) nunca se marcha.
+        val deLaCuenta = _check.value?.items?.filter {
+            it.course == course && it.productId != null && it.quantity > 0 && it.serviceCourse?.preparationVersion != 1 } ?: emptyList()
         val enCola = porSincronizarDelTiempo(course).filter { it.item.serviceCourse?.preparationVersion != 1 }
         if (deLaCuenta.isEmpty() && enCola.isEmpty()) {
             showMessage("No hay productos en ese tiempo")
@@ -3419,6 +3420,11 @@ class TableOrderViewModel @Inject constructor(
     internal fun seLiberaPorProducto(course: String?): Boolean =
         _check.value?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true ||
             porSincronizarDelTiempo(course).any { it.item.serviceCourse?.preparationVersion == 1 }
+
+    /** Codex r1 #2: en el mismo tiempo puede haber platillos de antes, que no salen en la hoja de liberar: ésos conservan su «¡MARCHAR!». */
+    internal fun hayPorMarchar(course: String?): Boolean =
+        _check.value?.items?.any { it.course == course && it.productId != null && it.quantity > 0 && it.serviceCourse?.preparationVersion != 1 } == true ||
+            porSincronizarDelTiempo(course).any { it.item.serviceCourse?.preparationVersion != 1 }
 
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
      *  enviados de ese curso como líneas PENDIENTES (nueva ronda). */

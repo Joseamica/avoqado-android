@@ -1231,6 +1231,16 @@ class TableOrderReprintComandasTest {
         assertEquals(porProducto, vm.pending.value.single().item.serviceCourse)
     }
 
+    /** Codex r1 #2: el platillo de antes no sale en la hoja de liberar; sin su «¡MARCHAR!» no había cómo pedirlo. */
+    @Test
+    fun `en un tiempo mezclado lo que no se libera por producto conserva su MARCHAR`() = runTest {
+        val porProducto = postres.copy(preparationVersion = 1)
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan")), "r2" to listOf(enCola("c2", "Pastel", porProducto))), provisional = true)
+        assertTrue(vm.seLiberaPorProducto("Postres"))
+        assertTrue(vm.hayPorMarchar("Postres"))
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Pastel", porProducto))), provisional = true).hayPorMarchar("Postres"))
+    }
+
     @Test
     fun `un tiempo sin preparacion por producto o de una ronda rechazada no se libera por producto`() = runTest {
         assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true).seLiberaPorProducto("Postres"))
