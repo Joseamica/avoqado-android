@@ -9,6 +9,12 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.escritorio.Inyector
 import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
+import com.avoqado.pos.printing.data.EntregaKds
+import com.avoqado.pos.printing.data.EntregaPorWifi
+import com.avoqado.pos.printing.data.TrabajoPendiente
+import com.avoqado.pos.printing.routing.ConsolidatedLine
+import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.TicketPlan
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import java.nio.file.Files
 import kotlin.test.AfterTest
@@ -122,6 +128,20 @@ class ComandaSigueEnPieRoomTest {
         cola.dismissRejected(V, "r1")
         assertEquals(setOf("round:r10:s", "round:R1:s", "sale:r1:s"), copias.delVenue(V).map { it.sourceKey }.toSet())
         assertTrue(base.syncIntentDao().rejectedIntents(V).isEmpty())
+    }
+
+    // Codex código r1 #3: el despacho de esa ronda sigue vivo y guarda (otra vez) su copia cuando ya la descartaron.
+    @Test fun `P1 una copia que se guarda despues de descartar su ronda no se queda`() = runBlocking {
+        val entrega = inyector.getInstance(EntregaPorWifi::class.java)
+        val plan = TicketPlan("s", false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, listOf("oi"))))
+        suspend fun guarda(vararg rondas: String) = entrega.guardar(rondas.map { EntregaKds(comanda(ronda = it), TrabajoPendiente(planes = listOf(plan),
+            config = PrintConfig(), orderNumber = "24", orderType = "Mesa 3", serverName = null, comboNames = emptyMap(), venueId = V, orderId = "A")) })
+        ronda(SyncIntentEntity.STATUS_REJECTED)
+        assertEquals(setOf("round:r1:s|"), guarda("r1"))
+        cola.dismissRejected(V, "r1")
+
+        assertEquals(setOf("round:r2:s|"), guarda("r1", "r2"))
+        assertEquals(listOf("round:r2:s"), base.entregasKdsPendientesDao().delVenue(V).map { it.sourceKey })
     }
 
     private companion object { const val V = "v-en-pie" }

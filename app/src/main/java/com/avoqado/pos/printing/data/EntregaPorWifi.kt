@@ -5,10 +5,10 @@ import com.avoqado.pos.core.data.lan.ClienteDeComandas
 import com.avoqado.pos.core.data.lan.KdsComanda
 import com.avoqado.pos.core.data.lan.KdsLanProtocol
 import com.avoqado.pos.core.data.lan.TransporteLan
+import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
 import com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao
 import com.avoqado.pos.kds.data.local.enSuPantalla
-import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -69,6 +69,7 @@ class EntregaPorWifi @Inject constructor(
     private val transporte: TransporteLan,
     private val dao: EntregasKdsPendientesDao,
     private val cliente: ClienteDeComandas,
+    private val syncOutbox: SyncOutbox? = null,
 ) {
     val deviceId: String get() = transporte.deviceId
 
@@ -111,7 +112,9 @@ class EntregaPorWifi @Inject constructor(
                         creadaEnMillis = ahora,
                     ),
                 )
-                enDisco += id
+                // hz:74e85c6b:D2 (Codex código r1 #3): su despacho sigue vivo cuando alguien descarta la ronda que el SERVIDOR rechazó. Se revisa
+                // DESPUÉS de escribir: lo que se descarte de aquí en adelante la encuentra y la borra.
+                if (syncOutbox?.seDioPorResuelta(e.mensaje.sourceKey) == true) dao.borrar(id) else enDisco += id
             }
         }
         return enDisco
@@ -229,20 +232,33 @@ class EntregaPorWifi @Inject constructor(
     }
 
     /**
-     * hz:74e85c6b:D2: las hojas de RESPALDO de este trabajo que ya no hacen falta, porque su pantalla recibió TODOS sus renglones. La de una
-     * estación con impresora sale siempre, y la de «¡MARCHAR!» también (es otra orden). Si la base no deja leer no se sabe: ninguna.
+     * hz:74e85c6b:D2: ¿la pantalla de esta hoja de RESPALDO ya recibió TODOS sus renglones? Entonces la hoja sobra. `null` = la base no deja
+     * leer: no se sabe. Quién pregunta y cuándo: [ReintentoDeComanda.insistir].
      */
-    suspend fun planesEnSuPantalla(trabajo: TrabajoPendiente): Set<TicketPlan> {
-        val venueId = trabajo.venueId ?: return emptySet()
-        val soloPantalla = trabajo.config.stations.filter(KitchenDeliveryPolicy::esSoloPantalla).map { it.id }
-        val deRespaldo = trabajo.planes.filter { it.stationId in soloPantalla }
-        if (trabajo.marcha != null || deRespaldo.isEmpty()) return emptySet()
-        var recibidos = emptySet<Pair<String?, String>>()
-        sinTumbar("No se pudo leer qué tiene ya la pantalla de ${trabajo.orderNumber}") {
-            recibidos = dao.delVenue(venueId).filter { it.enSuPantalla }.mapNotNull { it.trabajo() }.flatMap { it.planes }
-                .flatMap { p -> p.lines.flatMap { it.orderItemIds }.map { p.stationId to it } }.toSet()
+    suspend fun yaEnSuPantalla(venueId: String, orderNumber: String, plan: TicketPlan): Boolean? {
+        var recibidos: Set<String>? = null
+        sinTumbar("No se pudo leer qué tiene ya la pantalla de $orderNumber") {
+            recibidos = dao.delVenue(venueId).filter { it.enSuPantalla && it.stationId == plan.stationId }.mapNotNull { it.trabajo() }
+                .filter { it.orderNumber == orderNumber }.flatMap { it.planes }.flatMap { p -> p.lines.flatMap { it.orderItemIds } }.toSet()
         }
-        return deRespaldo.filter { p -> p.lines.flatMap { it.orderItemIds }.let { ids -> ids.isNotEmpty() && ids.all { (p.stationId to it) in recibidos } } }.toSet()
+        val ids = plan.lines.flatMap { it.orderItemIds }
+        return recibidos?.let { ids.isNotEmpty() && it.containsAll(ids) }
+    }
+
+    /**
+     * hz:74e85c6b:D2: sin en qué imprimir este papel, ¿su pantalla lo recibe sola en cuanto la prendan? Si su copia está guardada y cabe por el
+     * WiFi (Codex código r1 #9: una venta enorme de un solo «Listo» no se parte y no llegaría nunca). Si no se sabe, no se promete: `false`.
+     */
+    suspend fun leLlegaSola(venueId: String, orderNumber: String, plan: TicketPlan): Boolean {
+        var llega = false
+        sinTumbar("No se pudieron leer las entregas de $orderNumber") {
+            llega = dao.delVenue(venueId).any { fila ->
+                val trabajo = if (fila.enSuPantalla) null else fila.trabajo()
+                trabajo?.orderNumber == orderNumber && plan in trabajo.planes &&
+                    KdsLanProtocol.decodeComanda(fila.mensajeJson)?.let { KdsLanProtocol.partesQueCaben(it).all(KdsLanProtocol::cabe) } == true
+            }
+        }
+        return llega
     }
 
     /**

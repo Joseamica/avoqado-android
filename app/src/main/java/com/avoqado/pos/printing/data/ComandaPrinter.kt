@@ -212,6 +212,8 @@ class ComandaPrinter @Inject constructor(
             skippedPlans = skippedPlans + otro.skippedPlans,
             copiasPendientes = copiasPendientes + otro.copiasPendientes,
             hojas = hojas + otro.hojas,
+            detenidos = detenidos + otro.detenidos,
+            impresorasCaidas = impresorasCaidas + otro.impresorasCaidas,
         )
 
         /** Esto mismo sin [planes], que se saltaron y se van a intentar aparte (el respaldo de la libreta). */

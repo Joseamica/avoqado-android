@@ -2,7 +2,6 @@ package com.avoqado.pos.printing.data
 
 import android.util.Log
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
-import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -45,7 +44,6 @@ import javax.inject.Singleton
 class ReplayDeComandasPendientes @Inject constructor(
     private val store: ComandasPendientesStore,
     private val comandaDispatcher: ComandaDispatcher,
-    private val entregaPorWifi: EntregaPorWifi? = null,
 ) {
     private val candado = Mutex()
     private var job: Job? = null
@@ -102,11 +100,8 @@ class ReplayDeComandasPendientes @Inject constructor(
                 // revisión: si la suya acaba de ocupar el lugar de ésta, aquí ya no está.
                 val turno = store.tomarMarcha(trabajo.llavesDeMarcha) ?: continue
                 try {
-                    // hz:74e85c6b:D2: la hoja de respaldo que su pantalla ya recibió no hace falta. Lo más tarde posible: la pantalla la
-                    // pudo recibir mientras se imprimía la anterior.
-                    val yaEnPantalla = entregaPorWifi?.planesEnSuPantalla(trabajo).orEmpty()
                     if (!store.sigueVigente(trabajo)) continue
-                    ultimo = intentarUna(trabajo, canceladas, yaEnPantalla)
+                    ultimo = intentarUna(trabajo, canceladas)
                 } finally {
                     store.soltarMarcha(turno)
                 }
@@ -117,11 +112,9 @@ class ReplayDeComandasPendientes @Inject constructor(
         }
     }
 
-    private suspend fun intentarUna(trabajo: TrabajoPendiente, canceladas: Set<String>, yaEnPantalla: Set<TicketPlan>): EstadoDeComanda {
+    private suspend fun intentarUna(trabajo: TrabajoPendiente, canceladas: Set<String>): EstadoDeComanda {
         Log.d(TAG, "Reintentando la comanda del pedido ${trabajo.orderNumber}")
-        val porSalir = trabajo.copy(planes = trabajo.planes - yaEnPantalla)
-        val estado = if (porSalir.planes.isEmpty() && yaEnPantalla.isNotEmpty()) EstadoDeComanda.Salio
-            else comandaDispatcher.reintentar(porSalir, refrescar = false, seDebia = true, canceladas = canceladas)
+        val estado = comandaDispatcher.reintentar(trabajo, refrescar = false, seDebia = true, canceladas = canceladas)
         if (estado is EstadoDeComanda.Salio || estado is EstadoDeComanda.SinComanda) {
             // 🔴 Se suelta SÓLO cuando ya no falta nada, y sólo ESTA comanda: las de otras ventas siguen (Codex D11 r1 #2).
             store.soltarSi(trabajo)

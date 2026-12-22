@@ -55,11 +55,14 @@ object KdsLanProtocol {
      * resto. Ésa va entera, y si lo que no cabe es la hora, sin ella: al hacerla sí cabía.
      */
     fun partesQueCaben(comanda: KdsComanda, tope: Int = LineaAcotada.MAX_BYTES - 1): List<KdsComanda> = when {
-        encode(comanda).toByteArray().size <= tope -> listOf(comanda)
+        cabe(comanda, tope) -> listOf(comanda)
         comanda.preparationVersion != 1 -> listOf(comanda.copy(haceMillis = null))
         comanda.items.size < 2 -> listOf(comanda)
         else -> comanda.items.chunked((comanda.items.size + 1) / 2).flatMap { partesQueCaben(comanda.copy(items = it), tope) }
     }
+
+    /** Lo que pasa de una línea, la otra punta lo corta sin contestar: por más que se le mande, nunca llega. */
+    fun cabe(comanda: KdsComanda, tope: Int = LineaAcotada.MAX_BYTES - 1): Boolean = encode(comanda).toByteArray().size <= tope
 
     fun rechazo(mensaje: String) = KdsComandaAck(status = LeaseProtocol.STATUS_ERROR, message = mensaje)
 }

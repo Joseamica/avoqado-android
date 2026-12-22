@@ -171,6 +171,15 @@ class KdsLanProtocolTest {
         assertEquals(listOf(justa), KdsLanProtocol.partesQueCaben(justa.copy(haceMillis = 5_400_000)))
     }
 
+    /** Lo que decide es el lector de la pantalla: pasado el tope corta sin contestar, y la caja lo volvería a mandar para siempre. */
+    @Test
+    fun `cabe es lo que el lector de la pantalla acepta`() {
+        fun de(bytes: Int) = comanda.copy(orderNumber = "x".repeat(bytes - KdsLanProtocol.encode(comanda.copy(orderNumber = "")).toByteArray().size))
+        fun laLee(c: KdsComanda) = LineaAcotada.leer((KdsLanProtocol.encode(c) + "\n").byteInputStream()) != null
+        for (bytes in listOf(LineaAcotada.MAX_BYTES - 1, LineaAcotada.MAX_BYTES + 1)) assertEquals("$bytes bytes", laLee(de(bytes)), KdsLanProtocol.cabe(de(bytes)))
+        assertTrue(KdsLanProtocol.cabe(de(LineaAcotada.MAX_BYTES - 1)))
+    }
+
     @Test
     fun `un solo producto que no cabe ya no se parte`() {
         val enorme = tardia.copy(items = tardia.items.map { it.copy(notes = "x".repeat(70_000)) })

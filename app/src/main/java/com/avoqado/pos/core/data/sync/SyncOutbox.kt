@@ -877,7 +877,10 @@ class SyncOutbox @Inject constructor(
         }
         // hz:74e85c6b:D2: y ANTES que la fila, sus copias para la pantalla de cocina: sin la fila ya nadie sabe que esa ronda no existe
         // y le llegaría tarde a la cocina.
-        if (fila?.type == SyncIntentTypes.ADD_ITEMS) entregasKds?.borrarDeLaRonda(venueId, "round:$id:")
+        if (fila?.type == SyncIntentTypes.ADD_ITEMS) {
+            resueltas += id // antes de borrar: la copia que se esté guardando ahora se borra sola ([seDioPorResuelta])
+            entregasKds?.borrarDeLaRonda(venueId, "round:$id:")
+        }
         dao.dismiss(id)
         // D5 · B3 (C3): resolver el «Liberar mesa» que se ve resuelve también sus gemelos escondidos (misma mesa, mismo motivo).
         if (fila?.esMesaConSaldo() == true) dao.rejectedIntents(venueId)
@@ -886,6 +889,12 @@ class SyncOutbox @Inject constructor(
     }
 
     // MARK: - hz:74e85c6b:D2: ¿la comanda atrasada todavía hace falta en la cocina?
+
+    /** Las rondas que se dieron por resueltas con la app abierta. En memoria basta: quien puede guardar tarde su copia vive en este proceso. */
+    private val resueltas = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+    /** ¿Ese folio es de una ronda rechazada que ya se dio por resuelta? */
+    fun seDioPorResuelta(sourceKey: String): Boolean = sourceKey.startsWith("round:") && sourceKey.split(':')[1] in resueltas
 
     /**
      * ¿Hay que mandarle [comanda] a la pantalla que no la recibió? No, si el SERVIDOR rechazó su ronda o si en este aparato se canceló su

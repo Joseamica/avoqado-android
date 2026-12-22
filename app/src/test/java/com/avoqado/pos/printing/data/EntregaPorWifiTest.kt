@@ -2,6 +2,7 @@ package com.avoqado.pos.printing.data
 
 import com.avoqado.pos.core.data.lan.ClienteDeComandas
 import com.avoqado.pos.core.data.lan.KdsComanda
+import com.avoqado.pos.core.data.lan.KdsComandaItem
 import com.avoqado.pos.core.data.lan.KdsLanProtocol
 import com.avoqado.pos.core.data.lan.LanPeer
 import com.avoqado.pos.core.data.lan.RachaSinAcuse
@@ -330,27 +331,43 @@ class EntregaPorWifiTest {
         trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = listOf(plan))), creadaEnMillis = 1,
     )
 
-    /** hz:74e85c6b:D2: la hoja que la libreta todavía debe y su pantalla ya recibió sobra, pero sólo la de una estación que no imprime. */
+    /** hz:74e85c6b:D2: la hoja de respaldo que se va a imprimir sobra si su pantalla ya recibió TODOS sus renglones, de esa misma orden. */
     @Test
-    fun `P1 planesEnSuPantalla son las hojas de respaldo cuyos renglones ya tiene su pantalla`() = runTest {
-        val config = PrintConfig(stations = listOf(
-            StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true),
-            StationInfo(id = "st_cocina", name = "Cocina", printerId = "pr_1", hasKitchenDisplay = true),
-        ))
-        val recibida = hoja("st_barra", "oi_1", "oi_2")
-        val aMedias = hoja("st_barra", "oi_1", "oi_3")
-        val conImpresora = hoja("st_cocina", "oi_4")
-        val sinRenglones = hoja("st_barra")
+    fun `P1 yaEnSuPantalla solo si su pantalla recibio todos los renglones de esa hoja`() = runTest {
         coEvery { dao.delVenue("venue-1") } returns listOf(
-            filaDe(hoja("st_barra", "oi_1"), ""), filaDe(hoja("st_barra", "oi_2"), ""), filaDe(hoja("st_barra", "oi_3"), "{}"), filaDe(conImpresora, ""),
+            filaDe(hoja("st_barra", "oi_1"), ""), filaDe(hoja("st_barra", "oi_2"), ""), filaDe(hoja("st_barra", "oi_3"), "{}"), filaDe(hoja("st_postres", "oi_4"), ""),
         )
-        val debida = trabajo.copy(planes = listOf(recibida, aMedias, conImpresora, sinRenglones), config = config)
+        suspend fun ya(plan: TicketPlan, orden: String = "1234") = entrega.yaEnSuPantalla("venue-1", orden, plan)
 
-        assertEquals(setOf(recibida), entrega.planesEnSuPantalla(debida))
-        assertEquals("«¡MARCHAR!» es otra orden: aunque tengan la comanda", emptySet<TicketPlan>(),
-            entrega.planesEnSuPantalla(debida.copy(marcha = "Postres")))
+        assertEquals(true, ya(hoja("st_barra", "oi_1", "oi_2")))
+        assertEquals("todavía no recibe uno", false, ya(hoja("st_barra", "oi_1", "oi_3")))
+        assertEquals("la recibió otra estación", false, ya(hoja("st_barra", "oi_4")))
+        assertEquals("es de otra orden", false, ya(hoja("st_barra", "oi_1"), orden = "9999"))
+        assertEquals("sin renglones no hay con qué comparar", false, ya(hoja("st_barra")))
         coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
-        assertEquals("sin poder leer, la hoja sale", emptySet<TicketPlan>(), entrega.planesEnSuPantalla(debida))
+        assertEquals("sin poder leer no se sabe", null, ya(hoja("st_barra", "oi_1")))
+    }
+
+    /** Codex código r1 #9: una de un solo «Listo» no se parte. Si no cabe en una línea ninguna pantalla la va a recibir, y nadie lo promete. */
+    @Test
+    fun `P1 leLlegaSola solo si su copia espera a su pantalla y cabe por el WiFi`() = runTest {
+        val plan = hoja("st_barra", "oi_1")
+        fun copia(version: Int, notas: Int) = KdsLanProtocol.encode(mensaje("st_barra").copy(
+            preparationVersion = version, items = List(2) { KdsComandaItem("$it", "Café", 1, notes = "x".repeat(notas)) },
+        ))
+        suspend fun llega(mensajeJson: String): Boolean {
+            coEvery { dao.delVenue("venue-1") } returns listOf(filaDe(plan, mensajeJson))
+            return entrega.leLlegaSola("venue-1", "1234", plan)
+        }
+
+        assertEquals(true, llega(copia(version = 0, notas = 10)))
+        assertEquals("entera no cabe", false, llega(copia(version = 0, notas = 40_000)))
+        assertEquals("por producto sí se parte", true, llega(copia(version = 1, notas = 40_000)))
+        assertEquals("ya la tiene: no la espera nadie", false, llega(""))
+        assertEquals("ilegible", false, llega("{roto"))
+        assertEquals("no es de esta orden", false, entrega.leLlegaSola("venue-1", "9999", plan))
+        coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
+        assertEquals(false, entrega.leLlegaSola("venue-1", "1234", plan))
     }
 
     /** Ya la tiene su pantalla: no hay quien espere esa fila, y cuando su hoja sale (o se canta) termina, también la de por producto. */

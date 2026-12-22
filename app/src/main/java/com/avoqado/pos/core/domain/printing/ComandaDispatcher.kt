@@ -564,7 +564,13 @@ class ComandaDispatcher @Inject constructor(
                 // negocio sin cocina de D2: ni aviso al cajero ni FAILED al gerente. Con una estación con comanda, sí.
                 negocioSinCocina = { (callarSinCocina ?: omitirSinComanda) && sinImpresoraDeCocina(printerService.savedPrinters.value, config) },
                 pantallaLaRecibe = { saltados -> pantallaLaTomaDelServidor(servidorLaTiene, decidido.respaldo, saltados) },
-                leLlegaSola = { plan -> venueId != null && plan.stationId in decidido.respaldo && entregaPorWifi?.tieneFila(venueId, orderNumber, plan) == true },
+                leLlegaSola = { plan -> venueId != null && entregaPorWifi?.leLlegaSola(venueId, orderNumber, plan) == true },
+                // Si se prendió mientras esto insistía, [PantallasAlDia] ya se la dio: su hoja sobra y su fila termina aquí. Una venta en vivo no
+                // espera a la base: si no deja leer, la hoja sale.
+                yaEnSuPantalla = { plan ->
+                    if (venueId == null || entregaPorWifi?.yaEnSuPantalla(venueId, orderNumber, plan) != true) false
+                    else { entregaPorWifi.quitarPapel(venueId, orderNumber, listOf(plan)); true }
+                },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
                 alFaltar = apuntar,
@@ -694,7 +700,8 @@ class ComandaDispatcher @Inject constructor(
                         planes = listOf(plan.copy(lines = plan.lines.filterNot {
                             it.serviceCourse?.preparationVersion == 1 && it.serviceCourse.kind == "STANDARD"
                         })).filter { it.lines.isNotEmpty() },
-                        config = KitchenDeliveryPolicy.conRespaldo(config, listOf(stationId)),
+                        // La de una estación con impresora propia sale en la suya, sin encabezado de RESPALDO (hz:74e85c6b:D2, Codex código r1 #4).
+                        config = if (soloPantalla) KitchenDeliveryPolicy.conRespaldo(config, listOf(stationId)) else config,
                         orderNumber = orderNumber, orderType = orderType, serverName = serverName,
                         comboNames = comboNames, venueId = venueId, orderId = orderId,
                         encabezado = encabezado,
@@ -808,6 +815,13 @@ class ComandaDispatcher @Inject constructor(
                 suPantallaNoLaTiene = { plan ->
                     trabajo.venueId?.let { entregaPorWifi?.tieneFila(it, trabajo.orderNumber, originales[plan] ?: plan) } == true
                 },
+                leLlegaSola = { plan ->
+                    trabajo.venueId?.let { entregaPorWifi?.leLlegaSola(it, trabajo.orderNumber, originales[plan] ?: plan) } == true
+                },
+                // Sólo la libreta: el replay ya lo revisó con su turno, y «Volver a imprimir» lo pide una persona.
+                yaEnSuPantalla = if (!seDebia || trabajo.venueId == null || entregaPorWifi == null) null else ({ plan ->
+                    entregaPorWifi.yaEnSuPantalla(trabajo.venueId, trabajo.orderNumber, originales[plan] ?: plan)
+                }),
                 alCambiarEstado = alCambiarEstado,
             ).conSusPlanes(originales)
         }

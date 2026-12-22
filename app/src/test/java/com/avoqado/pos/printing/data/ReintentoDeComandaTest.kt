@@ -555,7 +555,7 @@ class ReintentoDeComandaTest {
                 planes = listOf(planBarra), config = config.copy(stations = listOf(StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true, respaldoLocal = true))),
                 orderNumber = "ORD-1", orderType = "En tienda", serverName = null, comboNames = emptyMap(), venueId = null, orderId = null,
             ),
-            seDebia = true, suPantallaNoLaTiene = { true },
+            seDebia = true, suPantallaNoLaTiene = { true }, leLlegaSola = { true },
         ) as EstadoDeComanda.NoSalio
         assertEquals(null, estado.trabajo)
         assertEquals("y eso es lo que se dice", ReintentoDeComanda.CAUSA_SU_PANTALLA, estado.causa)
@@ -567,7 +567,7 @@ class ReintentoDeComandaTest {
     fun `solo pantalla sin impresora dice que le llega sola, y no lo promete si su copia no esta guardada`() = runTest {
         for ((guardada, causa) in listOf(true to ReintentoDeComanda.CAUSA_SU_PANTALLA, false to ReintentoDeComanda.CAUSA_SIN_IMPRESORA)) {
             val estado = queContesta(sinImpresora(planBarra to "Barra")).insistir(
-                listOf(planBarra), config, "ORD-1", "Mesa 5", null, emptyMap(), leLlegaSola = { guardada && it == planBarra },
+                listOf(planBarra), barraDeRespaldo, "ORD-1", "Mesa 5", null, emptyMap(), leLlegaSola = { guardada },
             ) as EstadoDeComanda.NoSalio
             assertEquals(causa, estado.causa)
             assertEquals(listOf("Barra"), estado.estaciones)
@@ -578,7 +578,7 @@ class ReintentoDeComandaTest {
     @Test
     fun `si ademas falta una estacion de impresora la causa es la de siempre`() = runTest {
         val estado = queContesta(sinImpresora(planCocina to "Cocina", planBarra to "Barra"))
-            .insistir(planes, config, "ORD-1", "Mesa 5", null, emptyMap(), leLlegaSola = { it == planBarra }) as EstadoDeComanda.NoSalio
+            .insistir(planes, barraDeRespaldo, "ORD-1", "Mesa 5", null, emptyMap(), leLlegaSola = { true }) as EstadoDeComanda.NoSalio
         assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, estado.causa)
     }
 
@@ -586,7 +586,7 @@ class ReintentoDeComandaTest {
     @Test
     fun `si la otra estacion por fin imprime, lo que queda conserva su causa`() = runTest {
         val sut = queContesta(fallo("Cocina", causa = "timeout") + sinImpresora(planBarra to "Barra"), fallo("Cocina", causa = "timeout"), exito())
-        val primera = sut.insistir(planes, config, "ORD-1", "Mesa 5", null, emptyMap(), maxIntentos = 1, leLlegaSola = { it == planBarra }) as EstadoDeComanda.NoSalio
+        val primera = sut.insistir(planes, barraDeRespaldo, "ORD-1", "Mesa 5", null, emptyMap(), maxIntentos = 1, leLlegaSola = { true }) as EstadoDeComanda.NoSalio
         assertEquals("timeout", primera.causa)
 
         val sigueCaida = sut.reintentar(primera.trabajo!!) as EstadoDeComanda.NoSalio
@@ -604,6 +604,108 @@ class ReintentoDeComandaTest {
         val sut = queContesta(fallo("Cocina") + sinImpresora(planBarra to "Barra"), exito())
         val primera = sut.insistir(planes, config, "ORD-1", "Mesa 5", null, emptyMap(), maxIntentos = 1) as EstadoDeComanda.NoSalio
         assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, (sut.reintentar(primera.trabajo!!) as EstadoDeComanda.NoSalio).causa)
+    }
+
+    // MARK: - hz:74e85c6b:D2 (Codex código r1 #7): su pantalla la pudo recibir mientras salía la hoja anterior
+
+    private val barraDeRespaldo = config.copy(stations = config.stations + StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true, respaldoLocal = true))
+
+    /** Anota en [pasos] cada hoja que sale o truena, y las esperas. [alImprimir]: lo que pasa mientras sale una hoja. */
+    private fun anotando(pasos: MutableList<String>, truenan: Boolean = false, alImprimir: () -> Unit = {}): ReintentoDeComanda {
+        val impresor = mockk<ComandaPrinter> {
+            coEvery { printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+                val hojas = firstArg<List<TicketPlan>>()
+                pasos += hojas.map { (if (truenan) "truena " else "sale ") + it.stationId }
+                alImprimir()
+                ComandaPrinter.Result(
+                    attempted = hojas.size, printed = if (truenan) 0 else hojas.size, skippedNoPrinter = 0, lastError = "timeout".takeIf { truenan },
+                    failedStations = if (truenan) hojas.map { it.stationId!! } else emptyList(), failedPlans = if (truenan) hojas else emptyList(),
+                    hojas = if (truenan) 0 else hojas.size,
+                )
+            }
+        }
+        return ReintentoDeComanda(impresor, esperar = { pasos += "espera" }, reporteDeComandas = reporteDeComandasFalso())
+    }
+
+    @Test
+    fun `P1 la hoja de respaldo no empieza si su pantalla la recibio mientras salia la de otra estacion`() = runTest {
+        val pasos = mutableListOf<String>()
+        val salieron = mutableListOf<TicketPlan>()
+        var laTiene = false
+
+        val estado = anotando(pasos, alImprimir = { laTiene = true }).insistir(
+            listOf(planBarra, planCocina), barraDeRespaldo, "ORD-1", "Mesa 5", null, emptyMap(),
+            alSalir = { salieron += it }, yaEnSuPantalla = { pasos += "mira ${it.stationId}"; laTiene },
+        )
+
+        assertEquals("primero la que sale siempre; la de respaldo se revisa al último", listOf("sale st_cocina", "mira st_barra"), pasos)
+        assertEquals(EstadoDeComanda.Salio, estado)
+        assertEquals("no se da por salida: se marcaría y se escondería de la pantalla que la tiene", listOf(planCocina), salieron)
+    }
+
+    @Test
+    fun `P1 si su pantalla la recibe entre un intento y otro ya no se insiste con su hoja`() = runTest {
+        val pasos = mutableListOf<String>()
+        var miradas = 0
+
+        val estado = anotando(pasos, truenan = true).insistir(
+            planes, barraDeRespaldo, "ORD-1", "Mesa 5", null, emptyMap(), maxIntentos = 3, yaEnSuPantalla = { ++miradas > 1 },
+        ) as EstadoDeComanda.NoSalio
+
+        assertEquals(listOf("truena st_cocina", "truena st_barra", "espera", "truena st_cocina", "espera", "truena st_cocina"), pasos)
+        assertEquals("sólo se sigue debiendo la de Cocina", listOf(planCocina), estado.trabajo?.planes)
+    }
+
+    /** Sin poder leer no se sabe: esa hoja espera a la siguiente vuelta, con las copias que debía. La de la otra estación no la espera. */
+    @Test
+    fun `P1 si no se puede revisar su pantalla solo se pospone la hoja de respaldo`() = runTest {
+        val pasos = mutableListOf<String>()
+
+        val estado = anotando(pasos).reintentar(
+            TrabajoPendiente(
+                planes = planes, copiasPendientes = mapOf("st_barra" to 2), config = barraDeRespaldo, orderNumber = "ORD-1", orderType = "Mesa 5",
+                serverName = null, comboNames = emptyMap(), venueId = null, orderId = null,
+            ),
+            seDebia = true, yaEnSuPantalla = { null },
+        ) as EstadoDeComanda.NoSalio
+
+        assertEquals(listOf("sale st_cocina"), pasos)
+        assertEquals(listOf(planBarra), estado.trabajo?.planes)
+        assertEquals(mapOf("st_barra" to 2), estado.trabajo?.copiasPendientes)
+        assertEquals(listOf("Barra"), estado.estaciones)
+    }
+
+    /** Es otra orden: que la pantalla ya tenga la comanda no dice que la mandaron preparar. */
+    @Test
+    fun `P1 la hoja de un tiempo que se marcha sale aunque su pantalla ya tenga la comanda`() = runTest {
+        val pasos = mutableListOf<String>()
+        anotando(pasos).insistir(listOf(planBarra), barraDeRespaldo, "ORD-1", "Mesa 5", null, emptyMap(), marcha = "Postres", yaEnSuPantalla = { true })
+        assertEquals(listOf("sale st_barra"), pasos)
+    }
+
+    /** La impresora le debe papel a un tiempo anterior. Cada hoja se manda aparte: ninguna de las detenidas puede darse por salida. */
+    @Test
+    fun `P1 lo que espera a que se desocupe la impresora sale despues, tambien la hoja de respaldo`() = runTest {
+        val enCola = mutableListOf<List<String?>>()
+        val impresor = mockk<ComandaPrinter> {
+            coEvery { printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+                val hojas = firstArg<List<TicketPlan>>()
+                val detenidos = if (arg<Set<String>>(8).isEmpty()) emptyList() else hojas
+                if (detenidos.isEmpty()) enCola += hojas.map { it.stationId }
+                val salen = hojas.size - detenidos.size
+                ComandaPrinter.Result(attempted = salen, printed = salen, skippedNoPrinter = 0, lastError = null, hojas = salen, detenidos = detenidos)
+            }
+        }
+        val salieron = mutableListOf<TicketPlan>()
+
+        val estado = ReintentoDeComanda(impresor, esperar = { }, reporteDeComandas = reporteDeComandasFalso()).insistir(
+            planes, barraDeRespaldo, "ORD-1", "Mesa 5", null, emptyMap(),
+            turno = TurnoDeTiempo(mutableSetOf("la de la caja")).apply { adelante.complete(Unit) }, alSalir = { salieron += it }, yaEnSuPantalla = { false },
+        )
+
+        assertEquals(EstadoDeComanda.Salio, estado)
+        assertEquals(listOf(listOf("st_cocina"), listOf("st_barra")), enCola)
+        assertEquals(planes, salieron)
     }
 }
 

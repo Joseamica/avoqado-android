@@ -284,9 +284,15 @@ class ReintentoDeComanda @Inject constructor(
          * hz:74e85c6b:D2: ¿este plan SALTADO le llega solo a su pantalla (era de RESPALDO y su copia quedó guardada)? Si es así con todo lo que
          * falta, la causa es [CAUSA_SU_PANTALLA]. Aparte de [suPantallaNoLaTiene], que además cambia en qué impresora sale lo que ya se debía.
          */
-        leLlegaSola: suspend (TicketPlan) -> Boolean = { false },
+        leLlegaSola: (suspend (TicketPlan) -> Boolean)? = null,
         /** Lo mismo, de las [saltadasPrevias]: ver [TrabajoPendiente.leLlegaSola]. */
         previasLleganSolas: Boolean = false,
+        /**
+         * hz:74e85c6b:D2 (Codex código r1 #7): ¿la pantalla de esta hoja de RESPALDO ya la recibió? Se pregunta justo antes de mandar CADA una, en
+         * cada intento: la pudo recibir mientras salía la de otra estación o mientras se insistía. `true` = la hoja sobra y no sale; `null` =
+         * no se sabe: se pospone sólo ésa. Las que van a su propia impresora salen siempre, y primero.
+         */
+        yaEnSuPantalla: (suspend (TicketPlan) -> Boolean?)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -318,8 +324,23 @@ class ReintentoDeComanda @Inject constructor(
         suspend fun imprimir(
             planes: List<TicketPlan>, copias: Map<String?, Int>, ocupadas: Set<String> = emptySet(), con: PrintConfig = config,
         ): ComandaPrinter.Result {
-            val r = comandaPrinter.printComandas(planes, con, orderNumber, orderType, serverName, comboNames, copias, encabezado, ocupadas)
-            salieron += planes - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
+            suspend fun sacar(lote: List<TicketPlan>): ComandaPrinter.Result {
+                val r = comandaPrinter.printComandas(lote, con, orderNumber, orderType, serverName, comboNames, copias, encabezado, ocupadas)
+                salieron += lote - (r.failedPlans + r.skippedPlans + r.detenidos).toSet()
+                return r
+            }
+            val (deRespaldo, propias) = planes.partition { it.stationId in soloPantalla }
+            if (yaEnSuPantalla == null || marcha != null || deRespaldo.isEmpty()) return sacar(planes)
+            var r = if (propias.isEmpty()) ComandaPrinter.Result(attempted = 0, printed = 0, skippedNoPrinter = 0, lastError = null) else sacar(propias)
+            for (plan in deRespaldo) when (yaEnSuPantalla(plan)) {
+                true -> Unit
+                false -> r += sacar(listOf(plan))
+                null -> r += ComandaPrinter.Result(
+                    attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "No se pudo revisar si su pantalla ya la tiene.",
+                    failedStations = listOf(config.stations.first { it.id == plan.stationId }.name), failedPlans = listOf(plan),
+                    copiasPendientes = copias.filterKeys { it == plan.stationId },
+                )
+            }
             return r
         }
         suspend fun avisarLoQueSalio() {
@@ -353,7 +374,7 @@ class ReintentoDeComanda @Inject constructor(
             if (ultimo.detenidos.isNotEmpty()) {
                 val detenidos = imprimir(ultimo.detenidos, copiasPendientesIniciales)
                 seQuedoSinImpresora(detenidos, copiasPendientesIniciales)
-                ultimo += detenidos
+                ultimo = ultimo.copy(detenidos = emptyList()) + detenidos
             }
         }
         // 🔴 Las estaciones SALTADAS se acumulan entre intentos. Un intento posterior sólo lleva
@@ -395,9 +416,10 @@ class ReintentoDeComanda @Inject constructor(
 
         // NO se usa `ultimo.stationsSinComanda`: ése sólo ve el último intento. Ver `saltadas`.
         val sinComanda = (ultimo.failedStations + saltadas).distinct()
-        // Todo o nada: el aviso habla de todas las estaciones a la vez.
-        val lleganSolas = (if (saltadasPrevias.isEmpty()) saltados.isNotEmpty() else previasLleganSolas) &&
-            saltados.all { leLlegaSola(it) || it.stationId in soloPantalla && esperaSuPantalla(it) }
+        // Todo o nada: el aviso habla de todas las estaciones a la vez. Sólo las de RESPALDO: a una con impresora se le debe su hoja aunque su
+        // pantalla la reciba. Un «¡MARCHAR!» no va a pantallas.
+        val lleganSolas = marcha == null && (if (saltadasPrevias.isEmpty()) saltados.isNotEmpty() else previasLleganSolas) &&
+            saltados.all { it.stationId in soloPantalla && leLlegaSola?.invoke(it) == true }
         val estado = if (sinComanda.isEmpty()) {
             EstadoDeComanda.Salio
         } else {
@@ -472,6 +494,8 @@ class ReintentoDeComanda @Inject constructor(
         /** Ver [insistir]. */
         seDebia: Boolean = false,
         suPantallaNoLaTiene: (suspend (TicketPlan) -> Boolean)? = null,
+        leLlegaSola: (suspend (TicketPlan) -> Boolean)? = null,
+        yaEnSuPantalla: (suspend (TicketPlan) -> Boolean?)? = null,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda = insistir(
         plans = trabajo.planes,
@@ -491,5 +515,7 @@ class ReintentoDeComanda @Inject constructor(
         marcha = trabajo.marcha,
         seDebia = seDebia,
         suPantallaNoLaTiene = suPantallaNoLaTiene,
+        leLlegaSola = leLlegaSola,
+        yaEnSuPantalla = yaEnSuPantalla,
     )
 }

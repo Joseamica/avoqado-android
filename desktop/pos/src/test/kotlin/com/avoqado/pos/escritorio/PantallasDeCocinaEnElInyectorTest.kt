@@ -10,7 +10,6 @@ import com.avoqado.pos.kds.data.PreparationDeliveryService
 import com.avoqado.pos.printing.data.EntregaPorWifi
 import com.avoqado.pos.printing.data.PantallasAlDia
 import com.avoqado.pos.printing.data.PrinterService
-import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.ReplayDeEntregasKds
 import java.nio.file.Files
 import kotlin.test.Test
@@ -80,7 +79,7 @@ class PantallasDeCocinaEnElInyectorTest {
             fun campo(de: Any, nombre: String) = de.javaClass.getDeclaredField(nombre).apply { isAccessible = true }.get(de)
 
             assertSame(inyector.getInstance(PantallasAlDia::class.java), campo(inyector.getInstance(ReplayDeEntregasKds::class.java), "pantallas"))
-            assertSame(inyector.getInstance(EntregaPorWifi::class.java), campo(inyector.getInstance(ReplayDeComandasPendientes::class.java), "entregaPorWifi"))
+            assertSame(inyector.getInstance(SyncOutbox::class.java), campo(inyector.getInstance(EntregaPorWifi::class.java), "syncOutbox"))
             assertNotNull(campo(inyector.getInstance(SyncOutbox::class.java), "entregasKds"))
             assertSame(inyector.getInstance(PrinterService::class.java), inyector.getInstance(AppState::class.java).printerService)
         } finally {
