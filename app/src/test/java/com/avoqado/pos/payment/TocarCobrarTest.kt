@@ -34,28 +34,31 @@ class TocarCobrarTest {
         coEvery { dineroConocido("a", "o") } returns DineroConocido.NADA
     }
     private val m = CobroDeCuentaViewModel(repo, storage, mockk<ConnectivityMonitor>(), mockk(relaxed = true) { every { hasVenuePermission(any()) } returns true }, mockk(relaxed = true), locales)
-    private fun elServidorDice(vararg respuestas: Result<OrderDetail>) { coEvery { repo.getOrderDetail("a", "o") } returnsMany respuestas.toList() }
+    private fun elServidorDice(vararg respuestas: OrderDetail) {
+        val porDecir = ArrayDeque(respuestas.toList())
+        coEvery { repo.getOrderDetail("a", "o") } coAnswers { Result.success(porDecir.removeFirst()) }
+    }
 
     @Test fun `si sigue debiendo lo que decia el boton abre el cobro`() = runTest {
-        elServidorDice(Result.success(cuenta(8_000)))
+        elServidorDice(cuenta(8_000))
         assertEquals(ToqueDeCobrar(aviso = null), m.tocarCobrar("o", 8_000, false))
         assertEquals(cuenta(8_000), m.cobroAbierto.value?.cuenta)
     }
 
     @Test fun `si otra caja abono no abre el cobro y dice cuanto faltaba`() = runTest {
-        elServidorDice(Result.success(cuenta(6_000)))
+        elServidorDice(cuenta(6_000))
         assertEquals(ToqueDeCobrar("La cuenta cambió: antes faltaban $80.00."), m.tocarCobrar("o", 8_000, false))
         assertNull(m.cobroAbierto.value)
     }
 
     @Test fun `sin importe tocado solo ensena lo que falta`() = runTest {
-        elServidorDice(Result.success(cuenta(8_000)))
+        elServidorDice(cuenta(8_000))
         assertEquals(ToqueDeCobrar(aviso = null), m.tocarCobrar("o", null, false))
         assertNull(m.cobroAbierto.value)
     }
 
     @Test fun `si ya se pago no abre nada`() = runTest {
-        elServidorDice(Result.success(cuenta(0).copy(paymentStatus = "PAID")))
+        elServidorDice(cuenta(0).copy(paymentStatus = "PAID"))
         assertNull(m.tocarCobrar("o", 8_000, false))
         assertNull(m.cobroAbierto.value)
         assertNotNull(m.mensaje.value)
@@ -63,7 +66,7 @@ class TocarCobrarTest {
 
     // Codex botones r1 #1, r2 #1 #2: una consulta atrasada quitaba las formas de pago o las reabría por otro importe.
     @Test fun `una consulta posterior no quita ni cambia el cobro abierto`() = runTest {
-        elServidorDice(Result.success(cuenta(8_000)), Result.success(cuenta(5_000)))
+        elServidorDice(cuenta(8_000), cuenta(5_000))
         m.tocarCobrar("o", 8_000, false)
         m.ofertaParaCobrar("o")
         assertEquals(cuenta(5_000), m.detalle.value)
