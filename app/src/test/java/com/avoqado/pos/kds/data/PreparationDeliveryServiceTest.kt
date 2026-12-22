@@ -355,6 +355,28 @@ class PreparationDeliveryServiceTest {
             coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
         } finally { f.service.stop() }
     }
+    @Test fun `D2 al volver internet se quita aunque la cocina la haya terminado antes de que se le volviera a mandar`() {
+        // La de la barra (sólo pantalla) no tuvo en qué salir; la de la cocina salió en su impresora. La pantalla contesta «recibida» y ya no la enseña.
+        val dosEstaciones = PrintConfig(stations = config.stations + StationInfo("p", "Parrilla", printerId = "p1"))
+        for (esPantalla in listOf(true, false)) runTest {
+            val f = fixture(backgroundScope, screensFromServer = if (esPantalla) setOf("s") else emptySet(), connected = false, stations = dosEstaciones)
+            val papel = f.job().paper!!
+            val tarea = f.job().copy(paper = papel.copy(planes = papel.planes + papel.planes.single().copy(stationId = "p")))
+            f.records["preparation:v1:delivery:a"] = CachedPayloadEntity("preparation:v1:delivery:a", "v1", json.encodeToString(PreparationDeliveryJob.serializer(), tarea), 100)
+            coEvery { f.printer.reintentar(any(), any(), any()) } coAnswers {
+                EstadoDeComanda.NoSalio(listOf("Cocina"), ReintentoDeComanda.CAUSA_SIN_IMPRESORA, "24")
+                    .also { it.saltados = firstArg<TrabajoPendiente>().planes.filter { plan -> plan.stationId == "s" } }
+            }
+            try {
+                f.service.start("v1"); f.service.pass("v1")
+                assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
+                acked(f); f.service.pass("v1")
+                assertEquals("sólo si el SERVIDOR dice que esa estación es pantalla", if (esPantalla) "DONE" else "FAILED", f.job().paperState)
+                assertEquals(esPantalla, f.service.notice.value == null); assertEquals(esPantalla, f.service.paperPage("v1").items.isEmpty())
+                coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
+            } finally { f.service.stop() }
+        }
+    }
     @Test fun `D16 si el envio falla a media espera decide en la siguiente pasada`() = runTest {
         val f = fixture(backgroundScope, screensFromServer = setOf("s")); withoutPrinter(f)
         try {

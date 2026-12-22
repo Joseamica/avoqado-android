@@ -303,9 +303,14 @@ class PreparationDeliveryService @Inject constructor(
             }
         }
         if (!current(job.venueId)) return
-        // hz:74e85c6b:D2: no había en qué imprimirla y su pantalla ya la enseña: no queda nada por revisar.
-        if (job.message == ReintentoDeComanda.CAUSA_SU_PANTALLA && job.commands.all { it.deliveryId in job.screenReceipts })
-            job = job.copy(paperState = "DONE", message = null)
+        // hz:74e85c6b:D2: no había en qué imprimirla. Ya no queda nada por revisar si su pantalla la enseña o, de vuelta el internet, si el
+        // SERVIDOR la tiene y esa estación es pantalla (la regla de D16): la cocina pudo terminarla antes de que se le volviera a mandar.
+        if (job.message == ReintentoDeComanda.CAUSA_SU_PANTALLA) {
+            val respaldo = job.paper?.config?.stations.orEmpty().filter { it.respaldoLocal }.map { it.id }
+            if (job.commands.all { it.deliveryId in job.screenReceipts } || job.phase == "ACKED" &&
+                pantallasDelServidor(job.paper?.planes.orEmpty().filter { it.stationId in respaldo }, respaldo))
+                job = job.copy(paperState = "DONE", message = null)
+        }
         if (job.phase != "REJECTED" && job.paperState == "QUEUED" && job.paper != null) {
             // D16 (Codex r3 #3): se inscribe ANTES de releer el estado. Un ACK/REJECT que cae después de la relectura encuentra
             // la tarea inscrita y la despierta; uno que cae antes se ve en la relectura. Si al final no espera, se borra.

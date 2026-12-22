@@ -257,7 +257,8 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
     mismos avances de siempre, producto por producto, sin tocar lo retenido. Al volver internet conserva su hora y su letrero (`comoLlegoTarde`).
   - Sin impresora, la caja dice «Su pantalla no contesta. En cuanto la prendan, la comanda le llega sola.» y el aviso se quita solo al llegar.
     Al liberar un tiempo, igual (`PreparationDeliveryService`): se le sigue mandando hasta que su pantalla lo ENSEÑE; el acuse solo no basta,
-    porque un aparato guarda el avance de un producto que todavía no tiene.
+    porque un aparato guarda el avance de un producto que todavía no tiene. De vuelta el internet, el aviso se quita cuando el SERVIDOR ya la
+    tiene y esa estación es pantalla (la regla de D16).
 - **La pantalla** (`kds/data/ReceptorDeComandas` + `KdsTicketsLocalesStore`): el receptor vive SÓLO con el Tablero a la
   vista (se apaga en `ON_STOP`, al cambiar de estación y si la observación de lo guardado se cae). Guarda en
   `kds_tickets_locales` ANTES de acusar, y acusa sólo si el mismo receptor sigue enganchado con esa estación (la
