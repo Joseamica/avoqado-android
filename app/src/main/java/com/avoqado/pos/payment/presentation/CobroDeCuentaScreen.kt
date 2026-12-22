@@ -1233,6 +1233,7 @@ fun AccionesDeCuentaAbierta(
     /** Final fix ronda 2 (menor 1): vuelve a pedir el pedido armado con la copia (`OrdersViewModel.refrescarDetalle`). */
     onReintentar: () -> Unit = {},
     viewModel: CobroDeCuentaViewModel = hiltViewModel(key = "cuenta-${order.id}"),
+    agregar: AgregarProductosViewModel = hiltViewModel(),
 ) {
     val onResultadoDeTarjetas = LocalResultadoDeTarjetas.current
     val conectado by viewModel.conectado.collectAsState()
@@ -1267,6 +1268,7 @@ fun AccionesDeCuentaAbierta(
             alSalirDelCobro(order.id, cierre, true)
         }, viewModel = viewModel, saldoSinRed = saldo)
     }
+    AgregarProductosEncima(order.id, enLinea, agregar, alCerrar = onSalioSinCobrar)
     // D39 (atajo, Codex r2/r3 #5): la cuenta ya no está abierta (pagada o cancelada): se dice con su folio y se da por atendida.
     if (!pinta.acciones) AvisoDeCuentaYaCerrada(order, viewModel)
     if (!pinta.acciones) return
@@ -1279,7 +1281,7 @@ fun AccionesDeCuentaAbierta(
     val canjeEnDuda by viewModel.canjeEnDuda.collectAsState()
     val solicitudesPropias = solicitudesDeLaCuenta(solicitudes, viewModel.venueActual, order.id)
     val porTerminar = solicitudesPropias.any { it.porTerminar }
-    val elegible = com.avoqado.pos.orders.data.model.puedeCobrarseDesdeLaLista(order.cobrosConSaldo, order, porTerminar)
+    val elegible = seCobraDesdeLaCuenta(order, detalle, porTerminar, enLinea)
     var consultaPedida by remember(order.id) { mutableStateOf(false) }
     LaunchedEffect(order, solicitudesPropias) {
         consultaPedida = true
@@ -1309,6 +1311,11 @@ fun AccionesDeCuentaAbierta(
             onClick = { scope.launch { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(order.id) && viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(order.id)) abierta = true } })
         if (!viewModel.puedeCobrar) Text("No tienes permiso para cobrar. Pídeselo a tu gerente.")
     } else if (ofreceReintentarDetalle(order, enLinea)) TextButton(onClick = onReintentar) { Text(TextosDeTarjetas.REINTENTAR) }
+    // hz:nube0000:na59c6c6: la cuenta que nació al llegar una cita acepta productos (lo dice el SERVIDOR). Su comanda que no salga se avisa aquí.
+    detalle?.takeIf { it.id == order.id && it.aceptaProductos == true }?.let {
+        BotonAgregarProductos(it, enLinea, agregar)
+        com.avoqado.pos.printing.presentation.AvisoDeComandaEnElPlano()
+    }
     // D39 fase 1: el canje de Mesas en una cuenta abierta de Mostrador con cliente (las de «Pagar después»). Sin red, gris con su texto.
     // D39 r11 (Codex r10 #2): con un canje en duda, su «Reintentar el canje» sigue a la vista aunque la relectura traiga la cuenta en $0.
     val ofrece = ofreceRecompensas(order, detalle, conCopia, elegible, cents) || canjeEnDuda == order.id

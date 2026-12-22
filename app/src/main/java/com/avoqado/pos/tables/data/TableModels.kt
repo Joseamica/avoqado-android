@@ -527,6 +527,9 @@ data class OrderDetail(
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
     val source: String? = null,
+    /** hz:nube0000:na59c6c6, aditivo: ¿el POS le puede agregar productos? Sólo la cuenta abierta que nació al llegar una cita, sin mesa. Lo decide
+     *  el SERVIDOR; null = uno viejo: no se ofrece. */
+    val aceptaProductos: Boolean? = null,
     /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
      *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
     val externalId: String? = null,

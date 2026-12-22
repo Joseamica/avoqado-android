@@ -3,6 +3,15 @@
 ## [Unreleased]
 
 ### Changed
+- **«Agregar productos» a la cuenta de una cita (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, la cuenta que se abrió al
+  llegar una clienta trae «Agregar productos» junto a «Cobrar»: se buscan o se escanean, con sus opciones, cantidad y nota, y todo se cobra
+  junto. Antes había que cobrarlos en otra venta. Sólo con internet; si alguien cambió la cuenta mientras se elegía, no entra y enseña cómo
+  quedó. Lo que se vende por peso y los combos se cobran aparte, y lo dice. Esa cuenta también deja cobrar el resto si ya trae un abono.
+  Necesita el SERVIDOR que dice a qué cuentas se les puede agregar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Deshacer llegada» en la ficha de una reserva (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** Una llegada marcada por error se deshace con
+  un botón y una pregunta que dice de quién es y a qué hora se marcó; la reserva regresa a como estaba y su cuenta sin cobrar se cancela. Si
+  la marcó otra persona, pide el código de un gerente. Si ya se cobró, trae otros productos o se separó, dice por qué no se puede. Sólo con
+  internet. Necesita el SERVIDOR que cancela la cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se
