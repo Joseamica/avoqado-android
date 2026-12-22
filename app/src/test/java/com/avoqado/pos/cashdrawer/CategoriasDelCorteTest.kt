@@ -7,11 +7,18 @@ import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.cashdrawer.data.VentasPorCategoria.Renglon
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
+import com.avoqado.pos.core.data.network.ConnectivityInterceptor
+import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.printing.data.model.PaperWidth
+import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -19,6 +26,8 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.util.concurrent.Semaphore
+import java.util.concurrent.TimeUnit
 
 /**
  * hz:310453f8:D3 · «Ventas por categoría» del corte: lo que contesta el SERVIDOR y lo que sale en el papel. La espera y a qué corte
@@ -82,6 +91,26 @@ class CategoriasDelCorteTest {
     @Test fun `una caja que el SERVIDOR no conoce no se pregunta`() {
         assertEquals(VentasPorCategoria.NoDisponible, pedir(200, "{}", sesion = "0b6f7f0a-6a0c-4f4b-9d0e-2f1d3c4b5a69"))
         assertEquals(0, servidor.requestCount)
+    }
+
+    /** Auditoría r2 #1: rendirse a los 3 s al imprimir (o salir de la pantalla) apagaba la conexión de TODO el POS. */
+    @Test fun `P1 dejar de esperar las categorias no pone al POS sin conexion`() = runTest {
+        val monitor = mockk<ConnectivityMonitor>(relaxed = true)
+        val terminadas = Semaphore(0)
+        val destino = servidor.url("/")
+        val cliente = OkHttpClient.Builder()
+            .addInterceptor { c -> try { c.proceed(c.request()) } finally { terminadas.release() } }
+            .addInterceptor(ConnectivityInterceptor(monitor))
+            .addInterceptor { c -> c.proceed(c.request().newBuilder().url(destino).build()) }
+            .build()
+        val repo = cashDrawerRepo(FakeCashDrawerDao(), cliente, secureStorage = cashDrawerSecureStorageConCola())
+        repeat(2) { servidor.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE)) }
+
+        assertNull("quien imprime se rinde", withTimeoutOrNull(3_000) { repo.getCategoriasDelCorte("srv-1") })
+        assertEquals("y sola también termina", VentasPorCategoria.NoDisponible, repo.getCategoriasDelCorte("srv-1"))
+
+        assertTrue("las dos llamadas se soltaron", terminadas.tryAcquire(2, 10, TimeUnit.SECONDS))
+        verify(exactly = 0) { monitor.reportServerError() }
     }
 
     // MARK: - El papel

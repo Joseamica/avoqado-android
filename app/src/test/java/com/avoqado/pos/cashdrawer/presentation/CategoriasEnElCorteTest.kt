@@ -23,6 +23,7 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelChildren
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
@@ -87,11 +88,14 @@ class CategoriasEnElCorteTest {
         vm.esperarSuTrabajo()
     }
 
-    private fun imprimir(caja: CashDrawerSessionEntity = cerrada) {
+    private fun imprimir(
+        caja: CashDrawerSessionEntity = cerrada,
+        tenders: List<CashDrawerRepository.TenderRow>? = listOf(CashDrawerRepository.TenderRow("CASH", 5_000)),
+    ) {
         every { repo.corte(caja.id) } returns flowOf(
             CashDrawerRepository.CorteDeLaCaja(caja, emptyList(), CashDrawerRepository.EstadoDelCorte(false, CorteTicketBuilder.SIN_CONTEO, null)),
         )
-        vm.printCorte(caja.id, tenders = listOf(CashDrawerRepository.TenderRow("CASH", 5_000)), venueName = "Un negocio")
+        vm.printCorte(caja.id, tenders = tenders, venueName = "Un negocio")
     }
 
     private fun pasan(ms: Long) = despachador.scheduler.run { advanceTimeBy(ms); runCurrent() }
@@ -184,6 +188,21 @@ class CategoriasEnElCorteTest {
         assertTrue(plano(papeles.single()).contains(CategoriasDelCorte.NO_DISPONIBLE_TICKET))
         assertTrue("el corte va completo", papeles.single().contains("Conteo real"))
         assertFalse(vm.isPrintingCorte.value)
+    }
+
+    @Test fun `si el desglose llega mientras el papel espera las categorias, sale en el papel`() {
+        val desglose = CompletableDeferred<List<CashDrawerRepository.TenderRow>?>()
+        coEvery { repo.getTenderBreakdown(any(), any(), any()) } coAnswers { desglose.await() }
+        coEvery { repo.getCategoriasDelCorte(any(), any()) } coAnswers { delay(2_000); lista("Tacos", 5_000) }
+        vm.loadTenderBreakdown(llave, cerrada.openedAt, cerrada.closedAt, "s1")
+
+        imprimir(tenders = null)
+        pasan(1_000)
+        desglose.complete(listOf(CashDrawerRepository.TenderRow("CASH", 5_000)))
+        pasan(1_000)
+
+        assertTrue(papeles.single().contains("Tacos"))
+        assertFalse(plano(papeles.single()).contains(CategoriasDelCorte.SIN_DESGLOSE))
     }
 
     @Test fun `P1 sin red o si truena la consulta el papel sale al momento`() {

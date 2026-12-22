@@ -1266,13 +1266,15 @@ class CashDrawerViewModel @Inject constructor(
             // Las dos consultas opcionales van A LA VEZ: sus topes no se suman.
             val categorias = viewModelScope.async { categoriasParaElCorte(session, isPartial) }
             val valesSinCobrar = valesSinCobrarParaElCorte(session)
+            val ventasPorCategoria = categorias.await()
             val data = CorteTicketBuilder.build(
                 session = session,
                 nombreDeLaCaja = runCatching { repository.nombreDeLaCaja(session.cajaId) }.getOrNull(),
                 textoSinConteo = textoSinConteo,
                 conteoNoGuardado = conteoNoGuardado,
                 events = events,
-                tenders = tenders,
+                // Con la red lenta, el desglose del corte cerrado pudo llegar a la pantalla durante esa espera.
+                tenders = tenders ?: _desgloses.value[llaveDelCorte(session)]?.filas.takeIf { !isPartial },
                 venueName = venueName,
                 paperWidth = printer.paperWidth,
                 isPartial = isPartial,
@@ -1285,7 +1287,7 @@ class CashDrawerViewModel @Inject constructor(
                 valesSinCobrar = valesSinCobrar,
                 firmado = firmado,
                 llegoDespues = llegoDespues,
-                ventasPorCategoria = categorias.await(),
+                ventasPorCategoria = ventasPorCategoria,
             )
             printerService.sendPrintData(data, printer)
             _printCorteResult.value = PrintCorteResult.Success(isPartial)

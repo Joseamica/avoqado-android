@@ -1534,9 +1534,11 @@ class CashDrawerRepository @Inject constructor(
         if (sucursal.isEmpty() || sesion == null) return VentasPorCategoria.NoDisponible
         return try {
             val url = "${baseUrlDe(sucursal)}/category-breakdown".toHttpUrl().newBuilder().addQueryParameter("sesionId", sesion).build()
-            val llamada = client.newCall(Request.Builder().url(url).get().build())
-            llamada.timeout().timeout(TOPE_DE_LECTURA_DE_LA_CAJA_S, TimeUnit.SECONDS)
-            val (code, body) = llamada.respuestaCancelable()
+            // El tope va en la corrutina y no en la llamada: con tope propio, dejar de esperarla contaría como servidor caído
+            // (`ConnectivityInterceptor`) y todo el POS diría «Sin conexión».
+            val (code, body) = withTimeoutOrNull(TOPE_DE_LECTURA_DE_LA_CAJA_S * 1_000) {
+                client.newCall(Request.Builder().url(url).get().build()).respuestaCancelable()
+            } ?: return VentasPorCategoria.NoDisponible
             // Un SERVIDOR sin esta ruta contesta 404 sin `code`; los 404 de negocio sí lo traen.
             val sinRuta = code == 404 &&
                 runCatching { json.decodeFromString<JsonObject>(body)["code"]?.jsonPrimitive?.contentOrNull }.getOrNull() == null
