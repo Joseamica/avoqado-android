@@ -1,6 +1,10 @@
 package com.avoqado.pos.core.domain
 
 import android.util.Log
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.CancellationException
 
 /**
@@ -31,6 +35,9 @@ class PinAtado(
 
     /** Se usa desde un solo hilo (el principal); quien lo usa evita el doble toque. */
     private val pines = mutableMapOf<String, Pin>()
+
+    /** Si a un gerente se le puede pedir su PIN aquí: la acción se ofrece con esto o con el permiso. */
+    fun prendido(): Boolean = pinPrendido()
 
     /** La sesión del aparato ahora mismo: quien la ve cambiar sabe que el teclado se abrió con otra. */
     fun sello(): Long = generacion()
@@ -70,3 +77,22 @@ class PinAtado(
         const val TAG = "PinAtado"
     }
 }
+
+/**
+ * El [PinAtado] de una pantalla: el teclado del gerente, el interruptor «PIN de gerente» del negocio, la sesión del aparato y su conexión.
+ * Sin [teclado] o sin [ajustes] está apagado; sin [red] cuenta como sin conexión.
+ */
+fun pinAtado(
+    teclado: ManagerOverrideCoordinator?,
+    ajustes: TpvSettingsRepository?,
+    almacen: SecureStorage,
+    red: ConnectivityMonitor?,
+): PinAtado = PinAtado(
+    pinPrendido = { teclado != null && ajustes?.managerPinOverrideEnabled?.value == true },
+    pedirPin = { permiso, llave, contexto ->
+        if (teclado != null && teclado.preauthorize(permiso, llave, contexto)) teclado.tomarPreautorizado(permiso, llave) else null
+    },
+    persona = { almacen.userId },
+    generacion = { almacen.generacion },
+    enLinea = { red != null && red.isConnected.value && red.isServerReachable.value },
+)
