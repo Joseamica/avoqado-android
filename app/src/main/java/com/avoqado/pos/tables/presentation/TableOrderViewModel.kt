@@ -1113,6 +1113,7 @@ class TableOrderViewModel @Inject constructor(
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
+                    guardarPreparacionParaSinRed(vId, detail)
                     if (pedido != null) tomarFoto(vId, session, detail, pedido) {
                         tableSession.contextoActual() == contextoDeSesion && generation == checkLoadGeneration && generacionAlSalir == generacion &&
                             venueId == vId && tableSession.current()?.orderId == session.orderId
@@ -1143,6 +1144,24 @@ class TableOrderViewModel @Inject constructor(
             // falló) se leería el saldo de una clienta que otra caja pudo quitar (Codex android r6 #2).
             if (cuentaAlDiaAqui) loadLoyalty()
         }
+    }
+
+    /** La cuenta y sus productos por tiempo cuya preparación ya se pidió guardar. */
+    private var preparacionPedida: Pair<String, List<Pair<String, Int>>>? = null
+
+    /**
+     * hz:9a3fa1e1:D1: lo mandado con internet (aquí o en otra caja) también se puede liberar si después se cae la red. Una petición aparte
+     * al abrir la mesa y cada vez que cambian esos productos, nunca por sondeo; si falla, se repite con la siguiente lectura. Salir de la
+     * mesa no la corta: el mesero manda y se va.
+     */
+    private fun guardarPreparacionParaSinRed(vId: String, detail: OrderDetail) {
+        val productos = detail.items.filter { it.serviceCourse?.preparationVersion == 1 }.map { it.id to it.quantity }
+        val pedida = detail.id to productos
+        if (productos.isEmpty() || pedida == preparacionPedida) return
+        preparacionPedida = pedida
+        viewModelScope.launch { withContext(NonCancellable) {
+            if (serviceCoursesRepository?.guardarPreparacion(vId, detail.id) == false && preparacionPedida == pedida) preparacionPedida = null
+        } }
     }
 
     // MARK: - Cambios de otro aparato (hz:39c8d06e:D1)

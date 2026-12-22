@@ -6,6 +6,8 @@ import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ColaConReloj
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.PlanManager
@@ -70,9 +72,11 @@ class KitchenPreparationRepository @Inject constructor(
     private fun rowKey(venueId: String, line: PreparationLine) = "preparation:$venueId:${line.stableKey}"
     private fun cached(venueId: String, value: PreparationLocalLine) = CachedPayloadEntity(
         rowKey(venueId, value.base), venueId, json.encodeToString(PreparationLocalLine.serializer(), value), System.currentTimeMillis())
-    private suspend fun get(path: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+    private suspend fun get(path: String, enFondo: Boolean = false): Pair<Int, String> = withContext(Dispatchers.IO) {
         val token = storage.accessToken ?: error("Sin sesión")
         client.newCall(Request.Builder().url("${ApiConstants.BASE_URL}/mobile/$path")
+            // Nadie la pidió: ni su 403 abre el PIN de gerente ni su 500 pone la caja «Sin conexión».
+            .apply { if (enFondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").tag(ColaConReloj::class.java, ColaConReloj) }
             .header("Authorization", "Bearer $token").build()).execute().use { it.code to it.body?.string().orEmpty() }
     }
 
@@ -260,7 +264,10 @@ class KitchenPreparationRepository @Inject constructor(
     }
 
     /** One page per user gesture; a total and Load more preserve the whole list. */
-    suspend fun page(venueId: String, orderId: String? = null, cursor: String? = null, history: Boolean = false): PreparationPage {
+    suspend fun page(venueId: String, orderId: String? = null, cursor: String? = null, history: Boolean = false,
+        /** Sin avisos y sin contestar con lo guardado: el fallo sale tal cual ([guardarParaSinRed]). */
+        enFondo: Boolean = false): PreparationPage {
+        val sesion = storage.generacion
         val serverCursor = cursor?.takeUnless { it.startsWith("saved:") }
         val suffix = buildList {
             add("limit=50")
@@ -270,28 +277,48 @@ class KitchenPreparationRepository @Inject constructor(
         }.joinToString("&")
         val cacheKey = pageKey(venueId, orderId, serverCursor, history)
         try {
-            val (code, body) = get("venues/$venueId/kds/preparation?$suffix")
+            val (code, body) = get("venues/$venueId/kds/preparation?$suffix", enFondo)
             if (code !in 200..299) throw PreparationRequestException(code, when (code) {
                 401 -> "Tu sesión necesita validarse para sincronizar. Lo guardado se conserva."
                 403 -> avisoDel403(body)
                 else -> "No se pudieron cargar los productos"
             })
             check(storage.venueId == venueId) { "Cambió la sucursal" }
+            check(!enFondo || storage.generacion == sesion) { "Cambió la sesión" }
             val page = json.decodeFromString<PreparationPageResponse>(body).data
             validatePage(page, orderId)
-            _notice.value = null
+            if (!enFondo) _notice.value = null
             val projected = merge(venueId, page.items)
             cache.upsert(CachedPayloadEntity(cacheKey, venueId, body, System.currentTimeMillis()))
             return page.copy(items = projected)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            if (e is PreparationRequestException && e.status < 500) throw e
+            if (enFondo || e is PreparationRequestException && e.status < 500) throw e
             if (e !is java.io.IOException && e !is PreparationRequestException) throw e
             check(storage.venueId == venueId) { "Cambió la sucursal" }
             val saved = savedPage(venueId, orderId, cursor, history) ?: throw e
             _notice.value = "Sin conexión. Se muestran los últimos productos guardados y las acciones pendientes."
             return saved
         }
+    }
+
+    private val guardando = Mutex()
+
+    /**
+     * hz:9a3fa1e1:D1: deja en el aparato la preparación de una cuenta leída con internet, para poder liberarla si después se cae la red:
+     * al confirmarse, su ronda sale del borrador y nadie más la tenía. En silencio y de una en una (la respuesta vieja no pisa la nueva).
+     * @return `true` si ya no hay que insistir con esta cuenta como está (guardada, o el SERVIDOR dijo que no); `false`, con la siguiente lectura.
+     */
+    suspend fun guardarParaSinRed(venueId: String, orderId: String): Boolean = guardando.withLock {
+        try {
+            restoreCapabilities(venueId)
+            if (!negotiated(venueId)) return false // sin plan o sin permiso: ninguna petición
+            var cursor: String? = null
+            // ponytail: hasta 4 páginas (200 productos por cuenta); lo que siga se baja al abrir la hoja, como antes.
+            repeat(4) { cursor = page(venueId, orderId, cursor, enFondo = true).takeIf { it.hasMore }?.nextCursor ?: return true }
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { e is PreparationRequestException && e.status in 400..499 && e.status != 401 }
     }
 
     suspend fun merge(venueId: String, rows: List<PreparationLine>, acceptBaseline: Boolean = true): List<PreparationLine> = mutex.withLock {
