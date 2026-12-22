@@ -22,16 +22,15 @@ fun CobrarCuentaPorId(
     viewModel: CobroDeCuentaViewModel = hiltViewModel(key = "cuenta-$orderId"),
 ) {
     val cuentaDelCarrito = LocalCuentaDelCarrito.current
-    // Guardado: girar la tablet con el cobro abierto no la vuelve a leer (vaciaría la foto del cobro en curso).
+    // Guardados: girar la tablet con el cobro abierto no vuelve a tocar «Cobrar».
     var leida by rememberSaveable(orderId) { mutableStateOf(false) }
-    var conCanjeAqui by rememberSaveable(orderId) { mutableStateOf(true) }
+    var aviso by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
     LaunchedEffect(orderId) {
         if (leida) return@LaunchedEffect
-        viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
-        conCanjeAqui = viewModel.tieneCanjeAqui(orderId)
+        aviso = viewModel.tocarCobrar(orderId, saldoTocado, cuentaDelCarrito() == orderId)?.aviso
         leida = true
     }
     // Se fue de la pestaña antes de que abriera: ese toque se olvida, para que el cobro no salga solo al volver.
     DisposableEffect(orderId) { onDispose { if (!leida) onSalir(false) } }
-    if (leida) CobroDeCuentaScreen(orderId, onSalir = { onSalir(it == CierreDeCuenta.PAGADA) }, viewModel = viewModel, saldoYaTocado = saldoTocado, conCanjeAqui = conCanjeAqui)
+    if (leida) CobroDeCuentaScreen(orderId, onSalir = { onSalir(it == CierreDeCuenta.PAGADA) }, viewModel = viewModel, avisoDelToque = aviso)
 }
