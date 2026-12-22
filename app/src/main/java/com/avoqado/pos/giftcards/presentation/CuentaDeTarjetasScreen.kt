@@ -30,7 +30,8 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
     val conectado by viewModel.conectado.collectAsState()
     val servidor by viewModel.servidor.collectAsState()
     val exito by viewModel.exito.collectAsState()
-    val pinActivo by viewModel.ajustes.managerPinOverrideEnabled.collectAsState()
+    // Permisos 4e-3 (hz:1c2e2347:D7): se lee aquí para que los botones de abajo cambien al prender o apagar «PIN de gerente».
+    val pinActivo=viewModel.ajustes.managerPinOverrideEnabled.collectAsState().value
     val scope=rememberCoroutineScope()
     val montada=remember(orderId) { AtomicBoolean(true) }
     var dialogo by remember(orderId) { mutableStateOf<Boolean?>(null) }
@@ -58,32 +59,36 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED)
         else if (aviso != cuenta?.cancel?.message) aviso?.let { Text(it) }
         if (ocupado) AvoqadoBrandLoader()
-        if (viewModel.puedeCancelar) TextButton(enabled=!ocupado && conectado && servidor,onClick={
+        if (viewModel.muestraCancelar) TextButton(enabled=!ocupado && conectado && servidor,onClick={
             viewModel.abrirDialogo();dialogo=false;comprobado=false
         }) { Text(TextosDeTarjetas.CANCELAR_VENTA) }
-        if (viewModel.puedeLiberar) {
+        // Permisos 4e-3 (hz:1c2e2347:D7): en curso y sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
+        val sinFecha=viewModel.muestraLiberar && cuenta?.cancel?.desde == null
+        if (viewModel.muestraLiberar) {
             pagos.forEach { pago ->
                 TextButton(enabled=!ocupado && conectado && servidor && viewModel.roles.canIssueRefund,onClick={
                     if (vigente()) devolucion=pago
                 }) { Text("Reembolsar completo · ${pago.methodDescription} · ${formatMoney(pago.remainingRefundable)}") }
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
-            TextButton(enabled=!ocupado && conectado && servidor,onClick={
+            TextButton(enabled=!ocupado && conectado && servidor && !sinFecha,onClick={
                 viewModel.abrirDialogo(liberar=true);dialogo=true;comprobado=false
             }) { Text(TextosDeTarjetas.LIBERAR) }
         }
-        if (mostrarReconsultaDeTarjetas(aviso ?: cuenta?.cancel?.message, conectado, servidor)) TextButton(enabled=!ocupado && conectado && servidor,onClick={releer(false)}) { Text(TextosDeTarjetas.VOLVER_A_CONSULTAR_CUENTA) }
+        if (mostrarReconsultaDeTarjetas(aviso ?: cuenta?.cancel?.message, conectado, servidor) || sinFecha && conectado && servidor) TextButton(enabled=!ocupado && conectado && servidor,onClick={releer(false)}) { Text(TextosDeTarjetas.VOLVER_A_CONSULTAR_CUENTA) }
         HorizontalDivider()
     }
     dialogo?.let { liberar ->
         val titulo=if (liberar) TextosDeTarjetas.LIBERAR else TextosDeTarjetas.CANCELAR_VENTA
+        val seOfrece=if (liberar) viewModel.muestraLiberar else viewModel.muestraCancelar
         AvoqadoDialog(title=titulo,onDismiss={dialogo=null;viewModel.cerrarDialogo()},actionButton={
-            PrimaryButton(text=titulo,enabled=!ocupado && conectado && servidor && (!liberar || comprobado),onClick={
+            PrimaryButton(text=titulo,enabled=!ocupado && conectado && servidor && seOfrece && (!liberar || comprobado),onClick={
                 scope.launch {
-                    if (liberar) viewModel.liberar(comprobado)?.join() else viewModel.confirmarCancelacion()?.join()
+                    (if (liberar) viewModel.liberar(comprobado) else viewModel.confirmarCancelacion())?.join() ?: return@launch
                     if (!vigente()) return@launch
-                    if (liberar && viewModel.exito.value != null || !liberar && viewModel.paso.value == "DEVUELVE_COMPLETO") {
-                        dialogo=null;viewModel.cerrarDialogo();onActualizada()
+                    // Permisos 4e-3 (hz:1c2e2347:D7): la ventana es de UNA cancelación: se cierra cuando ésa terminó, se hiciera o cambiara.
+                    if (viewModel.ventanaTerminada) {
+                        dialogo=null;comprobado=false;viewModel.cerrarDialogo();onActualizada()
                         if (!liberar && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
                     }
                 }
