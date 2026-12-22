@@ -1071,8 +1071,8 @@ fun MoreMenuScreen(
         }
     }
 
-    // Cash Drawer Fullscreen Overlay
-    if (showCashDrawer) {
+    // Cash Drawer Fullscreen Overlay. El permiso también aquí: al restaurar la pestaña o girar no hay toque que lo revise.
+    if (showCashDrawer && viewModel.puedeOperarCajon) {
         val overlayInteraction = remember { MutableInteractionSource() }
         BoxWithConstraints(
             modifier = Modifier

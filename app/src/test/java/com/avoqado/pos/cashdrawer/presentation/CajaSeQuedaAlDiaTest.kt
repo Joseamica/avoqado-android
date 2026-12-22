@@ -12,6 +12,7 @@ import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
 import com.avoqado.pos.cashdrawer.llamadaFalsa
+import com.avoqado.pos.cashdrawer.sesionLocal
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import io.mockk.every
@@ -39,6 +40,7 @@ class CajaSeQuedaAlDiaTest {
 
     private val preguntas = AtomicInteger()
     private val hayRed = MutableStateFlow(true)
+    private val contestaElServidor = MutableStateFlow(true)
 
     /** Cuenta los `/current`; todo contesta «sin red» (aquí sólo importa si se vuelve a preguntar). */
     private fun cliente(): OkHttpClient = mockk {
@@ -53,16 +55,16 @@ class CajaSeQuedaAlDiaTest {
         }
     }
 
-    private fun pantalla(): CashDrawerViewModel {
+    private fun pantalla(dao: FakeCashDrawerDao = FakeCashDrawerDao()): CashDrawerViewModel {
         val almacen = cashDrawerSecureStorageConCola()
         return CashDrawerViewModel(
-            repository = cashDrawerRepo(dao = FakeCashDrawerDao(), client = cliente(), secureStorage = almacen),
+            repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen),
             printerService = mockk(relaxed = true),
             roleManager = mockk(relaxed = true) { every { puedeOperarCajon } returns true },
             tpvSettingsRepository = mockk(relaxed = true),
             conectividad = mockk<ConnectivityMonitor>(relaxed = true).also {
                 every { it.isConnected } returns hayRed
-                every { it.isServerReachable } returns MutableStateFlow(true)
+                every { it.isServerReachable } returns contestaElServidor
             },
             permissionOverrideRepository = mockk(relaxed = true),
             comprobantes = mockk(relaxed = true),
@@ -119,6 +121,42 @@ class CajaSeQuedaAlDiaTest {
         vm.seguirDespuesDeLaPausa()
         pasan(31_000)
         rule.waitUntil(5_000) { preguntas.get() == alEntrar + 1 }
+    }
+
+    /** El WiFi vuelve antes de que se confirme el servidor: se pregunta cuando contesta, sin esperar otra vuelta. */
+    @Test
+    fun `pregunta en cuanto el servidor vuelve a contestar`() {
+        entrar()
+        contestaElServidor.value = false
+        rule.waitForIdle()
+        val antes = preguntas.get()
+        pasan(90_000)
+        assertEquals(antes, preguntas.get())
+        contestaElServidor.value = true
+        rule.waitForIdle()
+        rule.waitUntil(5_000) { preguntas.get() == antes + 1 }
+    }
+
+    /** «Ninguna»: la caja que quedó abierta no sale por `getOpenSession`; la hoja de cierre no puede depender de eso. */
+    @Test
+    fun `girar con la hoja de cierre abierta no la borra ni vuelve a preguntar`() {
+        val dao = FakeCashDrawerDao()
+        kotlinx.coroutines.runBlocking { dao.insertSession(sesionLocal("srv-1", System.currentTimeMillis())) }
+        val vm = pantalla(dao)
+        val tablet = StateRestorationTester(rule)
+        tablet.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(5_000) { preguntas.get() >= 1 }
+        rule.onAllNodes(hasText("Cerrar caja") and hasClickAction()).onLast().performClick()
+        rule.onNodeWithText("Nota (opcional)").performTextInput("faltan monedas")
+        rule.waitForIdle()
+        Thread.sleep(1_000) // las lecturas corren en otro hilo: se dejan terminar antes de contar
+        val antes = preguntas.get()
+        tablet.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("faltan monedas").assertExists()
+        Thread.sleep(1_000)
+        // Una sola: la hoja de cierre vuelve a leer la actividad de las otras cajas (sólo lectura). La sincronización, no.
+        assertEquals(antes + 1, preguntas.get())
     }
 
     /** Girar la tableta recrea la pantalla: es lo que hace [StateRestorationTester]. */

@@ -1,5 +1,7 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.delay
 import android.util.Log
@@ -419,38 +421,46 @@ class CashDrawerViewModel @Inject constructor(
 
     fun seguirDespuesDeLaPausa() { pausas-- }
 
-    /** La hoja de cierre restaurada tras girar sólo se queda si la caja que se estaba contando sigue abierta. */
-    suspend fun sigueAbiertaLaContada(): Boolean =
-        cajaContada != null && runCatching { repository.getOpenSession()?.id }.getOrNull() == cajaContada
+    /** Hay una hoja o un corte en pantalla. */
+    val hayAlgoAbierto: Boolean get() = pausas > 0 || _retiro.value != RetiroUi.Cerrado
+
+    /**
+     * La hoja de cierre sobrevive al giro porque este ViewModel también: sabe qué caja se contaba. Tras la muerte del proceso
+     * ya no lo sabe y la hoja no se restaura (adivinarla sería cerrar otra).
+     */
+    val hayCajaContada: Boolean get() = cajaContada != null
 
     /**
      * hz:fb02e3e1:D1: con «Caja» a la vista, lo que cobra otro aparato no se veía hasta salir y entrar. Pregunta cada 30 s y al
-     * volver la red. No pregunta mientras hay algo abierto, un aviso sin leer o algo por subir: preguntar reenvía la cola
+     * volver la conexión. No pregunta mientras hay algo abierto, un aviso sin leer o algo por subir: preguntar reenvía la cola
      * ([CashDrawerRepository.syncFromApi]) y un retiro se quedaría esperando detrás.
      */
     suspend fun seguirAlDia() {
         var volvioLaRed = false
-        conectividad.isConnected.collectLatest { hayRed ->
-            if (!hayRed) {
-                volvioLaRed = true
-                return@collectLatest
+        combine(conectividad.isConnected, conectividad.isServerReachable) { red, servidor -> red && servidor }
+            .distinctUntilChanged()
+            .collectLatest { enLinea ->
+                if (!enLinea) {
+                    volvioLaRed = true
+                    return@collectLatest
+                }
+                while (true) {
+                    if (!volvioLaRed) delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
+                    volvioLaRed = false
+                    if (!puedePonerseAlDia()) continue
+                    // En viewModelScope: salir de la pantalla corta la espera, nunca la lectura a medias.
+                    viewModelScope.launch {
+                        sincronizar()
+                        releerSinTronar()
+                    }.join()
+                }
             }
-            while (true) {
-                if (!volvioLaRed) delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
-                volvioLaRed = false
-                if (!puedePonerseAlDia()) continue
-                // En viewModelScope: salir de la pantalla corta la espera, nunca la lectura a medias.
-                viewModelScope.launch {
-                    sincronizarOUsarLaQueVa()
-                    releerSinTronar()
-                }.join()
-            }
-        }
     }
 
-    private fun puedePonerseAlDia(): Boolean = pausas == 0 && errorMessage.value == null && _avisoDelRetiro.value == null &&
-        _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value && repository.movimientosPorSubir.value == 0 &&
-        roleManager.puedeOperarCajon && conectividad.isServerReachable.value
+    /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
+    private fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
+        _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
+        printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon
 
     // MARK: - Navigation
 

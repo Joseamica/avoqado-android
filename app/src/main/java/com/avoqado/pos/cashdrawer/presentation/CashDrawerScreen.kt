@@ -106,7 +106,6 @@ fun CashDrawerScreen(
     // 🔴 Cada entrada pregunta al SERVIDOR, no sólo a Room: el VM de Hilt sobrevive días, y lo que
     // escribe el servidor (el egreso de un reembolso, la venta de la terminal) no llegaba nunca —
     // Testarudo, 28-sep-2026, «Faltante $145» contra $0.00. Ver `CashDrawerViewModel.alEntrar`.
-    LaunchedEffect(Unit) { viewModel.alEntrar() }
     // Y mientras se ve, se pone al día sola (hz:fb02e3e1:D1). En WINDOWS minimizada sigue RESUMED: se mira la ventana.
     val duenoDelCicloDeVida = LocalLifecycleOwner.current
     LaunchedEffect(viewModel, duenoDelCicloDeVida) {
@@ -126,6 +125,9 @@ fun CashDrawerScreen(
             onDismiss = onDismiss,
         )
     }
+    // Al girar con una hoja abierta no se pregunta: la caja no cambia debajo de lo que se está capturando.
+    // 🔴 Va DESPUÉS de los layouts: así las hojas restauradas ya se anunciaron cuando esto corre.
+    LaunchedEffect(Unit) { if (!viewModel.hayAlgoAbierto) viewModel.alEntrar() }
 }
 
 // MARK: - Tablet Layout
@@ -270,7 +272,7 @@ private fun TabletCashDrawerLayout(
 
     if (showCloseSheet) {
         SinPonerseAlDia(viewModel)
-        LaunchedEffect(Unit) { if (!viewModel.sigueAbiertaLaContada()) showCloseSheet = false }
+        LaunchedEffect(Unit) { if (!viewModel.hayCajaContada) showCloseSheet = false }
         val expectedCents by viewModel.expectedAmountCents.collectAsState()
         val eventsForReport = viewModel.events.collectAsState().value
         CloseDrawerSheet(
@@ -689,7 +691,7 @@ private fun PhoneCashDrawerLayout(
 
     if (showCloseSheet) {
         SinPonerseAlDia(viewModel)
-        LaunchedEffect(Unit) { if (!viewModel.sigueAbiertaLaContada()) showCloseSheet = false }
+        LaunchedEffect(Unit) { if (!viewModel.hayCajaContada) showCloseSheet = false }
         val expectedCents by viewModel.expectedAmountCents.collectAsState()
         val eventsForReport = viewModel.events.collectAsState().value
         CloseDrawerSheet(
