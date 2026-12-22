@@ -46,6 +46,9 @@ class ReporteDePendientesTest {
     private var responder: suspend (ComandasPendientesRequest) -> ComandasPendientesResult = { ComandasPendientesResult(true, it.rev) }
     private var hora = 1_000_000L
 
+    private fun prohibido(cuerpo: String) =
+        retrofit2.HttpException(retrofit2.Response.error<Any>(403, okhttp3.ResponseBody.create(null, cuerpo)))
+
     private fun reportero() = ReporteDePendientes(
         store, deviceId = { "tablet" }, haySesion = { sesion }, nombreDeLaImpresora = { if (it == "impresora:p1") "Parrilla" else null },
         mandar = { venue, lista -> mandadas += venue to lista; ComandasPendientesResponse(data = responder(lista)) },
@@ -93,6 +96,27 @@ class ReporteDePendientesTest {
         hora += 60_000; advanceTimeBy(ReporteDePendientes.REINTENTO_MS + 1)
         assertEquals(2, mandadas.size)
         assertEquals(60L, mandadas.last().second.stations.single().tickets.single().ageSeconds)
+    }
+
+    @Test
+    fun `sin permiso no insiste cada minuto, y vuelve a mandar al cambiar la lista`() = runTest {
+        store.cargar("A")
+        responder = { throw prohibido("""{"error":"Forbidden","message":"Permission 'orders:read' required","required":"orders:read"}""") }
+        arrancar()
+        advanceTimeBy(60 * 60_000L)
+        assertEquals(1, mandadas.size)
+        store.guardar(fallo(trabajo(plan("st_c", "r1")))); runCurrent()
+        assertEquals(2, mandadas.size)
+    }
+
+    @Test
+    fun `el 403 de un intermediario no es falta de permiso - reintenta al minuto`() = runTest {
+        store.cargar("A")
+        responder = { throw prohibido("<html>Access denied</html>") }
+        arrancar()
+        responder = { ComandasPendientesResult(true, it.rev) }
+        advanceTimeBy(ReporteDePendientes.REINTENTO_MS + 1)
+        assertEquals(2, mandadas.size)
     }
 
     @Test

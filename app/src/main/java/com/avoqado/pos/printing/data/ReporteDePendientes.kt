@@ -3,6 +3,7 @@ package com.avoqado.pos.printing.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.routing.ComandaQueFalta
@@ -53,7 +54,7 @@ class ReporteDePendientes internal constructor(
         // Mientras el token siga siendo de la sucursal anterior, el SERVIDOR la rechazaría.
         haySesion = { secureStorage.isLoggedIn && !secureStorage.sucursalPorLigar() },
         nombreDeLaImpresora = { id -> printerService.getPrinters(PrinterRole.KITCHEN).firstOrNull { IMPRESORA_DE_LA_CAJA + it.id == id }?.name },
-        mandar = api::reportarComandasPendientes,
+        mandar = { venueId, lista -> api.reportarComandasPendientes(venueId, lista) },
     )
 
     private var job: Job? = null
@@ -93,8 +94,12 @@ class ReporteDePendientes internal constructor(
         if (e !is kotlinx.coroutines.TimeoutCancellationException) throw e
         false
     } catch (e: Exception) {
-        Log.w(TAG, "No se pudo reportar lo que debe la cocina: ${e.message}")
-        false
+        // Quien opera no tiene el permiso: insistir cada minuto sólo llenaría la bitácora del dueño. Se manda al cambiar la lista o entrar otra persona.
+        // El 403 de un intermediario (Cloudflare, un proxy) no habla del permiso: ése sí se reintenta.
+        val sinPermiso = e is retrofit2.HttpException && e.code() == 403 &&
+            RespuestaProhibida.esRechazoDeAcceso(e.response()?.errorBody()?.string().orEmpty())
+        if (!sinPermiso) Log.w(TAG, "No se pudo reportar lo que debe la cocina: ${e.message}")
+        sinPermiso
     }
 
     internal companion object {
