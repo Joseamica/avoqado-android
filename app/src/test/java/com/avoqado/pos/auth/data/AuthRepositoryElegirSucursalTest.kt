@@ -187,6 +187,9 @@ class AuthRepositoryElegirSucursalTest {
     fun `si otra persona entro mientras la pregunta estaba abierta, no la saca`() = runTest {
         val p = aMedias()
         contesta("llave-0", "norte", "llave-1")
+        // El sello de ahora (8) sí instalaría: si la entrada tomara ése y no el suyo (7), sacaría a la otra persona.
+        every { secureStorage.generacion } returns 8L
+        every { secureStorage.instalarSiSigue(8L, any()) } answers { secondArg<() -> Unit>().invoke(); 9L }
         every { secureStorage.instalarSiSigue(7L, any()) } returns null
         assertEquals(LoginResult.Error(AuthRepository.OTRA_PERSONA_ENTRO, volverAEntrar = true), repository.entrarALaSucursal(p, "norte"))
         verify(exactly = 0) { secureStorage.saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
