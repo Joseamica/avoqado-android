@@ -254,6 +254,37 @@ class DescuentoEnLaColaDeLaMesaTest {
         assertEquals(listOf(listOf("agua", "tacos")), vistos)
     }
 
+    // Auditoría r2 #1: la ronda que dice «Enviando…» ya la mandó el mesero; si se rinde, entra a la cola antes que la cortesía.
+    @Test fun `con la ronda todavia Enviando, la cortesia tambien cubre esos renglones`() = prueba(::vm) { s ->
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua"))
+        val colgado = CompletableDeferred<Unit>()
+        val ronda = mutableListOf<List<com.avoqado.pos.tables.data.AddOrderItemRequest>>()
+        coEvery { repository.addRound(any(), any(), capture(ronda), any()) } coAnswers { colgado.await(); Result.failure(IOException("colgado")) }
+        val vistos = mutableListOf<List<String>>()
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), capture(vistos)) } returns Result.success(Aplicado.AL_SINCRONIZAR)
+        s.loadCheck(); advanceUntilIdle()
+        s.addProduct(Product(id = "tacos", name = "Tacos", priceValue = 50.0)); s.sendRound(); runCurrent()
+        s.applyDiscount("casa"); runCurrent()
+        assertEquals(listOf(listOf("agua") + ronda.first().map { it.externalId!! }), vistos.map { it.distinct() })
+        assertTrue(ronda.first().isNotEmpty())
+        colgado.complete(Unit); advanceUntilIdle()
+    }
+
+    // Auditoría r2 #3: el envío sobrevive a la pantalla (barra de abajo), pero la pantalla cerrada ya no toca la cuenta abierta.
+    @Test fun `una pantalla cerrada no relee la cuenta cuando termina su envio`() = prueba(::vm) { s ->
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua"))
+        s.loadCheck(); advanceUntilIdle()
+        val colgado = CompletableDeferred<Unit>()
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } coAnswers {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { colgado.await() }; Result.success(Aplicado.AHORA)
+        }
+        s.applyDiscount("casa"); runCurrent()
+        s.viewModelScope.cancel()
+        session.start(session.current()!!.copy(serviceChargeCents = 700)) // la pantalla nueva ya leyó su cargo por servicio
+        colgado.complete(Unit); advanceUntilIdle()
+        assertEquals(700, session.current()!!.serviceChargeCents)
+    }
+
     @Test fun `el boton dice que espera y no deja tocarlo, los demas si`() {
         assertEquals(SE_APLICARA_AL_SINCRONIZAR to false, botonDelDescuento("casa", setOf("casa"), null, false))
         assertEquals("Aplicar" to true, botonDelDescuento("d10", setOf("casa"), null, false))

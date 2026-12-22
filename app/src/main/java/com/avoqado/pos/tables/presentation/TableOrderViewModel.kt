@@ -454,7 +454,8 @@ class TableOrderViewModel @Inject constructor(
         finally {
             mutacionesEnVuelo--
             marcarCambio()
-            if (venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
+            // Una pantalla ya cerrada (su descuento terminó después) no relee la cuenta de la que está abierta.
+            if (viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
         }
     }
 
@@ -2309,8 +2310,13 @@ class TableOrderViewModel @Inject constructor(
     val motivosDeDescuento: com.avoqado.pos.pos.domain.MotivosDeDescuento
         get() = com.avoqado.pos.pos.domain.MotivosDeDescuento(secureStorage.discountReasonRequired, secureStorage.discountReasons)
 
-    /** hz:a3cf9914:D15: los renglones que se ven AHORA: lo que una cortesía dada sin internet puede regalar. */
-    fun renglonesALaVista(): List<String> = splittableItems.value.map { it.id }
+    /**
+     * hz:a3cf9914:D15: los renglones que se ven AHORA: lo que una cortesía dada sin internet puede regalar. También los de la ronda que
+     * dice «Enviando…»: el mesero ya la mandó, y si se rinde entra a la cola con esas mismas llaves, antes que la cortesía.
+     */
+    fun renglonesALaVista(): List<String> = splittableItems.value.map { it.id } + rondaEnVuelo?.let { ronda ->
+        com.avoqado.pos.tables.data.stampTableRoundLines(draftRounds[ronda].orEmpty(), ronda).mapNotNull { it.externalId }
+    }.orEmpty()
 
     fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
         /** Los que se veían al TOCAR: con «Pedir motivo», los de antes del diálogo. */
