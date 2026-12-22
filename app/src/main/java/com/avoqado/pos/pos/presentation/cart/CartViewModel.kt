@@ -43,6 +43,7 @@ import com.avoqado.pos.pos.data.model.SavedCartItem
 import com.avoqado.pos.pos.data.model.SavedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
+import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.pos.data.model.pedidoDelAlta
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
@@ -2367,22 +2368,6 @@ class CartViewModel @Inject constructor(
             else item.copy(serviceCourse = item.serviceCourse?.let { course -> course.copy(preparationVersion = 1,
                 sortOrder = course.sortOrder ?: courses.indexOfFirst { it.id == course.id }.takeIf { it >= 0 } ?: 31) } ?: immediate)
         }) }
-    }
-
-    /**
-     * Fusión de dos `catalogAt` (ISO 8601; `a` = la que YA tenía la línea). Una válida le gana a nula o ilegible; entre dos
-     * válidas, la más nueva (como `Instant`); si ninguna es válida se queda la que había (`a`), nunca la nueva. Espejo de iOS.
-     */
-    private fun catalogAtMasNueva(a: String?, b: String?): String? {
-        val ia = a?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
-        val ib = b?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
-        return when {
-            ia == null && ib == null -> a
-            ia == null -> b
-            ib == null -> a
-            ib.isAfter(ia) -> b
-            else -> a
-        }
     }
 
     fun addProduct(product: Product) {
