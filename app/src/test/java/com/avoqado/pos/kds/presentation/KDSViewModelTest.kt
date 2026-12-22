@@ -743,7 +743,7 @@ class KDSViewModelTest {
     fun `P1 LISTO sin red con folio encola BUMP y persiste la marca, sin regresar la comanda ni pintar error`() = runTest {
         coEvery { repo.bumpOrder("k1") } returns Result.failure(IOException("sin red"))
         val marca = slot<JsonObject>()
-        coEvery { cola.enqueue("v1", "KDS_TICKET_MARK", capture(marca), any(), false) } returns "m-1"
+        coEvery { cola.enqueue("v1", "KDS_TICKET_MARK", capture(marca), any(), false, any()) } returns "m-1"
         val vm = armar()
 
         vm.listo("k1")
@@ -759,15 +759,37 @@ class KDSViewModelTest {
         // Ronda 1: la marca durable PRIMERO; esconderla después. Al revés, un proceso muerto entre las dos la escondía
         // para siempre sin que el servidor se enterara.
         coVerifyOrder {
-            cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false)
+            cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false, any())
             ticketsLocales.marcarLista(any(), "v1", "st-barra", any())
+        }
+    }
+
+    /** hz:nube0000:na45839e: con el SERVIDOR colgado el «Listo» tarda 30 s en caer a la cola, y la cocina se vería 30 s más lenta. */
+    @Test
+    fun `P1 el LISTO que cae a la cola lleva la hora del toque, no la de cuando fallo la red`() = runTest {
+        for (tocar in listOf<(KDSViewModel) -> Unit>({ it.listo("k1") }, { it.marcarTodasListas() })) {
+            val colgado = CompletableDeferred<Unit>()
+            coEvery { repo.bumpOrder(any()) } coAnswers { colgado.await(); Result.failure(IOException("timeout")) }
+            coEvery { repo.bumpBatch(any()) } coAnswers { colgado.await(); Result.failure(IOException("timeout")) }
+            val horas = mutableListOf<Long?>()
+            coEvery { cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false, captureNullable(horas)) } returns "m"
+            val vm = armar()
+
+            val antes = System.currentTimeMillis()
+            tocar(vm)
+            val despues = System.currentTimeMillis()
+            while (System.currentTimeMillis() == despues) Thread.sleep(1)
+            colgado.complete(Unit)
+            advanceUntilIdle()
+
+            assertTrue("$horas no es de $antes a $despues", horas.isNotEmpty() && horas.all { it != null && it in antes..despues })
         }
     }
 
     @Test
     fun `P1 si la marca BUMP no se pudo encolar la comanda NO se esconde para siempre`() = runTest {
         coEvery { repo.bumpOrder("k1") } returns Result.failure(IOException("sin red"))
-        coEvery { cola.enqueue(any(), any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
+        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
         val vm = armar()
 
         vm.listo("k1")
@@ -795,7 +817,7 @@ class KDSViewModelTest {
         runCurrent()
 
         coVerify(exactly = 0) { repo.bumpOrder(any()) }
-        coVerify(exactly = 1) { cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false) }
+        coVerify(exactly = 1) { cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false, any()) }
         coVerify(exactly = 1) { ticketsLocales.marcarLista(match { it.sourceKey == "round:rk:st-barra" }, "v1", "st-barra", any()) }
         job.cancelAndJoin()
     }
@@ -819,7 +841,7 @@ class KDSViewModelTest {
     fun `marcar todas sin red encola una marca por comanda con folio y regresa las que no tienen`() = runTest {
         coEvery { repo.bumpBatch(any()) } returns Result.failure(IOException("sin red"))
         val marcas = mutableListOf<JsonObject>()
-        coEvery { cola.enqueue("v1", "KDS_TICKET_MARK", capture(marcas), any(), false) } returns "m"
+        coEvery { cola.enqueue("v1", "KDS_TICKET_MARK", capture(marcas), any(), false, any()) } returns "m"
         val vm = armar(comandas = listOf(comanda("k1", 1_000), comanda("u1", 2_000, sourceKey = null), comanda("k3", 3_000)))
 
         vm.marcarTodasListas()
@@ -827,7 +849,7 @@ class KDSViewModelTest {
 
         assertEquals(listOf("u1"), vm.comandas.value.map { it.id })
         // M5 (revisión T8): UNA marca por comanda con folio — dos, no una por lote.
-        coVerify(exactly = 2) { cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false) }
+        coVerify(exactly = 2) { cola.enqueue("v1", "KDS_TICKET_MARK", any(), any(), false, any()) }
         assertEquals(setOf("sale:k1:st-barra", "sale:k3:st-barra"), marcas.map { it["sourceKey"]!!.jsonPrimitive.content }.toSet())
         assertEquals(AvisoDeCocina(AccionDeCocina.MARCAR_TODAS.sinRed, esError = false), vm.aviso.value)
     }
@@ -1132,7 +1154,7 @@ class KDSViewModelTest {
         }
         coEvery { repo.bumpOrder("k1") } returns Result.failure(IOException("sin red"))
         val marca = slot<JsonObject>()
-        coEvery { cola.enqueue("v1", "KDS_TICKET_MARK", capture(marca), any(), false) } returns "m-1"
+        coEvery { cola.enqueue("v1", "KDS_TICKET_MARK", capture(marca), any(), false, any()) } returns "m-1"
         val deCocina = comanda("k1", 1_000, sourceKey = "sale:k1:st-cocina").copy(printStationId = "st-cocina")
         val vm = armar(comandas = listOf(deCocina, comanda("k2", 2_000)))
         val job = launch { vm.mientrasSeVe() }
@@ -1156,7 +1178,7 @@ class KDSViewModelTest {
     @Test
     fun `P2 M3 LISTO sobre una comanda del WiFi no parpadea si un sondeo cae antes de que el disco avise`() = runTest {
         val puerta = CompletableDeferred<Unit>()
-        coEvery { cola.enqueue(any(), any(), any(), any(), any()) } coAnswers { puerta.await(); "m-1" }
+        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any()) } coAnswers { puerta.await(); "m-1" }
         val vm = armar()
         val job = launch { vm.mientrasSeVe() }
         runCurrent()
@@ -1178,7 +1200,7 @@ class KDSViewModelTest {
     /** M3, la otra cara: si la marca no se pudo encolar, la comanda del WiFi regresa y la protección no la vuelve a esconder. */
     @Test
     fun `P1 M3 si la marca de una comanda del WiFi no se encola regresa y un sondeo no la vuelve a esconder`() = runTest {
-        coEvery { cola.enqueue(any(), any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
+        coEvery { cola.enqueue(any(), any(), any(), any(), any(), any()) } throws IllegalStateException("disco lleno")
         val vm = armar()
         val job = launch { vm.mientrasSeVe() }
         runCurrent()

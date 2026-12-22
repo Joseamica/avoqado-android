@@ -808,6 +808,7 @@ class KDSViewModel @Inject constructor(
 
     /** LISTO de un toque: sale del tablero al instante; sin red o sólo local va como marca `BUMP` (D10). */
     fun listo(id: String) {
+        val toque = System.currentTimeMillis()
         val comanda = _comandas.value.firstOrNull { it.id == id } ?: return
         if (comanda.preparationVersion == 1) {
             _aviso.value = AvisoDeCocina("Marca el avance de cada producto. Los tiempos retenidos siguen en espera de liberar.", esError = false)
@@ -819,7 +820,7 @@ class KDSViewModel @Inject constructor(
             // M3 (revisión final): protegida como un bump en vuelo hasta que el disco avise — un sondeo en ese hueco la
             // pintaba otra vez un instante, con su fila todavía pendiente en memoria.
             bumpsRecientes[id] = System.currentTimeMillis()
-            viewModelScope.launch { marcarListaSinServidor(comanda) }
+            viewModelScope.launch { marcarListaSinServidor(comanda, toque) }
             return
         }
         // M4: protege contra un sondeo que ya estaba en vuelo y todavía no sabe de este bump.
@@ -831,7 +832,7 @@ class KDSViewModel @Inject constructor(
                 if (esSinRed(e) && comanda.sourceKey != null) {
                     // D10: sin red, con folio ⇒ marca BUMP por la cola + `listaEnMillis`. Sale de la pantalla y NO dice error.
                     _sinConexion.value = true
-                    marcarListaSinServidor(comanda)
+                    marcarListaSinServidor(comanda, toque)
                     return@onFailure
                 }
                 // Sin folio (Uber, filas viejas) o un «no» del servidor: REGRESA y se dice por qué, como antes.
@@ -843,7 +844,7 @@ class KDSViewModel @Inject constructor(
     }
 
     /** D10: persiste `listaEnMillis` ANTES de encolar la marca (la pantalla la esconde ya; el servidor se entera al sincronizar). */
-    private suspend fun marcarListaSinServidor(comanda: KDSOrder) {
+    private suspend fun marcarListaSinServidor(comanda: KDSOrder, toque: Long) {
         val sourceKey = comanda.sourceKey ?: return
         val venueId = kdsRepository.venueIdActual() ?: return
         val tablero = (_vista.value as? VistaDeCocina.Tablero)?.estacion?.id
@@ -862,6 +863,7 @@ class KDSViewModel @Inject constructor(
                     put("action", KitchenDeliveryPolicy.BUMP)
                     put("label", comanda.orderNumber)
                 },
+                createdAtLocal = toque, // con el SERVIDOR colgado se llega aquí hasta 30 s después del toque (hz:nube0000:na45839e)
             )
         }.exceptionOrNull()
         if (fallo is CancellationException) throw fallo
@@ -890,7 +892,7 @@ class KDSViewModel @Inject constructor(
         val (localesIds, delServidorIds) = ids.partition { esLocal(it) }
         val ahora = System.currentTimeMillis()
         localesIds.forEach { bumpsRecientes[it] = ahora } // M3 (revisión final): como en listo()
-        viewModelScope.launch { quitadas.filter { it.id in localesIds }.forEach { marcarListaSinServidor(it) } }
+        viewModelScope.launch { quitadas.filter { it.id in localesIds }.forEach { marcarListaSinServidor(it, ahora) } }
         if (delServidorIds.isEmpty()) return
         // M4/Ronda 3: mismo blindaje que listo() — un sondeo que ya estaba en vuelo no puede resucitar el lote.
         delServidorIds.forEach { bumpsRecientes[it] = ahora }
@@ -906,7 +908,7 @@ class KDSViewModel @Inject constructor(
                     val delServidorQuitadas = quitadas.filter { it.id in delServidorIds }
                     // D10: sin red, las que tienen folio van como marca BUMP; las que no (Uber, filas viejas) regresan.
                     val marcables = if (sinRed) delServidorQuitadas.filter { it.sourceKey != null } else emptyList()
-                    marcables.forEach { marcarListaSinServidor(it) }
+                    marcables.forEach { marcarListaSinServidor(it, ahora) }
                     val regresan = (delServidorQuitadas - marcables.toSet()).filter { q -> _comandas.value.none { it.id == q.id } }
                     _comandas.value = (_comandas.value + regresan).sortedBy { it.createdAt }
                     if (regresan.isNotEmpty() || !sinRed) _aviso.value = avisoDeFallo(e, AccionDeCocina.MARCAR_TODAS)
