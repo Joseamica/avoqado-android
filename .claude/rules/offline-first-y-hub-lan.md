@@ -233,8 +233,11 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   `<folio>|<orderItemIds>`). 🔴 **Papel y pantalla son DOS obligaciones de la misma fila** (hz:74e85c6b:D2): decidido el papel (salió, o
   la estación no tiene impresora), la fila se queda sin él (`planes` vacíos) para la pantalla que no la ha recibido; y si la pantalla acusa
   antes, se queda sin mensaje (`mensajeJson` vacío) como prueba de que su hoja de respaldo ya no hace falta: se pregunta justo antes de mandar
-  CADA hoja de respaldo, en cada intento (`ReintentoDeComanda.insistir`, `yaEnSuPantalla`). La hoja que se rescata de una estación con
-  impresora Y pantalla sale en SU impresora, sin «RESPALDO». La copia de una ronda que ya se dio por resuelta se borra al guardarla. Se borra cuando no debe
+  CADA hoja de respaldo, en cada intento (`ReintentoDeComanda.insistir`, `yaEnSuPantalla`). 🔴 Esa prueba (`respaldoQueSobra`) dura lo que la hoja:
+  8 h, o lo que la deba la libreta; nadie la borra antes («Ya la canté» y la venta en vivo tampoco), porque otro puede estar por imprimirla. Si
+  quitaron la estación, también se pregunta; ante la duda, la hoja sale. Una hoja son todas sus copias: si ya empezó, terminan. La hoja que se
+  rescata de una estación con impresora Y pantalla sale en SU impresora, sin «RESPALDO». La copia de una ronda que ya se dio por resuelta no se
+  escribe (se revisa antes y después). Se borra cuando no debe
   ninguna, a las 8 h, si es ilegible, o si es de un solo «Listo» y su hoja salió (su marca esconde el folio en la cocina). El papel se
   anota en cuanto sale, no al terminar de insistir con las demás impresoras (hz:ffa5d034:D7: un reinicio en ese minuto repetía la hoja).
   Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo `NonCancellable`).
@@ -246,7 +249,8 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   15 s, porque el despacho puede seguir insistiendo con la impresora ~1 min. Revalida la sucursal por fila.
 - 🔴 **La pantalla que se prende tarde se pone al día sola** (`PantallasAlDia`, hz:74e85c6b:D2), de lo más viejo a lo más nuevo, hasta 8 h:
   - Lo que viaja es lo que HOY sabe la caja (`KitchenPreparationRepository.paraPantalla`): cada producto con su estado y su revisión
-    CONFIRMADOS, primero los avances de otros aparatos que el servidor no ha confirmado, y sin lo quitado de la cuenta. La de una cuenta
+    CONFIRMADOS, primero los avances de otros aparatos que el servidor no ha confirmado (también los que ya rechazó: la vez anterior pudo
+    llegarle el avance y cortarse antes de la comanda), y sin lo quitado de la cuenta. La de una cuenta
     cancelada o una ronda rechazada no se manda (`SyncOutbox.sigueEnPie`; lo cancelado o separado en línea lo apunta `anotarHechoEnLinea`),
     pero se queda en disco: una cancelación hecha sin red todavía puede acabar rechazada. Si esa cuenta además se separó, sí se manda:
     parte de la ronda vive en la otra.
@@ -259,15 +263,19 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
     la suma con lo pendiente: un avance rechazado después tiene que poder deshacerse.
   - La cocina la ve en su lugar por la hora en que se mandó, con «Llegó tarde · revisa si ya se preparó» mientras falte prepararla (pudo
     haberse hecho con el papel), y suena una vez por montón (10 s). No se enseña ni suena hasta leer qué le falta AQUÍ (`porLeer`): su cancelación
-    pudo llegar antes que ella. Ésas, y sólo ésas, se pueden terminar enteras sin internet: son los
+    pudo llegar antes que ella. Y la que ya se ve se queda como está mientras se vuelve a leer: lo que dicen el servidor o la caja puede ir
+    atrás de lo guardado aquí. Si no se puede leer, se enseña lo de ellos con el aviso. Ésas, y sólo ésas, se pueden terminar enteras sin internet: son los
     mismos avances de siempre, producto por producto, sin tocar lo retenido. Al volver internet conserva su hora y su letrero (`comoLlegoTarde`).
   - Sin impresora, la caja dice «Su pantalla no contesta. En cuanto la prendan, la comanda le llega sola.» y el aviso se quita solo al llegar.
-    Al liberar un tiempo, igual (`PreparationDeliveryService`): se le sigue mandando hasta que su pantalla lo ENSEÑE (la tarjeta a la vista Y el
-    avance ya puesto en el producto, `aplicado`); el acuse solo no basta, porque un aparato guarda el avance de un producto que todavía no
-    tiene. Si el producto va también a una impresora, sólo cuenta la estación que no tuvo en qué (`esperaPantalla`). De vuelta el internet, el
+    Al liberar un tiempo, igual (`PreparationDeliveryService`): se le sigue mandando hasta que su pantalla lo ENSEÑE (la tarjeta ya pintada con lo
+    guardado aquí Y ESE avance puesto en el producto, `aplicado`: volver a aplicarlo no cambia nada); el acuse solo no basta, porque un aparato
+    guarda el avance de un producto que todavía no tiene, y el que contradice al que quedó. Si el producto va también a una impresora, sólo
+    cuenta la estación que no tuvo en qué (`esperaPantalla`). De vuelta el internet, el
     aviso se quita cuando el SERVIDOR ya la tiene y esa estación es pantalla (la regla de D16).
-  - Al aparato que se le mandó un avance y no contestó se le espera 12 h (`ENVIADO`, anotado ANTES de mandárselo): pudo guardarlo y perderse la
-    respuesta, y hay que decirle si el servidor lo rechazó.
+  - 🔴 Un avance RECHAZADO se le dice a todo aparato que lo pudo guardar. Al que se le mandó y no contestó (`ENVIADO`, anotado ANTES de
+    mandárselo: pudo guardarlo y perderse la respuesta) se le espera 7 días; si se confirmó, no: lo que guardó está bien. El rechazo se apunta en
+    la tarea en cuanto llega, porque «Marcar resuelta» borra el intent. Que el intent falte NO prueba un rechazo (uno confirmado también se
+    limpia): sin haberlo visto, no se le dice a nadie.
 - **La pantalla** (`kds/data/ReceptorDeComandas` + `KdsTicketsLocalesStore`): el receptor vive SÓLO con el Tablero a la
   vista (se apaga en `ON_STOP`, al cambiar de estación y si la observación de lo guardado se cae). Guarda en
   `kds_tickets_locales` ANTES de acusar, y acusa sólo si el mismo receptor sigue enganchado con esa estación (la
