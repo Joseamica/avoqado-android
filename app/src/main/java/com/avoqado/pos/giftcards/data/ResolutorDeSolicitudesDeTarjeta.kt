@@ -16,6 +16,9 @@ import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 import javax.inject.Singleton
 
+/** Lo que vive en el SERVIDOR el PIN del gerente atado a una operación (`OVERRIDE_TTL_ATADO_MS`). */
+private const val VIDA_DEL_PIN_MS = 7 * 24 * 60 * 60 * 1000L
+
 @Singleton class ResolutorDeSolicitudesDeTarjeta @Inject constructor(
     private val repo: GiftCardsRepository,
     private val store: SolicitudesDeTarjetaStore,
@@ -199,7 +202,14 @@ import javax.inject.Singleton
                         is Respuesta.Ok -> if (store.anotarOrden(s.llave, r.valor.orderId, r.valor.orderNumber)) {
                             estado(s.llave, t, r.valor.sobres.map { it.status })
                         }
-                        is Respuesta.Rechazo -> if (vigente(t) && r.fallo.code != null) store.quitar(s.llave)
+                        is Respuesta.Rechazo -> {
+                            // Permisos 4e-3 (hz:1c2e2347:D7): el PIN del gerente sólo le sirve a quien empezó la venta: se queda hasta que
+                            // vuelva, mientras ese PIN viva. Después ya no puede crear nada; si la venta sí entró, se abre desde Pedidos.
+                            val esperaAQuienLaEmpezo = r.fallo.code == "AUTORIZACION_NO_SIRVE" &&
+                                System.currentTimeMillis() - actual.creadaEn <= VIDA_DEL_PIN_MS
+                            // El 401 y el 429 frenan antes de procesar: la venta se queda para la siguiente vuelta.
+                            if (vigente(t) && r.fallo.code != null && r.fallo.http !in setOf(401, 429) && !esperaAQuienLaEmpezo) store.quitar(s.llave)
+                        }
                         Respuesta.SinRespuesta -> Unit
                     }
                 }

@@ -203,7 +203,11 @@ class RegresarSaldoConPinTest {
     }
 
     @Test fun `PIN apagado y sin permiso - tocar Regresar no manda nada`() = runTest {
-        val m = vm(pinPrendido = false)
+        val m = vm()
+        assertTrue(m.prepararRegresoDeSaldo("o", 1, false, 15000))
+        // El gerente lo apaga con la ventana ya abierta.
+        (m.pinDeGerentePrendido as MutableStateFlow).value = false
+        responde()
         assertFalse(m.regresarSaldoYCancelar(15000))
         assertEquals(0, f.server.requestCount)
         assertTrue(teclados.isEmpty())

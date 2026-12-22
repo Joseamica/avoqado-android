@@ -7,6 +7,8 @@
   sesión sale «¿A qué sucursal vas a entrar?»; desde ahí, ese aparato entra directo a la última que usó. Con una sola sucursal nada cambia. Con
   10 o más hay buscador. Si se va el internet al tocar, lo dice y se vuelve a tocar; «Atrás» descarta la entrada. En Cobrar, quien tiene varias
   ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
+  se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se

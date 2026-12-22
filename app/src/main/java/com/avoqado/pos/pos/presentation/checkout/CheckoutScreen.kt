@@ -380,6 +380,9 @@ fun CheckoutScreen(
         mutableStateOf(ordenarPestanas(ordenGuardado, InputTab.entries).first())
     }
     var showSearch by remember { mutableStateOf(false) }
+    // «Buscar» de Cobrar abre vacío, con F3 o con la barra (hz:310453f8:D1). Se limpia aquí y no en `SearchOverlayView`: ese
+    // buscador también es el de Mesas, donde en tableta el texto se conserva a propósito (hz:cc708532:D3).
+    val abrirBuscador = { cartViewModel.updateSearchQuery(""); showSearch = true }
     // «Menú del aparato»: sólo la CUADRÍCULA se filtra (búsqueda, pistola y atajos leen todo). `verTodo` vive en la pantalla,
     // sobrevive a la búsqueda y se apaga al cambiar de aparato/negocio.
     val filtroDelAparato: com.avoqado.pos.pos.presentation.product.FiltroDelAparatoViewModel = hiltViewModel()
@@ -873,7 +876,7 @@ fun CheckoutScreen(
     ) {
         runPrimaryAction(closePhoneCart = true)
     }
-    AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) { if (!cartViewModel.detenerPorPagarDespues()) showSearch = true }
+    AtajoDeTeclado(Key.F3, activo = !showPaymentFlow && !showSearch && cuentaDelAtajo == null) { if (!cartViewModel.detenerPorPagarDespues()) abrirBuscador() }
     // Esc regresa, como en el cobro: cierra la búsqueda que abrió F3 (prueba en Windows real, 19-oct).
     AtajoDeTeclado(Key.Escape, activo = showSearch && !showPaymentFlow) { showSearch = false }
 
@@ -923,7 +926,7 @@ fun CheckoutScreen(
                             // Search bar + refresh + barcode
                             SearchBarView(
                                 isLoading = isLoading,
-                                onSearchTap = { showSearch = true },
+                                onSearchTap = abrirBuscador,
                                 onRefresh = { cartViewModel.refreshProducts() },
                                 onBarcodeScan = { showBarcodeScanner = true },
                             )
@@ -1190,7 +1193,7 @@ fun CheckoutScreen(
                     // Search bar
                     SearchBarView(
                         isLoading = isLoading,
-                        onSearchTap = { showSearch = true },
+                        onSearchTap = abrirBuscador,
                         onRefresh = { cartViewModel.refreshProducts() },
                         onBarcodeScan = { showBarcodeScanner = true },
                     )

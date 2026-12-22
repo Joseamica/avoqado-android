@@ -249,4 +249,70 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         coVerify(exactly = 0) { repo.recuperarCobro(any(), any()) }
     }
 
+    // Permisos 4e-3 (hz:1c2e2347:D7): la venta con el PIN del gerente lleva su token en el cuerpo y es de quien la empezó.
+    private val conPin = fila(null).copy(creadaEn = System.currentTimeMillis(),
+        cuerpo = "{ \"iniciadoPor\":\"Ana\", \"autorizacion\":\"tok-1\", \"amount\":500.00 }")
+    private fun rechazo(http: Int, code: String) = Respuesta.Rechazo(FalloDeTarjeta(http, code, "Texto del servidor", null, null))
+
+    @Test fun `reenvía la venta con su autorizacion tal cual`() = runBlocking {
+        assertTrue(store.guardar(conPin))
+        coEvery { repo.vender(any(), any()) } returns Respuesta.SinRespuesta
+        vm().resolverAhora()
+        coVerify(exactly = 1) { repo.vender("a", conPin.cuerpo) }
+        assertEquals(listOf(conPin), store.delNegocio("a"))
+    }
+
+    @Test fun `AUTORIZACION_NO_SIRVE no borra la venta guardada ni abre ventanas`() = runBlocking {
+        assertTrue(store.guardar(conPin))
+        coEvery { repo.vender("a", conPin.cuerpo) } returns rechazo(403, "AUTORIZACION_NO_SIRVE")
+        val vm = vm(); vm.resolverAhora()
+        assertEquals(listOf(conPin), store.delNegocio("a"))
+        assertTrue(vm.ventasListas.value.isEmpty()); assertTrue(vm.recuperados.value.isEmpty())
+        assertTrue(vm.porRecuperar.value.isEmpty()); assertTrue(vm.porOfrecerAlArrancar.value.isEmpty())
+        assertTrue(store.enVueloDeEsteProceso.isEmpty())
+        // Vuelve quien la empezó: la resuelve el mismo recuperador.
+        coEvery { repo.vender("a", conPin.cuerpo) } returns Respuesta.Ok(VentaDeTarjetas("o", "n", 500.0,
+            sobres = listOf(SobreVendido("g", ultimos4 = "1234", monto = 500.0, deliveryChannel = "PRINTED", status = "PENDING"))))
+        vm.resolverAhora()
+        assertEquals("o", store.delNegocio("a").single().orderId)
+    }
+
+    @Test fun `AUTORIZACION_NO_SIRVE con más de 7 días - se quita`() = runBlocking {
+        coEvery { repo.vender("a", conPin.cuerpo) } returns rechazo(403, "AUTORIZACION_NO_SIRVE")
+        val sieteDias = 7 * 24 * 60 * 60 * 1000L; val unMinuto = 60_000L
+        // Un minuto antes se conserva: ese PIN todavía vive en el SERVIDOR y quien la empezó puede volver.
+        val porVencer = conPin.copy(creadaEn = System.currentTimeMillis() - sieteDias + unMinuto)
+        assertTrue(store.guardar(porVencer)); vm().resolverAhora()
+        assertEquals(listOf(porVencer), store.delNegocio("a"))
+        assertTrue(store.quitar("k"))
+        assertTrue(store.guardar(porVencer.copy(creadaEn = porVencer.creadaEn - 2 * unMinuto))); vm().resolverAhora()
+        assertTrue(store.delNegocio("a").isEmpty())
+    }
+
+    /** El SERVIDOR frena con [http] ANTES de procesar: la venta y su PIN se quedan, y la siguiente pasada manda el mismo cuerpo. */
+    private fun conservaYReenvia(http: Int, code: String) = runBlocking {
+        assertTrue(store.guardar(conPin))
+        coEvery { repo.vender("a", conPin.cuerpo) } returns rechazo(http, code)
+        val vm = vm(); vm.resolverAhora()
+        coVerify(exactly = 1) { repo.vender("a", conPin.cuerpo) }
+        assertEquals(listOf(conPin), store.delNegocio("a"))
+        assertTrue(store.enVueloDeEsteProceso.isEmpty())
+        coEvery { repo.vender("a", conPin.cuerpo) } returns Respuesta.Ok(VentaDeTarjetas("o", "n", 500.0,
+            sobres = listOf(SobreVendido("g", ultimos4 = "1234", monto = 500.0, deliveryChannel = "PRINTED", status = "PENDING"))))
+        vm.resolverAhora()
+        coVerify(exactly = 2) { repo.vender("a", conPin.cuerpo) }
+        assertEquals("o", store.delNegocio("a").single().orderId)
+    }
+
+    // Codex código 4e-3 r1 #3 y r2 #3.
+    @Test fun `un 429 no borra la venta guardada y la siguiente pasada manda lo mismo`() = conservaYReenvia(429, "RATE_LIMITED")
+    @Test fun `un 401 con código (cambió la sesión) no borra la venta guardada y la siguiente pasada manda lo mismo`() =
+        conservaYReenvia(401, "SESSION_SWITCHED_USER")
+
+    @Test fun `otro rechazo con código la borra como hoy`() = runBlocking {
+        assertTrue(store.guardar(conPin))
+        coEvery { repo.vender("a", conPin.cuerpo) } returns rechazo(409, "GIFT_CARDS_DISABLED")
+        vm().resolverAhora()
+        assertTrue(store.delNegocio("a").isEmpty())
+    }
 }
