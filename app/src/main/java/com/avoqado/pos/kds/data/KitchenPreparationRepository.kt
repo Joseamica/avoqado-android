@@ -393,8 +393,11 @@ class KitchenPreparationRepository @Inject constructor(
             val linea = conciliar(suyas[llave] ?: original, deOtros)
             if (linea.base.removedAt != null) return@mapNotNull null
             val confirmados = aceptados + deOtros.filter { it.phase == "ACKED" }.map { it.intentId }
-            val confirmada = linea.copy(effects = linea.effects.filter { it.expectedRevision >= linea.base.preparationRevision }
-                .takeWhile { it.intentId in confirmados }).hastaDondeEncadena()
+            // El SERVIDOR sólo acepta un avance sobre el anterior: confirmado uno, lo están los que le preceden, aunque el de otra caja no haya
+            // avisado cómo acabó (Codex código r3 #1). El último confirmado al que se llega sin saltos.
+            val efectos = linea.effects.filter { it.expectedRevision >= linea.base.preparationRevision }
+            val confirmada = efectos.indices.reversed().filter { efectos[it].intentId in confirmados }
+                .firstNotNullOfOrNull { runCatching { linea.copy(effects = efectos.take(it + 1)).projected() }.getOrNull() } ?: linea.base
             // También el rechazado: la vez anterior pudo llegarle el avance y cortarse antes de la comanda (Codex código r2 #3).
             deOtros.forEach { recibo ->
                 val revision = recibo.items.first { it.stableKey == llave }.expectedRevision

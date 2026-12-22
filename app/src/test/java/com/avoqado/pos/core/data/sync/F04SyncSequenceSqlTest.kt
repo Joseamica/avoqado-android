@@ -107,7 +107,8 @@ class F04SyncSequenceSqlTest {
         override suspend fun retenerIntentQ15(venueId: String, id: String, motivo: String, ahora: Long): Int = error("Q15 holds are outside the F04 sequence fixture")
         override suspend fun soltarRetenidoSqlQ16(venueId: String, id: String): Int = error("Q16 releases are outside the F04 sequence fixture")
         override suspend fun preparationBefore(venueId: String, keys: List<String>): List<CachedPayloadEntity> = error("No delivery predecessor in this fixture")
-        override suspend fun preparationStatuses(venueId: String, ids: List<String>): List<SyncIntentEntity> = error("Not used")
+        override suspend fun preparationStatusesSql(venueId: String, ids: List<String>): List<SyncIntentEntity> = error("Not used")
+        override suspend fun esconderAvance(id: String) = error("Not used")
         override suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int): List<SyncIntentEntity> = error("Not used")
         // No son parte del algoritmo probado por este fixture. Room se prueba en androidTest.
         override suspend fun sinResolver(venueId: String): List<IntentSinResolver> = error("Not used")

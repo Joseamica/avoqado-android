@@ -127,6 +127,19 @@ class AvanceDeProductoNoCargadoRoomTest {
         assertEquals(PreparationCounts(HELD = 1), repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 1)))).single().preparation)
     }
 
+    // Codex código r3 #4: rechazaron el primero y el segundo sigue guardado, pero ya no se puede pintar: la cocina no lo ve.
+    @Test fun `P1 un avance al que le rechazaron el anterior ya no cuenta como aplicado`() = runBlocking {
+        prende(); repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 2)).copy(quantity = 2)))
+        fun libera(id: String, revision: Int, antes: PreparationCounts) = avance(id, PreparationAction.RELEASE, revision, antes)
+            .copy(items = listOf(PreparationPeerItem("round:r:s", "sync:r:0", "s", 2, revision, antes)))
+        val primera = libera("a", 0, PreparationCounts(HELD = 2)); val segunda = libera("b", 1, PreparationCounts(HELD = 1, PENDING = 1))
+        persistencia.receive(primera); persistencia.receive(segunda)
+        assertTrue(persistencia.aplicado(primera)); assertTrue(persistencia.aplicado(segunda))
+        persistencia.receive(primera.copy(phase = "REJECTED"))
+        assertTrue(persistencia.aplicado(primera.copy(phase = "REJECTED")), "el rechazo sí se ve")
+        assertFalse(persistencia.aplicado(segunda), "siguen las dos retenidas")
+    }
+
     /** Codex plan r2, D: el rechazo del primero deja al segundo colgando ([PreparationLocalLine.projected] truena); su propio rechazo tiene que entrar. */
     @Test fun `con la cadena rota por un rechazo se sigue recibiendo lo que la corrige`() = runBlocking {
         prende(); repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 1))))

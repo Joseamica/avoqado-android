@@ -881,7 +881,8 @@ class SyncOutbox @Inject constructor(
             resueltas += id // antes de borrar: la copia que se esté guardando ahora se borra sola ([seDioPorResuelta])
             entregasKds?.borrarDeLaRonda(venueId, "round:$id:")
         }
-        dao.dismiss(id)
+        // Y un avance de cocina se esconde en vez de borrarse: la pantalla que lo guardó todavía no sabe que lo rechazaron (Codex código r3 #2).
+        if (fila?.type == SyncIntentTypes.KDS_ITEM_PROGRESS) dao.esconderAvance(id) else dao.dismiss(id)
         // D5 · B3 (C3): resolver el «Liberar mesa» que se ve resuelve también sus gemelos escondidos (misma mesa, mismo motivo).
         if (fila?.esMesaConSaldo() == true) dao.rejectedIntents(venueId)
             .filter { it.id != id && it.esMesaConSaldo() && it.payloadJson == fila.payloadJson }.forEach { dao.dismiss(it.id) }

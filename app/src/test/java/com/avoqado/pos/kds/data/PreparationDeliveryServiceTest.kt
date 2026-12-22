@@ -465,25 +465,46 @@ class PreparationDeliveryServiceTest {
             } finally { f.service.stop() }
         }
     }
-    // Codex código r2 #2: descartar el rechazo borra su intent; lo que falta es decírselo a la pantalla que guardó el avance.
-    @Test fun `D2 aunque marquen resuelto el rechazo se le dice a quien ya lo habia guardado`() = runTest {
+    // Codex código r2 #2: la tarea ya vio que lo rechazaron y después su intent se limpió; lo que falta es decírselo a la pantalla que guardó el avance.
+    @Test fun `D2 un rechazo que la tarea ya vio se dice aunque su intent ya no este`() = runTest {
         val f = fixture(backgroundScope, paperState = "NONE")
         val llegan = mutableListOf<String>(); val pantalla = f.transport!!.peers.value
         try {
             f.contesta { llegan += it.phase; null }
-            f.service.start("v1"); runCurrent()
+            f.service.start("v1"); f.service.pass("v1")
             every { f.transport.peers } returns MutableStateFlow(emptyList())
             f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_REJECTED, message = "Otro aparato cambió el producto")
-            f.acks.emit(com.avoqado.pos.core.data.sync.SyncAck("a", "REJECTED")); runCurrent()
-            assertEquals("se apunta en el acto, sin esperar al reloj", "REJECTED", f.job().phase)
+            f.service.pass("v1")
             val aviso = f.job().message
-            f.origins.remove("a") // «Marcar resuelta»
+            f.origins.remove("a")
             f.service.pass("v1")
             assertFalse(f.job().done); assertEquals(aviso, f.job().message)
             every { f.transport.peers } returns MutableStateFlow(pantalla)
             f.contesta { llegan += it.phase; it.recibido() }
             f.service.pass("v1")
             assertEquals("REJECTED", llegan.last()); assertTrue(f.job().done)
+        } finally { f.service.stop() }
+    }
+    // Codex código r3 #6: esa tableta contestó «recibido» y el negocio la retiró. A los 7 días nadie guarda ya ese recibo: ni se le espera, ni se le
+    // ofrece un avance viejo a la que llegue después.
+    @Test fun `D2 a los 7 dias una entrega termina aunque quien la recibio ya no exista, y no se le manda a un aparato nuevo`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        val llegan = mutableListOf<String>(); val pantalla = f.transport!!.peers.value.single()
+        fun hay(vararg aparatos: LanPeer) = every { f.transport.peers } returns MutableStateFlow(aparatos.toList())
+        try {
+            f.contesta { llegan += it.phase; it.recibido() }
+            f.service.start("v1"); f.service.pass("v1")
+            hay(); f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_ACKED)
+            f.service.pass("v1")
+            assertEquals(listOf("ACTION"), llegan); assertFalse("todavía se le espera", f.job().done)
+
+            val key = "preparation:v1:delivery:a"; val sieteDias = 7L * 24 * 60 * 60 * 1_000
+            f.records[key] = f.records.getValue(key).copy(json = json.encodeToString(PreparationDeliveryJob.serializer(),
+                f.job().copy(createdAtMillis = System.currentTimeMillis() - sieteDias)))
+            f.origins.remove("a") // la limpieza de la cola
+            hay(pantalla.copy(deviceId = "nueva"))
+            f.service.pass("v1")
+            assertEquals(listOf("ACTION"), llegan); assertTrue(f.job().done); assertNull(f.service.notice.value)
         } finally { f.service.stop() }
     }
     // El negocio cierra una semana: al volver, la limpieza de la cola ya se llevó el intent. Con el «sí» ya visto no hay nada que revisar.

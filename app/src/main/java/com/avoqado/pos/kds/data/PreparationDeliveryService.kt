@@ -97,11 +97,8 @@ class PreparationDeliveryService @Inject constructor(
             // D16: hijo del reloj, así `stop()` lo apaga con él (nada de la sucursal anterior despierta a la nueva). Se suscribe
             // ANTES de la primera pasada (UNDISPATCHED): un ACK de esa pasada no se pierde.
             outbox?.let { cola -> launch(start = CoroutineStart.UNDISPATCHED) { cola.acks.collect { ack ->
-                if (!current(venueId)) return@collect
-                // hz:74e85c6b:D2 (Codex código r2 #2): un rechazo se apunta en su tarea en el acto. «Marcar resuelta» borra el intent, y sin eso ya
-                // nadie sabría qué decirle a la pantalla que guardó el avance.
-                if (ack.status == SyncIntentEntity.STATUS_REJECTED) enEspera.putIfAbsent(ack.id, nanoTime())
-                if (ack.status in setOf(SyncIntentEntity.STATUS_ACKED, SyncIntentEntity.STATUS_REJECTED) && enEspera.containsKey(ack.id)) wake(venueId)
+                if ((ack.status == SyncIntentEntity.STATUS_ACKED || ack.status == SyncIntentEntity.STATUS_REJECTED) &&
+                    enEspera.containsKey(ack.id) && current(venueId)) wake(venueId)
             } } }
             while (isActive) {
                 try { pass(venueId) } catch (e: CancellationException) { throw e }
@@ -291,7 +288,10 @@ class PreparationDeliveryService @Inject constructor(
             esperaPantalla = false)
         save(row, job)
         val peers = transport.peers.value.filter { it.preparationVersion == 1 }.sortedBy { it.deviceId }
-        val sends = job.commands.flatMap { command -> peers.filter { command.version == 1 || it.urgencyVersion == 1 }.map { command to it } }
+        // hz:74e85c6b:D2 (Codex código r3 #6): a los 7 días ya nadie guarda su recibo. Ni se le manda a nadie, ni se espera a quien ya no está.
+        val vencida = System.currentTimeMillis() - job.createdAtMillis >= RECIBOS_VIEJOS_MS
+        val sends = if (vencida) emptyList() else
+            job.commands.flatMap { command -> peers.filter { command.version == 1 || it.urgencyVersion == 1 }.map { command to it } }
         // A pass has a bounded socket budget. Every successful receipt is saved immediately; repeats are idempotent.
         withTimeoutOrNull(8_000) {
             val start = if (sends.isEmpty()) 0 else job.sendCursor.mod(sends.size)
@@ -407,10 +407,8 @@ class PreparationDeliveryService @Inject constructor(
             job = if (displayed) job.copy(paperState = if (job.paper == null) "NONE" else "DONE", message = null)
                 else job.copy(paperState = "REVIEW", message = "Urgencia guardada. Ninguna pantalla compatible confirmó todos los productos; avisa a cocina.")
         }
-        // Al que no contestó sólo falta decirle que se RECHAZÓ (confirmado, lo que guardó está bien). Se le espera lo que vive su recibo: lo pudo
-        // guardar horas después de que se hizo (Codex código r2 #4).
-        val esperaRespuesta = job.phase == "REJECTED" && System.currentTimeMillis() - job.createdAtMillis < RECIBOS_VIEJOS_MS
-        val pendingReceipts = job.receipts.values.any { it != job.phase && (it != ENVIADO || esperaRespuesta) } ||
+        // Al que no contestó sólo falta decirle que se RECHAZÓ (confirmado, lo que guardó está bien): lo pudo guardar horas después de que se hizo.
+        val pendingReceipts = !vencida && job.receipts.values.any { it != job.phase && (it != ENVIADO || job.phase == "REJECTED") } ||
             sends.any { (command, peer) -> job.receipts["${peer.deviceId}|${command.deliveryId}"] != job.phase }
         job = job.copy(done = job.phase != "ACTION" && !pendingReceipts && job.paperState in setOf("NONE", "DONE", "CANCELLED", "CONFIRMED"))
         save(row, job)

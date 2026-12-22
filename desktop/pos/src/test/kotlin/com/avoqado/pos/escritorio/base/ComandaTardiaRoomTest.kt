@@ -117,6 +117,19 @@ class ComandaTardiaRoomTest {
         assertEquals(PreparationCounts(HELD = 1, PENDING = 1), item.preparation); assertEquals(1, item.preparationRevision)
     }
 
+    // Codex código r3 #1: el SERVIDOR sólo acepta un avance sobre el anterior. Esta caja no supo cómo acabó el de la otra, pero el suyo, que va
+    // encima, ya está confirmado (y su tarea ya terminó: nadie más se lo va a mandar a esa pantalla).
+    @Test fun `P1 un avance confirmado confirma los que le preceden, aunque sean de otra caja`() = runBlocking {
+        caja.guarda(linea(revision = 0, estado = dosRetenidos, avances = arrayOf(libera("otra", 0), libera("mio", 1),
+            PreparationEffect("sigue", 2, PreparationAction.START, 1))))
+        caja.recibe(avisoDe("otra", 0, dosRetenidos))
+        caja.contesta("mio", SyncIntentEntity.STATUS_ACKED); caja.contesta("sigue", SyncIntentEntity.STATUS_PENDING)
+        val tarde = viaja()
+        assertEquals(PreparationCounts(PENDING = 2), tarde.comanda.items.single().preparation); assertEquals(2, tarde.comanda.items.single().preparationRevision)
+        assertTrue(tarde.avancesDeOtros.isEmpty())
+        assertEquals(PreparationCounts(PENDING = 2), seVe(assertNotNull(pantalla.preparacion.recibirDeLaCaja(tarde.comanda))).preparation)
+    }
+
     @Test fun `sin linea en la caja se arma con la comanda sin crear ninguna, y el avance de otro aparato se reenvia tal cual`() = runBlocking {
         val deOtra = avisoDe("otra", 0, dosRetenidos)
         caja.recibe(deOtra)
@@ -203,6 +216,14 @@ class ComandaTardiaRoomTest {
         assertEquals(PreparationCounts(HELD = 1, PENDING = 1), seVe(tarjeta).preparation)
     }
 
+    // Codex código r3 #2: nadie había vuelto a leer el producto cuando el gerente tocó «Marcar resuelta».
+    @Test fun `P1 un avance rechazado que se marco resuelto deja de verse hecho en este aparato`() = runBlocking {
+        pantalla.guarda(linea(revision = 0, estado = dosRetenidos, avances = arrayOf(libera("mal", 0))))
+        pantalla.contesta("mal", SyncIntentEntity.STATUS_REJECTED)
+        pantalla.pieza(SyncOutbox::class.java).dismissRejected(VENUE, "mal")
+        assertEquals(dosRetenidos, seVe().preparation)
+    }
+
     // Codex plan r2 H7: acusarla sin guardar tarjeta dejaba un producto reabierto sin dónde aparecer.
     @Test fun `P1 lo que la cocina ya termino guarda su tarjeta, y si la caja lo reabre queda por preparar`() = runBlocking {
         pantalla.guarda(linea(revision = 3, estado = PreparationCounts(READY = 2)))
@@ -241,6 +262,8 @@ class ComandaTardiaRoomTest {
     /** Guarda lo que llega y contesta por el ruteo real; con [contesta] apagado, la respuesta se pierde en el camino. */
     private class PorElWifi(private val aparato: Aparato) : AutoCloseable {
         @Volatile var contesta = true
+        /** Lo que pasa mientras la caja espera su respuesta. */
+        @Volatile var alRecibir: suspend () -> Unit = {}
         private val servidor = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
         val peer = LanPeer("pantalla", "127.0.0.1", servidor.localPort, kdsStations = setOf("s"), preparationVersion = 1)
         init {
@@ -249,7 +272,7 @@ class ComandaTardiaRoomTest {
                     servidor.accept().use { socket ->
                         val linea = assertNotNull(LineaAcotada.leer(socket.getInputStream().buffered()))
                         val respuesta = runBlocking { EnrutadorLan.responder(linea, VENUE, setOf("s"), hub = null, receptor = { true },
-                            preparation = { aparato.recibe(it); true }) }
+                            preparation = { aparato.recibe(it); alRecibir(); true }) }
                         if (contesta) socket.getOutputStream().write((respuesta + "\n").toByteArray())
                     }
                 }
@@ -263,7 +286,10 @@ class ComandaTardiaRoomTest {
     // Codex código r2 #2: ni siquiera tenía la comanda, y el gerente descarta el rechazo antes de que vuelva.
     @Test fun `P1 se entera aunque el gerente ya haya marcado resuelto el rechazo`() = seEnteraDelRechazo(marcanResuelta = true)
 
-    private fun seEnteraDelRechazo(marcanResuelta: Boolean) = runBlocking {
+    // Codex código r3 #2: la caja todavía espera la respuesta de la pantalla cuando llega el rechazo y el gerente lo descarta.
+    @Test fun `P1 se entera aunque lo rechacen y lo marquen resuelto a media entrega`() = seEnteraDelRechazo(marcanResuelta = true, aMediaEntrega = true)
+
+    private fun seEnteraDelRechazo(marcanResuelta: Boolean, aMediaEntrega: Boolean = false) = runBlocking {
         val servicio = caja.pieza(PreparationDeliveryService::class.java); val transporte = caja.pieza(TransporteLan::class.java)
         @Suppress("UNCHECKED_CAST")
         val alcanzables = TransporteLan::class.java.getDeclaredField("_peers").apply { isAccessible = true }.get(transporte) as MutableStateFlow<List<LanPeer>>
@@ -278,13 +304,17 @@ class ComandaTardiaRoomTest {
         servicio.useScopeForTest(CoroutineScope(Job().apply { cancel() })); servicio.start(VENUE)
         PorElWifi(pantalla).use { wifi ->
             wifi.contesta = false; alcanzables.value = listOf(wifi.peer)
+            suspend fun loRechazan() = caja.base.syncIntentDao().resolve("mio", SyncIntentEntity.STATUS_REJECTED, null, "Otro aparato cambió el producto", null)
+            suspend fun loDescartan() = caja.pieza(SyncOutbox::class.java).dismissRejected(VENUE, "mio")
+            if (aMediaEntrega) wifi.alRecibir = { loRechazan(); loDescartan() }
             servicio.pass(VENUE)
+            wifi.alRecibir = {}
             if (!marcanResuelta) assertEquals(PreparationCounts(HELD = 1, PENDING = 1), seVe().preparation, "la cocina ya lo ve liberado")
             // Se apaga (o se queda sin WiFi) y, al volver internet, el SERVIDOR lo rechaza.
             alcanzables.value = emptyList()
-            caja.base.syncIntentDao().resolve("mio", SyncIntentEntity.STATUS_REJECTED, null, "Otro aparato cambió el producto", null)
+            if (!aMediaEntrega) loRechazan()
             servicio.pass(VENUE)
-            if (marcanResuelta) { caja.pieza(SyncOutbox::class.java).dismissRejected(VENUE, "mio"); servicio.pass(VENUE) }
+            if (marcanResuelta && !aMediaEntrega) { loDescartan(); servicio.pass(VENUE) }
             assertFalse(termino(), "falta decírselo a esa pantalla")
             wifi.contesta = true; alcanzables.value = listOf(wifi.peer)
             servicio.pass(VENUE)
