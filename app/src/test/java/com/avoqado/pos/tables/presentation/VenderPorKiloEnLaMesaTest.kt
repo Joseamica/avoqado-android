@@ -439,6 +439,17 @@ class VenderPorKiloEnLaMesaTest {
         assertEquals(listOf(Triple(0.85, 420.0, 357.0), Triple(null, 45.0, 90.0)), vm.splittableItems.value.map { Triple(it.weightQuantity, it.unitPrice, it.total) })
     }
 
+    /** hz:a9657299:D3: «Separar en otra cuenta» enseñaba el precio base de lo «Por sincronizar», sin extras ni cortesía. */
+    @Test
+    fun `separar sin internet ensena el mismo importe que la mesa, con extras y cortesia`() = runTest {
+        val vm = vm(sinRed = true)
+        vm.addProductWithModifiers(cafe, 2, listOf(com.avoqado.pos.pos.data.model.SelectedModifier("g", "Opciones", "m", "Extra", 1000)), null)
+        vm.addProductWithModifiers(cafe, 1, emptyList(), null, isCortesia = true, cortesiaReason = "Cortesía autorizada")
+        vm.sendRound()
+        advanceUntilIdle()
+        assertEquals(listOf(110.0, 0.0), vm.splittableItems.value.map { it.total })
+    }
+
     @Test
     fun `P1 el saldo sin red cuenta kilos por precio`() {
         assertEquals(35700 + 9000, valorRondaSinRedComprobado(listOf(pesada(0.850), CartItem(type = CartItemType.ProductItem("cafe"), name = "Café", unitPrice = 4500, quantity = 2))))
