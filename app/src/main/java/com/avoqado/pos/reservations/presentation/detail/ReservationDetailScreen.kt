@@ -157,9 +157,6 @@ fun ReservationDetailScreen(
                             SiLlegoButton(online = isOnline, busy = undoUi.busyId != null, onClick = viewModel::undoNoShow)
                         }
                         if (state.canUndoCheckIn) {
-                            if (viewModel.esOtraLlegada(r)) {
-                                PendingPanel("Esa llegada ya se deshizo", listOf("La de ahora es otra, más nueva: revísala."))
-                            }
                             SiLlegoButton(
                                 online = isOnline,
                                 busy = state.pendingAction == ReservationAction.UNDO_CHECK_IN,
