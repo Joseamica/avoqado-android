@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Changed
+- **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
+  se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se

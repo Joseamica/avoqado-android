@@ -4564,31 +4564,20 @@ class PaymentFlowViewModel @Inject constructor(
     private var regresoDeSaldo: Triple<String, String, String>? = null
     private var regresandoSaldo = false
     private var mesaDelRegreso: Pair<com.avoqado.pos.tables.data.TableSession.Active, Long>? = null
-    /** Permisos 4e-2 (hz:1c2e2347:D7): sin `giftCards:redeem`, el PIN del gerente prendido en el negocio (y quién lo pida). */
-    private fun pinDeRegresoPrendido(): Boolean =
-        managerOverrideCoordinator != null && tpvSettingsRepository.managerPinOverrideEnabled.value
     /** Permisos 4e-2 (hz:1c2e2347:D7): con `giftCards:redeem` el regreso va sin PIN y sin tope: no espera a que la cuenta se relea. */
     val puedeRegresarSinPin: Boolean get() = rolesDeSaldo?.canRedeemGiftCards == true
     /** Permisos 4e-2: el interruptor del PIN del gerente como estado: si lo prenden o apagan con la cuenta abierta, la pantalla cambia. */
     val pinDeGerentePrendido: StateFlow<Boolean> get() = tpvSettingsRepository.managerPinOverrideEnabled
     /** Permisos 4e-2: el PIN del gerente atado a ESTA cuenta, a su tope y a quien lo pidió, como el de «Cancelar cuenta». */
-    private val pinDelRegreso = com.avoqado.pos.core.domain.PinAtado(
-        pinPrendido = ::pinDeRegresoPrendido,
-        pedirPin = { permiso, llave, contexto ->
-            val c = managerOverrideCoordinator
-            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
-        },
-        persona = { secureStorage.userId },
-        generacion = { secureStorage.generacion },
-        enLinea = { connectivityMonitor?.isConnected?.value == true && connectivityMonitor.isServerReachable.value },
-    )
+    private val pinDelRegreso = com.avoqado.pos.core.domain.pinAtado(managerOverrideCoordinator, tpvSettingsRepository, secureStorage,
+        connectivityMonitor)
     /**
      * Permisos 4e-2 (hz:1c2e2347:D7): con el permiso, como siempre. Sin él, sólo con el PIN del gerente prendido y el saldo en tarjetas
      * que dio el SERVIDOR ([saldoCents]): es el tope que el gerente autoriza. Un SERVIDOR viejo no lo manda y entonces no se ofrece.
      */
     fun ofreceRegresarSaldo(cobrosConSaldo: Int, pagada: Boolean, saldoCents: Long? = null): Boolean =
         cobrosConSaldo > 0 && !pagada &&
-            (puedeRegresarSinPin || pinDeRegresoPrendido() && (saldoCents ?: 0) > 0)
+            (puedeRegresarSinPin || pinDelRegreso.prendido() && (saldoCents ?: 0) > 0)
     /** El tope sólo decide si se ofrece: el que cuenta es el que trae la pantalla al tocar ([regresarSaldoYCancelar]). */
     fun prepararRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, pagada: Boolean, saldoCents: Long? = null): Boolean {
         if (regresandoSaldo || orderId.isBlank() || !ofreceRegresarSaldo(cobrosConSaldo, pagada, saldoCents)) return false

@@ -395,4 +395,49 @@ class TarjetasDeRegaloViewModelTest {
         assertFalse(vm.prendidas.value)
         assertFalse(vm.prendiendo.value)
     }
+
+    // Permisos 4e-3 (hz:1c2e2347:D7): sin `giftCards:sell`, «Vender» se ofrece si la sucursal tiene prendido el PIN de gerente.
+    private val pinPrendido = MutableStateFlow(true)
+    private fun vmConPin() = TarjetasDeRegaloViewModel(repo, RoleManager(almacen), planes, red, almacen,
+        mockk { every { managerPinOverrideEnabled } returns pinPrendido })
+
+    @Test fun `sin giftCards sell y PIN prendido - «Vender» habilitado`() = runTest {
+        permisos = listOf("giftCards:read")
+        val vm = vmConPin(); runCurrent()
+        assertTrue(vm.hoja.value.vender.habilitada)
+        assertNull(vm.hoja.value.vender.motivo)
+        assertNotNull("El toque también abre la venta", vm.ajustesParaVender("sucursal-a"))
+    }
+
+    @Test fun `PIN apagado - en gris con SIN_PERMISO_VENDER, como develop`() = runTest {
+        permisos = listOf("giftCards:read"); pinPrendido.value = false
+        val vm = vmConPin(); runCurrent()
+        assertFalse(vm.hoja.value.vender.habilitada)
+        assertEquals(TextosDeTarjetas.SIN_PERMISO_VENDER, vm.hoja.value.vender.motivo)
+        assertNull(vm.ajustesParaVender("sucursal-a"))
+        assertEquals("La misma hoja que sin el interruptor", vm().hoja.value, vm.hoja.value)
+    }
+
+    @Test fun `sin red - en gris con SIN_RED aunque el PIN esté prendido`() = runTest {
+        permisos = listOf("giftCards:read")
+        val vm = vmConPin()
+        for (bandera in listOf(conexion, servidor)) {
+            bandera.value = false; runCurrent()
+            assertFalse(vm.hoja.value.vender.habilitada)
+            assertEquals(TextosDeTarjetas.SIN_RED, vm.hoja.value.vender.motivo)
+            bandera.value = true
+        }
+    }
+
+    @Test fun `prenden o apagan el PIN con la hoja abierta - «Vender» se recalcula`() = runTest {
+        permisos = listOf("giftCards:read"); pinPrendido.value = false
+        val vm = vmConPin()
+        vm.hoja.test {
+            assertEquals(TextosDeTarjetas.SIN_PERMISO_VENDER, awaitItem().vender.motivo)
+            pinPrendido.value = true
+            assertTrue(awaitItem().vender.habilitada)
+            pinPrendido.value = false
+            assertEquals(TextosDeTarjetas.SIN_PERMISO_VENDER, awaitItem().vender.motivo)
+        }
+    }
 }

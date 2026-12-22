@@ -40,9 +40,9 @@ class KitchenPreparationPersistenceTest {
         assertTrue(denied)
         assertNull(db.cachedPayloadDao().get("preparation:v1:receipt:urgent:0"))
         db.cachedPayloadDao().upsert(CachedPayloadEntity("preparation_capabilities:v1", "v1", """{"version":1,"enabled":true,"urgencyVersion":1}""", 100))
-        assertTrue(com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command))
+        assertEquals(1, com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command))
         db.close(); db = open()
-        assertTrue(com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command))
+        assertEquals(0, com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command))
         val saved = json.decodeFromString<com.avoqado.pos.kds.domain.PreparationLocalLine>(db.cachedPayloadDao().get(key)!!.json).projected()
         assertEquals(3, saved.preparation.PENDING); assertEquals(0, saved.preparation.HELD)
         assertEquals("urgent", saved.preparation.urgency?.requestId)
@@ -173,9 +173,9 @@ class KitchenPreparationPersistenceTest {
         val command = peerCommand(row)
         seedPeer(db, row)
         val receiver = com.avoqado.pos.kds.data.PreparationPeerPersistence(db)
-        assertTrue(receiver.receive(command))
+        assertEquals(1, receiver.receive(command))
         db.close(); db = open()
-        assertTrue(com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command))
+        assertEquals(0, com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command))
         val saved = kotlinx.serialization.json.Json.decodeFromString(com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(),
             db.cachedPayloadDao().get("preparation:v1:${row.stableKey}")!!.json)
         assertEquals(1, saved.effects.size); assertEquals(2, saved.projected().preparation.HELD)
@@ -183,15 +183,16 @@ class KitchenPreparationPersistenceTest {
         assertTrue(db.syncIntentDao().pendingFifo("v1").isEmpty())
         assertTrue(db.cachedPayloadDao().get("preparation:v1:receipt:a:0")!!.json.contains("original-waiter"))
     }
-    @Test fun missingSecondPeerProductRollsBackFirstAndReceipt() = runBlocking {
+    /** hz:74e85c6b:D2: el producto que todavía no está aquí no impide el avance del otro; su recibo queda guardado para cuando llegue. */
+    @Test fun missingSecondPeerProductKeepsTheFirstAndTheReceipt() = runBlocking {
         val db = open(); val row = peerPhoto(); seedPeer(db, row)
         val command = peerCommand(row)
         val absent = command.items.single().copy(externalId = "absent")
-        assertNotNull(runCatching { com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command.copy(items = command.items + absent)) }.exceptionOrNull())
+        assertEquals(1, com.avoqado.pos.kds.data.PreparationPeerPersistence(db).receive(command.copy(items = command.items + absent)))
         val saved = kotlinx.serialization.json.Json.decodeFromString(com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(),
             db.cachedPayloadDao().get("preparation:v1:${row.stableKey}")!!.json)
-        assertTrue(saved.effects.isEmpty())
-        assertNull(db.cachedPayloadDao().get("preparation:v1:receipt:a:0"))
+        assertEquals(1, saved.effects.size)
+        assertNotNull(db.cachedPayloadDao().get("preparation:v1:receipt:a:0"))
     }
     @Test fun routerAcknowledgesOnlyAfterDiskCommitAndTerminalRejectionCannotResurrect() = runBlocking {
         var db = open(); val row = peerPhoto(); seedPeer(db, row)
@@ -200,16 +201,16 @@ class KitchenPreparationPersistenceTest {
             com.avoqado.pos.kds.domain.PreparationPeerProgress.serializer(), command)
         val receiver = com.avoqado.pos.kds.data.PreparationPeerPersistence(db)
         val ack = com.avoqado.pos.core.data.lan.EnrutadorLan.responder(wire, "v1", setOf("s"), null, { true },
-            { receiver.receive(it) }, { setOf("s") })
+            { receiver.receive(it); true }, { setOf("s") })
         assertTrue(com.avoqado.pos.kds.domain.PreparationPeerProtocol.displayed(ack, command))
         assertNotNull(db.cachedPayloadDao().get("preparation:v1:receipt:a:0"))
         assertTrue(db.syncIntentDao().pendingFifo("v1").isEmpty())
         db.close(); db = open()
         val reopened = com.avoqado.pos.kds.data.PreparationPeerPersistence(db)
         val rejected = command.copy(phase = "REJECTED")
-        assertTrue(reopened.receive(rejected))
-        assertTrue(reopened.receive(rejected))
-        assertNotNull(runCatching { reopened.receive(command) }.exceptionOrNull())
+        assertEquals(1, reopened.receive(rejected))
+        assertEquals(0, reopened.receive(rejected))
+        assertEquals(0, reopened.receive(command))
         val saved = kotlinx.serialization.json.Json.decodeFromString(com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(),
             db.cachedPayloadDao().get("preparation:v1:${row.stableKey}")!!.json)
         assertTrue(saved.effects.isEmpty()); assertEquals(row.preparation, saved.projected().preparation)
