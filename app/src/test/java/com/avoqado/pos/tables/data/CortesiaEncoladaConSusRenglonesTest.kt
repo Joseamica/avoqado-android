@@ -126,18 +126,36 @@ class CortesiaEncoladaConSusRenglonesTest {
         assertNotEquals(m.cuerpos[0].httpOperation!!.id, m.cuerpos[1].httpOperation!!.id)
     }
 
-    // Codex r1 #4: la mesa se abrió sin internet y su apertura se confirmó con este POST en el aire.
-    @Test fun `la mesa se confirma mientras el POST falla - la cola lleva el id local en su campo, no como si fuera el del SERVIDOR`() = runTest {
-        val m = mundo()
-        m.sesion.start(TableSession.Active("t1", "5", "Patio", "L-1", "L-1", 1, 0, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = "L-1"))
-        coEvery { m.api.applyOrderDiscount(venue, "L-1", any()) } coAnswers {
-            m.sesion.promoteProvisional("L-1", "o-real", "ORD-1", 2)
-            throw java.net.SocketTimeoutException("sin respuesta")
-        }
-        m.repo.applyOrderDiscount(venue, "L-1", "cortesia-1")
+    private fun Mundo.mesaAbiertaSinInternet() =
+        sesion.start(TableSession.Active("t1", "5", "Patio", "L-1", "L-1", 1, 0, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = "L-1"))
+
+    // Auditoría r3 #1: con la red de vuelta y la apertura todavía sin subir, el POST con el id local daba 403 («No tienes permiso»).
+    @Test fun `mesa abierta sin internet - va directo a la cola con su id local, sin preguntarle al SERVIDOR`() = runTest {
+        val m = mundo(); m.mesaAbiertaSinInternet()
+        assertEquals(Aplicado.AL_SINCRONIZAR, m.repo.applyOrderDiscount(venue, "L-1", "cortesia-1", baseItemIds = listOf("sync:r1:0")).getOrThrow())
+        coVerify(exactly = 0) { m.api.applyOrderDiscount(any(), any(), any()) }
         val payload = m.encolados.single().second
         assertEquals("L-1", payload["localOrderId"]?.jsonPrimitive?.content)
         assertNull(payload["orderId"])
+        // Lo que pide al gerente no se encola: sin su PIN subiría sin autorizar.
+        assertTrue(m.repo.applyOrderDiscount(venue, "L-1", "con-gerente", pideAprobacion = true).exceptionOrNull() is java.io.IOException)
+        assertEquals(1, m.encolados.size)
+    }
+
+    // Codex r1 #4: la apertura se confirma en ese momento, y el mesero ya salió de la mesa.
+    @Test fun `la mesa se confirma y el mesero sale mientras se revisa la cola - sigue yendo con su id local`() = runTest {
+        for (sale in listOf(false, true)) {
+            val m = mundo(); m.mesaAbiertaSinInternet()
+            coEvery { m.outbox.descuentosEnLaCola(venue, any()) } answers {
+                m.sesion.promoteProvisional("L-1", "o-real", "ORD-1", 2)
+                if (sale) assertTrue(m.sesion.estacionar(venue, m.sesion.current()!!))
+                emptyMap()
+            }
+            m.repo.applyOrderDiscount(venue, "L-1", "cortesia-1")
+            val payload = m.encolados.single().second
+            assertEquals("sale=$sale", "L-1", payload["localOrderId"]?.jsonPrimitive?.content)
+            assertNull(payload["orderId"])
+        }
     }
 
     @Test fun `el mesero sale de la mesa con el SERVIDOR colgado - se guarda igual, y al volver otro toque no manda otra`() = runTest {

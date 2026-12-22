@@ -131,12 +131,12 @@ class TableServiceRepository @Inject constructor(
     /** Ola 5/7: la cuenta tiene trabajo en la cola: su Anular / Unir va por la cola, detrás de él ([envioDe]). */
     private class PorLaCola : java.io.IOException("La cuenta tiene trabajo en la cola: va por la cola, detrás de él")
 
-    /**
-     * orderId real, o localOrderId si es una cuenta provisional ([esProvisional]) o lo era al tocar: su apertura pudo confirmarse mientras
-     * el envío directo fallaba, y el id local en `orderId` no nombra ninguna cuenta del SERVIDOR (hz:a3cf9914:D15, Codex r1 #4).
-     */
+    /** El id de una cuenta abierta sin red en este aparato, aunque su apertura se acabe de confirmar: el SERVIDOR no la conoce por él. */
+    private fun esIdLocal(orderId: String): Boolean = esProvisional(orderId) || tableSession.current()?.localOrderId == orderId
+
+    /** orderId real, o localOrderId si es un id local ([esIdLocal]) o lo era al tocar ([eraLocal]: el mesero pudo salir ya de la mesa). */
     private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String, eraLocal: Boolean = false) {
-        if (eraLocal || esProvisional(orderId) || tableSession.current()?.localOrderId == orderId) {
+        if (eraLocal || esIdLocal(orderId)) {
             put("localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
         } else {
             put("orderId", kotlinx.serialization.json.JsonPrimitive(orderId))
@@ -1172,6 +1172,7 @@ class TableServiceRepository @Inject constructor(
 
     private suspend fun mandarDescuento(venueId: String, orderId: String, discountId: String, pideAprobacion: Boolean,
         motivo: com.avoqado.pos.pos.domain.MotivoElegido?, baseItemIds: List<String>): Result<Aplicado> {
+        val eraLocal = esIdLocal(orderId)
         // hz:a3cf9914:D23: un gesto, una llave. Si ese descuento ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leer
         // la cola no se manda (podría ser el segundo).
         try {
@@ -1179,8 +1180,9 @@ class TableServiceRepository @Inject constructor(
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
         val toque = java.util.UUID.randomUUID().toString()
         val quien = tableSession.contextoActual()
-        val eraLocal = esProvisional(orderId) // al fallar ya pudo confirmarse, y el mesero pudo salir de la mesa
-        val enLinea = runCatching {
+        // Una cuenta abierta sin red todavía no existe en el SERVIDOR: directo a la cola, detrás de su apertura (como el manual). Mandada con
+        // su id local, el SERVIDOR contesta 403 y el mesero leía «No tienes permiso» (auditoría r3 #1).
+        val enLinea: Result<Aplicado> = if (eraLocal) Result.failure(java.io.IOException("Cuenta abierta sin red: va detrás de su apertura en la cola")) else runCatching {
             apiService.applyOrderDiscount(
                 venueId,
                 orderId,
