@@ -3,6 +3,7 @@ package com.avoqado.pos.designsystem.components
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,7 +44,8 @@ fun AuthButton(
     ) {
         if (isLoading) {
             CircularProgressIndicator(
-                color = MaterialTheme.colorScheme.onPrimary,
+                // El color del contenido ya cambia al apagarse; con onPrimary la ruedita no se veía sobre el gris.
+                color = LocalContentColor.current,
                 strokeWidth = 2.dp,
             )
         } else {
