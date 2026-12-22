@@ -1,5 +1,6 @@
 package com.avoqado.pos.giftcards
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsOff
@@ -11,6 +12,11 @@ import androidx.compose.ui.test.isDialog
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.performClick
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.giftcards.data.Cancelacion
 import com.avoqado.pos.giftcards.data.CuentaDeTarjetas
@@ -25,6 +31,8 @@ import com.avoqado.pos.giftcards.presentation.GestionDeCuentaDeTarjetas
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPaymentInfo
 import com.avoqado.pos.transactions.data.model.Transaction
+import com.avoqado.pos.transactions.presentation.ConexionDeDevolucionViewModel
+import com.avoqado.pos.transactions.presentation.SaldoAFavorDelReembolsoViewModel
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -55,6 +63,7 @@ class CuentaDeTarjetasConPinPantallaTest {
     private var alMandar: suspend () -> Respuesta<Nothing>? = { null }
     private var actualizadas = 0
     private var puedeReembolsar = false
+    private var sesion = 1L
     private val cambio = "Esta cancelación cambió mientras la revisabas. Vuelve a abrir la venta para ver su estado."
     private val vm = CuentaDeTarjetasViewModel(
         repo = mockk {
@@ -75,7 +84,7 @@ class CuentaDeTarjetasConPinPantallaTest {
         transacciones = mockk {
             coEvery { fetchTransactionDetail(any()) } returns Transaction("p1", method = "CASH", remainingRefundable = 500.0)
         },
-        almacen = mockk(relaxed = true) { every { venueId } returns "v"; every { userId } returns "u" },
+        almacen = mockk(relaxed = true) { every { venueId } returns "v"; every { userId } returns "u"; every { generacion } answers { sesion } },
         roles = mockk<RoleManager>(relaxed = true) {
             every { canReadGiftCards } returns true
             every { canIssueRefund } answers { puedeReembolsar }
@@ -90,8 +99,35 @@ class CuentaDeTarjetasConPinPantallaTest {
         },
     )
 
+    /** La hoja de reembolso pide los suyos con hiltViewModel(): aquí ya están puestos, sin Hilt. */
+    private val dueno = object : ViewModelStoreOwner { override val viewModelStore = ViewModelStore() }.also {
+        val deLaHoja = listOf<ViewModel>(
+            mockk<ConexionDeDevolucionViewModel>(relaxed = true) {
+                every { conectado } returns MutableStateFlow(true)
+                every { servidor } returns MutableStateFlow(true)
+            },
+            mockk<SaldoAFavorDelReembolsoViewModel>(relaxed = true) {
+                every { storeCreditOnly } returns MutableStateFlow(false)
+                every { storeCreditAvailable } returns MutableStateFlow(false)
+                every { cliente } returns MutableStateFlow(null)
+                every { guardando } returns MutableStateFlow(false)
+                every { mensaje } returns MutableStateFlow(null)
+            },
+        )
+        val puestos = ViewModelProvider(it, object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = deLaHoja.first(modelClass::isInstance) as T
+        })
+        puestos[ConexionDeDevolucionViewModel::class.java]
+        puestos[SaldoAFavorDelReembolsoViewModel::class.java]
+    }
+
     private fun pintar() {
-        rule.setContent { GestionDeCuentaDeTarjetas(orden, onActualizada = { actualizadas++ }, viewModel = vm) }
+        rule.setContent {
+            CompositionLocalProvider(LocalViewModelStoreOwner provides dueno) {
+                GestionDeCuentaDeTarjetas(orden, onActualizada = { actualizadas++ }, viewModel = vm)
+            }
+        }
         rule.waitForIdle()
     }
     private fun enPantalla(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and !hasAnyAncestor(isDialog()))
@@ -102,6 +138,11 @@ class CuentaDeTarjetasConPinPantallaTest {
         enVentana(texto).performClick()
         rule.waitForIdle()
     }
+    private fun cerrarVentana() {
+        rule.onNode(hasContentDescription("Cerrar")).performClick()
+        rule.waitForIdle()
+    }
+    private fun hojaDeReembolso() = rule.onNode(hasText("Emitir reembolso"))
 
     @Test fun `cancelar con PIN - la ventana se cierra, «Liberar» queda listo y el reembolso sigue pidiendo su permiso`() {
         pintar()
@@ -133,10 +174,11 @@ class CuentaDeTarjetasConPinPantallaTest {
     @Test fun `sin la fecha de la cancelación «Liberar» se apaga y «Volver a consultar la cuenta» la trae`() {
         pintar()
         enPantalla(CANCELAR_VENTA).performClick()
-        // La cancelación entra y su relectura falla sin decir por qué: no hay ningún aviso que pintar.
+        // La cancelación entra y su relectura falla sin decir por qué: la página lo dice de todos modos.
         alLeer = { Respuesta.Rechazo(FalloDeTarjeta(500, null, null, null, null)) }
         tocarEnVentana(CANCELAR_VENTA)
         rule.onNode(isDialog()).assertDoesNotExist()
+        rule.onNode(hasText("No se pudo consultar la cuenta. Reintenta.")).assertExists()
         enPantalla(LIBERAR).assertIsNotEnabled()
         alLeer = { null }
         enPantalla(VOLVER_A_CONSULTAR_CUENTA).performClick()
@@ -162,6 +204,15 @@ class CuentaDeTarjetasConPinPantallaTest {
     @Test fun `puede reembolsar y otra caja ya devolvió - la hoja de reembolso no se abre`() =
         cancelaYNoSeAbreElReembolso { cancelacion = Cancelacion(false, "ALREADY_CANCELLED", "Esta venta de tarjetas ya se canceló."); null }
 
+    @Test fun `puede reembolsar y se cancela con la ventana abierta - la hoja de reembolso se abre sola`() {
+        puedeReembolsar = true
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        tocarEnVentana(CANCELAR_VENTA)
+        assertEquals(1, actualizadas)
+        hojaDeReembolso().assertExists()
+    }
+
     // Como «Regresar el saldo» (4e-2): un botón prendido que no hace nada no se queda en la pantalla.
     @Test fun `apagan el PIN con la ventana abierta - su botón se apaga y «Cancelar venta» se va`() {
         pintar()
@@ -179,8 +230,7 @@ class CuentaDeTarjetasConPinPantallaTest {
         val lectura = CompletableDeferred<Unit>()
         alLeer = { lectura.await(); null }
         tocarEnVentana(CANCELAR_VENTA)
-        rule.onNode(hasContentDescription("Cerrar")).performClick()
-        rule.waitForIdle()
+        cerrarVentana()
         rule.onNode(isDialog()).assertDoesNotExist()
         lectura.complete(Unit)
         rule.waitForIdle()
@@ -195,8 +245,7 @@ class CuentaDeTarjetasConPinPantallaTest {
         pintar()
         enPantalla(CANCELAR_VENTA).performClick()
         tocarEnVentana(CANCELAR_VENTA)
-        rule.onNode(hasContentDescription("Cerrar")).performClick()
-        rule.waitForIdle()
+        cerrarVentana()
         rule.onNode(isDialog()).assertDoesNotExist()
         enCamino.complete(Unit)
         rule.waitForIdle()
@@ -211,20 +260,74 @@ class CuentaDeTarjetasConPinPantallaTest {
     @Test fun `cierran la ventana con la petición en camino y la respuesta se pierde - la página se vuelve a leer`() =
         cierraEnCamino { cancelacion = enCurso; Respuesta.SinRespuesta }
 
-    @Test fun `la ventana de «Liberar» no repite el aviso de la página, y el suyo se ve aunque sea el mismo`() {
-        val perdida = "No se pudo comprobar la liberación. Reintenta con esta misma ventana."
-        cancelacion = enCurso
+    // La que cerró pudo abrir otra ventana de la venta («Cambiar destino»): la hoja le caería encima. La página ya trae su botón.
+    @Test fun `puede reembolsar y cerró la ventana antes de la respuesta - la hoja de reembolso no se abre sola`() {
+        puedeReembolsar = true
+        cierraEnCamino { null }
+        hojaDeReembolso().assertDoesNotExist()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertIsEnabled()
+    }
+
+    @Test fun `la respuesta se pierde y cierran la ventana con la X - se vuelven a leer la cuenta y la venta`() {
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        cerrarVentana()
+        assertEquals("De esa ventana no salió nada", 0, actualizadas)
+        alMandar = { cancelacion = enCurso; Respuesta.SinRespuesta }
+        enPantalla(CANCELAR_VENTA).performClick()
+        tocarEnVentana(CANCELAR_VENTA)
+        avisoEnVentana("No se pudo comprobar la cancelación. Reintenta con esta misma ventana.").assertExists()
+        assertEquals("Con la ventana abierta se reintenta en ella", 0, actualizadas)
+        cerrarVentana()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        assertEquals("La pantalla de la venta se vuelve a leer", 1, actualizadas)
+        rule.onNode(hasText("Reintenta con esta misma ventana", substring = true)).assertDoesNotExist()
+        rule.onNode(hasText(DEVUELVE_COMPLETO)).assertExists()
+        enPantalla(CANCELAR_VENTA).assertDoesNotExist()
+        enPantalla(LIBERAR).assertIsEnabled()
+    }
+
+    @Test fun `se pierden la respuesta y la relectura - no se ofrece nada y queda «Volver a consultar la cuenta»`() {
         alMandar = { Respuesta.SinRespuesta }
         pintar()
-        // La página dice primero lo de la cuenta y después lo que quedó de la ventana anterior.
-        for (enLaPagina in listOf(DEVUELVE_COMPLETO, perdida)) {
+        enPantalla(CANCELAR_VENTA).performClick()
+        tocarEnVentana(CANCELAR_VENTA)
+        alLeer = { Respuesta.Rechazo(FalloDeTarjeta(404, null, null, null, null)) }
+        cerrarVentana()
+        enPantalla(CANCELAR_VENTA).assertDoesNotExist()
+        enPantalla(LIBERAR).assertDoesNotExist()
+        alLeer = { null }
+        enPantalla(VOLVER_A_CONSULTAR_CUENTA).performClick()
+        rule.waitForIdle()
+        enPantalla(CANCELAR_VENTA).assertIsEnabled()
+    }
+
+    @Test fun `vuelve a entrar la misma persona y la relectura falla - el botón de la ventana de «Liberar» se apaga`() {
+        cancelacion = enCurso
+        pintar()
+        enPantalla(LIBERAR).performClick()
+        casilla().performClick()
+        enVentana(LIBERAR).assertIsEnabled()
+        alMandar = { sesion++; alLeer = { Respuesta.SinRespuesta }; Respuesta.SinRespuesta }
+        tocarEnVentana(LIBERAR)
+        enVentana(LIBERAR).assertIsNotEnabled()
+    }
+
+    @Test fun `la ventana de «Liberar» no repite el aviso de la página, y el suyo se ve aunque sea el mismo`() {
+        val perdida = "No se pudo comprobar la liberación. Reintenta con esta misma ventana."
+        val rechazada = "Esta venta no se puede liberar ahora."
+        cancelacion = enCurso
+        pintar()
+        // La página dice lo de la cuenta, también tras una respuesta perdida (al cerrar se relee), y lo que contestó el SERVIDOR al rechazar.
+        for ((enLaPagina, enSuVentana) in listOf(DEVUELVE_COMPLETO to perdida, DEVUELVE_COMPLETO to rechazada, rechazada to rechazada)) {
+            alMandar = { if (enSuVentana == perdida) Respuesta.SinRespuesta else Respuesta.Rechazo(FalloDeTarjeta(422, "OTRO", rechazada, null, null)) }
             rule.onNode(hasText(enLaPagina)).assertExists()
             enPantalla(LIBERAR).performClick()
             avisoEnVentana(enLaPagina).assertDoesNotExist()
             casilla().performClick()
-            repeat(2) { tocarEnVentana(LIBERAR); avisoEnVentana(perdida).assertExists() }
-            rule.onNode(hasContentDescription("Cerrar")).performClick()
-            rule.waitForIdle()
+            repeat(2) { tocarEnVentana(LIBERAR); avisoEnVentana(enSuVentana).assertExists() }
+            cerrarVentana()
+            rule.onNode(hasText(perdida)).assertDoesNotExist()
         }
     }
 }

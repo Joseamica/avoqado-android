@@ -65,7 +65,10 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     private var generacion = 0L
     private var contexto: Contexto? = null
     /** Una ventana es UNA operación: su llave y, al liberar, la cancelación que se revisó. */
-    private data class Ventana(val liberar: Boolean, val operationKey: String, val desde: String?)
+    private data class Ventana(val liberar: Boolean, val operationKey: String, val desde: String?) {
+        /** Algo salió de ella y no se sabe si se hizo. */
+        var enDuda = false
+    }
     private var dialogo: Ventana? = null
     private var dialogoTerminado = false
     fun vigente(): Boolean = contexto?.let(::vigente) == true
@@ -76,7 +79,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     private val ofrece: Boolean get() = vigente() && roles.canReadGiftCards && (roles.canManageGiftCards || pin.prendido())
     val muestraCancelar: Boolean get() = ofrece && valor.value?.cancel?.allowed == true
     val muestraLiberar: Boolean get() = ofrece && valor.value?.cancel?.reason == "IN_PROGRESS"
-    /** La ventana ya no sirve: se hizo, la cancelación cambió, o la cerraron y su respuesta se perdió. La pantalla la cierra con esto. */
+    /** La ventana ya no sirve: se hizo, hubo un 409, o la cerraron y su respuesta se perdió. La pantalla la cierra con esto. */
     val ventanaTerminada: Boolean get() = dialogoTerminado
     val confirmacion: String? get() = valor.value?.let {
         TextosDeTarjetas.cancelarVentaConfirmacion(it.orderNumber,it.sobres.size,it.sobres.sumOf { s -> s.monto.aCentavos() })
@@ -104,7 +107,6 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             avisoValor.value=TextosDeTarjetas.SIN_PERMISO_CONSULTAR
             return terminado()
         }
-        if (!enLinea()) return terminado()
         return operar(c) { leerCuenta(c) }
     }
     private fun operar(c: Contexto, accion: suspend () -> Unit): Job {
@@ -117,26 +119,26 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             } finally { if (contexto == c) ocupacion.value=false }
         }
     }
+    /** Permisos 4e-3 (hz:1c2e2347:D7): la página sólo ofrece lo que acaba de leer: lo de antes se olvida al empezar. */
     private suspend fun leerCuenta(c: Contexto) {
-        // Permisos 4e-3 (hz:1c2e2347:D7): sin releer nadie confirma que la cancelación siga en curso: no se ofrece devolver nada.
-        if (!enLinea()) { pagos.value=emptyList();return }
+        valor.value=valor.value?.let { it.copy(cancel=it.cancel.copy(allowed=false,desde=null)) }
+        pagos.value=emptyList()
+        if (!enLinea()) return
         val r = repo.cuenta(c.venue,c.orden)
         if (!vigente(c)) return
         when (r) {
             is Respuesta.Ok -> {
-                if (r.valor.orderId != c.orden) { valor.value=null;pagos.value=emptyList();avisoValor.value=TextosDeTarjetas.CUENTA_NO_ENCONTRADA;return }
+                if (r.valor.orderId != c.orden) { valor.value=null;avisoValor.value=TextosDeTarjetas.CUENTA_NO_ENCONTRADA;return }
                 valor.value=r.valor
-                pagos.value=emptyList()
                 avisoValor.value=r.valor.cancel.message
                 if (muestraLiberar) prepararDevoluciones(c)
             }
-            is Respuesta.Rechazo -> { pagos.value=emptyList();avisoValor.value=r.fallo.message }
-            Respuesta.SinRespuesta -> { pagos.value=emptyList();avisoValor.value="No se pudo consultar la cuenta. Reintenta." }
+            // Sin aviso, la pantalla no enseña «Volver a consultar la cuenta».
+            else -> avisoValor.value=(r as? Respuesta.Rechazo)?.fallo?.message?.ifBlank { null } ?: "No se pudo consultar la cuenta. Reintenta."
         }
     }
     private suspend fun prepararDevoluciones(c: Contexto) {
         avisoValor.value=TextosDeTarjetas.DEVUELVE_COMPLETO
-        pagos.value=emptyList()
         if (!enLinea()) return
         // D22: `fetchOrderDetail` lanza si no se pudo saber; aquí sigue contando como no tener los cobros.
         val detalle=try { ordenes.fetchOrderDetail(c.orden) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
@@ -159,8 +161,15 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         dialogo=Ventana(liberar,UUID.randomUUID().toString(),desde)
         dialogoTerminado=false;avisoDeVentanaValor.value=null
     }
-    // `dialogoTerminado` se queda: si cierran la ventana antes de que termine, la pantalla igual tiene que enterarse.
-    fun cerrarDialogo() { dialogo=null }
+    /**
+     * Permisos 4e-3 (hz:1c2e2347:D7): si no se sabe si se hizo lo que salió de la ventana, la cuenta se relee y devuelve ese trabajo.
+     * Con la petición en camino no: la atiende su respuesta, y `dialogoTerminado` se queda para que la pantalla se entere.
+     */
+    fun cerrarDialogo(): Job? {
+        val enDuda=dialogo?.enDuda == true
+        dialogo=null
+        return if (enDuda && !ocupacion.value) refrescar() else null
+    }
     /** Lo dice la ventana, y la página cuando la cierren. */
     private fun avisarEnVentana(texto: String?) { avisoValor.value=texto;avisoDeVentanaValor.value=texto }
     private fun rechazo(fallo: FalloDeTarjeta, conPin: Boolean) {
@@ -171,18 +180,14 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             else -> null
         })
     }
-    /**
-     * Permisos 4e-3 (hz:1c2e2347:D7): esa ventana ya no sirve y la cuenta se relee. La fecha que se revisó se olvida ANTES: si no se puede
-     * releer, «Liberar» espera a «Volver a consultar la cuenta».
-     */
-    private suspend fun terminarVentana(c: Contexto) {
+    /** Permisos 4e-3 (hz:1c2e2347:D7): esa ventana ya no sirve y la cuenta se relee; [texto] va al final porque releer lo pisa. */
+    private suspend fun terminarVentana(c: Contexto, texto: String? = null) {
         dialogoTerminado=true
-        valor.value=valor.value?.let { it.copy(cancel=it.cancel.copy(desde=null)) }
-        pagos.value=emptyList()
         leerCuenta(c)
+        if (texto != null && vigente(c)) avisoValor.value=texto
     }
-    /** Con la ventana abierta se reintenta en ella; si ya la cerraron, la cuenta releída dice si se hizo. */
-    private suspend fun sinRespuesta(c: Contexto, d: Ventana, texto: String) { if (dialogo == d) avisarEnVentana(texto) else terminarVentana(c) }
+    /** Con la ventana abierta se reintenta en ella, y sólo ella lo dice; si ya la cerraron, la cuenta releída dice si se hizo. */
+    private suspend fun sinRespuesta(c: Contexto, d: Ventana, texto: String) { if (dialogo == d) avisoDeVentanaValor.value=texto else terminarVentana(c) }
     /**
      * Permisos 4e-3 (hz:1c2e2347:D7): manda lo de la ventana [d], con el PIN del gerente si a quien toca le falta el permiso; con él, sin
      * token y como siempre. null = no salió nada, o la respuesta ya no es de esta persona, sucursal o venta.
@@ -200,14 +205,19 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         }
         // Mientras el gerente tecleaba pudieron cerrar la ventana o abrir otra venta: lo autorizado era para ésta.
         if (!vigente(c) || dialogo != d) return null
+        d.enDuda=true
         val r=enviar(token,sello.takeIf { token != null })
         // Entró o salió alguien con la petición en camino: su respuesta no se pinta y sus PIN se tiran. Si volvió la misma persona, se relee.
         if (token != null && pin.sello() != sello) { pin.olvidarTodo();if (vigente(c)) leerCuenta(c);return null }
         // Una respuesta definitiva gasta el PIN; el 429 frena antes de gastarlo y sin respuesta se queda para reintentar en esta ventana.
-        if (r is Respuesta.Ok || r is Respuesta.Rechazo && r.fallo.http != 429) pin.olvidar(llave)
+        if (r is Respuesta.Ok || r is Respuesta.Rechazo && r.fallo.http != 429) { pin.olvidar(llave);d.enDuda=false }
         // Codex código 4e-3 r1 #1: que ya hayan cerrado la ventana no tira la respuesta: el SERVIDOR ya contestó.
         if (!vigente(c)) return null
-        if (r is Respuesta.Rechazo) rechazo(r.fallo,conPin=token != null)
+        if (r is Respuesta.Rechazo) {
+            rechazo(r.fallo,conPin=token != null)
+            // 409: la cuenta ya no es la que enseña la ventana (otra caja la canceló, la devolvió, la liberó…).
+            if (r.fallo.http == 409) terminarVentana(c,r.fallo.message)
+        }
         return r
     }
     fun confirmarCancelacion(): Job? {
@@ -235,22 +245,16 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         val d=dialogo?.takeIf { it.liberar } ?: return null
         exitoValor.value=null
         return operar(c) {
-            when (val r=autorizarYEnviar(c,d) { token,sello -> repo.liberarCancelacion(c.venue,c.orden,d.operationKey,d.desde,token,sello) }) {
+            when (autorizarYEnviar(c,d) { token,sello -> repo.liberarCancelacion(c.venue,c.orden,d.operationKey,d.desde,token,sello) }) {
                 is Respuesta.Ok -> { terminarVentana(c);if (vigente(c)) exitoValor.value="Cancelación liberada" }
-                // Permisos 4e-3 (hz:1c2e2347:D7): otra caja ya resolvió la cancelación que se revisaba (la devolvió, o la liberó y empezó
-                // otra). El aviso va al final porque releer lo pisa.
-                is Respuesta.Rechazo -> if (r.fallo.code in setOf("GIFT_CARD_CANCEL_CHANGED","GIFT_CARD_BLOCKED","GIFT_CARD_SALE_ALREADY_CANCELLED")) {
-                    terminarVentana(c)
-                    if (vigente(c)) avisoValor.value=r.fallo.message
-                }
                 Respuesta.SinRespuesta -> sinRespuesta(c,d,"No se pudo comprobar la liberación. Reintenta con esta misma ventana.")
-                null -> Unit
+                is Respuesta.Rechazo, null -> Unit
             }
         }
     }
     fun consumirExito() { exitoValor.value=null }
     fun cerrar() {
-        generacion++;contexto=null;cerrarDialogo()
+        generacion++;contexto=null;dialogo=null
         valor.value=null;pagos.value=emptyList();avisoValor.value=null
         exitoValor.value=null;ocupacion.value=false
     }
