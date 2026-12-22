@@ -420,7 +420,6 @@ class ReservasSoloConInternetTest {
         assertEquals(ReservationStatus.CONFIRMED, e.current?.status)
     }
 
-    /** Sin esto, la segunda llegada repetiría la llave de la primera y el SERVIDOR contestaría la respuesta vieja sin registrarla. */
     @Test
     fun `P1 llegada sin respuesta, se deshace y vuelve a llegar - la segunda llegada lleva otra llave`() = runTest {
         conRed()
