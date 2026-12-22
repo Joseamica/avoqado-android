@@ -21,7 +21,7 @@ import java.sql.SQLException
  * candados de la cola, que viven en el SQL: quién puede reclamar una fila, quién puede escribir
  * su desenlace, y que nada terminal se reabra.
  *
- * La tabla se crea con [PendingWasteSql.CREAR_TABLA], la MISMA cadena que corre la migración.
+ * La tabla se crea con [PendingWasteSql.CREAR_TABLA], la que Room espera hoy (la vigila `WasteMigracionTest`).
  */
 class PendingWasteSqlTest {
 
