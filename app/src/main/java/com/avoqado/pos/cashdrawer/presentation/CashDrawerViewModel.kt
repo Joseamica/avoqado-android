@@ -1,5 +1,9 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -77,6 +81,8 @@ enum class CashDrawerSection(val label: String) {
     CURRENT("Caja actual"),
     HISTORY("Historial"),
 }
+
+private const val CADA_CUANTO_SE_PONE_AL_DIA_MS = 30_000L
 
 @HiltViewModel
 class CashDrawerViewModel @Inject constructor(
@@ -362,7 +368,8 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    private suspend fun releerSinTronar() {
+    /** Sólo lo guardado en el aparato, sin red. */
+    suspend fun releerSinTronar() {
         runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
     }
 
@@ -407,6 +414,50 @@ class CashDrawerViewModel @Inject constructor(
             loadCurrentSession()
         }
     }
+
+    /** Cuántas hojas y cortes hay abiertos. Con uno a la vista la caja no cambia debajo de quien captura o lee. */
+    private var pausas = 0
+
+    fun pausarAlDia() { pausas++ }
+
+    fun seguirDespuesDeLaPausa() { pausas-- }
+
+
+    /** Cambia cuando muere el proceso: una captura restaurada de OTRO ViewModel no sabe de qué caja era. */
+    val instancia: String = java.util.UUID.randomUUID().toString()
+
+    /**
+     * hz:fb02e3e1:D1: con «Caja» a la vista, lo que cobra otro aparato no se veía hasta salir y entrar. Pregunta cada 30 s y al
+     * volver la conexión. No pregunta mientras hay algo abierto, un aviso sin leer o algo por subir: preguntar reenvía la cola
+     * ([CashDrawerRepository.syncFromApi]) y un retiro se quedaría esperando detrás.
+     */
+    suspend fun seguirAlDia() {
+        var volvioLaRed = false
+        combine(conectividad.isConnected, conectividad.isServerReachable) { red, servidor -> red && servidor }
+            .distinctUntilChanged()
+            .collectLatest { enLinea ->
+                if (!enLinea) {
+                    volvioLaRed = true
+                    return@collectLatest
+                }
+                while (true) {
+                    if (!volvioLaRed) delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
+                    volvioLaRed = false
+                    if (!puedePonerseAlDia()) continue
+                    // En viewModelScope: salir de la pantalla corta la espera, nunca la lectura a medias.
+                    viewModelScope.launch {
+                        sincronizar()
+                        releerSinTronar()
+                    }.join()
+                }
+            }
+    }
+
+    /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
+    fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
+        _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
+        printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon &&
+        conectividad.isConnected.value && conectividad.isServerReachable.value
 
     // MARK: - Navigation
 
