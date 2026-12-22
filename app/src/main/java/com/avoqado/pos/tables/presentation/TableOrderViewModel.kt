@@ -24,7 +24,6 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
 import com.avoqado.pos.pos.data.model.catalogAtMasNueva
-import com.avoqado.pos.pos.data.model.esAvisoDeCambioDePrecio
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
@@ -716,8 +715,6 @@ class TableOrderViewModel @Inject constructor(
                     }
                     if (!ack.isAcked) return@collect
                     rondasConfirmadas += ack.id
-                    val cambios = cambiosDePrecioDelAcuse(result)
-                    val avisoDePrecio = avisoDeLoCobrado(_queued.value, cambios) // antes: la cuenta aparte los quita de la vista
                     cuentaAparteDelAcuse(ack.id, result, session)
                     if (localRef != null && ackOrder != null) {
                         tableSession.promoteProvisional(vId, localRef, ackOrder,
@@ -726,8 +723,7 @@ class TableOrderViewModel @Inject constructor(
                         if (tableSession.contextoActual() != contextoDeSesion || venueId != vId) return@collect
                         restoreDraft(vId, tableSession.current() ?: session, force = true)
                     }
-                    corregirPrecios(ack.id, cambios)
-                    avisoDePrecio?.let { showMessage(listOfNotNull(rondasEnCuentaAparte[ack.id]?.let(::textoDeCuentaAparte), it).joinToString("\n")) }
+                    aplicarPreciosCobrados(ack.id, cambiosDePrecioDelAcuse(result))
                     // The ack triggers a refresh; only matching lines in the full check retire the local amount.
                     loadCheck()
                     // 27c (11-nov): «cambios sin sincronizar» se quedaba junto a «Pagar $90.00» ya sincronizado. Se quita ESE aviso
@@ -811,6 +807,14 @@ class TableOrderViewModel @Inject constructor(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    /**
+     * «Café bajó de precio: ahora cuesta $15.00.»: lo que el SERVIDOR cobró distinto de lo que mostró la tableta. Va aparte de
+     * [actionMessage] porque llega solo: espera a que se quite el que se está leyendo, y dos rondas confirmadas juntas se suman.
+     */
+    private val _avisoDePrecio = MutableStateFlow<String?>(null)
+    val avisoDePrecio: StateFlow<String?> = _avisoDePrecio.asStateFlow()
+    fun descartarAvisoDePrecio() { _avisoDePrecio.value = null }
+
     private val venueId: String? get() = secureStorage.venueId
 
     companion object {
@@ -893,7 +897,7 @@ class TableOrderViewModel @Inject constructor(
          * en el 1.6 s de siempre no se alcanza a leer. Ése se queda 5 s; los demás éxitos, como siempre.
          */
         fun duracionDelAvisoDeExito(mensaje: String): Long =
-            if (com.avoqado.pos.tables.domain.esAvisoDeDescuentosQuitados(mensaje) || esAvisoDeCambioDePrecio(mensaje)) AVISO_DE_DESCUENTOS_QUITADOS_MS else 1_600L
+            if (com.avoqado.pos.tables.domain.esAvisoDeDescuentosQuitados(mensaje)) AVISO_DE_DESCUENTOS_QUITADOS_MS else 1_600L
         const val AVISO_DE_DESCUENTOS_QUITADOS_MS = 5_000L
 
         /**
@@ -901,8 +905,7 @@ class TableOrderViewModel @Inject constructor(
          * cuenta. Los demás (la comanda que no salió, un rechazo) se leen antes de seguir, como siempre (Codex r10).
          */
         fun dejaSeguirLaPistola(mensaje: String): Boolean = mensaje.startsWith("⚠️ \"") && mensaje.endsWith(AVISO_DE_AGOTADO) ||
-            mensaje.startsWith(RONDA_ENVIADA) || mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION ||
-            esAvisoDeCambioDePrecio(mensaje) // el de la cola llega solo, a media captura
+            mensaje.startsWith(RONDA_ENVIADA) || mensaje.startsWith(COMANDA_REGISTRADA) || mensaje == MENSAJE_RONDA_SIN_CONEXION
         const val AVISO_DE_AGOTADO = "marcaba 0 — se agregó, revisa tus existencias"
         const val RONDA_ENVIADA = "Ronda enviada a cocina — "
         const val COMANDA_REGISTRADA = "Comanda registrada — "
@@ -1544,15 +1547,12 @@ class TableOrderViewModel @Inject constructor(
                 // Saved — hand control back IMMEDIATELY; printing and the floor refresh are slow network hops.
                 tableSession.updateVersion(desenlace.valor.version)
                 rondasConfirmadas += roundKey
-                val enviadas = com.avoqado.pos.tables.data.stampTableRoundLines(lines, roundKey)
-                val cambios = desenlace.valor.priceChanges
-                _queued.value += enviadas
+                _queued.value += com.avoqado.pos.tables.data.stampTableRoundLines(lines, roundKey)
                 sacarDePendientes(lines) // D16: ya está en el servidor, aunque el disco no deje guardar
-                corregirPrecios(roundKey, cambios)
+                aplicarPreciosCobrados(roundKey, desenlace.valor.priceChanges)
                 _isSending.value = false
-                val enviada = if (lines.any { it.item.serviceCourse?.preparationVersion == 1 })
-                    "$COMANDA_REGISTRADA${session.etiqueta}" else "$RONDA_ENVIADA${session.etiqueta}"
-                onDone(true, listOfNotNull(enviada, avisoDeLoCobrado(enviadas, cambios)).joinToString("\n"))
+                onDone(true, if (lines.any { it.item.serviceCourse?.preparationVersion == 1 })
+                    "$COMANDA_REGISTRADA${session.etiqueta}" else "$RONDA_ENVIADA${session.etiqueta}")
                 loadCheck()
                 printRoundComandas(vId, session, lines, refreshFloor = true, servidorLaTiene = true, roundKey = roundKey)
             }
@@ -2761,26 +2761,25 @@ class TableOrderViewModel @Inject constructor(
     private val rondasEnCuentaAparte = java.util.concurrent.ConcurrentHashMap<String, String>()
 
     /**
-     * Lo que el SERVIDOR cobró distinto de lo mostrado pasa a la cuenta que se ve y al borrador, de donde sale el saldo con que se cobra
-     * sin internet: si la red se cae antes de releer la cuenta, se ve y se cobra lo mismo. Si el disco no deja, lo arregla la relectura.
+     * Lo que el SERVIDOR cobró distinto de lo que mostró la tableta: se dice, y pasa al borrador —de donde sale el saldo con que se cobra
+     * sin internet— y a la cuenta que se ve. Primero el disco: si no deja, las dos se quedan como estaban hasta releer la cuenta, y nunca se
+     * ve un precio y se cobra otro.
      */
-    private fun corregirPrecios(roundKey: String, cambios: List<CambioDePrecio>) {
+    private fun aplicarPreciosCobrados(roundKey: String, cambios: List<CambioDePrecio>) {
         if (cambios.isEmpty()) return
+        _avisoDePrecio.value = listOfNotNull(_avisoDePrecio.value, avisoDeCambioDePrecio(cambios)).joinToString("\n")
+        draftRounds[roundKey]?.let { ronda ->
+            val sellada = com.avoqado.pos.tables.data.stampTableRoundLines(ronda, roundKey)
+            val corregidas = draftRounds + (roundKey to com.avoqado.pos.tables.data.conPreciosCobrados(sellada, cambios))
+            try { persistDraft(rounds = corregidas) } catch (_: Exception) { return }
+            draftRounds = corregidas
+        }
         _queued.value = com.avoqado.pos.tables.data.conPreciosCobrados(_queued.value, cambios)
-        val ronda = com.avoqado.pos.tables.data.stampTableRoundLines(draftRounds[roundKey] ?: return, roundKey)
-        val corregidas = draftRounds + (roundKey to com.avoqado.pos.tables.data.conPreciosCobrados(ronda, cambios))
-        try { persistDraft(rounds = corregidas); draftRounds = corregidas } catch (_: Exception) { }
     }
 
     private fun cambiosDePrecioDelAcuse(result: kotlinx.serialization.json.JsonObject): List<CambioDePrecio> = runCatching {
         wireJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(CambioDePrecio.serializer()), result.getValue("priceChanges"))
     }.getOrDefault(emptyList())
-
-    /** Lo que el SERVIDOR cobró distinto de lo que mostró la tableta, en palabras; null = nada. Una cortesía no se cobra: no se anuncia. */
-    private fun avisoDeLoCobrado(lines: List<PendingLine>, cambios: List<CambioDePrecio>): String? {
-        val cobrados = lines.filterNot { it.item.isCortesia }.mapNotNull { it.externalId }.toSet()
-        return cambios.filter { it.externalId in cobrados }.ifEmpty { null }?.let { avisoDeCambioDePrecio(it) }
-    }
 
     private fun cuentaAparteDelAcuse(llave: String, result: kotlinx.serialization.json.JsonObject, session: TableSession.Active) {
         val aparte = result["cuentaAparte"] as? kotlinx.serialization.json.JsonObject ?: return

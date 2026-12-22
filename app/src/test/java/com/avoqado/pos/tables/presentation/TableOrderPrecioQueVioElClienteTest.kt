@@ -44,8 +44,6 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
-import kotlinx.serialization.json.putJsonArray
-import kotlinx.serialization.json.addJsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -160,14 +158,13 @@ class TableOrderPrecioQueVioElClienteTest {
     }
 
     @Test
-    fun `lo que no es del catalogo viaja como siempre, y un extra con dos precios en el renglon no se manda`() {
+    fun `lo que no es un producto viaja como siempre, y un extra con dos precios en el renglon no se manda`() {
         val libre = CartItem(type = CartItemType.CustomAmount, name = "Pan", unitPrice = 3000, catalogAt = LAS_6)
-        val sinHora = CartItem(type = CartItemType.ProductItem("cafe"), name = "Café", unitPrice = 1500, selectedModifiers = listOf(avena(1500)))
         val combo = CartItem(type = CartItemType.ProductItem("cafe"), name = "Café", unitPrice = 4950, catalogAt = LAS_6,
             promotionInstanceId = "i", promotionId = "p", promotionGroupId = "g", promotionOptionId = "o")
         // Como Retrofit: los nulos viajan explícitos, menos estas llaves.
         val comoRetrofit = Json { encodeDefaults = true }
-        buildTableRoundRequests(listOf(libre, sinHora, combo)).forEach { r ->
+        buildTableRoundRequests(listOf(libre, combo)).forEach { r ->
             assertTrue(comoRetrofit.encodeToJsonElement(r).jsonObject.keys.none { it in setOf("displayedUnitPrice", "displayedModifierPrices", "catalogAt") })
         }
 
@@ -177,6 +174,10 @@ class TableOrderPrecioQueVioElClienteTest {
         // El SERVIDOR sólo sabe un precio por extra: con dos distintos cobraría uno en las dos veces.
         assertNull(extras(1500, 2000).displayedModifierPrices)
         assertEquals("el producto sí va", 1500, extras(1500, 2000).displayedUnitPrice)
+
+        // Sin la hora del catálogo no se puede respetar, pero el SERVIDOR sabe qué se mostró: cobra lo de hoy y lo dice.
+        val sinHora = CartItem(type = CartItemType.ProductItem("cafe"), name = "Café", unitPrice = 1500, selectedModifiers = listOf(avena(1500)))
+        assertEquals(Triple(1500, null, null), preciosDe(comoRetrofit.encodeToJsonElement(buildTableRoundRequests(listOf(sinHora)).single()).jsonObject))
     }
 
     @Test
@@ -199,61 +200,89 @@ class TableOrderPrecioQueVioElClienteTest {
         val vm = vm(borrador())
         vm.addProductWithModifiers(cafe(20.0, LAS_6), 2, listOf(avena(2000)), null)
 
-        var aviso = ""
-        vm.sendRound { _, texto -> aviso = texto }
+        vm.sendRound()
         advanceUntilIdle()
 
-        assertEquals(
-            "Ronda enviada a cocina — Mesa 5\nCafé bajó de precio: ahora cuesta $15.00.\nUn extra de Café bajó de precio: ahora cuesta $15.00.",
-            aviso,
-        )
+        assertEquals("Ronda enviada a cocina — Mesa 5", vm.actionMessage.value)
+        assertEquals("Café bajó de precio: ahora cuesta $15.00.\nUn extra de Café bajó de precio: ahora cuesta $15.00.", vm.avisoDePrecio.value)
         assertEquals(6000, vm.queued.value.sumOf { it.item.totalPrice })
         assertEquals("y sin internet se cobra lo mismo que se ve", 6000, guardado().totalPrice)
-        assertEquals("se alcanza a leer", 5_000L, TableOrderViewModel.duracionDelAvisoDeExito(aviso))
-        assertEquals("y no le quita la pistola a la cuenta", true, TableOrderViewModel.dejaSeguirLaPistola(aviso))
-        assertEquals("sin cambios, lo de siempre", 1_600L, TableOrderViewModel.duracionDelAvisoDeExito("Ronda enviada a cocina — Mesa 5"))
     }
 
     @Test
-    fun `de una cortesia no se anuncia precio, de lo demas si`() = runTest {
-        cambios = { llave -> listOf(bajo(llave), bajo(llave!!.removeSuffix("0") + "1").copy(productId = "te", productName = "Té")) }
-        val vm = vm()
-        vm.addProductWithModifiers(cafe(20.0, LAS_6), 1, emptyList(), null, isCortesia = true, cortesiaReason = "Cumpleaños")
+    fun `si el disco no deja corregir, lo que se ve y lo que se cobra sin internet siguen siendo iguales`() = runTest {
+        fun carpetas() = carpeta.root.walkTopDown().filter { it.isDirectory }.toList()
+        cambios = { llave -> carpetas().forEach { it.setWritable(false) }; listOf(bajo(llave)) }
+        val vm = vm(borrador())
         vm.addProductWithModifiers(cafe(20.0, LAS_6), 1, emptyList(), null)
 
-        var aviso = ""
-        vm.sendRound { _, texto -> aviso = texto }
-        advanceUntilIdle()
+        try { vm.sendRound(); advanceUntilIdle() } finally { carpetas().forEach { it.setWritable(true) } }
 
-        assertEquals("Ronda enviada a cocina — Mesa 5\nTé bajó de precio: ahora cuesta $15.00.", aviso)
+        assertEquals(listOf(2000, 2000), listOf(vm.queued.value.single().item.totalPrice, guardado().totalPrice))
+        assertEquals("y el aviso sale", "Café bajó de precio: ahora cuesta $15.00.", vm.avisoDePrecio.value)
     }
+
+    /** Toma sin red una ronda de [producto] a $20 y devuelve su llave. */
+    private fun kotlinx.coroutines.test.TestScope.rondaSinRed(vm: TableOrderViewModel, producto: Product = cafe(20.0, LAS_6)): String {
+        coEvery { repository.addRound(any(), any(), any(), any()) } returns Result.failure(IOException("sin red"))
+        vm.addProductWithModifiers(producto, 1, emptyList(), null)
+        vm.sendRound()
+        advanceUntilIdle()
+        return vm.queued.value.last().externalId!!
+    }
+
+    /** El acuse de esa ronda: el SERVIDOR cobró $15. */
+    private suspend fun confirmar(llave: String, cambio: CambioDePrecio = bajo(llave)) = acuses.emit(
+        SyncAck(llave.split(":")[1], "ACKED", result = buildJsonObject {
+            put("orderId", "o1")
+            put("priceChanges", Json.encodeToJsonElement(listOf(cambio)))
+        }),
+    )
 
     @Test
     fun `la ronda que subio por la cola dice al confirmarse lo que se cobro distinto`() = runTest {
         val vm = vm(borrador())
-        coEvery { repository.addRound(any(), any(), any(), any()) } returns Result.failure(IOException("sin red"))
-        vm.addProductWithModifiers(cafe(20.0, LAS_6), 1, emptyList(), null)
-        vm.sendRound()
-        advanceUntilIdle()
-        val llave = vm.queued.value.single().externalId!!
+        val llave = rondaSinRed(vm)
 
-        acuses.emit(SyncAck(llave.split(":")[1], "ACKED", result = buildJsonObject {
-            put("orderId", "o1")
-            putJsonArray("priceChanges") {
-                addJsonObject {
-                    put("externalId", llave); put("productId", "cafe"); put("productName", "Café")
-                    put("displayedUnitPriceCents", 2000); put("unitPriceCents", 1500)
-                }
-            }
-        }))
+        confirmar(llave)
         advanceUntilIdle()
 
-        val aviso = vm.actionMessage.value.orEmpty()
-        assertEquals("Café bajó de precio: ahora cuesta $15.00.", aviso)
-        assertEquals(5_000L, TableOrderViewModel.duracionDelAvisoDeExito(aviso))
-        assertEquals("llega solo: no le quita la pistola a la cuenta", true, TableOrderViewModel.dejaSeguirLaPistola(aviso))
+        assertEquals("Café bajó de precio: ahora cuesta $15.00.", vm.avisoDePrecio.value)
         // La red se volvió a caer antes de releer la cuenta: lo que se ve y lo que se cobra sin internet ya es lo cobrado.
         assertEquals(listOf(1500, 1500), listOf(vm.queued.value.single().item.totalPrice, guardado().totalPrice))
+    }
+
+    @Test
+    fun `si la cuenta se releyo antes que el acuse, el aviso sale igual`() = runTest {
+        val vm = vm(borrador())
+        val llave = rondaSinRed(vm)
+        val yaGuardado = OrderDetailItem(id = "oi", productId = "cafe", productName = "Café", unitPrice = 15.0, externalId = llave)
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(OrderDetail(id = "o1", total = 15.0, items = listOf(yaGuardado)))
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertTrue("la relectura ya lo quitó de «por sincronizar»", vm.queued.value.isEmpty())
+
+        confirmar(llave)
+        advanceUntilIdle()
+
+        assertEquals("Café bajó de precio: ahora cuesta $15.00.", vm.avisoDePrecio.value)
+    }
+
+    @Test
+    fun `dos rondas confirmadas juntas dicen las dos, y ningun aviso le quita el lugar a otro`() = runTest {
+        val vm = vm()
+        val primera = rondaSinRed(vm)
+        val segunda = rondaSinRed(vm, Product(id = "te", name = "Té", priceValue = 20.0, catalogAt = LAS_6))
+        vm.showError("No salió la comanda de: Cocina")
+
+        confirmar(primera)
+        confirmar(segunda, bajo(segunda).copy(productId = "te", productName = "Té"))
+        advanceUntilIdle()
+
+        assertEquals("lo que se está leyendo se queda", "No salió la comanda de: Cocina", vm.actionMessage.value)
+        assertEquals("Café bajó de precio: ahora cuesta $15.00.\nTé bajó de precio: ahora cuesta $15.00.", vm.avisoDePrecio.value)
+        vm.descartarAvisoDePrecio()
+        assertNull(vm.avisoDePrecio.value)
     }
 
     @Test
@@ -272,10 +301,11 @@ class TableOrderPrecioQueVioElClienteTest {
         assertEquals(4000, copia.totalPrice)
         assertEquals(LAS_7, copia.catalogAt)
         assertEquals("la nota de la parte se conserva", "tibia", copia.selectedModifiers.single().note)
-        // Ya no está en el catálogo de la tableta: se queda con lo que decía la cuenta y sin hora no viaja (el SERVIDOR cobra lo de hoy).
+        // Ya no está en el catálogo de la tableta: se queda con lo que decía la cuenta, y sin hora el SERVIDOR cobra lo de hoy y lo dice.
         val sinCatalogo = buildRepeatedTableLines(listOf(anterior)).single()
         assertEquals(3000, sinCatalogo.totalPrice)
-        assertNull(buildTableRoundRequests(listOf(sinCatalogo)).single().displayedUnitPrice)
+        val pedido = buildTableRoundRequests(listOf(sinCatalogo)).single()
+        assertEquals(1500 to null, pedido.displayedUnitPrice to pedido.catalogAt)
     }
 
     private companion object {

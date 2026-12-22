@@ -25,8 +25,10 @@ fun buildTableRoundRequests(
             val ref = requireNotNull(promotionRefDe(siblings, instance))
             return@mapNotNull AddOrderItemRequest(quantity = 1, promotionRef = ref)
         }
-        // «Se cobra el precio que vio el cliente»: sólo un renglón del catálogo (el que trae su hora) dice qué precios mostró.
-        val delCatalogo = item.type is CartItemType.ProductItem && item.catalogAt != null
+        // «Se cobra el precio que vio el cliente»: un producto dice qué precio mostró. Sin la hora de su catálogo («Repetir» algo que ya no
+        // está en esta tableta) no se puede respetar: el SERVIDOR cobra lo de hoy y contesta qué cambió, para decirlo.
+        val esProducto = item.type is CartItemType.ProductItem
+        val delCatalogo = esProducto && item.catalogAt != null
         AddOrderItemRequest(
             productId = (item.type as? CartItemType.ProductItem)?.productId,
             quantity = item.quantity,
@@ -40,7 +42,7 @@ fun buildTableRoundRequests(
             isCortesia = item.isCortesia.takeIf { it },
             cortesiaReason = item.cortesiaReason?.takeIf { item.isCortesia },
             seat = seats[item.id],
-            displayedUnitPrice = item.unitPrice.takeIf { delCatalogo },
+            displayedUnitPrice = item.unitPrice.takeIf { esProducto },
             displayedModifierPrices = item.preciosDeExtrasQueVioElCliente().takeIf { delCatalogo && it.isNotEmpty() },
             catalogAt = item.catalogAt.takeIf { delCatalogo },
         )

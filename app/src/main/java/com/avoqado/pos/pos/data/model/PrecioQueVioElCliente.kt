@@ -71,9 +71,6 @@ fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>, totalNuevoCents: Int? =
     return renglones.joinToString("\n")
 }
 
-/** ¿[mensaje] trae el aviso de [avisoDeCambioDePrecio]? (la pantalla de la mesa lo deja más tiempo para leerlo). */
-fun esAvisoDeCambioDePrecio(mensaje: String): Boolean = " de precio: ahora cuesta " in mensaje
-
 /**
  * El precio que mostró la caja de cada extra del renglón, por unidad: uno por extra aunque se elija varias veces. Si sus veces traen
  * precios distintos (el catálogo se refrescó con la ficha abierta) ese extra no se manda: el SERVIDOR sólo sabe un precio por extra.
