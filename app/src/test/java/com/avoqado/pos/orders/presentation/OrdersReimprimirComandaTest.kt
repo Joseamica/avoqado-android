@@ -235,4 +235,18 @@ class OrdersReimprimirComandaTest {
         viewModel.selectOrder("orden-1")
         assertNotNull("el resultado de A se perdió al ir y volver", viewModel.mensajeDeReimpresion.value)
     }
+
+    /** hz:a5bfc2b4:D1: ya se pagó y espera a que termine su clase; el papel de este aparato haría que la barra lo prepare antes de tiempo. */
+    @Test
+    fun `P1 la comanda de un pedido que sale solo a su hora no se imprime desde Cuentas`() = runTest {
+        for ((retenida, renglones) in listOf(true to 0, false to 3, null to 3)) {
+            every { repository.selectedOrder } returns MutableStateFlow(ordenDePrueba.copy(retenidaHastaLlegada = retenida))
+            val viewModel = createViewModel()
+            viewModel.selectOrder("orden-1")
+            viewModel.reimprimirComanda("orden-1")
+            advanceUntilIdle()
+            assertEquals("retenida = $retenida", renglones, dispatcherFalso.ultimasLineas.size)
+            assertEquals("retenida = $retenida", retenida != true, viewModel.mensajeDeReimpresion.value != null)
+        }
+    }
 }

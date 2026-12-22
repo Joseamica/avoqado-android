@@ -62,6 +62,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.transactions.presentation.SubirAlInicioDeLaLista
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -737,6 +738,7 @@ fun OrderDetailView(
                     mensajeDeReimpresion = mensajeDeReimpresion,
                     onReimprimirComanda = onReimprimirComanda,
                     secundario = ticket != null,
+                    saleSola = order.retenidaHastaLlegada == true,
                 )
             }
 
@@ -1009,16 +1011,27 @@ private fun TotalRow(label: String, amount: String) {
  * doble toque no dispare dos reimpresiones y duplique el ticket de cocina.
  */
 @Composable
-private fun ReprintComandaSection(
+internal fun ReprintComandaSection(
     isReimprimiendoComanda: Boolean,
     mensajeDeReimpresion: String?,
     /** null = el negocio no tiene cocina: sólo se dice el resultado de la última comanda, si lo hay. */
     onReimprimirComanda: (() -> Unit)?,
     /** Con «Imprimir ticket» arriba, la comanda va como botón de contorno: una sola acción principal. */
     secundario: Boolean = false,
+    /**
+     * hz:a5bfc2b4:D1: ya se pagó y espera a que termine su clase. El papel se arma en este aparato, sin preguntarle al SERVIDOR: aquí la
+     * barra lo prepararía antes de tiempo. En lugar del botón se dice; se adelanta con «Preparar ya», en «Pedidos en línea».
+     */
+    saleSola: Boolean = false,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        if (onReimprimirComanda != null && secundario) {
+        if (onReimprimirComanda != null && saleSola) {
+            Text(
+                text = TextosPedidosEnLinea.COMANDA_SALE_SOLA,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else if (onReimprimirComanda != null && secundario) {
             androidx.compose.material3.OutlinedButton(
                 onClick = onReimprimirComanda,
                 enabled = !isReimprimiendoComanda,
