@@ -43,6 +43,7 @@ import com.avoqado.pos.pos.data.model.SavedCartItem
 import com.avoqado.pos.pos.data.model.SavedModifier
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.pos.data.model.buildOrderItemRequests
+import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.pos.data.model.pedidoDelAlta
 import com.avoqado.pos.pos.presentation.product.variantes.Familia
 import com.avoqado.pos.pos.presentation.product.variantes.ResultadoDeBusqueda
@@ -904,10 +905,14 @@ internal const val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
 /**
  * Al restaurar un carrito, el descuento de CUENTA. D13: el del catálogo VIVO (tipo, valor, tope y mínimo) manda sobre la foto
  * guardada. D19 (Codex r3 #5): el del CLIENTE no toma el mínimo del catálogo (como en [CartState.conMinimoDelCatalogo]). Un referido no vuelve. Sin catálogo cargado, se queda lo guardado.
+ * 🔴 DINERO. D14 (Codex r1 #1): restaurar nunca convierte en cortesía lo que no lo era; ése se queda como lo puso la CAJERA (founder, 8-dic, como
+ * Square: docs/audit/2026-12-08-d2-descuento-con-cupon-pos/promesa.md). El carrito de $450 volvía en $0.00 sin que nadie lo eligiera (visto en la
+ * D3). Ya no pide aprobación: el SERVIDOR lee el catálogo de hoy, y una cortesía no la pide (r2 #2).
  */
 internal fun descuentoDeCuentaRestaurado(guardado: Discount?, catalogoVivo: Map<String, Discount>): Discount? =
     guardado?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }?.let { g ->
         catalogoVivo[g.id]?.let { vivo ->
+            if (vivo.esCortesia && !g.esCortesia) return@let g.copy(requiresApproval = false)
             vivo.copy(
                 source = g.source,
                 minPurchaseAmount = if (g.source == DESCUENTO_DEL_CLIENTE_SOURCE) g.minPurchaseAmount else vivo.minPurchaseAmount,
@@ -964,10 +969,11 @@ internal fun CartState.loQueReemplazaElDelCliente(): List<String>? = listOfNotNu
 /**
  * 🔴 DINERO (D21, hz:a3cf9914:D21). El valor del descuento de cuenta en la llave del PIN: `p<diezmilésimas de %>` hacia ARRIBA (el
  * manual admite más decimales que el catálogo: el límite del SERVIDOR nunca queda bajo lo que cobra la caja, Codex plan r2 #1) o
- * `m<centavos>` con el mismo redondeo de [Discount.calculateDiscount].
+ * `m<centavos>` con el mismo redondeo de [Discount.calculateDiscount]. Lee [Discount.valorEfectivo], lo mismo que rebaja el carrito: con
+ * el `value` guardado, el PIN de una cortesía en 0 no cubría nada y el SERVIDOR rechazaba la venta siempre (hz:a3cf9914:D14).
  */
 internal fun valorDelPinDeCuenta(d: Discount): String {
-    val valor = java.math.BigDecimal.valueOf(d.value)
+    val valor = java.math.BigDecimal.valueOf(d.valorEfectivo)
     return when (d.discountType) {
         com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
             "p" + valor.multiply(java.math.BigDecimal(10000)).setScale(0, java.math.RoundingMode.CEILING).toPlainString()
@@ -979,7 +985,7 @@ internal fun valorDelPinDeCuenta(d: Discount): String {
 /** D21 r1 #2: lo que el GERENTE autoriza, legible aunque el carrito esté vacío («12.5 %», «$15.00»); [Discount.displayValue] trunca el %. */
 internal fun valorLegibleDelPinDeCuenta(d: Discount): String = when (d.discountType) {
     com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
-        java.math.BigDecimal.valueOf(d.value).stripTrailingZeros().toPlainString() + " %"
+        java.math.BigDecimal.valueOf(d.valorEfectivo).stripTrailingZeros().toPlainString() + " %"
     com.avoqado.pos.pos.data.model.DiscountType.FIXED ->
         // D21 r2 #2: sin pasar por centavos en Int (un monto enorme se desbordaba y el GERENTE leía otro).
         formatMoney(java.math.BigDecimal.valueOf(d.value).setScale(2, java.math.RoundingMode.HALF_UP).toDouble())
@@ -2367,22 +2373,6 @@ class CartViewModel @Inject constructor(
             else item.copy(serviceCourse = item.serviceCourse?.let { course -> course.copy(preparationVersion = 1,
                 sortOrder = course.sortOrder ?: courses.indexOfFirst { it.id == course.id }.takeIf { it >= 0 } ?: 31) } ?: immediate)
         }) }
-    }
-
-    /**
-     * Fusión de dos `catalogAt` (ISO 8601; `a` = la que YA tenía la línea). Una válida le gana a nula o ilegible; entre dos
-     * válidas, la más nueva (como `Instant`); si ninguna es válida se queda la que había (`a`), nunca la nueva. Espejo de iOS.
-     */
-    private fun catalogAtMasNueva(a: String?, b: String?): String? {
-        val ia = a?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
-        val ib = b?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
-        return when {
-            ia == null && ib == null -> a
-            ia == null -> b
-            ib == null -> a
-            ib.isAfter(ia) -> b
-            else -> a
-        }
     }
 
     fun addProduct(product: Product) {

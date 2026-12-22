@@ -305,5 +305,11 @@ class TableOrderAvisoSinRedTest {
 
         assertEquals(DESCUENTO_MANUAL_SIN_RESPUESTA, s.actionMessage.value)
         assertFalse(s.actionIsError.value)
+        // D14 (Codex r1 #2): con tope, la cortesía sale en «Aplicados» y los productos conservan su precio. Es el texto que citan las guías.
+        assertEquals(
+            "Sin conexión: no supimos si el descuento se aplicó. Al volver la red revisa «Aplicados» y los productos " +
+                "(una cortesía de toda la cuenta los deja en \$0.00) antes de darlo otra vez.",
+            DESCUENTO_MANUAL_SIN_RESPUESTA,
+        )
     }
 }
