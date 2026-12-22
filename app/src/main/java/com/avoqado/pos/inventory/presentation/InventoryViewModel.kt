@@ -377,12 +377,11 @@ class InventoryViewModel @Inject constructor(
     val canLogWaste: Boolean
         get() = roleManager?.canLogWaste == true
 
-    /** El interruptor «PIN de gerente», como estado: la pantalla lo observa para volver a preguntar [muestraRegistrarMerma]. */
+    /** El interruptor «PIN de gerente», como estado: la pantalla lo observa y se lo pasa a [muestraRegistrarMerma]. */
     val pinDeGerentePrendido: StateFlow<Boolean> = tpvSettings?.managerPinOverrideEnabled ?: MutableStateFlow(false)
 
     /** Permisos 4e-4 (hz:1c2e2347:D7): sin el permiso también se ofrece, si un gerente puede poner su PIN (lo pide el formulario). */
-    val muestraRegistrarMerma: Boolean
-        get() = canLogWaste || pinDeGerentePrendido.value
+    fun muestraRegistrarMerma(pinPrendido: Boolean): Boolean = canLogWaste || pinPrendido
 
     /**
      * hz:99a60f18:D1, Codex r8 #10: «Mandar por correo» pide `inventory:update` en el SERVIDOR; sin él, ni el botón ni la pregunta (un

@@ -189,8 +189,8 @@ class LogWasteViewModel @Inject constructor(
     val tienePermiso: Boolean get() = roles?.canLogWaste ?: true
 
     /**
-     * El folio de la captura: a él se ata su PIN. Es de ESTA apertura y de ESTA sesión, y cambia tras cada merma guardada; girar la tablet
-     * no lo cambia.
+     * El folio de la captura: a él se ata su PIN. Lo estrena [pedirPin] si esta apertura todavía no tiene un PIN de ESTA sesión, y cambia
+     * tras cada merma guardada; girar la tablet no lo cambia.
      */
     private var folioEnCurso = UUID.randomUUID().toString()
 
@@ -227,7 +227,8 @@ class LogWasteViewModel @Inject constructor(
      */
     private suspend fun pedirPin(contexto: String, deLaApertura: Long?, sinPin: (motivo: String?) -> Unit): PinDeMerma? {
         val sello = pin.sello()
-        // Lo de otra sesión no sirve, tampoco su folio: el SERVIDOR deja descartar la merma a quien pidió su PIN.
+        // Lo de otra apertura o de otra sesión no sirve, tampoco su folio, aunque su PIN nunca se haya recibido: el SERVIDOR deja descartar
+        // la merma a quien pidió su PIN.
         if (pinDeLectura?.sello != sello) estrenarFolio()
         val folio = folioEnCurso
         val envio = pin.autorizar(llaveDeRegistrarMerma(folio), "inventory:log-waste", tienePermiso = false, contexto)
@@ -303,13 +304,13 @@ class LogWasteViewModel @Inject constructor(
      * limpia. El letrero de rechazos NO se toca: sólo se va cuando el cajero lo ve.
      */
     fun abrirFormulario(idApertura: Long, preseleccion: ArticuloPreseleccionado?): Job {
+        aLaVista = true
         // 🔴 Codex r9: volver a MOSTRAR la misma apertura (girar, regresar de otra pestaña) no la abre de nuevo. Con el teclado del
         // gerente abierto lo sigue esperando; si no hubo PIN, se queda cerrada.
         if (idApertura == aperturaMostrada) return carga?.takeIf { _estado.value.acceso != AccesoDeMerma.Abierto } ?: alAbrir()
         aperturaMostrada = idApertura
         carga?.cancel()
         preseleccionPendiente = preseleccion
-        estrenarFolio()
         pin.olvidarTodo()
         pinDeLectura = null
         val pidePin = queFalta() == Falta.PIN
@@ -423,7 +424,7 @@ class LogWasteViewModel @Inject constructor(
      * pantalla cerrada ya no se guarda para cuando se reabra (el cajero lo ve en «Mermas por subir»).
      */
     fun formularioCerrado() {
-        apertura++
+        aLaVista = false
         val vivos = seguimientos.toList()
         seguimientos.clear()
         vivos.forEach { it.cancel() }
@@ -433,12 +434,12 @@ class LogWasteViewModel @Inject constructor(
     private val seguimientos = mutableListOf<Job>()
 
     /**
-     * Cada cierre del formulario la cambia. Una espera que termina en OTRA apertura — cerrado, o cerrado y
-     * reabierto (Codex r6: entre medio el cajero pudo descartar esa merma) — no publica ni sigue nada. Abrir no la
-     * cambia: toda reapertura viene después de un cierre, y el «Actualizar» del aviso de plan (que llama a
-     * `alAbrir`) no debe tragarse el aviso de la captura en curso.
+     * El formulario está en pantalla: lo apaga `formularioCerrado()` y lo prende `abrirFormulario()`. Una espera que termina con él
+     * cerrado, o con OTRA apertura en pantalla (Codex r6: entre medio el cajero pudo descartar esa merma), no publica ni sigue nada.
+     * Girar la tablet lo cierra y muestra la MISMA apertura: ahí sí se dice cómo terminó (permisos 4e-4: se gira con el teclado del
+     * gerente abierto, al pasársela).
      */
-    private var apertura = 0L
+    private var aLaVista = true
 
     /**
      * Un doble toque en «Confirmar» registra UNA merma, no dos. El candado cubre sólo el registro: la
@@ -449,16 +450,16 @@ class LogWasteViewModel @Inject constructor(
 
     fun confirmar(): Job = viewModelScope.launch {
         if (!registrando.compareAndSet(false, true)) return@launch
-        val miApertura = apertura
+        val deLaApertura = aperturaMostrada
         val registrada = try {
-            registrarLoCapturado(aperturaMostrada)
+            registrarLoCapturado(deLaApertura)
         } finally {
             registrando.set(false)
         } ?: return@launch
         val turno = turnos.incrementAndGet()
         // La espera va FUERA de `update`: dentro, un cambio del formulario la volvería a correr.
         val (aviso, definitivo) = avisoTrasRegistrar(registrada)
-        if (apertura != miApertura) return@launch
+        if (!aLaVista || aperturaMostrada != deLaApertura) return@launch
         when {
             aviso == null -> anotarRechazo(registrada.articulo)
             debePublicarseElAviso(turno, turnos.get()) -> _estado.update { it.copy(aviso = aviso, avisoId = turno) }
@@ -545,8 +546,8 @@ class LogWasteViewModel @Inject constructor(
             onSuccess = { folio ->
                 // 🔴 Codex (r3): si mientras se escribía el cajero cerró y abrió OTRA vez el formulario, esta merma ya no
                 // es de la pantalla que se ve: no revive como «Última merma» ni borra lo elegido. Sigue en la cola.
-                // 🔴 Codex (r4): se compara el `idApertura`, NO el contador `apertura`, que también sube al girar la
-                // tablet: con él, girar dejaba la captura llena y lista para registrarse dos veces.
+                // 🔴 Codex (r4): se compara el `idApertura`, NO si el formulario se cerró: girar la tablet también lo cierra, y
+                // la captura se quedaba llena y lista para registrarse dos veces.
                 if (aperturaMostrada != deLaApertura) {
                     _estado.update { it.copy(enviando = false) }
                     return@fold Registrada(venueId, folio, articulo.name)

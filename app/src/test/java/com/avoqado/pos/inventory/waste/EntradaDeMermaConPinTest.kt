@@ -68,7 +68,7 @@ class EntradaDeMermaConPinTest {
             tpvSettings = ajustes,
         )
 
-        assertEquals(listOf(true, true, false), enLosTresCasos { vm.muestraRegistrarMerma })
+        assertEquals(listOf(true, true, false), enLosTresCasos { vm.muestraRegistrarMerma(vm.pinDeGerentePrendido.value) })
     }
 
     @Test
@@ -101,20 +101,22 @@ class EntradaDeMermaConPinTest {
             pedidosEnLineaRepository = mockk(relaxed = true) { coEvery { porCobrarGuardado() } returns null },
         )
 
-        assertEquals(listOf(true, true, false), enLosTresCasos { vm.muestraRegistrarMerma })
+        assertEquals(listOf(true, true, false), enLosTresCasos { vm.muestraRegistrarMerma(vm.pinDeGerentePrendido.value) })
     }
 
     /**
-     * Las cuatro entradas (la lista, mientras carga y la ficha en Inventario, y «Más») preguntan lo mismo al ViewModel y se vuelven a
-     * pintar si prenden o apagan «PIN de gerente» con la pantalla abierta. Montarlas enteras aquí costaría más que leer su código.
+     * Las cuatro entradas (la lista, mientras carga y la ficha en Inventario, y «Más») preguntan lo mismo al ViewModel con el interruptor
+     * OBSERVADO: con su valor suelto compilaría igual, y no se volverían a pintar si lo prenden o apagan con la pantalla abierta.
+     * Montarlas enteras aquí costaría más que leer su código.
      */
     @Test
-    fun `las pantallas preguntan al ViewModel y observan el interruptor`() {
+    fun `las pantallas preguntan al ViewModel con el interruptor observado`() {
         listOf("inventory/presentation/InventoryScreen.kt", "settings/MoreMenuScreen.kt").forEach { ruta ->
             val pantalla = File("src/main/java/com/avoqado/pos/$ruta").readText()
             assertFalse("$ruta repite la regla", "canLogWaste" in pantalla)
-            assertTrue(ruta, "viewModel.muestraRegistrarMerma" in pantalla)
+            assertTrue(ruta, "viewModel.muestraRegistrarMerma(" in pantalla)
             assertTrue(ruta, "viewModel.pinDeGerentePrendido.collectAsState()" in pantalla)
+            assertFalse("$ruta lo lee sin observarlo", "pinDeGerentePrendido.value" in pantalla)
         }
     }
 }

@@ -803,10 +803,9 @@ fun MoreMenuScreen(
             )
             // Spec §5: por PERMISO. Sin él se ve apagada y dice a quién pedírselo; con el plan
             // bloqueado sigue encendida y dice qué plan la incluye. Mismo lugar y textos en iOS.
-            // Permisos 4e-4 (hz:1c2e2347:D7): o con el PIN de un gerente; se lee aquí para que el menú se repinte si lo prenden o apagan.
-            @Suppress("UNUSED_EXPRESSION") pinDeGerentePrendido
+            // Permisos 4e-4 (hz:1c2e2347:D7): o con el PIN de un gerente, si lo tienen prendido.
             val merma = entradaDeMerma(
-                puedeRegistrar = viewModel.muestraRegistrarMerma,
+                puedeRegistrar = viewModel.muestraRegistrarMerma(pinDeGerentePrendido),
                 bloqueadaPorPlan = viewModel.currentVenueId?.let { it in mermaBloqueada } == true,
                 plan = viewModel.mermaTierLabel,
             )

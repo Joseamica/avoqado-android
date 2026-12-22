@@ -314,12 +314,10 @@ fun InventoryScreen(
     }
 }
 
-/** Lo decide el ViewModel. Leer aquí el interruptor hace que se vuelva a preguntar si lo prenden o apagan con la pantalla abierta. */
+/** Lo decide el ViewModel, con el interruptor observado: se vuelve a preguntar si lo prenden o apagan con la pantalla abierta. */
 @Composable
-private fun muestraRegistrarMerma(viewModel: InventoryViewModel): Boolean {
-    @Suppress("UNUSED_EXPRESSION") viewModel.pinDeGerentePrendido.collectAsState().value
-    return viewModel.muestraRegistrarMerma
-}
+private fun muestraRegistrarMerma(viewModel: InventoryViewModel): Boolean =
+    viewModel.muestraRegistrarMerma(viewModel.pinDeGerentePrendido.collectAsState().value)
 
 @Composable
 private fun TabletInventoryLayout(

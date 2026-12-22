@@ -1121,6 +1121,31 @@ class LogWasteViewModelTest {
         assertEquals(gerente.pedidos.single().folio, cola.todas().single().idempotencyKey)
     }
 
+    /** Se gira al pasarle la tablet al gerente: lo que autorizó se dice igual, también si el SERVIDOR lo rechaza. */
+    @Test
+    fun `giran la tablet con el teclado de la segunda abierto, y sale el aviso de esa merma o su rechazo`() = runTest {
+        motor.start(backgroundScope)
+        runCurrent()
+        val vm = vmConGerente()
+        val apertura = sigApertura()
+        vm.abrirFormulario(apertura, null).join()
+        vm.capturar()
+        vm.confirmar().join()
+        vm.avisoVisto(vm.estado.value.avisoId)
+        gerente.mientras = { vm.formularioCerrado(); vm.abrirFormulario(apertura, null) }
+
+        vm.capturar(cantidad = "1")
+        vm.confirmar().join()
+        val aviso = vm.estado.value.aviso
+        respuestaDelServidor = RespuestaHttp(422, """{"code":"UNIT_MISMATCH"}""")
+        vm.capturar(cantidad = "2")
+        vm.confirmar().join()
+
+        assertEquals(3, gerente.pedidos.size)
+        assertEquals(AvisoDeMerma("¡Merma registrada!") to listOf("Aguacate"), aviso to vm.estado.value.rechazos)
+        motor.stop()
+    }
+
     /** 🔴 Review Focus 3: el `Cerrado` de antes trae SU apertura, y la pantalla sólo atiende el de la suya (`LogWasteConPinPantallaTest`). */
     @Test
     fun `reabrir despues de cancelar vuelve a pedir el PIN y el cierre viejo no le toca`() = runTest {
@@ -1159,8 +1184,10 @@ class LogWasteViewModelTest {
 
         puerta.complete(Unit)
         vieja.join()
+        assertNull("el aviso de la vieja no sale en la nueva", vm.estado.value.aviso)
         vm.confirmar().join()
 
+        assertEquals("el suyo sí", AvisoDeMerma("Merma guardada", "Se está subiendo."), vm.estado.value.aviso)
         assertEquals(2, gerente.pedidos.size)
         assertEquals(
             mapOf(gerente.pedidos[0].folio to ("3" to "tok-1"), gerente.pedidos[1].folio to ("1" to "tok-2")),
@@ -1183,6 +1210,26 @@ class LogWasteViewModelTest {
         assertEquals("otra" to "tok-2", fila.staffId to fila.autorizacion)
         assertNotEquals(gerente.pedidos[0].llave, gerente.pedidos[1].llave)
         assertEquals("merma:${fila.idempotencyKey}", gerente.pedidos[1].llave)
+    }
+
+    /** Tampoco si el PIN de la anterior nunca se recibió: con el mismo folio, las dos contarían como quien pidió el PIN de ésta. */
+    @Test
+    fun `entra otra persona con el primer teclado abierto, y su PIN se pide con otro folio`() = runTest {
+        conPermiso = true
+        val vm = vmConGerente()
+        vm.abrirFormulario(sigApertura(), null).join()
+        vm.capturar()
+        conPermiso = false
+        gerente.mientras = { entra("otra") }
+        vm.confirmar().join()
+        assertEquals("el que pidió la anterior no se manda", 0, cola.todas().size)
+
+        gerente.mientras = {}
+        vm.confirmar().join()
+
+        assertEquals(2, gerente.pedidos.size)
+        assertNotEquals(gerente.pedidos[0].llave, gerente.pedidos[1].llave)
+        assertEquals("otra" to gerente.pedidos[1].folio, cola.todas().single().let { it.staffId to it.idempotencyKey })
     }
 
     /**

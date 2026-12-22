@@ -276,13 +276,12 @@ class MoreMenuViewModel @Inject constructor(
     val canLogWaste: Boolean
         get() = roleManager.canLogWaste
 
-    /** El interruptor «PIN de gerente», como estado: «Más» lo observa para volver a preguntar [muestraRegistrarMerma]. */
+    /** El interruptor «PIN de gerente», como estado: «Más» lo observa y se lo pasa a [muestraRegistrarMerma]. */
     val pinDeGerentePrendido: StateFlow<Boolean>
         get() = tpvSettingsRepository.managerPinOverrideEnabled
 
     /** Permisos 4e-4 (hz:1c2e2347:D7): sin el permiso también se ofrece, si un gerente puede poner su PIN (lo pide el formulario). */
-    val muestraRegistrarMerma: Boolean
-        get() = canLogWaste || pinDeGerentePrendido.value
+    fun muestraRegistrarMerma(pinPrendido: Boolean): Boolean = canLogWaste || pinPrendido
 
     /** Las sucursales donde el servidor dijo que la merma no está en el plan. */
     val mermaBloqueada: StateFlow<Set<String>>
