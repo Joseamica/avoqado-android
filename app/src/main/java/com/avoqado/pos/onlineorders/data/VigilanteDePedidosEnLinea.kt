@@ -211,17 +211,14 @@ class VigilanteDePedidosEnLinea internal constructor(
     /** hz:a5bfc2b4:D1: cuánto va el SERVIDOR delante del reloj del aparato, según la última bandeja leída; 0 = todavía ninguna. */
     @Volatile private var desfaseDelServidorMs = 0L
 
-    /** hz:a5bfc2b4:D1: la última salida de HOY que esperaba aquí: cuenta hasta que su comanda sale ([revisarSiSeDuerme]). */
-    @Volatile private var ultimaDeHoy: Instant? = null
-
-    /** hz:a5bfc2b4:D1: la última vez que la lista trajo una comanda por imprimir (hora del SERVIDOR). */
-    private var papelVistoEn: Instant = Instant.EPOCH
+    /** hz:a5bfc2b4:D1: la última vez que se vio la salida de HOY o su comanda, con la hora del SERVIDOR; null = nada espera ([revisarSiSeDuerme]). */
+    @Volatile private var salidaVistaEn: Instant? = null
 
     private fun olvidarTarjetas() {
         _tarjetasPorAbrir.value = emptyList()
         tarjetasVigentes.value = false
         venueDeLasTarjetas = null
-        ultimaDeHoy = null
+        salidaVistaEn = null
         _noSeDuerme.value = false // lo que esperaba venía en esa misma lista
     }
 
@@ -255,23 +252,23 @@ class VigilanteDePedidosEnLinea internal constructor(
         turnoDeFolios.withLock { sondearFolios(delCompas).also { revisarSiSeDuerme() } }
 
     /**
-     * hz:a5bfc2b4:D1: al final de CADA vuelta, también de una sin respuesta: conserva lo último leído, y a la medianoche deja de contar. «Hoy» es la
-     * fecha del negocio con la hora del SERVIDOR: la de hoy que ya pasó cuenta (el SERVIDOR la suelta hasta 30 s después); la de mañana no, o la
-     * pantalla se quedaría prendida toda la noche.
+     * hz:a5bfc2b4:D1: al final de CADA vuelta. La última salida de hoy cuenta hasta [SIGUE_PRENDIDO_MS] después de la última lectura que la trajo a ella
+     * o a una comanda por imprimir; una comanda sola nunca la prende. Una vuelta sin respuesta conserva lo último leído, y a la medianoche se olvida.
      *
-     * Al soltarla, el SERVIDOR deja de decir su hora (o ya dice la de mañana) y su comanda apenas va a salir: la última de hoy sigue contando mientras
-     * la lista traiga comandas por imprimir y [PAPEL_RECLAMADO_MS] más, porque la que una caja reclamó no viene aunque su papel no haya salido.
+     * «Hoy» es la fecha del negocio con la hora del SERVIDOR: la de hoy que ya pasó cuenta; la de mañana no, o la pantalla se quedaría prendida toda la
+     * noche.
      */
     private suspend fun revisarSiSeDuerme() {
         val venue = venueActual()
         val lista = ultimaListaDeFolios?.takeIf { venue != null && venueDeLasTarjetas == venue }
         val ahora = Instant.ofEpochMilli(ahoraMs() + desfaseDelServidorMs)
-        if (lista != null && lista.comandasPorImprimir.isNotEmpty()) papelVistoEn = ahora
-        // Sin una lectura buena no se sabe si su papel ya salió.
-        val anterior = ultimaDeHoy.takeIf { !tarjetasVigentes.value || ahora < papelVistoEn.plusMillis(PAPEL_RECLAMADO_MS) }
-        ultimaDeHoy = lista?.let { listOfNotNull(it.proximaSalida, anterior).firstOrNull { hora -> diasHasta(hora, ahora) == 0L } }
+        fun esDeHoy(hora: Instant?) = hora != null && diasHasta(hora, ahora) == 0L
+        val antes = salidaVistaEn.takeIf { lista != null && esDeHoy(it) }
+        val laTrae = esDeHoy(lista?.proximaSalida) || (antes != null && !lista?.comandasPorImprimir.isNullOrEmpty())
+        // Sin una lectura buena no se sabe si su comanda ya salió.
+        salidaVistaEn = if (laTrae) ahora else antes?.takeIf { !tarjetasVigentes.value || ahora < it.plusMillis(SIGUE_PRENDIDO_MS) }
         // La impresora al final: sin nada de hoy no se pregunta (un «no» puede volver a bajar la configuración de impresoras).
-        val loImprime = ultimaDeHoy != null && try { hayCocina() } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
+        val loImprime = salidaVistaEn != null && try { hayCocina() } catch (e: CancellationException) { throw e } catch (e: Exception) { false }
         _noSeDuerme.value = loImprime && venueActual() == venue
     }
 
@@ -742,10 +739,10 @@ class VigilanteDePedidosEnLinea internal constructor(
         /** Ruling 78: cada cuánto mira (en el aparato) si la caja de WINDOWS volvió a ser la ventana activa tras una lectura sin anunciarse. */
         const val VISTAZO_AL_VOLVER_MS = 3_000L
         /**
-         * hz:a5bfc2b4:D1: la comanda que una caja reclamó deja de venir en la lista los 90 s que vive el reclamo, haya salido o no su papel. Lo demás es
-         * holgura para las lecturas (una cada 30 s, de hasta 20 s).
+         * hz:a5bfc2b4:D1: la lista deja de decir la hora de una salida 45 s después de ella, aunque el SERVIDOR se atrase en soltarla, y la comanda que una
+         * caja reclamó no viene en 90 s, haya salido o no su papel. Lo demás es holgura.
          */
-        const val PAPEL_RECLAMADO_MS = 5 * 60_000L
+        const val SIGUE_PRENDIDO_MS = 5 * 60_000L
         /** D661: el id de un pagado en línea en el conjunto que suena (nunca choca con el de un pedido por aceptar). */
         private const val PREFIJO_TARJETA = "tarjeta:"
 

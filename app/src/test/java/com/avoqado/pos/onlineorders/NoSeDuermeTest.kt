@@ -116,7 +116,7 @@ class NoSeDuermeTest {
             assertFalse("sin impresora de cocina, como hoy", vigilante.noSeDuerme.value)
             impresoraDeCocina = { true }; vuelta()
             assertTrue(vigilante.noSeDuerme.value)
-            proxima = null; vuelta()
+            proxima = null; pasan(300)
             assertFalse("ya nada espera", vigilante.noSeDuerme.value)
         }
     }
@@ -129,7 +129,7 @@ class NoSeDuermeTest {
             assertFalse("de mañana: la pantalla no se queda prendida toda la noche", vigilante.noSeDuerme.value)
             ahora = Instant.parse("2026-12-25T06:00:00Z"); vuelta()
             assertTrue("00:00 del 25: ya es su día", vigilante.noSeDuerme.value)
-            proxima = "2026-12-25T02:00:00Z"; vuelta()
+            proxima = "2026-12-25T02:00:00Z"; pasan(300)
             assertFalse("la de ayer a las 20:00", vigilante.noSeDuerme.value)
             ahora = Instant.parse("2026-12-24T23:30:00Z"); proxima = "2026-12-25T01:00:00Z"; vuelta()
             assertTrue("17:30 y sale a las 19:00: en UTC son dos días", vigilante.noSeDuerme.value)
@@ -231,8 +231,45 @@ class NoSeDuermeTest {
         }
     }
 
-    // Cuando el SERVIDOR la suelta, su hora ya no viene y llega su comanda. La caja que la va a imprimir la reclama: 90 s no viene, y si su papel no
-    // salió, vuelve.
+    // Cuando el SERVIDOR la suelta, su hora ya no viene y llega su comanda; si se atrasa, su hora deja de venir antes. La caja que la va a imprimir la
+    // reclama: 90 s no viene, y si su papel no salió, vuelve.
+
+    @Test
+    fun `P1 el servidor deja de decir su hora sin haberla soltado, sigue prendida 5 min y a los 6 se apaga`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = null
+            repeat(9) { pasan(30); assertTrue("su comanda todavía puede llegar", vigilante.noSeDuerme.value) }
+            pasan(90)
+            assertFalse("nunca llegó", vigilante.noSeDuerme.value)
+        }
+    }
+
+    @Test
+    fun `P1 su hora desaparece y su comanda llega a los 2 min, sigue prendida hasta que sale`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = null; pasan(120)
+            assertTrue("se atrasó en soltarla", vigilante.noSeDuerme.value)
+            comandas = listOf("c1"); pasan(600)
+            assertTrue("no ha salido", vigilante.noSeDuerme.value)
+            comandas = emptyList(); pasan(300)
+            assertFalse("ya salió", vigilante.noSeDuerme.value)
+        }
+    }
+
+    @Test
+    fun `P1 sin red mas de 5 min, al volver todavia se espera su comanda`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            conRed = false; pasan(600)
+            conRed = true; proxima = null; pasan(30)
+            assertTrue("si el caído era el SERVIDOR, apenas la va a soltar", vigilante.noSeDuerme.value)
+            conRed = false; pasan(600)
+            conRed = true; comandas = listOf("c1"); pasan(30)
+            assertTrue("la primera lectura ya la trae", vigilante.noSeDuerme.value)
+        }
+    }
 
     @Test
     fun `P1 se solto y su comanda no ha salido, sigue prendida`() {
@@ -254,6 +291,8 @@ class NoSeDuermeTest {
             proxima = null; comandas = listOf("c1"); pasan(30)
             comandas = emptyList(); pasan(300)
             assertFalse("ningún reclamo dura 5 min", vigilante.noSeDuerme.value)
+            comandas = listOf("c2"); pasan(30)
+            assertFalse("una comanda sola no la vuelve a prender", vigilante.noSeDuerme.value)
         }
     }
 
