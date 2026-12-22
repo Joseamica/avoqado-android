@@ -421,9 +421,6 @@ class CashDrawerViewModel @Inject constructor(
 
     fun seguirDespuesDeLaPausa() { pausas-- }
 
-    /** Hay una hoja o un corte en pantalla. */
-    val hayAlgoAbierto: Boolean get() = pausas > 0 || _retiro.value != RetiroUi.Cerrado || errorMessage.value != null ||
-        _avisoDelRetiro.value != null || printCorteResult.value != null
 
     /** Cambia cuando muere el proceso: una captura restaurada de OTRO ViewModel no sabe de qué caja era. */
     val instancia: String = java.util.UUID.randomUUID().toString()
@@ -456,7 +453,7 @@ class CashDrawerViewModel @Inject constructor(
     }
 
     /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
-    private fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
+    fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
         _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
         printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon
 

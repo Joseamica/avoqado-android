@@ -175,6 +175,9 @@ class CajaSeQuedaAlDiaTest {
         vm = pantalla(dao)
         tablet.emulateSavedInstanceStateRestore()
         rule.onNodeWithText("cambio").assertDoesNotExist()
+        // Y al abrirla otra vez sale en blanco.
+        rule.onAllNodes(hasText("Entrada") and hasClickAction()).onLast().performClick()
+        rule.onNodeWithText("cambio").assertDoesNotExist()
     }
 
     /** Girar la tableta recrea la pantalla: es lo que hace [StateRestorationTester]. */

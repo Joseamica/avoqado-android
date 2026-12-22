@@ -58,6 +58,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -114,22 +115,26 @@ fun CashDrawerScreen(
         }
     }
 
-    if (isTablet) {
-        TabletCashDrawerLayout(
-            viewModel = viewModel,
-            onDismiss = onDismiss,
-        )
-    } else {
-        PhoneCashDrawerLayout(
-            viewModel = viewModel,
-            onDismiss = onDismiss,
-        )
+    // Lo tecleado y las hojas abiertas sobreviven al giro, no a la muerte del proceso: con otro ViewModel la llave cambia y
+    // «Entrada» o «Cerrar» no reviven sobre lo que podría ser OTRA caja.
+    key(viewModel.instancia) {
+        if (isTablet) {
+            TabletCashDrawerLayout(
+                viewModel = viewModel,
+                onDismiss = onDismiss,
+            )
+        } else {
+            PhoneCashDrawerLayout(
+                viewModel = viewModel,
+                onDismiss = onDismiss,
+            )
+        }
     }
     // Al girar con una hoja abierta no se pregunta: la caja no cambia debajo de lo que se está capturando.
     // 🔴 Va DESPUÉS de los layouts: así las hojas restauradas ya se anunciaron cuando esto corre.
     var yaEntro by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (!yaEntro || !viewModel.hayAlgoAbierto) viewModel.alEntrar()
+        if (!yaEntro || viewModel.puedePonerseAlDia()) viewModel.alEntrar()
         yaEntro = true
     }
 }
@@ -146,14 +151,6 @@ private fun TabletCashDrawerLayout(
     var showOpenSheet by rememberSaveable { mutableStateOf(false) }
     var showPayInSheet by rememberSaveable { mutableStateOf(false) }
     var showCloseSheet by rememberSaveable { mutableStateOf(false) }
-    // Sobreviven al giro, no a la muerte del proceso: «Entrada» o «Cerrar» restaurada podría caer en OTRA caja.
-    var capturaDe by rememberSaveable { mutableStateOf(viewModel.instancia) }
-    if (capturaDe != viewModel.instancia) {
-        showOpenSheet = false
-        showPayInSheet = false
-        showCloseSheet = false
-        capturaDe = viewModel.instancia
-    }
     var showDailyReport by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
@@ -555,14 +552,6 @@ private fun PhoneCashDrawerLayout(
     var showOpenSheet by rememberSaveable { mutableStateOf(false) }
     var showPayInSheet by rememberSaveable { mutableStateOf(false) }
     var showCloseSheet by rememberSaveable { mutableStateOf(false) }
-    // Sobreviven al giro, no a la muerte del proceso: «Entrada» o «Cerrar» restaurada podría caer en OTRA caja.
-    var capturaDe by rememberSaveable { mutableStateOf(viewModel.instancia) }
-    if (capturaDe != viewModel.instancia) {
-        showOpenSheet = false
-        showPayInSheet = false
-        showCloseSheet = false
-        capturaDe = viewModel.instancia
-    }
     var showDailyReport by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
