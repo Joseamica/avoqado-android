@@ -9,14 +9,24 @@ import java.time.temporal.ChronoUnit
 // NEGOCIO, y [ahora] es la hora del SERVIDOR (`OnlineOrdersViewModel.horaDelServidor`): el reloj de un aparato puede ir corrido.
 
 /** «Para la salida de hoy, 09:00 · Yoga»; de otro día, «de mañana» o «del 24 dic»; sin clase, sin « · …». */
-fun lineaDeSalida(salida: SalidaDeClase, ahora: Instant): String {
-    val dia = when (diasHasta(salida.hora, ahora)) {
-        0L -> "de hoy"
-        1L -> "de mañana"
-        else -> "del ${fechaCorta(salida.hora)}"
-    }
-    return TextosPedidosEnLinea.paraLaSalida(dia, horaDelNegocio(salida.hora), salida.clase)
+fun lineaDeSalida(salida: SalidaDeClase, ahora: Instant): String =
+    TextosPedidosEnLinea.paraLaSalida(diaDeLaSalida(salida.hora, ahora), horaDelNegocio(salida.hora), salida.clase)
+
+/** «Preparar ya» pregunta antes: «Es para la salida de mañana, 09:00. Si lo mandas ahora, sale su comanda en este momento.» */
+fun preguntaDePrepararYa(salida: SalidaDeClase, ahora: Instant): String =
+    TextosPedidosEnLinea.prepararCuerpo(diaDeLaSalida(salida.hora, ahora), horaDelNegocio(salida.hora))
+
+private fun diaDeLaSalida(hora: Instant, ahora: Instant): String = when (diasHasta(hora, ahora)) {
+    0L -> "de hoy"
+    1L -> "de mañana"
+    else -> "del ${fechaCorta(hora)}"
 }
+
+/**
+ * Llegó la hora de mandarlo a preparar ([sale]) y esta caja no puede leer la lista ([sinPoderLeer]: sin conexión, o el SERVIDOR no contesta):
+ * su papel no va a salir hasta que vuelva, así que se dice «prepáralo». Con la lista al día no: el SERVIDOR lo suelta en segundos.
+ */
+fun yaEsSuHoraSinRed(sale: Instant, sinPoderLeer: Boolean, ahora: Instant): Boolean = sinPoderLeer && !sale.isAfter(ahora)
 
 /** «a las 08:45» si es hoy, «mañana a las 08:45» o «el 24 dic a las 08:45». */
 fun cuandoSale(sale: Instant, ahora: Instant): String {

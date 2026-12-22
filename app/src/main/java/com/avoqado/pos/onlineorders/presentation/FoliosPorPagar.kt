@@ -1,7 +1,6 @@
 package com.avoqado.pos.onlineorders.presentation
 
 import com.avoqado.pos.onlineorders.data.FolioCobradoConTarjeta
-import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -118,9 +117,19 @@ fun conLoCobradoEnElAparato(lista: ListaPorPagar, enCola: Set<String>): ListaPor
     return lista.copy(
         porPagar = quedan,
         porEntregar = movidos + lista.porEntregar.filter { it.orderId !in ids },
-        counts = ConteosPorPagar((lista.counts.toPay - movidos.size).coerceAtLeast(0), lista.counts.toDeliver + movidos.size),
+        counts = lista.counts.copy(
+            toPay = (lista.counts.toPay - movidos.size).coerceAtLeast(0),
+            toDeliver = lista.counts.toDeliver + movidos.size,
+            enEspera = lista.counts.enEspera + movidos.count(::esperaSuHora),
+        ),
     )
 }
+
+/**
+ * hz:a5bfc2b4:D1: en «Por entregar», el que trae `salida` ya está pagado y espera la hora de su salida: el SERVIDOR se la quita cuando lo
+ * suelta. No se entrega, no cuenta como pendiente y no suena. Sólo vale para un renglón de esa lista: uno por pagar también la trae. PURA.
+ */
+fun esperaSuHora(pedido: OnlineOrder): Boolean = pedido.salida != null
 
 /**
  * R100: las marcas de tarjeta que una lectura 2xx y COMPLETA del negocio [venueId] ya cuenta (quien llama garantiza las dos cosas:
@@ -196,7 +205,8 @@ fun cobradosConTarjetaEnLaLista(
 fun huellaDe(lista: ListaPorPagar?, orderId: String): HuellaDeFolio? {
     lista ?: return null
     lista.porPagar.firstOrNull { it.orderId == orderId }?.let { return HuellaDeFolio("toPay", it.status, it.remainingCents) }
-    lista.porEntregar.firstOrNull { it.orderId == orderId }?.let { return HuellaDeFolio("toDeliver", it.status, it.remainingCents) }
+    lista.porEntregar.firstOrNull { it.orderId == orderId }
+        ?.let { return HuellaDeFolio("toDeliver", it.status, it.remainingCents, conSalida = esperaSuHora(it)) }
     return null
 }
 
@@ -213,9 +223,10 @@ fun sinLosYaAtendidos(lista: ListaPorPagar, ocultos: Map<String, HuellaDeFolio>)
     return lista.copy(
         porPagar = porPagar,
         porEntregar = porEntregar,
-        counts = ConteosPorPagar(
-            (lista.counts.toPay - (lista.porPagar.size - porPagar.size)).coerceAtLeast(0),
-            (lista.counts.toDeliver - (lista.porEntregar.size - porEntregar.size)).coerceAtLeast(0),
+        counts = lista.counts.copy(
+            toPay = (lista.counts.toPay - (lista.porPagar.size - porPagar.size)).coerceAtLeast(0),
+            toDeliver = (lista.counts.toDeliver - (lista.porEntregar.size - porEntregar.size)).coerceAtLeast(0),
+            enEspera = (lista.counts.enEspera - (lista.porEntregar.count(::esperaSuHora) - porEntregar.count(::esperaSuHora))).coerceAtLeast(0),
         ),
     )
 }

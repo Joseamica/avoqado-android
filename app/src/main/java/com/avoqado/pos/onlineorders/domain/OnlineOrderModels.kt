@@ -75,7 +75,7 @@ data class OnlineOrder(
 
 /**
  * hz:a5bfc2b4:D1: la salida de una clase, para la que se aparta un pedido. [hora] = cuándo termina la clase; [sale] = a qué hora se manda
- * a preparar solo: viene únicamente mientras espera, ya pagado.
+ * a preparar solo: viene únicamente mientras espera, ya pagado (y no si se devolvió completa: ésa ya no se prepara).
  */
 data class SalidaDeClase(val hora: Instant, val clase: String? = null, val sale: Instant? = null)
 
@@ -166,6 +166,8 @@ data class ConteosPorPagar(
     val alLlegar: Int = 0,
     /** Sólo con búsqueda (`q`): cuántos guardados coinciden en el servidor. */
     val alLlegarCoincidencias: Int? = null,
+    /** hz:a5bfc2b4:D1: de los de [toDeliver], cuántos esperan la hora de su salida (los que traen `salida`). Con servidor viejo, 0. */
+    val enEspera: Int = 0,
 )
 
 /** Cursores de «Cargar más» por sección; null = no hay más. */
@@ -313,8 +315,12 @@ data class ReclamoDeImpresion(
  */
 enum class ConfirmacionDeComanda { CONFIRMADA, SIN_CONFIRMAR, PIN_NO_SIRVE }
 
-/** R100/R101 (Codex r2 #3): cómo se veía un folio ANTES de una acción: su sección (`toPay`/`toDeliver`), su estado y lo que falta. */
-data class HuellaDeFolio(val seccion: String, val status: OnlineOrderStatus, val remainingCents: Long)
+/**
+ * R100/R101 (Codex r2 #3): cómo se veía un folio ANTES de una acción: su sección (`toPay`/`toDeliver`), su estado y lo que falta.
+ * hz:a5bfc2b4:D1: [conSalida] = esperaba la hora de su salida. El que se adelanta vuelve con el MISMO estado y lo mismo por cobrar, pero ya
+ * sin su salida: sin este dato se quedaría escondido y nadie lo entregaría.
+ */
+data class HuellaDeFolio(val seccion: String, val status: OnlineOrderStatus, val remainingCents: Long, val conSalida: Boolean = false)
 
 sealed interface AccionResultado {
     data object Hecho : AccionResultado

@@ -176,7 +176,10 @@ class OnlineOrdersRepository @Inject constructor(
         avisaTarjetas: Boolean = false, alLlegar: Boolean = false,
     ): Request =
         Request.Builder().url(url).header("Authorization", "Bearer $token").apply {
-            if (alLlegar) header(AL_LLEGAR_HEADER, "1")
+            if (alLlegar) {
+                header(AL_LLEGAR_HEADER, "1")
+                header(SALIDA_HEADER, "1")
+            }
             if (fondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
             if (bandeja) header(TRAY_HEADER, "1")
             if (latido) header(TO_PAY_HEADER, "1")
@@ -347,6 +350,15 @@ class OnlineOrdersRepository @Inject constructor(
     suspend fun delivered(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
         accion("$orderId/delivered", OnlineOrderStatus.COMPLETED, autorizacion = autorizacion, sello = sello)
 
+    /**
+     * hz:a5bfc2b4:D1: manda a preparar ya uno pagado que esperaba la hora de su salida. Si se devolvió completo, el SERVIDOR lo cierra sin
+     * prepararlo (2xx con `refundedAt`): se dice, nunca es «se está preparando».
+     */
+    suspend fun prepararYa(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado = accion(
+        "$orderId/preparar-ya", OnlineOrderStatus.ACCEPTED, autorizacion = autorizacion, sello = sello,
+        siSeDevolvio = TextosPedidosEnLinea.DEVUELTO_NO_SE_PREPARA,
+    )
+
     suspend fun cancel(orderId: String, autorizacion: String? = null, sello: Long? = null): AccionResultado =
         accion("$orderId/cancel", OnlineOrderStatus.CANCELLED_BY_STAFF, autorizacion = autorizacion, sello = sello) { it.name.startsWith("CANCELLED") }
 
@@ -365,6 +377,7 @@ class OnlineOrdersRepository @Inject constructor(
     /**
      * [quiso]: el estado al que llevaba la acción. Un 409 `ORDER_STATE_CHANGED` que ya está ahí cuenta como hecho (OP-D6).
      * [esDeLaAccion]: los estados en que un reenvío con el mismo PIN (`aplicadoAqui`) sí es «hecho».
+     * [siSeDevolvio] (hz:a5bfc2b4:D1): lo que se dice si el 2xx trae `refundedAt`; sin él, no se mira.
      */
     private suspend fun accion(
         resto: String,
@@ -372,6 +385,7 @@ class OnlineOrdersRepository @Inject constructor(
         cuerpo: JSONObject? = null,
         autorizacion: String? = null,
         sello: Long? = null,
+        siSeDevolvio: String? = null,
         esDeLaAccion: (OnlineOrderStatus) -> Boolean = { it == quiso },
     ): AccionResultado {
         val (venueId, token) = sesion() ?: return AccionResultado.Error("Sin sesión o sin sucursal")
@@ -383,6 +397,7 @@ class OnlineOrdersRepository @Inject constructor(
             // Permisos 4e-1 (hz:1c2e2347:D7): con PIN, un 2xx que no se lee no dice si se aplicó: como sin respuesta (el PIN se conserva).
             // Sin PIN, lo de hoy: todo 2xx es hecho.
             if (data == null) return if (autorizacion != null) AccionResultado.SinConexion else AccionResultado.Hecho
+            if (siSeDevolvio != null && data.textoONulo("refundedAt") != null) return AccionResultado.Error(siSeDevolvio)
             // Permisos 4e-1: el reenvío con el MISMO PIN que ya lo había hecho trae el estado de HOY (como `siguioOtroEstado` de la TPV): si
             // ya no es el de la acción (otra caja lo entregó o lo canceló después), no es «hecho».
             val estado = data.textoONulo("status")?.let(OnlineOrderStatus::from)
@@ -796,7 +811,11 @@ class OnlineOrdersRepository @Inject constructor(
     private fun conOcultos(cuerpo: String, ocultos: Map<String, HuellaDeFolio>, guardadaEn: Long): String {
         val json = JSONObject()
         ocultos.forEach { (id, h) ->
-            json.put(id, JSONObject().put("seccion", h.seccion).put("status", h.status.name).put("remainingCents", h.remainingCents))
+            json.put(
+                id,
+                JSONObject().put("seccion", h.seccion).put("status", h.status.name).put("remainingCents", h.remainingCents)
+                    .put("conSalida", h.conSalida),
+            )
         }
         return JSONObject(cuerpo).put(OCULTOS, json).put(GUARDADA_EN, guardadaEn).toString()
     }
@@ -805,7 +824,9 @@ class OnlineOrdersRepository @Inject constructor(
         val json = raiz.optJSONObject(OCULTOS) ?: return emptyMap()
         return json.keys().asSequence().mapNotNull { id ->
             val h = json.optJSONObject(id) ?: return@mapNotNull null
-            id to HuellaDeFolio(h.optString("seccion"), OnlineOrderStatus.from(h.optString("status")), h.optLong("remainingCents"))
+            id to HuellaDeFolio(
+                h.optString("seccion"), OnlineOrderStatus.from(h.optString("status")), h.optLong("remainingCents"), h.optBoolean("conSalida", false),
+            )
         }.toMap()
     }
 
@@ -821,18 +842,22 @@ class OnlineOrdersRepository @Inject constructor(
                     .onFailure { Log.w(TAG, "Folio $clave #$i ignorado por malformado: ${it.message}") }.getOrNull()
             }
         }
+        val porEntregar = folios("toDeliver")
+        val aEntregar = counts?.optInt("toDeliver") ?: 0
         return ListaPorPagar(
             disponible = true,
             showTile = data.optBoolean("showTile", false),
             pollSeconds = data.optInt("pollSeconds", 600),
             counts = ConteosPorPagar(
-                counts?.optInt("toPay") ?: 0, counts?.optInt("toDeliver") ?: 0,
+                counts?.optInt("toPay") ?: 0, aEntregar,
                 alLlegar = counts?.optInt("alLlegar") ?: 0,
                 alLlegarCoincidencias = counts?.takeIf { it.has("alLlegarCoincidencias") && !it.isNull("alLlegarCoincidencias") }?.optInt("alLlegarCoincidencias"),
+                // hz:a5bfc2b4:D1: si no llega (o no se entiende), los que esperan en esta página.
+                enEspera = ((counts?.opt("enEspera") as? Number)?.toInt() ?: porEntregar.count { it.salida != null }).coerceIn(0, aEntregar.coerceAtLeast(0)),
             ),
             alLlegar = renglones(data, "alLlegar", ::parseGuardado),
             porPagar = folios("toPay"),
-            porEntregar = folios("toDeliver"),
+            porEntregar = porEntregar,
             nextCursors = CursoresPorPagar(cursores?.textoONulo("toPay"), cursores?.textoONulo("toDeliver"), cursores?.textoONulo("alLlegar")),
             tarjetasPorAbrir = renglones(data, "tarjetasPorAbrir") { t ->
                 TarjetaPorAbrir(
@@ -958,6 +983,11 @@ class OnlineOrdersRepository @Inject constructor(
         const val TO_PAY_HEADER = "x-online-orders-to-pay"
         /** Toda lectura de `to-pay` la manda, con o sin permiso de cobro: el SERVIDOR anota si esta caja puede o no (spec §3.9). */
         const val AL_LLEGAR_HEADER = "x-online-orders-al-llegar"
+        /**
+         * hz:a5bfc2b4:D1: esta caja sabe enseñar lo ya pagado que espera la hora de su salida. Va junto con la de arriba en TODA lectura de
+         * `to-pay`: sin ella el SERVIDOR no manda esos pedidos y la tienda no los ofrece. Un SERVIDOR viejo no la mira.
+         */
+        const val SALIDA_HEADER = "x-online-orders-salida"
         const val GUARDADO_NOT_FOUND = "GUARDADO_NOT_FOUND"
         /** Permisos 4e-1 (hz:1c2e2347:D7): el `code` del 403 cuando el PIN del gerente ya no sirve para esa acción. */
         const val AUTORIZACION_NO_SIRVE = "AUTORIZACION_NO_SIRVE"

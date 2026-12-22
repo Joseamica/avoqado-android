@@ -6,6 +6,7 @@ import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
+import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
@@ -13,9 +14,11 @@ import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
+import com.avoqado.pos.onlineorders.presentation.conLoCobradoEnElAparato
 import com.avoqado.pos.onlineorders.presentation.filtrarFolios
 import com.avoqado.pos.onlineorders.presentation.formatoPesos
 import com.avoqado.pos.onlineorders.presentation.hayAbono
+import com.avoqado.pos.onlineorders.presentation.huellaDe
 import com.avoqado.pos.onlineorders.presentation.numeroDeSeccion
 import com.avoqado.pos.onlineorders.presentation.numeroDelMenu
 import com.avoqado.pos.onlineorders.presentation.sinLosYaAtendidos
@@ -535,6 +538,60 @@ class PorPagarBandejaTest {
         // La lectura del siguiente compás vuelve a recorrer la página extra: no se tira.
         vm.refrescar()
         assertEquals(101, vm.porPagar.value!!.porEntregar.size)
+    }
+
+    // MARK: - Los que esperan la hora de su salida (hz:a5bfc2b4:D1)
+
+    /** Pagado y de salida; con [espera], todavía sin soltar. */
+    private fun deSalida(id: String, espera: Boolean = true) = folio(id, status = OnlineOrderStatus.ACCEPTED, pago = "PAID", falta = 0).copy(
+        esDeSalida = true,
+        salida = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z"), "Yoga", sale = Instant.parse("2026-11-06T18:45:00Z")).takeIf { espera },
+    )
+
+    private fun ListaPorPagar.conEspera(n: Int) = copy(counts = counts.copy(enEspera = n))
+
+    @Test
+    fun `P1 Cargar mas trae los que esperan de la pagina siguiente y cuantos son`() = runTest(dispatcher) {
+        respuesta = Result.success(lista(porEntregar = listOf(deSalida("e1"), folio("e2", pago = "PAID", falta = 0)), toDeliver = 3, cursorEntregar = "c1").conEspera(1))
+        respuestasPorCursor["c1"] = Result.success(lista(porEntregar = listOf(deSalida("e3")), toDeliver = 4).conEspera(2))
+        val vm = armar()
+        vm.refrescar()
+        vm.cargarMasFolios(OnlineOrdersViewModel.SECCION_POR_ENTREGAR)
+        advanceUntilIdle()
+
+        val leida = vm.porPagar.value!!
+        assertEquals(listOf("e1", "e2", "e3"), leida.porEntregar.map { it.orderId })
+        assertEquals("los dos números, de la misma lectura", 4 to 2, leida.counts.toDeliver to leida.counts.enEspera)
+    }
+
+    @Test
+    fun `P1 lo escondido y lo cobrado aqui mueven cada conteo y no pierden los demas`() {
+        val porCobrar = folio("p1").copy(esDeSalida = true, salida = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z")))
+        val base = lista(porPagar = listOf(porCobrar, folio("p2")), porEntregar = listOf(deSalida("e1"), folio("e2", pago = "PAID", falta = 0)), toPay = 9, toDeliver = 80)
+            .let { it.copy(counts = it.counts.copy(enEspera = 61, alLlegar = 5)) }
+
+        // Efectivo cobrado aquí que aún no sube: el de salida se va con los que esperan; el otro, con los que toca entregar.
+        val cobrados = conLoCobradoEnElAparato(base, setOf("p1", "p2"))
+        assertEquals(listOf("p1", "p2", "e1", "e2"), cobrados.porEntregar.map { it.orderId })
+        assertEquals(base.counts.copy(toPay = 7, toDeliver = 82, enEspera = 62), cobrados.counts)
+
+        // Escondido tras su acción, cada uno se resta sólo de su grupo.
+        fun sin(id: String) = sinLosYaAtendidos(base, mapOf(id to huellaDe(base, id)!!)).counts
+        assertEquals(base.counts.copy(toDeliver = 79, enEspera = 60), sin("e1"))
+        assertEquals(base.counts.copy(toDeliver = 79), sin("e2"))
+        assertEquals(base.counts.copy(toPay = 8), sin("p1"))
+    }
+
+    @Test
+    fun `P1 el que se adelanto vuelve a verse en cuanto deja de esperar aunque su estado sea el mismo`() {
+        val espera = lista(porEntregar = listOf(deSalida("e1")))
+        val ocultos = mapOf("e1" to huellaDe(espera, "e1")!!)
+        assertEquals(HuellaDeFolio("toDeliver", OnlineOrderStatus.ACCEPTED, 0, conSalida = true), ocultos["e1"])
+        assertTrue("sigue esperando: escondido", sinLosYaAtendidos(espera, ocultos).porEntregar.isEmpty())
+        assertEquals("ya suelto: a la vista", 1, sinLosYaAtendidos(lista(porEntregar = listOf(deSalida("e1", espera = false))), ocultos).porEntregar.size)
+        // Uno por pagar también trae su salida, y ahí no espera nada: su huella es la de siempre.
+        val porPagar = lista(porPagar = listOf(folio("p1").copy(salida = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z")))))
+        assertEquals(HuellaDeFolio("toPay", OnlineOrderStatus.PENDING_ACCEPTANCE, 13400), huellaDe(porPagar, "p1"))
     }
 
     /** A5 (Codex fase 3-4 r1 #4, regla A2): una relectura a la que le falla una página extra nunca recorta lo que ya se veía. */

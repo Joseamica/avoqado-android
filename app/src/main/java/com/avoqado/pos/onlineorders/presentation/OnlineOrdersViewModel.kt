@@ -1115,7 +1115,7 @@ class OnlineOrdersViewModel internal constructor(
             actual.copy(
                 porEntregar = (actual.porEntregar + pagina.porEntregar).distinctBy { it.orderId },
                 nextCursors = actual.nextCursors.copy(toDeliver = pagina.nextCursors.toDeliver),
-                counts = actual.counts.copy(toDeliver = pagina.counts.toDeliver),
+                counts = actual.counts.copy(toDeliver = pagina.counts.toDeliver, enEspera = pagina.counts.enEspera),
             )
         }
 
@@ -1151,6 +1151,25 @@ class OnlineOrdersViewModel internal constructor(
         huella = huellaDe(_porPagar.value, pedido.orderId),
         pin = pinDeActualizar(AccionDeFolio.ENTREGADO, pedido.orderNumber),
     ) { token, sello -> repositorio.delivered(pedido.orderId, token, sello) }
+
+    /**
+     * hz:a5bfc2b4:D1: «Preparar ya» uno pagado que espera la hora de su salida: el SERVIDOR lo suelta y su comanda la saca el vigilante de una
+     * lectura fresca (`comandasPorImprimir`), por eso se le despierta. Con el PIN de un gerente, ese PIN no se guarda para la comanda: sólo vale
+     * para adelantarlo. Se esconde como se veía esperando: vuelve a salir, ya con «Listo» y «Entregado», en cuanto la lista lo trae sin su salida.
+     */
+    fun prepararYa(pedido: OnlineOrder) = ejecutar(
+        pedido.orderId, muestraAccionesDePedido, textoExito = TextosPedidosEnLinea.sePrepara(pedido.orderNumber),
+        huella = huellaDe(_porPagar.value, pedido.orderId)?.copy(conSalida = true),
+        textoYaNoDisponible = { estado ->
+            when (estado) {
+                OnlineOrderStatus.READY -> TextosPedidosEnLinea.abiertoEnPorEntregar(pedido.orderNumber)
+                OnlineOrderStatus.COMPLETED -> TextosPedidosEnLinea.YA_SE_ENTREGO
+                else -> TextosPedidosEnLinea.YA_NO_DISPONIBLE
+            }
+        },
+        alResponder = sondearFoliosDelVigilante,
+        pin = pinDeActualizar(AccionDeFolio.PREPARAR, pedido.orderNumber),
+    ) { token, sello -> repositorio.prepararYa(pedido.orderId, token, sello) }
 
     private val _ocultos = MutableStateFlow<Map<String, HuellaDeFolio>>(emptyMap())
 
@@ -1815,8 +1834,8 @@ class OnlineOrdersViewModel internal constructor(
     }
 
     /**
-     * hz:a5bfc2b4:D1: dónde está un folio ya pagado. Uno de salida que espera su hora no sale en ninguna lista: se lee por id y se dice a qué
-     * hora sale. null = esa lectura falló: se dice que ya se pagó, sin decir dónde está.
+     * hz:a5bfc2b4:D1: dónde está un folio ya pagado. Uno de salida que espera su hora no se entrega todavía: se lee por id y se dice a qué hora
+     * sale. null = esa lectura falló: se dice que ya se pagó, sin decir dónde está.
      */
     private suspend fun dondeQuedo(folio: OnlineOrder): String? = try {
         if (!folio.esDeSalida) TextosPedidosEnLinea.YA_ESTA_EN_POR_ENTREGAR

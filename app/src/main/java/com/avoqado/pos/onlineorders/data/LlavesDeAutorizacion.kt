@@ -6,6 +6,7 @@ import java.math.RoundingMode
 /** Las acciones de un pedido en línea que puede autorizar un gerente con su PIN. */
 enum class AccionDeFolio(val texto: String) {
     LISTO("listo"), ENTREGADO("entregado"), CANCELAR("cancelar"), ACEPTAR("aceptar"), RECHAZAR("rechazar"),
+    PREPARAR("preparar"),
 }
 
 /**
