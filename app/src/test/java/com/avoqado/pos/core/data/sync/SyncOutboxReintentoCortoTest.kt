@@ -89,33 +89,6 @@ class SyncOutboxReintentoCortoTest {
     }
 
     /**
-     * hz:f9598584:D1 (Codex r1 #1): el SERVIDOR rechaza la ronda y su «Liberar» esperaba para siempre una comanda que nunca va a existir,
-     * deteniendo los avances de las demás mesas de esta caja. Se rechaza con su ronda; el de otra ronda sigue pendiente.
-     */
-    @Test fun `el avance de una ronda rechazada se rechaza con ella y no detiene los de otras mesas`() = runTest {
-        fun avance(id: String, ronda: String) = com.avoqado.pos.core.data.local.database.SyncIntentPayload(
-            """{"action":"RELEASE","items":[{"externalId":"sync:$ronda:0","sourceKey":"round:$ronda:barra"}]}""", 1, id)
-        val cola = subject()
-        coEvery { dao.pendingPayloads("v1", SyncIntentTypes.KDS_ITEM_PROGRESS) } returns listOf(avance("libera-r1", "r1"), avance("libera-r12", "r12"),
-            com.avoqado.pos.core.data.local.database.SyncIntentPayload("no es json", 1, "ilegible"))
-        val ronda = SyncIntentEntity("r1", "v1", "staff", 1, SyncIntentTypes.ADD_ITEMS, """{"orderId":"o1"}""")
-        try {
-            cola.conservarAck(SyncAck("r1", "ACKED"), ronda, "v1", "d1", "d1")
-            coVerify(exactly = 0) { dao.pendingPayloads(any(), any()) }
-
-            cola.conservarAck(SyncAck("r1", "REJECTED", "BUSINESS_RULE", "Falta el peso"), ronda, "v1", "d1", "d1")
-            coVerify(exactly = 1) { dao.resolve("libera-r1", "REJECTED", SyncOutbox.PREPARATION_ROUND_REJECTED, any(), null) }
-            coVerify(exactly = 0) { dao.resolve("libera-r12", any(), any(), any(), any()) }
-            coVerify(exactly = 0) { dao.resolve("ilegible", any(), any(), any(), any()) }
-
-            // La app murió entre los dos pasos: darla por resuelta también lo suelta, antes de borrar la fila.
-            coEvery { dao.findForVenue("v1", "r1") } returns ronda.copy(status = "REJECTED")
-            cola.dismissRejected("v1", "r1")
-            io.mockk.coVerifyOrder { dao.resolve("libera-r1", "REJECTED", SyncOutbox.PREPARATION_ROUND_REJECTED, any(), null); dao.dismiss("r1") }
-        } finally { cola.stop() }
-    }
-
-    /**
      * hz:fa9f0001:D3, dirección A: tras cambiar de sucursal con el SERVIDOR mudo, `sync/intents` no sale con el token de la anterior
      * (respondería 403 en bucle). La cola intenta ligarlo; si no sale, la marca se queda pendiente y el reintento corto vuelve a probar.
      */

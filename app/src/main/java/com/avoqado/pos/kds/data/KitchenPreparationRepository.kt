@@ -378,8 +378,7 @@ class KitchenPreparationRepository @Inject constructor(
             check(if (fromKitchen) canFromKitchen(action) else can(action)) { "Tu rol no permite ${action.label.lowercase()}" }
         }
         checkOrigin()
-        val updated = mutex.withLock {
-          atomic {
+        suspend fun una(selected: List<PreparationLine>): List<PreparationLine> {
             checkOrigin()
             require(selected.size in 1..100 && selected.map { it.stableKey }.distinct().size == selected.size)
             check(clavesDe(selected).none { it in terminando }) { TextosDeCocina.TERMINANDO }
@@ -400,7 +399,7 @@ class KitchenPreparationRepository @Inject constructor(
             // QA del conjunto 2 (21-nov): la caja y esta pantalla tocaron a la vez el mismo «Liberar»; el de la caja llegó por el WiFi un
             // instante antes. Si lo pedido ya está hecho igual en todas las filas, termina en silencio (sin aviso y sin mandar nada).
             val yaHechas = guardadas.map { it.projected() }
-            if (selected.indices.all { mismoAvanceYaHecho(selected[it], yaHechas[it], action, quantity, from) }) return@atomic yaHechas
+            if (selected.indices.all { mismoAvanceYaHecho(selected[it], yaHechas[it], action, quantity, from) }) return yaHechas
             val snapshots = selected.mapIndexed { index, row ->
                 val saved = guardadas[index]
                 check(saved.effects.size < 20) { "Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar." }
@@ -439,9 +438,11 @@ class KitchenPreparationRepository @Inject constructor(
             checkOrigin()
             outbox.enqueue(venueId, SyncIntentTypes.KDS_ITEM_PROGRESS, payload, id = id,
                 preparationSnapshots = snapshots.map { cached(venueId, it) } + listOfNotNull(job), expectedActorStaffId = actor)
-            snapshots.map { it.projected() }
-          }
+            return snapshots.map { it.projected() }
         }
+        // hz:f9598584:D1 (Codex r2 #2): una acción sobre dos rondas por sincronizar («Enviar urgente») sale por separado, todo o nada aquí.
+        // Junta, si el SERVIDOR rechazaba una ronda, el producto bueno de la otra se quedaba esperando un avance que nunca llegaba.
+        val updated = mutex.withLock { atomic { selected.groupBy { it.rondaPorSincronizar }.values.flatMap { una(it) } } }
         delivery?.wake(venueId)
         return updated
     }
