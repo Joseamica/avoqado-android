@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.cashdrawer.data.LlegoDespues
+import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -340,10 +341,16 @@ private fun CorteDeCajaEnPantalla(
     LaunchedEffect(llave) {
         viewModel.loadTenderBreakdown(llave, caja.openedAt, caja.closedAt, caja.id)
     }
+    val categorias by viewModel.categorias.collectAsState()
+    // Otra vez cuando el SERVIDOR confirma el cierre: hasta entonces contestaba por la caja abierta.
+    LaunchedEffect(llave, corte.estado.porConfirmar) { viewModel.loadCategorias(llave, caja.id) }
     // D68 #13: si el corte se abrió sin red, al volver la red se pide el desglose otra vez (sólo si falta).
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
-        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(llave, caja.openedAt, caja.closedAt, caja.id)
+        if (enLineaDelCorte) {
+            viewModel.recargarDesgloseSiFalta(llave, caja.openedAt, caja.closedAt, caja.id)
+            viewModel.recargarCategoriasSiFaltan(llave, caja.id)
+        }
         viewModel.redDelCorteCambio(caja.id, enLineaDelCorte, cerrada = caja.status == CashDrawerStatus.CLOSED.name)
     }
     val cargandoLlegoDespues by viewModel.cargandoLlegoDespues.collectAsState()
@@ -372,6 +379,8 @@ private fun CorteDeCajaEnPantalla(
         cuentaRecienCerrada = cuentaRecienCerrada,
         puedeRetirar = puedeRetirar,
         cierreRechazado = cuentaRecienCerrada != null && viewModel.cierreRechazado(caja.id),
+        ventasPorCategoria = categorias[llave] ?: VentasPorCategoria.Consultando,
+        onRetryCategorias = { viewModel.loadCategorias(llave, caja.id) },
         onPrint = { viewModel.printCorte(sessionId = caja.id, tenders = tenderBreakdown, venueName = viewModel.venueName) },
         onDismiss = onDismiss,
     )
@@ -849,11 +858,16 @@ private fun CurrentDrawerContent(
             // reembolso o la venta de la terminal que sólo él conoce.
             viewModel.alEntrar()
             viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
+            viewModel.loadCategorias(corteParcial, partialSession.id)
         }
+        val categorias by viewModel.categorias.collectAsState()
         // D68 #13: lo mismo en el corte parcial.
         val enLineaDelParcial by viewModel.enLinea.collectAsState()
         LaunchedEffect(partialSession.id, enLineaDelParcial) {
-            if (enLineaDelParcial) viewModel.recargarDesgloseSiFalta(corteParcial, partialSession.openedAt, null, partialSession.id)
+            if (enLineaDelParcial) {
+                viewModel.recargarDesgloseSiFalta(corteParcial, partialSession.openedAt, null, partialSession.id)
+                viewModel.recargarCategoriasSiFaltan(corteParcial, partialSession.id)
+            }
         }
         DailyReportView(
             session = partialSession,
@@ -868,6 +882,8 @@ private fun CurrentDrawerContent(
                 viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
             },
             sinConfirmar = !confirmado,
+            ventasPorCategoria = categorias[corteParcial] ?: VentasPorCategoria.Consultando,
+            onRetryCategorias = { viewModel.loadCategorias(corteParcial, partialSession.id) },
             onPrint = { viewModel.printPartialCorte(partialSession, events) },
             onDismiss = { showPartialReport = false },
         )

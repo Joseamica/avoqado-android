@@ -14,6 +14,7 @@ import com.avoqado.pos.cashdrawer.data.PaginasDeMas
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
+import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.cashdrawer.data.RetiroTicketBuilder
 import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.cashdrawer.data.nombreDeLaSesion
@@ -38,6 +39,7 @@ import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -216,6 +218,56 @@ class CashDrawerViewModel @Inject constructor(
         } else {
             loadTenderBreakdown(corte, fromMillis, toMillis, sesionId)
         }
+    }
+
+    /** «Ventas por categoría» de cada corte (hz:310453f8:D3), por su llave como [desgloses]. Sólo la pantalla escribe aquí. */
+    private val _categorias = MutableStateFlow<Map<String, VentasPorCategoria>>(emptyMap())
+    val categorias: StateFlow<Map<String, VentasPorCategoria>> = _categorias.asStateFlow()
+
+    /** Cuántas lecturas se han empezado de cada corte: sólo publica la última. */
+    private val lecturasDeCategorias = mutableMapOf<String, Int>()
+
+    /** La red volvió con una lectura en vuelo: si ésa falla, se pide otra vez al terminar (como [reintentosDelDesglose]). */
+    private val categoriasPorRepetir = mutableSetOf<String>()
+
+    fun loadCategorias(corte: String, sesionId: String) {
+        val lectura = (lecturasDeCategorias[corte] ?: 0) + 1
+        lecturasDeCategorias[corte] = lectura
+        _categorias.value += corte to VentasPorCategoria.Consultando
+        viewModelScope.launch {
+            var ventas: VentasPorCategoria = VentasPorCategoria.NoDisponible
+            try {
+                ventas = repository.getCategoriasDelCorte(sesionId)
+            } finally {
+                if (lecturasDeCategorias[corte] == lectura) {
+                    _categorias.value += corte to ventas
+                    if (categoriasPorRepetir.remove(corte) && ventas == VentasPorCategoria.NoDisponible) loadCategorias(corte, sesionId)
+                }
+            }
+        }
+    }
+
+    /** Al volver la red, si a este corte le faltan sus categorías. */
+    fun recargarCategoriasSiFaltan(corte: String, sesionId: String) {
+        when (_categorias.value[corte]) {
+            is VentasPorCategoria.Lista, VentasPorCategoria.SinSoporte -> Unit
+            null, VentasPorCategoria.Consultando -> categoriasPorRepetir += corte
+            else -> loadCategorias(corte, sesionId)
+        }
+    }
+
+    /**
+     * Las categorías del papel. El corte cerrado imprime lo que ya se ve; si falta, y siempre en el parcial (que imprime lo de este
+     * momento), se consultan con el mismo tope que los vales: el papel nunca espera por ellas más de eso.
+     */
+    private suspend fun categoriasParaElCorte(session: CashDrawerSessionEntity, isPartial: Boolean): VentasPorCategoria {
+        val aLaVista = _categorias.value[llaveDelCorte(session)]
+        if (aLaVista == VentasPorCategoria.SinSoporte || (aLaVista is VentasPorCategoria.Lista && !isPartial)) return aLaVista
+        if (!conectividad.isConnected.value || !conectividad.isServerReachable.value) return VentasPorCategoria.NoDisponible
+        // La sucursal de la CAJA del corte, no la activa: el usuario puede cambiarla mientras se espera.
+        val sucursal = session.venueId.ifBlank { secureStorage.venueId.orEmpty() }
+        return consultarConTope(viewModelScope, TOPE_VALES_DEL_CORTE_MS) { repository.getCategoriasDelCorte(session.id, sucursal) }
+            ?: VentasPorCategoria.NoDisponible
     }
 
     /** D68 #13: con red y servidor; lo observa sólo la pantalla del corte (perezoso: las pruebas que no lo leen no lo arman). */
@@ -1196,6 +1248,8 @@ class CashDrawerViewModel @Inject constructor(
         }
 
         try {
+            // Las dos consultas opcionales van A LA VEZ: sus topes no se suman.
+            val categorias = viewModelScope.async { categoriasParaElCorte(session, isPartial) }
             val valesSinCobrar = valesSinCobrarParaElCorte(session)
             val data = CorteTicketBuilder.build(
                 session = session,
@@ -1216,6 +1270,7 @@ class CashDrawerViewModel @Inject constructor(
                 valesSinCobrar = valesSinCobrar,
                 firmado = firmado,
                 llegoDespues = llegoDespues,
+                ventasPorCategoria = categorias.await(),
             )
             printerService.sendPrintData(data, printer)
             _printCorteResult.value = PrintCorteResult.Success(isPartial)
@@ -1281,7 +1336,10 @@ class CashDrawerViewModel @Inject constructor(
             }.getOrNull()
             // hz:nube0000:na12fc7f: la impresión NUNCA escribe en la pantalla ni toca su reintento. Si su lectura salió bien (hay red),
             // la pantalla del parcial vuelve a leer por SU camino, para que pantalla y papel no se queden distintos (Codex r1 #6).
-            if (tenders != null) loadTenderBreakdown(llaveDelCorte(session), session.openedAt, cierre, session.id)
+            if (tenders != null) {
+                loadTenderBreakdown(llaveDelCorte(session), session.openedAt, cierre, session.id)
+                loadCategorias(llaveDelCorte(session), session.id)
+            }
             imprimirElCorte(
                 session = session,
                 events = frescos,
