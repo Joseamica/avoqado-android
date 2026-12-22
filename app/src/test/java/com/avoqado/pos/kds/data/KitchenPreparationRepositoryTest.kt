@@ -27,6 +27,9 @@ import okhttp3.Response
 import okhttp3.Request
 import okhttp3.Protocol
 import okhttp3.ResponseBody.Companion.toResponseBody
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -172,6 +175,22 @@ class KitchenPreparationRepositoryTest {
         val selected = line.copy(id = "local:round:line:", sourceKey = "round:round:none", externalId = "sync:round:0", localOrderId = "local-order")
         repository().act("v1", listOf(selected), PreparationAction.START, 1)
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["localOrderId"]?.toString() == "\"local-order\"" }, any(), false, null, any(), "staff-a") }
+    }
+
+    /** hz:f9598584:D1 (Codex r2 #2): si el SERVIDOR rechaza una de las dos rondas, lo urgente de la otra no se rechaza con ella. */
+    @Test fun `enviar urgente dos rondas por sincronizar sale por separado, y lo ya confirmado junto`() = runTest {
+        fun deRonda(ronda: String, estacion: String) = line.copy(id = "local:$ronda:$estacion", sourceKey = "round:$ronda:$estacion",
+            externalId = "sync:$ronda:0", stationId = estacion, localOrderId = "local-order")
+        val urgentes = listOf(deRonda("r1", "barra"), line, deRonda("r2", "barra"), deRonda("r1", "cocina"), line.copy(id = "otra"))
+        val mandados = mutableListOf<kotlinx.serialization.json.JsonObject>(); val ids = mutableListOf<String>()
+        coEvery { outbox.enqueue(any(), any(), capture(mandados), capture(ids), any(), any(), any(), any()) } returns "ok"
+
+        val quedaron = repository(capability = """{"version":1,"enabled":true,"urgencyVersion":1}""").act("v1", urgentes, PreparationAction.URGENT, 1)
+
+        assertEquals(urgentes.map { it.stableKey }.toSet(), quedaron.filter { it.preparation.urgency != null }.map { it.stableKey }.toSet())
+        assertEquals(listOf(listOf("round:r1:barra", "round:r1:cocina"), listOf("line", "otra"), listOf("round:r2:barra")), mandados.map { envio ->
+            envio.getValue("items").jsonArray.map { (it.jsonObject["sourceKey"] ?: it.jsonObject.getValue("id")).jsonPrimitive.content } })
+        assertEquals("cada ronda con su propio envío", 3, ids.distinct().size)
     }
 
     /** hz:f9598584:D1: lo que hace la hoja de la mesa con una ronda que sigue por sincronizar. */
