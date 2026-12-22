@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment.presentation
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -17,7 +18,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 fun CobrarCuentaPorId(
     orderId: String,
     saldoTocado: Int,
-    onSalir: () -> Unit,
+    onSalir: (pagada: Boolean) -> Unit,
     viewModel: CobroDeCuentaViewModel = hiltViewModel(key = "cuenta-$orderId"),
 ) {
     val cuentaDelCarrito = LocalCuentaDelCarrito.current
@@ -30,5 +31,7 @@ fun CobrarCuentaPorId(
         conCanjeAqui = viewModel.tieneCanjeAqui(orderId)
         leida = true
     }
-    if (leida) CobroDeCuentaScreen(orderId, onSalir = { onSalir() }, viewModel = viewModel, saldoYaTocado = saldoTocado, conCanjeAqui = conCanjeAqui)
+    // Se fue de la pestaña antes de que abriera: ese toque se olvida, para que el cobro no salga solo al volver.
+    DisposableEffect(orderId) { onDispose { if (!leida) onSalir(false) } }
+    if (leida) CobroDeCuentaScreen(orderId, onSalir = { onSalir(it == CierreDeCuenta.PAGADA) }, viewModel = viewModel, saldoYaTocado = saldoTocado, conCanjeAqui = conCanjeAqui)
 }

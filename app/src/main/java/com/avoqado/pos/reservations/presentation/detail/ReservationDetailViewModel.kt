@@ -124,7 +124,13 @@ class ReservationDetailViewModel @Inject constructor(
         }
     }
 
-    /** La ficha vuelve a verse (se cobró su cuenta aquí o en «Cuentas»): trae cómo quedó, sin quitar lo que se ve. */
+    /** Se cerró el cobro de su cuenta. */
+    fun salioDelCobro(orderId: String, pagada: Boolean) {
+        if (pagada) _state.update { it.copy(cobradaAqui = orderId) }
+        refrescar()
+    }
+
+    /** La ficha vuelve a verse (su cuenta pudo cobrarse en otra pantalla): trae cómo quedó, sin quitar lo que se ve. */
     fun refrescar() {
         if (!_state.value.isLoading && _state.value.pendingAction == null) silentRefresh()
     }

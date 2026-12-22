@@ -142,6 +142,25 @@ class ReservationDetailViewModelTest {
     }
 
     @Test
+    fun `hz97e5caff D1 cobrada desde la ficha ya no se pide aunque la lectura falle o llegue atrasada`() = runTest(dispatcher) {
+        val debe = stub(ReservationStatus.COMPLETED).copy(unpaidOrder = com.avoqado.pos.reservations.data.model.CuentaSinCobrar("o1", "RES-77", 35000))
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returnsMany listOf(Result.success(debe), Result.failure(java.io.IOException("sin red")), Result.success(debe))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.salioDelCobro("o1", pagada = false) // salió sin cobrar (y la lectura falló): se sigue debiendo
+        advanceUntilIdle()
+        assertEquals("o1", vm.state.value.cuentaSinCobrar?.id)
+
+        vm.salioDelCobro("o1", pagada = true)
+        assertNull("al instante, sin esperar la lectura", vm.state.value.cuentaSinCobrar)
+        advanceUntilIdle()
+        assertNull("el efectivo guardado sin red todavía no sube", vm.state.value.cuentaSinCobrar)
+    }
+
+    @Test
     fun `loads reservation on init`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()

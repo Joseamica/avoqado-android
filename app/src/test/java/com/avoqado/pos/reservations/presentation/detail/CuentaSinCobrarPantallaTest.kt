@@ -63,7 +63,7 @@ class CuentaSinCobrarPantallaTest {
     private fun pintar() = rule.setContent {
         ReservationDetailScreen(
             onClose = {}, onReschedule = {}, onCancel = {}, formatter = VenueDateTimeFormatter(reloj), viewModel = vm,
-            cobroDeLaCuenta = { id, saldo, salir -> TextButton(onClick = salir) { Text("VENTANA $id $saldo") } },
+            cobroDeLaCuenta = { id, saldo, salir -> TextButton(onClick = { salir(true) }) { Text("VENTANA $id $saldo") } },
         )
     }
 
@@ -100,7 +100,7 @@ class CuentaSinCobrarPantallaTest {
         rule.onNodeWithText("VENTANA o1 20050").performClick()
         rule.waitForIdle()
         rule.onNodeWithText("VENTANA o1 20050").assertDoesNotExist()
-        verify(exactly = 1) { vm.refrescar() }
+        verify(exactly = 1) { vm.salioDelCobro("o1", true) }
     }
 
     @Test

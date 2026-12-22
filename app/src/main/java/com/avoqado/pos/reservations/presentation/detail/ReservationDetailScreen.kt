@@ -72,7 +72,8 @@ fun ReservationDetailScreen(
     formatter: VenueDateTimeFormatter,
     viewModel: ReservationDetailViewModel = hiltViewModel(),
     /** El cobro de la cuenta de la reserva: el mismo de «Cuentas». */
-    cobroDeLaCuenta: @Composable (orderId: String, saldoTocado: Int, onSalir: () -> Unit) -> Unit = { id, saldo, salir -> CobrarCuentaPorId(id, saldo, salir) },
+    cobroDeLaCuenta: @Composable (orderId: String, saldoTocado: Int, onSalir: (pagada: Boolean) -> Unit) -> Unit =
+        { id, saldo, salir -> CobrarCuentaPorId(id, saldo, salir) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -252,9 +253,9 @@ fun ReservationDetailScreen(
         ) {}
     }
     cobrando?.let { (id, saldo) ->
-        cobroDeLaCuenta(id, saldo) {
+        cobroDeLaCuenta(id, saldo) { pagada ->
             cobrando = null
-            viewModel.refrescar()
+            viewModel.salioDelCobro(id, pagada)
         }
     }
     successLabel?.let { (label, detalle) ->
