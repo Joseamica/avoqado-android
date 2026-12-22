@@ -262,6 +262,11 @@ class KDSViewModel @Inject constructor(
      */
     private val tardias = mutableMapOf<String, KDSOrder>()
     private var sonoUnaTardia: Job? = null
+    /**
+     * hz:74e85c6b:D2 (Codex código r1 #8): las que acaban de llegar tarde, con tiempos y sin leer todavía qué le falta a cada una AQUÍ, por folio →
+     * si suenan al aparecer. Su cancelación o su «Listo» pudieron llegar antes que ellas: no se enseñan ni suenan hasta saberlo.
+     */
+    private val porLeer = mutableMapOf<String, Boolean>()
     /** hz:74e85c6b:D2: folios de un solo «Listo» que esta pantalla terminó con internet: si su copia llega después por el WiFi, no reviven. */
     private val terminadasEnLinea = mutableSetOf<String>()
     /** hz:6ee38407:D4 (Codex r1 #4): desde qué copia sigue la pregunta de folios en la próxima vuelta. */
@@ -426,6 +431,7 @@ class KDSViewModel @Inject constructor(
                 // el bump está en vuelo, o hasta que el servidor confirme que ya no la manda.
                 olvidarBumpsConfirmadosPorElServidor(nuevas)
                 soltarTerminadasQueRegresaron(nuevas)
+                terminadasEnLinea -= nuevas.filterNot { it.id in bumpsVigentes() }.mapNotNull { it.sourceKey }.toSet() // la regresaron
                 val antes = delServidor
                 delServidor = nuevas
                 estacionDelServidor = tablero.estacion.id
@@ -496,15 +502,18 @@ class KDSViewModel @Inject constructor(
         }
         // Codex r7 #2: el sonido se decide aquí con lo que dice el servidor (también las comandas con tiempos que todavía esperan su
         // proyección), no después: una actualización silenciosa que se cruzara ya no puede comérselo.
-        val porSonar = sinTerminadasEnCocina(todas, capacidadesDePreparacion()).filterNot { it.id in ocultasPorTerminadas }
-        val nuevas = porSonar.filterNot { (it.sourceKey ?: it.id) in previousOrderIds }
-        if (sonar && nuevas.isNotEmpty() && !(nuevas.all { it.conTardias() } && sonoUnaTardia?.isActive == true)) {
-            playNotificationSound()
-            if (nuevas.any { it.conTardias() }) sonoUnaTardia = viewModelScope.launch { delay(ENTRE_SONIDOS_DE_TARDIAS_MS) }
+        // Excepto las que llegaron tarde: ésas las decide lo guardado aquí ([porLeer]), también si venían terminadas y aquí las reabrieron.
+        val porSonar = (sinTerminadasEnCocina(todas, capacidadesDePreparacion()) + todas.filter { it.conTardias() }).distinctBy { it.id }
+            .filterNot { it.id in ocultasPorTerminadas }
+        val (sinLeer, listas) = porSonar.filterNot { (it.sourceKey ?: it.id) in previousOrderIds }.partition { c ->
+            preparationRepository != null && c.preparationVersion == 1 && c.conTardias() && c.items.any { it.preparation != null } &&
+                _comandas.value.none { it.sourceKey == c.sourceKey }
         }
+        sinLeer.forEach { porLeer.putIfAbsent(it.sourceKey ?: it.id, sonar) }
+        if (sonar) suenan(listas)
         previousOrderIds = porSonar.map { it.sourceKey ?: it.id }.toSet()
         if (desdeServidor) hasLoadedFromAPI = true
-        _comandas.value = juntas
+        _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }
         val epoch = ++preparationEpoch
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
@@ -528,7 +537,7 @@ class KDSViewModel @Inject constructor(
             val visibles = sinTerminadasEnCocina(proyectadas, capacidadesDePreparacion())
             ocultasPorTerminadas = (proyectadas.map { it.id }.toSet() - visibles.map { it.id }.toSet())
             proyeccionLeida = true
-            _comandas.value = visibles
+            aparecen(visibles)
             // QA del conjunto (20-nov): con el tablero leyéndose bien, un «Sin conexión» viejo del repositorio no se vuelve a pintar.
             repository.notice.value?.takeUnless { it.esSinConexion() && !_sinConexion.value }
                 ?.let { _aviso.value = AvisoDeCocina(it, esError = false) }
@@ -537,11 +546,24 @@ class KDSViewModel @Inject constructor(
                 if (epoch == preparationEpoch) {
                     preparationDelivery?.setDisplayedKeys(null, emptySet())
                     // Sin la proyección, la cocina ve lo que dice el servidor (nunca se queda sin las comandas con tiempos).
-                    _comandas.value = sinTerminadasEnCocina(todas, capacidadesDePreparacion())
+                    aparecen(sinTerminadasEnCocina(todas, capacidadesDePreparacion()))
                     _aviso.value = AvisoDeCocina(e.message ?: "No se pudo recuperar la preparación guardada", esError = true)
                 }
             }
         }
+    }
+
+    private fun aparecen(visibles: List<KDSOrder>) {
+        _comandas.value = visibles
+        suenan(visibles.filter { porLeer[it.sourceKey ?: it.id] == true })
+        porLeer.clear()
+    }
+
+    /** Las que llegan tarde llegan juntas: suena la primera, y las demás hasta pasados [ENTRE_SONIDOS_DE_TARDIAS_MS]. */
+    private fun suenan(nuevas: List<KDSOrder>) {
+        if (nuevas.isEmpty() || nuevas.all { it.conTardias() } && sonoUnaTardia?.isActive == true) return
+        playNotificationSound()
+        if (nuevas.any { it.conTardias() }) sonoUnaTardia = viewModelScope.launch { delay(ENTRE_SONIDOS_DE_TARDIAS_MS) }
     }
 
     private fun String.esSinConexion() = startsWith("Sin conexión")

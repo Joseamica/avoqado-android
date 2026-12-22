@@ -1239,6 +1239,25 @@ class KDSViewModelTest {
         }
     }
 
+    /** Si otra pantalla la deshizo, el SERVIDOR la vuelve a mandar: ya no está terminada, y su copia del WiFi tampoco se esconde. */
+    @Test
+    fun `una terminada con internet que el SERVIDOR vuelve a mandar deja de estar terminada`() = runTest {
+        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        val vm = armar()
+        conLaPantallaAbierta(vm) {
+            coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
+            vm.listo("k1"); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k1", 1_000)))
+            vm.refrescar(); runCurrent()
+            assertEquals(listOf("k1"), vm.comandas.value.map { it.id })
+            coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
+            vm.refrescar(); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns sinInternet
+            locales.value = listOf(tarde("sale:k1:st-barra", 900)); runCurrent()
+            assertEquals(listOf("lan:sale:k1:st-barra"), vm.comandas.value.map { it.id })
+        }
+    }
+
     @Test
     fun `la cantidad de la tarjeta es la de su linea`() = runTest {
         val tres = conTiempos(filas = 1).let { it.copy(items = it.items.map { i -> i.copy(quantity = 3) }) }
@@ -2088,6 +2107,82 @@ class KDSViewModelTest {
         val vm = armar(lectura = sinInternet, preparacion = preparacion)
         locales.value = listOf(local(folioTarde, 1_000).copy(items = renglones))
         return vm
+    }
+
+    /**
+     * Codex código r1 #8: su cancelación llegó por el WiFi antes que la comanda. Qué falta de verdad se sabe al leer lo guardado aquí: antes de
+     * eso la cocina no la oye ni la ve un instante. La que sí falta suena UNA vez, al aparecer.
+     */
+    @Test fun `P1 una que llega tarde suena y aparece hasta saber que le falta, y la ya terminada nunca`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val primera = locales.value.single()
+        locales.value = emptyList()
+        val vistas = mutableListOf<List<String>>()
+        val mira = launch { vm.comandas.collect { v -> vistas += v.map { it.id } } }
+        conLaPantallaAbierta(vm) { sonidos ->
+            val lee = CompletableDeferred<Unit>()
+            var estado = Conteos(CANCELLED = 1)
+            coEvery { preparacion.merge(any(), any(), any()) } coAnswers {
+                lee.await(); secondArg<List<PreparationLine>>().map { it.copy(preparation = estado, preparationRevision = 1) }
+            }
+            locales.value = listOf(primera); runCurrent()
+            assertEquals("todavía no se sabe", 0, sonidos())
+            lee.complete(Unit); runCurrent()
+            assertEquals("ya estaba cancelada", 0, sonidos())
+            assertEquals("ni un instante", emptyList<String>(), vistas.flatten())
+
+            estado = Conteos(PENDING = 1)
+            locales.value += primera.copy(sourceKey = "round:u:st-barra"); runCurrent()
+            assertTrue("lan:round:u:st-barra" in vm.comandas.value.map { it.id })
+            assertEquals(1, sonidos())
+            vm.refrescar(); runCurrent()
+            assertEquals("la misma no suena otra vez", 1, sonidos())
+        }
+        mira.cancelAndJoin()
+    }
+
+    /** Mientras se lee lo guardado, otra actualización la vuelve a pintar en silencio: no se come el sonido de la que acaba de llegar. */
+    @Test fun `P1 una actualizacion silenciosa no se come el sonido de la que llego tarde`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) { sonidos ->
+            val lee = CompletableDeferred<Unit>()
+            coEvery { preparacion.merge(any(), any(), any()) } coAnswers { lee.await(); secondArg() }
+            locales.value = llega; runCurrent()
+            vm.refrescar(); runCurrent()
+            assertEquals(0, sonidos())
+            lee.complete(Unit); runCurrent()
+            assertEquals(1, sonidos())
+        }
+    }
+
+    /** Venía terminada y aquí la reabrieron antes de que llegara: manda lo de aquí, así que aparece y suena. */
+    @Test fun `P1 la que llega tarde terminada pero reabierta aqui aparece y suena`() = runTest {
+        val vm = conUnaTardia(Conteos(READY = 1))
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) { sonidos ->
+            coEvery { preparacion.merge(any(), any(), any()) } answers {
+                secondArg<List<PreparationLine>>().map { it.copy(preparation = Conteos(PENDING = 1), preparationRevision = 2) }
+            }
+            locales.value = llega; runCurrent()
+            assertEquals(listOf("lan:$folioTarde"), vm.comandas.value.map { it.id })
+            assertEquals(1, sonidos())
+        }
+    }
+
+    /** Sin poder leer lo guardado, la cocina ve lo que hay y lo oye: nunca menos que hoy. */
+    @Test fun `P1 si no se puede leer lo guardado la que llego tarde se ve y suena`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 1))
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) { sonidos ->
+            coEvery { preparacion.merge(any(), any(), any()) } throws IllegalStateException("disco ocupado")
+            locales.value = llega; runCurrent()
+            assertEquals(listOf("lan:$folioTarde"), vm.comandas.value.map { it.id })
+            assertEquals(1, sonidos())
+        }
     }
 
     private fun avanza(lineas: MutableMap<String, PreparationLine>, args: List<Any?>): List<PreparationLine> {
