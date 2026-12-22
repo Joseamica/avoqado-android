@@ -50,9 +50,9 @@ sealed interface ResultadoImpresion {
     data object YaEnCurso : ResultadoImpresion
 
     /**
-     * Ruling 50 (sólo la comanda de tarjeta de «Nadie», enmendado en la ronda 4): esperó su impresora (el turno, el permiso USB, la
-     * conexión) hasta que su reclamo tuvo 75 s, y no mandó ni un byte. Se suelta sin descanso: la siguiente vuelta del vigilante la reclama
-     * otra vez y el SERVIDOR decide (devuelto = no; si no, repetida con marca).
+     * Ruling 50 (sólo la comanda de tarjeta de «Nadie», enmendado en la ronda 4, y la de un pedido de salida, hz:a5bfc2b4:D1): esperó su
+     * impresora (el turno, el permiso USB, la conexión) hasta que su reclamo tuvo 75 s, y no mandó ni un byte. Se suelta sin descanso: la
+     * siguiente vuelta del vigilante la reclama otra vez y el SERVIDOR decide (devuelto = no; si no, repetida con marca).
      */
     data object ReclamoVencido : ResultadoImpresion
 }
@@ -215,9 +215,11 @@ class ImpresionDePedidoEnLinea internal constructor(
                     if (!reclamo.reclamado) return@run ResultadoImpresion.OtroAparato
                     if (venueId() != sucursal) return@run ResultadoImpresion.NoSalio
                     val permiso = PermisoDelReclamo(pedidoEn, relojMonotono)
-                    // Ruling 50 enmendado (el 66 de la TPV): el tope es SÓLO de la comanda de tarjeta de «Nadie». Las demás salen aunque
-                    // tarden, como antes de la ronda 3: sólo las vuelve a reclamar la bandeja a la vista, y negarlas las volvería «nunca».
-                    val guarda = if (esComandaDeTarjetaEnNadie(order)) GuardaDelPrimerByte(permiso::puedeEscribir) else EmptyCoroutineContext
+                    // Ruling 50 enmendado (el 66 de la TPV): el tope es SÓLO de la comanda que el vigilante vuelve a pedir solo: la de tarjeta
+                    // de «Nadie» y la de un pedido de salida (hz:a5bfc2b4:D1). Las demás salen aunque tarden, como antes de la ronda 3: sólo
+                    // las vuelve a reclamar la bandeja a la vista, y negarlas las volvería «nunca».
+                    val conTope = esComandaDeTarjetaEnNadie(order) || order.esDeSalida
+                    val guarda = if (conTope) GuardaDelPrimerByte(permiso::puedeEscribir) else EmptyCoroutineContext
                     // Ruling 9: el reclamo se concedió sobre otro que venció sin confirmarse; el papel pudo haber salido ya.
                     val papel = withContext(guarda) {
                         sacarComanda(order, sucursal, marca = TextosPedidosEnLinea.POSIBLE_REPETIDA.takeIf { reclamo.posibleRepetida })
@@ -365,12 +367,12 @@ class ImpresionDePedidoEnLinea internal constructor(
  * Ruling 50 enmendado (ronda 4, el 66 de la TPV): la comanda con tope es la de un pedido de tarjeta de «Nadie» (D661: `CARD_ONLINE` sin
  * aceptación; el SERVIDOR lo lista en `comandasPorImprimir` mientras está en su ventana), la saque el vigilante o la bandeja: el vigilante la
  * vuelve a reclamar solo, y es la única con la regla del papel devuelto y la del reclamo repetido. «Mi equipo» y el folio que se cobra en caja
- * no lo llevan.
+ * no lo llevan, salvo el de salida (hz:a5bfc2b4:D1), que también sale por `comandasPorImprimir`.
  */
 private fun esComandaDeTarjetaEnNadie(order: OnlineOrder) = order.paymentMode == "CARD_ONLINE" && order.requiresAcceptance == false
 
 /**
- * Ruling 50: el permiso de mandar el primer byte de UNA comanda de tarjeta de «Nadie» reclamada. Se pregunta justo antes del primer byte de
+ * Ruling 50: el permiso de mandar el primer byte de UNA comanda reclamada con tope. Se pregunta justo antes del primer byte de
  * cada impresora, después de su preparación (Ruling 81: `PrinterService` para WiFi y Bluetooth; la USB y la integrada dentro de su
  * transporte). El primer «sí» se queda (ya empezó: termina aunque la siguiente
  * estación tarde; «empezó» es «se concedió», aunque esa impresora falle después); antes de eso, un reclamo de [VIGENCIA_UTIL_DEL_RECLAMO_MS]
