@@ -572,7 +572,7 @@ class ReservationDetailViewModelTest {
     // MARK: - hz:nube0000:na59c6c6 · «Deshacer llegada»
 
     private val yaLlego get() = stub(ReservationStatus.CHECKED_IN).copy(checkedInAt = "2026-04-29T10:02:00.000Z", checkInMethod = "STAFF")
-    private val deshacer = ReservationRepository.ActionPayload.UndoCheckIn("2026-04-29T10:02:00.000Z")
+    private val deshacer = ReservationRepository.ActionPayload.UndoCheckIn("2026-04-29T10:02:00.000Z", "Sin nombre")
 
     @Test
     fun `Deshacer llegada solo si ya llego, con permiso, y donde el SERVIDOR puede decir que si`() = runTest(dispatcher) {
@@ -610,6 +610,30 @@ class ReservationDetailViewModelTest {
         assertEquals(ReservationStatus.CONFIRMED, s.reservation?.status)
         assertEquals("RES-12345678", s.cuentaCancelada)
         assertEquals(ReservationAction.UNDO_CHECK_IN, s.justCompletedAction)
+    }
+
+    /** Codex r1 #4: RECEPCIÓN la marca y la deshace enseguida; la consulta que salió con la llegada contesta al último. */
+    @Test
+    fun `una consulta atrasada no regresa la ficha a En curso, y una nueva si se ensena`() = runTest(dispatcher) {
+        val cambios = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        val llego = yaLlego.copy(updatedAt = "2026-04-29T10:02:00.000Z")
+        val repo = repoCon(llego)
+        every { repo.changes } returns cambios
+        coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
+            Result.success(stub(ReservationStatus.PENDING).copy(outcome = "applied", updatedAt = "2026-04-29T10:03:00.000Z"))
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+        coEvery { repo.fetchOne("r1") } coAnswers { kotlinx.coroutines.delay(3_000); Result.success(llego) }
+
+        cambios.emit(Unit)
+        vm.undoCheckIn(llego)
+        advanceUntilIdle()
+        assertEquals("vuelve a como estaba, no siempre a Confirmada", ReservationStatus.PENDING, vm.state.value.reservation?.status)
+
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CANCELLED).copy(updatedAt = "2026-04-29T10:04:00.000Z"))
+        cambios.emit(Unit)
+        advanceUntilIdle()
+        assertEquals(ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
     }
 
     @Test

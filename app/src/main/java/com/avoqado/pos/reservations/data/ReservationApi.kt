@@ -29,6 +29,7 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
+import com.avoqado.pos.core.data.network.ContextoDelGerente
 import com.avoqado.pos.core.data.network.leerCancelable
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -166,10 +167,15 @@ class ReservationApi @Inject constructor(
 
     suspend fun confirm(id: String, llave: String? = null) = stateTransition(id, "confirm", llave)
     suspend fun checkIn(id: String, llave: String? = null) = stateTransition(id, "check-in", llave)
-    /** «Deshacer llegada»: la reserva como quedó, con `outcome` como en la llegada y el folio de la cuenta cancelada con ella. */
-    suspend fun undoCheckIn(id: String, body: UndoCheckInRequest, llave: String? = null): Result<Reservation> = escribir(llave, clienteQueEsperaAlGerente) {
+    /**
+     * «Deshacer llegada»: la reserva como quedó, con `outcome` como en la llegada y el folio de la cuenta cancelada con ella.
+     * Sin llave a propósito: con ella el SERVIDOR repetiría «deshecha» aunque la clienta ya hubiera vuelto a llegar; la hora de la
+     * llegada ([UndoCheckInRequest.expectedCheckedInAt]) ya impide deshacer dos veces. [contexto]: lo que lee el gerente al poner su PIN.
+     */
+    suspend fun undoCheckIn(id: String, body: UndoCheckInRequest, contexto: String): Result<Reservation> = escribir(null, clienteQueEsperaAlGerente) {
         val payload = json.encodeToString(UndoCheckInRequest.serializer(), body).toRequestBody(jsonMedia)
         Request.Builder().url("${base() ?: error("No venue")}/$id/check-in/undo").post(payload)
+            .tag(ContextoDelGerente::class.java, ContextoDelGerente(contexto))
     }.mapCatching {
         val r = json.decodeFromString(UndoCheckInResult.serializer(), it)
         r.reservation.copy(

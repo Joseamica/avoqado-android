@@ -121,11 +121,10 @@ class ReservationRepository @Inject constructor(
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
-                ReservationAction.UNDO_CHECK_IN -> api.undoCheckIn(
-                    reservationId,
-                    UndoCheckInRequest((payload as ActionPayload.UndoCheckIn).expectedCheckedInAt),
-                    llave,
-                ).map { it as Reservation? }
+                ReservationAction.UNDO_CHECK_IN -> (payload as ActionPayload.UndoCheckIn).let {
+                    val contexto = "Para deshacer la llegada de ${it.nombre} y cancelar su cuenta sin cobrar"
+                    api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto).map { r -> r as Reservation? }
+                }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
                 ReservationAction.NO_SHOW -> api.noShow(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CANCEL -> api.cancel(
@@ -346,8 +345,8 @@ class ReservationRepository @Inject constructor(
             fun toRequest() = CancelReservationRequest(reason)
         }
 
-        /** [expectedCheckedInAt]: la llegada que enseña la ficha. Otra llegada = otro toque, con otra llave. */
-        data class UndoCheckIn(val expectedCheckedInAt: String?) : ActionPayload
+        /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [nombre]: de quién es, para el gerente. */
+        data class UndoCheckIn(val expectedCheckedInAt: String?, val nombre: String) : ActionPayload
 
         data class Reschedule(
             val startsAt: String,

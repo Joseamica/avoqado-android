@@ -333,7 +333,7 @@ class ReservasSoloConInternetTest {
 
     // MARK: - hz:nube0000:na59c6c6 · «Deshacer llegada»
 
-    private fun deshacer(llegada: String) = ReservationRepository.ActionPayload.UndoCheckIn(llegada)
+    private fun deshacer(llegada: String) = ReservationRepository.ActionPayload.UndoCheckIn(llegada, "Ana López")
 
     @Test
     fun `deshacer llegada sin red no se manda y dice para que hace falta internet`() = runTest {
@@ -397,24 +397,11 @@ class ReservasSoloConInternetTest {
     }
 
     @Test
-    fun `P1 deshacer sin respuesta - repetirlo lleva la misma llave, y deshacer la llegada siguiente lleva otra`() = runTest {
+    fun `el SERVIDOR recibe la llegada que ensena la pantalla, y el gerente lee de quien es`() = runTest {
         conRed()
-        val llaves = mutableListOf<String?>()
-        coEvery { api.undoCheckIn("r1", any(), captureNullable(llaves)) } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
-
-        repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1"))
-        repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1"))
-        repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T2"))
-
-        assertEquals(llaves[0], llaves[1])
-        assertNotEquals(llaves[0], llaves[2])
-    }
-
-    @Test
-    fun `el SERVIDOR recibe la llegada que ensena la pantalla`() = runTest {
-        conRed()
-        coEvery { api.undoCheckIn("r1", UndoCheckInRequest("T1"), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
+        coEvery {
+            api.undoCheckIn("r1", UndoCheckInRequest("T1"), "Para deshacer la llegada de Ana López y cancelar su cuenta sin cobrar")
+        } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
 
         assertTrue(repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).isSuccess)
     }

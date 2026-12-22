@@ -118,9 +118,10 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
             repository.tomarAviso(reservationId)?.let { a -> _state.update { it.copy(error = a.texto, errorSinRed = a.sinRed) } }
-            val r = repository.fetchOne(reservationId)
-            if (r.isSuccess) {
-                _state.update { it.copy(reservation = r.getOrNull()) }
+            repository.fetchOne(reservationId).onSuccess { nueva ->
+                // Una consulta que salió antes de la última acción y contesta después trae lo de antes (hz:nube0000:na59c6c6). Las dos
+                // fechas son ISO en UTC, del mismo SERVIDOR: se comparan como texto.
+                _state.update { if (nueva.updatedAt >= it.reservation?.updatedAt.orEmpty()) it.copy(reservation = nueva) else it }
             }
         }
     }
@@ -229,7 +230,7 @@ class ReservationDetailViewModel @Inject constructor(
     /** «Deshacer llegada»: también cancela la cuenta sin cobrar que abrió. [vista]: la que enseñaba la ficha al preguntar. */
     fun undoCheckIn(vista: Reservation) {
         if (_state.value.canUndoCheckIn) {
-            runAction(ReservationAction.UNDO_CHECK_IN, ReservationRepository.ActionPayload.UndoCheckIn(vista.checkedInAt))
+            runAction(ReservationAction.UNDO_CHECK_IN, ReservationRepository.ActionPayload.UndoCheckIn(vista.checkedInAt, vista.displayName))
         }
     }
 
