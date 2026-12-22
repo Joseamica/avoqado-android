@@ -10,6 +10,7 @@ import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationFilters
 import com.avoqado.pos.reservations.data.model.ReservationListResponse
 import com.avoqado.pos.reservations.data.model.ReservationSettingsContract
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.RescheduleRequest
 import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import com.avoqado.pos.reservations.data.model.UndoNoShowPlan
@@ -122,7 +123,7 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
                 ReservationAction.UNDO_CHECK_IN -> (payload as ActionPayload.UndoCheckIn).let {
-                    val contexto = "Para deshacer la llegada de ${it.nombre} y cancelar su cuenta sin cobrar"
+                    val contexto = "Para deshacer la llegada de ${it.deQuien} y cancelar su cuenta sin cobrar"
                     api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto).map { r -> r as Reservation? }
                 }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
@@ -141,10 +142,15 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
             }
         }
-        return if (action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule) {
-            comoQuedoAlReagendar(reservationId, payload, r)
-        } else {
-            r
+        val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
+        return when {
+            action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
+                comoQuedoAlReagendar(reservationId, payload, r)
+            // Sin respuesta, pero al releer ya hay OTRA llegada: la que se pidió deshacer ya no está. Con «no sabemos si se guardó» se
+            // volvería a tocar y se borraría la verdadera (Codex r2 #1).
+            payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
+                releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
+            else -> r
         }
     }
 
@@ -345,8 +351,8 @@ class ReservationRepository @Inject constructor(
             fun toRequest() = CancelReservationRequest(reason)
         }
 
-        /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [nombre]: de quién es, para el gerente. */
-        data class UndoCheckIn(val expectedCheckedInAt: String?, val nombre: String) : ActionPayload
+        /** [expectedCheckedInAt]: la llegada que enseña la ficha; el SERVIDOR no deshace otra. [deQuien]: lo que lee el gerente. */
+        data class UndoCheckIn(val expectedCheckedInAt: String?, val deQuien: String) : ActionPayload
 
         data class Reschedule(
             val startsAt: String,
@@ -399,6 +405,7 @@ class ReservationRepository @Inject constructor(
         const val REPETIDA = "repeated"
 
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
+        const val ES_OTRA_LLEGADA = "Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala."
         const val REAGENDADA_PERO_CANCELADA = "La cita ya está cancelada."
         const val NO_QUEDO_EN_ESE_HORARIO = "La cita no quedó en ese horario: así está ahora."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."

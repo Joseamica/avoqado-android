@@ -36,7 +36,7 @@ class DeshacerLlegadaPantallaTest {
         id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
         status = ReservationStatus.CHECKED_IN, channel = ReservationChannel.DASHBOARD,
         startsAt = "2026-04-29T16:00:00.000Z", endsAt = "2026-04-29T17:00:00.000Z",
-        duration = 60, guestName = "Ana López", createdAt = "...", updatedAt = "...", checkedInAt = "T1",
+        duration = 60, guestName = "Ana López", createdAt = "...", updatedAt = "...", checkedInAt = "2026-04-29T16:02:00.000Z",
     )
     private val estado = MutableStateFlow(
         ReservationDetailUiState(isLoading = false, reservation = llego, capability = ReservationsCapability(true, true, true, true)),
@@ -60,11 +60,13 @@ class DeshacerLlegadaPantallaTest {
     private val pregunta = "¿Deshacer la llegada de Ana López?"
 
     @Test
-    fun `pregunta antes con el nombre, y hasta confirmar la deshace, una vez`() {
+    fun `pregunta antes con el nombre y la hora en que se marco, y hasta confirmar la deshace, una vez`() {
         pintar()
 
         rule.onNodeWithText(boton).performScrollTo().performClick()
         rule.onNodeWithText(pregunta).assertExists()
+        // La hora distingue esta llegada de otra más nueva de la misma persona (Codex r2 #1).
+        rule.onNodeWithText("Se marcó a las ${VenueDateTimeFormatter(reloj).formatTime(llego.checkedInAt!!)}.", substring = true).assertExists()
         verify(exactly = 0) { vm.undoCheckIn(any()) }
 
         rule.onNodeWithText("Deshacer llegada").performClick()
@@ -96,11 +98,11 @@ class DeshacerLlegadaPantallaTest {
         pintar()
         rule.onNodeWithText(boton).performScrollTo().performClick()
 
-        estado.update { it.copy(reservation = llego.copy(checkedInAt = "T2")) }
+        estado.update { it.copy(reservation = llego.copy(checkedInAt = "2026-04-29T16:20:00.000Z")) }
         rule.waitForIdle()
         rule.onNodeWithText("Deshacer llegada").performClick()
 
-        verify(exactly = 1) { vm.undoCheckIn(match { it.checkedInAt == "T1" }) }
+        verify(exactly = 1) { vm.undoCheckIn(match { it.checkedInAt == llego.checkedInAt }) }
     }
 
     @Test

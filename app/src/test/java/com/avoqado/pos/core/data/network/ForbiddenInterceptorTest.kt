@@ -341,13 +341,14 @@ class ForbiddenInterceptorTest {
             .tag(ContextoDelGerente::class.java, ContextoDelGerente("Para deshacer la llegada de Ana"))
             .tag(SelloDePeticion::class.java, SelloDePeticion(1)).build()
 
-        val hilo = kotlin.concurrent.thread { clientWith(coordinator).newCall(pedido).execute().close() }
+        var codigo = 0
+        val hilo = kotlin.concurrent.thread { clientWith(coordinator).newCall(pedido).execute().use { codigo = it.code } }
         val teclado = runBlocking { withTimeout(3_000) { coordinator.prompt.filterNotNull().first() } }
 
         assertEquals("Para deshacer la llegada de Ana", teclado.contexto)
         coordinator.cancel(teclado.id)
         hilo.join(3_000)
-        assertFalse("al cancelar, la petición termina con su 403", hilo.isAlive)
+        assertEquals("al cancelar, la petición termina con su 403", 403, codigo)
     }
 
     /**

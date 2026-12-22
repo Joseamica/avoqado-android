@@ -333,7 +333,7 @@ class ReservasSoloConInternetTest {
 
     // MARK: - hz:nube0000:na59c6c6 · «Deshacer llegada»
 
-    private fun deshacer(llegada: String) = ReservationRepository.ActionPayload.UndoCheckIn(llegada, "Ana López")
+    private fun deshacer(llegada: String) = ReservationRepository.ActionPayload.UndoCheckIn(llegada, "Ana López (RES-ANA)")
 
     @Test
     fun `deshacer llegada sin red no se manda y dice para que hace falta internet`() = runTest {
@@ -361,12 +361,25 @@ class ReservasSoloConInternetTest {
     fun `deshacer llegada que nunca contesta tambien tiene su tope`() = runTest {
         conRed()
         coEvery { api.undoCheckIn("r1", any(), any()) } coAnswers { awaitCancellation() }
-        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN))
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN).copy(checkedInAt = "T1"))
 
         val e = repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull()
 
         assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", (e as ReservationRepository.UnknownOutcomeException).message)
         assertEquals(ReservationStatus.CHECKED_IN, e.current?.status)
+    }
+
+    /** Codex r2 #1: con «no sabemos si se guardó», el gerente la vuelve a deshacer y borra la llegada verdadera. */
+    @Test
+    fun `P1 se pierde la respuesta y al releer ya hay otra llegada - dice que es otra`() = runTest {
+        conRed()
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN).copy(checkedInAt = "T2"))
+
+        val e = repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull() as ReservationRepository.AvisoConReserva
+
+        assertEquals("Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala.", e.message)
+        assertEquals("T2", e.current?.checkedInAt)
     }
 
     @Test
@@ -400,7 +413,7 @@ class ReservasSoloConInternetTest {
     fun `el SERVIDOR recibe la llegada que ensena la pantalla, y el gerente lee de quien es`() = runTest {
         conRed()
         coEvery {
-            api.undoCheckIn("r1", UndoCheckInRequest("T1"), "Para deshacer la llegada de Ana López y cancelar su cuenta sin cobrar")
+            api.undoCheckIn("r1", UndoCheckInRequest("T1"), "Para deshacer la llegada de Ana López (RES-ANA) y cancelar su cuenta sin cobrar")
         } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
 
         assertTrue(repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).isSuccess)

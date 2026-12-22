@@ -572,7 +572,8 @@ class ReservationDetailViewModelTest {
     // MARK: - hz:nube0000:na59c6c6 · «Deshacer llegada»
 
     private val yaLlego get() = stub(ReservationStatus.CHECKED_IN).copy(checkedInAt = "2026-04-29T10:02:00.000Z", checkInMethod = "STAFF")
-    private val deshacer = ReservationRepository.ActionPayload.UndoCheckIn("2026-04-29T10:02:00.000Z", "Sin nombre")
+    /** Dos «Sin cita» se llaman igual: el gerente también lee el código que enseña la ficha (Codex r2 #2). */
+    private val deshacer = ReservationRepository.ActionPayload.UndoCheckIn("2026-04-29T10:02:00.000Z", "Sin nombre (X)")
 
     @Test
     fun `Deshacer llegada solo si ya llego, con permiso, y donde el SERVIDOR puede decir que si`() = runTest(dispatcher) {
@@ -634,6 +635,49 @@ class ReservationDetailViewModelTest {
         cambios.emit(Unit)
         advanceUntilIdle()
         assertEquals(ReservationStatus.CANCELLED, vm.state.value.reservation?.status)
+    }
+
+    /** Codex r2 #3: cerró y volvió a abrir la ficha; su primera consulta salió con la llegada y contesta al último. */
+    @Test
+    fun `la primera consulta de la ficha tampoco regresa lo que ya llego mas nuevo`() = runTest(dispatcher) {
+        val cambios = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        val llego = yaLlego.copy(updatedAt = "2026-04-29T10:02:00.000Z")
+        val repo = repoCon(llego)
+        every { repo.changes } returns cambios
+        coEvery { repo.fetchOne("r1") } coAnswers { kotlinx.coroutines.delay(3_000); Result.success(llego) }
+        val vm = buildVm(repo)
+        testScheduler.runCurrent()
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.CONFIRMED).copy(updatedAt = "2026-04-29T10:03:00.000Z"))
+
+        cambios.emit(Unit)
+        advanceUntilIdle()
+
+        assertEquals(ReservationStatus.CONFIRMED, vm.state.value.reservation?.status)
+        assertFalse(vm.state.value.isLoading)
+    }
+
+    @Test
+    fun `si no se pudo deshacer, la ficha se queda con lo mas nuevo, no con lo de antes de tocar`() = runTest(dispatcher) {
+        val cambios = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        val llego = yaLlego.copy(updatedAt = "2026-04-29T10:02:00.000Z")
+        val repo = repoCon(llego)
+        every { repo.changes } returns cambios
+        coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } coAnswers {
+            kotlinx.coroutines.delay(3_000)
+            Result.failure(ReservationApiException(409, "Sólo se puede deshacer si ya llegó.", code = "CHECK_IN_UNDO_NOT_APPLICABLE"))
+        }
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+        vm.undoCheckIn(llego)
+        testScheduler.runCurrent()
+
+        coEvery { repo.fetchOne("r1") } returns Result.success(stub(ReservationStatus.COMPLETED).copy(updatedAt = "2026-04-29T10:04:00.000Z"))
+        cambios.emit(Unit)
+        advanceUntilIdle()
+
+        assertEquals(ReservationStatus.COMPLETED, vm.state.value.reservation?.status)
+        assertEquals("Sólo se puede deshacer si ya llegó.", vm.state.value.error)
+        assertNull(vm.state.value.pendingAction)
     }
 
     @Test
