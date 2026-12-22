@@ -1,0 +1,51 @@
+package com.avoqado.pos.core.data.sync
+
+import android.content.Context
+import com.avoqado.pos.core.data.local.database.FilaSinResolver
+import com.avoqado.pos.core.data.local.database.SyncIntentDao
+import com.avoqado.pos.tables.data.TableRoundDraftStore
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+/** hz:a3cf9914:D15: qué descuentos de la lista tiene ESTA cuenta en la cola guardada (fila → descuento). */
+class DescuentosEnLaColaTest {
+    private val dao = mockk<SyncIntentDao>(relaxed = true)
+    private val borradores = mockk<TableRoundDraftStore>(relaxed = true)
+    private fun outbox() = SyncOutbox(dao, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+        borradores, mockk<Context>(relaxed = true), mockk(relaxed = true))
+    private fun fila(id: String, estado: String, payload: String, tipo: String = "APPLY_DISCOUNT") = FilaSinResolver(id, tipo, estado, payload)
+    private fun hay(vararg filas: FilaSinResolver) { coEvery { dao.filasSinResolver("v1") } returns filas.toList() }
+
+    @Test fun `lo pendiente y lo retenido de esta cuenta - no lo rechazado, ni lo de otra, ni otra operacion`() = runTest {
+        every { borradores.loadResolved(any(), any()) } answers { secondArg<String>() to mockk<TableRoundDraftStore.Snapshot>() }
+        hay(
+            fila("i1", "PENDING", """{"orderId":"o1","discountId":"casa","baseItemIds":["r1"]}"""),
+            fila("i2", "HELD", """{"orderId":"o1","discountId":"d10"}"""),
+            fila("i3", "REJECTED", """{"orderId":"o1","discountId":"rechazado"}"""),
+            fila("i4", "PENDING", """{"orderId":"o2","discountId":"de-otra"}"""),
+            fila("i5", "PENDING", """{"orderId":"o1","serviceChargeId":"sc"}""", tipo = "APPLY_SERVICE_CHARGE"),
+        )
+        assertEquals(mapOf("i1" to "casa", "i2" to "d10"), outbox().descuentosEnLaCola("v1", setOf("o1")))
+    }
+
+    @Test fun `el manual no cuenta (cada uno es otro) y una fila ilegible se salta`() = runTest {
+        hay(
+            fila("i1", "PENDING", """{"orderId":"o1","manual":{"type":"PERCENTAGE","value":10,"llave":"x"}}"""),
+            fila("i2", "PENDING", "{roto"),
+            fila("i3", "PENDING", """{"orderId":"o1","discountId":null}"""),
+        )
+        assertEquals(emptyMap<String, String>(), outbox().descuentosEnLaCola("v1", setOf("o1")))
+    }
+
+    @Test fun `mesa abierta sin internet - se reconoce por su id local y, ya sincronizada, por el real`() = runTest {
+        every { borradores.loadResolved("v1", "L-1") } returns ("o-real" to mockk<TableRoundDraftStore.Snapshot>())
+        hay(fila("i1", "PENDING", """{"localOrderId":"L-1","discountId":"casa"}"""))
+        assertEquals(mapOf("i1" to "casa"), outbox().descuentosEnLaCola("v1", setOf("L-1")))
+        assertEquals(mapOf("i1" to "casa"), outbox().descuentosEnLaCola("v1", setOf("o-real")))
+        assertEquals(emptyMap<String, String>(), outbox().descuentosEnLaCola("v1", setOf("o-otra")))
+    }
+}

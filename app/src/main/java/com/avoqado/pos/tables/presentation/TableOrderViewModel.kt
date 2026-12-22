@@ -2278,6 +2278,9 @@ class TableOrderViewModel @Inject constructor(
     val motivosDeDescuento: com.avoqado.pos.pos.domain.MotivosDeDescuento
         get() = com.avoqado.pos.pos.domain.MotivosDeDescuento(secureStorage.discountReasonRequired, secureStorage.discountReasons)
 
+    private val _descuentosEnLaCola = MutableStateFlow<Map<String, String>>(emptyMap())
+    val descuentosEnLaCola: StateFlow<Map<String, String>> = _descuentosEnLaCola.asStateFlow()
+
     fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
         // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
         // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.

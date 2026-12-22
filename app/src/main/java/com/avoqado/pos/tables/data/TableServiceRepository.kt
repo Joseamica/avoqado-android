@@ -1142,6 +1142,7 @@ class TableServiceRepository @Inject constructor(
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
+        baseItemIds: List<String> = emptyList(),
     ): Result<Aplicado> {
         val enLinea = runCatching {
             apiService.applyOrderDiscount(

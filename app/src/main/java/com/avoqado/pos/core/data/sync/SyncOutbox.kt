@@ -935,6 +935,8 @@ class SyncOutbox @Inject constructor(
         }
     }
 
+    suspend fun descuentosEnLaCola(venueId: String, ids: Set<String>): Map<String, String> = emptyMap()
+
     /**
      * D5 · B2b: las filas de la orden posteriores a [desdeSeq] en cualquier estado, más las que siguen sin resolver, con su
      * secuencia. El efectivo con importe ilegible hace fallar la lectura (nunca cero).

@@ -1,0 +1,184 @@
+package com.avoqado.pos.tables.presentation
+
+import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.sync.TrabajoSinResolver
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.pos.data.model.Product
+import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.tables.data.Aplicado
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.TableRoundDraftStore
+import com.avoqado.pos.tables.data.TableServiceRepository
+import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import java.io.IOException
+
+/**
+ * hz:a3cf9914:D15: mientras una cortesía (o un descuento de la lista) espera en la cola, su renglón en «Disponibles» dice «Se aplicará al
+ * sincronizar» y no se vuelve a tocar. Sale de la cola guardada, así que sigue ahí si se cierra la app, y se suelta hasta que la cuenta ya se
+ * releyó (o enseguida, si el SERVIDOR la rechazó).
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class DescuentoEnLaColaDeLaMesaTest {
+    @get:Rule val main = MainDispatcherRule()
+    private val repository = mockk<TableServiceRepository>(relaxed = true)
+    private val outbox = mockk<SyncOutbox>(relaxed = true)
+    private val session = TableSession()
+    private val acks = MutableSharedFlow<SyncAck>(extraBufferCapacity = 4)
+    /** La cola guardada: fila → (cuenta, descuento). */
+    private val cola = linkedMapOf<String, Pair<String, String>>()
+
+    private fun detalle(vararg renglones: String) = OrderDetail(id = "o1", orderNumber = "ORD-1", total = 100.0, version = 3,
+        items = renglones.map { OrderDetailItem(id = it, productName = it, quantity = 1, unitPrice = 50.0, total = 50.0) })
+
+    private fun vm(provisional: Boolean = false, orden: String = "o1"): TableOrderViewModel {
+        every { repository.tables } returns MutableStateFlow(emptyList())
+        every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
+        every { outbox.acks } returns acks
+        every { outbox.pendingCount } returns MutableStateFlow(0)
+        coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+        coEvery { outbox.filasSinResolverDeLaOrden(any(), any()) } returns emptyList()
+        coEvery { outbox.descuentosEnLaCola("v1", any()) } answers {
+            cola.filterValues { it.first in secondArg<Set<String>>() }.mapValues { it.value.second }
+        }
+        val config = mockk<PrintConfigRepository>(relaxed = true)
+        every { config.getCurrentConfig() } returns PrintConfig()
+        val red = mockk<ConnectivityMonitor>(relaxed = true)
+        every { red.isConnected } returns MutableStateFlow(true)
+        every { red.sinRespuesta } returns MutableStateFlow(false)
+        session.start(TableSession.Active("t1", "5", "Patio", orden, "ORD-1", 3, 10000, TableSession.Mode.ORDERING, isProvisional = provisional,
+            localOrderId = orden.takeIf { provisional }))
+        return TableOrderViewModel(repository, session, config, mockk(relaxed = true), mockk(relaxed = true),
+            mockk<SecureStorage>(relaxed = true).also {
+                every { it.venueId } returns "v1"
+                every { it.venuePermissions } returns listOf("discounts:apply")
+            }, outbox, mockk(relaxed = true), red, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+            draftStore = TableRoundDraftStore(java.nio.file.Files.createTempDirectory("descuento-en-cola").toFile()))
+    }
+
+    private fun sinInternet() {
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } answers {
+            cola["i${cola.size + 1}"] = secondArg<String>() to thirdArg()
+            Result.success(Aplicado.AL_SINCRONIZAR)
+        }
+    }
+
+    private fun acuse(id: String, estado: String, result: JsonObject? = buildJsonObject { put("orderId", "o1") }) = SyncAck(id, estado, result = result)
+    private fun TableOrderViewModel.enCola() = descuentosEnLaCola.value.values.toList()
+    private fun prueba(vm: () -> TableOrderViewModel, cuerpo: suspend TestScope.(TableOrderViewModel) -> Unit) = runTest {
+        val s = vm()
+        try { cuerpo(s) } finally { s.viewModelScope.cancel() }
+    }
+
+    @Test fun `P1 dada sin internet - su renglon queda en la cola antes de soltar Aplicando, y los demas no`() = prueba(::vm) { s ->
+        sinInternet(); s.loadCheck(); advanceUntilIdle()
+        val relectura = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrderDetail(any(), any()) } coAnswers { relectura.await() } // SERVIDOR colgado: la relectura tarda
+        s.applyDiscount("casa"); runCurrent()
+        assertEquals("casa", s.botonEnCurso.value)
+        assertEquals("se sabe desde antes de que la relectura se rinda", listOf("casa"), s.enCola())
+        assertEquals(SE_APLICARA_AL_SINCRONIZAR, s.actionMessage.value)
+        relectura.complete(Result.failure(IOException("colgado"))); advanceUntilIdle()
+        assertEquals(null, s.botonEnCurso.value)
+        assertEquals(listOf("casa"), s.enCola())
+    }
+
+    @Test fun `P1 se cerro la app con la cortesia en la cola - al reabrir la mesa sigue ahi, con y sin internet`() {
+        for (hayRed in listOf(true, false)) {
+            cola.clear(); cola["i1"] = "o1" to "casa"; cola["i2"] = "otra" to "d-de-otra-mesa"
+            prueba(::vm) { s ->
+                coEvery { repository.getOrderDetail(any(), any()) } returns if (hayRed) Result.success(detalle("r1")) else Result.failure(IOException("sin red"))
+                s.loadCheck(); advanceUntilIdle()
+                assertEquals("hayRed=$hayRed", listOf("casa"), s.enCola())
+            }
+        }
+    }
+
+    @Test fun `P1 el acuse la saca de la cola, pero el renglon se suelta hasta que la cuenta ya se releyo`() = prueba(::vm) { s ->
+        cola["i1"] = "o1" to "casa"
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("r1"))
+        s.loadCheck(); advanceUntilIdle(); assertEquals(listOf("casa"), s.enCola())
+        val relectura = CompletableDeferred<Result<OrderDetail>>()
+        coEvery { repository.getOrderDetail(any(), any()) } coAnswers { relectura.await() }
+        cola.remove("i1"); acks.emit(acuse("i1", "ACKED")); runCurrent()
+        assertEquals("la cuenta en pantalla todavía es la de antes", listOf("casa"), s.enCola())
+        relectura.complete(Result.success(detalle("r1"))); advanceUntilIdle()
+        assertEquals(emptyList<String>(), s.enCola())
+    }
+
+    @Test fun `el SERVIDOR la rechazo - se puede volver a dar enseguida, y la otra sigue esperando`() = prueba(::vm) { s ->
+        cola["i1"] = "o1" to "casa"; cola["i2"] = "o1" to "d10"
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        s.loadCheck(); advanceUntilIdle(); assertEquals(listOf("casa", "d10"), s.enCola())
+        cola.remove("i1"); acks.emit(acuse("i1", "REJECTED", result = null)); advanceUntilIdle()
+        assertEquals(listOf("d10"), s.enCola())
+    }
+
+    @Test fun `mesa abierta sin internet - tambien, y lo que veia es la ronda que sigue en la cola`() = prueba({ vm(provisional = true, orden = "L-1") }) { s ->
+        sinInternet()
+        val vistos = mutableListOf<List<String>>()
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), capture(vistos)) } answers {
+            cola["i1"] = secondArg<String>() to thirdArg(); Result.success(Aplicado.AL_SINCRONIZAR)
+        }
+        s.addProduct(Product(id = "p", name = "Agua", priceValue = 30.0)); s.sendRound(); advanceUntilIdle()
+        s.applyDiscount("casa"); advanceUntilIdle()
+        assertEquals(listOf("casa"), s.enCola())
+        assertEquals(s.queued.value.map { it.externalId }, vistos.single())
+        assertTrue(vistos.single().toString(), vistos.single().single().startsWith("sync:"))
+    }
+
+    @Test fun `P1 viajan los renglones que se veian al TOCAR, no los que llegaron mientras contestaba el SERVIDOR`() = prueba(::vm) { s ->
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua", "tacos"))
+        val vistos = mutableListOf<List<String>>()
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), capture(vistos)) } returns Result.success(Aplicado.AL_SINCRONIZAR)
+        s.loadCheck(); advanceUntilIdle()
+        s.applyDiscount("casa")
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua", "tacos", "ronda-de-otra-caja"))
+        s.loadCheck(); advanceUntilIdle()
+        assertEquals(listOf(listOf("agua", "tacos")), vistos)
+    }
+
+    @Test fun `cambiar de mesa no arrastra lo de la anterior`() = prueba(::vm) { s ->
+        cola["i1"] = "o1" to "casa"
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
+        s.loadCheck(); advanceUntilIdle(); assertEquals(listOf("casa"), s.enCola())
+        session.start(session.current()!!.copy(orderId = "o2", tableId = "t2"))
+        s.loadCheck(); advanceUntilIdle()
+        assertEquals(emptyList<String>(), s.enCola())
+    }
+
+    @Test fun `la hoja de Descuentos lo dice y no deja tocarlo`() {
+        val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
+        assertTrue(pantalla.contains("enLaCola = descuentosEnLaCola.values.toSet(),"))
+        val desde = pantalla.indexOf("private fun OrderDiscountsDialog(")
+        val hoja = pantalla.substring(desde, pantalla.indexOf("// MARK: - Fusionar cuentas", desde))
+        assertTrue(hoja.contains("val libre = !aplicandoCupon && enCurso == null && !espera"))
+        assertTrue(hoja.contains("espera -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR"))
+    }
+}
