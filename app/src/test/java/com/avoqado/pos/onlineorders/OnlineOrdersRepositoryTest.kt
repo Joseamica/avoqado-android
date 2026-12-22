@@ -11,6 +11,7 @@ import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.ReclamoDeImpresion
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -32,6 +33,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /** Las rutas de «Pedidos en línea» contra un servidor HTTP de verdad (MockWebServer). Contrato: inbox.service.ts y el controlador móvil. */
@@ -850,6 +852,66 @@ class OnlineOrdersRepositoryTest {
         assertEquals(ResultadoCancelarGuardado.SIN_PERMISO, repo.cancelarGuardado("g1"))
         server.enqueue(MockResponse().setResponseCode(400).setBody("""{"message":"x"}"""))
         assertEquals(ResultadoCancelarGuardado.RECHAZO, repo.cancelarGuardado("g1"))
+    }
+
+    // MARK: - Un pedido para la salida de una clase (hz:a5bfc2b4:D1)
+
+    private val yoga = """"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga"}"""
+
+    /** El folio de siempre más los campos que agrega el SERVIDOR. */
+    private fun folioCon(campos: String, id: String = "o1") = pedido().replace("\"o1\"", "\"$id\"").dropLast(1) + ",$campos}"
+
+    private fun conFolios(porPagar: String = "", porEntregar: String = "", alLlegar: String = "") = MockResponse().setBody(
+        toPay("[$alLlegar]").replace(""""toPay":[]""", """"toPay":[$porPagar]""").replace(""""toDeliver":[]""", """"toDeliver":[$porEntregar]"""),
+    )
+
+    @Test
+    fun `P1 Por pagar, Por entregar y Se prepara al llegar traen para que salida es`() = runTest {
+        server.enqueue(conFolios(
+            porPagar = folioCon(""""esDeSalida":true,$yoga"""), porEntregar = folioCon(""""esDeSalida":true,$yoga""", id = "o2"), alLlegar = guardado(",$yoga"),
+        ))
+        val l = repo.porPagar(conLatido = false).getOrThrow()
+        val salida = SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga")
+        assertEquals(listOf("o1" to true, "o2" to true), (l.porPagar + l.porEntregar).map { it.orderId to it.esDeSalida })
+        assertEquals(listOf(salida, salida), (l.porPagar + l.porEntregar).map { it.salida })
+        assertEquals(salida, l.alLlegar.single().salida)
+        // Hasta que la caja lo entienda completo (parte B) no se anuncia: sin esta cabecera la tienda no se lo ofrece a nadie.
+        assertNull(server.takeRequest(1, TimeUnit.SECONDS)!!.getHeader("x-online-orders-salida"))
+    }
+
+    @Test
+    fun `P1 un folio ya pagado que espera, leido por su id, trae a que hora se prepara solo`() = runTest {
+        val conSale = yoga.dropLast(1) + ""","sale":"2026-12-24T14:45:00.000Z"}"""
+        server.enqueue(MockResponse().setBody("""{"success":true,"data":${folioCon(""""esDeSalida":true,$conSale""")}}"""))
+        val o = repo.pedidoEnLinea("o1").getOrThrow()
+        assertTrue(o.esDeSalida)
+        assertEquals(SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z"), "Yoga", sale = Instant.parse("2026-12-24T14:45:00Z")), o.salida)
+    }
+
+    @Test
+    fun `P1 sin los campos nuevos es como hoy, y con la clase cancelada es de salida sin decir de cual`() = runTest {
+        server.enqueue(conFolios(porPagar = pedido() + "," + folioCon(""""esDeSalida":true""", id = "o2"), alLlegar = guardado()))
+        val l = repo.porPagar(conLatido = false).getOrThrow()
+        assertEquals(listOf("o1" to false, "o2" to true), l.porPagar.map { it.orderId to it.esDeSalida })
+        assertEquals(listOf(null, null), l.porPagar.map { it.salida })
+        assertNull(l.alLlegar.single().salida)
+    }
+
+    @Test
+    fun `P1 una salida que no se entiende nunca esconde el renglon`() = runTest {
+        for (rara in listOf("""{"hora":"ayer","clase":"Yoga"}""", """{"clase":"Yoga"}""", """{"hora":null}""", """{"hora":["9"]}""", """"9:00"""", "[]", "7", "null")) {
+            server.enqueue(conFolios(porPagar = folioCon(""""esDeSalida":true,"salida":$rara"""), alLlegar = guardado(""","salida":$rara""")))
+            val l = repo.porPagar(conLatido = false).getOrThrow()
+            assertEquals(rara, listOf("o1" to true), l.porPagar.map { it.orderId to it.esDeSalida })
+            assertEquals(rara, listOf("g1"), l.alLlegar.map { it.guardadoId })
+            assertNull(rara, l.porPagar.single().salida)
+            assertNull(rara, l.alLlegar.single().salida)
+        }
+        // Con su hora buena, una clase vacía o un «sale» ilegible no la tiran.
+        for (clase in listOf("null", "\"  \"")) {
+            server.enqueue(conFolios(porPagar = folioCon(""""esDeSalida":true,"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":$clase,"sale":"pronto"}""")))
+            assertEquals(clase, SalidaDeClase(Instant.parse("2026-12-24T15:00:00Z")), repo.porPagar(conLatido = false).getOrThrow().porPagar.single().salida)
+        }
     }
 
     // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente en las siete acciones y en la comanda

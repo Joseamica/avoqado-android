@@ -67,7 +67,17 @@ data class OnlineOrder(
     val refundRequestedAt: java.time.Instant? = null,
     /** D661 · R2-2: «Devuelto». */
     val refundedAt: java.time.Instant? = null,
+    /** hz:a5bfc2b4:D1: la clienta lo pidió para cuando termine su clase; `false` con un SERVIDOR viejo. */
+    val esDeSalida: Boolean = false,
+    /** hz:a5bfc2b4:D1: para qué salida es. null si no es de salida, si su clase se canceló o si su hora no se entiende. */
+    val salida: SalidaDeClase? = null,
 )
+
+/**
+ * hz:a5bfc2b4:D1: la salida de una clase, para la que se aparta un pedido. [hora] = cuándo termina la clase; [sale] = a qué hora se manda
+ * a preparar solo: viene únicamente mientras espera, ya pagado.
+ */
+data class SalidaDeClase(val hora: Instant, val clase: String? = null, val sale: Instant? = null)
 
 /** Parte 2 (S14): la clienta de la cuenta, con su nombre corto del SERVIDOR («Ana L.»). */
 data class ClienteDelFolio(val id: String, val nombre: String)
@@ -172,6 +182,8 @@ data class GuardadoParaCaja(
     val abrimos: Instant?,
     val createdAt: Instant?,
     val desenlace: DesenlaceDeGuardado?,
+    /** hz:a5bfc2b4:D1: para qué salida lo pidió; null en los de siempre (y con un SERVIDOR viejo). */
+    val salida: SalidaDeClase? = null,
 )
 
 /** [nombre] nulo = el producto ya no está en el catálogo; los extras sin nombre se omiten al leer. */

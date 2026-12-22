@@ -32,6 +32,7 @@ import com.avoqado.pos.onlineorders.domain.PedidoPorCobrar
 import com.avoqado.pos.onlineorders.domain.SaldoDelPedido
 import com.avoqado.pos.onlineorders.domain.PrecioDeRenglon
 import com.avoqado.pos.onlineorders.domain.ReclamoDeImpresion
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.ocultosQueSiguen
@@ -284,11 +285,23 @@ class OnlineOrdersRepository @Inject constructor(
             notPickedUpAt = instanteONulo(o, "notPickedUpAt"),
             refundRequestedAt = instanteONulo(o, "refundRequestedAt"),
             refundedAt = instanteONulo(o, "refundedAt"),
+            esDeSalida = o.optBoolean("esDeSalida", false),
+            salida = salidaDe(o),
         )
     }
 
     private fun instanteONulo(o: JSONObject, k: String): Instant? =
         o.textoONulo(k)?.let { runCatching { Instant.parse(it) }.getOrElse { Instant.EPOCH } }
+
+    /**
+     * hz:a5bfc2b4:D1: la `salida` de un folio, de un guardado o de un «Ya llegó». Sin una hora que se entienda se queda como si no la
+     * trajera: nunca esconde el renglón.
+     */
+    private fun salidaDe(o: JSONObject): SalidaDeClase? {
+        val s = o.optJSONObject("salida") ?: return null
+        fun instante(k: String) = s.textoONulo(k)?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        return instante("hora")?.let { SalidaDeClase(it, s.textoONulo("clase"), instante("sale")) }
+    }
 
     private fun parseItem(i: JSONObject): OnlineOrderItem {
         val mods = i.optJSONArray("modifiers")
@@ -863,6 +876,7 @@ class OnlineOrdersRepository @Inject constructor(
             abrimos = instante("abrimos"),
             createdAt = instante("createdAt"),
             desenlace = g.textoONulo("desenlace")?.let { DesenlaceDeGuardado.valueOf(it) },
+            salida = salidaDe(g),
         )
     }
 

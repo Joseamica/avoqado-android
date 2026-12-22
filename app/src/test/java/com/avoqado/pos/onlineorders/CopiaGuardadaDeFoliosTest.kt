@@ -9,6 +9,7 @@ import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
 import com.avoqado.pos.onlineorders.domain.HuellaDeFolio
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.sinLosYaAtendidos
 import com.avoqado.pos.onlineorders.presentation.yaEstaListo
@@ -160,6 +161,28 @@ class CopiaGuardadaDeFoliosTest {
 
     private suspend fun esperarQueTermine(vm: OnlineOrdersViewModel, orderId: String) =
         withTimeout(5_000) { vm.ocupados.first { orderId !in it } }
+
+    // MARK: - Un pedido para la salida de una clase, sin red (hz:a5bfc2b4:D1)
+
+    @Test
+    fun `P1 al reiniciar sin red la copia conserva para que salida es y se lee la que no trae esos campos`() = runBlocking {
+        val yoga = """"salida":{"hora":"2026-12-24T15:00:00.000Z","clase":"Yoga"}"""
+        val guardado = """{"guardadoId":"g1","folio":"W4K7","customerName":"Ana","total":84,"lines":[],"desenlace":null,$yoga}"""
+        val deSalida = folio("f1", "PENDING_ACCEPTANCE", "134", "PENDING").dropLast(1) + ""","esDeSalida":true,$yoga}"""
+        val comoAntes = folio("e1", "ACCEPTED", "0", "PAID")
+        toPay = MockResponse().setBody(cuerpo(porPagar = deSalida, porEntregar = comoAntes).getBody()!!.readUtf8().replace(""""store":null""", """"alLlegar":[$guardado]"""))
+        repo.porPagar(conLatido = false).getOrThrow()
+
+        server.shutdown()
+        val vm = pantalla()
+        vm.descubrirPorPagar()
+
+        val lista = vm.porPagar.value!!
+        val salida = SalidaDeClase(java.time.Instant.parse("2026-12-24T15:00:00Z"), "Yoga")
+        assertEquals(listOf(true to salida), lista.porPagar.map { it.esDeSalida to it.salida })
+        assertEquals(listOf(salida), lista.alLlegar.map { it.salida })
+        assertEquals(listOf(Triple("e1", false, null)), lista.porEntregar.map { Triple(it.orderId, it.esDeSalida, it.salida) })
+    }
 
     // MARK: - W-1 (full-testing de la tienda híbrida, 10-nov): sin red, la tarjeta dice lo mismo que «Cobrar» va a cobrar
 
