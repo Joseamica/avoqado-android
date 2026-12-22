@@ -43,7 +43,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
-import java.io.IOException
 
 /** hz:fa553db3:D1: «Pagar» en una mesa con un tiempo «En espera de liberar» avisa antes de cobrar, sin frenar y sin liberar solo. */
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -62,10 +61,9 @@ class AvisoSinLiberarTest {
         every { c.negotiated("sucursal") } returns true
         every { c.can(PreparationAction.RELEASE) } returns true
         coEvery { c.savedPage("sucursal", "cuenta", any(), any()) } answers { pagina(guardado) }
-        coEvery { c.localPage(any(), any(), any(), any()) } returns null
-        coEvery { c.page("sucursal", "cuenta", any(), any(), any()) } answers { pagina(guardado) }
+        coEvery { c.localPage(any(), any(), any(), any(), any()) } returns null
         // Como la de verdad: lo liberado aquí deja de estar retenido en el aparato en ese momento.
-        coEvery { c.act(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+        coEvery { c.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             val ids = secondArg<List<PreparationLine>>().map { it.id }
             guardado = guardado.map { if (it.id in ids) it.copy(preparation = PreparationCounts(PENDING = it.quantity)) else it }
             guardado.filter { it.id in ids }
@@ -109,8 +107,9 @@ class AvisoSinLiberarTest {
         runTest { val vm = mesa(tiempo, ajena); try { prueba(vm) } finally { vm.viewModelScope.cancel() } }
 
     private val TableOrderViewModel.aviso get() = cobroDeLaMesa.avisoSinLiberar
+    private val nadaBajado: () -> Unit = { coVerify(exactly = 0) { cocina.guardarParaSinRed(any(), any()) } }
     private val nadaLiberado: () -> Unit = {
-        coVerify(exactly = 0) { cocina.act(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `Pagar con un postre retenido avisa, nombra el producto y no libera ni cobra`() = conMesa { vm ->
@@ -130,24 +129,27 @@ class AvisoSinLiberarTest {
     @Test fun `un negocio sin preparacion por producto ni consulta ni espera`() = conMesa(postres.copy(preparationVersion = null)) { vm ->
         assertFalse(vm.avisarSinLiberar())
         coVerify(exactly = 0) { cocina.savedPage(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { cocina.page(any(), any(), any(), any(), any()) }
+        vm.releerLoRetenido()
+        runCurrent()
+        nadaBajado()
     }
 
     @Test fun `sin internet avisa con lo guardado y no pide nada a la red`() = conMesa { vm ->
         conectada.value = false
         runCurrent()
-        coEvery { cocina.page(any(), any(), any(), any(), any()) } throws IOException("sin red")
+        vm.releerLoRetenido()
+        runCurrent()
         assertTrue(vm.avisarSinLiberar())
-        coVerify(exactly = 1) { cocina.page(any(), any(), any(), any(), any()) } // sólo la de al abrir la mesa, con internet
+        nadaBajado()
     }
 
-    @Test fun `con el SERVIDOR colgado Pagar no espera su respuesta`() {
-        coEvery { cocina.page("sucursal", "cuenta", any(), any(), any()) } coAnswers { awaitCancellation() }
-        conMesa { vm ->
-            val antes = testScheduler.currentTime
-            assertTrue(vm.avisarSinLiberar())
-            assertEquals(antes, testScheduler.currentTime)
-        }
+    @Test fun `con el SERVIDOR colgado Pagar no espera su respuesta, y la relectura no se encima`() = conMesa { vm ->
+        coEvery { cocina.guardarParaSinRed("sucursal", "cuenta") } coAnswers { awaitCancellation() }
+        repeat(2) { vm.releerLoRetenido(); runCurrent() }
+        coVerify(exactly = 1) { cocina.guardarParaSinRed("sucursal", "cuenta") }
+        val antes = testScheduler.currentTime
+        assertTrue(vm.avisarSinLiberar())
+        assertEquals(antes, testScheduler.currentTime)
     }
 
     @Test fun `si el aparato no contesta o no puede leer, se cobra como hoy`() = conMesa { vm ->
@@ -159,14 +161,19 @@ class AvisoSinLiberarTest {
         assertNull(vm.aviso)
     }
 
-    @Test fun `al abrir la mesa se baja la preparacion en segundo plano`() = conMesa { _ ->
-        coVerify(exactly = 1) { cocina.page("sucursal", "cuenta", any(), any(), true) }
+    @Test fun `si otra caja ya lo libero, la relectura lo trae y Pagar no avisa, sin seguir preguntando`() = conMesa { vm ->
+        coEvery { cocina.guardarParaSinRed("sucursal", "cuenta") } coAnswers {
+            guardado = listOf(flan.copy(preparation = PreparationCounts(PENDING = 2))); true
+        }
+        repeat(3) { vm.releerLoRetenido(); advanceUntilIdle() }
+        coVerify(exactly = 1) { cocina.guardarParaSinRed("sucursal", "cuenta") }
+        assertFalse(vm.avisarSinLiberar())
     }
 
     @Test fun `Liberar y cobrar guarda todo lo retenido y luego sigue el cobro`() = conMesa { vm ->
         assertTrue(vm.avisarSinLiberar(paraDividir = true))
         assertEquals(true, vm.liberarYCobrar()?.paraDividir)
-        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any()) }
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
         assertNull(vm.aviso)
         assertFalse(vm.avisarSinLiberar())
         assertTrue(vm.preparePagar())
@@ -174,7 +181,7 @@ class AvisoSinLiberarTest {
 
     @Test fun `doble toque en Liberar y cobrar libera y sigue una sola vez`() = conMesa { vm ->
         val disco = CompletableDeferred<Unit>()
-        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { disco.await(); emptyList() }
+        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { disco.await(); emptyList() }
         assertTrue(vm.avisarSinLiberar())
         val seguidos = mutableListOf<AvisoSinLiberar?>()
         repeat(2) { launch { seguidos += vm.liberarYCobrar() } }
@@ -184,13 +191,13 @@ class AvisoSinLiberarTest {
         disco.complete(Unit)
         advanceUntilIdle()
         assertEquals(1, seguidos.count { it != null })
-        coVerify(exactly = 1) { cocina.act(any(), any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `el cobro no abre antes de que la liberacion quede guardada, y girar el aparato no la pierde`() = conMesa { vm ->
         val disco = CompletableDeferred<Unit>()
         var guardada = false
-        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { disco.await(); guardada = true; emptyList() }
+        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { disco.await(); guardada = true; emptyList() }
         assertTrue(vm.avisarSinLiberar())
         var siguio = false
         val pantalla = launch { siguio = vm.liberarYCobrar() != null }
@@ -204,14 +211,14 @@ class AvisoSinLiberarTest {
     }
 
     @Test fun `un disco colgado al liberar no detiene el cobro`() = conMesa { vm ->
-        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { awaitCancellation() }
+        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers { awaitCancellation() }
         assertTrue(vm.avisarSinLiberar())
         assertNotNull(vm.liberarYCobrar())
         assertTrue(testScheduler.currentTime <= 2_000)
     }
 
     @Test fun `si el aparato no pudo guardar la liberacion lo dice y deja cobrar`() = conMesa { vm ->
-        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("Este producto cambió. Actualiza su estado.")
+        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("Este producto cambió. Actualiza su estado.")
         assertTrue(vm.avisarSinLiberar())
         assertNull(vm.liberarYCobrar())
         assertEquals("Este producto cambió. Actualiza su estado.", vm.aviso?.error)

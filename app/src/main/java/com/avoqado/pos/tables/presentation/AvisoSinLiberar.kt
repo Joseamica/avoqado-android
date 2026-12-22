@@ -69,12 +69,6 @@ internal suspend fun KitchenPreparationRepository.sinLiberarEnElAparato(venueId:
         .distinctBy { it.stableKey }.retenidas()
 }
 
-/** Baja la preparación de la cuenta en segundo plano, para que el aviso la lea del aparato. @return si queda algo retenido. */
-internal suspend fun KitchenPreparationRepository.actualizarSinLiberar(venueId: String, orderId: String): Boolean {
-    restoreCapabilities(venueId)
-    return negotiated(venueId) && todas { page(venueId, orderId, it, enFondo = true) }.retenidas().isNotEmpty()
-}
-
 /**
  * Cómo salen al liberar: el SERVIDOR pide todas las estaciones de un producto con la misma cantidad, y cada ronda y cada tiempo va
  * aparte (si rechaza una ronda, las otras sí se liberan; el papel dice su tiempo). Lo que no cumple no se puede liberar desde aquí.

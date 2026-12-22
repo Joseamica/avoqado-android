@@ -59,8 +59,8 @@ class SyncOutboxReintentoCortoTest {
         val cached = mockk<CachedPayloadDao>()
         coEvery { cached.get("preparation_capabilities:v1") } returns
             CachedPayloadEntity("preparation_capabilities:v1", "v1", """{"version":1,"enabled":true,"replayLaneVersion":1}""", 1)
-        coEvery { dao.pendingFifoLane("v1", false, any()) } returns emptyList()
-        coEvery { dao.pendingFifoLane("v1", true, any()) } answers { if (marca.status == "PENDING") listOf(marca) else emptyList() }
+        coEvery { dao.pendingFifoLane("v1", false, any(), any()) } returns emptyList()
+        coEvery { dao.pendingFifoLane("v1", true, any(), any()) } answers { if (marca.status == "PENDING") listOf(marca) else emptyList() }
         coEvery { dao.resolve(any(), any(), any(), any(), any()) } answers { marca = marca.copy(status = arg(1)); Unit }
         return SyncOutbox(dao, api, connectivity, storage, drawer, context, cached).also {
             SyncOutbox::class.java.getDeclaredField("activeVenueId").apply { isAccessible = true }.set(it, "v1")

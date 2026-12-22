@@ -21,6 +21,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.kds.data.KitchenPreparationRepository
 import com.avoqado.pos.kds.domain.*
+import com.avoqado.pos.pos.domain.juntarExtrasRepetidos
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -63,6 +64,7 @@ class PreparationServiceViewModel @Inject constructor(
     private val _state = MutableStateFlow(PreparationServiceState())
     val state = _state.asStateFlow()
     private var orderId: String? = null
+    private var folio: String? = null
     private var visible = false
     private var epoch = 0L
     private var remoteRows = emptyList<PreparationLine>()
@@ -112,8 +114,9 @@ class PreparationServiceViewModel @Inject constructor(
      * tablero de la cocina. Se apaga al cerrarla.
      */
     private var sondeo: kotlinx.coroutines.Job? = null
-    fun open(order: String?) {
-        orderId = order; visible = true; epoch++; resetPages(); _state.value = PreparationServiceState(); refresh(negotiate = true); refreshPaper()
+    /** [folio]: el de la cuenta en pantalla; una mesa abierta sin internet todavía no tiene otro. */
+    fun open(order: String?, folio: String? = null) {
+        orderId = order; this.folio = folio; visible = true; epoch++; resetPages(); _state.value = PreparationServiceState(); refresh(negotiate = true); refreshPaper()
         sondeo?.cancel()
         // Con «Cargar más» ya abierto no se relee: refresh() vuelve a la primera página y se perderían las demás.
         sondeo = viewModelScope.launch { while (visible) { delay(SONDEO_DE_LA_HOJA_MS); if (visible && !masDeUnaPagina) refresh() } }
@@ -190,7 +193,7 @@ class PreparationServiceViewModel @Inject constructor(
                 repository.restoreCapabilities(venueId)
                 if (!current()) return@launch
                 if (readLocal) try {
-                    val page = repository.localPage(venueId, orderId, draftCursor, previous.history)
+                    val page = repository.localPage(venueId, orderId, draftCursor, previous.history, folio)
                     if (!current()) return@launch
                     localRows = if (more) appendRows(localRows, page?.items.orEmpty()) else page?.items.orEmpty()
                     localCursor = page?.nextCursor; localHasMore = page?.hasMore ?: false
@@ -227,13 +230,14 @@ class PreparationServiceViewModel @Inject constructor(
               finally { if (current()) _state.value = _state.value.copy(loading = false, hasMore = remoteHasMore || localHasMore) }
         }
     }
-    fun act(row: PreparationLine, action: PreparationAction, quantity: Int, from: PreparationState?, reason: String?) {
+    fun act(row: PreparationLine, action: PreparationAction, quantity: Int, from: PreparationState?, reason: String?,
+        etiqueta: String? = null) {
         val venueId = storage.venueId ?: return
         val selected = selection(row).filter { !action.priority || it.preparation.available(action) > 0 }
         val generation = epoch
         viewModelScope.launch {
             try {
-                val updated = repository.act(venueId, selected, action, quantity, from, reason).associateBy { it.stableKey }
+                val updated = repository.act(venueId, selected, action, quantity, from, reason, etiqueta = etiqueta).associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }
                 localRows = localRows.map { updated[it.stableKey] ?: it }
@@ -244,7 +248,7 @@ class PreparationServiceViewModel @Inject constructor(
             catch (e: Exception) { if (generation == epoch) _state.value = _state.value.copy(message = textoDeCocina(e, "No se pudo guardar la acción")) }
         }
     }
-    fun sendUrgent(keys: Set<String>, onSuccess: () -> Unit) {
+    fun sendUrgent(keys: Set<String>, etiqueta: String? = null, onSuccess: () -> Unit) {
         val venueId = storage.venueId ?: return
         if (_state.value.sendingUrgent) return
         val generation = epoch
@@ -252,7 +256,7 @@ class PreparationServiceViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val selected = selectUrgentProducts(_state.value.items, keys)
-                val updated = repository.act(venueId, selected, PreparationAction.URGENT, 1).associateBy { it.stableKey }
+                val updated = repository.act(venueId, selected, PreparationAction.URGENT, 1, etiqueta = etiqueta).associateBy { it.stableKey }
                 if (generation != epoch || storage.venueId != venueId) return@launch
                 remoteRows = remoteRows.map { updated[it.stableKey] ?: it }; localRows = localRows.map { updated[it.stableKey] ?: it }
                 _state.value = _state.value.copy(items = _state.value.items.map { updated[it.stableKey] ?: it },
@@ -265,9 +269,17 @@ class PreparationServiceViewModel @Inject constructor(
     }
 }
 
+/** Codex r1 #7: extras y nota. Sin ellos, dos «1 × Flan» del mismo tiempo son iguales y se libera el que no es. */
+@Composable
+internal fun ComoLoPidieron(row: PreparationLine) {
+    juntarExtrasRepetidos(row.modifiers.orEmpty()).takeIf { it.isNotEmpty() }?.let {
+        Text(it.joinToString(), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    row.notes?.takeIf { it.isNotBlank() }?.let { Text("Nota: $it", style = MaterialTheme.typography.bodySmall) }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urgentSelection: Boolean = false,
+fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, etiqueta: String? = null, onDismiss: () -> Unit, urgentSelection: Boolean = false,
     viewModel: PreparationServiceViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsState()
     var urgentKeys by remember { mutableStateOf(emptySet<String>()) }
@@ -276,7 +288,7 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
     }.sortedWith(compareBy({ it.serviceCourse?.sortOrder ?: 0 }, { it.urgencyProductKey }))
     var showPaper by remember { mutableStateOf(false) }
     var retryPaper by remember { mutableStateOf<PreparationPaperIssue?>(null) }
-    LaunchedEffect(orderId) { viewModel.open(orderId) }
+    LaunchedEffect(orderId) { viewModel.open(orderId, folio) }
     DisposableEffect(Unit) { onDispose { viewModel.close() } }
     BackHandler(onBack = onDismiss)
     Surface(Modifier.fillMaxSize().zIndex(10f)) {
@@ -286,7 +298,7 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
                 title = if (urgentSelection) "Enviar urgente" else "Servicio y entregas",
                 onNav = onDismiss,
                 primaryActionText = if (urgentSelection) "Enviar · ${urgentKeys.size}" else null,
-                onPrimaryAction = if (urgentSelection) ({ viewModel.sendUrgent(urgentKeys) { urgentKeys = emptySet() } }) else null,
+                onPrimaryAction = if (urgentSelection) ({ viewModel.sendUrgent(urgentKeys, etiqueta) { urgentKeys = emptySet() } }) else null,
                 primaryActionEnabled = urgentKeys.isNotEmpty() && !state.sendingUrgent && viewModel.can(PreparationAction.URGENT),
                 showDivider = true,
             )
@@ -344,6 +356,7 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
                                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                                         Text(row.serviceCourse?.label ?: "Inmediato", style = MaterialTheme.typography.labelLarge)
                                         Text("${row.quantity} × ${row.productName}", style = MaterialTheme.typography.titleMedium)
+                                        ComoLoPidieron(row)
                                         if (row.orderPromotionId != null) Text("Componente de combo o paquete", style = MaterialTheme.typography.bodySmall)
                                         PreparationBadges(row.preparation, row.stableKey in state.pendingKeys)
                                         row.unavailableReason?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -359,6 +372,7 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
                             Text("#" + row.orderNumber + " · " + (row.serviceCourse?.label ?: "Inmediato"), style = MaterialTheme.typography.labelLarge)
                             // D2 (un mismo nombre): el SERVIDOR todavía antepone «ANULADO · »; en pantalla se lee «CANCELADO · ».
                             Text(row.quantity.toString() + " × " + row.productName.replaceFirst("ANULADO · ", "CANCELADO · "), style = MaterialTheme.typography.titleMedium)
+                            ComoLoPidieron(row)
                             PreparationBadges(row.preparation, row.stableKey in state.pendingKeys)
                             row.unavailableReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                             if (row.stationCount > 1) Text("${row.stationCount} estaciones · Entregar exige que todas estén listas", style = MaterialTheme.typography.bodySmall)
@@ -370,12 +384,16 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
                             else PreparationControls(row.productName, row.preparation,
                                 listOf(PreparationAction.RELEASE, PreparationAction.DELIVER, PreparationAction.CANCEL, PreparationAction.REOPEN, PreparationAction.CLEAR_URGENT),
                                 can = viewModel::can,
-                                onAction = { action, quantity, from, reason -> viewModel.act(row, action, quantity, from, reason) },
+                                onAction = { action, quantity, from, reason -> viewModel.act(row, action, quantity, from, reason, etiqueta) },
                                 limit = { action -> viewModel.limit(row, action) })
                         } }
                     }
                     if (state.loading) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-                    if (state.items.isEmpty() && !state.loading) item { Text("No hay productos con seguimiento de preparación en esta cuenta.") }
+                    if (state.items.isEmpty() && !state.loading) item {
+                        // hz:9a3fa1e1:D1: sin internet y sin nada guardado no se sabe si hay productos; decir que «no hay» sería falso.
+                        Text(if (state.serverTotalKnown) "No hay productos con seguimiento de preparación en esta cuenta."
+                            else "Sin conexión: este aparato no tiene los productos de esta cuenta. Libéralos desde la caja que los mandó.")
+                    }
                     if (state.hasMore) item { OutlinedButton(onClick = { viewModel.refresh(more = true) }, enabled = !state.loading,
                         modifier = Modifier.fillMaxWidth()) { Text("Cargar más") } }
                     item { Spacer(Modifier.height(AvoqadoTheme.spacing.xxl)) }

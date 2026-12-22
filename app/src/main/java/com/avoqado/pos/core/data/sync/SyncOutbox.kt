@@ -623,12 +623,13 @@ class SyncOutbox @Inject constructor(
             val soltadasEnEsteCiclo = mutableSetOf<String>()
             val lanes: List<Boolean?> = if (preparationLanesNegotiated(venueId)) listOf(false, true) else listOf(null)
             for (lane in lanes) {
+                var despuesDe = -1L // hz:f9598584:D1: lo que espera solo ya se mandó en esta corrida; se sigue con lo de atrás
                 while (true) {
                     if (activeVenueId != venueId || lane != null && secureStorage.venueId != venueId) break
                     val contextoDeSesion = tableSession.contextoActual()
                     val precioToken = AdmisionDePrecioQ16.snapshot(venueId)
                     val leidos = if (lane == null) dao.pendingFifo(venueId, BATCH_SIZE)
-                        else dao.pendingFifoLane(venueId, lane, BATCH_SIZE)
+                        else dao.pendingFifoLane(venueId, lane, BATCH_SIZE, despuesDe)
                     if (leidos.isEmpty()) break
                     if (leidos.first().q15Reason != null) {
                         // Soltada (19-oct): vuelve a pasar por la admisión de precio UNA vez por ciclo; nunca un bucle caliente.
@@ -710,8 +711,11 @@ class SyncOutbox @Inject constructor(
                     }
 
                     var sawRetry = false
+                    var algunoEspera = false
                     for (ack in response.data) {
                         val row = batch.firstOrNull { it.id == ack.id } ?: continue
+                        // No se avisa a las pantallas: nada cambió, y la hoja se recargaría una vez por cada uno.
+                        if (lane == true && ack.esperaSolo) { algunoEspera = true; continue }
                         if (ack.isRetry) {
                             // Transitorio: el intent se queda PENDING (no lo resolvemos).
                             // El server ya cortó el batch aquí (FIFO), así que salimos
@@ -761,6 +765,7 @@ class SyncOutbox @Inject constructor(
                     refreshCounts(venueId)
                     if (!sawRetry) Log.d(TAG, "✅ Replay de ${batch.size} intents aplicado")
                     if (sawRetry) { huboReintenta = true; break } // no hot-loop sobre el mismo PENDING
+                    if (algunoEspera) { huboReintenta = true; despuesDe = batch.last().seq }
                     if (response.data.size != batch.size) break // partial response must not spin
                     if (batch.size < leidos.size) {
                         // El lote venía recortado por la barrera del cajón o por una ronda en vuelo. Volver al
