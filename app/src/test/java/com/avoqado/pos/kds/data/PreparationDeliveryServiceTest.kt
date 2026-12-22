@@ -491,19 +491,25 @@ class PreparationDeliveryServiceTest {
         val f = fixture(backgroundScope, paperState = "NONE")
         val llegan = mutableListOf<String>(); val pantalla = f.transport!!.peers.value.single()
         fun hay(vararg aparatos: LanPeer) = every { f.transport.peers } returns MutableStateFlow(aparatos.toList())
+        fun deHace(dias: Long, papel: String = "NONE") {
+            val key = "preparation:v1:delivery:a"
+            f.records[key] = f.records.getValue(key).copy(json = json.encodeToString(PreparationDeliveryJob.serializer(),
+                f.job().copy(createdAtMillis = System.currentTimeMillis() - dias * 24 * 60 * 60 * 1_000, paperState = papel)))
+        }
         try {
             f.contesta { llegan += it.phase; it.recibido() }
             f.service.start("v1"); f.service.pass("v1")
             hay(); f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_ACKED)
             f.service.pass("v1")
             assertEquals(listOf("ACTION"), llegan); assertFalse("todavía se le espera", f.job().done)
+            deHace(6); f.service.pass("v1")
+            assertFalse("a los 6 días también", f.job().done)
 
-            val key = "preparation:v1:delivery:a"; val sieteDias = 7L * 24 * 60 * 60 * 1_000
-            f.records[key] = f.records.getValue(key).copy(json = json.encodeToString(PreparationDeliveryJob.serializer(),
-                f.job().copy(createdAtMillis = System.currentTimeMillis() - sieteDias)))
             f.origins.remove("a") // la limpieza de la cola
             hay(pantalla.copy(deviceId = "nueva"))
-            f.service.pass("v1")
+            deHace(7, papel = "FAILED"); f.service.pass("v1")
+            assertFalse("su hoja se sigue debiendo", f.job().done)
+            deHace(7); f.service.pass("v1")
             assertEquals(listOf("ACTION"), llegan); assertTrue(f.job().done); assertNull(f.service.notice.value)
         } finally { f.service.stop() }
     }

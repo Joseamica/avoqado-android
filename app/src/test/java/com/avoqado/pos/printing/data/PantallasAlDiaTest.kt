@@ -22,6 +22,7 @@ import com.avoqado.pos.kds.domain.PreparationAction
 import com.avoqado.pos.kds.domain.PreparationPeerProgress
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
 import io.mockk.coEvery
 import io.mockk.every
@@ -83,15 +84,16 @@ class PantallasAlDiaTest {
 
     /** Una copia que su pantalla no recibió. [soltada] = su despacho ya terminó. [debeHoja] = además no ha salido en papel. */
     private fun guarda(folio: String, haceMin: Long, estacion: String = "st_barra", soltada: Boolean = true, debeHoja: Boolean = false,
-        items: List<KdsComandaItem> = listOf(KdsComandaItem("oi_$folio", "Café", 1)), porProducto: Boolean = true) {
+        items: List<KdsComandaItem> = listOf(KdsComandaItem("oi_$folio", "Café", 1)), porProducto: Boolean = true, impresora: String? = null) {
         val creada = AHORA - haceMin * MIN
         val hoja = TicketPlan(estacion, false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, items.map { it.id })))
+        val config = PrintConfig(stations = listOf(StationInfo(estacion, estacion, printerId = impresora, hasKitchenDisplay = true)))
         tabla.filas[folio] = EntregaKdsPendienteEntity(
             entregaId = folio, sourceKey = folio, venueId = "venue-1", stationId = estacion,
             mensajeJson = KdsLanProtocol.encode(KdsComanda(venueId = "venue-1", deviceId = "caja", sourceKey = folio, stationId = estacion,
                 orderNumber = "24", orderType = "Mesa 3", orderId = "orden", createdAtMillis = creada, items = items, preparationVersion = if (porProducto) 1 else 0)),
             trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), TrabajoPendiente(planes = listOf(hoja).filter { debeHoja },
-                config = PrintConfig(), orderNumber = "24", orderType = "Mesa 3", serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = "orden")),
+                config = config, orderNumber = "24", orderType = "Mesa 3", serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = "orden")),
             creadaEnMillis = creada, soltadaEnMillis = creada.takeIf { soltada },
         )
     }
@@ -137,6 +139,24 @@ class PantallasAlDiaTest {
         assertEquals(listOf("barra a"), llegadas)
         assertTrue(tabla.filas.getValue("a").enSuPantalla)
         assertEquals("lo demás de la fila no cambia", antes, tabla.filas.getValue("a").copy(mensajeJson = antes.mensajeJson))
+    }
+
+    /**
+     * Codex código r4 #1: el SERVIDOR rechazó la ronda y el gerente la marca resuelta justo mientras su pantalla contesta. Ya la tiene: sin la
+     * prueba, al volver la impresora saldría su hoja de respaldo. La de una estación con impresora propia no revive.
+     */
+    @Test
+    fun `P1 si descartan la ronda mientras su pantalla contesta, queda solo la prueba de que ya la tiene`() = runTest {
+        guarda("descartada", haceMin = 3, debeHoja = true); guarda("otra", haceMin = 2, debeHoja = true)
+        guarda("con impresora", haceMin = 3, estacion = "st_postres", debeHoja = true, impresora = "imp")
+        conectadas.value = listOf(barra, postres)
+        val antes = tabla.filas.toMap()
+        contesta = { _, m -> if (m.sourceKey == "otra") RECHAZO else ACUSE.also { tabla.borrarDeLaRonda("venue-1", m.sourceKey) } }
+
+        pasa()
+
+        assertEquals(mapOf("descartada" to antes.getValue("descartada").copy(mensajeJson = ""), "otra" to antes["otra"]), tabla.filas.toMap())
+        assertEquals("es la que calla su hoja", listOf("descartada"), tabla.filas.values.filter { it.respaldoQueSobra() != null }.map { it.entregaId })
     }
 
     /** Con la pantalla apagada cada pasada gasta un intento, no uno por comanda; y como empieza en la que sigue, ninguna estorba a las demás. */

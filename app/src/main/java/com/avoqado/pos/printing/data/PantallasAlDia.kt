@@ -140,12 +140,17 @@ class PantallasAlDia @Inject constructor(
     }
 
     /**
-     * UNA escritura. Si todavía debía su hoja, la fila se queda como prueba de que la de respaldo ya no hace falta
-     * ([EntregaPorWifi.yaEnSuPantalla]). Si la app muere antes, se vuelve a ofrecer y la pantalla la une por folio: inofensivo.
+     * Si todavía debía su hoja, la fila se queda como prueba de que la de respaldo ya no hace falta ([EntregaPorWifi.yaEnSuPantalla]). Si mientras
+     * contestaba descartaron su ronda, la copia ya no está: vuelve sólo la prueba (Codex código r4 #1). Si la app muere antes de anotarlo, se
+     * vuelve a ofrecer y la pantalla la une por folio: inofensivo.
      */
     private suspend fun recibida(fila: EntregaKdsPendienteEntity) {
-        val debeHoja = fila.trabajo()?.planes?.isNotEmpty() == true
-        if (debeHoja) dao.yaEnSuPantalla(fila.entregaId) else dao.borrar(fila.entregaId)
+        val prueba = fila.copy(mensajeJson = "")
+        when {
+            fila.trabajo()?.planes.isNullOrEmpty() -> dao.borrar(fila.entregaId)
+            dao.yaEnSuPantalla(fila.entregaId) > 0 -> Unit
+            prueba.respaldoQueSobra() != null -> dao.guardar(prueba)
+        }
         Log.i(TAG, "📡 ${fila.entregaId} llegó tarde a su pantalla")
         transporte.racha.registrar(setOf(fila.stationId), setOf(fila.stationId)) // sólo el acuse: un silencio de aquí no cuenta como falla
     }
