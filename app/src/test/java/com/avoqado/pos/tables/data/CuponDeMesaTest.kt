@@ -122,7 +122,11 @@ class CuponDeMesaTest {
         }
         val pantalla = fuente("TableOrderScreen.kt")
         // hz:39c8d06e:D2: el renglón también se apaga mientras otro descuento va en camino; con cupón sigue apagado.
-        assertTrue(pantalla.contains("val libre = !aplicandoCupon && enCurso == null"))
+        assertTrue(pantalla.contains("botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)"))
+        fun libre(enCurso: String?, cupon: Boolean) = com.avoqado.pos.tables.domain.botonDelDescuento("d1", emptySet(), enCurso, cupon).second
+        assertTrue(libre(enCurso = null, cupon = false))
+        assertFalse(libre(enCurso = null, cupon = true))
+        assertFalse(libre(enCurso = "d2", cupon = false))
         assertTrue(pantalla.contains(".clickable(enabled = libre) { onApply(d.id) }"))
     }
 

@@ -14,6 +14,9 @@ import javax.inject.Singleton
 
 private const val TAG = "TableServiceRepository"
 
+/** hz:a3cf9914:D15: los renglones que acepta el SERVIDOR en `baseItemIds` (`TOPE_BASE_DE_LA_COLA` en sync.mobile.service.ts). */
+private const val TOPE_BASE_DE_LA_COLA = 500
+
 /**
  * Ola 8 (Codex r12 #3): cómo quedó un Anular / Unir. [AHORA]: el SERVIDOR contestó 2xx. [AL_SINCRONIZAR]: se guardó en la cola (detrás del
  * trabajo de la cuenta, o sin red); su resultado real llega con la cola, y si se rechaza, a la cuarentena. Sólo [AHORA] se anuncia como hecho.
@@ -128,9 +131,12 @@ class TableServiceRepository @Inject constructor(
     /** Ola 5/7: la cuenta tiene trabajo en la cola: su Anular / Unir va por la cola, detrás de él ([envioDe]). */
     private class PorLaCola : java.io.IOException("La cuenta tiene trabajo en la cola: va por la cola, detrás de él")
 
-    /** orderId real, o localOrderId si es una cuenta provisional ([esProvisional]). */
-    private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String) {
-        if (esProvisional(orderId)) {
+    /** El id de una cuenta abierta sin red en este aparato, aunque su apertura se acabe de confirmar: el SERVIDOR no la conoce por él. */
+    private fun esIdLocal(orderId: String): Boolean = esProvisional(orderId) || tableSession.current()?.localOrderId == orderId
+
+    /** orderId real, o localOrderId si es un id local ([esIdLocal]) o lo era al tocar ([eraLocal]: el mesero pudo salir ya de la mesa). */
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String, eraLocal: Boolean = false) {
+        if (eraLocal || esIdLocal(orderId)) {
             put("localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
         } else {
             put("orderId", kotlinx.serialization.json.JsonPrimitive(orderId))
@@ -1133,6 +1139,9 @@ class TableServiceRepository @Inject constructor(
      * lo subiría sin aprobar. Si la red falla, el fallo sube tal cual (la pantalla lo dice); en línea, el 403 `overridable` abre el
      * teclado del PIN en el `ForbiddenInterceptor` y reintenta.
      * hz:95925cb6:D12: dice si el SERVIDOR ya lo aplicó o quedó en la cola.
+     *
+     * hz:a3cf9914:D23: la misma llave, como [applyServiceCharge]: si el POST sí entró y se perdió la respuesta, el SERVIDOR ve su recibo y el
+     * reenvío de la cola no lo da otra vez.
      */
     suspend fun applyOrderDiscount(
         venueId: String,
@@ -1142,18 +1151,56 @@ class TableServiceRepository @Inject constructor(
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
+        /**
+         * hz:a3cf9914:D15: los renglones que el mesero VEÍA al tocar (id del SERVIDOR o el `externalId` de lo enviado sin red). Sólo viaja en
+         * la cola: una cortesía que sube después cubre ésos y no lo que otra caja agregó. En línea no hace falta: se aplica en el momento.
+         */
+        baseItemIds: List<String> = emptyList(),
     ): Result<Aplicado> {
-        val enLinea = runCatching {
+        // La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
+        // volver, otro toque no manda otro mientras el primero siga en el aire.
+        val gesto = Triple(venueId, orderId, discountId)
+        if (!descuentosEnElAire.add(gesto)) return Result.failure(IllegalStateException(com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO))
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                mandarDescuento(venueId, orderId, discountId, pideAprobacion, motivo, baseItemIds)
+            }
+        } finally { descuentosEnElAire.remove(gesto) }
+    }
+
+    private val descuentosEnElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
+
+    private suspend fun mandarDescuento(venueId: String, orderId: String, discountId: String, pideAprobacion: Boolean,
+        motivo: com.avoqado.pos.pos.domain.MotivoElegido?, baseItemIds: List<String>): Result<Aplicado> {
+        val eraLocal = esIdLocal(orderId)
+        // hz:a3cf9914:D23: un gesto, una llave. Si ese descuento ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leer
+        // la cola no se manda (podría ser el segundo).
+        try {
+            if (discountId in syncOutbox.descuentosEnLaCola(venueId, setOf(orderId)).values) return Result.success(Aplicado.AL_SINCRONIZAR)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
+        val toque = java.util.UUID.randomUUID().toString()
+        val quien = tableSession.contextoActual()
+        // Una cuenta abierta sin red todavía no existe en el SERVIDOR: directo a la cola, detrás de su apertura (como el manual). Mandada con
+        // su id local, el SERVIDOR contesta 403 y el mesero leía «No tienes permiso» (auditoría r3 #1).
+        val enLinea: Result<Aplicado> = if (eraLocal) Result.failure(java.io.IOException("Cuenta abierta sin red: va detrás de su apertura en la cola")) else runCatching {
             apiService.applyOrderDiscount(
                 venueId,
                 orderId,
-                ApplyOrderDiscountRequest(discountId, reason = motivo?.motivo, reasonComment = motivo?.comentario),
+                ApplyOrderDiscountRequest(discountId, reason = motivo?.motivo, reasonComment = motivo?.comentario,
+                    httpOperation = llaveDelCanje(toque, syncOutbox.deviceId)),
             )
             Aplicado.AHORA
         }
-        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR) {
-            putOrderRef(orderId)
+        // Si mientras tanto entró otra persona o cambió la sucursal, no se guarda: subiría a su nombre.
+        val sinCola = pideAprobacion || tableSession.contextoActual() != quien
+        val resultado = if (sinCola) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR, id = toque) {
+            putOrderRef(orderId, eraLocal)
             put("discountId", kotlinx.serialization.json.JsonPrimitive(discountId))
+            // Viaja también VACÍA (con la cuenta sin leer, el SERVIDOR no regala lo que la caja no veía); con más del tope no viaja: la
+            // rechazaría, y queda como antes.
+            val base = baseItemIds.filter { it.isNotBlank() }.distinct()
+            if (base.size <= TOPE_BASE_DE_LA_COLA)
+                put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
             // f998c8: ADITIVO. Sin motivo el payload queda byte a byte igual (un servidor viejo lo ignora).
             motivo?.let { m ->
                 put("reason", kotlinx.serialization.json.JsonPrimitive(m.motivo))
