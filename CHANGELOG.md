@@ -3,6 +3,10 @@
 ## [Unreleased]
 
 ### Changed
+- **En un aparato nuevo, quien tiene varias sucursales elige a cuál entrar (ANDROID y WINDOWS, tarjetas hz:23ae0a89:D1 y D3).** Tras iniciar
+  sesión sale «¿A qué sucursal vas a entrar?»; desde ahí, ese aparato entra directo a la última que usó. Con una sola sucursal nada cambia. Con
+  10 o más hay buscador. Si se va el internet al tocar, lo dice y se vuelve a tocar; «Atrás» descarta la entrada. En Cobrar, quien tiene varias
+  ve «Sucursal: …» bajo «Vendiendo». Con un SERVIDOR anterior entra como hoy. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se
