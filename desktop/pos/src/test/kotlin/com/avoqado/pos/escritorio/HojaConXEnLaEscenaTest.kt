@@ -288,11 +288,16 @@ class HojaConXEnLaEscenaTest {
         mainClock.autoAdvance = false
         onNodeWithContentDescription("Cerrar").performClick()
         mainClock.advanceTimeBy(80)
-        cerrando = true
-        mainClock.advanceTimeBy(1_000)
+        val rastro = StringBuilder("al empezar a guardar: salidas=$salidas top=${titulo.getUnclippedBoundsInRoot().top}")
+        // En el hilo de la pantalla y avisando del cambio: con el reloj detenido, nadie lo repinta hasta el siguiente cuadro.
+        runOnUiThread { cerrando = true; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
+        repeat(40) {
+            mainClock.advanceTimeByFrame()
+            if (it % 4 == 0) rastro.append(" · cuadro $it: salidas=$salidas top=${titulo.getUnclippedBoundsInRoot().top}")
+        }
         mainClock.autoAdvance = true
         waitForIdle()
-        assertEquals(0, salidas, "se escondió mientras guardaba")
+        assertEquals(0, salidas, "se escondió mientras guardaba: $rastro")
         // Sin la X la hoja mide menos: lo que importa es que está entera dentro de la ventana.
         assertTrue(titulo.getUnclippedBoundsInRoot().bottom.value < 800f, "la hoja quedó abajo: estaba en $arriba")
     }
