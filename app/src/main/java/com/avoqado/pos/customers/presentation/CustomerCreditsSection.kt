@@ -200,7 +200,7 @@ internal fun ConfirmarCanjeDialog(item: CreditBalanceItem, viewModel: CustomerCr
                 Column {
                     PrimaryButton(
                         text = "Sí, canjear otro",
-                        onClick = { contestar { viewModel.siEsOtro(item.id, customerId, onHecho = onDismiss) } },
+                        onClick = { contestar { viewModel.siEsOtro(ya, item.id, customerId, onHecho = onDismiss) } },
                         fullWidth = true,
                     )
                     TextButton(onClick = { contestar(onDismiss) }, modifier = Modifier.fillMaxWidth()) { Text("No, ya quedó") }

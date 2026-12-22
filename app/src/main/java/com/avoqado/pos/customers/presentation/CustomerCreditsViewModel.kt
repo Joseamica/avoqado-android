@@ -223,7 +223,7 @@ class CustomerCreditsViewModel @Inject constructor(
     private val _ultimoCanje = MutableStateFlow<ResultadoDeCanje?>(null)
     val ultimoCanje: StateFlow<ResultadoDeCanje?> = _ultimoCanje.asStateFlow()
 
-    /** El último movimiento que la ventana ya enseñó: «Sí, canjear otro» vale para ése. */
+    /** El movimiento de la pregunta que ya se contestó con «Sí, canjear otro». */
     private var visto: String? = null
 
     /** 🔴 ANTES de abrir la ventana: cada una es UN canje. Sin esto, la segunda repetiría el de la primera y no descontaría nada. */
@@ -233,8 +233,9 @@ class CustomerCreditsViewModel @Inject constructor(
         visto = null
     }
 
-    fun siEsOtro(balanceId: String, customerId: String, onHecho: () -> Unit) {
-        visto = (_ultimoCanje.value as? ResultadoDeCanje.Repetido)?.ultimo
+    /** [ya]: la pregunta que se leyó en la pantalla. Aquí puede ya haber llegado otra que nadie ha visto. */
+    fun siEsOtro(ya: ResultadoDeCanje.Repetido, balanceId: String, customerId: String, onHecho: () -> Unit) {
+        visto = ya.ultimo
         redeem(balanceId, customerId, onHecho)
     }
 

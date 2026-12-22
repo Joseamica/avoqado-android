@@ -240,7 +240,7 @@ class CustomerCreditsGrantTest {
 
     private class Ventana(val vm: CustomerCreditsViewModel, val repo: ArticlesRepository, var cerradas: Int = 0) {
         fun canjear() = vm.redeem("saldo-1", "cli-1") { cerradas++ }
-        fun siEsOtro() = vm.siEsOtro("saldo-1", "cli-1") { cerradas++ }
+        fun siEsOtro(ya: ResultadoDeCanje.Repetido) = vm.siEsOtro(ya, "saldo-1", "cli-1") { cerradas++ }
         fun lecturas(n: Int) = coVerify(exactly = n) { repo.fetchCustomerCredits("cli-1", any()) }
     }
 
@@ -292,7 +292,7 @@ class CustomerCreditsGrantTest {
         val v = ventana(pregunta, ResultadoDeCanje.SinConfirmar, ResultadoDeCanje.Hecho, ResultadoDeCanje.Hecho)
         v.canjear()
         advanceUntilIdle()
-        v.siEsOtro()
+        v.siEsOtro(pregunta)
         assertNull("mientras envía no enseña cómo terminó el toque anterior", v.vm.ultimoCanje.value)
         advanceUntilIdle()
         assertEquals(ResultadoDeCanje.SinConfirmar, v.vm.ultimoCanje.value)
@@ -313,6 +313,18 @@ class CustomerCreditsGrantTest {
             v.repo.redeemCredit("saldo-1", null)
         }
         coVerify(exactly = 4) { v.repo.redeemCredit(any(), any()) }
+    }
+
+    // Codex código r14: con un doble toque en «Sí» y otra pregunta recién llegada, el segundo confirmaba un movimiento que nadie había leído.
+    @Test
+    fun `P1 el si es sobre la pregunta que se leyo, aunque ya haya llegado otra`() = runTest {
+        val v = ventana(pregunta.copy(ultimo = "mov-2"), pregunta.copy(ultimo = "mov-2"))
+        v.canjear()
+        advanceUntilIdle()
+        v.siEsOtro(pregunta)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { v.repo.redeemCredit("saldo-1", "mov-1") }
+        coVerify(exactly = 0) { v.repo.redeemCredit("saldo-1", "mov-2") }
     }
 
     // Codex código r8 #2: al reintentar se iba «No supimos si quedó» y volvía «Se descontará 1…», con el crédito ya descontado.

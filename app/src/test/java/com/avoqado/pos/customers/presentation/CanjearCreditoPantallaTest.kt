@@ -1,5 +1,6 @@
 package com.avoqado.pos.customers.presentation
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -7,6 +8,7 @@ import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.model.CreditBalanceItem
 import com.avoqado.pos.articles.data.model.CreditBalanceProduct
@@ -93,22 +95,32 @@ class CanjearCreditoPantallaTest {
         rule.onNodeWithText(SE_DESCONTARA).assertDoesNotExist()
 
         // «¿Es otro?»: en lugar de la ventana, no encima.
+        rule.mainClock.autoAdvance = false
         resultado.value = ResultadoDeCanje.Repetido(YA, "mov-1")
+        rule.mainClock.advanceTimeBy(440)
         rule.onNodeWithText("¿Es otro?").assertIsDisplayed()
         rule.onNodeWithText(YA).assertIsDisplayed()
         rule.onNodeWithText("Canjear crédito").assertDoesNotExist()
 
-        // El segundo toque de un doble toque no la contesta, caiga donde caiga: hasta medio segundo después de que SE VE.
-        rule.mainClock.autoAdvance = false
+        // El segundo toque de un doble toque no la contesta, caiga donde caiga: hasta medio segundo después de que SE VE (cada toque gasta un cuadro).
         rule.onNodeWithText("Sí, canjear otro").performClick()
         rule.onNodeWithText("No, ya quedó").performClick()
         rule.onNodeWithContentDescription("Cerrar").performClick()
-        verify(exactly = 0) { vm.siEsOtro(any(), any(), any()) }
+        verify(exactly = 0) { vm.siEsOtro(any(), any(), any(), any()) }
         rule.onNodeWithText("¿Es otro?").assertIsDisplayed()
 
         leerla()
+        // Codex código r14: si ya llegó otra pregunta y la pantalla todavía no la pinta, el «Sí» es sobre la que se leyó.
+        rule.mainClock.autoAdvance = false
+        resultado.value = ResultadoDeCanje.Repetido(YA, "mov-2")
+        rule.onNodeWithText("Sí, canjear otro").performSemanticsAction(SemanticsActions.OnClick) // sin dejar pasar un cuadro
+        verify(exactly = 1) { vm.siEsOtro(ResultadoDeCanje.Repetido(YA, "mov-1"), "saldo-1", "ana", any()) }
+        // Y la nueva empieza de cero: tampoco la contesta el segundo toque.
+        rule.mainClock.advanceTimeByFrame()
+        rule.mainClock.advanceTimeByFrame()
         rule.onNodeWithText("Sí, canjear otro").performClick()
-        verify(exactly = 1) { vm.siEsOtro("saldo-1", "ana", any()) }
+        verify(exactly = 1) { vm.siEsOtro(any(), any(), any(), any()) }
+        leerla()
         rule.onNodeWithText("No, ya quedó").performClick()
         rule.onNodeWithText("¿Es otro?").assertDoesNotExist()
         verify(exactly = 2) { vm.redeem("saldo-1", "ana", any()) }
@@ -126,7 +138,7 @@ class CanjearCreditoPantallaTest {
 
     @Test fun `hecho cierra la ventana, venga de Canjear o del si`() {
         every { vm.redeem(any(), any(), any()) } answers { thirdArg<() -> Unit>()() }
-        every { vm.siEsOtro(any(), any(), any()) } answers { thirdArg<() -> Unit>()() }
+        every { vm.siEsOtro(any(), any(), any(), any()) } answers { lastArg<() -> Unit>()() }
         rule.setContent { CartCreditsCard("ana", vm) }
         rule.onNodeWithText("Canjear").performClick()
         rule.onAllNodesWithText("Canjear").onLast().performClick()
