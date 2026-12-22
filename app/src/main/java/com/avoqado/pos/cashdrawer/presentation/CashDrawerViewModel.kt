@@ -1,5 +1,7 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -77,6 +79,8 @@ enum class CashDrawerSection(val label: String) {
     CURRENT("Caja actual"),
     HISTORY("Historial"),
 }
+
+private const val CADA_CUANTO_SE_PONE_AL_DIA_MS = 30_000L
 
 @HiltViewModel
 class CashDrawerViewModel @Inject constructor(
@@ -407,6 +411,46 @@ class CashDrawerViewModel @Inject constructor(
             loadCurrentSession()
         }
     }
+
+    /** Cuántas hojas y cortes hay abiertos. Con uno a la vista la caja no cambia debajo de quien captura o lee. */
+    private var pausas = 0
+
+    fun pausarAlDia() { pausas++ }
+
+    fun seguirDespuesDeLaPausa() { pausas-- }
+
+    /** La hoja de cierre restaurada tras girar sólo se queda si la caja que se estaba contando sigue abierta. */
+    suspend fun sigueAbiertaLaContada(): Boolean =
+        cajaContada != null && runCatching { repository.getOpenSession()?.id }.getOrNull() == cajaContada
+
+    /**
+     * hz:fb02e3e1:D1: con «Caja» a la vista, lo que cobra otro aparato no se veía hasta salir y entrar. Pregunta cada 30 s y al
+     * volver la red. No pregunta mientras hay algo abierto, un aviso sin leer o algo por subir: preguntar reenvía la cola
+     * ([CashDrawerRepository.syncFromApi]) y un retiro se quedaría esperando detrás.
+     */
+    suspend fun seguirAlDia() {
+        var volvioLaRed = false
+        conectividad.isConnected.collectLatest { hayRed ->
+            if (!hayRed) {
+                volvioLaRed = true
+                return@collectLatest
+            }
+            while (true) {
+                if (!volvioLaRed) delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
+                volvioLaRed = false
+                if (!puedePonerseAlDia()) continue
+                // En viewModelScope: salir de la pantalla corta la espera, nunca la lectura a medias.
+                viewModelScope.launch {
+                    sincronizarOUsarLaQueVa()
+                    releerSinTronar()
+                }.join()
+            }
+        }
+    }
+
+    private fun puedePonerseAlDia(): Boolean = pausas == 0 && errorMessage.value == null && _avisoDelRetiro.value == null &&
+        _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value && repository.movimientosPorSubir.value == 0 &&
+        roleManager.puedeOperarCajon && conectividad.isServerReachable.value
 
     // MARK: - Navigation
 

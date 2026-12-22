@@ -1,5 +1,12 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.collectLatest
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.DisposableEffect
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
@@ -100,6 +107,13 @@ fun CashDrawerScreen(
     // escribe el servidor (el egreso de un reembolso, la venta de la terminal) no llegaba nunca —
     // Testarudo, 28-sep-2026, «Faltante $145» contra $0.00. Ver `CashDrawerViewModel.alEntrar`.
     LaunchedEffect(Unit) { viewModel.alEntrar() }
+    // Y mientras se ve, se pone al día sola (hz:fb02e3e1:D1). En WINDOWS minimizada sigue RESUMED: se mira la ventana.
+    val duenoDelCicloDeVida = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, duenoDelCicloDeVida) {
+        duenoDelCicloDeVida.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            VentanaALaVista.aLaVista.collectLatest { seVe -> if (seVe) viewModel.seguirAlDia() }
+        }
+    }
 
     if (isTablet) {
         TabletCashDrawerLayout(
@@ -123,9 +137,9 @@ private fun TabletCashDrawerLayout(
 ) {
     val selectedSection by viewModel.selectedSection.collectAsState()
 
-    var showOpenSheet by remember { mutableStateOf(false) }
-    var showPayInSheet by remember { mutableStateOf(false) }
-    var showCloseSheet by remember { mutableStateOf(false) }
+    var showOpenSheet by rememberSaveable { mutableStateOf(false) }
+    var showPayInSheet by rememberSaveable { mutableStateOf(false) }
+    var showCloseSheet by rememberSaveable { mutableStateOf(false) }
     var showDailyReport by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
@@ -226,9 +240,13 @@ private fun TabletCashDrawerLayout(
 
     // Sheets
     val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    if (showOpenSheet) {
+        SinPonerseAlDia(viewModel)
+        AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    }
 
     if (showPayInSheet) {
+        SinPonerseAlDia(viewModel)
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
@@ -251,6 +269,8 @@ private fun TabletCashDrawerLayout(
     AvisoDeTurnoDeCaja(viewModel, drawerError)
 
     if (showCloseSheet) {
+        SinPonerseAlDia(viewModel)
+        LaunchedEffect(Unit) { if (!viewModel.sigueAbiertaLaContada()) showCloseSheet = false }
         val expectedCents by viewModel.expectedAmountCents.collectAsState()
         val eventsForReport = viewModel.events.collectAsState().value
         CloseDrawerSheet(
@@ -299,6 +319,7 @@ private fun CorteDeCajaEnPantalla(
 ): Boolean {
     val fuente = remember(sessionId) { viewModel.corte(sessionId) }
     val corte = fuente.collectAsState(initial = null).value ?: return false
+    SinPonerseAlDia(viewModel)
     val caja = corte.caja
     // hz:nube0000:na12fc7f: sólo el desglose de ESTE corte; mientras no llega, «Consultando…» (nunca el del corte anterior).
     val llave = llaveDelCorte(caja)
@@ -349,6 +370,15 @@ private fun CorteDeCajaEnPantalla(
     // Y el aviso de «Tu conteo no se guardó», que puede llegar con el corte en pantalla (Codex llave r3 #5).
     AvisoDeTurnoDeCaja(viewModel, drawerError)
     return true
+}
+
+/** Mientras esto está en pantalla, la caja no se pone al día sola ([CashDrawerViewModel.seguirAlDia]). */
+@Composable
+private fun SinPonerseAlDia(viewModel: CashDrawerViewModel) {
+    DisposableEffect(Unit) {
+        viewModel.pausarAlDia()
+        onDispose { viewModel.seguirDespuesDeLaPausa() }
+    }
 }
 
 /** El diálogo de los avisos de Caja (errores y «Tu conteo no se guardó»), igual en los dos layouts y sobre el corte. */
@@ -509,9 +539,9 @@ private fun PhoneCashDrawerLayout(
     onDismiss: () -> Unit,
 ) {
     var showingSection by remember { mutableStateOf<CashDrawerSection?>(null) }
-    var showOpenSheet by remember { mutableStateOf(false) }
-    var showPayInSheet by remember { mutableStateOf(false) }
-    var showCloseSheet by remember { mutableStateOf(false) }
+    var showOpenSheet by rememberSaveable { mutableStateOf(false) }
+    var showPayInSheet by rememberSaveable { mutableStateOf(false) }
+    var showCloseSheet by rememberSaveable { mutableStateOf(false) }
     var showDailyReport by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val drawerError by viewModel.errorMessage.collectAsState()
@@ -629,9 +659,13 @@ private fun PhoneCashDrawerLayout(
 
     // Sheets
     val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    if (showOpenSheet) {
+        SinPonerseAlDia(viewModel)
+        AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    }
 
     if (showPayInSheet) {
+        SinPonerseAlDia(viewModel)
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
@@ -654,6 +688,8 @@ private fun PhoneCashDrawerLayout(
     AvisoDeTurnoDeCaja(viewModel, drawerError)
 
     if (showCloseSheet) {
+        SinPonerseAlDia(viewModel)
+        LaunchedEffect(Unit) { if (!viewModel.sigueAbiertaLaContada()) showCloseSheet = false }
         val expectedCents by viewModel.expectedAmountCents.collectAsState()
         val eventsForReport = viewModel.events.collectAsState().value
         CloseDrawerSheet(
@@ -789,6 +825,7 @@ private fun CurrentDrawerContent(
 
     val partialSession = session
     if (showPartialReport && partialSession != null) {
+        SinPonerseAlDia(viewModel)
         // hz:nube0000:na12fc7f: sólo el desglose de ESTE parcial; mientras no llega, «Consultando…».
         val corteParcial = llaveDelCorte(partialSession)
         val desgloses by viewModel.desgloses.collectAsState()

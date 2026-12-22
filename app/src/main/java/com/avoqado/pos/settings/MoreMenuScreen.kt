@@ -189,7 +189,7 @@ fun MoreMenuScreen(
     // null = "Pedidos" normal, sin tocar filtro. Con valor: Cierre del día
     // → "Cuentas abiertas" abre la lista YA filtrada a abiertas.
     var ordersInitialStatusFilter by remember { mutableStateOf<String?>(null) }
-    var showCashDrawer by remember { mutableStateOf(false) }
+    var showCashDrawer by rememberSaveable { mutableStateOf(false) }
     var showEndOfDay by remember { mutableStateOf(false) }
     var showEstimates by remember { mutableStateOf(false) }
     var showSupport by remember { mutableStateOf(false) }

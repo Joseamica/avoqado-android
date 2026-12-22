@@ -1,0 +1,154 @@
+package com.avoqado.pos.cashdrawer.presentation
+
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
+import com.avoqado.pos.cashdrawer.cashDrawerRepo
+import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
+import com.avoqado.pos.cashdrawer.llamadaFalsa
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import io.mockk.every
+import io.mockk.mockk
+import java.io.IOException
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.flow.MutableStateFlow
+import okhttp3.OkHttpClient
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+/**
+ * hz:fb02e3e1:D1: la CAJERA deja abierta Más › Caja y otro aparato cobra en efectivo: la cifra no se movía hasta salir y entrar.
+ * Y al girar la tableta se perdía lo tecleado.
+ */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h900dp")
+class CajaSeQuedaAlDiaTest {
+
+    @get:Rule val rule = createComposeRule()
+
+    private val preguntas = AtomicInteger()
+    private val hayRed = MutableStateFlow(true)
+
+    /** Cuenta los `/current`; todo contesta «sin red» (aquí sólo importa si se vuelve a preguntar). */
+    private fun cliente(): OkHttpClient = mockk {
+        every { newCall(any()) } answers {
+            val ruta = firstArg<okhttp3.Request>().url.encodedPath
+            llamadaFalsa().also { call ->
+                every { call.execute() } answers {
+                    if (ruta.endsWith("/cash-drawer/current")) preguntas.incrementAndGet()
+                    throw IOException("sin red")
+                }
+            }
+        }
+    }
+
+    private fun pantalla(): CashDrawerViewModel {
+        val almacen = cashDrawerSecureStorageConCola()
+        return CashDrawerViewModel(
+            repository = cashDrawerRepo(dao = FakeCashDrawerDao(), client = cliente(), secureStorage = almacen),
+            printerService = mockk(relaxed = true),
+            roleManager = mockk(relaxed = true) { every { puedeOperarCajon } returns true },
+            tpvSettingsRepository = mockk(relaxed = true),
+            conectividad = mockk<ConnectivityMonitor>(relaxed = true).also {
+                every { it.isConnected } returns hayRed
+                every { it.isServerReachable } returns MutableStateFlow(true)
+            },
+            permissionOverrideRepository = mockk(relaxed = true),
+            comprobantes = mockk(relaxed = true),
+            secureStorage = almacen,
+        )
+    }
+
+    private fun entrar(): CashDrawerViewModel {
+        val vm = pantalla()
+        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.waitUntil(5_000) { preguntas.get() >= 1 }
+        rule.waitForIdle()
+        return vm
+    }
+
+    private fun pasan(ms: Long) {
+        rule.mainClock.advanceTimeBy(ms)
+        rule.waitForIdle()
+    }
+
+    @Test
+    fun `con la pantalla a la vista vuelve a preguntar cada 30 segundos`() {
+        entrar()
+        val alEntrar = preguntas.get()
+        pasan(31_000)
+        rule.waitUntil(5_000) { preguntas.get() == alEntrar + 1 }
+        // La siguiente espera empieza cuando termina la lectura anterior (otro hilo): el reloj avanza hasta que vuelva a preguntar.
+        rule.waitUntil(5_000) {
+            pasan(31_000)
+            preguntas.get() >= alEntrar + 2
+        }
+    }
+
+    @Test
+    fun `sin red no pregunta y al volver pregunta sin esperar los 30 segundos`() {
+        entrar()
+        hayRed.value = false
+        rule.waitForIdle()
+        val alEntrar = preguntas.get()
+        pasan(90_000)
+        assertEquals(alEntrar, preguntas.get())
+        hayRed.value = true
+        rule.waitForIdle()
+        rule.waitUntil(5_000) { preguntas.get() == alEntrar + 1 }
+    }
+
+    @Test
+    fun `con una hoja abierta no pregunta y al cerrarla sigue`() {
+        val vm = entrar()
+        vm.pausarAlDia()
+        val alEntrar = preguntas.get()
+        pasan(90_000)
+        assertEquals(alEntrar, preguntas.get())
+        vm.seguirDespuesDeLaPausa()
+        pasan(31_000)
+        rule.waitUntil(5_000) { preguntas.get() == alEntrar + 1 }
+    }
+
+    /** Girar la tableta recrea la pantalla: es lo que hace [StateRestorationTester]. */
+    private fun sobreviveAlGiro(campo: String, tecleado: String, contenido: @androidx.compose.runtime.Composable () -> Unit) {
+        val tablet = StateRestorationTester(rule)
+        tablet.setContent { AvoqadoTheme { contenido() } }
+        rule.onNodeWithText(campo).performTextInput(tecleado)
+        tablet.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText(tecleado).assertExists()
+    }
+
+    @Test
+    fun `girar no borra lo tecleado en Entrada`() = sobreviveAlGiro("Monto ($)", "375") {
+        PayInOutSheet(isPayIn = true, onConfirm = { _, _ -> }, onDismiss = {})
+    }
+
+    @Test
+    fun `girar no borra lo tecleado al cerrar caja`() = sobreviveAlGiro("Nota (opcional)", "faltan monedas") {
+        CloseDrawerSheet(expectedAmountCents = 100_000, onConfirm = { _, _, _ -> }, onDismiss = {})
+    }
+
+    @Test
+    fun `girar deja abierta la hoja de Abrir caja con su importe`() {
+        val vm = pantalla()
+        val tablet = StateRestorationTester(rule)
+        tablet.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Abrir caja") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodes(hasText("Abrir caja") and hasClickAction()).onLast().performClick()
+        rule.onNodeWithText("Monto inicial ($)").performTextInput("1461")
+        tablet.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("1461").assertExists()
+    }
+}

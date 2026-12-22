@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -45,8 +46,8 @@ fun PayInOutSheet(
     /** Retiro: al confirmar, un gerente teclea su PIN. */
     conPin: Boolean = false,
 ) {
-    var amountText by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var noteText by rememberSaveable { mutableStateOf("") }
     val ocupadoAhora by rememberUpdatedState(ocupado)
 
     val title = if (isPayIn) "Registrar entrada de efectivo" else "Registrar retiro de efectivo"

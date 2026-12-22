@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -52,7 +53,7 @@ fun OpenDrawerSheet(
     abriendo: Boolean = false,
     error: String? = null,
 ) {
-    var amountText by remember { mutableStateOf("") }
+    var amountText by rememberSaveable { mutableStateOf("") }
     // null = todavía no es un importe. Función y no valor: el botón lo lee AL TOCARLO; el de cuando se pintó puede ir una cifra atrás.
     fun fondoCents(): Int? = amountText.toDoubleOrNull()?.let { (it * 100).roundToInt() } // Codex 3ª: toInt() truncaba centavos al abrir
 
