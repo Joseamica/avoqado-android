@@ -550,6 +550,28 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         assertEquals("\$15.50", valorLegibleDelPinDeCuenta(manual.copy(value = 15.5)))
     }
 
+    /**
+     * D14 (hz:a3cf9914:D14): el SERVIDOR gasta el PIN sólo si su valor cubre lo que rebaja la venta (`cubreElImporte`). Una cortesía
+     * rebaja el 100 % aunque su `value` guardado sea otro (0, o los pesos de un fijo anterior): atado a ese otro, la venta era un 403.
+     */
+    @Test
+    fun `D14 - el PIN de una cortesia del catalogo vale por el 100 por ciento que rebaja, no por su valor guardado`() {
+        for (guardado in listOf(0.0, 50.0, 100.0)) {
+            llavesPedidas.clear()
+            pinDelGerente(prefijoCatalogo)
+            val vm = carrito().apply { addProduct(playera) }
+
+            vm.applyOrderDiscount(diezPorCiento.copy(name = "Cortesía de la casa", value = guardado, type = "COMP"))
+
+            val estado = vm.cartState.value
+            val llave = "descuento-venta:$ID_CATALOGO:${estado.identidadDeVenta}:p1000000"
+            assertEquals("guardada en $guardado", 10000, estado.orderDiscountCents)
+            assertEquals("guardada en $guardado", listOf(llave), llavesPedidas)
+            assertEquals("tok-gerente", estado.autorizacionQueViaja)
+            coVerify { coordinador.preauthorize("discounts:apply", llave, "Descuento: Cortesía de la casa · 100 % (ahora −\$100.00)") }
+        }
+    }
+
     // MARK: - D9 (hz:cf6cbc51:D9): el PIN que gastó una venta anulada
 
     @Test

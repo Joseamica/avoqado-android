@@ -964,10 +964,11 @@ internal fun CartState.loQueReemplazaElDelCliente(): List<String>? = listOfNotNu
 /**
  * 🔴 DINERO (D21, hz:a3cf9914:D21). El valor del descuento de cuenta en la llave del PIN: `p<diezmilésimas de %>` hacia ARRIBA (el
  * manual admite más decimales que el catálogo: el límite del SERVIDOR nunca queda bajo lo que cobra la caja, Codex plan r2 #1) o
- * `m<centavos>` con el mismo redondeo de [Discount.calculateDiscount].
+ * `m<centavos>` con el mismo redondeo de [Discount.calculateDiscount]. Lee [Discount.valorEfectivo], lo mismo que rebaja el carrito: con
+ * el `value` guardado, el PIN de una cortesía en 0 no cubría nada y el SERVIDOR rechazaba la venta siempre (hz:a3cf9914:D14).
  */
 internal fun valorDelPinDeCuenta(d: Discount): String {
-    val valor = java.math.BigDecimal.valueOf(d.value)
+    val valor = java.math.BigDecimal.valueOf(d.valorEfectivo)
     return when (d.discountType) {
         com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
             "p" + valor.multiply(java.math.BigDecimal(10000)).setScale(0, java.math.RoundingMode.CEILING).toPlainString()
@@ -979,7 +980,7 @@ internal fun valorDelPinDeCuenta(d: Discount): String {
 /** D21 r1 #2: lo que el GERENTE autoriza, legible aunque el carrito esté vacío («12.5 %», «$15.00»); [Discount.displayValue] trunca el %. */
 internal fun valorLegibleDelPinDeCuenta(d: Discount): String = when (d.discountType) {
     com.avoqado.pos.pos.data.model.DiscountType.PERCENTAGE ->
-        java.math.BigDecimal.valueOf(d.value).stripTrailingZeros().toPlainString() + " %"
+        java.math.BigDecimal.valueOf(d.valorEfectivo).stripTrailingZeros().toPlainString() + " %"
     com.avoqado.pos.pos.data.model.DiscountType.FIXED ->
         // D21 r2 #2: sin pasar por centavos en Int (un monto enorme se desbordaba y el GERENTE leía otro).
         formatMoney(java.math.BigDecimal.valueOf(d.value).setScale(2, java.math.RoundingMode.HALF_UP).toDouble())

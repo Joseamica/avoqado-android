@@ -104,8 +104,8 @@ data class Discount(
      */
     val esCortesia: Boolean get() = type.equals("COMP", ignoreCase = true)
 
-    /** El % o los pesos que de verdad descuenta: una cortesía es 100 % (ver [esCortesia]). */
-    private val valorEfectivo: Double get() = if (esCortesia) 100.0 else value
+    /** El % o los pesos que de verdad descuenta: una cortesía es 100 % (ver [esCortesia]). También es lo que autoriza el PIN del gerente. */
+    internal val valorEfectivo: Double get() = if (esCortesia) 100.0 else value
 
     val displayValue: String
         get() = when (discountType) {
