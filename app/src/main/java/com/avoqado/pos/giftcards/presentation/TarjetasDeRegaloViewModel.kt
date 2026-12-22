@@ -27,6 +27,8 @@ class TarjetasDeRegaloViewModel @Inject constructor(
     private val planes: PlanManager,
     private val red: ConnectivityMonitor,
     private val almacen: SecureStorage,
+    /** Permisos 4e-3 (hz:1c2e2347:D7): el interruptor «PIN de gerente» de la sucursal. null (pruebas viejas) = apagado. */
+    private val tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
 ) : ViewModel() {
     private var venueObservado = almacen.venueId
     private var generacion = 0L
@@ -48,8 +50,11 @@ class TarjetasDeRegaloViewModel @Inject constructor(
             EstadoDeAjustes.NoDisponible, EstadoDeAjustes.Desconocido, EstadoDeAjustes.SinPermiso -> actuales
             else -> ajustes
         },
-        online, roles.canReadGiftCards, roles.canSellGiftCards, vacia, planes.requiredTierLabel("GIFT_CARDS"), roles.canEnableGiftCards,
+        online, roles.canReadGiftCards, roles.canSellGiftCards || pinPrendido(), vacia, planes.requiredTierLabel("GIFT_CARDS"),
+        roles.canEnableGiftCards,
     )
+    /** Permisos 4e-3 (hz:1c2e2347:D7): sin `giftCards:sell`, «Vender» se ofrece si un gerente puede autorizarla con su PIN. */
+    private fun pinPrendido() = tpvSettings?.managerPinOverrideEnabled?.value == true
     private val estado = MutableStateFlow(calcular())
     val hoja = estado.asStateFlow()
     val venueActual: String? get() = almacen.venueId
@@ -103,6 +108,8 @@ class TarjetasDeRegaloViewModel @Inject constructor(
                 calcular(ajustes, conectado && servidor, vacia)
             }.collect { estado.value = it }
         }
+        // Permisos 4e-3 (hz:1c2e2347:D7): prenden o apagan el PIN con la hoja abierta.
+        tpvSettings?.let { viewModelScope.launch { it.managerPinOverrideEnabled.collect { estado.value = calcular() } } }
     }
 
     fun alAbrir(ventaVacia: Boolean) {
