@@ -1133,7 +1133,9 @@ fun TableOrderScreen(
                 // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
                 panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
                 ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
-                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet, avisoPasajero = actionMessage != null),
+                    // El del precio espera a que se vaya el otro: nunca hay más de uno.
+                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet,
+                        avisoPasajero = actionMessage != null || avisoDePrecio != null),
             )
         ) alEscanearLectura(leido.texto, leido.lecturaUs)
     }

@@ -30,6 +30,12 @@ class PistolaEnLaCuentaTest {
         assertEquals(1, ventanasQueNoFrenan(fichaAbierta = false, isTablet = true, avisoPasajero = true))
     }
 
+    @Test fun `el aviso de un precio que cambio tampoco frena - llega solo, a media captura`() {
+        // hz:nube0000:na04be1d (Codex r2 #1): vive aparte de los demás avisos; sin contarlo, lo escaneado en sus 5 s se perdía sin decir nada.
+        val avisos = fuente().substringAfter("avisoPasajero = ", "").substringBefore("),\n")
+        assertTrue(avisos, avisos.contains("actionMessage") && avisos.contains("avisoDePrecio"))
+    }
+
     @Test fun `la nota a medio escribir de la ficha cuenta como ventana y el disparo no la borra`() {
         val ficha = fuente("pos/presentation/product/ProductDetailPanel.kt")
         val cuenta = ficha.substringAfter("if (currentSubView != DetailSubView.MAIN) {", "").substringBefore("\n    }\n")

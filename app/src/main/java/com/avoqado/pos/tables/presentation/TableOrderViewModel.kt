@@ -2004,7 +2004,9 @@ class TableOrderViewModel @Inject constructor(
         // y sin repetir lo que una recarga del borrador ya pintó.
         if (tableSession.current()?.idsDeLaOrden?.any { it in session.idsDeLaOrden } == true && !rondasEnCuentaAparte.containsKey(intentId)) {
             val yaPintados = _queued.value.mapNotNull { it.externalId }.toSet()
-            _queued.value = _queued.value + com.avoqado.pos.tables.data.stampTableRoundLines(lines, intentId).filterNot { it.externalId in yaPintados }
+            // Del borrador: el SERVIDOR pudo confirmarla a otro precio mientras se leía el disco, y ahí ya está corregida (Codex r2 #3).
+            val vigentes = draftRounds[intentId] ?: lines
+            _queued.value = _queued.value + com.avoqado.pos.tables.data.stampTableRoundLines(vigentes, intentId).filterNot { it.externalId in yaPintados }
         }
         _isSending.value = false
         // Codex r5: la ronda que el SERVIDOR ya puso en una cuenta aparte dice dónde quedó, aunque la apertura sin red se haya promovido
@@ -2830,6 +2832,7 @@ class TableOrderViewModel @Inject constructor(
         // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
         if (!mismaCuenta) _check.value = null
         _actionMessage.value = null
+        _avisoDePrecio.value = null
         invalidateBlockedNotice()
         loadCheck()
         return next

@@ -4,6 +4,7 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.sync.SyncAck
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.pos.data.model.CambioDePrecio
@@ -17,6 +18,7 @@ import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.tables.data.AddOrderItemRequest
+import com.avoqado.pos.tables.data.OpenCheckSummary
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.OrderDetailModifier
@@ -29,6 +31,7 @@ import com.avoqado.pos.tables.data.buildTableRoundRequests
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,6 +48,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -282,6 +286,42 @@ class TableOrderPrecioQueVioElClienteTest {
         assertEquals("lo que se está leyendo se queda", "No salió la comanda de: Cocina", vm.actionMessage.value)
         assertEquals("Café bajó de precio: ahora cuesta $15.00.\nTé bajó de precio: ahora cuesta $15.00.", vm.avisoDePrecio.value)
         vm.descartarAvisoDePrecio()
+        assertNull(vm.avisoDePrecio.value)
+    }
+
+    @Test
+    fun `la mesa abierta sin red que se confirma mientras la ronda se termina de guardar se ve con lo cobrado`() = runTest {
+        val leyendoElDisco = CompletableDeferred<Unit>()
+        coEvery { syncOutbox.trabajoSinResolverDeLaOrden(any(), any()) } coAnswers {
+            if (encoladas.isNotEmpty()) leyendoElDisco.await()
+            TrabajoSinResolver(intents = 0, rechazados = 0, tipos = emptySet(), cobradoEnColaCents = 0)
+        }
+        val vm = vm(borrador())
+        tableSession.start(tableSession.current()!!.copy(orderId = "local-1", isProvisional = true))
+        vm.addProductWithModifiers(cafe(20.0, LAS_6), 1, emptyList(), null)
+        vm.sendRound()
+        val ronda = borrador().load("venue-1", "local-1").rounds.keys.single()
+
+        borrador().promote("venue-1", "local-1", "o1") // lo hace la cola antes de avisar que la mesa ya existe
+        acuses.emit(SyncAck("apertura", "ACKED", result = buildJsonObject { put("localOrderId", "local-1"); put("orderId", "o1") }))
+        confirmar("sync:$ronda:0")
+        leyendoElDisco.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals("Café bajó de precio: ahora cuesta $15.00.", vm.avisoDePrecio.value)
+        assertEquals(listOf(1500), vm.queued.value.map { it.item.totalPrice })
+        assertEquals(1500, guardado().totalPrice)
+    }
+
+    @Test
+    fun `al pasar a otra cuenta de la mesa, el aviso no sale sobre la cuenta equivocada`() = runTest {
+        val vm = vm()
+        confirmar(rondaSinRed(vm))
+        advanceUntilIdle()
+        assertNotNull(vm.avisoDePrecio.value)
+
+        assertNotNull(vm.switchToCheck(OpenCheckSummary(id = "o2", orderNumber = "ORD-2")))
+
         assertNull(vm.avisoDePrecio.value)
     }
 
