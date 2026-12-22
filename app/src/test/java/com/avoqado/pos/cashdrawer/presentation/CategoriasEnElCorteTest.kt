@@ -236,6 +236,16 @@ class CategoriasEnElCorteTest {
         assertEquals("y la pantalla se pone igual que el papel", lista("Fresca", 200), vm.categorias.value[parcial])
     }
 
+    @Test fun `si falla el desglose del parcial, el papel no toma el que habia en pantalla`() {
+        coEvery { repo.getTenderBreakdown(any(), any(), any()) } returns listOf(CashDrawerRepository.TenderRow("CREDIT_CARD", 9_900))
+        vm.loadTenderBreakdown(llaveDelCorte(abierta), abierta.openedAt, null, "s1")
+        coEvery { repo.getTenderBreakdown(any(), any(), any()) } returns null
+
+        vm.printPartialCorte(abierta, emptyList())
+
+        assertFalse(papeles.single().contains("99.00"))
+    }
+
     @Test fun `P1 a ciegas el parcial impreso no trae importes por categoria`() {
         puedeVerEsperado = false
         coEvery { repo.getCategoriasDelCorte("s1", any()) } returns lista("Tacos", 12_345)
