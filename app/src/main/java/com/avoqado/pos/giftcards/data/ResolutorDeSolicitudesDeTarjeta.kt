@@ -207,7 +207,8 @@ private const val VIDA_DEL_PIN_MS = 7 * 24 * 60 * 60 * 1000L
                             // vuelva, mientras ese PIN viva. Después ya no puede crear nada; si la venta sí entró, se abre desde Pedidos.
                             val esperaAQuienLaEmpezo = r.fallo.code == "AUTORIZACION_NO_SIRVE" &&
                                 System.currentTimeMillis() - actual.creadaEn <= VIDA_DEL_PIN_MS
-                            if (vigente(t) && r.fallo.code != null && !esperaAQuienLaEmpezo) store.quitar(s.llave)
+                            // El 429 frena antes de procesar: la venta se queda para la siguiente vuelta.
+                            if (vigente(t) && r.fallo.code != null && r.fallo.http != 429 && !esperaAQuienLaEmpezo) store.quitar(s.llave)
                         }
                         Respuesta.SinRespuesta -> Unit
                     }

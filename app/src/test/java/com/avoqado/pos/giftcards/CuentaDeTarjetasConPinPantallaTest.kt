@@ -17,6 +17,7 @@ import com.avoqado.pos.giftcards.data.CuentaDeTarjetas
 import com.avoqado.pos.giftcards.data.FalloDeTarjeta
 import com.avoqado.pos.giftcards.data.Respuesta
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas.CANCELAR_VENTA
+import com.avoqado.pos.giftcards.domain.TextosDeTarjetas.DEVUELVE_COMPLETO
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas.LIBERAR
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas.VOLVER_A_CONSULTAR_CUENTA
 import com.avoqado.pos.giftcards.presentation.CuentaDeTarjetasViewModel
@@ -50,6 +51,8 @@ class CuentaDeTarjetasConPinPantallaTest {
     private val pin = MutableStateFlow(true)
     private var cancelacion = Cancelacion(true)
     private var alLeer: suspend () -> Respuesta<CuentaDeTarjetas>? = { null }
+    /** Lo que contesta el SERVIDOR al cancelar o liberar. null = lo de siempre: cancela, y al liberar otra caja ya la había resuelto. */
+    private var alMandar: suspend () -> Respuesta<Nothing>? = { null }
     private var actualizadas = 0
     private var puedeReembolsar = false
     private val cambio = "Esta cancelación cambió mientras la revisabas. Vuelve a abrir la venta para ver su estado."
@@ -58,10 +61,12 @@ class CuentaDeTarjetasConPinPantallaTest {
             coEvery { cuenta(any(), any()) } coAnswers {
                 alLeer() ?: Respuesta.Ok(CuentaDeTarjetas(orden, "1234", 500.0, "PAID", "COMPLETED", sobres = emptyList(), cancel = cancelacion))
             }
-            coEvery { cancelarVenta(any(), any(), any(), any(), any()) } coAnswers { cancelacion = enCurso; Respuesta.Ok(listOf("t")) }
+            coEvery { cancelarVenta(any(), any(), any(), any(), any()) } coAnswers { alMandar() ?: run { cancelacion = enCurso; Respuesta.Ok(listOf("t")) } }
             coEvery { liberarCancelacion(any(), any(), any(), any(), any(), any()) } coAnswers {
-                cancelacion = enCurso.copy(desde = "2026-12-21T11:30:00.000Z")
-                Respuesta.Rechazo(FalloDeTarjeta(409, "GIFT_CARD_CANCEL_CHANGED", cambio, null, null))
+                alMandar() ?: run {
+                    cancelacion = enCurso.copy(desde = "2026-12-21T11:30:00.000Z")
+                    Respuesta.Rechazo(FalloDeTarjeta(409, "GIFT_CARD_CANCEL_CHANGED", cambio, null, null))
+                }
             }
         },
         ordenes = mockk {
@@ -91,6 +96,7 @@ class CuentaDeTarjetasConPinPantallaTest {
     }
     private fun enPantalla(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and !hasAnyAncestor(isDialog()))
     private fun enVentana(texto: String) = rule.onNode(hasText(texto) and hasClickAction() and hasAnyAncestor(isDialog()))
+    private fun avisoEnVentana(texto: String) = rule.onNode(hasText(texto) and hasAnyAncestor(isDialog()))
     private fun casilla() = rule.onNode(isToggleable())
     private fun tocarEnVentana(texto: String) {
         enVentana(texto).performClick()
@@ -119,6 +125,7 @@ class CuentaDeTarjetasConPinPantallaTest {
         assertEquals(1, actualizadas)
         rule.onNode(hasText(cambio)).assertExists()
         enPantalla(LIBERAR).performClick()
+        avisoEnVentana(cambio).assertDoesNotExist()
         casilla().assertIsOff()
         enVentana(LIBERAR).assertIsNotEnabled()
     }
@@ -179,5 +186,45 @@ class CuentaDeTarjetasConPinPantallaTest {
         rule.waitForIdle()
         assertEquals(1, actualizadas)
         enPantalla(LIBERAR).assertIsEnabled()
+    }
+
+    /** Codex código 4e-3 r1 #1: la petición de «Cancelar venta» ya salió, la CAJERA cierra con la X y después el SERVIDOR [contesta]. */
+    private fun cierraEnCamino(contesta: () -> Respuesta<Nothing>?) {
+        val enCamino = CompletableDeferred<Unit>()
+        alMandar = { enCamino.await(); contesta() }
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        tocarEnVentana(CANCELAR_VENTA)
+        rule.onNode(hasContentDescription("Cerrar")).performClick()
+        rule.waitForIdle()
+        rule.onNode(isDialog()).assertDoesNotExist()
+        enCamino.complete(Unit)
+        rule.waitForIdle()
+        assertEquals("La pantalla de la venta se vuelve a leer", 1, actualizadas)
+        enPantalla(CANCELAR_VENTA).assertDoesNotExist()
+        enPantalla(LIBERAR).assertIsEnabled()
+        rule.onNode(hasText(DEVUELVE_COMPLETO)).assertExists()
+    }
+
+    @Test fun `cierran la ventana con la petición en camino y sí se canceló - la página lo enseña`() = cierraEnCamino { null }
+
+    @Test fun `cierran la ventana con la petición en camino y la respuesta se pierde - la página se vuelve a leer`() =
+        cierraEnCamino { cancelacion = enCurso; Respuesta.SinRespuesta }
+
+    @Test fun `la ventana de «Liberar» no repite el aviso de la página, y el suyo se ve aunque sea el mismo`() {
+        val perdida = "No se pudo comprobar la liberación. Reintenta con esta misma ventana."
+        cancelacion = enCurso
+        alMandar = { Respuesta.SinRespuesta }
+        pintar()
+        // La página dice primero lo de la cuenta y después lo que quedó de la ventana anterior.
+        for (enLaPagina in listOf(DEVUELVE_COMPLETO, perdida)) {
+            rule.onNode(hasText(enLaPagina)).assertExists()
+            enPantalla(LIBERAR).performClick()
+            avisoEnVentana(enLaPagina).assertDoesNotExist()
+            casilla().performClick()
+            repeat(2) { tocarEnVentana(LIBERAR); avisoEnVentana(perdida).assertExists() }
+            rule.onNode(hasContentDescription("Cerrar")).performClick()
+            rule.waitForIdle()
+        }
     }
 }

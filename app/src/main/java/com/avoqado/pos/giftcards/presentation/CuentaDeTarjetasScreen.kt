@@ -26,6 +26,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
     val cuenta by viewModel.cuenta.collectAsState()
     val pagos by viewModel.pagosPorDevolver.collectAsState()
     val aviso by viewModel.aviso.collectAsState()
+    val avisoDeVentana by viewModel.avisoDeVentana.collectAsState()
     val ocupado by viewModel.ocupado.collectAsState()
     val conectado by viewModel.conectado.collectAsState()
     val servidor by viewModel.servidor.collectAsState()
@@ -99,7 +100,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
                     Checkbox(checked=comprobado,enabled=!ocupado,onCheckedChange={comprobado=it})
                     Text(TextosDeTarjetas.COMPROBE_NO_DEVUELTO)
                 } else viewModel.confirmacion?.let { Text(it) }
-                if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED) else aviso?.let {Text(it)}
+                if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED) else avisoDeVentana?.let {Text(it)}
                 if (ocupado) AvoqadoBrandLoader()
             }
         }

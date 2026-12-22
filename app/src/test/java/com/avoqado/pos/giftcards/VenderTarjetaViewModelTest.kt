@@ -488,7 +488,7 @@ class VenderTarjetaViewModelTest {
         try {
             withTimeout(5_000) {
                 abierto.await()
-                assertEquals(VenderTarjetaViewModel.Estado.Enviando, vm.estado.value)
+                assertEquals(VenderTarjetaViewModel.Estado.Autorizando, vm.estado.value)
                 vm.cambiar(form); vm.cobrar()
             }
             assertEquals(dosTarjetas, vm.formulario.value); assertEquals(llave, vm.llave)
@@ -499,6 +499,20 @@ class VenderTarjetaViewModelTest {
         assertEquals("Un solo teclado", 1, teclados.size)
         assertTrue(store.delNegocio("a").isEmpty()); assertTrue(store.enVueloDeEsteProceso.isEmpty())
         assertEquals(0, server.requestCount)
+    }
+
+    @Test fun `«Enviando» empieza cuando sale la petición, y con el teclado abierto tampoco se retoma otra venta guardada`() = runBlocking {
+        val estados = java.util.Collections.synchronizedList(mutableListOf<VenderTarjetaViewModel.Estado>())
+        assertTrue(store.guardar(pendiente()))
+        val vm = conPin(); var retomada = true
+        alTeclear = { estados += vm.estado.value; assertTrue(vm.bloqueado); retomada = vm.reanudar("k") }
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse { estados += vm.estado.value; return exito() }
+        }
+        vm.cobrar()
+        assertFalse(retomada)
+        assertEquals(listOf(VenderTarjetaViewModel.Estado.Autorizando, VenderTarjetaViewModel.Estado.Enviando), estados)
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), vm.estado.value)
     }
 
     @Test fun `cambia la sucursal, la llave o la sesión mientras el gerente teclea - no sale ni se guarda nada`() = runBlocking {
@@ -520,14 +534,20 @@ class VenderTarjetaViewModelTest {
         assertEquals(0, server.requestCount)
     }
 
-    @Test fun `un 429 del servidor conserva el PIN para el siguiente toque`() = runBlocking {
-        server.enqueue(responde(429, """{"code":"RATE_LIMITED","message":"Espera un momento"}""")); server.enqueue(exito())
+    // Codex código 4e-3 r1 #3: el límite de peticiones frena ANTES de procesar: se queda la venta con su PIN, no sólo el PIN en memoria.
+    @Test fun `un 429 del servidor conserva la venta guardada con su PIN, también si la app se reinicia`() = runBlocking {
+        repeat(2) { server.enqueue(responde(429, """{"code":"RATE_LIMITED","message":"Espera un momento"}""")) }; server.enqueue(exito())
         val vm = conPin(); vm.cobrar()
         assertEquals(VenderTarjetaViewModel.Estado.Error("Espera un momento"), vm.estado.value)
         vm.cobrar()
+        // La app se cerró y volvió: otro ViewModel y otro almacén, sobre lo mismo guardado en el aparato.
+        store = SolicitudesDeTarjetaStore(almacen)
+        val otra = conPin(); assertTrue("La venta sigue guardada", otra.reanudar(vm.llave)); otra.cobrar()
+        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), otra.estado.value)
+        val cuerpos = List(3) { enviado() }
+        assertEquals("tok-1", autorizacionDelCuerpo(cuerpos.first()))
+        assertEquals("Los tres envíos son idénticos", 1, cuerpos.toSet().size)
         assertEquals(1, teclados.size)
-        assertEquals(listOf<String?>("tok-1", "tok-1"), List(2) { autorizacionDelCuerpo(enviado()) })
-        assertEquals(VenderTarjetaViewModel.Estado.Cobro("o"), vm.estado.value)
     }
 
     @Test fun `con el PIN apagado y sin permiso la venta sale sin PIN y el 403 se dice, como develop`() = runBlocking {

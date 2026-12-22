@@ -289,6 +289,19 @@ class ResolutorDeSolicitudesDeTarjetaTest {
         assertTrue(store.delNegocio("a").isEmpty())
     }
 
+    // Codex código 4e-3 r1 #3: el límite de peticiones frena ANTES de procesar.
+    @Test fun `un 429 no borra la venta guardada y la siguiente pasada manda lo mismo`() = runBlocking {
+        assertTrue(store.guardar(conPin))
+        coEvery { repo.vender("a", conPin.cuerpo) } returns rechazo(429, "RATE_LIMITED")
+        val vm = vm(); vm.resolverAhora()
+        assertEquals(listOf(conPin), store.delNegocio("a"))
+        assertTrue(store.enVueloDeEsteProceso.isEmpty())
+        coEvery { repo.vender("a", conPin.cuerpo) } returns Respuesta.Ok(VentaDeTarjetas("o", "n", 500.0,
+            sobres = listOf(SobreVendido("g", ultimos4 = "1234", monto = 500.0, deliveryChannel = "PRINTED", status = "PENDING"))))
+        vm.resolverAhora()
+        assertEquals("o", store.delNegocio("a").single().orderId)
+    }
+
     @Test fun `otro rechazo con código la borra como hoy`() = runBlocking {
         assertTrue(store.guardar(conPin))
         coEvery { repo.vender("a", conPin.cuerpo) } returns rechazo(409, "GIFT_CARDS_DISABLED")

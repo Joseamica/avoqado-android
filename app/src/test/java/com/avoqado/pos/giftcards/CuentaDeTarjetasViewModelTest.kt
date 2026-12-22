@@ -271,10 +271,12 @@ class CuentaDeTarjetasViewModelTest {
             coVerify(exactly=0){orders.fetchOrderDetail(any())}
             coVerify(exactly=0){txs.fetchTransactionDetail(any())}
             cancellation=if (conflicto) enCurso.copy(desde=otraFecha) else Cancelacion(true);online.value=true;reach.value=true
-            // Volvió la conexión y nadie ha releído: no se ofrece devolver nada.
+            // Volvió la conexión y nadie ha releído: no se ofrece devolver nada ni liberar otra vez.
             assertEquals(if (conflicto) cambio else TextosDeTarjetas.SIN_RED,vm.aviso.value)
             assertTrue(vm.pagosPorDevolver.value.isEmpty());assertFalse(vm.ocupado.value)
-            if (conflicto) assertNull(vm.cuenta.value?.cancel?.desde)
+            assertNull("Esa cancelación ya se resolvió: su fecha se olvidó",vm.cuenta.value?.cancel?.desde)
+            vm.cerrarDialogo();vm.abrirDialogo(liberar=true);assertNull(vm.liberar(true))
+            coVerify(exactly=1){repo.liberarCancelacion(any(),any(),any(),any())}
             vm.refrescar().join()
             coVerify(exactly=1){repo.cuenta(venue,order)}
             if (conflicto) { assertEquals(otraFecha,vm.cuenta.value?.cancel?.desde);assertEquals(listOf("p1","p3"),porDevolver()) }
@@ -608,6 +610,98 @@ class CuentaDeTarjetasViewModelTest {
             assertEquals("Necesitas conexión para pedir autorización",vm.aviso.value)
             assertTrue(teclados.isEmpty());assertTrue(envios.isEmpty());assertFalse(vm.ventanaTerminada);assertFalse(vm.ocupado.value)
             bandera.value=true
+        }
+    }
+
+    @Test fun `liberada y la relectura falla - «Liberar» no se vuelve a ofrecer hasta «Volver a consultar la cuenta»`() = runBlocking {
+        for (pin in ambas) for (falla in listOf(Respuesta.SinRespuesta,rechazo(500,null,null))) {
+            if (pin) conPin() else conPermiso()
+            // Entre tanto otra caja empieza otra cancelación: la que trae la consulta es ésa.
+            alLiberar={cancellation=enCurso.copy(desde=otraFecha);Respuesta.Ok(Unit)}
+            abrirVentana(liberar=true);alLeer={falla};tocar(liberar=true)
+            assertTrue(vm.ventanaTerminada);assertEquals("Cancelación liberada",vm.exito.value)
+            liberarEsperaLaFecha(otraFecha)
+        }
+    }
+
+    // Codex código 4e-3 r1 #1: cerrar la ventana con la petición en camino no tira la respuesta.
+    /** La CAJERA toca, la petición sale y ella cierra la ventana con la X antes de que el SERVIDOR conteste [r] (null = sí la hizo). */
+    private suspend fun cierraEnCamino(liberar: Boolean, pin: Boolean, queda: Cancelacion?, r: Respuesta<Nothing>?, relee: Respuesta<Nothing>? = null): String {
+        if (pin) conPin() else conPermiso()
+        abrirVentana(liberar);alLeer={relee}
+        val sale={ vm.cerrarDialogo();queda?.let { cancellation=it } }
+        alCancelar={sale();r ?: Respuesta.Ok(listOf("tarjeta"))};alLiberar={sale();r ?: Respuesta.Ok(Unit)}
+        tocar(liberar)
+        val caso="liberar=$liberar, pin=$pin, queda=$queda, $r"
+        assertEquals(caso,listOf(if (pin) "tok-1" else null),envios.map { it.token });assertFalse(caso,vm.ocupado.value)
+        return caso
+    }
+
+    @Test fun `cierran la ventana con la petición en camino y sí se hizo - lo mismo que con la ventana abierta`() = runBlocking {
+        for (pin in ambas) {
+            var caso=cierraEnCamino(liberar=false,pin=pin,queda=enCurso,r=null)
+            assertTrue(caso,vm.ventanaTerminada);assertEquals(caso,enCurso,vm.cuenta.value?.cancel);assertFalse(caso,vm.muestraCancelar)
+            assertEquals(caso,TextosDeTarjetas.DEVUELVE_COMPLETO,vm.aviso.value);assertEquals(caso,listOf("p1","p3"),porDevolver())
+            caso=cierraEnCamino(liberar=true,pin=pin,queda=Cancelacion(true),r=null)
+            assertTrue(caso,vm.ventanaTerminada);assertEquals(caso,"Cancelación liberada",vm.exito.value)
+            assertTrue(caso,vm.muestraCancelar);assertFalse(caso,vm.muestraLiberar);assertTrue(caso,porDevolver().isEmpty())
+        }
+    }
+
+    @Test fun `cierran la ventana de «Liberar» con la petición en camino y otra caja ya la resolvió - lo mismo que con la ventana abierta`() = runBlocking {
+        for (pin in ambas) for (code in listOf("GIFT_CARD_CANCEL_CHANGED","GIFT_CARD_BLOCKED","GIFT_CARD_SALE_ALREADY_CANCELLED")) {
+            val caso=cierraEnCamino(liberar=true,pin=pin,queda=enCurso.copy(desde=otraFecha),r=rechazo(409,code,cambio))
+            assertTrue(caso,vm.ventanaTerminada);assertNull(caso,vm.exito.value);assertEquals(caso,cambio,vm.aviso.value)
+            assertEquals(caso,otraFecha,vm.cuenta.value?.cancel?.desde);assertEquals(caso,listOf("p1","p3"),porDevolver())
+        }
+    }
+
+    @Test fun `cierran la ventana con la petición en camino y el SERVIDOR la rechaza - su texto se queda en la página y no se relee, como hoy`() = runBlocking {
+        for (pin in ambas) for ((liberar,code) in listOf(false to "GIFT_CARD_CANCEL_CHANGED",false to "GIFT_CARD_BLOCKED",
+            false to "GIFT_CARD_SALE_ALREADY_CANCELLED",false to "OTRO",true to "OTRO")) {
+            val caso=cierraEnCamino(liberar,pin,queda=null,r=rechazo(409,code,"Otro motivo"))
+            assertEquals(caso,"Otro motivo",vm.aviso.value);assertEquals(caso,1,lecturas)
+            assertFalse(caso,vm.ventanaTerminada);assertNull(caso,vm.exito.value)
+        }
+    }
+
+    @Test fun `cierran la ventana con la petición en camino y la respuesta se pierde - la cuenta releída dice si se hizo`() = runBlocking {
+        for (pin in ambas) for (liberar in ambas) for (hecha in ambas) {
+            val queda=if (hecha == liberar) Cancelacion(true) else enCurso
+            val caso=cierraEnCamino(liberar,pin,queda,r=Respuesta.SinRespuesta)
+            assertEquals(caso,2,lecturas);assertEquals(caso,queda,vm.cuenta.value?.cancel);assertNull(caso,vm.exito.value)
+            // Nada de «Reintenta con esta misma ventana»: esa ventana ya no existe.
+            assertEquals(caso,if (queda == enCurso) TextosDeTarjetas.DEVUELVE_COMPLETO else null,vm.aviso.value)
+            assertEquals(caso,if (queda == enCurso) listOf("p1","p3") else emptyList<String>(),porDevolver())
+        }
+    }
+
+    @Test fun `cierran la ventana de «Liberar» y se pierden la respuesta y la relectura - «Liberar» espera a «Volver a consultar la cuenta»`() = runBlocking {
+        for (pin in ambas) {
+            val caso=cierraEnCamino(liberar=true,pin=pin,queda=null,r=Respuesta.SinRespuesta,relee=Respuesta.SinRespuesta)
+            assertEquals(caso,"No se pudo consultar la cuenta. Reintenta.",vm.aviso.value);assertNull(caso,vm.exito.value)
+            liberarEsperaLaFecha(enCurso.desde)
+        }
+    }
+
+    @Test fun `la ventana sólo dice lo que nació en ella, también si se repite, y la página conserva lo suyo`() = runBlocking {
+        for (liberar in ambas) {
+            conPin();contesta(Respuesta.SinRespuesta);abrirVentana(liberar)
+            assertEquals(if (liberar) TextosDeTarjetas.DEVUELVE_COMPLETO else null,vm.aviso.value);assertNull(vm.avisoDeVentana.value)
+            repeat(2) {
+                tocar(liberar)
+                assertEquals("No se pudo comprobar la ${if (liberar) "liberación" else "cancelación"}. Reintenta con esta misma ventana.",vm.avisoDeVentana.value)
+            }
+            alCancelar={error("inesperado")};alLiberar={error("inesperado")};tocar(liberar)
+            assertEquals("No se pudo comprobar esta operación. Reintenta.",vm.avisoDeVentana.value)
+            contesta(rechazo(409,"OTRO","Otro motivo"));tocar(liberar);assertEquals("Otro motivo",vm.avisoDeVentana.value)
+            // El rechazo gastó el PIN: el siguiente toque lo pide otra vez, y justo ahí se cae la red.
+            every { roles.canManageGiftCards } answers { online.value=false;false }
+            tocar(liberar);online.value=true;conPin()
+            assertEquals("Necesitas conexión para pedir autorización",vm.avisoDeVentana.value)
+            vm.cerrarDialogo();vm.abrirDialogo(liberar)
+            assertNull("La siguiente ventana empieza sin avisos",vm.avisoDeVentana.value)
+            assertEquals("La página lo sigue diciendo","Necesitas conexión para pedir autorización",vm.aviso.value)
         }
     }
 }
