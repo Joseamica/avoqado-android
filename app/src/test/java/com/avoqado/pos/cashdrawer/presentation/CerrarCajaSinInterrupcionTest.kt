@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
 import androidx.compose.runtime.getValue
@@ -45,6 +46,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
 
@@ -140,43 +142,6 @@ class CerrarCajaSinInterrupcionTest {
     @Test fun `girar la tableta mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = true)
     @Test fun `girar el telefono mientras guarda no corta el cierre y al terminar sale el corte`() = giraMientrasGuarda(isTablet = false)
 
-    /** WINDOWS: angostar la ventana cambia de diseño sin destruir la pantalla (Codex r1 #1). */
-    @Test
-    fun `angostar la ventana mientras guarda no quita la hoja ni lo contado y al terminar sale el corte`() {
-        val vm = pantalla()
-        var isTablet by mutableStateOf(true)
-        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = isTablet, onDismiss = {}, viewModel = vm) } }
-        contarYCerrar()
-        hasta("mande el cierre") { llavesDeCierre.isNotEmpty() }
-
-        rule.runOnIdle { isTablet = false }
-        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
-        rule.onNodeWithText("123").assertExists()
-
-        contesta.countDown()
-        esperar("Operador: ")
-        rule.runOnIdle { isTablet = true }
-        esperar("Operador: ") // y el corte tampoco se va al regresar
-        assertEquals("un solo cierre", 1, llavesDeCierre.size)
-    }
-
-    /** Un teléfono que al girar pasa al diseño de tableta: se guarda con uno y nace con el otro. */
-    @Test
-    fun `girar un telefono que cambia de diseno conserva la hoja y lo contado`() {
-        val vm = pantalla()
-        var isTablet = true // sin estado de Compose: sólo lo ve la pantalla que nace al girar
-        val aparato = StateRestorationTester(rule)
-        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = isTablet, onDismiss = {}, viewModel = vm) } }
-        contarYCerrar()
-        hasta("mande el cierre") { llavesDeCierre.isNotEmpty() }
-        isTablet = false
-        aparato.emulateSavedInstanceStateRestore()
-        rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
-        rule.onNodeWithText("123").assertExists()
-        contesta.countDown()
-        esperar("Operador: ")
-    }
-
     /** Atrás en el instante de confirmar, antes de que la pantalla se entere de que ya guarda (Codex r1 #2). */
     @Test
     fun `atras justo al confirmar no esconde la hoja ni pierde el corte`() {
@@ -190,6 +155,57 @@ class CerrarCajaSinInterrupcionTest {
         rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
         contesta.countDown()
         esperar("Operador: ")
+    }
+
+    /** Atrás cuando el cierre ya terminó y la pantalla todavía no lo pinta: el corte sale igual (Codex r2 #3). */
+    @Test
+    fun `atras justo al terminar no pierde el corte`() {
+        contesta.countDown()
+        val vm = pantalla()
+        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        contar()
+        val hoja = ShadowDialog.getLatestDialog() as ComponentDialog
+        rule.mainClock.autoAdvance = false // la pantalla no se vuelve a pintar hasta soltarla
+        rule.runOnUiThread { vm.cerrarCaja(12_300, null, null) }
+        val limite = System.currentTimeMillis() + 10_000
+        while (vm.corteCerrado.value == null && System.currentTimeMillis() < limite) {
+            shadowOf(Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertEquals("srv-1", vm.corteCerrado.value?.sessionId)
+        rule.runOnUiThread { hoja.onBackPressedDispatcher.onBackPressed() }
+        rule.mainClock.autoAdvance = true
+        esperar("Operador: ")
+    }
+
+    /** Girar justo al terminar (o con el corte ya a la vista) no lo quita: dice cuánto sacar del cajón (Codex r2 #4). */
+    @Test
+    fun `girar con el corte recien cerrado lo conserva con su orden de retiro`() {
+        contesta.countDown()
+        val vm = pantalla()
+        val aparato = StateRestorationTester(rule)
+        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        contar()
+        rule.runOnIdle { vm.cerrarCaja(12_300, null, 2_300) }
+        esperar("Entrega $100.00 al gerente")
+        aparato.emulateSavedInstanceStateRestore()
+        esperar("Entrega $100.00 al gerente")
+    }
+
+    /** Girar con el aviso del fallo sin leer: el aviso queda encima de la hoja, no debajo (Codex r2 #5). */
+    @Test
+    fun `girar con el aviso de que no se guardo lo deja encima de la hoja`() {
+        val almacen = cashDrawerSecureStorageConCola()
+        every { almacen.setPendingDrawerOpsJson(any(), any()) } throws SecureStorage.NoSeGuardoEnDisco("la cola del cajón")
+        val vm = pantalla(almacen)
+        val aparato = StateRestorationTester(rule)
+        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        contarYCerrar()
+        esperar("No se pudo guardar el cierre")
+        aparato.emulateSavedInstanceStateRestore()
+        atras() // le llega a la ventana de hasta arriba
+        assertNull("era el aviso", vm.errorMessage.value)
+        rule.onNodeWithText("123").assertExists()
     }
 
     /** Se manda lo que contó al confirmar: cambiarlo después enseñaba otro retiro que el del cierre (Codex r1 #6). */

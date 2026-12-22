@@ -108,8 +108,9 @@ fun CloseDrawerSheet(
     val cerrandoAhora by rememberUpdatedState(cerrando)
     val quitar = { if (!cerrandoAhora) onDismiss() }
     val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !cerrandoAhora }
-    // Si ya venía bajando cuando empezó a guardar (la X de Windows, un arrastre), regresa: escondida taparía la app sin verse.
-    LaunchedEffect(cerrando) { if (cerrando) hoja.show() }
+    // Si ya venía bajando cuando empezó a guardar (la X de Windows), o Material la acomoda escondida al cambiar de alto a medio
+    // arrastre, regresa: escondida taparía la app sin verse.
+    LaunchedEffect(cerrando, hoja.currentValue) { if (cerrando) hoja.show() }
     AvoqadoModalBottomSheet(
         onDismissRequest = quitar,
         sheetState = hoja,

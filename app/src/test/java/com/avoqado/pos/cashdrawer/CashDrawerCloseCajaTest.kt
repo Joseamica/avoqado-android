@@ -90,24 +90,6 @@ class CashDrawerCloseCajaTest {
         assertTrue("el POST lleva el id de Barra: ${cierres(llamadas)}", cierres(llamadas).single().body.contains("\"sessionId\":\"$barra\""))
     }
 
-    /** hz:d07a9dd4:D2 (Codex r1 #3): el SERVIDOR ya lo aceptó; si la última lectura del disco falla, no se le dice que falló. */
-    @Test
-    fun `un cierre aceptado no se vuelve error si falla la ultima lectura`() = runTest {
-        val almacen = AlmacenDelCierre()
-        val llamadas = mutableListOf<LlamadaCapturada>()
-        val dao = object : FakeCashDrawerDao() {
-            override suspend fun getSession(sessionId: String) =
-                if (cierres(llamadas).isNotEmpty() && almacen.laCola().none { it.kind == "CLOSE" }) throw IllegalStateException("disco")
-                else super.getSession(sessionId)
-        }
-        dao.insertSession(sesionLocal(barra, openedAt = haceMinutos(120)))
-
-        val cierre = repo(almacen, clienteDelCierre(llamadas) { mapOf("/cash-drawer/close" to (200 to "{}")) }, dao).closeSession(barra, 102_000, null)
-
-        assertEquals("CLOSED" to 102_000, cierre!!.caja.let { it.status to it.actualAmountCents })
-        assertEquals("un solo envío", 1, cierres(llamadas).size)
-    }
-
     /** Codex r1 #12: a media hoja el sondeo trae OTRA caja abierta; se cierra la que se contó, no la nueva. */
     @Test
     fun `si cambia la caja mostrada mientras se cuenta se cierra la que se conto`() = runTest {

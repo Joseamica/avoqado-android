@@ -296,6 +296,29 @@ class HojaConXEnLaEscenaTest {
         // Sin la X la hoja mide menos: lo que importa es que está entera dentro de la ventana.
         assertTrue(titulo.getUnclippedBoundsInRoot().bottom.value < 800f, "la hoja quedó abajo: estaba en $arriba")
     }
+
+    /** Con el dedo abajo la hoja sigue el arrastre; si en eso cambia de alto, al soltar regresa y no se queda escondida (Codex r2 #9). */
+    @Test
+    fun `Cerrar caja regresa si cambia de alto a medio arrastre mientras guarda`() = runDesktopComposeUiTest(1280, 800) {
+        var actividad by mutableStateOf(emptyList<String>())
+        setContent {
+            CompositionLocalProvider(LocalEsEscritorio provides false) {
+                MaterialTheme {
+                    com.avoqado.pos.cashdrawer.presentation.CloseDrawerSheet(
+                        expectedAmountCents = 0, onConfirm = { _, _, _ -> }, onDismiss = {}, cerrando = true, actividadDeOtrosAparatos = actividad,
+                    )
+                }
+            }
+        }
+        waitForIdle()
+        val titulo = onNodeWithText("Nota (opcional)")
+        titulo.performTouchInput { down(center); repeat(10) { moveBy(androidx.compose.ui.geometry.Offset(0f, 60f)) } }
+        actividad = listOf("Última actividad de Barra: 20:45")
+        waitForIdle()
+        titulo.performTouchInput { up() }
+        waitForIdle()
+        assertTrue(titulo.getUnclippedBoundsInRoot().bottom.value < 800f, "la hoja se quedó escondida")
+    }
     @Test fun `Cerrar caja no se esconde mientras guarda en Windows`() = cerrarCajaMientrasGuarda(enWindows = true)
     @Test fun `Cerrar caja no se esconde mientras guarda en Android`() = cerrarCajaMientrasGuarda(enWindows = false)
 }
