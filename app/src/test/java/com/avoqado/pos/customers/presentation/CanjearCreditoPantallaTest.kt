@@ -21,6 +21,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
+private const val SE_DESCUENTA = "Se descontará 1 de Yoga. Esta acción no se puede deshacer."
+
 /** hz:16b4e757:D3: la ventana «Canjear crédito» se queda hasta saber cómo terminó, en la ficha y en el carrito. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -54,6 +56,7 @@ class CanjearCreditoPantallaTest {
         rule.onNodeWithText("Canjear").performClick()
         verify(exactly = 1) { vm.abrirCanje("saldo-1") }
         rule.onNodeWithText("Canjear crédito").assertIsDisplayed()
+        rule.onNodeWithText(SE_DESCUENTA).assertIsDisplayed()
         rule.onAllNodesWithText("Canjear").onLast().performClick()
         verify(exactly = 1) { vm.redeem("saldo-1", "ana", any()) }
 
@@ -67,6 +70,7 @@ class CanjearCreditoPantallaTest {
         enviando.value = null
         saldo.value = emptyList()
         rule.onNodeWithText(CANJE_SIN_CONFIRMAR).assertIsDisplayed()
+        rule.onNodeWithText(SE_DESCUENTA).assertDoesNotExist()   // ese toque no descuenta otro
         fallo.value = true
         rule.onNodeWithText(CANJE_SIN_CONFIRMAR).assertIsDisplayed()
         rule.onNodeWithText("Canjear").performClick()
