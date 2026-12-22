@@ -34,6 +34,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performKeyInput
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.runComposeUiTest
@@ -257,6 +258,9 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         titulo.performKeyInput { pressKey(Key.Escape) }
         waitForIdle()
+        // La rueda baja la hoja sin «soltarla»: nada la regresaba (Codex r3 #2).
+        titulo.performMouseInput { moveTo(center); repeat(5) { scroll(-5f) } }
+        waitForIdle()
         assertEquals(0, salidas, "la hoja se escondió mientras guardaba")
         assertEquals(arriba, titulo.getUnclippedBoundsInRoot().top, "la hoja quedó corrida")
 
@@ -288,16 +292,12 @@ class HojaConXEnLaEscenaTest {
         mainClock.autoAdvance = false
         onNodeWithContentDescription("Cerrar").performClick()
         mainClock.advanceTimeBy(80)
-        val rastro = StringBuilder("al empezar a guardar: salidas=$salidas top=${titulo.getUnclippedBoundsInRoot().top}")
         // En el hilo de la pantalla y avisando del cambio: con el reloj detenido, nadie lo repinta hasta el siguiente cuadro.
         runOnUiThread { cerrando = true; androidx.compose.runtime.snapshots.Snapshot.sendApplyNotifications() }
-        repeat(40) {
-            mainClock.advanceTimeByFrame()
-            if (it % 4 == 0) rastro.append(" · cuadro $it: salidas=$salidas top=${titulo.getUnclippedBoundsInRoot().top}")
-        }
+        repeat(40) { mainClock.advanceTimeByFrame() }
         mainClock.autoAdvance = true
         waitForIdle()
-        assertEquals(0, salidas, "se escondió mientras guardaba: $rastro")
+        assertEquals(0, salidas, "se escondió mientras guardaba")
         // Sin la X la hoja mide menos: lo que importa es que está entera dentro de la ventana.
         assertTrue(titulo.getUnclippedBoundsInRoot().bottom.value < 800f, "la hoja quedó abajo: estaba en $arriba")
     }
@@ -324,6 +324,7 @@ class HojaConXEnLaEscenaTest {
         waitForIdle()
         assertTrue(titulo.getUnclippedBoundsInRoot().bottom.value < 800f, "la hoja se quedó escondida")
     }
+
     @Test fun `Cerrar caja no se esconde mientras guarda en Windows`() = cerrarCajaMientrasGuarda(enWindows = true)
     @Test fun `Cerrar caja no se esconde mientras guarda en Android`() = cerrarCajaMientrasGuarda(enWindows = false)
 }

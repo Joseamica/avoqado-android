@@ -5,12 +5,10 @@ import com.avoqado.pos.onlineorders.data.VentanaALaVista
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.Lifecycle
-import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.DisposableEffect
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
-import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
 import com.avoqado.pos.cashdrawer.data.TOPE_ANTES_DE_ABRIR_S
 import com.avoqado.pos.cashdrawer.data.textoDeAdopcion
@@ -77,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -94,6 +93,7 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.core.util.findActivity
 import java.util.Locale
 
 // MARK: - Entry Point
@@ -118,19 +118,17 @@ fun CashDrawerScreen(
     // Lo tecleado y las hojas abiertas sobreviven al giro, no a la muerte del proceso: con otro ViewModel la llave cambia y
     // «Entrada» o «Cerrar» no reviven sobre lo que podría ser OTRA caja.
     key(viewModel.instancia) {
-        // «Cerrar caja», su corte y el aviso: uno solo para los dos diseños (hz:d07a9dd4:D2). El corte aguanta el giro: girar justo al
-        // terminar dejaba a la cajera sin él y sin «Retira $…».
-        var cerrarCajaAbierta by rememberSaveable { mutableStateOf(false) }
-        var corte by rememberSaveable(stateSaver = CorteALaVista.Guardado) { mutableStateOf<CorteALaVista?>(null) }
+        // «Cerrar caja», su corte y el aviso: uno solo para los dos diseños (hz:d07a9dd4:D2).
+        val corte by viewModel.corteALaVista.collectAsState()
         // Antes de contar se vuelve a preguntar al servidor: el esperado tiene que incluir
         // lo que él escribió mientras la pantalla estaba abierta.
-        val abrirCierre = { viewModel.abrirHojaDeCierre(); viewModel.alEntrar(); cerrarCajaAbierta = true }
+        val abrirCierre = { viewModel.abrirHojaDeCierre(); viewModel.alEntrar() }
         if (isTablet) {
             TabletCashDrawerLayout(
                 viewModel = viewModel,
                 onDismiss = onDismiss,
                 corteALaVista = corte,
-                onVerCorte = { corte = it },
+                onVerCorte = viewModel::verCorte,
                 onCerrarCaja = abrirCierre,
             )
         } else {
@@ -138,41 +136,28 @@ fun CashDrawerScreen(
                 viewModel = viewModel,
                 onDismiss = onDismiss,
                 corteALaVista = corte,
-                onVerCorte = { corte = it },
+                onVerCorte = viewModel::verCorte,
                 onCerrarCaja = abrirCierre,
             )
         }
-        if (cerrarCajaAbierta) CerrarCajaDesdeCaja(viewModel, onCerrar = { cerrarCajaAbierta = false }, onCorte = { corte = it })
+        if (viewModel.hojaDeCierre.collectAsState().value) CerrarCajaDesdeCaja(viewModel)
         // Al final: su ventana nace después de la hoja. Antes, girar con «No se pudo guardar el cierre» lo dejaba debajo.
         AvisoDeTurnoDeCaja(viewModel)
     }
     // Al girar con una hoja abierta no se pregunta: la caja no cambia debajo de lo que se está capturando.
     // 🔴 Va DESPUÉS de los layouts: así las hojas restauradas ya se anunciaron cuando esto corre.
     var yaEntro by rememberSaveable { mutableStateOf(false) }
+    // Girar conserva la ventana de cierre y el corte; irse a otra pestaña o salir de «Caja» los olvida: al volver, «Retira $…» de una
+    // caja ya cerrada haría sacar el dinero dos veces (hz:d07a9dd4:D2, Codex r3 #1).
+    val actividad = LocalContext.current.findActivity()
+    DisposableEffect(viewModel) {
+        if (!yaEntro) viewModel.olvidarElCierre()
+        onDispose { if (actividad?.isChangingConfigurations != true) viewModel.olvidarElCierre() }
+    }
     LaunchedEffect(Unit) {
         // Cuando no toca preguntar (sin red, algo abierto), lo del aparato se relee igual: lo cobrado aquí no puede faltar.
         if (!yaEntro || viewModel.puedePonerseAlDia()) viewModel.alEntrar() else viewModel.releerSinTronar()
         yaEntro = true
-    }
-}
-
-/** El corte en pantalla: el de la caja recién cerrada o el que se tocó en Historial. Se lee de UNA fuente ([CorteDeCajaEnPantalla]). */
-private data class CorteALaVista(
-    val sessionId: String,
-    /** Cierre con fondo (D6): la cuenta que confirmó la hoja, sólo mientras sale el corte recién cerrado (nunca del historial). */
-    val cuenta: CuentaDelCierre? = null,
-    /** Si QUIEN CERRÓ podía sacar el retiro: se captura al cerrar, no se vuelve a preguntar por quien esté dentro ahora. */
-    val puedeRetirar: Boolean = true,
-) {
-    companion object {
-        val Guardado = listSaver<CorteALaVista?, Any?>(
-            save = { c -> c?.let { listOf(it.sessionId, it.puedeRetirar, it.cuenta?.contadoCents, it.cuenta?.fondoCents) }.orEmpty() },
-            restore = { v ->
-                val contado = v[2] as Int?
-                val fondo = v[3] as Int?
-                CorteALaVista(v[0] as String, if (contado != null && fondo != null) CuentaDelCierre(contado, fondo) else null, v[1] as Boolean)
-            },
-        )
     }
 }
 
@@ -517,29 +502,10 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
     )
 }
 
-/**
- * «Cerrar caja», una sola para tableta y teléfono. El cierre corre en el ViewModel y su resultado se recoge de
- * [CashDrawerViewModel.corteCerrado], sólo con la hoja abierta: girar a media espera no lo corta (hz:d07a9dd4:D2) y un corte que nadie
- * recogió no le sale a quien entre después.
- */
+/** «Cerrar caja», una sola para tableta y teléfono. La ventana y su corte son del ViewModel ([CashDrawerViewModel.cerrarCaja]). */
 @Composable
-private fun CerrarCajaDesdeCaja(
-    viewModel: CashDrawerViewModel,
-    onCerrar: () -> Unit,
-    onCorte: (CorteALaVista) -> Unit,
-) {
+private fun CerrarCajaDesdeCaja(viewModel: CashDrawerViewModel) {
     SinPonerseAlDia(viewModel)
-    val corte by viewModel.corteCerrado.collectAsState()
-    LaunchedEffect(corte) {
-        // 🔴 Sólo hay corte si el cierre se registró, y se arma con lo que quedó DESPUÉS de que el servidor contestó, no con una foto
-        // de antes: si lo aceptó, ya trae los movimientos que sólo él conocía y su diferencia.
-        val cerrada = corte ?: return@LaunchedEffect
-        onCerrar()
-        // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
-        if (!cerrada.yaLaHabiaCerradoOtroAparato) {
-            onCorte(CorteALaVista(cerrada.sessionId, cerrada.cuenta, puedeRetirar = viewModel.puedeRetirarAhora()))
-        }
-    }
     val eventos = viewModel.events.collectAsState().value
     CloseDrawerSheet(
         expectedAmountCents = viewModel.expectedAmountCents.collectAsState().value,
@@ -549,9 +515,7 @@ private fun CerrarCajaDesdeCaja(
         preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
         actividadDeOtrosAparatos = produceState(emptyList<String>()) { value = viewModel.actividadDeOtrosAparatos() }.value,
         onConfirm = viewModel::cerrarCaja,
-        // 🔴 Se le pregunta al ViewModel y no a lo pintado: un Esc justo al confirmar, o justo al terminar, llega antes de que la hoja se
-        // entere, y sin hoja nadie recoge el corte (Codex r1 #2 y r2 #3).
-        onDismiss = { if (!viewModel.cerrandoCaja.value && viewModel.corteCerrado.value == null) onCerrar() },
+        onDismiss = viewModel::quitarHojaDeCierre,
     )
 }
 

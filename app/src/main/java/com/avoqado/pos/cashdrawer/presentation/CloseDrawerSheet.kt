@@ -48,6 +48,8 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 /** Lo que dice la hoja mientras el cierre va en camino ([CashDrawerViewModel.cerrandoCaja]). */
 internal const val GUARDANDO_EL_CIERRE = "Guardando el cierre…"
@@ -126,6 +128,8 @@ fun CloseDrawerSheet(
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
+                // La rueda del mouse baja la hoja sin «soltarla», así que nada la regresa (Codex r3 #2): mientras guarda no le llega.
+                .then(if (cerrando) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
                 // En una ventana baja (WINDOWS) «Cerrar caja» sigue al alcance con el interruptor y el fondo a la vista.
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = AvoqadoTheme.spacing.lg)

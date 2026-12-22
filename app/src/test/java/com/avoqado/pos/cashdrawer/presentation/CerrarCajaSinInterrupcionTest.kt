@@ -3,8 +3,10 @@ package com.avoqado.pos.cashdrawer.presentation
 import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.ComponentDialog
+import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
@@ -12,7 +14,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.AndroidComposeTestRule
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onNodeWithText
@@ -20,6 +22,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.test.ext.junit.rules.ActivityScenarioRule
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
@@ -42,6 +45,7 @@ import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -49,6 +53,20 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+
+internal typealias AparatoDeCaja = AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity>
+
+/** «Caja» en la Activity. La misma para antes y después de [girar]: con otro envoltorio, lo guardado no se reconoce. */
+internal fun AparatoDeCaja.caja(vm: CashDrawerViewModel, isTablet: Boolean = true) {
+    activityRule.scenario.onActivity { it.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = isTablet, onDismiss = {}, viewModel = vm) } } }
+    waitForIdle()
+}
+
+/** Gira de verdad: la Activity se destruye y nace otra con lo guardado; el ViewModel es el mismo, como en la app. */
+internal fun AparatoDeCaja.girar(vm: CashDrawerViewModel, isTablet: Boolean = true) {
+    activityRule.scenario.recreate()
+    caja(vm, isTablet)
+}
 
 /**
  * hz:d07a9dd4:D2: con «Guardando el cierre…» en pantalla, la CAJERA escondía la hoja o giraba la tableta. Girar cortaba la espera y
@@ -119,8 +137,7 @@ class CerrarCajaSinInterrupcionTest {
 
     private fun giraMientrasGuarda(isTablet: Boolean) {
         val vm = pantalla()
-        val aparato = StateRestorationTester(rule)
-        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = isTablet, onDismiss = {}, viewModel = vm) } }
+        rule.caja(vm, isTablet)
         if (!isTablet) {
             esperar(CashDrawerSection.CURRENT.label)
             rule.onNodeWithText(CashDrawerSection.CURRENT.label).performClick()
@@ -128,8 +145,9 @@ class CerrarCajaSinInterrupcionTest {
         contarYCerrar()
         hasta("mande el cierre") { llavesDeCierre.isNotEmpty() }
 
-        aparato.emulateSavedInstanceStateRestore()
+        rule.girar(vm, isTablet)
         rule.onNodeWithText(GUARDANDO_EL_CIERRE).assertExists()
+        rule.onNodeWithText("123").assertExists()
 
         contesta.countDown()
         esperar("Operador: ") // el corte
@@ -168,11 +186,11 @@ class CerrarCajaSinInterrupcionTest {
         rule.mainClock.autoAdvance = false // la pantalla no se vuelve a pintar hasta soltarla
         rule.runOnUiThread { vm.cerrarCaja(12_300, null, null) }
         val limite = System.currentTimeMillis() + 10_000
-        while (vm.corteCerrado.value == null && System.currentTimeMillis() < limite) {
+        while (vm.corteALaVista.value == null && System.currentTimeMillis() < limite) {
             shadowOf(Looper.getMainLooper()).idle()
             Thread.sleep(10)
         }
-        assertEquals("srv-1", vm.corteCerrado.value?.sessionId)
+        assertEquals("srv-1", vm.corteALaVista.value?.sessionId)
         rule.runOnUiThread { hoja.onBackPressedDispatcher.onBackPressed() }
         rule.mainClock.autoAdvance = true
         esperar("Operador: ")
@@ -183,13 +201,60 @@ class CerrarCajaSinInterrupcionTest {
     fun `girar con el corte recien cerrado lo conserva con su orden de retiro`() {
         contesta.countDown()
         val vm = pantalla()
-        val aparato = StateRestorationTester(rule)
-        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.caja(vm)
         contar()
         rule.runOnIdle { vm.cerrarCaja(12_300, null, 2_300) }
         esperar("Entrega $100.00 al gerente")
-        aparato.emulateSavedInstanceStateRestore()
+        rule.girar(vm)
         esperar("Entrega $100.00 al gerente")
+    }
+
+    /** Irse a «Cobrar» y volver a «Más» no revive «Entrega $…»: haría sacar el dinero dos veces (Codex r3 #1). */
+    @Test
+    fun `cambiar de pestana olvida el corte y su orden de retiro`() {
+        contesta.countDown()
+        val vm = pantalla()
+        var enMas by mutableStateOf(true)
+        rule.setContent {
+            val pestanas = rememberSaveableStateHolder() // como la barra de la app: la pestaña que se deja guarda lo suyo
+            AvoqadoTheme { if (enMas) pestanas.SaveableStateProvider("mas") { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        }
+        contar()
+        rule.runOnIdle { vm.cerrarCaja(12_300, null, 2_300) }
+        esperar("Entrega $100.00 al gerente")
+        rule.runOnIdle { enMas = false }
+        rule.runOnIdle { enMas = true }
+        esperar("No hay caja abierta")
+        rule.onNodeWithText("Entrega $100.00", substring = true).assertDoesNotExist()
+    }
+
+    /** Un cierre que terminó sin nadie en «Caja» (girar un teléfono la quita) tampoco le sale a quien entra después. */
+    @Test
+    fun `entrar de nuevo a Caja no ensena el corte de antes`() {
+        contesta.countDown()
+        val vm = pantalla()
+        hasta("cargue la caja") { vm.currentSession.value != null }
+        rule.runOnIdle { vm.abrirHojaDeCierre(); vm.cerrarCaja(12_300, null, 2_300) }
+        hasta("llegue el corte") { vm.corteALaVista.value != null }
+        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        esperar("No hay caja abierta")
+        assertNull(vm.corteALaVista.value)
+    }
+
+    /** Atrás y, antes de que la ventana desaparezca, el toque a «Cerrar caja» que ya venía: quien la quitó no confirmó (Codex r3 #3). */
+    @Test
+    fun `atras justo antes de confirmar no cierra la caja`() {
+        contesta.countDown()
+        val vm = pantalla()
+        rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        contar()
+        rule.runOnIdle {
+            (ShadowDialog.getLatestDialog() as ComponentDialog).onBackPressedDispatcher.onBackPressed()
+            vm.cerrarCaja(12_300, null, null)
+        }
+        rule.onNodeWithText("Conteo real ($)").assertDoesNotExist()
+        assertTrue("no mandó el cierre", llavesDeCierre.isEmpty())
+        assertEquals("OPEN", runBlocking { dao.getSession("srv-1")!!.status })
     }
 
     /** Girar con el aviso del fallo sin leer: el aviso queda encima de la hoja, no debajo (Codex r2 #5). */
@@ -198,11 +263,10 @@ class CerrarCajaSinInterrupcionTest {
         val almacen = cashDrawerSecureStorageConCola()
         every { almacen.setPendingDrawerOpsJson(any(), any()) } throws SecureStorage.NoSeGuardoEnDisco("la cola del cajón")
         val vm = pantalla(almacen)
-        val aparato = StateRestorationTester(rule)
-        aparato.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.caja(vm)
         contarYCerrar()
         esperar("No se pudo guardar el cierre")
-        aparato.emulateSavedInstanceStateRestore()
+        rule.girar(vm)
         atras() // le llega a la ventana de hasta arriba
         assertNull("era el aviso", vm.errorMessage.value)
         rule.onNodeWithText("123").assertExists()
@@ -246,9 +310,9 @@ class CerrarCajaSinInterrupcionTest {
         val vm = pantalla()
         hasta("cargue la caja") { vm.currentSession.value != null }
         rule.runOnIdle { vm.abrirHojaDeCierre(); vm.cerrarCaja(12_300, null, null) }
-        hasta("llegue el corte") { vm.corteCerrado.value?.sessionId == "srv-1" }
+        hasta("llegue el corte") { vm.corteALaVista.value?.sessionId == "srv-1" }
         rule.runOnIdle { vm.abrirHojaDeCierre() }
-        assertNull(vm.corteCerrado.value)
+        assertNull(vm.corteALaVista.value)
     }
 
     @Test

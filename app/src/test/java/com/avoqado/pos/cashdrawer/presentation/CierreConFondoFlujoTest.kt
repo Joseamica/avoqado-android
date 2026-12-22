@@ -254,11 +254,9 @@ class CierreConFondoFlujoTest {
     fun `las dos pantallas capturan la cuenta al cerrar y la borran en el historial`() {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/cashdrawer/presentation/CashDrawerScreen.kt").readText()
         fun veces(texto: String) = Regex(Regex.escape(texto)).findAll(pantalla).count()
-        // Una sola pieza para los dos diseños (hz:d07a9dd4:D2): al cerrar lleva la cuenta y el permiso de quien cerró…
-        assertEquals(1, veces("CorteALaVista(cerrada.sessionId, cerrada.cuenta, puedeRetirar = viewModel.puedeRetirarAhora())"))
-        assertEquals("el permiso sólo se pregunta al cerrar", 1, veces("puedeRetirarAhora()"))
+        // Al cerrar, el corte con su cuenta y el permiso de quien cerró los pone el ViewModel (hz:d07a9dd4:D2)…
+        assertEquals("el permiso sólo se pregunta al cerrar", 0, veces("puedeRetirarAhora()"))
         // …y en el historial sólo va el id de la caja tocada: sin cuenta no hay orden de retirar.
         assertEquals(2, veces("onVerCorte(CorteALaVista(session.id))"))
-        assertTrue(pantalla.contains("val cuenta: CuentaDelCierre? = null,"))
     }
 }
