@@ -302,6 +302,14 @@ interface ApiService {
         @Body request: SyncPrintJobsRequest,
     ): SyncPrintJobsResponse // { success, data: { upserted, errors, newlyFailed, registered } }
 
+    /** hz:ffa5d034:D3: la lista completa de comandas que este aparato debe. De FONDO: un 403 no abre el diálogo ni pide PIN. */
+    @Headers("${com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER}: 1")
+    @PUT("mobile/venues/{venueId}/kitchen-pending")
+    suspend fun reportarComandasPendientes(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.printing.routing.ComandasPendientesRequest,
+    ): com.avoqado.pos.printing.routing.ComandasPendientesResponse
+
     /** La tablet encontró una impresora de red en otra dirección (DHCP) o aprendió su identidad. */
     @POST("mobile/venues/{venueId}/printers/{printerId}/observed")
     suspend fun reportarImpresoraObservada(
