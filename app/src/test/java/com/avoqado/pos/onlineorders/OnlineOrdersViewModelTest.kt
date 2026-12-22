@@ -7,6 +7,7 @@ import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.Inbox
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
+import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import com.avoqado.pos.onlineorders.domain.TarjetaPorAbrir
 import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
@@ -2210,6 +2211,39 @@ class OnlineOrdersViewModelTest {
         assertEquals("payments:create", teclado.pedidos.last().first)
         assertNull(vm2.cobroAbierto.value)
         assertEquals("El folio W4K7 ya está en «Por pagar»: lo cobra alguien con permiso de cobrar", vm2.aviso.value)
+    }
+
+    // MARK: - «Ya llegó» de uno que se queda esperando la salida de su clase (hz:a5bfc2b4:D1)
+
+    /** Se prepara solo el 22 de octubre a las 08:45 del negocio; la bandeja dice que en el SERVIDOR son las 04:00 de ese día. */
+    private val enEspera = ResultadoYaLlego.EnEspera(Instant.parse("2026-10-22T14:45:00Z"))
+
+    @Test
+    fun `P1 Ya llego de uno pagado que espera dice cuando sale y ni cobra ni manda a entregarlo`() = runTest(dispatcher) {
+        val vm = armarAlLlegar()
+        vm.refrescar()
+        val lecturas = lecturasAL.size
+        coEvery { repo.yaLlego("g1", null, null) } coAnswers {
+            lecturaAL = Result.success(listaAL()) // mientras espera no sale en ninguna lista
+            enEspera
+        }
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("Pagado · sale sola a las 08:45", vm.aviso.value)
+        assertNull(vm.cobroAbierto.value)
+        assertTrue("relee la lista", lecturasAL.size > lecturas)
+        assertTrue(vm.porPagar.value!!.alLlegar.isEmpty())
+        assertTrue(vm.ocupados.value.isEmpty())
+    }
+
+    @Test
+    fun `P1 con el PIN de un gerente dice lo mismo y ese PIN ya no se reusa`() = runTest(dispatcher) {
+        val vm = armarConPin()
+        vm.refrescar()
+        coEvery { repo.yaLlego("g1", null, null, any(), any()) } returns enEspera
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("Pagado · sale sola a las 08:45", vm.aviso.value)
+        vm.yaLlego(guardado()); advanceUntilIdleAL()
+        assertEquals("ya se supo cómo quedó: otro toque pide otro PIN", 2, teclado.pedidos.size)
     }
 
     /** `advanceUntilIdle` sin el compás infinito de la pantalla (aquí nadie llama `mientrasSeVe`). */

@@ -18,6 +18,16 @@ fun lineaDeSalida(salida: SalidaDeClase, ahora: Instant): String {
     return TextosPedidosEnLinea.paraLaSalida(dia, horaDelNegocio(salida.hora), salida.clase)
 }
 
+/** «a las 08:45» si es hoy, «mañana a las 08:45» o «el 24 dic a las 08:45». */
+fun cuandoSale(sale: Instant, ahora: Instant): String {
+    val hora = "a las ${horaDelNegocio(sale)}"
+    return when (diasHasta(sale, ahora)) {
+        0L -> hora
+        1L -> "mañana $hora"
+        else -> "el ${fechaCorta(sale)} $hora"
+    }
+}
+
 private fun diasHasta(instante: Instant, ahora: Instant): Long =
     ChronoUnit.DAYS.between(VenueTimeZone.at(ahora).toLocalDate(), VenueTimeZone.at(instante).toLocalDate())
 

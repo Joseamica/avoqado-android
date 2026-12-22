@@ -6,6 +6,7 @@ import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.RenglonDeGuardado
 import com.avoqado.pos.onlineorders.domain.ResultadoYaLlego
 import java.math.BigDecimal
+import java.time.Instant
 
 /**
  * «Se prepara al llegar» (pedir sin caja prendida): lo PURO de la sección. La pantalla sólo lo pinta.
@@ -81,10 +82,14 @@ fun textoDeCambioDeTotal(c: ResultadoYaLlego.CambioDeTotal): String {
     return TextosPedidosEnLinea.cambioDeTotal(ahora, pesosDelServidor(c.antes), razon)
 }
 
-/** El aviso de cada desenlace de «Ya llegó». null = no avisa: [ResultadoYaLlego.Cobrar] abre el cobro y el cambio de total va en su diálogo. */
-fun textoDeDesenlace(r: ResultadoYaLlego, folio: String): String? = when (r) {
+/**
+ * El aviso de cada desenlace de «Ya llegó». null = no avisa: [ResultadoYaLlego.Cobrar] abre el cobro y el cambio de total va en su diálogo.
+ * [ahora]: la hora del SERVIDOR, para decir cuándo sale uno que espera.
+ */
+fun textoDeDesenlace(r: ResultadoYaLlego, folio: String, ahora: Instant = Instant.now()): String? = when (r) {
     is ResultadoYaLlego.Cobrar, is ResultadoYaLlego.CambioDeTotal -> null
     is ResultadoYaLlego.Entregar -> if (r.enCero) TextosPedidosEnLinea.nadaPorCobrar(r.folio) else TextosPedidosEnLinea.YA_QUEDO_PAGADO
+    is ResultadoYaLlego.EnEspera -> TextosPedidosEnLinea.pagadoSaleSola(r.sale?.let { cuandoSale(it, ahora) })
     ResultadoYaLlego.YaEntregado -> TextosPedidosEnLinea.YA_SE_ENTREGO
     ResultadoYaLlego.SeCancelo -> TextosPedidosEnLinea.SE_CANCELO
     ResultadoYaLlego.Vencido -> TextosPedidosEnLinea.VENCIO_COBRALO

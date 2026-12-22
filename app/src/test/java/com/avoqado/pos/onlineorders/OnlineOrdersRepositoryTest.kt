@@ -914,6 +914,23 @@ class OnlineOrdersRepositoryTest {
         }
     }
 
+    @Test
+    fun `P1 Ya llego de uno que se queda esperando dice a que hora sale, con PIN o sin el`() = runTest {
+        val espera = """"orderId":"o1","folio":"W4K7","pagado":true,"estadoFolio":"EN_ESPERA",${yoga.dropLast(1)},"sale":"2026-12-24T14:45:00.000Z"}"""
+        val enEspera = ResultadoYaLlego.EnEspera(Instant.parse("2026-12-24T14:45:00Z"))
+        assertEquals(enEspera, yaLlego("""{"outcome":"YA_LLEGO",$espera}"""))
+        assertEquals(enEspera, yaLlego("""{"outcome":"OK","aplicadoAqui":true,$espera}"""))
+        assertEquals("pagado y en espera nunca es «no hay nada por cobrar»", enEspera, yaLlego("""{"outcome":"OK",$espera}"""))
+    }
+
+    @Test
+    fun `P2 en espera sin una hora que se entienda sigue en espera y no inventa la hora`() = runTest {
+        for (salida in listOf("null", yoga.substringAfter(":"), """{"hora":"2026-12-24T15:00:00.000Z","sale":"pronto"}""", """{"sale":"2026-12-24T14:45:00.000Z"}""")) {
+            val d = """{"outcome":"YA_LLEGO","orderId":"o1","folio":"W4K7","pagado":true,"estadoFolio":"EN_ESPERA","salida":$salida}"""
+            assertEquals(salida, ResultadoYaLlego.EnEspera(null), yaLlego(d))
+        }
+    }
+
     // MARK: - Permisos 4e-1 (hz:1c2e2347:D7): el PIN del gerente en las siete acciones y en la comanda
 
     private val textoNoSirve = "La autorización ya no sirve para este pedido. Pide el PIN otra vez."

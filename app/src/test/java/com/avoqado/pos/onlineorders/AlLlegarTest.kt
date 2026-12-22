@@ -106,6 +106,15 @@ class AlLlegarTest {
     }
 
     @Test
+    fun unoEnEsperaDiceCuandoSaleYNuncaQueSeEntregue() {
+        val r = ResultadoYaLlego.EnEspera(Instant.parse("2026-12-24T14:45:00Z"))
+        assertEquals("Pagado · sale sola a las 08:45", textoDeDesenlace(r, "W4K7", Instant.parse("2026-12-24T14:10:00Z")))
+        assertEquals("Pagado · sale sola mañana a las 08:45", textoDeDesenlace(r, "W4K7", Instant.parse("2026-12-23T14:10:00Z")))
+        assertEquals("Pagado · sale sola el 24 dic a las 08:45", textoDeDesenlace(r, "W4K7", Instant.parse("2026-12-22T14:10:00Z")))
+        assertEquals("sin saber la hora", "Pagado · sale sola a su hora", textoDeDesenlace(ResultadoYaLlego.EnEspera(null), "W4K7"))
+    }
+
+    @Test
     fun renglonSinNombre() {
         assertEquals("Producto ya no disponible", nombreDelRenglon(RenglonDeGuardado(nombre = null, cantidad = 1, nota = null, extras = emptyList())))
         assertEquals("Pan", nombreDelRenglon(RenglonDeGuardado(nombre = "Pan", cantidad = 1, nota = null, extras = emptyList())))

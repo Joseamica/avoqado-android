@@ -472,6 +472,7 @@ class OnlineOrdersRepository @Inject constructor(
         fun segunSuEstado() = when (d.textoONulo("estadoFolio")) {
             "POR_PAGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Cobrar(orderId, folio, puedeCobrar)
             "POR_ENTREGAR" -> if (orderId == null || folio == null) ResultadoYaLlego.Desconocido else ResultadoYaLlego.Entregar(orderId, folio, enCero = false)
+            "EN_ESPERA" -> ResultadoYaLlego.EnEspera(salidaDe(d)?.sale)
             "ENTREGADO" -> ResultadoYaLlego.YaEntregado
             "CANCELADO" -> ResultadoYaLlego.SeCancelo
             else -> ResultadoYaLlego.Desconocido
@@ -479,8 +480,9 @@ class OnlineOrdersRepository @Inject constructor(
         return when (d.textoONulo("outcome")) {
             "OK" ->
                 if (orderId == null || folio == null) ResultadoYaLlego.Desconocido
-                // Permisos 4e-1: el reenvío con el MISMO PIN que ya lo había convertido se lee como `YA_LLEGO` (como la TPV).
-                else if (d.optBoolean("aplicadoAqui", false)) segunSuEstado()
+                // Permisos 4e-1: el reenvío con el MISMO PIN que ya lo había convertido se lee como `YA_LLEGO` (como la TPV). Y uno que espera
+                // su hora viene pagado, pero no es «no hay nada por cobrar» (hz:a5bfc2b4:D1).
+                else if (d.optBoolean("aplicadoAqui", false) || d.textoONulo("estadoFolio") == "EN_ESPERA") segunSuEstado()
                 else if (d.optBoolean("pagado", false)) ResultadoYaLlego.Entregar(orderId, folio, enCero = true)
                 else ResultadoYaLlego.Cobrar(orderId, folio, puedeCobrar)
             "YA_LLEGO" -> segunSuEstado()

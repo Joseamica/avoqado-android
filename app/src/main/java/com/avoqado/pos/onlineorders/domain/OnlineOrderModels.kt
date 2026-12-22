@@ -200,6 +200,11 @@ sealed interface ResultadoYaLlego {
     data class Cobrar(val orderId: String, val folio: String, val puedeCobrar: Boolean? = null) : ResultadoYaLlego
     /** `OK` pagado ([enCero]: total en $0) · `YA_LLEGO` + `POR_ENTREGAR`. */
     data class Entregar(val orderId: String, val folio: String, val enCero: Boolean) : ResultadoYaLlego
+    /**
+     * hz:a5bfc2b4:D1 (`EN_ESPERA`): ya está pagado y es para la salida de su clase. Se prepara solo a las [sale] (null si esa hora no se
+     * entiende): ni se cobra ni se entrega todavía.
+     */
+    data class EnEspera(val sale: Instant?) : ResultadoYaLlego
     data object YaEntregado : ResultadoYaLlego
     data object SeCancelo : ResultadoYaLlego
     data object Vencido : ResultadoYaLlego

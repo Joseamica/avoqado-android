@@ -708,7 +708,7 @@ class OnlineOrdersViewModel internal constructor(
             }
             else -> {
                 if (r == ResultadoYaLlego.SinPermiso) negadoYaLlego = true
-                if (r == ResultadoYaLlego.SinRespuesta) avisarLlegadaSinConfirmar() else _aviso.value = textoDeDesenlace(r, g.folio)
+                if (r == ResultadoYaLlego.SinRespuesta) avisarLlegadaSinConfirmar() else _aviso.value = textoDeDesenlace(r, g.folio, horaDelServidor())
                 releerAlLlegar()
                 return false
             }

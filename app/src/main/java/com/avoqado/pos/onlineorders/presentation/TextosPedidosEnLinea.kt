@@ -232,6 +232,8 @@ object TextosPedidosEnLinea {
     const val NOTA_AL_LLEGAR = "Los pidieron antes de que abrieras caja. No van a cocina hasta que la clienta llegue y los cobres."
     /** hz:a5bfc2b4:D1: la nota de los que se pidieron para la salida de una clase ([notasDeAlLlegar]). */
     const val NOTA_DE_SALIDA = "Los pidieron para cuando termine su clase: cóbralos cuando pasen y salen solos a su hora."
+    /** hz:a5bfc2b4:D1: «Ya llegó» de uno ya pagado que espera su hora: ni se cobra ni se entrega. [cuando]: [cuandoSale]; null = no se sabe. */
+    fun pagadoSaleSola(cuando: String?) = "Pagado · sale sola ${cuando ?: "a su hora"}"
     fun paraLaSalida(dia: String, hora: String, clase: String?) = "Para la salida $dia, $hora${clase?.let { " · $it" }.orEmpty()}"
     const val YA_LLEGO = "Ya llegó"
     fun valeHastaLas(hora: String) = "Vale hasta las $hora"

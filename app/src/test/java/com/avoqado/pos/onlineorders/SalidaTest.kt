@@ -2,6 +2,7 @@ package com.avoqado.pos.onlineorders
 
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.domain.SalidaDeClase
+import com.avoqado.pos.onlineorders.presentation.cuandoSale
 import com.avoqado.pos.onlineorders.presentation.lineaDeSalida
 import java.time.Instant
 import java.util.TimeZone
@@ -52,6 +53,16 @@ class SalidaTest {
         // El mismo instante en un negocio de Tijuana (UTC-8) es el 24 a las 23:30.
         VenueTimeZone.set("America/Tijuana")
         assertEquals("Para la salida de hoy, 23:30 · Yoga", linea("2026-12-25T07:30:00Z", ahora = "2026-12-24T20:00:00Z"))
+    }
+
+    @Test
+    fun `P1 cuando sale dice la hora, el dia siguiente o la fecha, por la fecha del negocio`() {
+        // Se manda a preparar el 24 de diciembre a las 08:45 del negocio (14:45 UTC).
+        fun cuando(ahora: String) = cuandoSale(Instant.parse("2026-12-24T14:45:00Z"), Instant.parse(ahora))
+        assertEquals("a las 08:45", cuando("2026-12-24T14:10:00Z"))
+        assertEquals("00:00 del 24", "a las 08:45", cuando("2026-12-24T06:00:00Z"))
+        assertEquals("23:50 del 23", "mañana a las 08:45", cuando("2026-12-24T05:50:00Z"))
+        assertEquals("el 24 dic a las 08:45", cuando("2026-12-22T14:10:00Z"))
     }
 
     @Test
