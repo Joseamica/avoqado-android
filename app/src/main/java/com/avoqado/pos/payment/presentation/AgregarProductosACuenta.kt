@@ -94,15 +94,11 @@ internal fun porQueNoSeAgrega(enLinea: Boolean, permiso: Boolean, faltaPlan: Str
 
 /**
  * ¿Se ofrece «Cobrar»? Lo de siempre y, además, el resto de la cuenta de una cita con un abono (hz:nube0000:na0fbdc0): ahí no hay carrito de
- * una venta partida que siga en otra caja, que es por lo que las demás se quedan sin él. Sin red manda la copia.
+ * una venta partida que siga en otra caja, que es por lo que las demás se quedan sin él. Lo dice la cuenta que ya se ve: si la relectura
+ * del cobro falla, queda su «Reintentar» y no una cuenta sin botones. Sin red manda la copia.
  */
-internal fun seCobraDesdeLaCuenta(
-    order: com.avoqado.pos.orders.data.model.OrderDetail,
-    detalle: OrderDetail?,
-    porTerminar: Boolean,
-    enLinea: Boolean,
-): Boolean = puedeCobrarseDesdeLaLista(order.cobrosConSaldo, order, porTerminar) ||
-    (enLinea && detalle?.id == order.id && detalle.aceptaProductos == true)
+internal fun seCobraDesdeLaCuenta(order: com.avoqado.pos.orders.data.model.OrderDetail, porTerminar: Boolean, enLinea: Boolean): Boolean =
+    puedeCobrarseDesdeLaLista(order.cobrosConSaldo, order, porTerminar) || (enLinea && order.aceptaProductos == true)
 
 internal sealed interface DesenlaceDelEnvio {
     data object Agregado : DesenlaceDelEnvio
@@ -116,10 +112,9 @@ internal sealed interface DesenlaceDelEnvio {
 internal fun desenlaceDelEnvio(vista: OrderDetail, llave: String, motivo: String?, leida: OrderDetail?): DesenlaceDelEnvio = when {
     // Primero su llave: entró aunque se perdiera la respuesta y otra caja ya la haya cobrado.
     leida?.items.orEmpty().any { it.externalId?.startsWith("sync:$llave:") == true } -> DesenlaceDelEnvio.Agregado
-    leida == null -> motivo?.let(DesenlaceDelEnvio::No) ?: DesenlaceDelEnvio.EnDuda
-    leida.paymentStatus == "PAID" -> DesenlaceDelEnvio.No(TextosDeAgregar.YA_SE_COBRO)
-    leida.status == "CANCELLED" || leida.status == "DELETED" -> DesenlaceDelEnvio.No(TextosDeAgregar.SE_CANCELO)
-    leida.version != vista.version -> DesenlaceDelEnvio.Cambio
+    leida?.paymentStatus == "PAID" -> DesenlaceDelEnvio.No(TextosDeAgregar.YA_SE_COBRO)
+    leida?.status == "CANCELLED" || leida?.status == "DELETED" -> DesenlaceDelEnvio.No(TextosDeAgregar.SE_CANCELO)
+    leida != null && leida.version != vista.version -> DesenlaceDelEnvio.Cambio
     else -> motivo?.let(DesenlaceDelEnvio::No) ?: DesenlaceDelEnvio.EnDuda
 }
 
@@ -168,8 +163,14 @@ class AgregarProductosViewModel @Inject constructor(
         val lineas: List<CartItem> = emptyList(),
         val llave: String = "",
         val enviando: Boolean = false,
+        /**
+         * Con un envío que no se sabe si entró, las estaciones con que salió; null = sin duda. Mientras tanto lo elegido no se toca: otra
+         * selección sería otro envío, y el de antes ya no se reconocería aunque hubiera entrado (se pediría cobrarlo dos veces).
+         */
+        val enDuda: PrintConfig? = null,
         val aviso: String? = null,
     ) {
+        val congelado: Boolean get() = enviando || enDuda != null
         val totalCents: Int get() = lineas.sumOf { it.totalPrice }
         val puedeAgregar: Boolean get() = cuenta?.aceptaProductos == true && cuenta.version != null && lineas.isNotEmpty()
     }
@@ -210,6 +211,7 @@ class AgregarProductosViewModel @Inject constructor(
         _agregado.value = null
         _estado.value = Estado(cuenta = cuenta)
         viewModelScope.launch { catalogo.fetchProducts(enSegundoPlano = true) }
+        storage.venueId?.let { viewModelScope.launch { impresion.refreshConTope(it) } }
     }
 
     /** Mientras viaja no se cierra: en unos segundos (20 como mucho) ya se sabe. */
@@ -241,9 +243,9 @@ class AgregarProductosViewModel @Inject constructor(
         categoryId = categoriaDelCatalogo(producto), selectedModifiers = opciones, itemNote = nota, catalogAt = producto.catalogAt,
     )
 
-    /** Otra selección es otro envío: llave nueva, y el aviso era de la de antes. Con uno en camino no se toca nada. */
+    /** Otra selección es otro envío: llave nueva, y el aviso era de la de antes. Con uno en camino o en duda no se toca nada. */
     private fun cambiar(aviso: String? = null, como: (List<CartItem>) -> List<CartItem>) = _estado.update {
-        if (it.cuenta == null || it.enviando) it else it.copy(lineas = como(it.lineas), llave = UUID.randomUUID().toString(), aviso = aviso)
+        if (it.cuenta == null || it.congelado) it else it.copy(lineas = como(it.lineas), llave = UUID.randomUUID().toString(), aviso = aviso)
     }
 
     // MARK: - El envío
@@ -256,10 +258,13 @@ class AgregarProductosViewModel @Inject constructor(
         if (venue == null || storage.generacion != sesion) { _estado.value = Estado(); return }
         _estado.value = antes.copy(enviando = true, aviso = null)
         // Se termina aunque la pantalla se cierre: si entró, su comanda tiene que salir.
-        viewModelScope.launch { withContext(NonCancellable) { enviar(venue, vista, antes.lineas, antes.llave) } }
+        viewModelScope.launch { withContext(NonCancellable) { enviar(venue, vista, antes.lineas, antes.llave, antes.enDuda) } }
     }
 
-    private suspend fun enviar(venue: String, vista: OrderDetail, lineas: List<CartItem>, llave: String) {
+    private suspend fun enviar(venue: String, vista: OrderDetail, lineas: List<CartItem>, llave: String, deCuandoSalio: PrintConfig?) {
+        // Papel o pantalla se decide con lo que se sabe ANTES de mandar: si el dueño prende una pantalla con esto en camino, la pantalla sólo
+        // enseña lo que llegue desde entonces; con las estaciones de después no saldría en ninguna de las dos.
+        val config = deCuandoSalio ?: try { impresion.savedConfig(venue) } catch (_: Exception) { impresion.getCurrentConfig() }
         val pedido = RondaConLlave.conLlaves(buildTableRoundRequests(lineas), llave)
         val respuesta = withTimeoutOrNull(TOPE_DEL_ENVIO_MS) { repository.addRound(venue, vista.id, pedido, vista.version ?: 0) }
             ?: Result.failure(SocketTimeoutException("Sin respuesta en $TOPE_DEL_ENVIO_MS ms"))
@@ -270,6 +275,7 @@ class AgregarProductosViewModel @Inject constructor(
         if (sigueAqui) {
             _estado.value = if (desenlace == DesenlaceDelEnvio.Agregado) Estado() else _estado.value.copy(
                 enviando = false,
+                enDuda = config.takeIf { desenlace == DesenlaceDelEnvio.EnDuda },
                 // Lo que se vuelve a leer es lo que la CAJERA tiene a la vista: su siguiente toque ya va con esa versión.
                 cuenta = leida ?: vista,
                 aviso = when (desenlace) {
@@ -282,15 +288,11 @@ class AgregarProductosViewModel @Inject constructor(
         if (desenlace != DesenlaceDelEnvio.Agregado) return
         if (sigueAqui) _agregado.value =
             Agregado(vista.id, respuesta.getOrNull()?.priceChanges?.takeIf { it.isNotEmpty() }?.let { avisoDeCambioDePrecio(it) })
-        imprimir(venue, vista, lineas)
+        imprimir(venue, vista, lineas, config)
     }
 
     /** Sólo cuando ya consta que entró. Lo lleva el despachador, con sus reintentos y su hoja en disco: el aviso «No salió la comanda» es el de siempre. */
-    private suspend fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>) {
-        val config = try {
-            impresion.refreshConTope(venue)
-            impresion.savedConfig(venue)
-        } catch (_: Exception) { impresion.getCurrentConfig() }
+    private fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>, config: PrintConfig) {
         val enPapel = loQueSaleEnPapelAlAgregar(lineas.map { renglonDeCocinaDeRonda(TableOrderViewModel.PendingLine(it, course = null)) }, config)
         if (enPapel.isEmpty()) return
         comandas.despacharEnFondo(

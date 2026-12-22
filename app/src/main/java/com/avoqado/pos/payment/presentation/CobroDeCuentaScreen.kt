@@ -1281,7 +1281,7 @@ fun AccionesDeCuentaAbierta(
     val canjeEnDuda by viewModel.canjeEnDuda.collectAsState()
     val solicitudesPropias = solicitudesDeLaCuenta(solicitudes, viewModel.venueActual, order.id)
     val porTerminar = solicitudesPropias.any { it.porTerminar }
-    val elegible = seCobraDesdeLaCuenta(order, detalle, porTerminar, enLinea)
+    val elegible = seCobraDesdeLaCuenta(order, porTerminar, enLinea)
     var consultaPedida by remember(order.id) { mutableStateOf(false) }
     LaunchedEffect(order, solicitudesPropias) {
         consultaPedida = true

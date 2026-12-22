@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -147,12 +148,12 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
     val familia = familiaDe?.let { familias[it] }
     val lineaConNota = notaDe?.let { id -> estado.lineas.firstOrNull { it.id == id } }
 
-    val tocar: (Product) -> Unit = { if (it.hasModifiers) fichaDe = it.id else viewModel.tocar(it) }
+    val tocar: (Product) -> Unit = { if (estado.congelado) Unit else if (it.hasModifiers) fichaDe = it.id else viewModel.tocar(it) }
     val salir = { if (!estado.enviando) { if (estado.lineas.isEmpty()) viewModel.cerrar() else preguntaSalir = true } }
     // La pistola: un código de un solo producto entra directo; los demás se quedan escritos en el buscador, a la vista. Con una hoja encima
     // la CAJERA está eligiendo: se ignora, como en «Cambio».
     val alLeer by rememberUpdatedState<(CodigoLeido) -> Unit> { leido ->
-        if (!estado.enviando && ficha == null && familia == null && lineaConNota == null && !preguntaSalir) {
+        if (!estado.congelado && ficha == null && familia == null && lineaConNota == null && !preguntaSalir) {
             camara = false
             val lecturas = listOfNotNull(leido.texto, leido.lecturaUs)
             val hallados = lecturas.flatMap { vendibles.coincidenciasDeLaLectura(it) }.distinctBy { it.id }
@@ -185,7 +186,8 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
             Column(Modifier.fillMaxSize()) {
                 AvoqadoFullscreenHeader(title = TextosDeAgregar.BOTON, onNav = salir, navEnabled = !estado.enviando, showDivider = true)
                 val elegir = @Composable { modifier: Modifier ->
-                    Column(modifier) {
+                    // Con un envío en camino o en duda no se elige nada más, y se ve.
+                    Column(modifier.alpha(if (estado.congelado) 0.38f else 1f)) {
                         Row(Modifier.padding(horizontal = AvoqadoTheme.spacing.lg, vertical = AvoqadoTheme.spacing.sm), verticalAlignment = Alignment.CenterVertically) {
                             SearchPillField(
                                 query = busqueda,
@@ -194,9 +196,9 @@ private fun SelectorDeProductos(estado: AgregarProductosViewModel.Estado, enLine
                                 modifier = Modifier.weight(1f),
                                 textFieldModifier = Modifier.pistolaEnElCampo { enElCampo = it.texto to SystemClock.uptimeMillis(); alLeer(it) },
                             )
-                            IconButton(onClick = { camara = true }) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Escanear") }
+                            IconButton(onClick = { camara = true }, enabled = !estado.congelado) { Icon(Icons.Filled.QrCodeScanner, contentDescription = "Escanear") }
                         }
-                        Catalogo(busqueda, vendibles, conProductos, familias, cargando, onProducto = tocar, onFamilia = { familiaDe = it.groupId })
+                        Catalogo(busqueda, vendibles, conProductos, familias, cargando, onProducto = tocar, onFamilia = { if (!estado.congelado) familiaDe = it.groupId })
                     }
                 }
                 if (tableta) Row(Modifier.weight(1f)) {
@@ -280,7 +282,7 @@ private fun PanelDeLaCuenta(estado: AgregarProductosViewModel.Estado, enLinea: B
             item { Text("Por agregar", style = MaterialTheme.typography.labelLarge, color = gris) }
             if (estado.lineas.isEmpty()) item { Text("Toca o escanea un producto.", style = MaterialTheme.typography.bodyMedium, color = gris) }
             items(estado.lineas, key = { it.id }) { linea ->
-                RenglonPorAgregar(linea, activo = !estado.enviando, onCantidad = { viewModel.cambiarCantidad(linea.id, it) }, onNota = { onNota(linea.id) })
+                RenglonPorAgregar(linea, activo = !estado.congelado, onCantidad = { viewModel.cambiarCantidad(linea.id, it) }, onNota = { onNota(linea.id) })
             }
             item { HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant) }
             item { Text("Ya en la cuenta", style = MaterialTheme.typography.labelLarge, color = gris) }

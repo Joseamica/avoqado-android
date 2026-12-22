@@ -19,6 +19,7 @@ import com.avoqado.pos.payment.presentation.AgregarProductosViewModel.Agregado
 import com.avoqado.pos.payment.presentation.AgregarProductosViewModel.Estado
 import com.avoqado.pos.payment.presentation.BotonAgregarProductos
 import com.avoqado.pos.payment.presentation.TextosDeAgregar
+import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.pos.data.CodigoLeido
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -133,6 +134,21 @@ class AgregarProductosPantallaTest {
         rule.onNodeWithContentDescription("Cerrar").performClick()
         rule.onNodeWithText("¿Salir sin agregar?").assertDoesNotExist()
         verify(exactly = 0) { vm.cerrar() }
+    }
+
+    @Test fun `en duda no se elige nada mas - solo Agregar otra vez o salir`() {
+        estado.value = Estado(cuenta, listOf(linea), "k1", enDuda = PrintConfig(), aviso = TextosDeAgregar.EN_DUDA)
+        pintar()
+        for (que in listOf("Más Shampoo", "Quitar Shampoo")) rule.onNodeWithContentDescription(que).assertIsNotEnabled()
+        rule.onNodeWithText("Agregar nota").assertIsNotEnabled()
+        buscar("caf")
+        rule.onNodeWithText("Café").performClick()
+        rule.onNodeWithText("Nota del producto").assertDoesNotExist()
+        lecturas.tryEmit(CodigoLeido("750100")); rule.waitForIdle()
+        verify(exactly = 0) { vm.tocar(any()) }
+        rule.onNodeWithText("Agregar $250.00 a la cuenta").assertIsEnabled()
+        rule.onNodeWithContentDescription("Cerrar").performClick()
+        rule.onNodeWithText("¿Salir sin agregar?").assertExists()
     }
 
     @Test fun `se va la red con el selector abierto - lo dice, no se pierde lo elegido y al volver se puede agregar`() {

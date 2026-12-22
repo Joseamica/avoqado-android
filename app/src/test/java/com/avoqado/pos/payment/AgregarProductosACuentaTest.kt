@@ -137,12 +137,11 @@ class AgregarProductosACuentaTest {
     private val conAbono = Pedido(id = "o1", payments = listOf(PagoDelPedido(id = "pago-1", status = "COMPLETED")))
 
     @Test fun `Cobrar tambien cobra el resto de esa cuenta con un abono, y solo de esa`() {
-        assertFalse("como hoy: una venta partida sigue en la otra caja",
-            seCobraDesdeLaCuenta(conAbono, cuenta(acepta = null), porTerminar = false, enLinea = true))
-        assertTrue(seCobraDesdeLaCuenta(conAbono, cuenta(), porTerminar = false, enLinea = true))
-        assertFalse("sin red manda la copia", seCobraDesdeLaCuenta(conAbono, cuenta(), porTerminar = false, enLinea = false))
-        assertFalse("la lectura es de otra cuenta", seCobraDesdeLaCuenta(conAbono, cuenta().copy(id = "o2"), porTerminar = false, enLinea = true))
-        assertTrue("sin abonos, como siempre", seCobraDesdeLaCuenta(Pedido(id = "o1"), null, porTerminar = false, enLinea = true))
+        assertFalse("como hoy: una venta partida sigue en la otra caja", seCobraDesdeLaCuenta(conAbono, porTerminar = false, enLinea = true))
+        val deCita = conAbono.copy(aceptaProductos = true)
+        assertTrue(seCobraDesdeLaCuenta(deCita, porTerminar = false, enLinea = true))
+        assertFalse("sin red manda la copia", seCobraDesdeLaCuenta(deCita, porTerminar = false, enLinea = false))
+        assertTrue("sin abonos, como siempre", seCobraDesdeLaCuenta(Pedido(id = "o1"), porTerminar = false, enLinea = true))
     }
 
     // MARK: - Cocina: cada producto se prepara una vez
@@ -305,11 +304,40 @@ class AgregarProductosACuentaTest {
         assertEquals(llaveDe(0), llaveDe(1))
     }
 
-    @Test fun `P1 si cambia lo que va a agregar, lleva otra llave`() = runTest(reloj) {
-        contesta({ Result.failure(IOException()) }, { Result.success(UpdatedOrder("o1", 4)) })
+    @Test fun `P1 en duda no se toca lo elegido - si el envio de antes entro y otra caja la cobro, no se pide cobrarlo otra vez`() = runTest(reloj) {
+        contesta({ Result.failure(IOException("se cortó")) }, { Result.failure(chocoDeVersion) })
         alReleer { cuenta() }
         val m = vm().conShampoo()
         m.agregar(); advanceUntilIdle()
+        val enDuda = m.estado.value
+        val renglon = enDuda.lineas.single().id
+        m.ponerNota(renglon, null); m.cambiarCantidad(renglon, 2); m.cambiarCantidad(renglon, 0); m.tocar(shampoo)
+        m.agregarConOpciones(shampoo, 1, emptyList(), "sin prisa")
+        assertEquals("otra selección sería otro envío, y el de antes ya no se reconocería", enDuda, m.estado.value)
+        // El primero sí llegó y la otra caja cobró los $600.
+        alReleer { cuenta(version = 5, items = conLlave(llaveDe(0)), estado = "COMPLETED", pago = "PAID", acepta = false) }
+        m.agregar(); advanceUntilIdle()
+        assertEquals(llaveDe(0), llaveDe(1))
+        assertEquals("o1", m.agregado.value?.orderId)
+        assertNull("nunca «cóbralo en una venta nueva»", m.estado.value.cuenta)
+        verify(exactly = 1) { comandas.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test fun `en duda se puede salir`() = runTest(reloj) {
+        contesta({ Result.failure(IOException()) })
+        alReleer { cuenta() }
+        val m = vm().conShampoo()
+        m.agregar(); advanceUntilIdle()
+        m.cerrar()
+        assertNull(m.estado.value.cuenta)
+    }
+
+    @Test fun `P1 tras un no, se cambia lo elegido y lleva otra llave`() = runTest(reloj) {
+        contesta({ Result.failure(http(400, """{"message":"Ese producto ya no existe"}""")) }, { Result.success(UpdatedOrder("o1", 4)) })
+        alReleer { cuenta() }
+        val m = vm().conShampoo()
+        m.agregar(); advanceUntilIdle()
+        assertEquals("Ese producto ya no existe", m.estado.value.aviso)
         m.tocar(shampoo)
         assertNull("el aviso era de lo de antes", m.estado.value.aviso)
         m.agregar(); advanceUntilIdle()
@@ -368,6 +396,36 @@ class AgregarProductosACuentaTest {
         m.agregar(); advanceUntilIdle()
         verify(exactly = 0) { comandas.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertEquals("o1", m.agregado.value?.orderId)
+    }
+
+    private fun barra(pantalla: Boolean) =
+        PrintConfig(stations = listOf(estacion("barra", pantalla)), productOverrides = listOf(ProductOverride("p-shampoo", "barra")))
+
+    @Test fun `P1 el DUENO prende la pantalla con el envio en camino - sale en papel, la pantalla no ensena lo de antes`() = runTest(reloj) {
+        configDeCocina = barra(pantalla = false)
+        contesta({ configDeCocina = barra(pantalla = true); Result.success(UpdatedOrder("o1", 4)) })
+        val m = vm().conShampoo()
+        m.agregar(); advanceUntilIdle()
+        verify(exactly = 1) {
+            comandas.despacharEnFondo("v1", any(), match { it.single().configCongelada == barra(pantalla = false) }, "o1", any(), any(), any(), any())
+        }
+    }
+
+    @Test fun `P1 la prende mientras no se sabe si entro - el siguiente toque decide con lo de cuando salio`() = runTest(reloj) {
+        configDeCocina = barra(pantalla = false)
+        contesta({ Result.failure(IOException()) }, { Result.failure(chocoDeVersion) })
+        alReleer { cuenta() }
+        val m = vm().conShampoo()
+        m.agregar(); advanceUntilIdle()
+        configDeCocina = barra(pantalla = true)
+        alReleer { cuenta(version = 4, items = conLlave(llaveDe(0))) }
+        m.agregar(); advanceUntilIdle()
+        verify(exactly = 1) { comandas.despacharEnFondo("v1", any(), any(), "o1", any(), any(), any(), any()) }
+    }
+
+    @Test fun `al abrir se ponen al dia las estaciones`() = runTest(reloj) {
+        vm().abrir(cuenta()); advanceUntilIdle()
+        coVerify(exactly = 1) { impresion.refreshConTope("v1", any()) }
     }
 
     @Test fun `la hoja que nadie puede reimprimir se avisa, y sin cocina no se dice nada`() = runTest(reloj) {
