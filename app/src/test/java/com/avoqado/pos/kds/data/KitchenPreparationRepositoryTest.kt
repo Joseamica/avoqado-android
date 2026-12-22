@@ -257,6 +257,23 @@ class KitchenPreparationRepositoryTest {
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["action"]?.toString() == "\"START\"" && it["origen"] == null }, any(), false, null, any(), "staff-a") }
     }
 
+    /** hz:9a3fa1e1:D2: con el servicio de verdad; lo guardado junto con la acción es lo que se imprime después, también al reintentar. */
+    @Test fun `la liberacion se guarda con la mesa del momento del toque`() = runTest {
+        repository()
+        val configs = mockk<com.avoqado.pos.printing.routing.PrintConfigRepository>()
+        coEvery { configs.savedConfig("v1") } returns com.avoqado.pos.printing.routing.PrintConfig()
+        val transporte = mockk<com.avoqado.pos.core.data.lan.TransporteLan>(relaxed = true); every { transporte.deviceId } returns "d1"
+        val entrega = PreparationDeliveryService(mockk(relaxed = true), storage, transporte, mockk(), configs, mockk(), roles)
+        val repo = KitchenPreparationRepository(storage, mockk(), cache, intents, outbox, roles, delivery = entrega)
+        repo.restoreCapabilities("v1")
+        repo.act("v1", listOf(line.copy(preparation = PreparationCounts(HELD = 1))), PreparationAction.RELEASE, 1, etiqueta = "Mesa M4")
+        val guardado = io.mockk.slot<List<CachedPayloadEntity>>()
+        coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", any(), any(), false, null, capture(guardado), "staff-a") }
+        val job = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString<com.avoqado.pos.kds.domain.PreparationDeliveryJob>(
+            guardado.captured.single { ":delivery:" in it.cacheKey }.json)
+        assertEquals("Mesa M4 · LIBERAR · Productos", job.paper!!.orderType)
+    }
+
     @Test fun `expired session retains confirmed capability without calling it offline`() = runTest {
         val repo = repository()
         every { call.execute() } answers {

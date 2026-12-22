@@ -191,6 +191,16 @@ class PreparationPeerProgressTest {
     }
 
 
+    /** hz:9a3fa1e1:D2: decía «LIBERAR · Postres» sin mesa y cocina tenía que buscar la comanda por folio. */
+    @Test fun `la hoja de liberar y la de urgente dicen la mesa, y sin saberla quedan como antes`() {
+        val config = com.avoqado.pos.printing.routing.PrintConfig()
+        fun tipo(accion: PreparationAction, etiqueta: String?) = preparationDeliveryJob("v1", "staff1", "d1", "a1", listOf(row), accion,
+            1, null, null, config, etiqueta = etiqueta).paper!!.orderType
+        assertEquals("Mesa M4 · LIBERAR · Con el postre", tipo(PreparationAction.RELEASE, "Mesa M4"))
+        assertEquals("Juan · URGENTE · Con el postre", tipo(PreparationAction.URGENT, "Juan"))
+        for (sinSaberla in listOf(null, " ")) assertEquals("LIBERAR · Con el postre", tipo(PreparationAction.RELEASE, sinSaberla))
+    }
+
     @Test fun `D17 la cocina que libera desde su pantalla no manda el papel LIBERAR, la caja si`() {
         val config = com.avoqado.pos.printing.routing.PrintConfig()
         val caja = preparationDeliveryJob("v1", "staff1", "d1", "a1", listOf(row), PreparationAction.RELEASE, 1, null, null, config)
