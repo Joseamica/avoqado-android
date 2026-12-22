@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -21,7 +22,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
@@ -79,11 +79,11 @@ fun CloseDrawerSheet(
      */
     actividadDeOtrosAparatos: List<String> = emptyList(),
 ) {
-    var amountText by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var noteText by rememberSaveable { mutableStateOf("") }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
-    var conFondo by remember { mutableStateOf(preferencias.prendido) }
-    var fondoText by remember { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${(it % 100).toString().padStart(2, '0')}" }.orEmpty()) }
+    var conFondo by rememberSaveable { mutableStateOf(preferencias.prendido) }
+    var fondoText by rememberSaveable { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${(it % 100).toString().padStart(2, '0')}" }.orEmpty()) }
 
     // P2 Codex: `toInt()` TRUNCA — $128.14 → 12813.999… → $128.13 y un centavo de faltante inventado. iOS redondea.
     val actualCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt()
@@ -103,7 +103,7 @@ fun CloseDrawerSheet(
 
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = estadoDeHojaDeCaja(),
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(

@@ -26,6 +26,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
     val cuenta by viewModel.cuenta.collectAsState()
     val pagos by viewModel.pagosPorDevolver.collectAsState()
     val aviso by viewModel.aviso.collectAsState()
+    val avisoDeVentana by viewModel.avisoDeVentana.collectAsState()
     val ocupado by viewModel.ocupado.collectAsState()
     val conectado by viewModel.conectado.collectAsState()
     val servidor by viewModel.servidor.collectAsState()
@@ -62,8 +63,6 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
         if (viewModel.muestraCancelar) TextButton(enabled=!ocupado && conectado && servidor,onClick={
             viewModel.abrirDialogo();dialogo=false;comprobado=false
         }) { Text(TextosDeTarjetas.CANCELAR_VENTA) }
-        // Permisos 4e-3 (hz:1c2e2347:D7): en curso y sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
-        val sinFecha=viewModel.muestraLiberar && cuenta?.cancel?.desde == null
         if (viewModel.muestraLiberar) {
             pagos.forEach { pago ->
                 TextButton(enabled=!ocupado && conectado && servidor && viewModel.roles.canIssueRefund,onClick={
@@ -71,25 +70,32 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
                 }) { Text("Reembolsar completo · ${pago.methodDescription} · ${formatMoney(pago.remainingRefundable)}") }
             }
             if (!viewModel.roles.canIssueRefund) Text("No tienes permiso para reembolsar. Pídeselo a tu gerente.")
-            TextButton(enabled=!ocupado && conectado && servidor && !sinFecha,onClick={
+            // Permisos 4e-3 (hz:1c2e2347:D7): sin su fecha (la relectura falló) no se sabe cuál se liberaría: antes se consulta.
+            TextButton(enabled=!ocupado && conectado && servidor && cuenta?.cancel?.desde != null,onClick={
                 viewModel.abrirDialogo(liberar=true);dialogo=true;comprobado=false
             }) { Text(TextosDeTarjetas.LIBERAR) }
         }
-        if (mostrarReconsultaDeTarjetas(aviso ?: cuenta?.cancel?.message, conectado, servidor) || sinFecha && conectado && servidor) TextButton(enabled=!ocupado && conectado && servidor,onClick={releer(false)}) { Text(TextosDeTarjetas.VOLVER_A_CONSULTAR_CUENTA) }
+        if (mostrarReconsultaDeTarjetas(aviso ?: cuenta?.cancel?.message, conectado, servidor)) TextButton(enabled=!ocupado && conectado && servidor,onClick={releer(false)}) { Text(TextosDeTarjetas.VOLVER_A_CONSULTAR_CUENTA) }
         HorizontalDivider()
     }
     dialogo?.let { liberar ->
         val titulo=if (liberar) TextosDeTarjetas.LIBERAR else TextosDeTarjetas.CANCELAR_VENTA
         val seOfrece=if (liberar) viewModel.muestraLiberar else viewModel.muestraCancelar
-        AvoqadoDialog(title=titulo,onDismiss={dialogo=null;viewModel.cerrarDialogo()},actionButton={
+        AvoqadoDialog(title=titulo,onDismiss={
+            dialogo=null
+            // Permisos 4e-3 (hz:1c2e2347:D7): si de ella salió algo, la cuenta se relee; con ella, la venta también se vuelve a leer.
+            viewModel.cerrarDialogo()?.let { lectura -> scope.launch { lectura.join();if (vigente()) onActualizada() } }
+        },actionButton={
             PrimaryButton(text=titulo,enabled=!ocupado && conectado && servidor && seOfrece && (!liberar || comprobado),onClick={
                 scope.launch {
                     (if (liberar) viewModel.liberar(comprobado) else viewModel.confirmarCancelacion())?.join() ?: return@launch
                     if (!vigente()) return@launch
                     // Permisos 4e-3 (hz:1c2e2347:D7): la ventana es de UNA cancelación: se cierra cuando ésa terminó, se hiciera o cambiara.
                     if (viewModel.ventanaTerminada) {
+                        // Sólo si la de cancelar sigue abierta (`false`): quien la cerró pudo abrir otra («Cambiar destino») y la hoja le
+                        // caería encima. La página trae su botón.
+                        if (dialogo == false && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
                         dialogo=null;comprobado=false;viewModel.cerrarDialogo();onActualizada()
-                        if (!liberar && viewModel.roles.canIssueRefund) devolucion=viewModel.pagosPorDevolver.value.firstOrNull()
                     }
                 }
             })
@@ -99,7 +105,7 @@ internal fun GestionDeCuentaDeTarjetas(orderId: String, onActualizada: () -> Uni
                     Checkbox(checked=comprobado,enabled=!ocupado,onCheckedChange={comprobado=it})
                     Text(TextosDeTarjetas.COMPROBE_NO_DEVUELTO)
                 } else viewModel.confirmacion?.let { Text(it) }
-                if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED) else aviso?.let {Text(it)}
+                if (!conectado || !servidor) Text(TextosDeTarjetas.SIN_RED) else avisoDeVentana?.let {Text(it)}
                 if (ocupado) AvoqadoBrandLoader()
             }
         }

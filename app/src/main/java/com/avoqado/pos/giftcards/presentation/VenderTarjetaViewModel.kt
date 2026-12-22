@@ -47,11 +47,14 @@ import javax.inject.Inject
 
     sealed interface Estado {
         data object Editando : Estado
+        /** Permisos 4e-3 (hz:1c2e2347:D7): el gerente teclea su PIN. Todavía no ha salido nada, pero el formulario y otro toque esperan. */
+        data object Autorizando : Estado
         data object Enviando : Estado
         data class Error(val texto: String) : Estado
         /** vc-r5 #4: el cobro de la cuenta usa la caja que el aparato tenga AL COBRAR, como Square: la venta no guarda la suya. */
         data class Cobro(val orderId: String) : Estado
         data class ResultadoPendiente(val orderId: String) : Estado
+        val enCurso: Boolean get() = this == Autorizando || this == Enviando
     }
     private val valor = MutableStateFlow<Estado>(Estado.Editando)
     val estado = valor.asStateFlow()
@@ -68,7 +71,9 @@ import javax.inject.Inject
         private set
     private var venue: String? = null
     private var ajustes: AjustesDeTarjetas? = null
-    val bloqueado: Boolean get() = valor.value == Estado.Enviando || pendiente() != null
+    val bloqueado: Boolean get() = valor.value.enCurso || pendiente() != null
+    /** Ya salió o quedó guardada. Mientras el gerente teclea no ha salido nada: el formulario se sigue viendo y no hay qué reintentar. */
+    val reintenta: Boolean get() = bloqueado && valor.value != Estado.Autorizando
     private fun pendiente() = venue?.let { v -> store.delNegocio(v).firstOrNull { it.llave == llave } }
     fun alAbrir(venueId: String, ajustes: AjustesDeTarjetas) {
         if (venue != null) return
@@ -81,7 +86,7 @@ import javax.inject.Inject
         valor.value = Estado.Editando
     }
     fun reanudar(llave: String): Boolean {
-        if (valor.value == Estado.Enviando) return false
+        if (valor.value.enCurso) return false
         val v = venue ?: return false
         if (store.delNegocio(v).none { it.llave == llave && it.tipo == "GIFT_CARD_SALE" }) return false
         this.llave = llave
@@ -103,7 +108,7 @@ import javax.inject.Inject
     internal suspend fun cobrarDesdePantalla() = viewModelScope.async(start = CoroutineStart.UNDISPATCHED) { cobrar() }.await()
 
     suspend fun cobrar() {
-        if (valor.value == Estado.Enviando) return
+        if (valor.value.enCurso) return
         val v = venue ?: return
         if (almacen.venueId != v || !red.isConnected.value || !red.isServerReachable.value) {
             valor.value = Estado.Error(TextosDeTarjetas.SIN_RED); return
@@ -131,10 +136,9 @@ import javax.inject.Inject
                 }
                 return
             }
-            // Permisos 4e-3 (hz:1c2e2347:D7): el formulario y el segundo toque esperan también mientras el gerente teclea su PIN.
-            valor.value = Estado.Enviando
             val sello = pin.sello()
             val s = previa ?: run {
+                valor.value = Estado.Autorizando
                 val autor = almacen.userId
                 if (autor.isNullOrBlank()) { valor.value = Estado.Error(TextosDeTarjetas.SIN_PERMISO_VENDER); return }
                 val nombre = listOfNotNull(almacen.userFirstName, almacen.userLastName).joinToString(" ").trim()
@@ -157,6 +161,7 @@ import javax.inject.Inject
                     if (!store.guardar(it)) { valor.value = Estado.Error(TextosDeTarjetas.NO_SE_PUDO_GUARDAR); return }
                 }
             }
+            valor.value = Estado.Enviando
             // Una venta con PIN, nueva o guardada, sale con la sesión de quien toca o no sale.
             val conPin = autorizacionDelCuerpo(s.cuerpo) != null
             val r = repo.vender(v, s.cuerpo, sello.takeIf { conPin })
@@ -180,7 +185,8 @@ import javax.inject.Inject
                     if (r.fallo.code == "AUTORIZACION_NO_SIRVE" && s.iniciadoPor != almacen.userId) {
                         valor.value = Estado.Error(TextosDeTarjetas.ventaDeOtraPersona(s.iniciadoPorNombre)); return
                     }
-                    if (r.fallo.http != 401) store.quitar(llave)
+                    // El 401 y el 429 frenan antes de procesar: la venta se queda guardada, con su PIN.
+                    if (r.fallo.http !in setOf(401, 429)) store.quitar(llave)
                     val texto = when {
                         r.fallo.http == 401 -> TextosDeTarjetas.SIN_RED
                         r.fallo.http == 403 && r.fallo.code == null -> TextosDeTarjetas.SIN_PERMISO_VENDER

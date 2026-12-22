@@ -72,6 +72,30 @@ fun avisoDeCambioDePrecio(cambios: List<CambioDePrecio>, totalNuevoCents: Int? =
 }
 
 /**
+ * El precio que mostró la caja de cada extra del renglón, por unidad: uno por extra aunque se elija varias veces. Si sus veces traen
+ * precios distintos (el catálogo se refrescó con la ficha abierta) ese extra no se manda: el SERVIDOR sólo sabe un precio por extra.
+ */
+fun CartItem.preciosDeExtrasQueVioElCliente(): Map<String, Int> =
+    selectedModifiers.filter { it.modifierId.isNotBlank() }.groupBy({ it.modifierId }, { it.priceInCents })
+        .mapNotNull { (id, precios) -> precios.distinct().singleOrNull()?.let { id to it } }.toMap()
+
+/**
+ * Fusión de dos `catalogAt` (ISO 8601; `a` = la que YA tenía la línea). Una válida le gana a nula o ilegible; entre dos
+ * válidas, la más nueva (como `Instant`); si ninguna es válida se queda la que había (`a`), nunca la nueva. Espejo de iOS.
+ */
+fun catalogAtMasNueva(a: String?, b: String?): String? {
+    val ia = a?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    val ib = b?.let { runCatching { java.time.Instant.parse(it) }.getOrNull() }
+    return when {
+        ia == null && ib == null -> a
+        ia == null -> b
+        ib == null -> a
+        ib.isAfter(ia) -> b
+        else -> a
+    }
+}
+
+/**
  * Junta las correcciones de UNA venta (p. ej. un 409 y luego el 201 del reintento): una entrada por `externalId` y extra, con el ÚLTIMO
  * precio cobrado y el PRIMER precio mostrado —el que vio el cajero; el intermedio nunca lo vio—. Los cambios sin `externalId`
  * no se correlacionan y se suman tal cual. Igual que `acumular` de iOS.

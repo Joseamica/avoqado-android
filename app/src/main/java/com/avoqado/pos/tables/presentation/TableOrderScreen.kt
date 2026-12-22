@@ -263,6 +263,7 @@ fun TableOrderScreen(
     val hideSent by viewModel.hideSent.collectAsState()
     val isSending by viewModel.isSending.collectAsState()
     val actionMessage by viewModel.actionMessage.collectAsState()
+    val avisoDePrecio by viewModel.avisoDePrecio.collectAsState()
     val loyalty by viewModel.loyalty.collectAsState()
     val loyaltyFallo by viewModel.loyaltyFallo.collectAsState()
     // El canje es sólo en línea: hace falta red Y que el servidor conteste (WiFi sin internet deja `isConnected` en true). Es lo
@@ -981,6 +982,17 @@ fun TableOrderScreen(
                 }
             }
         }
+        // El mismo aviso que en Cobrar. Aquí nadie está pagando y llega solo, a veces a media captura: se quita en 5 s y no le quita la
+        // pistola a la cuenta. Espera a que se vaya el otro.
+        if (!showPayment && actionMessage == null) avisoDePrecio?.let { aviso ->
+            com.avoqado.pos.designsystem.components.AvoqadoWarningToast(
+                message = com.avoqado.pos.pos.data.model.TITULO_AVISO_DE_PRECIO,
+                subtitle = aviso,
+                onDismiss = { viewModel.descartarAvisoDePrecio() },
+                durationMs = 5_000L,
+                pasajero = true,
+            )
+        }
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
         orderId = active.orderId, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
@@ -1121,7 +1133,9 @@ fun TableOrderScreen(
                 // Estos tres tapan toda la pantalla sin ser ventana: `ventanasAbiertas` no los cuenta.
                 panelEncima = showPreparation || showUrgentPreparation || showCustomerPicker,
                 ventanasAbiertas = com.avoqado.pos.bloqueo.PantallaDelPos.ventanasAbiertas.value -
-                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet, avisoPasajero = actionMessage != null),
+                    // El del precio espera a que se vaya el otro: nunca hay más de uno.
+                    ventanasQueNoFrenan(fichaAbierta = selectedProduct != null, isTablet = isTablet,
+                        avisoPasajero = actionMessage != null || avisoDePrecio != null),
             )
         ) alEscanearLectura(leido.texto, leido.lecturaUs)
     }
@@ -3587,7 +3601,8 @@ private fun OrderDiscountsDialog(
                         Column(modifier = Modifier.weight(1f)) {
                             Text(d.name, style = MaterialTheme.typography.bodyMedium)
                             Text(
-                                if (d.type == "PERCENTAGE") "${d.value.toInt()}%" else centsDisplay(kotlin.math.round(d.value * 100).toInt()),
+                                // D14 (hz:a3cf9914:D14): una cortesía dice «toda la cuenta», no su `value` guardado como pesos.
+                                d.valorEnDisponibles,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

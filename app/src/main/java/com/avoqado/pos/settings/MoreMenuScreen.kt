@@ -189,7 +189,7 @@ fun MoreMenuScreen(
     // null = "Pedidos" normal, sin tocar filtro. Con valor: Cierre del día
     // → "Cuentas abiertas" abre la lista YA filtrada a abiertas.
     var ordersInitialStatusFilter by remember { mutableStateOf<String?>(null) }
-    var showCashDrawer by remember { mutableStateOf(false) }
+    var showCashDrawer by rememberSaveable { mutableStateOf(false) }
     var showEndOfDay by remember { mutableStateOf(false) }
     var showEstimates by remember { mutableStateOf(false) }
     var showSupport by remember { mutableStateOf(false) }
@@ -1073,7 +1073,9 @@ fun MoreMenuScreen(
         }
     }
 
-    // Cash Drawer Fullscreen Overlay
+    // Cash Drawer Fullscreen Overlay. El permiso también aquí: al restaurar la pestaña o girar no hay toque que lo revise.
+    // Se apaga la bandera (no sólo se esconde): con ella prendida el menú se queda sin teclado.
+    if (showCashDrawer && !viewModel.puedeOperarCajon) showCashDrawer = false
     if (showCashDrawer) {
         val overlayInteraction = remember { MutableInteractionSource() }
         BoxWithConstraints(
