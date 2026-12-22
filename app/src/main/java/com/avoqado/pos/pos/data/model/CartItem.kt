@@ -209,7 +209,7 @@ data class CartItem(
      * `quantity = 1` y la cocina leía «×1» sin saber cuánto servir. Mismo texto que `nombreEnCocina` del servidor.
      */
     val nombreEnCocina: String
-        get() = weightKg?.let { "$name (${formatWeightKg(it)} kg)" } ?: name
+        get() = nombreConPeso(name, weightKg)
 
     /** Línea nacida de una promoción: no se edita suelta y se quita con sus hermanas. */
     val isPromotionLine: Boolean

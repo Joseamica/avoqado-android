@@ -162,6 +162,16 @@ class KitchenDeliveryPolicyTest {
     }
 
     @Test
+    fun `P1 juntar sin notas no junta dos pesadas distintas del mismo producto (hz a9657299 D1)`() {
+        val lineas = listOf("0.850", "0.500", "0.850").mapIndexed { i, kg -> ConsolidatedLine("Arrachera ($kg kg)", 1, listOf("Salsa\nNota: $i"), null, listOf("r$i")) }
+        val juntas = KitchenDeliveryPolicy.juntarSinNotas(lineas, mapOf("r0" to "arrachera", "r1" to "arrachera", "r2" to "arrachera"))
+        assertEquals(listOf(2 to "Arrachera (0.850 kg)", 1 to "Arrachera (0.500 kg)"), juntas.map { it.quantity to it.productName })
+        // Sin peso, como siempre: el producto manda, no su nombre (cambiaron «Taco» por «Taco al pastor» a media cuenta).
+        val renombrado = listOf("Taco", "Taco al pastor").mapIndexed { i, n -> ConsolidatedLine(n, 1, emptyList(), null, listOf("t$i")) }
+        assertEquals(listOf(2 to "Taco"), KitchenDeliveryPolicy.juntarSinNotas(renombrado, mapOf("t0" to "taco", "t1" to "taco")).map { it.quantity to it.productName })
+    }
+
+    @Test
     fun `P1 H4 - estacion sin impresora y SIN pantalla imprime como hoy`() {
         val r = KitchenDeliveryPolicy.decidir(listOf(plan("st_postres")), config(cocina, postresSinNada), acusadas = emptySet())
         assertEquals(listOf("st_postres"), r.aImprimir.map { it.stationId })

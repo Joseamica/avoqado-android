@@ -6,6 +6,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -54,6 +55,15 @@ class ClienteDeComandasTest {
     fun `P1 un acuse de otro folio o la respuesta de una app vieja NO es acuse`() = runBlocking {
         assertFalse(ClienteDeComandas().entregar(servidor { KdsLanProtocol.encode(KdsLanProtocol.acuse("sale:ext-2:st_barra")) }, mensaje))
         assertFalse(ClienteDeComandas().entregar(servidor { LeaseProtocol.encode(LeaseResponse(status = LeaseProtocol.STATUS_ERROR, message = "Operación desconocida: comanda")) }, mensaje))
+    }
+
+    /** hz:74e85c6b:D2: con un «no» la caja sigue con la siguiente comanda; con un silencio deja en paz a esa estación. */
+    @Test
+    fun `P1 ofrecer distingue el acuse, el no y el silencio`() = runBlocking {
+        assertEquals(RespuestaDePantalla.ACUSE,
+            ClienteDeComandas().ofrecer(servidor { KdsLanProtocol.encode(KdsLanProtocol.acuse("sale:ext-1:st_barra")) }, mensaje))
+        assertEquals(RespuestaDePantalla.RECHAZO, ClienteDeComandas().ofrecer(servidor { KdsLanProtocol.encode(KdsLanProtocol.rechazo("no")) }, mensaje))
+        assertEquals(RespuestaDePantalla.SILENCIO, ClienteDeComandas().ofrecer(servidor { null }, mensaje))
     }
 
     @Test

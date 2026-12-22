@@ -91,4 +91,46 @@ class LecturaVigenteTest {
             ScaleConnectionState.Problem("Rhino", "sin cable"),
         ).forEach { assertSame(it, it.vigente(null, t + 60_000)) }
     }
+
+    // hz:a9657299:D1: la fila de «Repetir»; la pieza anterior sigue en el plato cuando se abre la ventana siguiente.
+
+    @Test
+    fun `la pieza que se acaba de agregar no se ofrece otra vez mientras siga en el plato`() {
+        val plato = PlatoPorCambiar(0.85)
+        listOf(0L, 250L, 1_750L, 3_600L).forEach { assertEquals(ScaleConnectionState.Ready("Rhino"), plato.filtra(estable(t + it, "0.850"))) }
+        // auditoría r2: la Rhino brinca hasta 5 g con la pieza quieta, y un golpe a la mesa la vuelve inestable un instante
+        assertEquals(ScaleConnectionState.Ready("Rhino"), plato.filtra(estable(t + 3_700, "0.852")))
+        assertEquals(ScaleConnectionState.Ready("Rhino"), plato.filtra(ScaleConnectionState.Unstable("Rhino", lectura(t + 3_750, "0.850"))))
+        assertEquals(ScaleConnectionState.Ready("Rhino"), plato.filtra(estable(t + 3_800, "0.845")))
+        val otra = estable(t + 3_850, "0.500")
+        assertSame("la siguiente sí", otra, plato.filtra(otra))
+    }
+
+    @Test
+    fun `una pieza que pesa lo mismo se ofrece si el plato se movio o se quedo vacio`() {
+        val movido = PlatoPorCambiar(0.85)
+        movido.filtra(estable(t, "0.850"))
+        movido.filtra(ScaleConnectionState.Unstable("Rhino", lectura(t + 250, "0.410")))
+        val igual = estable(t + 500, "0.850")
+        assertSame(igual, movido.filtra(igual))
+
+        val vacio = PlatoPorCambiar(0.85) // el plato vacío no manda tramas: sólo se nota el hueco
+        vacio.filtra(estable(t, "0.850"))
+        val despues = estable(t + DEFAULT_SCALE_READING_MAX_AGE_MILLIS + 1, "0.850")
+        assertSame(despues, vacio.filtra(despues))
+    }
+
+    /** Auditoría r2: girar la tableta reconecta la báscula; la primera trama después sigue siendo la pieza anterior. */
+    @Test
+    fun `reconectar la bascula no suelta la pieza anterior`() {
+        val plato = PlatoPorCambiar(0.85)
+        listOf(ScaleConnectionState.NotConfigured, ScaleConnectionState.Connecting("Rhino"), ScaleConnectionState.Ready("Rhino")).forEach { assertSame(it, plato.filtra(it)) }
+        assertEquals(ScaleConnectionState.Ready("Rhino"), plato.filtra(estable(t, "0.850")))
+    }
+
+    @Test
+    fun `sin una pesada anterior no espera nada`() {
+        val estado = estable(t, "0.850")
+        assertSame(estado, PlatoPorCambiar(null).filtra(estado))
+    }
 }
