@@ -23,12 +23,10 @@ import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
 import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
-import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
-import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
-import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.RenglonGuardado
 import com.avoqado.pos.tables.data.RondaConLlave
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.buildTableRoundRequests
@@ -138,20 +136,13 @@ internal fun motivoDelNo(error: Throwable): String? {
 }
 
 /**
- * Lo que sale en papel al agregar: lo de las estaciones sin pantalla. Lo de una estación con pantalla (y lo que no tiene estación, si el
- * negocio usa pantallas: el SERVIDOR lo pone en todas) aparece ahí al cobrar, como en cualquier venta sin mesa; en papel ahora, se haría dos veces.
+ * Lo que sale en papel al agregar: lo que el SERVIDOR selló al guardarlo. Lo que dejó sin sello aparece en la pantalla de cocina al cobrar (o
+ * no lleva comanda). Lo decide él una vez y queda en el renglón, así que se sabe igual por la respuesta que leyendo la cuenta.
  */
-internal fun loQueSaleEnPapelAlAgregar(items: List<RoutableItem>, config: PrintConfig): List<RoutableItem> {
-    val planes = PrintRoutingMapper.rutear(items, config, omitirSinComanda = true).plans
-    val usaPantallas = config.stations.any { it.active && it.hasKitchenDisplay }
-    val enPantalla = KitchenDeliveryPolicy.planesConPantalla(planes, config) + planes.filter { usaPantallas && it.stationId == null }
-    val deOtraHora = enPantalla.flatMap { plan -> plan.lines.flatMap { it.orderItemIds } }.toSet()
-    return items.filter { it.orderItemId !in deOtraHora }
+internal fun loQueSaleEnPapelAlAgregar(items: List<RoutableItem>, guardados: List<RenglonGuardado>): List<RoutableItem> {
+    val alCobrar = guardados.filter { it.sentToKitchenAt == null }.mapNotNull { it.externalId }.toSet()
+    return items.filter { it.externalId !in alCobrar }
 }
-
-/** Las pantallas que dijo el SERVIDOR sobre las que la caja recordaba; null = no lo dijo. */
-private fun PrintConfig.conPantallas(ids: List<String>?): PrintConfig =
-    if (ids == null) this else copy(stations = stations.map { it.copy(hasKitchenDisplay = it.id in ids) })
 
 // MARK: - El selector
 
@@ -173,13 +164,13 @@ class AgregarProductosViewModel @Inject constructor(
         val llave: String = "",
         val enviando: Boolean = false,
         /**
-         * Con un envío que no se sabe si entró, las estaciones con que salió; null = sin duda. Mientras tanto lo elegido no se toca: otra
-         * selección sería otro envío, y el de antes ya no se reconocería aunque hubiera entrado (se pediría cobrarlo dos veces).
+         * Con un envío que no se sabe si entró. Mientras tanto lo elegido no se toca: otra selección sería otro
+         * envío, y el de antes ya no se reconocería aunque hubiera entrado (se pediría cobrarlo dos veces).
          */
-        val enDuda: PrintConfig? = null,
+        val enDuda: Boolean = false,
         val aviso: String? = null,
     ) {
-        val congelado: Boolean get() = enviando || enDuda != null
+        val congelado: Boolean get() = enviando || enDuda
         val totalCents: Int get() = lineas.sumOf { it.totalPrice }
         val puedeAgregar: Boolean get() = cuenta?.aceptaProductos == true && cuenta.version != null && lineas.isNotEmpty()
     }
@@ -270,21 +261,18 @@ class AgregarProductosViewModel @Inject constructor(
         viewModelScope.launch { withContext(NonCancellable) { enviar(venue, vista, antes.lineas, antes.llave, antes.enDuda) } }
     }
 
-    private suspend fun enviar(venue: String, vista: OrderDetail, lineas: List<CartItem>, llave: String, deCuandoSalio: PrintConfig?) {
-        // Papel o pantalla lo dice el SERVIDOR al contestar. Si su respuesta se pierde, lo que la caja sabía ANTES de mandar: una pantalla que el
-        // dueño prenda con esto en camino sólo enseña lo que llegue desde entonces, y no saldría en ninguna de las dos.
-        val config = deCuandoSalio ?: try { impresion.savedConfig(venue) } catch (_: Exception) { impresion.getCurrentConfig() }
+    private suspend fun enviar(venue: String, vista: OrderDetail, lineas: List<CartItem>, llave: String, habiaDuda: Boolean) {
         val pedido = RondaConLlave.conLlaves(buildTableRoundRequests(lineas), llave)
         val respuesta = withTimeoutOrNull(TOPE_DEL_ENVIO_MS) { repository.addRound(venue, vista.id, pedido, vista.version ?: 0) }
             ?: Result.failure(SocketTimeoutException("Sin respuesta en $TOPE_DEL_ENVIO_MS ms"))
         val leida = if (respuesta.isSuccess) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, vista.id) }
-        val desenlace = respuesta.exceptionOrNull()?.let { desenlaceDelEnvio(vista, llave, motivoDelNo(it), leida, habiaDuda = deCuandoSalio != null) } ?: DesenlaceDelEnvio.Agregado
+        val desenlace = respuesta.exceptionOrNull()?.let { desenlaceDelEnvio(vista, llave, motivoDelNo(it), leida, habiaDuda) } ?: DesenlaceDelEnvio.Agregado
         // Si entró otra persona, el selector ya se cerró y a ella no se le dice nada.
         val sigueAqui = _estado.value.let { it.enviando && it.llave == llave }
         if (sigueAqui) {
             _estado.value = if (desenlace == DesenlaceDelEnvio.Agregado) Estado() else _estado.value.copy(
                 enviando = false,
-                enDuda = config.takeIf { desenlace == DesenlaceDelEnvio.EnDuda },
+                enDuda = desenlace == DesenlaceDelEnvio.EnDuda,
                 // Lo que se vuelve a leer es lo que la CAJERA tiene a la vista: su siguiente toque ya va con esa versión.
                 cuenta = leida ?: vista,
                 aviso = when (desenlace) {
@@ -297,13 +285,20 @@ class AgregarProductosViewModel @Inject constructor(
         if (desenlace != DesenlaceDelEnvio.Agregado) return
         if (sigueAqui) _agregado.value =
             Agregado(vista.id, respuesta.getOrNull()?.priceChanges?.takeIf { it.isNotEmpty() }?.let { avisoDeCambioDePrecio(it) })
-        imprimir(venue, vista, lineas, config.conPantallas(respuesta.getOrNull()?.estacionesConPantalla))
+        val guardados = respuesta.getOrNull()?.items ?: leida?.items.orEmpty().map { RenglonGuardado(it.externalId, it.sentToKitchenAt) }
+        imprimir(venue, vista, lineas, llave, guardados)
     }
 
     /** Sólo cuando ya consta que entró. Lo lleva el despachador, con sus reintentos y su hoja en disco: el aviso «No salió la comanda» es el de siempre. */
-    private fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>, config: PrintConfig) {
-        val enPapel = loQueSaleEnPapelAlAgregar(lineas.map { renglonDeCocinaDeRonda(TableOrderViewModel.PendingLine(it, course = null)) }, config)
+    private suspend fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>, llave: String, guardados: List<RenglonGuardado>) {
+        val enPapel = loQueSaleEnPapelAlAgregar(
+            lineas.mapIndexed { i, linea ->
+                renglonDeCocinaDeRonda(TableOrderViewModel.PendingLine(linea, course = null, externalId = RondaConLlave.llave(llave, i)))
+            },
+            guardados,
+        )
         if (enPapel.isEmpty()) return
+        val config = try { impresion.savedConfig(venue) } catch (_: Exception) { impresion.getCurrentConfig() }
         comandas.despacharEnFondo(
             venueId = venue,
             orderNumber = cuenta.orderNumber.ifBlank { cuenta.id.takeLast(4) },

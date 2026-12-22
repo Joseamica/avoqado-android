@@ -19,7 +19,6 @@ import com.avoqado.pos.payment.presentation.AgregarProductosViewModel.Agregado
 import com.avoqado.pos.payment.presentation.AgregarProductosViewModel.Estado
 import com.avoqado.pos.payment.presentation.BotonAgregarProductos
 import com.avoqado.pos.payment.presentation.TextosDeAgregar
-import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.pos.data.CodigoLeido
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
@@ -137,7 +136,7 @@ class AgregarProductosPantallaTest {
     }
 
     @Test fun `en duda no se elige nada mas - solo Agregar otra vez o salir`() {
-        estado.value = Estado(cuenta, listOf(linea), "k1", enDuda = PrintConfig(), aviso = TextosDeAgregar.EN_DUDA)
+        estado.value = Estado(cuenta, listOf(linea), "k1", enDuda = true, aviso = TextosDeAgregar.EN_DUDA)
         pintar()
         for (que in listOf("Más Shampoo", "Quitar Shampoo")) rule.onNodeWithContentDescription(que).assertIsNotEnabled()
         rule.onNodeWithText("Agregar nota").assertIsNotEnabled()

@@ -19,13 +19,12 @@ import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
-import com.avoqado.pos.printing.routing.ProductOverride
 import com.avoqado.pos.printing.routing.RoutableItem
-import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.tables.data.AddOrderItemRequest
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.PreBillBalance
+import com.avoqado.pos.tables.data.RenglonGuardado
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.UpdatedOrder
 import io.mockk.coEvery
@@ -76,7 +75,8 @@ class AgregarProductosACuentaTest {
         pago: String = "PENDING", acepta: Boolean? = true) = OrderDetail(id = "o1", orderNumber = "RES-00000001", status = estado, paymentStatus = pago,
         version = version, items = items, esDeMesa = false, aceptaProductos = acepta,
         preBillBalance = PreBillBalance(orderTotalCents = debeCents, totalPaidCents = 0, remainingBalanceCents = debeCents))
-    private fun conLlave(llave: String) = listOf(corte, OrderDetailItem(id = "i-2", productName = "Shampoo", externalId = "sync:$llave:0"))
+    private fun conLlave(llave: String) = listOf(corte, OrderDetailItem(id = "i-2", productName = "Shampoo", externalId = "sync:$llave:0",
+        sentToKitchenAt = SELLO))
     private fun http(codigo: Int, cuerpo: String) = HttpException(Response.error<Any>(codigo, cuerpo.toResponseBody()))
     private val chocoDeVersion = http(409, """{"message":"Order was modified by another request","code":"VERSION_CONFLICT"}""")
 
@@ -146,24 +146,21 @@ class AgregarProductosACuentaTest {
 
     // MARK: - Cocina: cada producto se prepara una vez
 
-    private fun estacion(id: String, pantalla: Boolean = false, impresora: String? = "imp") =
-        StationInfo(id = id, name = id, printerId = impresora, hasKitchenDisplay = pantalla)
-    private fun renglon(id: String) = RoutableItem(orderItemId = id, productId = id, categoryId = null, productName = id, quantity = 1)
+    private fun renglon(id: String) = RoutableItem(orderItemId = id, productId = id, categoryId = null, productName = id, quantity = 1, externalId = id)
 
-    @Test fun `en papel solo lo de estaciones sin pantalla, lo demas aparece al cobrar`() {
-        val config = PrintConfig(
-            stations = listOf(estacion("cocina"), estacion("barra", pantalla = true, impresora = null), estacion("postres", pantalla = true)),
-            productOverrides = listOf(ProductOverride("taco", "cocina"), ProductOverride("agua", "barra"), ProductOverride("flan", "postres")),
-        )
-        val items = listOf("taco", "agua", "flan", "suelto").map(::renglon)
-        assertEquals(listOf("taco"), loQueSaleEnPapelAlAgregar(items, config).map { it.orderItemId })
+    @Test fun `en papel sale lo que el SERVIDOR sello, lo que dejo sin sello aparece al cobrar`() {
+        val items = listOf("taco", "agua").map(::renglon)
+        val guardados = listOf(RenglonGuardado("reserva:r1:0"), RenglonGuardado("taco", SELLO), RenglonGuardado("agua"))
+        assertEquals(listOf("taco"), loQueSaleEnPapelAlAgregar(items, guardados).map { it.orderItemId })
+        assertEquals("si no lo dijo, papel: que cocina no se quede sin saber", items, loQueSaleEnPapelAlAgregar(items, emptyList()))
     }
 
-    @Test fun `sin pantallas en el negocio, lo que no tiene estacion tambien sale en papel`() {
-        val config = PrintConfig(stations = listOf(estacion("cocina")), productOverrides = listOf(ProductOverride("taco", "cocina")))
-        val items = listOf("taco", "suelto").map(::renglon)
-        assertEquals(items, loQueSaleEnPapelAlAgregar(items, config))
-        assertEquals("sin estaciones, la impresora de cocina", items, loQueSaleEnPapelAlAgregar(items, PrintConfig()))
+    @Test fun `la respuesta al agregar trae el sello de cada renglon, y la de un SERVIDOR sin renglones se lee igual`() {
+        val json = kotlinx.serialization.json.Json { ignoreUnknownKeys = true }
+        val conRenglones = json.decodeFromString<UpdatedOrder>(
+            """{"id":"o1","version":4,"items":[{"id":"i1","externalId":"sync:k:0","unitPrice":"250","sentToKitchenAt":"$SELLO"},{"externalId":null,"sentToKitchenAt":null}]}""")
+        assertEquals(listOf(RenglonGuardado("sync:k:0", SELLO), RenglonGuardado()), conRenglones.items)
+        assertEquals(emptyList<RenglonGuardado>(), json.decodeFromString<UpdatedOrder>("""{"id":"o1"}""").items)
     }
 
     // MARK: - El selector
@@ -410,54 +407,22 @@ class AgregarProductosACuentaTest {
         assertNull("no se le dice a otra persona", m.agregado.value)
     }
 
-    @Test fun `todo va a pantallas - no sale papel`() = runTest(reloj) {
-        configDeCocina = PrintConfig(stations = listOf(estacion("barra", pantalla = true)), productOverrides = listOf(ProductOverride("p-shampoo", "barra")))
-        contesta({ Result.success(UpdatedOrder("o1", 4)) })
+    @Test fun `todo quedo para la pantalla - no sale papel`() = runTest(reloj) {
+        contesta({ Result.success(UpdatedOrder("o1", 4, items = listOf(RenglonGuardado("sync:${llaveDe(0)}:0")))) })
         val m = vm().conShampoo()
         m.agregar(); advanceUntilIdle()
         verify(exactly = 0) { comandas.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
         assertEquals("o1", m.agregado.value?.orderId)
     }
 
-    private fun barra(pantalla: Boolean) =
-        PrintConfig(stations = listOf(estacion("barra", pantalla)), productOverrides = listOf(ProductOverride("p-shampoo", "barra")))
-
-    @Test fun `P1 el DUENO prende la pantalla con el envio en camino - sale en papel, la pantalla no ensena lo de antes`() = runTest(reloj) {
-        configDeCocina = barra(pantalla = false)
-        contesta({ configDeCocina = barra(pantalla = true); Result.success(UpdatedOrder("o1", 4)) })
-        val m = vm().conShampoo()
-        m.agregar(); advanceUntilIdle()
-        verify(exactly = 1) {
-            comandas.despacharEnFondo("v1", any(), match { it.single().configCongelada == barra(pantalla = false) }, "o1", any(), any(), any(), any())
+    @Test fun `P1 se perdio la respuesta - papel o pantalla se sabe leyendo la cuenta, no por lo que la caja recordaba`() = runTest(reloj) {
+        for ((sello, hojas) in listOf(null to 0, SELLO to 1)) {
+            enviados.clear()
+            contesta({ Result.failure(IOException()) })
+            alReleer { cuenta(version = 4, items = listOf(corte, conLlave(llaveDe(0)).last().copy(sentToKitchenAt = sello))) }
+            vm().conShampoo().agregar(); advanceUntilIdle()
+            verify(exactly = hojas) { comandas.despacharEnFondo("v1", any(), any(), "o1", any(), any(), any(), any()) }
         }
-    }
-
-    @Test fun `P1 la prende mientras no se sabe si entro - el siguiente toque decide con lo de cuando salio`() = runTest(reloj) {
-        configDeCocina = barra(pantalla = false)
-        contesta({ Result.failure(IOException()) }, { Result.failure(chocoDeVersion) })
-        alReleer { cuenta() }
-        val m = vm().conShampoo()
-        m.agregar(); advanceUntilIdle()
-        configDeCocina = barra(pantalla = true)
-        alReleer { cuenta(version = 4, items = conLlave(llaveDe(0))) }
-        m.agregar(); advanceUntilIdle()
-        verify(exactly = 1) { comandas.despacharEnFondo("v1", any(), any(), "o1", any(), any(), any(), any()) }
-    }
-
-    @Test fun `P1 el DUENO apago la pantalla y la caja no lo sabe - lo dice el SERVIDOR y sale en papel`() = runTest(reloj) {
-        configDeCocina = barra(pantalla = true)
-        contesta({ Result.success(UpdatedOrder("o1", 4, estacionesConPantalla = emptyList())) })
-        vm().conShampoo().agregar(); advanceUntilIdle()
-        verify(exactly = 1) {
-            comandas.despacharEnFondo("v1", any(), match { it.single().configCongelada == barra(pantalla = false) }, "o1", any(), any(), any(), any())
-        }
-    }
-
-    @Test fun `la prendio y la caja no lo sabe - no sale en papel, aparece al cobrar`() = runTest(reloj) {
-        configDeCocina = barra(pantalla = false)
-        contesta({ Result.success(UpdatedOrder("o1", 4, estacionesConPantalla = listOf("barra"))) })
-        vm().conShampoo().agregar(); advanceUntilIdle()
-        verify(exactly = 0) { comandas.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `al abrir se ponen al dia las estaciones`() = runTest(reloj) {
@@ -478,4 +443,6 @@ class AgregarProductosACuentaTest {
         verify(exactly = 1) { libreta.avisarSinTrabajo(sinTrabajo, "v1", any()) }
         coVerify(exactly = 0) { repo.cuentaEnSegundoPlano(any(), any()) }
     }
+
+    private companion object { const val SELLO = "2026-12-22T16:00:00.000Z" }
 }
