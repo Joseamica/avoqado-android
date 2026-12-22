@@ -1,7 +1,10 @@
 package com.avoqado.pos.payment
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
@@ -17,10 +20,12 @@ import com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta
 import com.avoqado.pos.payment.presentation.AccionesDeCuentaAbierta
 import com.avoqado.pos.payment.presentation.AccionesDeDosEnDos
 import com.avoqado.pos.payment.presentation.AgregarProductosViewModel
+import com.avoqado.pos.payment.presentation.BotonAgregarProductos
 import com.avoqado.pos.payment.presentation.CobroDeCuentaScreen
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
 import com.avoqado.pos.payment.presentation.SIN_SALDO_PENDIENTE
 import com.avoqado.pos.payment.presentation.avisoDeSaldoDistinto
+import com.avoqado.pos.payment.presentation.ultimaQueAceptaProductos
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.PreBillBalance
 import io.mockk.coEvery
@@ -127,6 +132,31 @@ class CobroDeLaCuentaPantallaTest {
         assertEquals(cobrar.height.value, agregar.height.value, 1f)
         assertTrue(recompensas.top > agregar.top)
         assertEquals(cobrar.width.value, recompensas.width.value, 1f)
+    }
+
+    // Visto en la D3 con internet lento: al tocar «Cobrar» se quitaba «Agregar productos» y «Reimprimir comanda» se estiraba.
+    @Test fun `mientras se consulta la cuenta Agregar productos se queda en su lugar en gris`() {
+        val agregar = mockk<AgregarProductosViewModel>(relaxed = true) { every { porQueNo(any()) } returns null }
+        detalle.value = cuenta.copy(aceptaProductos = true)
+        rule.setContent {
+            val leida by detalle.collectAsState()
+            AccionesDeDosEnDos { celda ->
+                ultimaQueAceptaProductos("o1", leida)?.let { BotonAgregarProductos(it, enLinea = true, agregar, celda, leyendo = leida == null) }
+                SecondaryButton("Reimprimir comanda", onClick = {}, modifier = celda)
+            }
+        }
+        val (antes, vecino) = caja("Agregar productos") to caja("Reimprimir comanda")
+        rule.onNodeWithText("Agregar productos").assertIsEnabled()
+
+        detalle.value = null
+        rule.waitForIdle()
+        rule.onNodeWithText("Agregar productos").assertIsNotEnabled()
+        assertEquals(antes, caja("Agregar productos"))
+        assertEquals(vecino, caja("Reimprimir comanda"))
+
+        detalle.value = cuenta.copy(aceptaProductos = false) // la lectura nueva dice que ya no
+        rule.waitForIdle()
+        rule.onNodeWithText("Agregar productos").assertDoesNotExist()
     }
 
     @Test @Config(qualifiers = "w360dp-h740dp") fun `en un telefono va una por renglon`() {

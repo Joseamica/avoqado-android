@@ -1367,7 +1367,7 @@ fun AccionesDeCuentaAbierta(
         order.esCuentaDeTarjetas, detalle?.cobrosConSaldo ?: order.cobrosConSaldo,
         sePuedeCobrar = elegible && (detalle == null || (cents ?: 0) > 0)))?.let { Text(it) }
     // hz:nube0000:na59c6c6: la cuenta que nació al llegar una cita acepta productos (lo dice el SERVIDOR). Su comanda que no salga se avisa aquí.
-    val aceptaProductos = detalle?.takeIf { it.id == order.id && it.aceptaProductos == true }
+    val aceptaProductos = ultimaQueAceptaProductos(order.id, detalle)
     if (aceptaProductos != null) com.avoqado.pos.printing.presentation.AvisoDeComandaEnElPlano()
     // D39 fase 1: el canje de Mesas en una cuenta abierta de Mostrador con cliente (las de «Pagar después»). Sin red, gris con su texto.
     // D39 r11 (Codex r10 #2): con un canje en duda, su «Reintentar el canje» sigue a la vista aunque la relectura traiga la cuenta en $0.
@@ -1389,7 +1389,7 @@ fun AccionesDeCuentaAbierta(
     // Codex código 4e-2 r2 #2: la fila de la lista puede ir atrás; si la lectura dice que ya se cerró, también cuenta como cerrada.
     // Las demás acciones, del mismo tamaño y de dos en dos (una por renglón si no caben), como en Square: sólo «Cobrar» va en negro.
     AccionesDeDosEnDos { celda ->
-        aceptaProductos?.let { BotonAgregarProductos(it, enLinea, agregar, celda) }
+        aceptaProductos?.let { BotonAgregarProductos(it, enLinea, agregar, celda, leyendo = detalle?.id != order.id) }
         reimprimir?.invoke(celda)
         if (ofrece) RecompensasDeLaCuenta(order.id, enLinea, viewModel, onActualizar, celda)
         if (!order.esCuentaDeTarjetas) RegresarSaldoDeCuenta(order.id, cobrosConSaldo ?: 0, saldoEnTarjetas,

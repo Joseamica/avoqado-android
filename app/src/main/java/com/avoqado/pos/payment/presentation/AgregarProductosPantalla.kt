@@ -88,12 +88,23 @@ import com.avoqado.pos.tables.data.nombreParaElCobro
 import com.avoqado.pos.tables.data.restanteCents
 import com.avoqado.pos.tables.presentation.NotaDeLineaPendiente
 
-/** Junto a «Cobrar», en la cuenta de una cita. En gris dice por qué y a quién pedírselo. */
+/**
+ * La última lectura de esta cuenta, si acepta productos. Cada consulta vacía el detalle un momento («Consultando…»): sin recordarla, el
+ * botón desaparecía en cada toque de «Cobrar» y los demás se recorrían. Sólo sirve para dejarlo en su lugar, en gris.
+ */
 @Composable
-internal fun BotonAgregarProductos(detalle: OrderDetail, enLinea: Boolean, viewModel: AgregarProductosViewModel, modifier: Modifier = Modifier) {
+internal fun ultimaQueAceptaProductos(orderId: String, detalle: OrderDetail?): OrderDetail? {
+    val ultima = remember(orderId) { arrayOfNulls<OrderDetail>(1) }
+    if (detalle?.id == orderId) ultima[0] = detalle.takeIf { it.aceptaProductos == true }
+    return ultima[0]
+}
+
+/** Junto a «Cobrar», en la cuenta de una cita. En gris dice por qué y a quién pedírselo; [leyendo] la cuenta, en gris y sin más. */
+@Composable
+internal fun BotonAgregarProductos(detalle: OrderDetail, enLinea: Boolean, viewModel: AgregarProductosViewModel, modifier: Modifier = Modifier, leyendo: Boolean = false) {
     val porQueNo = viewModel.porQueNo(enLinea)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
-        SecondaryButton(TextosDeAgregar.BOTON, onClick = { viewModel.abrir(detalle) }, modifier = Modifier.fillMaxWidth(), enabled = porQueNo == null)
+        SecondaryButton(TextosDeAgregar.BOTON, onClick = { viewModel.abrir(detalle) }, modifier = Modifier.fillMaxWidth(), enabled = porQueNo == null && !leyendo)
         porQueNo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
