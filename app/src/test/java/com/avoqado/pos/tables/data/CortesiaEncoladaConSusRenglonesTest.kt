@@ -129,7 +129,7 @@ class CortesiaEncoladaConSusRenglonesTest {
     // Codex r1 #4: la mesa se abrió sin internet y su apertura se confirmó con este POST en el aire.
     @Test fun `la mesa se confirma mientras el POST falla - la cola lleva el id local en su campo, no como si fuera el del SERVIDOR`() = runTest {
         val m = mundo()
-        m.sesion.start(TableSession.Active("t1", "5", "Patio", "L-1", null, 1, 0, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = "L-1"))
+        m.sesion.start(TableSession.Active("t1", "5", "Patio", "L-1", "L-1", 1, 0, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = "L-1"))
         coEvery { m.api.applyOrderDiscount(venue, "L-1", any()) } coAnswers {
             m.sesion.promoteProvisional("L-1", "o-real", "ORD-1", 2)
             throw java.net.SocketTimeoutException("sin respuesta")
