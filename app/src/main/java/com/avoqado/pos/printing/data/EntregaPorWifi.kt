@@ -7,6 +7,8 @@ import com.avoqado.pos.core.data.lan.KdsLanProtocol
 import com.avoqado.pos.core.data.lan.TransporteLan
 import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
 import com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao
+import com.avoqado.pos.kds.data.local.enSuPantalla
+import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.TicketPlan
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -37,10 +39,11 @@ internal fun entregaIdDe(sourceKey: String, planes: List<TicketPlan>): String =
 
 /**
  * hz:74e85c6b:D2: papel y pantalla son DOS obligaciones. Decidido el papel, la fila se queda sin él (`planes` vacíos, soltada) para la
- * pantalla que todavía no la recibe. Aquí sólo termina la de un solo «Listo» cuya hoja SALIÓ: su marca la esconde de la cocina.
+ * pantalla que todavía no la recibe. Aquí terminan la que su pantalla ya tiene y la de un solo «Listo» cuya hoja SALIÓ: su marca la esconde
+ * de la cocina.
  */
 internal suspend fun EntregasKdsPendientesDao.papelDecidido(fila: EntregaKdsPendienteEntity, trabajo: TrabajoPendiente, salio: Boolean) {
-    if (salio && KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion != 1) {
+    if (fila.enSuPantalla || salio && KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion != 1) {
         borrar(fila.entregaId)
     } else {
         val sinPapel = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = emptyList()))
@@ -112,31 +115,22 @@ class EntregaPorWifi @Inject constructor(
     }
 
     /**
-     * Todas las pantallas de la estación en paralelo; basta UN acuse. [esperarPantallasMs] > 0 (replay al abrir la app:
-     * el descubrimiento tarda unos segundos) espera a que aparezca alguna antes de rendirse.
+     * Todas las pantallas de la estación en paralelo; basta UN acuse. En vivo: la que no llega aquí la ofrece después [PantallasAlDia].
      *
      * QA D1 (29-sep): sin pantalla para la estación se le pide al transporte re-resolver lo conocido — NSD no avisa cuando
-     * una pantalla ya vista entra a su Tablero. En vivo (sin espera pedida) se espera a lo más [ESPERA_AL_REFRESCAR_MS] y
-     * SÓLO si hay algo conocido; lo esperado sale del presupuesto del envío, así que el total sigue en ≤ 1.5 s.
+     * una pantalla ya vista entra a su Tablero. Se espera a lo más [ESPERA_AL_REFRESCAR_MS] y SÓLO si hay algo conocido; lo
+     * esperado sale del presupuesto del envío, así que el total sigue en ≤ 1.5 s.
      */
-    suspend fun empujar(mensaje: KdsComanda, esperarPantallasMs: Long = 0L): Boolean {
+    suspend fun empujar(mensaje: KdsComanda): Boolean {
         val inicio = System.nanoTime()
         var pantallas = transporte.pantallasDe(mensaje.stationId)
-        if (pantallas.isEmpty()) {
-            val hayAQuienPreguntar = transporte.refrescarPeers()
-            val espera = if (esperarPantallasMs > 0) esperarPantallasMs else if (hayAQuienPreguntar) ESPERA_AL_REFRESCAR_MS else 0L
-            if (espera > 0) {
-                withTimeoutOrNull(espera) { transporte.peers.first { peers -> peers.any { mensaje.stationId in it.kdsStations } } }
-                pantallas = transporte.pantallasDe(mensaje.stationId)
-            }
+        if (pantallas.isEmpty() && transporte.refrescarPeers()) {
+            withTimeoutOrNull(ESPERA_AL_REFRESCAR_MS) { transporte.peers.first { peers -> peers.any { mensaje.stationId in it.kdsStations } } }
+            pantallas = transporte.pantallasDe(mensaje.stationId)
         }
         if (pantallas.isEmpty()) return false
-        val presupuesto = if (esperarPantallasMs > 0) {
-            ClienteDeComandas.PRESUPUESTO_MS
-        } else {
-            // Al menos 1 ms (M4): un plazo ≤ 0 no es «ya no queda», y `soTimeout = 0` es infinito.
-            (ClienteDeComandas.PRESUPUESTO_MS - (System.nanoTime() - inicio) / 1_000_000).coerceAtLeast(1)
-        }
+        // Al menos 1 ms (M4): un plazo ≤ 0 no es «ya no queda», y `soTimeout = 0` es infinito.
+        val presupuesto = (ClienteDeComandas.PRESUPUESTO_MS - (System.nanoTime() - inicio) / 1_000_000).coerceAtLeast(1)
         return coroutineScope { pantallas.map { p -> async { cliente.entregar(p, mensaje, presupuesto) } }.awaitAll() }.any { it }
     }
 
@@ -224,11 +218,29 @@ class EntregaPorWifi @Inject constructor(
         var hay = false
         sinTumbar("No se pudieron leer las entregas de $orderNumber") {
             hay = dao.delVenue(venueId).any { fila ->
-                val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull()
+                val trabajo = if (fila.enSuPantalla) null else runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull()
                 trabajo?.orderNumber == orderNumber && plan in trabajo.planes
             }
         }
         return hay
+    }
+
+    /**
+     * hz:74e85c6b:D2: las hojas de RESPALDO de este trabajo que ya no hacen falta, porque su pantalla recibió TODOS sus renglones. La de una
+     * estación con impresora sale siempre, y la de «¡MARCHAR!» también (es otra orden). Si la base no deja leer no se sabe: ninguna.
+     */
+    suspend fun planesEnSuPantalla(trabajo: TrabajoPendiente): Set<TicketPlan> {
+        val venueId = trabajo.venueId ?: return emptySet()
+        val soloPantalla = trabajo.config.stations.filter(KitchenDeliveryPolicy::esSoloPantalla).map { it.id }
+        val deRespaldo = trabajo.planes.filter { it.stationId in soloPantalla }
+        if (trabajo.marcha != null || deRespaldo.isEmpty()) return emptySet()
+        var recibidos = emptySet<Pair<String?, String>>()
+        sinTumbar("No se pudo leer qué tiene ya la pantalla de ${trabajo.orderNumber}") {
+            recibidos = dao.delVenue(venueId).filter { it.enSuPantalla }
+                .mapNotNull { fila -> runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() }
+                .flatMap { it.planes }.flatMap { p -> p.lines.flatMap { it.orderItemIds }.map { p.stationId to it } }.toSet()
+        }
+        return deRespaldo.filter { p -> p.lines.flatMap { it.orderItemIds }.let { ids -> ids.isNotEmpty() && ids.all { (p.stationId to it) in recibidos } } }.toSet()
     }
 
     /** D28: ¿la hoja de este trabajo ya salió (o se cantó) en este proceso? El replay lo trata como fila sin papel. */

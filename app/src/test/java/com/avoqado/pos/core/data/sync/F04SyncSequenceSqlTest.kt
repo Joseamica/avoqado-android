@@ -111,6 +111,7 @@ class F04SyncSequenceSqlTest {
         override suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int): List<SyncIntentEntity> = error("Not used")
         // No son parte del algoritmo probado por este fixture. Room se prueba en androidTest.
         override suspend fun sinResolver(venueId: String): List<IntentSinResolver> = error("Not used")
+        override suspend fun canceladasYSeparadas(venueId: String): List<IntentSinResolver> = error("Not used")
         override suspend fun filasSinResolver(venueId: String): List<com.avoqado.pos.core.data.local.database.FilaSinResolver> = error("Not used")
         /** D5 · B2b: el SQL real de la lectura de la foto (lo posterior a la foto, en cualquier estado, y lo sin resolver). */
         override suspend fun filasDesde(venueId: String, desde: Long): List<FilaConSecuencia> =

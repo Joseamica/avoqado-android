@@ -97,6 +97,8 @@ class SyncOutbox @Inject constructor(
     private val avisosDeVentas: AvisosDeVentasSubidas = AvisosDeVentasSubidas(),
     /** D5 · B2b (piloto): punto de paso ② — lo que entra a la cola y no es ronda, cobro ni cocina borra la foto de su mesa. */
     private val fotos: FotosDeMesas? = null,
+    /** hz:74e85c6b:D2: las copias que una pantalla de cocina no ha recibido; las de una ronda descartada se van con ella. */
+    private val entregasKds: com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao? = null,
 ) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Se fija antes de start; producción conserva IO. Permite probar el drenaje real sin timers concurrentes. */
@@ -873,6 +875,9 @@ class SyncOutbox @Inject constructor(
         if (fila?.type == SyncIntentTypes.ADD_ITEMS) cuentaDeLaRonda(fila.payloadJson)?.let { cuenta ->
             withContext(Dispatchers.IO) { tableDrafts.descartarRonda(venueId, cuenta, id) }
         }
+        // hz:74e85c6b:D2: y ANTES que la fila, sus copias para la pantalla de cocina: sin la fila ya nadie sabe que esa ronda no existe
+        // y le llegaría tarde a la cocina.
+        if (fila?.type == SyncIntentTypes.ADD_ITEMS) entregasKds?.borrarDeLaRonda(venueId, "round:$id:")
         dao.dismiss(id)
         // D5 · B3 (C3): resolver el «Liberar mesa» que se ve resuelve también sus gemelos escondidos (misma mesa, mismo motivo).
         if (fila?.esMesaConSaldo() == true) dao.rejectedIntents(venueId)
@@ -880,11 +885,51 @@ class SyncOutbox @Inject constructor(
         refreshCounts(venueId)
     }
 
+    // MARK: - hz:74e85c6b:D2: ¿la comanda atrasada todavía hace falta en la cocina?
+
+    /**
+     * ¿Hay que mandarle [comanda] a la pantalla que no la recibió? No, si el SERVIDOR rechazó su ronda o si en este aparato se canceló su
+     * cuenta. Una que se separó no cuenta como cancelada aunque se cancele el resto: parte de la ronda vive en la otra. Ante la duda, sí:
+     * la cocina nunca ve menos que hoy, y la tarjeta dice que llegó tarde.
+     */
+    suspend fun sigueEnPie(venueId: String, comanda: com.avoqado.pos.core.data.lan.KdsComanda): Boolean = withContext(Dispatchers.IO) {
+        try {
+            val ronda = comanda.sourceKey.split(':').takeIf { it.first() == "round" }?.getOrNull(1)?.let { dao.findForVenue(venueId, it) }
+            if (ronda?.status == SyncIntentEntity.STATUS_REJECTED) return@withContext false
+            val aparte = cuentaAparteDelAcuse(ronda?.resultJson?.let { json.decodeFromString(JsonObject.serializer(), it) })
+            val nombrada = if (aparte != null) listOf(aparte) else listOfNotNull(comanda.orderId, ronda?.let { cuentaDeLaRonda(it.payloadJson) })
+            // La abierta sin red se nombra con su id local; el borrador sabe cuál le dio el SERVIDOR.
+            val suya = nombrada.flatMap { listOf(it, tableDrafts.loadResolved(venueId, it).first) }.toSet()
+            fun esLaSuya(fila: IntentSinResolver) = cuentaDeLaRonda(fila.payloadJson)
+                ?.let { it in suya || tableDrafts.loadResolved(venueId, it).first in suya } == true
+            val (canceladas, separadas) = dao.canceladasYSeparadas(venueId).partition { it.type == "CANCEL_ORDER" }
+            canceladas.none(::esLaSuya) || separadas.any(::esLaSuya)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) {
+            Log.w(TAG, "No se pudo revisar si ${comanda.sourceKey} sigue en pie; se manda: ${e.message}")
+            true
+        }
+    }
+
+    /**
+     * Lo que se canceló o se separó EN LÍNEA no pasa por la cola; sin anotarlo, nadie lo sabría al mandar una comanda atrasada. Es una
+     * fila ya confirmada: no sale, no cuenta como pendiente, no toca fotos y se limpia con las demás. El SERVIDOR ya dijo que sí, así que
+     * un tropiezo aquí sólo se registra.
+     */
+    suspend fun anotarHechoEnLinea(venueId: String, type: String, orderId: String) {
+        runCatching {
+            withContext(NonCancellable + Dispatchers.IO) {
+                dao.insertWithNextSeq(SyncIntentEntity(id = UUID.randomUUID().toString(), venueId = venueId, staffId = secureStorage.userId, seq = 0,
+                    type = type, payloadJson = JsonObject(mapOf("orderId" to JsonPrimitive(orderId))).toString(), status = SyncIntentEntity.STATUS_ACKED))
+            }
+        }.onFailure { Log.w(TAG, "No se pudo anotar $type hecho en línea: ${it.message}") }
+    }
+
     /** nac50984 (0199df): `result.cuentaAparte.orderId` del ACK de `ADD_ITEMS` (SERVIDOR #471), o null. */
     private fun cuentaAparteDelAcuse(result: JsonObject?): String? =
         ((result?.get("cuentaAparte") as? JsonObject)?.get("orderId") as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() }
 
-    /** La cuenta de una ronda encolada: `orderId` (mesa del servidor) o `localOrderId` (abierta sin red; el borrador sigue su alias). */
+    /** La cuenta de una operación encolada: `orderId` (mesa del servidor) o `localOrderId` (abierta sin red; el borrador sigue su alias). */
     private fun cuentaDeLaRonda(payloadJson: String): String? = runCatching {
         val payload = Json.parseToJsonElement(payloadJson) as JsonObject
         listOf("orderId", "localOrderId").firstNotNullOfOrNull { campo ->

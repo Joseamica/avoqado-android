@@ -10,6 +10,7 @@ import com.avoqado.pos.kds.data.local.EntregaKdsPendienteEntity
 import com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -320,6 +321,49 @@ class EntregaPorWifiTest {
         assertEquals(false, entrega.tieneFila("venue-1", "1234", plan.copy(stationId = "st_cocina")))
         coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
         assertEquals(false, entrega.tieneFila("venue-1", "1234", plan))
+    }
+
+    private fun hoja(estacion: String, vararg ids: String) = TicketPlan(estacion, false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, ids.toList())))
+    private fun filaDe(plan: TicketPlan, mensajeJson: String) = EntregaKdsPendienteEntity(
+        entregaId = "round:r:${plan.stationId}|${plan.lines.flatMap { it.orderItemIds }}", sourceKey = "round:r:${plan.stationId}", venueId = "venue-1",
+        stationId = plan.stationId!!, mensajeJson = mensajeJson,
+        trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(planes = listOf(plan))), creadaEnMillis = 1,
+    )
+
+    /** hz:74e85c6b:D2: la hoja que la libreta todavía debe y su pantalla ya recibió sobra, pero sólo la de una estación que no imprime. */
+    @Test
+    fun `P1 planesEnSuPantalla son las hojas de respaldo cuyos renglones ya tiene su pantalla`() = runTest {
+        val config = PrintConfig(stations = listOf(
+            StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true),
+            StationInfo(id = "st_cocina", name = "Cocina", printerId = "pr_1", hasKitchenDisplay = true),
+        ))
+        val recibida = hoja("st_barra", "oi_1", "oi_2")
+        val aMedias = hoja("st_barra", "oi_1", "oi_3")
+        val conImpresora = hoja("st_cocina", "oi_4")
+        val sinRenglones = hoja("st_barra")
+        coEvery { dao.delVenue("venue-1") } returns listOf(
+            filaDe(hoja("st_barra", "oi_1"), ""), filaDe(hoja("st_barra", "oi_2"), ""), filaDe(hoja("st_barra", "oi_3"), "{}"), filaDe(conImpresora, ""),
+        )
+        val debida = trabajo.copy(planes = listOf(recibida, aMedias, conImpresora, sinRenglones), config = config)
+
+        assertEquals(setOf(recibida), entrega.planesEnSuPantalla(debida))
+        assertEquals("«¡MARCHAR!» es otra orden: aunque tengan la comanda", emptySet<TicketPlan>(),
+            entrega.planesEnSuPantalla(debida.copy(marcha = "Postres")))
+        coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
+        assertEquals("sin poder leer, la hoja sale", emptySet<TicketPlan>(), entrega.planesEnSuPantalla(debida))
+    }
+
+    /** Ya la tiene su pantalla: no hay quien espere esa fila, y cuando su hoja sale (o se canta) termina, también la de por producto. */
+    @Test
+    fun `P1 la que ya tiene su pantalla no cuenta como pendiente de ella y se borra con su papel`() = runTest {
+        val plan = hoja("st_barra", "oi_2")
+        coEvery { dao.delVenue("venue-1") } returns listOf(filaDe(plan, ""))
+        assertEquals(false, entrega.tieneFila("venue-1", "1234", plan))
+
+        entrega.quitarPapel("venue-1", "1234", listOf(plan))
+
+        coVerify(exactly = 1) { dao.borrar("round:r:st_barra|[oi_2]") }
+        coVerify(exactly = 0) { dao.soltarConTrabajo(any(), any(), any()) }
     }
 
     /** D28 (Codex código r1 #1): si la base no deja escribir (o leer), lo que salió queda en memoria para el replay. */

@@ -13,10 +13,10 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /**
- * Etapa 3 del KDS (3.5, D7) — una entrega por WiFi que la CAJA guardó ANTES de conectar. Sólo estaciones «sólo
- * pantalla» (su papel depende del acuse). Si el proceso muere entre el toque y el acuse, al abrir la app se reintenta
- * (< 10 min) o sale en papel con `trabajoJson` (un [com.avoqado.pos.printing.data.TrabajoPendiente] ya congelado con
- * la config de respaldo). NO es un intent del outbox: el outbox es FIFO de órdenes.
+ * Etapa 3 del KDS (3.5, D7) — una entrega por WiFi que la CAJA guardó ANTES de conectar. Lleva dos obligaciones aparte
+ * (hz:74e85c6b:D2): su pantalla (`mensajeJson`), que se le ofrece hasta 8 h ([com.avoqado.pos.printing.data.PantallasAlDia]), y su papel
+ * (`trabajoJson`, un [com.avoqado.pos.printing.data.TrabajoPendiente] ya congelado con la config de respaldo), que saca lo que falte
+ * aunque el proceso muera ([com.avoqado.pos.printing.data.ReplayDeEntregasKds]). NO es un intent del outbox: el outbox es FIFO de órdenes.
  */
 @Entity(tableName = "entregas_kds_pendientes")
 data class EntregaKdsPendienteEntity(
@@ -30,7 +30,7 @@ data class EntregaKdsPendienteEntity(
     val sourceKey: String,
     val venueId: String,
     val stationId: String,
-    /** La línea `comanda` tal cual se manda (`KdsLanProtocol.encode`). */
+    /** La línea `comanda` tal cual se manda (`KdsLanProtocol.encode`). Vacía = su pantalla ya la recibió ([enSuPantalla]). */
     val mensajeJson: String,
     val trabajoJson: String,
     val creadaEnMillis: Long,
@@ -40,6 +40,15 @@ data class EntregaKdsPendienteEntity(
      */
     val soltadaEnMillis: Long? = null,
 )
+
+/**
+ * hz:74e85c6b:D2: su pantalla ya la recibió y sólo se quedó porque su hoja no ha salido: es la prueba, que sobrevive a un reinicio, de que
+ * la hoja de respaldo ya no hace falta.
+ */
+internal val EntregaKdsPendienteEntity.enSuPantalla: Boolean get() = mensajeJson.isEmpty()
+
+/** Lo que hace falta para saber a quién le toca, sin traer el mensaje ni el trabajo (de 1 a 60 KB cada uno): se consulta cada 10 s. */
+data class FilaPorEntregar(val entregaId: String, val stationId: String, val creadaEnMillis: Long, val soltadaEnMillis: Long?)
 
 /**
  * Etapa 3 del KDS (3.5, D8) — una comanda guardada en la PANTALLA: llegó por el WiFi del local (se guarda ANTES de
@@ -99,6 +108,18 @@ internal object KdsLanSql {
      */
     const val SOLTAR_CON_TRABAJO: String =
         "UPDATE entregas_kds_pendientes SET trabajoJson = :trabajoJson, soltadaEnMillis = :ahora WHERE entregaId = :entregaId"
+
+    /** hz:74e85c6b:D2: todas las copias de una ronda (`round:<id>:` + su estación). Por prefijo exacto: `LIKE` no distingue mayúsculas. */
+    const val BORRAR_DE_LA_RONDA: String =
+        "DELETE FROM entregas_kds_pendientes WHERE venueId = :venueId AND substr(sourceKey, 1, length(:prefijo)) = :prefijo"
+
+    /** hz:74e85c6b:D2: las que su pantalla no ha recibido. */
+    const val POR_ENTREGAR: String =
+        "SELECT entregaId, stationId, creadaEnMillis, soltadaEnMillis FROM entregas_kds_pendientes " +
+            "WHERE venueId = :venueId AND mensajeJson != '' ORDER BY creadaEnMillis ASC, sourceKey ASC"
+
+    /** hz:74e85c6b:D2: la recibió, y su hoja se sigue debiendo ([enSuPantalla]). */
+    const val YA_EN_SU_PANTALLA: String = "UPDATE entregas_kds_pendientes SET mensajeJson = '' WHERE entregaId = :entregaId"
 
     const val TICKET_POR_FOLIO: String = "SELECT * FROM kds_tickets_locales WHERE sourceKey = :sourceKey"
 
@@ -164,8 +185,17 @@ interface EntregasKdsPendientesDao {
     @Query(KdsLanSql.ENTREGAS_DEL_VENUE)
     suspend fun delVenue(venueId: String): List<EntregaKdsPendienteEntity>
 
+    @Query(KdsLanSql.POR_ENTREGAR)
+    suspend fun porEntregar(venueId: String): List<FilaPorEntregar>
+
+    @Query(KdsLanSql.YA_EN_SU_PANTALLA)
+    suspend fun yaEnSuPantalla(entregaId: String): Int
+
     @Query(KdsLanSql.BORRAR_ENTREGA)
     suspend fun borrar(entregaId: String): Int
+
+    @Query(KdsLanSql.BORRAR_DE_LA_RONDA)
+    suspend fun borrarDeLaRonda(venueId: String, prefijo: String): Int
 
     @Query(KdsLanSql.ENTREGA_POR_ID)
     suspend fun porId(entregaId: String): EntregaKdsPendienteEntity?
