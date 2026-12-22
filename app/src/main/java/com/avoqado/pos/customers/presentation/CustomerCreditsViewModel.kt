@@ -233,12 +233,6 @@ class CustomerCreditsViewModel @Inject constructor(
         visto = null
     }
 
-    private var preguntoEn = 0L
-    internal var reloj: () -> Long = { System.nanoTime() / 1_000_000 }
-
-    /** «¿Es otro?» sale donde estaba «Canjear»: el segundo toque de un doble toque no la contesta. */
-    fun acabaDePreguntar(): Boolean = _ultimoCanje.value is ResultadoDeCanje.Repetido && reloj() - preguntoEn < DOBLE_TOQUE_MS
-
     fun siEsOtro(balanceId: String, customerId: String, onHecho: () -> Unit) {
         visto = (_ultimoCanje.value as? ResultadoDeCanje.Repetido)?.ultimo
         redeem(balanceId, customerId, onHecho)
@@ -254,7 +248,6 @@ class CustomerCreditsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val r = articlesRepository.redeemCredit(balanceId, visto)
-                preguntoEn = reloj()
                 // Un reintento que no salió no quita la duda: el primero pudo quedar.
                 if (r != ResultadoDeCanje.SinRed || _ultimoCanje.value != ResultadoDeCanje.SinConfirmar) _ultimoCanje.value = r
                 // También en la duda y con un «no»: si se movió desde otro lado, la lista ya lo dice.
@@ -267,7 +260,6 @@ class CustomerCreditsViewModel @Inject constructor(
     }
 }
 
-private const val DOBLE_TOQUE_MS = 500L
 internal const val CANJE_SIN_CONFIRMAR = "No supimos si quedó. Toca «Canjear» otra vez: si ya se descontó, no se descuenta otra vez."
 internal const val CANJE_SIN_RED = "Sin conexión: para canjear necesitas internet."
 

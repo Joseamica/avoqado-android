@@ -54,6 +54,13 @@ class CanjearCreditoPantallaTest {
         every { paquetesEnSuMaximo } returns MutableStateFlow(null)
     }
 
+    /** Una persona tarda más que el segundo toque de un doble toque en leer la pregunta. */
+    private fun leerla() {
+        rule.mainClock.autoAdvance = true
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(600)
+    }
+
     private fun recorrer() {
         rule.onNodeWithText("Canjear").performClick()
         verify(exactly = 1) { vm.abrirCanje() }
@@ -91,15 +98,15 @@ class CanjearCreditoPantallaTest {
         rule.onNodeWithText(YA).assertIsDisplayed()
         rule.onNodeWithText("Canjear crédito").assertDoesNotExist()
 
-        // El segundo toque de un doble toque no la contesta, caiga donde caiga.
-        every { vm.acabaDePreguntar() } returns true
+        // El segundo toque de un doble toque no la contesta, caiga donde caiga: hasta medio segundo después de que SE VE.
+        rule.mainClock.autoAdvance = false
         rule.onNodeWithText("Sí, canjear otro").performClick()
         rule.onNodeWithText("No, ya quedó").performClick()
         rule.onNodeWithContentDescription("Cerrar").performClick()
         verify(exactly = 0) { vm.siEsOtro(any(), any(), any()) }
         rule.onNodeWithText("¿Es otro?").assertIsDisplayed()
 
-        every { vm.acabaDePreguntar() } returns false
+        leerla()
         rule.onNodeWithText("Sí, canjear otro").performClick()
         verify(exactly = 1) { vm.siEsOtro("saldo-1", "ana", any()) }
         rule.onNodeWithText("No, ya quedó").performClick()
@@ -127,6 +134,7 @@ class CanjearCreditoPantallaTest {
 
         rule.onNodeWithText("Canjear").performClick()
         resultado.value = ResultadoDeCanje.Repetido(YA, "mov-1")
+        leerla()
         rule.onNodeWithText("Sí, canjear otro").performClick()
         rule.onNodeWithText("¿Es otro?").assertDoesNotExist()
     }

@@ -343,20 +343,6 @@ class CustomerCreditsGrantTest {
     }
 
     @Test
-    fun `P1 medio segundo despues de salir, la pregunta todavia no se contesta - es el segundo toque de un doble toque`() = runTest {
-        val v = ventana(pregunta)
-        var ahora = 10_000L
-        v.vm.reloj = { ahora }
-        assertFalse(v.vm.acabaDePreguntar())
-        v.canjear()
-        advanceUntilIdle()
-        ahora += 499
-        assertTrue(v.vm.acabaDePreguntar())
-        ahora += 1
-        assertFalse(v.vm.acabaDePreguntar())
-    }
-
-    @Test
     fun `la ficha sin disco no manda nada`() = runTest {
         val repo: ArticlesRepository = mockk(relaxed = true)
         val queue: PendingGrantQueue = mockk(relaxed = true)

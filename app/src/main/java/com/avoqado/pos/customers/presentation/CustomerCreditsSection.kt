@@ -30,6 +30,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +44,9 @@ import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.textoDelSaldo
 import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import kotlinx.coroutines.delay
+
+private const val DOBLE_TOQUE_MS = 500L
 
 /** hz:1f4cd856:D2: no se pudo leer ≠ no tiene. Vale para sin red y para un error del SERVIDOR: la carga no los distingue. */
 internal const val PAQUETES_SIN_LEER = "No se pudieron cargar sus paquetes. Puede que sí tenga: revisa la conexión y toca «Reintentar»."
@@ -179,7 +183,15 @@ internal fun ConfirmarCanjeDialog(item: CreditBalanceItem, viewModel: CustomerCr
     val resultado by viewModel.ultimoCanje.collectAsStateWithLifecycle()
 
     (resultado as? ResultadoDeCanje.Repetido)?.let { ya ->
-        val contestar = { hacer: () -> Unit -> if (!viewModel.acabaDePreguntar()) hacer() }
+        // Sale donde estaba «Canjear»: el segundo toque de un doble toque no la contesta. El medio segundo corre desde que SE VE, no desde que
+        // llegó la respuesta: una PC lenta tarda más que eso en pintarla.
+        var contestable by remember(ya) { mutableStateOf(false) }
+        LaunchedEffect(ya) {
+            withFrameNanos { }
+            delay(DOBLE_TOQUE_MS)
+            contestable = true
+        }
+        val contestar = { hacer: () -> Unit -> if (contestable) hacer() }
         AvoqadoDialog(
             title = "¿Es otro?",
             description = ya.texto,
