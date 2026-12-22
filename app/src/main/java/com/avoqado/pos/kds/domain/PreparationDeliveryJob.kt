@@ -32,20 +32,24 @@ data class PreparationPaperPage(val items: List<PreparationPaperIssue>, val tota
 
 /** No catalog lookup or SKU consolidation: exactly the selected units, station and frozen course. */
 fun preparationReleasePaper(selected: List<PreparationLine>, quantity: Int, config: PrintConfig,
-    venueId: String, urgent: Boolean = false): TrabajoPendiente? {
+    venueId: String, urgent: Boolean = false,
+    /** La cuenta como la nombra la comanda («Mesa 5», «Juan»): cocina la busca por ahí. `null` = no se sabe; nunca se adivina. */
+    etiqueta: String? = null): TrabajoPendiente? {
     require(quantity > 0 && selected.size in 1..100 && selected.map { it.stableKey }.distinct().size == selected.size)
     selected.forEach { require(it.preparation.HELD >= if (urgent) 1 else quantity) }
     val plans = selected.groupBy { it.stationId }.map { (station, rows) -> TicketPlan(station, station == null,
         rows.map { row -> ConsolidatedLine(row.productName, if (urgent) row.preparation.HELD else quantity, row.modifiers.orEmpty(), row.notes,
             listOf(row.orderItemId ?: row.externalId ?: row.id), row.serviceCourse, row.externalId, row.orderPromotionId) }) }
     return TrabajoPendiente(planes = plans, config = config, orderNumber = selected.first().orderNumber,
-        orderType = "${if (urgent) "URGENTE" else "LIBERAR"} · ${selected.map { it.serviceCourse?.label }.distinct().singleOrNull() ?: "Productos"}", serverName = null,
+        orderType = etiqueta?.takeIf { it.isNotBlank() }?.let { "$it · " }.orEmpty() +
+            "${if (urgent) "URGENTE" else "LIBERAR"} · ${selected.map { it.serviceCourse?.label }.distinct().singleOrNull() ?: "Productos"}", serverName = null,
         comboNames = emptyMap(), venueId = venueId, orderId = selected.first().orderId)
 }
 
 fun preparationDeliveryJob(venueId: String, actor: String, deviceId: String, intentId: String,
     selected: List<PreparationLine>, action: PreparationAction, quantity: Int,
-    from: PreparationState?, reason: String?, config: PrintConfig, withPaper: Boolean = true): PreparationDeliveryJob {
+    from: PreparationState?, reason: String?, config: PrintConfig, withPaper: Boolean = true,
+    etiqueta: String? = null): PreparationDeliveryJob {
     val eligible = selected.filter { it.sourceKey != null && it.externalId != null }
     val batches = eligible.groupBy { it.stationId }.values.flatMap { it.chunked(20) }
     val commands = batches.mapIndexed { index, rows -> PreparationPeerProgress(version = if (action.priority) 2 else 1,
@@ -59,8 +63,8 @@ fun preparationDeliveryJob(venueId: String, actor: String, deviceId: String, int
         urgencyNeedsScreen = (action == PreparationAction.URGENT && (held.isEmpty() || selected.any { it.preparation.PENDING + it.preparation.PREPARING > 0 })).takeIf { action == PreparationAction.URGENT },
         paper = when {
             !withPaper -> null
-            action == PreparationAction.RELEASE -> preparationReleasePaper(selected, quantity, config, venueId)
-            action == PreparationAction.URGENT && held.isNotEmpty() -> preparationReleasePaper(held, 1, config, venueId, urgent = true)
+            action == PreparationAction.RELEASE -> preparationReleasePaper(selected, quantity, config, venueId, etiqueta = etiqueta)
+            action == PreparationAction.URGENT && held.isNotEmpty() -> preparationReleasePaper(held, 1, config, venueId, urgent = true, etiqueta = etiqueta)
             else -> null
         })
 }

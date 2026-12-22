@@ -152,9 +152,10 @@ class PreparationDeliveryService @Inject constructor(
 
     suspend fun makeJob(venueId: String, actor: String, intentId: String, selected: List<PreparationLine>,
         action: PreparationAction, quantity: Int, from: PreparationState?, reason: String?,
-        frozen: com.avoqado.pos.printing.routing.PrintConfig? = null, withPaper: Boolean = true): CachedPayloadEntity {
+        frozen: com.avoqado.pos.printing.routing.PrintConfig? = null, withPaper: Boolean = true,
+        etiqueta: String? = null): CachedPayloadEntity {
         val config = frozen ?: configRepository.savedConfig(venueId)
-        val job = preparationDeliveryJob(venueId, actor, transport.deviceId, intentId, selected, action, quantity, from, reason, config, withPaper)
+        val job = preparationDeliveryJob(venueId, actor, transport.deviceId, intentId, selected, action, quantity, from, reason, config, withPaper, etiqueta)
         return CachedPayloadEntity("preparation:$venueId:delivery:$intentId", venueId,
             json.encodeToString(PreparationDeliveryJob.serializer(), job), System.currentTimeMillis())
     }

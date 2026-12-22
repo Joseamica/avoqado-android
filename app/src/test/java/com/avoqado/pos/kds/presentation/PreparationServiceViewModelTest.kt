@@ -60,6 +60,26 @@ class PreparationServiceViewModelTest {
             assertEquals(listOf("o1"), model.state.value.items.map { it.orderId })
         } finally { model.close() }
     }
+    /** hz:9a3fa1e1:D2: «Liberar» y «Enviar urgente» mandan la mesa que se ve al tocar. */
+    @Test fun `liberar y enviar urgente llevan la mesa de la cuenta`() = runTest {
+        val repository = mockk<KitchenPreparationRepository>(relaxed = true)
+        every { repository.notice } returns MutableStateFlow(null)
+        every { repository.negotiated("v") } returns true
+        val fila = PreparationLine("line", orderId = "o1", productName = "Café", quantity = 1, preparation = PreparationCounts(HELD = 1))
+        coEvery { repository.localPage(any(), any(), any(), any(), any()) } returns null
+        coEvery { repository.savedPage(any(), any(), any(), any()) } returns null
+        coEvery { repository.page(any(), any(), any(), any()) } returns PreparationPage(1, listOf(fila), 1, false)
+        val storage = mockk<SecureStorage>(); every { storage.venueId } returns "v"
+        val outbox = mockk<SyncOutbox>(); every { outbox.acks } returns MutableSharedFlow<SyncAck>()
+        val model = PreparationServiceViewModel(repository, storage, outbox)
+        try {
+            model.open("o1", "ORD-1"); runCurrent()
+            model.act(fila, PreparationAction.RELEASE, 1, null, null, "Mesa M4"); runCurrent()
+            model.sendUrgent(setOf(fila.urgencyProductKey), "Mesa M4") {}; runCurrent()
+            for (accion in listOf(PreparationAction.RELEASE, PreparationAction.URGENT))
+                coVerify(exactly = 1) { repository.act("v", listOf(fila), accion, 1, null, null, any(), any(), "Mesa M4") }
+        } finally { model.close() }
+    }
     @Test fun `D68 sin internet la hoja dice Sin conexion en espanol y nunca Connection reset`() = runTest {
         val repository = mockk<KitchenPreparationRepository>(relaxed = true)
         every { repository.notice } returns MutableStateFlow(null)

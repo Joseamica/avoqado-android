@@ -997,9 +997,9 @@ fun TableOrderScreen(
     val sesionViva by viewModel.tableSession.active.collectAsState()
     val cuentaAlDia = active.alDia(sesionViva)
     if (showPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, onDismiss = { showPreparation = false })
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showPreparation = false })
     if (showUrgentPreparation) com.avoqado.pos.kds.presentation.PreparationServiceScreen(
-        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
+        orderId = cuentaAlDia.orderId, folio = cuentaAlDia.orderNumber, etiqueta = cuentaAlDia.etiqueta, onDismiss = { showUrgentPreparation = false }, urgentSelection = true)
 
     // Nota de una línea pendiente («sin aceite»): la misma hoja que el carrito de Mostrador.
     // Si la línea ya se envió mientras la hoja estaba abierta, simplemente no se pinta.
