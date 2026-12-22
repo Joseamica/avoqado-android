@@ -83,19 +83,19 @@ class PantallasAlDiaTest {
 
     /** Una copia que su pantalla no recibió. [soltada] = su despacho ya terminó. [debeHoja] = además no ha salido en papel. */
     private fun guarda(folio: String, haceMin: Long, estacion: String = "st_barra", soltada: Boolean = true, debeHoja: Boolean = false,
-        items: List<KdsComandaItem> = listOf(KdsComandaItem("oi_$folio", "Café", 1))) {
+        items: List<KdsComandaItem> = listOf(KdsComandaItem("oi_$folio", "Café", 1)), porProducto: Boolean = true) {
         val creada = AHORA - haceMin * MIN
         val hoja = TicketPlan(estacion, false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, items.map { it.id })))
         tabla.filas[folio] = EntregaKdsPendienteEntity(
             entregaId = folio, sourceKey = folio, venueId = "venue-1", stationId = estacion,
             mensajeJson = KdsLanProtocol.encode(KdsComanda(venueId = "venue-1", deviceId = "caja", sourceKey = folio, stationId = estacion,
-                orderNumber = "24", orderType = "Mesa 3", orderId = "orden", createdAtMillis = creada, items = items, preparationVersion = 1)),
+                orderNumber = "24", orderType = "Mesa 3", orderId = "orden", createdAtMillis = creada, items = items, preparationVersion = if (porProducto) 1 else 0)),
             trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), TrabajoPendiente(planes = listOf(hoja).filter { debeHoja },
                 config = PrintConfig(), orderNumber = "24", orderType = "Mesa 3", serverName = null, comboNames = emptyMap(), venueId = "venue-1", orderId = "orden")),
             creadaEnMillis = creada, soltadaEnMillis = creada.takeIf { soltada },
         )
     }
-    private suspend fun pasa(arranque: Long = 0L) = alDia.pasada("venue-1", arranque, ahora = AHORA)
+    private suspend fun pasa(arranque: Long = 0L, ahora: Long = AHORA) = alDia.pasada("venue-1", arranque, ahora)
 
     @Test
     fun `P1 la pantalla que aparece recibe lo que le falta, de lo mas viejo a lo mas nuevo, con cuanto hace que se mando`() = runTest {
@@ -109,16 +109,21 @@ class PantallasAlDiaTest {
         assertTrue("recibidas: ya no se deben", tabla.filas.isEmpty())
     }
 
-    /** La de un despacho en curso la está mandando él; la que nadie soltó pero es de antes de abrir la app se quedó a medias. */
+    /**
+     * Recién mandada la empuja su propio despacho, que luego puede insistir casi un minuto con una impresora apagada (Codex código r1 #6): a
+     * los 15 s se le ofrece aunque siga en curso. Si la app se cerró a medias, al abrir ya nadie la empuja y no espera.
+     */
     @Test
-    fun `P1 la copia de un despacho en curso no se toca y la que dejo a medias un cierre de la app si`() = runTest {
-        guarda("en curso", haceMin = 1, soltada = false)
-        guarda("de antes", haceMin = 10, soltada = false)
+    fun `P1 la que sigue en su despacho se ofrece a los 15 segundos y la que dejo a medias un cierre de la app al abrir`() = runTest {
+        guarda("a", haceMin = 0, soltada = false)
+        pasa(arranque = AHORA - MIN, ahora = AHORA + 14_999)
+        assertEquals(emptyList<String>(), llegadas)
+        pasa(arranque = AHORA - MIN, ahora = AHORA + 15_000)
+        assertEquals(listOf("barra a"), llegadas)
 
-        pasa(arranque = AHORA - 5 * MIN)
-
-        assertEquals(listOf("barra de antes"), llegadas)
-        assertEquals(setOf("en curso"), tabla.filas.keys.toSet())
+        guarda("b", haceMin = 0, soltada = false)
+        pasa(arranque = AHORA + 1_000, ahora = AHORA + 2_000)
+        assertEquals(listOf("barra a", "barra b"), llegadas)
     }
 
     /** Su fila es la prueba para la libreta de que esa hoja ya no hace falta; borrarla la imprimiría. */
@@ -235,6 +240,17 @@ class PantallasAlDiaTest {
         contesta = { _, _ -> ACUSE }
         pasa()
         assertTrue(tabla.filas.isEmpty())
+    }
+
+    /** El lector de la pantalla la cortaría sin contestar, y ese silencio dejaría sin su turno a las demás de la estación. */
+    @Test
+    fun `P1 una venta de un solo Listo que no cabe por el WiFi no se manda ni detiene a las que siguen`() = runTest {
+        guarda("enorme", haceMin = 9, items = listOf(KdsComandaItem("1", "Café", 1, notes = "x".repeat(70_000))), porProducto = false)
+        guarda("b", haceMin = 8)
+        contesta = { _, m -> if (m.sourceKey == "enorme") SILENCIO else ACUSE }
+        pasa()
+        assertEquals(listOf("barra b"), llegadas)
+        assertEquals(setOf("enorme"), tabla.filas.keys.toSet())
     }
 
     @Test

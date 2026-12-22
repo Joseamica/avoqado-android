@@ -19,6 +19,7 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.Runs
 import io.mockk.verify
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -253,6 +254,24 @@ class ReplayDeEntregasKdsTest {
         coVerify(exactly = 0) { dao.borrar(any()) }
     }
 
+    /** Codex código r1 #7: refrescar las impresoras tarda hasta 1.5 s. Lo que la pantalla recibe en ese rato ya no sale en papel ni se marca. */
+    @Test
+    fun `P1 si su pantalla la recibe mientras se refresca la config la hoja de respaldo ya no sale ni se marca`() = runTest {
+        val vieja = fila("sale:vieja:st_barra", 0)
+        val yaLaTiene = vieja.yaEnSuPantalla(PrintConfig(stations = listOf(StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true))))
+        coEvery { dao.delVenue("venue-1") } returns listOf(vieja)
+        var actual = vieja
+        coEvery { dao.porId(any()) } coAnswers { actual }
+        coEvery { despachador.refrescarConfig("venue-1") } coAnswers { actual = yaLaTiene }
+        coEvery { despachador.reintentar(any(), any(), false, canceladas = any()) } returns EstadoDeComanda.Salio
+
+        replay.reproducirAlAbrir("venue-1", ahora = 20 * 60_000)
+
+        coVerify(exactly = 0) { despachador.reintentar(any(), any(), any(), canceladas = any()) }
+        coVerify(exactly = 0) { cola.enqueue(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { dao.borrar(any()) }
+    }
+
     /** El papel salió y la pantalla la recibió casi a la vez: cada quien anotó lo suyo y ya no falta nada. */
     @Test
     fun `la que ya no debe papel ni espera a su pantalla se borra`() = runTest {
@@ -266,7 +285,7 @@ class ReplayDeEntregasKdsTest {
     }
 
     /**
-     * hz:74e85c6b:D2: UN reloj, en serie. Cada 10 s se le ofrece a las pantallas (con la que se acaba de prender, la cocina no espera un
+     * hz:74e85c6b:D2: UN reloj. Cada 10 s se le ofrece a las pantallas (con la que se acaba de prender, la cocina no espera un
      * minuto) y cada minuto, después de ofrecer, sale en papel lo que sigue sin salir.
      */
     @Test
@@ -282,6 +301,23 @@ class ReplayDeEntregasKdsTest {
         assertEquals(listOf("pantallas", "papel") + List(5) { "pantallas" }, pasos)
         advanceTimeBy(10_000); runCurrent()
         assertEquals(listOf("pantallas", "papel"), pasos.drop(7))
+    }
+
+    /** Codex código r1 #6: varias hojas contra impresoras apagadas tardan minutos. La pantalla que se prende en ese rato no las espera. */
+    @Test
+    fun `P1 una vuelta del papel que tarda no detiene a las pantallas ni se encima con otra`() = runTest {
+        val pasos = mutableListOf<String>()
+        coEvery { pantallas.pasada("venue-1", any(), any()) } coAnswers { pasos += "pantallas" }
+        coEvery { dao.delVenue("venue-1") } coAnswers { pasos += "papel"; delay(150_000); emptyList() }
+
+        replay.iniciar(backgroundScope, "venue-1")
+        advanceTimeBy(130_001); runCurrent()
+
+        assertEquals("cada 10 s: 14 veces", 14, pasos.count { it == "pantallas" })
+        assertEquals("sigue en la misma vuelta", 1, pasos.count { it == "papel" })
+        replay.detener()
+        advanceTimeBy(600_000); runCurrent()
+        assertEquals(15, pasos.size)
     }
 
     @Test

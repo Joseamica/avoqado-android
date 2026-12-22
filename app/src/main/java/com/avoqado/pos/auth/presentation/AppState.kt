@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -236,10 +237,10 @@ class AppState @Inject constructor(
             // Mostrador pueda pedir el candado de una cuenta. Falla abierto como Mesas; idempotente por venue.
             if (::lanHubService.isInitialized && planManager.hasFeature("OFFLINE_LAN_HUB")) lanHubService.start()
             if (::preparationDelivery.isInitialized) preparationDelivery.start(venueId)
-            // Ronda 2 (N2): una pasada al abrir y otra cada minuto, como el reloj de la libreta. Idempotente: con otra
-            // sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar sesión no hay
-            // «tropezó» falso).
-            if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope, venueId)
+            // Ronda 2 (N2): una pasada al abrir y luego cada 10 s para las pantallas y cada minuto para el papel (hz:74e85c6b:D2).
+            // Idempotente: con otra sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar
+            // sesión no hay «tropezó» falso). Fuera del hilo de la pantalla: con muchas pendientes, armarlas es trabajo.
+            if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope + Dispatchers.Default, venueId)
             // Huella (hz:45c542ef:D1): la lista de la sucursal se baja sola con el lector listo. Idempotente por venue.
             sincronizadorDeHuellas?.arrancar(venueId)
         }

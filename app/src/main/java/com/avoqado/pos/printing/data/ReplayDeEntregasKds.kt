@@ -35,7 +35,7 @@ private const val TAG = "ReplayDeEntregasKds"
  * Si el papel no sale, el trabajo va a la libreta (si su única ranura está libre) y la fila se queda: la cierra el papel cuando por
  * fin sale ([EntregaPorWifi.cerrarPorPapel]).
  *
- * Ronda 2 (N2): una pasada al abrir y otra cada minuto, como `ReplayDeComandasPendientes`, así que una impresora que se cae y regresa
+ * Ronda 2 (N2): una pasada del papel al abrir y otra cada minuto, como `ReplayDeComandasPendientes`, así que una impresora que se cae y regresa
  * saca su papel sin reabrir la app. Cada pasada reintenta lo elegible; la vigencia de 8 h es la que acota a una fila que no sale nunca.
  */
 @Singleton
@@ -78,8 +78,9 @@ class ReplayDeEntregasKds @Inject constructor(
     private val arranqueDelProcesoMillis = System.currentTimeMillis()
 
     /**
-     * El reloj: un tic ya y otro cada [INTERVALO_MS]. En cada uno se le ofrece a las pantallas y, cada [TICS_POR_PAPEL], DESPUÉS sale en
-     * papel lo que sigue sin salir: uno detrás del otro, para que la hoja de respaldo no le gane a la pantalla que se acaba de prender.
+     * El reloj: un tic ya y otro cada [INTERVALO_MS]. En cada uno se le ofrece a las pantallas y, cada [TICS_POR_PAPEL], DESPUÉS empieza a
+     * salir en papel lo que sigue sin salir: así la hoja de respaldo no le gana a la pantalla que se acaba de prender. El papel va aparte (y de
+     * a una pasada, [candado]): una impresora apagada tarda minutos y las pantallas no la esperan (hz:74e85c6b:D2, Codex código r1 #6).
      * Idempotente: llamarlo otra vez (`startOfflineOutbox` corre 2-3 veces al abrir y en cada cambio de sucursal) no crea otro reloj,
      * sólo cambia la sucursal a la que apunta.
      */
@@ -93,7 +94,7 @@ class ReplayDeEntregasKds @Inject constructor(
                 venueDelReloj?.let { v ->
                     sinTumbar("La pasada de las pantallas") { pantallas.pasada(v, arranqueDelProcesoMillis) }
                     sinTumbar("La revisión de los avisos") { quitarAvisosQueYaLlegaron(v) }
-                    if (tocaPapel) sinTumbar("La pasada del papel") { reproducirAlAbrir(v) }
+                    if (tocaPapel) launch { sinTumbar("La pasada del papel") { reproducirAlAbrir(v) } }
                 }
                 delay(INTERVALO_MS)
             }
@@ -221,10 +222,12 @@ class ReplayDeEntregasKds @Inject constructor(
         // I1: la consulta de lo cancelado da tiempo a un cambio de sucursal, y el refresco de la config
         // (hasta 1.5 s) también. Se revalida ANTES — nunca se refresca la config de una sucursal que ya no es la vigente —
         // y DESPUÉS: la config en memoria podría ser ya la de la otra y el papel saldría en su cocina. Paridad con iOS.
-        // (Codex r4 #3: la consulta a la tabla va ANTES del refresco; entre el refresco y el papel no hay otra espera.)
+        // (Codex r4 #3: la consulta a la tabla va ANTES del refresco; entre el refresco y el papel sólo se relee la fila.)
         if (!sigueVigente(venueId)) return
         val canceladas = comandaDispatcher.canceladasDe(trabajo) // también espera: antes de la última revisión (hz:ffa5d034:D6)
         comandaDispatcher.refrescarConfig(venueId)
+        // hz:74e85c6b:D2 (Codex código r1 #7): en esos segundos su pantalla la pudo recibir, y entonces su hoja de respaldo ya no sale.
+        if (releer(fila)?.planes?.isNotEmpty() != true) return
         if (papelResuelto(trabajo)) return
         if (!sigueVigente(venueId)) return
         when (val estado = comandaDispatcher.reintentar(trabajo, refrescar = false, canceladas = canceladas)) {

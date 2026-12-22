@@ -54,11 +54,15 @@ class PantallasAlDia @Inject constructor(
     /** Por estación, la última que se ofreció: la siguiente pasada empieza en la que sigue y ninguna estorba a las demás. */
     private val ultima = ConcurrentHashMap<String, String>()
 
-    /** UNA pasada. [arranqueDelProceso]: la fila de este proceso que nadie ha soltado es de un despacho en curso y la manda él. */
+    /**
+     * UNA pasada. La fila de este proceso ([arranqueDelProceso]) que nadie ha soltado se la está mandando su despacho; pasados [EN_VIVO_MS] ya
+     * no: sólo insiste con el papel, hasta un minuto, y la pantalla no tiene por qué esperarlo (Codex código r1 #6).
+     */
     suspend fun pasada(venueId: String, arranqueDelProceso: Long, ahora: Long = System.currentTimeMillis()) {
-        val porEstacion = dao.porEntregar(venueId)
-            .filter { ahora - it.creadaEnMillis <= ReplayDeEntregasKds.VIGENCIA_MS && (it.creadaEnMillis < arranqueDelProceso || it.soltadaEnMillis != null) }
-            .groupBy { it.stationId }
+        val porEstacion = dao.porEntregar(venueId).filter {
+            val edad = ahora - it.creadaEnMillis
+            edad <= ReplayDeEntregasKds.VIGENCIA_MS && (it.creadaEnMillis < arranqueDelProceso || it.soltadaEnMillis != null || edad !in 0 until EN_VIVO_MS)
+        }.groupBy { it.stationId }
         if (porEstacion.isEmpty()) return
         buscarPantallas(porEstacion.keys)
         val conPantalla = porEstacion.filterKeys { transporte.pantallasDe(it).isNotEmpty() }
@@ -105,6 +109,10 @@ class PantallasAlDia @Inject constructor(
         // Armarla tarda: en ese rato pudieron descartar su ronda (se borran sus copias) o cambiar de sucursal.
         val fila = porEntregar(entregaId, venueId) ?: return null
         val partes = KdsLanProtocol.partesQueCaben(tardia.comanda.copy(haceMillis = (ahora - fila.creadaEnMillis).coerceAtLeast(0)))
+        if (!partes.all(KdsLanProtocol::cabe)) { // nunca va a llegar, y su silencio detendría a las que siguen
+            Log.w(TAG, "$entregaId no cabe por el WiFi: no se le ofrece a su pantalla")
+            return null
+        }
         val respuestas = coroutineScope {
             transporte.pantallasDe(fila.stationId).map { peer -> async { entregar(peer, tardia.avancesDeOtros, partes) } }.awaitAll()
         }
@@ -133,7 +141,7 @@ class PantallasAlDia @Inject constructor(
 
     /**
      * UNA escritura. Si todavía debía su hoja, la fila se queda como prueba de que la de respaldo ya no hace falta
-     * ([EntregaPorWifi.planesEnSuPantalla]). Si la app muere antes, se vuelve a ofrecer y la pantalla la une por folio: inofensivo.
+     * ([EntregaPorWifi.yaEnSuPantalla]). Si la app muere antes, se vuelve a ofrecer y la pantalla la une por folio: inofensivo.
      */
     private suspend fun recibida(fila: EntregaKdsPendienteEntity) {
         val debeHoja = fila.trabajo()?.planes?.isNotEmpty() == true
@@ -143,8 +151,10 @@ class PantallasAlDia @Inject constructor(
     }
 
     private companion object {
-        /** El papel va después, en el mismo tic: pasado esto no se empieza otra. */
+        /** Pasado esto no se empieza otra: siguen en el próximo tic. */
         const val TOPE_MS = 8_000L
+        /** Más que el empuje en vivo (1.5 s) y el primer intento de papel: antes de esto saldría «Llegó tarde» en una que va llegando. */
+        const val EN_VIVO_MS = 15_000L
         /** El descubrimiento mDNS contesta en un par de segundos. */
         const val ESPERA_MS = 3_000L
     }
