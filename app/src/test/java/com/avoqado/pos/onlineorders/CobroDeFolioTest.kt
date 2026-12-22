@@ -4,6 +4,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
+import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.domain.AccionResultado
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
@@ -13,6 +14,7 @@ import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.domain.OnlineOrderStatus
 import com.avoqado.pos.onlineorders.domain.SaldoDelPedido
+import com.avoqado.pos.onlineorders.domain.SalidaDeClase
 import com.avoqado.pos.onlineorders.presentation.OnlineOrdersViewModel
 import com.avoqado.pos.onlineorders.presentation.SeccionesBandeja
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
@@ -39,6 +41,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -249,6 +252,73 @@ class CobroDeFolioTest {
         assertNull(vm.cobroAbierto.value)
         assertEquals(TextosPedidosEnLinea.COBRO_EN_EFECTIVO_GUARDADO, vm.aviso.value)
         coVerify(exactly = 0) { repo.saldoDelPedido(any()) }
+    }
+
+    // MARK: - Un folio para la salida de una clase que otra caja ya cobró (hz:a5bfc2b4:D1)
+
+    /** La clase termina a las 13:00 (19:00 UTC) y se manda a preparar solo a las 12:45. */
+    private val enEspera = SalidaDeClase(Instant.parse("2026-11-06T19:00:00Z"), "Yoga", sale = Instant.parse("2026-11-06T18:45:00Z"))
+
+    private fun pagado(salida: SalidaDeClase?): Result<OnlineOrder> = Result.success(
+        folio(falta = 0, pago = "PAID").copy(status = OnlineOrderStatus.ACCEPTED, esDeSalida = true, salida = salida),
+    )
+
+    /** Lo que lee la cajera al tocar «Cobrar» en un folio de salida que otra caja cobró a las 12:05. [porSuId]: lo que contesta leerlo por id. */
+    private fun TestScope.avisoAlCobrar(vm: OnlineOrdersViewModel = armar(), porSuId: () -> Result<OnlineOrder>): String? {
+        VenueTimeZone.set("America/Mexico_City")
+        coEvery { repo.saldoDelPedido("f1") } returns
+            Result.success(SaldoDelPedido(0L, estadoDeLaCuenta = "CONFIRMED", pagadoA = Instant.parse("2026-11-06T18:05:00Z")))
+        coEvery { repo.pedidoEnLinea("f1") } answers { porSuId() }
+        vm.cobrarFolio(folio().copy(esDeSalida = true, salida = enEspera.copy(sale = null)))
+        advanceUntilIdle()
+        assertNull("no abre otro cobro", vm.cobroAbierto.value)
+        return vm.aviso.value
+    }
+
+    @Test
+    fun `P1 un folio de salida ya pagado que espera dice cuando sale y no que esta en Por entregar`() = runTest(dispatcher) {
+        assertEquals("Este folio ya se pagó. Lo cobró otra caja a las 12:05. Sale sola a las 12:45.", avisoAlCobrar { pagado(enEspera) })
+    }
+
+    @Test
+    fun `P1 con el reloj de la caja adelantado un dia manda la hora del SERVIDOR`() = runTest(dispatcher) {
+        // La caja cree que es el 7; el SERVIDOR (la bandeja) va en el 6 a las 12:10, y sale el 7 a las 12:45.
+        reloj = Instant.parse("2026-11-07T18:10:00Z").toEpochMilli()
+        val vm = armar()
+        vm.refrescar()
+        assertEquals(
+            "Este folio ya se pagó. Lo cobró otra caja a las 12:05. Sale sola mañana a las 12:45.",
+            avisoAlCobrar(vm) { pagado(enEspera.copy(sale = Instant.parse("2026-11-07T18:45:00Z"))) },
+        )
+    }
+
+    @Test
+    fun `P2 un folio de salida ya pagado que ya salio dice lo de hoy`() = runTest(dispatcher) {
+        val deHoy = "Este folio ya se pagó. Lo cobró otra caja a las 12:05. Ya está en «Por entregar»."
+        assertEquals(deHoy, avisoAlCobrar { pagado(enEspera.copy(sale = null)) })
+        assertEquals("con la clase cancelada", deHoy, avisoAlCobrar { pagado(null) })
+    }
+
+    @Test
+    fun `P1 si no se pudo leer donde quedo dice que ya se pago sin decir donde esta`() = runTest(dispatcher) {
+        val soloPagado = "Este folio ya se pagó. Lo cobró otra caja a las 12:05."
+        assertEquals(soloPagado, avisoAlCobrar { Result.failure(IOException("sin red")) })
+        assertEquals(soloPagado, avisoAlCobrar { throw IllegalStateException("la sesión no se pudo leer") })
+    }
+
+    @Test
+    fun `P3 si se cierra la pantalla a media lectura ya no avisa nada`() = runTest(dispatcher) {
+        assertNull(avisoAlCobrar { throw kotlinx.coroutines.CancellationException("se cerró la pantalla") })
+    }
+
+    @Test
+    fun `P2 sin saber si se pago dice lo de hoy y no lee nada mas`() = runTest(dispatcher) {
+        coEvery { repo.saldoDelPedido("f1") } returns Result.failure(IllegalStateException("HTTP 500"))
+        val vm = armar()
+        vm.cobrarFolio(folio().copy(esDeSalida = true, salida = enEspera.copy(sale = null)))
+        advanceUntilIdle()
+        assertEquals(TextosPedidosEnLinea.SALDO_NO_LEIDO, vm.aviso.value)
+        coVerify(exactly = 0) { repo.pedidoEnLinea(any()) }
     }
 
     // MARK: - «Cancelar folio»

@@ -166,11 +166,15 @@ object TextosPedidosEnLinea {
     const val FOLIO_CANCELADO = "Este folio ya se canceló: cóbralo como venta normal"
     /**
      * Ya lo cobraron: «Este folio ya se pagó» + «Lo cobró otra caja a las HH:MM. Ya está en «Por entregar».». Si el cobro salió de
-     * ESTE aparato ([enEstaCaja]), no se culpa a otra caja: «Se cobró en esta caja a las HH:MM».
+     * ESTE aparato ([enEstaCaja]), no se culpa a otra caja: «Se cobró en esta caja a las HH:MM». [donde]: dónde quedó (uno de salida
+     * puede estar esperando su hora, [saleSola]); null = no se sabe y no se dice (hz:a5bfc2b4:D1).
      */
-    fun folioYaPagado(hora: String?, enEstaCaja: Boolean = false) =
+    fun folioYaPagado(hora: String?, enEstaCaja: Boolean = false, donde: String? = YA_ESTA_EN_POR_ENTREGAR) =
         "Este folio ya se pagó. ${if (enEstaCaja) "Se cobró en esta caja" else "Lo cobró otra caja"}" +
-            "${hora?.let { " a las $it" }.orEmpty()}. Ya está en «Por entregar»."
+            "${hora?.let { " a las $it" }.orEmpty()}.${donde?.let { " $it" }.orEmpty()}"
+    const val YA_ESTA_EN_POR_ENTREGAR = "Ya está en «Por entregar»."
+    /** hz:a5bfc2b4:D1: uno de salida ya pagado que espera su hora no está en «Por entregar». [cuando]: [cuandoSale]. */
+    fun saleSola(cuando: String) = "Sale sola $cuando."
     const val CANCELAR_FOLIO = "Cancelar folio"
     fun cancelarFolioTitulo(folio: String) = "¿Cancelar el folio $folio?"
     fun cancelarFolioCuerpo(nombre: String?) =

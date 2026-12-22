@@ -1695,7 +1695,9 @@ class OnlineOrdersViewModel internal constructor(
                     val pagada = releido.saldoCents <= 0L && (!cerrada || releido.pagadoA != null)
                     val aviso = when {
                         // Si el cobro salió de ESTE aparato (su fila ya subió), no se culpa a «otra caja».
-                        pagada -> TextosPedidosEnLinea.folioYaPagado(releido.pagadoA?.let(::horaDelNegocio), enEstaCaja = cobradoAqui(orderId))
+                        pagada -> TextosPedidosEnLinea.folioYaPagado(
+                            releido.pagadoA?.let(::horaDelNegocio), enEstaCaja = cobradoAqui(orderId), donde = dondeQuedo(folio),
+                        )
                         cerrada -> textoDeFolioCerrado(folio.acceptDeadlineAt, java.time.Instant.ofEpochMilli(ahoraMs()))
                         else -> null
                     }
@@ -1810,6 +1812,21 @@ class OnlineOrdersViewModel internal constructor(
         throw e
     } catch (e: Exception) {
         false
+    }
+
+    /**
+     * hz:a5bfc2b4:D1: dónde está un folio ya pagado. Uno de salida que espera su hora no sale en ninguna lista: se lee por id y se dice a qué
+     * hora sale. null = esa lectura falló: se dice que ya se pagó, sin decir dónde está.
+     */
+    private suspend fun dondeQuedo(folio: OnlineOrder): String? = try {
+        if (!folio.esDeSalida) TextosPedidosEnLinea.YA_ESTA_EN_POR_ENTREGAR
+        else repositorio.pedidoEnLinea(folio.orderId).getOrNull()?.let { leido ->
+            leido.salida?.sale?.let { TextosPedidosEnLinea.saleSola(cuandoSale(it, horaDelServidor())) } ?: TextosPedidosEnLinea.YA_ESTA_EN_POR_ENTREGAR
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 
     /**
