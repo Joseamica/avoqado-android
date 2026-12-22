@@ -36,6 +36,7 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import io.mockk.every
 import io.mockk.mockk
 import java.io.IOException
+import java.time.Duration
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -53,6 +54,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import org.robolectric.shadows.ShadowSystemClock
 
 internal typealias AparatoDeCaja = AndroidComposeTestRule<ActivityScenarioRule<ComponentActivity>, ComponentActivity>
 
@@ -226,6 +228,41 @@ class CerrarCajaSinInterrupcionTest {
         rule.runOnIdle { enMas = true }
         esperar("No hay caja abierta")
         rule.onNodeWithText("Entrega $100.00", substring = true).assertDoesNotExist()
+    }
+
+    /** Un teléfono acostado no enseña «Caja»; al enderezarlo más tarde vuelve sola, y sin «Entrega $…» (Opus r4 #1). */
+    @Test
+    fun `girar a una pantalla sin Caja y regresar despues no revive el corte`() {
+        contesta.countDown()
+        val vm = pantalla()
+        rule.caja(vm)
+        contar()
+        rule.runOnIdle { vm.cerrarCaja(12_300, null, 2_300) }
+        esperar("Entrega $100.00 al gerente")
+        rule.activityRule.scenario.recreate()
+        rule.activityRule.scenario.onActivity { it.setContent {} }
+        rule.waitForIdle()
+        ShadowSystemClock.advanceBy(Duration.ofMinutes(1))
+        rule.girar(vm)
+        esperar("No hay caja abierta")
+        rule.onNodeWithText("Entrega $100.00", substring = true).assertDoesNotExist()
+    }
+
+    /** La respuesta llega entre la pantalla que se va y la que nace: lo contado no se queda esperando a la caja siguiente (Opus r4 #2). */
+    @Test
+    fun `si el cierre termina a medio giro la siguiente cuenta sale en blanco`() {
+        val vm = pantalla()
+        rule.caja(vm)
+        contarYCerrar()
+        hasta("mande el cierre") { llavesDeCierre.isNotEmpty() }
+        rule.activityRule.scenario.recreate()
+        contesta.countDown()
+        hasta("llegue el corte") { vm.corteALaVista.value != null }
+        rule.caja(vm)
+        esperar("Operador: ")
+        rule.runOnIdle { vm.verCorte(null); vm.abrirHojaDeCierre() }
+        rule.onNodeWithText("Conteo real ($)").assertExists()
+        rule.onNodeWithText("123").assertDoesNotExist()
     }
 
     /** Un cierre que terminó sin nadie en «Caja» (girar un teléfono la quita) tampoco le sale a quien entra después. */

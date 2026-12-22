@@ -140,7 +140,7 @@ fun CashDrawerScreen(
                 onCerrarCaja = abrirCierre,
             )
         }
-        if (viewModel.hojaDeCierre.collectAsState().value) CerrarCajaDesdeCaja(viewModel)
+        viewModel.hojaDeCierre.collectAsState().value?.let { apertura -> key(apertura) { CerrarCajaDesdeCaja(viewModel) } }
         // Al final: su ventana nace después de la hoja. Antes, girar con «No se pudo guardar el cierre» lo dejaba debajo.
         AvisoDeTurnoDeCaja(viewModel)
     }
@@ -151,8 +151,8 @@ fun CashDrawerScreen(
     // caja ya cerrada haría sacar el dinero dos veces (hz:d07a9dd4:D2, Codex r3 #1).
     val actividad = LocalContext.current.findActivity()
     DisposableEffect(viewModel) {
-        if (!yaEntro) viewModel.olvidarElCierre()
-        onDispose { if (actividad?.isChangingConfigurations != true) viewModel.olvidarElCierre() }
+        viewModel.cajaALaVista(restaurada = yaEntro)
+        onDispose { viewModel.cajaSeVa(gira = actividad?.isChangingConfigurations == true) }
     }
     LaunchedEffect(Unit) {
         // Cuando no toca preguntar (sin red, algo abierto), lo del aparato se relee igual: lo cobrado aquí no puede faltar.
