@@ -23,7 +23,6 @@ import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
 import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
-import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailItem
@@ -156,7 +155,6 @@ class AgregarProductosViewModel @Inject constructor(
     private val catalogo: ProductsRepository,
     private val storage: SecureStorage,
     private val planes: PlanManager,
-    private val impresion: PrintConfigRepository,
     private val comandas: ComandaDispatcher,
     private val libreta: ComandasPendientesStore,
     private val lector: LectorHidBus,
@@ -215,7 +213,6 @@ class AgregarProductosViewModel @Inject constructor(
         _agregado.value = null
         _estado.value = Estado(cuenta = cuenta)
         viewModelScope.launch { catalogo.fetchProducts(enSegundoPlano = true) }
-        storage.venueId?.let { viewModelScope.launch { impresion.refreshConTope(it) } }
     }
 
     /** Mientras viaja no se cierra: en unos segundos (20 como mucho) ya se sabe. */
@@ -294,7 +291,7 @@ class AgregarProductosViewModel @Inject constructor(
     }
 
     /** Sólo cuando ya consta que entró. Lo lleva el despachador, con sus reintentos y su hoja en disco: el aviso «No salió la comanda» es el de siempre. */
-    private suspend fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>, llave: String, guardados: List<RenglonGuardado>) {
+    private fun imprimir(venue: String, cuenta: OrderDetail, lineas: List<CartItem>, llave: String, guardados: List<RenglonGuardado>) {
         val enPapel = loQueSaleEnPapelAlAgregar(
             lineas.mapIndexed { i, linea ->
                 renglonDeCocinaDeRonda(TableOrderViewModel.PendingLine(linea, course = null, externalId = RondaConLlave.llave(llave, i)))
@@ -302,12 +299,11 @@ class AgregarProductosViewModel @Inject constructor(
             guardados,
         )
         if (enPapel.isEmpty()) return
-        val config = try { impresion.savedConfig(venue) } catch (_: Exception) { impresion.getCurrentConfig() }
         comandas.despacharEnFondo(
             venueId = venue,
             orderNumber = cuenta.orderNumber.ifBlank { cuenta.id.takeLast(4) },
             pedidos = listOf(ComandaDispatcher.Pedido(
-                lines = enPapel, orderType = "Reservación", configCongelada = config, omitirSinComanda = true, hoja = libreta.hoja(),
+                lines = enPapel, orderType = "Reservación", omitirSinComanda = true, hoja = libreta.hoja(),
                 sinEstaciones = com.avoqado.pos.core.domain.printing.NoStationsFallback.CadaImpresoraDeCocina,
             )),
             orderId = cuenta.id,

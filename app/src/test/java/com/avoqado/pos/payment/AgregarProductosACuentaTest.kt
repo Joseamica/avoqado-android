@@ -17,8 +17,6 @@ import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.printing.data.EstadoDeComanda
-import com.avoqado.pos.printing.routing.PrintConfig
-import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.tables.data.AddOrderItemRequest
 import com.avoqado.pos.tables.data.OrderDetail
@@ -179,11 +177,9 @@ class AgregarProductosACuentaTest {
         every { isLoading } returns MutableStateFlow(false)
         every { error } returns MutableStateFlow(null)
     }
-    private var configDeCocina = PrintConfig()
-    private val impresion = mockk<PrintConfigRepository>(relaxed = true) { coEvery { savedConfig("v1") } answers { configDeCocina } }
     private val comandas = mockk<ComandaDispatcher>(relaxed = true)
     private val libreta = mockk<ComandasPendientesStore>(relaxed = true)
-    private fun vm() = AgregarProductosViewModel(repo, catalogo, storage, mockk(relaxed = true), impresion, comandas, libreta, mockk(relaxed = true))
+    private fun vm() = AgregarProductosViewModel(repo, catalogo, storage, mockk(relaxed = true), comandas, libreta, mockk(relaxed = true))
 
     private val shampoo = Product(id = "p-shampoo", name = "Shampoo", priceValue = 250.0, categoryId = "c-1", catalogAt = "2026-12-22T10:00:00Z")
     private val enviados = mutableListOf<Pair<List<AddOrderItemRequest>, Int>>()
@@ -234,7 +230,7 @@ class AgregarProductosACuentaTest {
         assertNull(m.agregado.value?.cambioDePrecio)
         verify(exactly = 1) {
             comandas.despacharEnFondo("v1", "RES-00000001", match { p -> p.single().lines.map { it.productName } == listOf("Shampoo") &&
-                p.single().omitirSinComanda && p.single().configCongelada == configDeCocina }, "o1", any(), any(), any(), any())
+                p.single().omitirSinComanda && p.single().configCongelada == null }, "o1", any(), any(), any(), any())
         }
     }
 
@@ -426,11 +422,6 @@ class AgregarProductosACuentaTest {
                 comandas.despacharEnFondo("v1", any(), any(), "o1", any(), any(), any(), any())
             }
         }
-    }
-
-    @Test fun `al abrir se ponen al dia las estaciones`() = runTest(reloj) {
-        vm().abrir(cuenta()); advanceUntilIdle()
-        coVerify(exactly = 1) { impresion.refreshConTope("v1", any()) }
     }
 
     @Test fun `la hoja que nadie puede reimprimir se avisa, y sin cocina no se dice nada`() = runTest(reloj) {
