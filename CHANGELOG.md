@@ -38,8 +38,8 @@
 - **Ventas por categoría en el corte de caja, en pantalla y en papel (ANDROID y WINDOWS, tarjeta hz:310453f8:D3).** El corte dice cuánto
   se cobró de cada categoría y cuántas unidades, ya con descuentos y sin propina, y su total es el de «Ventas netas». Lo ve quien hace
   el corte, sin «Ver reportes»; con conteo a ciegas, hasta cerrar la caja. Sin internet el corte se cierra e imprime igual y dice que
-  esa parte aparece al volver a imprimirlo. Necesita el SERVIDOR con `cash-drawer/category-breakdown`; con uno viejo dice que no se
-  pudo consultar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  esa parte aparece al volver a imprimirlo. Necesita el SERVIDOR con `cash-drawer/category-breakdown`; con uno viejo la
+  sección no sale. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Mesas · la pistola de códigos agrega en la cuenta (ANDROID y WINDOWS, tarjeta hz:01dc5c72:D1).** Con la cuenta de una mesa abierta,
   disparar la pistola (o el lector de la Sunmi) agrega el producto a lo que falta por mandar, igual que tocarlo: con opciones, abre su
   ficha; con un código que no existe, dice «Producto no encontrado». Antes no pasaba nada, salvo en Acciones › Escanear. Con el cobro o
