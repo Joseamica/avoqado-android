@@ -8,7 +8,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import com.avoqado.pos.pos.data.model.DEFAULT_SCALE_READING_MAX_AGE_MILLIS
 import com.avoqado.pos.pos.data.model.NormalizedScaleReading
+import com.avoqado.pos.pos.data.model.ScaleProtocol
 import kotlinx.coroutines.delay
+import kotlin.math.abs
 
 /**
  * D15: lo que una pantalla puede ofrecer de la báscula AHORA. Una lectura (estable o no) sólo cuenta si es NUEVA, distinta
@@ -53,6 +55,31 @@ fun ScaleConnectionState.vigentePara(lecturaAlAbrir: NormalizedScaleReading?): S
         caducada = true
     }
     return if (caducada && conLectura != null) ScaleConnectionState.Ready(conLectura.first) else estado
+}
+
+/**
+ * hz:a9657299:D1: en la fila de «Repetir», la ventana siguiente se abre con la pieza anterior todavía en el plato, y su trama nueva
+ * (cada 250 ms) ya cuenta como lectura de esta ventana. Mientras el plato siga dando [kgYaAgregados], se pinta «Lista». El último dígito
+ * de la Rhino brinca hasta 5 g con la pieza quieta: dentro de esa tolerancia es la MISMA pieza (auditoría r2). Deja de esperar con una
+ * lectura fuera de ella o tras más de 2 s callada (plato vacío: esas tramas no llegan); conectando o sin báscula no hay peso que ofrecer.
+ */
+class PlatoPorCambiar(private val kgYaAgregados: Double?) {
+    private var ultima: NormalizedScaleReading? = null
+    var esperando = kgYaAgregados != null
+        private set
+
+    fun filtra(estado: ScaleConnectionState): ScaleConnectionState {
+        val (perfil, lectura) = estado.perfilYLectura() ?: return estado
+        if (!esperando || kgYaAgregados == null) return estado
+        val callada = ultima?.let { lectura.observedAtEpochMillis - it.observedAtEpochMillis > DEFAULT_SCALE_READING_MAX_AGE_MILLIS } ?: false
+        val kg = lectura.netKg.toDoubleOrNull()
+        if (callada || kg == null || abs(kg - kgYaAgregados) > ScaleProtocol.RHINO_BAR8RS_ASCII.stabilityToleranceKg) {
+            esperando = false
+            return estado
+        }
+        ultima = lectura
+        return ScaleConnectionState.Ready(perfil)
+    }
 }
 
 private fun ScaleConnectionState.perfilYLectura(): Pair<String, NormalizedScaleReading>? = when (this) {
