@@ -14,6 +14,9 @@ import javax.inject.Singleton
 
 private const val TAG = "TableServiceRepository"
 
+/** hz:a3cf9914:D15: los renglones que acepta el SERVIDOR en `baseItemIds` (`TOPE_BASE_DE_LA_COLA` en sync.mobile.service.ts). */
+private const val TOPE_BASE_DE_LA_COLA = 500
+
 /**
  * Ola 8 (Codex r12 #3): cómo quedó un Anular / Unir. [AHORA]: el SERVIDOR contestó 2xx. [AL_SINCRONIZAR]: se guardó en la cola (detrás del
  * trabajo de la cuenta, o sin red); su resultado real llega con la cola, y si se rechaza, a la cuarentena. Sólo [AHORA] se anuncia como hecho.
@@ -1133,6 +1136,9 @@ class TableServiceRepository @Inject constructor(
      * lo subiría sin aprobar. Si la red falla, el fallo sube tal cual (la pantalla lo dice); en línea, el 403 `overridable` abre el
      * teclado del PIN en el `ForbiddenInterceptor` y reintenta.
      * hz:95925cb6:D12: dice si el SERVIDOR ya lo aplicó o quedó en la cola.
+     *
+     * hz:a3cf9914:D23: la misma llave, como [applyServiceCharge]: si el POST sí entró y se perdió la respuesta, el SERVIDOR ve su recibo y el
+     * reenvío de la cola no lo da otra vez.
      */
     suspend fun applyOrderDiscount(
         venueId: String,
@@ -1142,19 +1148,35 @@ class TableServiceRepository @Inject constructor(
         pideAprobacion: Boolean = false,
         /** f998c8: el motivo que eligió la caja. Viaja en el cuerpo y, sin red, en el payload de `APPLY_DISCOUNT` (opcional). */
         motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
+        /**
+         * hz:a3cf9914:D15: los renglones que el mesero VEÍA al tocar (id del SERVIDOR o el `externalId` de lo enviado sin red). Sólo viaja en
+         * la cola: una cortesía que sube después cubre ésos y no lo que otra caja agregó. En línea no hace falta: se aplica en el momento.
+         */
         baseItemIds: List<String> = emptyList(),
     ): Result<Aplicado> {
+        // hz:a3cf9914:D23: un gesto, una llave. Si ese descuento ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leer
+        // la cola no se manda (podría ser el segundo).
+        try {
+            if (discountId in syncOutbox.descuentosEnLaCola(venueId, setOf(orderId)).values) return Result.success(Aplicado.AL_SINCRONIZAR)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
+        val toque = java.util.UUID.randomUUID().toString()
         val enLinea = runCatching {
             apiService.applyOrderDiscount(
                 venueId,
                 orderId,
-                ApplyOrderDiscountRequest(discountId, reason = motivo?.motivo, reasonComment = motivo?.comentario),
+                ApplyOrderDiscountRequest(discountId, reason = motivo?.motivo, reasonComment = motivo?.comentario,
+                    httpOperation = llaveDelCanje(toque, syncOutbox.deviceId)),
             )
             Aplicado.AHORA
         }
-        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR) {
+        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR, id = toque) {
             putOrderRef(orderId)
             put("discountId", kotlinx.serialization.json.JsonPrimitive(discountId))
+            // Viaja también VACÍA (con la cuenta sin leer, el SERVIDOR no regala lo que la caja no veía); con más del tope no viaja: la
+            // rechazaría, y queda como antes.
+            val base = baseItemIds.filter { it.isNotBlank() }.distinct()
+            if (base.size <= TOPE_BASE_DE_LA_COLA)
+                put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
             // f998c8: ADITIVO. Sin motivo el payload queda byte a byte igual (un servidor viejo lo ignora).
             motivo?.let { m ->
                 put("reason", kotlinx.serialization.json.JsonPrimitive(m.motivo))

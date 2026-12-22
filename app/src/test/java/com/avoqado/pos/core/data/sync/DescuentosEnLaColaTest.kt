@@ -14,14 +14,16 @@ import org.junit.Test
 /** hz:a3cf9914:D15: qué descuentos de la lista tiene ESTA cuenta en la cola guardada (fila → descuento). */
 class DescuentosEnLaColaTest {
     private val dao = mockk<SyncIntentDao>(relaxed = true)
-    private val borradores = mockk<TableRoundDraftStore>(relaxed = true)
-    private fun outbox() = SyncOutbox(dao, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
-        borradores, mockk<Context>(relaxed = true), mockk(relaxed = true))
+    /** Los borradores de verdad, en disco: de ahí sale qué id local ya es cuál cuenta real. */
+    private val context = mockk<Context>(relaxed = true).also {
+        every { it.filesDir } returns java.nio.file.Files.createTempDirectory("descuentos-en-la-cola").toFile()
+    }
+    private fun outbox() = SyncOutbox(dao, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true),
+        context, mockk(relaxed = true))
     private fun fila(id: String, estado: String, payload: String, tipo: String = "APPLY_DISCOUNT") = FilaSinResolver(id, tipo, estado, payload)
     private fun hay(vararg filas: FilaSinResolver) { coEvery { dao.filasSinResolver("v1") } returns filas.toList() }
 
     @Test fun `lo pendiente y lo retenido de esta cuenta - no lo rechazado, ni lo de otra, ni otra operacion`() = runTest {
-        every { borradores.loadResolved(any(), any()) } answers { secondArg<String>() to mockk<TableRoundDraftStore.Snapshot>() }
         hay(
             fila("i1", "PENDING", """{"orderId":"o1","discountId":"casa","baseItemIds":["r1"]}"""),
             fila("i2", "HELD", """{"orderId":"o1","discountId":"d10"}"""),
@@ -42,9 +44,10 @@ class DescuentosEnLaColaTest {
     }
 
     @Test fun `mesa abierta sin internet - se reconoce por su id local y, ya sincronizada, por el real`() = runTest {
-        every { borradores.loadResolved("v1", "L-1") } returns ("o-real" to mockk<TableRoundDraftStore.Snapshot>())
         hay(fila("i1", "PENDING", """{"localOrderId":"L-1","discountId":"casa"}"""))
         assertEquals(mapOf("i1" to "casa"), outbox().descuentosEnLaCola("v1", setOf("L-1")))
+        assertEquals(emptyMap<String, String>(), outbox().descuentosEnLaCola("v1", setOf("o-real")))
+        TableRoundDraftStore(context).promote("v1", "L-1", "o-real")
         assertEquals(mapOf("i1" to "casa"), outbox().descuentosEnLaCola("v1", setOf("o-real")))
         assertEquals(emptyMap<String, String>(), outbox().descuentosEnLaCola("v1", setOf("o-otra")))
     }

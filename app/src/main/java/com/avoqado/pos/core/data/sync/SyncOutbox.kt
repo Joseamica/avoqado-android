@@ -935,7 +935,18 @@ class SyncOutbox @Inject constructor(
         }
     }
 
-    suspend fun descuentosEnLaCola(venueId: String, ids: Set<String>): Map<String, String> = emptyMap()
+    /**
+     * hz:a3cf9914:D15: los descuentos de la LISTA que la orden todavía tiene por subir, por la fila que los lleva (fila → descuento). El
+     * manual no cuenta (cada uno es otro) y lo rechazado tampoco: se puede volver a dar. Una fila ilegible se salta.
+     */
+    suspend fun descuentosEnLaCola(venueId: String, ids: Set<String>): Map<String, String> = withContext(Dispatchers.IO) {
+        val filas = dao.filasSinResolver(venueId).filter { it.type == "APPLY_DISCOUNT" && it.status != SyncIntentEntity.STATUS_REJECTED }
+        val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
+        filas.filter { tocaLaOrden(it.payloadJson, expanded) }.mapNotNull { fila ->
+            val descuento = runCatching { json.parseToJsonElement(fila.payloadJson).jsonObject["discountId"] as? JsonPrimitive }.getOrNull()
+            descuento?.takeIf { it.isString }?.let { fila.id to it.content }
+        }.toMap()
+    }
 
     /**
      * D5 · B2b: las filas de la orden posteriores a [desdeSeq] en cualquier estado, más las que siguen sin resolver, con su

@@ -3392,8 +3392,10 @@ private fun DescuentosDeLaCuenta(
         LaunchedEffect(Unit) { catalogViewModel.discountsRepository.fetchDiscounts(enFondo = true) }
         val botonEnCurso by viewModel.botonEnCurso.collectAsState()
         val botonesQuitados by viewModel.botonesQuitados.collectAsState()
+        val descuentosEnLaCola by viewModel.descuentosEnLaCola.collectAsState()
         OrderDiscountsDialog(
             enCurso = botonEnCurso,
+            enLaCola = descuentosEnLaCola.values.toSet(),
             quitados = botonesQuitados,
             // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
             available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
@@ -3456,6 +3458,8 @@ private fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
     enCurso: String?,
+    /** hz:a3cf9914:D15: los que ya se dieron sin internet y esperan en la cola: se dice y no se vuelven a tocar. */
+    enLaCola: Set<String>,
     quitados: Set<String>,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -3590,7 +3594,8 @@ private fun OrderDiscountsDialog(
                     )
                 }
                 disponibles.forEach { d ->
-                    val libre = !aplicandoCupon && enCurso == null
+                    val espera = d.id in enLaCola
+                    val libre = !aplicandoCupon && enCurso == null && !espera
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3616,7 +3621,11 @@ private fun OrderDiscountsDialog(
                             }
                         }
                         Text(
-                            if (enCurso == d.id) "Aplicando…" else "Aplicar",
+                            when {
+                                espera -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+                                enCurso == d.id -> "Aplicando…"
+                                else -> "Aplicar"
+                            },
                             color = if (libre) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
