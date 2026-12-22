@@ -399,6 +399,34 @@ class KitchenPreparationRepositoryTest {
         assertEquals(PreparationCounts(READY = 1), fila.preparation); assertEquals(7, fila.preparationRevision)
     }
 
+    // hz:74e85c6b:D2 (Codex plan r1 #6): el SERVIDOR rechazó «Liberar» y esta cocina ya había preparado encima. Esa fila ya no encadena;
+    // antes tronaba el `merge` entero y el tablero perdía los avances guardados de TODAS las comandas (las terminadas reaparecían).
+    @Test fun `una liberacion rechazada con avances propios encima no tumba a las demas filas`() = runTest {
+        val repo = repository()
+        fun efecto(id: String, revision: Int, accion: PreparationAction) = com.avoqado.pos.kds.domain.PreparationEffect(id, revision, accion, 1)
+        val retenida = line.copy(preparation = PreparationCounts(HELD = 1))
+        val terminada = line.copy(id = "otra", productName = "Jugo")
+        coEvery { cache.preparationSnapshots("v1", any()) } returns listOf(
+            guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(retenida, listOf(efecto("rel", 0, PreparationAction.RELEASE),
+                efecto("ini", 1, PreparationAction.START), efecto("lis", 2, PreparationAction.READY)))),
+            guardada(com.avoqado.pos.kds.domain.PreparationLocalLine(terminada, listOf(efecto("ini2", 0, PreparationAction.START),
+                efecto("lis2", 1, PreparationAction.READY)))).copy(cacheKey = "preparation:v1:otra"))
+        coEvery { intents.preparationStatuses("v1", any()) } returns listOf(com.avoqado.pos.core.data.local.database.SyncIntentEntity(
+            "rel", "v1", "staff-a", 1, "KDS_ITEM_PROGRESS", "{}", status = "REJECTED", message = "otro compañero cambió el producto"))
+        val escritas = io.mockk.slot<List<CachedPayloadEntity>>()
+        coEvery { cache.upsertAll(capture(escritas)) } returns Unit
+
+        val filas = repo.merge("v1", listOf(retenida, terminada))
+
+        assertEquals(PreparationCounts(HELD = 1), filas[0].preparation); assertEquals(0, filas[0].preparationRevision)
+        assertEquals("la otra comanda conserva lo que la cocina ya hizo", PreparationCounts(READY = 1), filas[1].preparation)
+        // Los avances propios no se tiran: el SERVIDOR todavía los va a contestar.
+        val guardado = com.avoqado.pos.kds.domain.PreparationPeerProtocol.json.decodeFromString(
+            com.avoqado.pos.kds.domain.PreparationLocalLine.serializer(), escritas.captured.first().json)
+        assertEquals(listOf("ini", "lis"), guardado.effects.map { it.intentId })
+        assertTrue(repo.notice.value.orEmpty().startsWith("Una acción no fue aceptada: otro compañero cambió el producto."))
+    }
+
     // hz:6ee38407:D2 #6: con «Terminar» en vuelo, ni el tablero ni «Servicio y entregas» del mismo aparato guardan avances de esas filas.
     @Test fun `D2 numero 6 con su Terminar en vuelo ningun avance de esas filas se guarda y al soltarlo si`() = runTest {
         val repo = repository()

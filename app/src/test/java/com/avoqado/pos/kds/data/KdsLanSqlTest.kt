@@ -96,6 +96,45 @@ class KdsLanSqlTest {
         assertEquals(listOf("round:r1:st_cocina"), folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-1"))
     }
 
+    /** hz:74e85c6b:D2: la que su pantalla ya recibió se queda sin mensaje (la prueba para la libreta) y deja de ofrecerse. */
+    @Test
+    fun `P1 por entregar trae solo lo que su pantalla no ha recibido, de lo mas viejo a lo mas nuevo`() {
+        entrega("round:r2:st_cocina", creada = 2, renglones = "oi_2"); entrega("round:r1:st_cocina", creada = 1, renglones = "oi_1")
+        entrega("round:r3:st_cocina", creada = 3, renglones = "oi_3"); entrega("round:ajena:st_cocina", venue = "venue-2")
+        actualizar(KdsLanSql.SOLTAR_ENTREGA, "entregaId" to "round:r2:st_cocina|oi_2", "ahora" to 77L)
+        assertEquals(1, actualizar(KdsLanSql.YA_EN_SU_PANTALLA, "entregaId" to "round:r1:st_cocina|oi_1"))
+        val filas = preparar(KdsLanSql.POR_ENTREGAR, mapOf("venueId" to "venue-1")).use { st ->
+            val rs = st.executeQuery()
+            generateSequence { if (rs.next()) listOf(rs.getString("entregaId"), rs.getString("stationId"), rs.getLong("creadaEnMillis"),
+                (rs.getObject("soltadaEnMillis") as Number?)?.toLong()) else null }.toList()
+        }
+        assertEquals(listOf(listOf("round:r2:st_cocina|oi_2", "st_barra", 2L, 77L), listOf("round:r3:st_cocina|oi_3", "st_barra", 3L, null)), filas)
+        assertEquals("la recibida sigue en la tabla", 3, folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-1").size)
+        fun enLaPantallaDe(estacion: String, venue: String = "venue-1") = folios(KdsLanSql.EN_LA_PANTALLA_DE, "venueId" to venue, "stationId" to estacion)
+        assertEquals(listOf("round:r1:st_cocina"), enLaPantallaDe("st_barra"))
+        assertEquals(emptyList<String>(), enLaPantallaDe("st_cocina") + enLaPantallaDe("st_barra", venue = "venue-2"))
+    }
+
+    /** hz:74e85c6b:D2: descartar una ronda se lleva todas sus copias y ninguna otra: ni la de una llave que empieza igual, ni otra sucursal. */
+    @Test
+    fun `P1 borrar de la ronda se lleva solo las copias de esa ronda`() {
+        entrega("round:r1:st_cocina", renglones = "oi_1"); entrega("round:r1:st_barra", renglones = "oi_2")
+        entrega("round:r10:st_cocina"); entrega("round:R1:st_cocina"); entrega("sale:r1:st_cocina"); entrega("round:r1:st_postres", venue = "venue-2")
+        assertEquals(2, actualizar(KdsLanSql.BORRAR_DE_LA_RONDA, "venueId" to "venue-1", "prefijo" to "round:r1:"))
+        assertEquals(setOf("round:r10:st_cocina", "round:R1:st_cocina", "sale:r1:st_cocina"),
+            folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-1").toSet())
+        assertEquals(1, folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-2").size)
+    }
+
+    /** Codex código r3 #3: su pantalla ya la tiene y se le debe una hoja que sobra. Es la única prueba: no se va con la ronda. */
+    @Test
+    fun `P1 borrar de la ronda deja la que su pantalla ya recibio`() {
+        entrega("round:r1:st_cocina", renglones = "oi_1"); entrega("round:r1:st_barra", renglones = "oi_2")
+        actualizar(KdsLanSql.YA_EN_SU_PANTALLA, "entregaId" to "round:r1:st_barra|oi_2")
+        assertEquals(1, actualizar(KdsLanSql.BORRAR_DE_LA_RONDA, "venueId" to "venue-1", "prefijo" to "round:r1:"))
+        assertEquals(listOf("round:r1:st_barra"), folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-1"))
+    }
+
     /** N2: el despacho vivo SUELTA la fila cuyo papel no salió; el reloj del replay la toma sin esperar a reabrir. */
     @Test
     fun `soltar pone la hora solo en esa entrega`() {
@@ -324,5 +363,36 @@ class KdsLanSqlTest {
         dao.marcarListaOCrear(fila("[$renglonA]", lista = 50L, recibida = 50L), ahora = 50L)
 
         assertEquals(lista, dao.porFolio(folio))
+    }
+
+    // MARK: - hz:74e85c6b:D2: la caja vuelve a mandar una comanda con lo que sabe ahora de cada producto
+
+    @Test
+    fun `P1 un reenvio con la cantidad corregida actualiza el renglon y conserva lo demas`() = runBlocking<Unit> {
+        val dao = DaoSobreSqlite()
+        dao.guardar(fila("""[{"id":"a","productName":"Taco","quantity":2,"notes":"sin sal","preparationRevision":1,"tardia":true}]""", recibida = 5L))
+        assertTrue(dao.unir(fila("""[{"id":"a","productName":"Taco","quantity":1,"preparationRevision":2}]""", recibida = 99L), idsEntrantes = setOf("a")))
+        val texto = dao.porFolio(folio)!!.itemsJson
+        assertTrue(texto, texto.contains("\"quantity\":1") && texto.contains("\"preparationRevision\":2"))
+        assertTrue(texto, texto.contains("sin sal") && texto.contains("\"tardia\":true"))
+    }
+
+    @Test
+    fun `una revision igual o menor no toca el texto guardado`() = runBlocking<Unit> {
+        val dao = DaoSobreSqlite()
+        val guardado = """[{"id":"a","productName":"Taco","quantity":2,"preparationRevision":2}]"""
+        dao.guardar(fila(guardado, recibida = 5L))
+        assertTrue(dao.unir(fila("""[{"id":"a","productName":"Taco","quantity":1,"preparationRevision":2}]""", recibida = 99L), idsEntrantes = setOf("a")))
+        assertEquals(guardado, dao.porFolio(folio)!!.itemsJson)
+    }
+
+    @Test
+    fun `la hora que queda es la mas antigua, salvo en una LISTA`() = runBlocking<Unit> {
+        val dao = DaoSobreSqlite()
+        dao.guardar(fila("[$renglonA]", recibida = 50L))
+        dao.unir(fila("[$renglonA]", recibida = 7L), idsEntrantes = setOf("a")); assertEquals(7L, dao.porFolio(folio)!!.recibidaEnMillis)
+        dao.unir(fila("[$renglonA]", recibida = 99L), idsEntrantes = setOf("a")); assertEquals(7L, dao.porFolio(folio)!!.recibidaEnMillis)
+        dao.guardar(fila("[$renglonA]", recibida = 50L).copy(listaEnMillis = 60L))
+        dao.unir(fila("[$renglonA]", recibida = 7L), idsEntrantes = setOf("a")); assertEquals(50L, dao.porFolio(folio)!!.recibidaEnMillis)
     }
 }
