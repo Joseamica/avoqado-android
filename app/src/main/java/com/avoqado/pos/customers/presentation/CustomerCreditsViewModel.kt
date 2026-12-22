@@ -219,7 +219,7 @@ class CustomerCreditsViewModel @Inject constructor(
         }
     }
 
-    /** hz:16b4e757:D3: cómo terminó el último toque en la ventana «Canjear crédito». Null = recién abierta, o enviando. */
+    /** hz:16b4e757:D3: cómo terminó el último toque en la ventana «Canjear crédito». Null = recién abierta, o enviando (salvo en la duda). */
     private val _ultimoCanje = MutableStateFlow<ResultadoDeCanje?>(null)
     val ultimoCanje: StateFlow<ResultadoDeCanje?> = _ultimoCanje.asStateFlow()
 
@@ -249,12 +249,14 @@ class CustomerCreditsViewModel @Inject constructor(
         // registra otro uso (con un Ilimitado no se nota en la pantalla). Se marca ANTES de lanzar, como `sell`.
         if (_busyBalanceId.value != null) return
         _busyBalanceId.value = balanceId
-        _ultimoCanje.value = null
+        // La duda se sigue diciendo mientras se reintenta: ese crédito pudo ya descontarse.
+        if (_ultimoCanje.value != ResultadoDeCanje.SinConfirmar) _ultimoCanje.value = null
         viewModelScope.launch {
             try {
                 val r = articlesRepository.redeemCredit(balanceId, visto)
                 preguntoEn = reloj()
-                _ultimoCanje.value = r
+                // Un reintento que no salió no quita la duda: el primero pudo quedar.
+                if (r != ResultadoDeCanje.SinRed || _ultimoCanje.value != ResultadoDeCanje.SinConfirmar) _ultimoCanje.value = r
                 // También en la duda y con un «no»: si se movió desde otro lado, la lista ya lo dice.
                 if (r != ResultadoDeCanje.SinRed && customerId == clienteActual) load(customerId)
                 if (r == ResultadoDeCanje.Hecho) onHecho()

@@ -1250,12 +1250,18 @@ class ArticlesRepository @Inject constructor(
         null
     }
 
-    /** hz:16b4e757:D3: la llave dura lo que la ventana «Canjear crédito»: tocar otra vez en ella repite el mismo canje, nunca hace otro. */
-    private var canje = EnvioConLlave(client)
+    /**
+     * hz:16b4e757:D3: la llave dura lo que la ventana «Canjear crédito», aunque se quede abierta toda la noche: tocar otra vez en ella repite el
+     * mismo canje, nunca hace otro.
+     */
+    internal var canje = canjeDeUnaVentana()
+        private set
+
+    private fun canjeDeUnaVentana() = EnvioConLlave(client, vigenciaNanos = Long.MAX_VALUE)
 
     /** Otra ventana es otro canje. Lo que quedó sin confirmar no se recuerda: si ya se descontó, el SERVIDOR pregunta «¿Es otro?». */
     fun abrirCanje() {
-        canje = EnvioConLlave(client)
+        canje = canjeDeUnaVentana()
     }
 
     /**

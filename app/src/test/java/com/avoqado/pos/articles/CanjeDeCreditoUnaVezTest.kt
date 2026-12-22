@@ -87,6 +87,22 @@ class CanjeDeCreditoUnaVezTest {
         assertEquals("""{"lastSeenTransactionId":null}""", otro.second)
     }
 
+    // Codex código r8 #1: a los 10 min la llave se cambiaba sola, y la PC amaneció con la ventana en «No supimos si quedó».
+    @Test fun `P1 la ventana que se quedo abierta toda la noche repite ESE canje, tambien si el que se perdio fue el si`() = runTest {
+        for (visto in listOf(null, "mov-1")) {
+            repo.abrirCanje()
+            repeat(2) { server.enqueue(corte) }
+            assertEquals(ResultadoDeCanje.SinConfirmar, repo.redeemCredit("saldo-1", visto))
+            val primero = mandado()
+            assertEquals(primero, mandado())
+            val manana = System.nanoTime() + TimeUnit.HOURS.toNanos(13)
+            repo.canje.reloj = { manana }
+            responde(200, hecho)
+            assertEquals(ResultadoDeCanje.Hecho, repo.redeemCredit("saldo-1", visto))
+            assertEquals(primero, mandado())
+        }
+    }
+
     @Test fun `P1 ya se le habia descontado - trae la pregunta del SERVIDOR, y el si va sobre ese movimiento`() = runTest {
         val texto = "Lupita ya descontó 1 de Yoga a las 9:55 a.m. Quedan 4."
         responde(409, """{"message":"$texto","code":"CREDIT_LOOKS_REPEATED","details":{"lastTransactionId":"mov-1","quantity":-1,"remaining":4}}""")

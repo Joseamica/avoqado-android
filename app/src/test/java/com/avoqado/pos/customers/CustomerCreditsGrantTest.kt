@@ -315,6 +315,33 @@ class CustomerCreditsGrantTest {
         coVerify(exactly = 4) { v.repo.redeemCredit(any(), any()) }
     }
 
+    // Codex código r8 #2: al reintentar se iba «No supimos si quedó» y volvía «Se descontará 1…», con el crédito ya descontado.
+    @Test
+    fun `P1 mientras se reintenta una duda, la ventana la sigue diciendo - lo demas se quita al tocar`() = runTest {
+        for ((antes, mientras) in listOf(ResultadoDeCanje.SinConfirmar to ResultadoDeCanje.SinConfirmar, ResultadoDeCanje.SinRed to null)) {
+            val v = ventana(antes, ResultadoDeCanje.Hecho)
+            v.canjear()
+            advanceUntilIdle()
+            v.canjear()
+            assertEquals(mientras, v.vm.ultimoCanje.value)
+            advanceUntilIdle()
+            assertEquals(1, v.cerradas)
+        }
+    }
+
+    @Test
+    fun `P1 un reintento que no sale por falta de red no quita la duda - el primero pudo quedar`() = runTest {
+        val v = ventana(ResultadoDeCanje.SinConfirmar, ResultadoDeCanje.SinRed, ResultadoDeCanje.Hecho)
+        repeat(2) {
+            v.canjear()
+            advanceUntilIdle()
+            assertEquals(ResultadoDeCanje.SinConfirmar, v.vm.ultimoCanje.value)
+        }
+        v.canjear()
+        advanceUntilIdle()
+        assertEquals(1, v.cerradas)
+    }
+
     @Test
     fun `P1 medio segundo despues de salir, la pregunta todavia no se contesta - es el segundo toque de un doble toque`() = runTest {
         val v = ventana(pregunta)

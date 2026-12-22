@@ -24,6 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 private const val YA = "Lupita ya descontó 1 de Yoga a las 9:55 a.m. Quedan 2."
+private const val SE_DESCONTARA = "Se descontará 1 de Yoga. Esta acción no se puede deshacer."
 
 /** hz:16b4e757:D3: la ventana «Canjear crédito» se queda hasta saber cómo terminó, en la ficha y en el carrito. */
 @RunWith(RobolectricTestRunner::class)
@@ -56,7 +57,7 @@ class CanjearCreditoPantallaTest {
     private fun recorrer() {
         rule.onNodeWithText("Canjear").performClick()
         verify(exactly = 1) { vm.abrirCanje() }
-        rule.onNodeWithText("Se descontará 1 de Yoga. Esta acción no se puede deshacer.").assertIsDisplayed()
+        rule.onNodeWithText(SE_DESCONTARA).assertIsDisplayed()
         rule.onAllNodesWithText("Canjear").onLast().performClick()
         verify(exactly = 1) { vm.redeem("saldo-1", "ana", any()) }
 
@@ -70,6 +71,8 @@ class CanjearCreditoPantallaTest {
         resultado.value = ResultadoDeCanje.SinConfirmar
         saldo.value = emptyList()
         rule.onNodeWithText(CANJE_SIN_CONFIRMAR).assertIsDisplayed()
+        // Codex código r8 #2: ese crédito pudo ya descontarse; decir a la vez que «se descontará» confunde.
+        rule.onNodeWithText(SE_DESCONTARA).assertDoesNotExist()
         fallo.value = true
         rule.onNodeWithText(CANJE_SIN_CONFIRMAR).assertIsDisplayed()
         rule.onNodeWithText("Canjear").performClick()
@@ -77,6 +80,7 @@ class CanjearCreditoPantallaTest {
 
         resultado.value = ResultadoDeCanje.SinRed
         rule.onNodeWithText(CANJE_SIN_RED).assertIsDisplayed()
+        rule.onNodeWithText(SE_DESCONTARA).assertIsDisplayed()
         resultado.value = ResultadoDeCanje.Error("Los créditos han expirado")
         rule.onNodeWithText("Los créditos han expirado").assertIsDisplayed()
 

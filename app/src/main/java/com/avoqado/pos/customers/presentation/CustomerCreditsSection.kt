@@ -201,8 +201,11 @@ internal fun ConfirmarCanjeDialog(item: CreditBalanceItem, viewModel: CustomerCr
 
     AvoqadoDialog(
         title = "Canjear crédito",
-        description = if (item.unlimited) "Se registrará 1 uso del Ilimitado de ${item.productName}. Esta acción no se puede deshacer."
-        else "Se descontará 1 de ${item.productName}. Esta acción no se puede deshacer.",
+        description = when {
+            resultado == ResultadoDeCanje.SinConfirmar -> null   // pudo ya descontarse: decir que «se descontará» confunde
+            item.unlimited -> "Se registrará 1 uso del Ilimitado de ${item.productName}. Esta acción no se puede deshacer."
+            else -> "Se descontará 1 de ${item.productName}. Esta acción no se puede deshacer."
+        },
         onDismiss = { if (enviando == null) onDismiss() },
         actionButton = {
             PrimaryButton(
