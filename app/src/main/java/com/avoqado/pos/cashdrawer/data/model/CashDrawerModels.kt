@@ -16,6 +16,13 @@ enum class CashDrawerEventType {
     PAY_OUT,
     CASH_SALE,
     CLOSE,
+
+    /**
+     * hz:da5edf63:D1: una entrada o un retiro que el SERVIDOR rechazó al volver la red. Sólo existen en el aparato: se ven en
+     * «Movimientos» y no cuentan en ninguna suma (todas filtran por [PAY_IN] o [PAY_OUT]).
+     */
+    PAY_IN_NO_REGISTRADA,
+    PAY_OUT_NO_REGISTRADO,
 }
 
 // MARK: - Room Entities
@@ -36,6 +43,12 @@ data class CashDrawerSessionEntity(
     val overShortCents: Int? = null,
     val closingNote: String? = null,
     val status: String = CashDrawerStatus.OPEN.name,
+    /**
+     * Varias cajas (v26, hz:de3ca3e4:D1): de qué caja de la sucursal es esta sesión. `null` = la «Caja principal» (como en el
+     * SERVIDOR, `cashRegisterId = null`); una fila de antes de la v26 queda en null, que es lo que era. Dos sesiones de cajas
+     * distintas nunca se funden.
+     */
+    val cajaId: String? = null,
 )
 
 @Entity(tableName = "cash_drawer_events")

@@ -38,7 +38,7 @@ import java.util.Date
 class ReceiptBrandingPlanTest {
 
     private val recetaPropia = CanonicalLayout.JSON.replace(
-        """"lines":["Gracias por su compra"]""",
+        """"lines":["Gracias por tu compra"]""",
         """"lines":["VUELVE PRONTO"]""",
     )
 
@@ -85,7 +85,7 @@ class ReceiptBrandingPlanTest {
         assertFalse("no puede caer a la canonica", plan.usedFallback)
         val t = texto(plan)
         assertTrue("la despedida del negocio", t.contains("VUELVE PRONTO"))
-        assertFalse("la de la canonica no", t.contains("Gracias por su compra"))
+        assertFalse("la de la canonica no", t.contains("Gracias por tu compra"))
     }
 
     @Test
@@ -106,7 +106,7 @@ class ReceiptBrandingPlanTest {
     fun `P2 sin receta guardada sale la canonica`() = runTest {
         val plan = branding(ReceiptTicketCache()).plan(receipt(), PaperWidth.MM80)
         assertTrue(plan.usedFallback)
-        assertTrue(texto(plan).contains("Gracias por su compra"))
+        assertTrue(texto(plan).contains("Gracias por tu compra"))
     }
 
     @Test

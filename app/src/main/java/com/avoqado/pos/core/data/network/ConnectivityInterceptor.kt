@@ -5,6 +5,13 @@ import okhttp3.Interceptor
 import okhttp3.Response
 import java.io.IOException
 
+/**
+ * hz:83064746:D4: la petición es de una cola con reloj propio, que la reintenta sola. Su 500 exacto no apaga la bandera si la salud del
+ * SERVIDOR contesta bien: es de ESA petición. Antes, una entrega que siempre daba 500 la apagaba en cada vuelta y toda la caja quedaba «Sin
+ * conexión», con el efectivo sin subir. Con el SERVIDOR enfermo (su base caída), un 502/503/504 (el proxy) o sin respuesta, sí cuenta.
+ */
+object ColaConReloj
+
 class ConnectivityInterceptor(
     private val connectivityMonitor: ConnectivityMonitor,
 ) : Interceptor {
@@ -36,6 +43,11 @@ class ConnectivityInterceptor(
     private fun isServerDown(response: Response): Boolean {
         // ngrok tunnel offline / edge errors
         if (response.header("ngrok-error-code") != null) return true
+
+        // Aquí ya es un hilo de red: esperar a la salud sólo detiene a la cola que recibió el 500.
+        if (response.code == 500 && response.request.tag(ColaConReloj::class.java) != null) return !kotlinx.coroutines.runBlocking {
+            connectivityMonitor.elServidorContestaEn(ConnectivityMonitor.PLAZO_DE_LA_SALUD_DE_FONDO_MS, prenderLaBandera = false)
+        }
 
         // 5xx — upstream proxy / server failure
         if (response.code in 500..599) return true

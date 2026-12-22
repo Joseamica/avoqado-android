@@ -7,6 +7,7 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -137,66 +138,66 @@ fun CalendarDayGrid(
             Spacer(Modifier.height(40.dp))
         }
 
-        // Reservation blocks (overlay layer)
-        reservations.forEach { r ->
-            val start = VenueTimeZone.at(ZonedDateTime.parse(r.startsAt).toInstant(), venueZone.id)
-            if (start.toLocalDate() != selectedDate) return@forEach
-            val topMin = (start.hour - startHour) * 60 + start.minute
-            val durMin = r.duration.coerceAtLeast(15)
-            if (topMin < 0) return@forEach
-            val topDp = (topMin / 60f) * HOUR_HEIGHT_DP.value
-            val heightDp = (durMin / 60f) * HOUR_HEIGHT_DP.value
-
-            Box(
-                Modifier
-                    .padding(start = (HOUR_AXIS_WIDTH + 4).dp, end = 8.dp)
-                    .offset(y = topDp.dp)
-                    .height(heightDp.dp)
-                    .fillMaxWidth(),
-            ) {
-                ReservationBlock(
-                    reservation = r,
-                    onClick = { onReservationClick(r) },
-                    modifier = Modifier.fillMaxSize(),
-                    onDragRescheduleRequested = onReservationReschedule?.let { cb ->
-                        { _, dyPx ->
-                            val deltaMin = ((dyPx / hourHeightPx) * 60f / 15f).roundToInt() * 15
-                            if (deltaMin != 0) {
-                                val origStarts = VenueTimeZone.at(ZonedDateTime.parse(r.startsAt).toInstant(), venueZone.id)
-                                val origEnds = VenueTimeZone.at(ZonedDateTime.parse(r.endsAt).toInstant(), venueZone.id)
-                                cb(
-                                    r,
-                                    VenueTimeZone.at(origStarts.toInstant().plusSeconds(deltaMin.toLong() * 60), venueZone.id),
-                                    VenueTimeZone.at(origEnds.toInstant().plusSeconds(deltaMin.toLong() * 60), venueZone.id),
-                                )
-                            }
-                        }
-                    },
-                )
+        // Bloques del día (capa encima). hz:fa9494ad:D10: lo que se cruza (una clase y una cita, o dos citas) va en columnas, lado a
+        // lado; antes cada bloque iba a todo lo ancho y el de abajo quedaba tapado y no se podía tocar.
+        val bloques = buildList {
+            reservations.forEach { r ->
+                val start = VenueTimeZone.at(ZonedDateTime.parse(r.startsAt).toInstant(), venueZone.id)
+                val topMin = (start.hour - startHour) * 60 + start.minute
+                if (start.toLocalDate() == selectedDate && topMin >= 0) add(BloqueDelDia(topMin, r.duration.coerceAtLeast(15), cita = r))
+            }
+            classSessions.forEach { session ->
+                val start = VenueTimeZone.at(ZonedDateTime.parse(session.startsAt).toInstant(), venueZone.id)
+                val topMin = (start.hour - startHour) * 60 + start.minute
+                if (start.toLocalDate() == selectedDate && topMin >= 0) {
+                    add(BloqueDelDia(topMin, session.duration.coerceAtLeast(15), clase = session))
+                }
             }
         }
-
-        classSessions.forEach { session ->
-            val start = VenueTimeZone.at(ZonedDateTime.parse(session.startsAt).toInstant(), venueZone.id)
-            if (start.toLocalDate() != selectedDate) return@forEach
-            val topMin = (start.hour - startHour) * 60 + start.minute
-            val durMin = session.duration.coerceAtLeast(15)
-            if (topMin < 0) return@forEach
-            val topDp = (topMin / 60f) * HOUR_HEIGHT_DP.value
-            val heightDp = (durMin / 60f) * HOUR_HEIGHT_DP.value
-
-            Box(
-                Modifier
-                    .padding(start = (HOUR_AXIS_WIDTH + 4).dp, end = 8.dp)
-                    .offset(y = topDp.dp)
-                    .height(heightDp.dp)
-                    .fillMaxWidth(),
-            ) {
-                ClassSessionBlock(
-                    session = session,
-                    onClick = { onClassSessionClick(session) },
-                    modifier = Modifier.fillMaxSize(),
-                )
+        val carriles = repartirEnCarriles(bloques.map { it.inicioMin to it.inicioMin + it.durMin })
+        BoxWithConstraints(Modifier.fillMaxWidth().padding(start = (HOUR_AXIS_WIDTH + 4).dp, end = 8.dp)) {
+            bloques.forEachIndexed { i, b ->
+                val carril = carriles[i]
+                val ancho = maxWidth / carril.total
+                val topDp = (b.inicioMin / 60f) * HOUR_HEIGHT_DP.value
+                val heightDp = (b.durMin / 60f) * HOUR_HEIGHT_DP.value
+                Box(
+                    Modifier
+                        .offset(x = ancho * carril.indice, y = topDp.dp)
+                        .height(heightDp.dp)
+                        .width(ancho)
+                        .padding(end = if (carril.total > 1) 2.dp else 0.dp),
+                ) {
+                    val r = b.cita
+                    if (r != null) {
+                        ReservationBlock(
+                            reservation = r,
+                            onClick = { onReservationClick(r) },
+                            modifier = Modifier.fillMaxSize(),
+                            onDragRescheduleRequested = onReservationReschedule?.let { cb ->
+                                { _, dyPx ->
+                                    val deltaMin = ((dyPx / hourHeightPx) * 60f / 15f).roundToInt() * 15
+                                    if (deltaMin != 0) {
+                                        val origStarts = VenueTimeZone.at(ZonedDateTime.parse(r.startsAt).toInstant(), venueZone.id)
+                                        val origEnds = VenueTimeZone.at(ZonedDateTime.parse(r.endsAt).toInstant(), venueZone.id)
+                                        cb(
+                                            r,
+                                            VenueTimeZone.at(origStarts.toInstant().plusSeconds(deltaMin.toLong() * 60), venueZone.id),
+                                            VenueTimeZone.at(origEnds.toInstant().plusSeconds(deltaMin.toLong() * 60), venueZone.id),
+                                        )
+                                    }
+                                }
+                            },
+                        )
+                    }
+                    b.clase?.let { session ->
+                        ClassSessionBlock(
+                            session = session,
+                            onClick = { onClassSessionClick(session) },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                }
             }
         }
 
@@ -225,3 +226,11 @@ fun CalendarDayEmptyHint(modifier: Modifier = Modifier) {
         )
     }
 }
+
+/** Una cita o una clase en la vista del día, con su inicio (minutos desde [startHour]) y su duración. */
+private data class BloqueDelDia(
+    val inicioMin: Int,
+    val durMin: Int,
+    val cita: Reservation? = null,
+    val clase: ClassSession? = null,
+)

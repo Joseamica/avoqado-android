@@ -72,7 +72,7 @@ class RefundErrorTextTest {
     @Test
     fun `abrir la devolucion en la terminal enseña tal cual lo que rechaza el servidor`() {
         assertEquals("La terminal está ocupada", textoDeFalloAlAbrirEnTerminal(Exception("La terminal está ocupada")))
-        assertEquals("No se pudo abrir la devolución en la terminal.", textoDeFalloAlAbrirEnTerminal(Exception()))
+        assertEquals("No se pudo abrir el reembolso en la terminal.", textoDeFalloAlAbrirEnTerminal(Exception()))
     }
 
     // D5 (full-testing en el Alien, 4-nov): sin red de verdad la falla llega ANTES de mandar nada, al pedir la lista de

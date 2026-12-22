@@ -33,6 +33,16 @@ class ServiceCourseRoundTest {
         assertEquals(com.avoqado.pos.tables.data.seedTableRoundPreparation(rows, "r", "o", "8", original),
             com.avoqado.pos.tables.data.seedTableRoundPreparation(rows, "r", "o", "8", small))
     }
+    /** hz:d97109a2:D3 (Codex r4 #1): sin esto, una ronda sin ruta en un negocio CON estaciones salía en todas las impresoras de la caja. */
+    @Test fun `frozen round config never says a venue with kitchen stations has none`() {
+        val rows = listOf(com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine(line("g1", dessert.copy(preparationVersion = 1)), null))
+        fun congelada(vararg s: com.avoqado.pos.printing.routing.StationInfo) =
+            com.avoqado.pos.tables.data.compactRoundPreparationConfig(rows, com.avoqado.pos.printing.routing.PrintConfig(stations = s.toList())).stations.map { it.id to it.printerId }
+        val tienda = com.avoqado.pos.printing.routing.StationInfo("tienda", "Tienda", sendsComanda = false)
+        assertEquals(listOf("bebidas" to null), congelada(tienda, com.avoqado.pos.printing.routing.StationInfo("bebidas", "Bebidas", printerId = "integrada"),
+            com.avoqado.pos.printing.routing.StationInfo("otra", "Otra")))
+        assertTrue(congelada(tienda).isEmpty())
+    }
     @Test fun `local preparation uses frozen route stable component identities and initial quantities`() {
         val first = line("g1", immediate.copy(preparationVersion = 1))
         val second = line("g2", dessert.copy(preparationVersion = 1)).copy(quantity = 2)
@@ -129,6 +139,21 @@ class ServiceCourseRoundTest {
         val copy = com.avoqado.pos.tables.data.buildRepeatedTableLines(listOf(item)).single()
         assertEquals(immediate, copy.serviceCourse)
         assertEquals(8000, copy.totalPrice)
+    }
+
+    @Test fun `repetir ronda conserva la categoria del catalogo para que la comanda salga en su impresora (D24)`() {
+        val cafe = com.avoqado.pos.tables.data.OrderDetailItem(id = "a", productId = "coffee", productName = "Café", unitPrice = 80.0)
+        val pan = com.avoqado.pos.tables.data.OrderDetailItem(id = "b", productId = "bread", productName = "Pan", unitPrice = 30.0)
+        val catalogo = listOf(
+            com.avoqado.pos.pos.data.model.Product(id = "coffee", name = "Café", categoryId = "barra"),
+            // Producto que trae la categoría sólo anidada.
+            com.avoqado.pos.pos.data.model.Product(id = "bread", name = "Pan",
+                category = com.avoqado.pos.pos.data.model.ProductCategory(id = "panaderia", name = "Panadería")),
+        )
+        val copies = com.avoqado.pos.tables.data.buildRepeatedTableLines(listOf(cafe, pan)) { id ->
+            catalogo.firstOrNull { it.id == id }
+        }
+        assertEquals(listOf("barra", "panaderia"), copies.map { it.categoryId })
     }
 
     @Test fun `default immediate kitchen header remains compatible while renamed immediate is shown`() {

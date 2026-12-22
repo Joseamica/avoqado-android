@@ -3,7 +3,9 @@ package com.avoqado.pos.orders.data
 import android.util.Log
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ClaseDeFallo
 import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.network.LecturaFallida
 import com.avoqado.pos.orders.data.model.OrderDetail
 import com.avoqado.pos.orders.data.model.OrderPage
@@ -38,9 +40,17 @@ import okhttp3.Response
 import java.io.IOException
 
 private const val TAG = "🧾 OrdersRepo"
+private const val POR_PAGINA = 20
+
+/**
+ * hz:e255fb63:D12: hasta esta página, «Cargar más» pide la lista de corrido, de la primera cuenta hasta ahí (200 en una petición). Las
+ * páginas van por posición: si otra caja cobra o vende en medio, pedir sólo la 2 se salta cuentas o las repite (y repetida cierra la app).
+ * ponytail: más abajo se pide sólo la página, sin repetidas; si hace falta, el SERVIDOR pagina con marca en vez de por número.
+ */
+private const val PAGINAS_DE_CORRIDO = 10
 
 /** D22: un pedido que no se pudo abrir porque nadie contestó. Con «Pedidos» a la vista, [com.avoqado.pos.orders.presentation.OrdersViewModel.reabrirAlVolverLaRed] lo vuelve a pedir. */
-internal const val TEXTO_PEDIDO_SIN_RED = "Sin conexión: para ver este pedido necesitas internet. Se abre solo al volver la conexión."
+internal const val TEXTO_PEDIDO_SIN_RED = "Sin conexión: para ver esta cuenta necesitas internet. Se abre solo al volver la conexión."
 
 /**
  * D12: cuánto prueba una lectura de la lista. Sólo la página 1 SIN búsqueda y con «Todos» o «Abiertas» puede retirar ausentes
@@ -75,6 +85,10 @@ class OrdersRepository(
     val isLoading: StateFlow<Boolean> = _isLoading.asStateFlow()
 
     private val _isLoadingMore = MutableStateFlow(false)
+
+    /** «Cargar más» falló con internet: sin decirlo, la lista se quedaba a medias al fondo como si no hubiera más. */
+    private val _falloAlCargarMas = MutableStateFlow(false)
+    val falloAlCargarMas: StateFlow<Boolean> = _falloAlCargarMas.asStateFlow()
     val isLoadingMore: StateFlow<Boolean> = _isLoadingMore.asStateFlow()
 
 
@@ -140,6 +154,9 @@ class OrdersRepository(
 
     /** De qué sucursal es lo que hay en [orders], y a qué hora se leyó (o la de la copia que se enseña). */
     private var venueDeLaLista: String? = null
+
+    /** La búsqueda y el filtro que contestan las filas del SERVIDOR a la vista. */
+    private var consultaDeLaLista: Pair<String, String?>? = null
     private var listaVistaA: Long? = null
 
     private fun ahora(): Long = copia?.ahora?.invoke() ?: System.currentTimeMillis()
@@ -164,11 +181,12 @@ class OrdersRepository(
 
     suspend fun fetchOrders(
         page: Int = 1,
-        pageSize: Int = 20,
+        pageSize: Int = POR_PAGINA,
         search: String? = null,
         status: String? = null,
+        enFondo: Boolean = false,
     ): Result<OrderPage> {
-        val base = baseUrl() ?: return Result.failure(IllegalStateException("Sin venue activo"))
+        val base = baseUrl() ?: return Result.failure(IllegalStateException("Sin sucursal activa"))
 
         val urlBuilder = StringBuilder("$base/orders?page=$page&pageSize=$pageSize")
         if (!search.isNullOrBlank()) {
@@ -183,6 +201,7 @@ class OrdersRepository(
             val request = Request.Builder()
                 .url(urlBuilder.toString())
                 .get()
+                .apply { if (enFondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1") }
                 .build()
 
             val (code, body) = executeRequest(request)
@@ -217,7 +236,7 @@ class OrdersRepository(
                 // (spec estrategia-de-refresco §4.1 — era el bug rojo de la
                 // auditoría: entrar sin red borraba visualmente los pedidos).
                 Log.e(TAG, "❌ fetchOrders error: HTTP $code")
-                Result.failure(Exception("Orders HTTP $code"))
+                Result.failure(LecturaFallida(FalloDeLectura.SERVIDOR, Exception("Orders HTTP $code"), listOf(ClaseDeFallo.deRespuesta(code, body))))
             }
         } catch (e: Exception) {
             Log.e(TAG, "❌ fetchOrders exception: ${e.message}", e)
@@ -277,8 +296,18 @@ class OrdersRepository(
         search: String?,
         status: String?,
         append: Boolean = false,
+        /** La pidió la recarga automática (D22, hz:6745134d:D2): un 403 no abre el PIN de gerente ni el aviso de permisos. */
+        enFondo: Boolean = false,
     ): Result<Unit> {
+        // hz:6745134d:D3: a la lista sólo se le pega la página que sigue de lo que se ve: misma búsqueda, mismo filtro y la siguiente. Se
+        // revisa al pedirla y al llegar: en medio pudo cambiar la lista, o pegarse ya esa página (mezclaba dos listas o repetía folios).
+        // `trim`: así viaja la búsqueda.
+        val pedida = search?.trim().orEmpty() to status
+        fun sigueDeLoQueSeVe() = (consultaDeLaLista ?: pedida) == pedida && page == _currentPage.value + 1
+        if (append && !sigueDeLoQueSeVe()) return Result.success(Unit)
+        if (!append) quitarLasDeOtraConsulta(search, status)
         val consulta = if (append) consultaVigente else ++consultaVigente
+        _falloAlCargarMas.value = false
         if (append) {
             _isLoadingMore.value = true
         } else {
@@ -294,7 +323,13 @@ class OrdersRepository(
         val turno = copia?.abrirLectura()
         // Revisión r1: la copia sólo sin búsqueda ni otro filtro (no es el resultado de lo que se buscó).
         val conBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
-        val result = fetchOrders(page = page, search = search, status = status)
+        val deCorrido = append && page <= PAGINAS_DE_CORRIDO
+        val result = if (deCorrido) {
+            fetchOrders(page = 1, pageSize = page * POR_PAGINA, search = search, status = status, enFondo = enFondo)
+                .map { it.copy(page = page, pageCount = (it.total + POR_PAGINA - 1) / POR_PAGINA) }
+        } else {
+            fetchOrders(page = page, search = search, status = status, enFondo = enFondo)
+        }
         // Codex r6 #2: la lectura lleva la hora en que LLEGÓ la respuesta, no la de después de guardar la copia (su candado y su disco): un
         // «cobrada» que la dueña supo mientras tanto es más nuevo que esta lista.
         val llegoEn = ahora()
@@ -308,14 +343,20 @@ class OrdersRepository(
             // borra el aviso: se vuelve a enseñar la copia, que arriba ya tomó lo que la página agregó o quitó (Codex pedidos D6/D9/D7 #2).
             if (append && _copiaVistaA.value != null && _lecturaDelServidorEn.value == null) {
                 _isLoadingMore.value = false
-                if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId)
+                if (venueId != null && secureStorage.venueId == venueId) ensenarLaCopia(venueId) { consulta == consultaVigente }
+                return result.map { }
+            }
+            if (append && !sigueDeLoQueSeVe()) {
+                _isLoadingMore.value = false
                 return result.map { }
             }
             if (secureStorage.venueId == venueId) {
-                if (append) {
-                    _orders.value = _orders.value + pageData.orders
+                if (append && !deCorrido) {
+                    // Si otra caja vendió en medio, el servidor repite las últimas: una cuenta dos veces en la lista cierra la app.
+                    _orders.value = (_orders.value + pageData.orders).distinctBy { it.id }
                 } else {
                     _orders.value = pageData.orders
+                    consultaDeLaLista = pedida
                     listaVistaA = llegoEn
                     _lecturaDelServidorEn.value = listaVistaA
                     listaConBusqueda = conBusqueda
@@ -330,12 +371,18 @@ class OrdersRepository(
             val error = result.exceptionOrNull()
             Log.e(TAG, "❌ loadOrders: ${error?.message}")
             if (consulta != consultaVigente) return result.map { } // R2-3: el fallo de una consulta que ya no está a la vista no pinta nada
+            if (append && !sigueDeLoQueSeVe()) {
+                _isLoadingMore.value = false
+                return result.map { }
+            }
             val actual = secureStorage.venueId
             val sinRed = error != null && FalloDeLectura.de(error) == FalloDeLectura.SIN_RED
             if (actual != null && sinRed && !conBusqueda && copia != null) {
                 // Final fix (F1, Codex #5): sin red, la lista ES la copia vigente entera, también con filas a la vista o al pedir «más»:
                 // una cuenta guardada de la página 2 no se queda fuera porque en memoria sólo estaba la página 1.
-                ensenarLaCopia(actual)
+                ensenarLaCopia(actual) { consulta == consultaVigente }
+                // Leer el disco suspende: si mientras tanto salió otra consulta, ésta ya no toca la lista ni los «cargando» (hz:6745134d:D3).
+                if (consulta != consultaVigente) return result.map { }
             } else if (actual != null && sinRed && conBusqueda && !append) {
                 // T12b: sin red, una búsqueda o un filtro no se contesta. Nunca la copia entera ni la lista de otra consulta como su
                 // resultado: la lista se vacía y lo dice.
@@ -370,11 +417,19 @@ class OrdersRepository(
                 } else {
                     listaDeLas(null, sinRed) // T12b: un aviso de antes (la búsqueda sin red) no se queda con otra razón
                 }
+            } else if (!append && conBusqueda && _lecturaDelServidorEn.value == null) {
+                // Las filas son las guardadas (abiertas) y lo elegido es otro filtro: nunca bajo él, tampoco si el servidor contestó mal
+                // (hz:6745134d:D3, Codex r6 #2). Abajo se dice que no se cargaron.
+                _orders.value = emptyList()
+                listaConBusqueda = true
+                _hasMore.value = false
+                listaDeLas(null, sinRed = false)
             } else if (!append && _copiaVistaA.value != null) {
                 // T12b (punto 2): lo que se ve ya era «como estaba»; el aviso dice la razón de ESTA lectura (un 5xx no es «Sin conexión»).
                 listaDeLas(_copiaVistaA.value, sinRed)
             }
             // T12b ronda 1 (I1): el servidor contestó mal y no hay nada que enseñar: la razón, nunca «No hay pedidos». No se repite solo.
+            if (append && !sinRed) _falloAlCargarMas.value = _hasMore.value
             if (actual != null && !append && !sinRed && _orders.value.isEmpty() && _avisoDeLaLista.value == null &&
                 secureStorage.venueId == actual) {
                 _avisoDeLaLista.value = TextosDeCuentaSinRed.NO_SE_CARGARON
@@ -399,6 +454,31 @@ class OrdersRepository(
         _hasMore.value = false // la copia es todo lo que hay: nada que pedir «más» encima
     }
 
+
+    /**
+     * hz:6745134d:D3: las cuentas de «Todos» no se quedan a la vista bajo «Abiertas» mientras llega lo elegido ni si el servidor falla:
+     * se ve el indicador, como en Ventas y en Square. Lo guardado sin red no se toca: tiene su propia regla (D6/D9).
+     */
+    fun quitarLasDeOtraConsulta(search: String?, status: String?) {
+        val elegida = search?.trim().orEmpty() to status
+        // Si se va la red, ¿lo elegido lo contestan las guardadas? También si ya no había filas que quitar (Codex r7).
+        val conBusqueda = lecturaDe(1, false, search, status, hasMore = false) == Lectura.SUELTA
+        if (_orders.value.isEmpty()) listaConBusqueda = conBusqueda
+        if (_lecturaDelServidorEn.value == null || (consultaDeLaLista ?: elegida) == elegida) return
+        _orders.value = emptyList()
+        _lecturaDelServidorEn.value = null
+        listaConBusqueda = conBusqueda
+        consultaDeLaLista = elegida // una página de la de antes que venga en camino ya no se pega
+        _hasMore.value = false
+        _isLoading.value = true
+        if (!listaEsperaLaRed) listaDeLas(null, sinRed = false)
+    }
+
+    /** La compuerta se saltó la consulta (en su espera tras un fallo): sin filas, se dice; nunca el indicador para siempre. */
+    fun noSePidio() {
+        _isLoading.value = false
+        if (_orders.value.isEmpty() && _avisoDeLaLista.value == null) _avisoDeLaLista.value = TextosDeCuentaSinRed.NO_SE_CARGARON
+    }
 
     /**
      * D9 (hz:e255fb63:D9): la persona eligió «Todos» o «Abiertas», o borró el texto, con la lista SIN RED: se enseñan las guardadas sin
@@ -427,6 +507,10 @@ class OrdersRepository(
                 // T12b: un aviso que ya está (la búsqueda sin red) no se pisa, llegue esto antes o después de la lectura.
                 _hasMore.value = false
                 listaDeLas(listaVistaA, sinRed = true)
+            } else if (_avisoDeLaLista.value == TextosDeCuentaSinRed.NO_SE_CARGARON) {
+                // El filtro no se cargó y además se fue la red: se dice, y al volver se pide solo (hz:6745134d:D3, Codex r6 #1).
+                listaDeLas(null, sinRed = true)
+                _avisoDeLaLista.value = TextosDeCuentaSinRed.BUSQUEDA_SIN_RED
             }
         }
         respaldarConLaCopia(principal, actual)
@@ -491,7 +575,7 @@ class OrdersRepository(
             l._selectedOrder.value = detail
             l._detalleSinRed.value = null
             if (detail == null) {
-                l._errorMessage.value = "No se encontró la orden"
+                l._errorMessage.value = "No se encontró la cuenta"
             } else if (reintento) {
                 l._errorMessage.value = null // el «Sin conexión…» que se quedó a la vista mientras consultaba
             }
@@ -525,7 +609,7 @@ class OrdersRepository(
             // Como antes de D22 (ahí el fallo llegaba como `null`): volver a pedir el pedido que se ve y fallar enseña el
             // fallo, no la foto anterior sin aviso (Codex r5).
             l._selectedOrder.value = null
-            l._errorMessage.value = if (sinRed) TEXTO_PEDIDO_SIN_RED else "Error al cargar detalle de orden"
+            l._errorMessage.value = if (sinRed) TEXTO_PEDIDO_SIN_RED else "No se pudo cargar la cuenta"
             l._detalleSinRed.value = orderId.takeIf { sinRed }
         } finally {
             if (l.detalleSolicitado == solicitud) l._isLoadingDetail.value = false

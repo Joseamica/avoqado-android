@@ -44,6 +44,19 @@ internal class CobroDeLaMesa {
     /** El resultado de esta apertura, conservado hasta salir del recibo aunque se recree la pantalla. */
     var ultimoPago by mutableStateOf<PaymentCompletion?>(null)
 
+    /** hz:08ce1314:D1: el último cobro de la mesa, también ya cerrado su recibo: dice cuántas personas faltan en «Partes iguales». */
+    private var ultimoCobrado by mutableStateOf<PaymentCompletion?>(null)
+
+    fun anotarPago(completion: PaymentCompletion) {
+        ultimoPago = completion
+        // Salir con una tarjeta sin confirmar entrega un saldo, no un cobro (Codex r1 #3).
+        if (completion.saldoConfirmado != false) ultimoCobrado = completion
+    }
+
+    /** Sólo de la cuenta abierta ([idsDeLaOrden]) y si se debe exactamente lo que quedó: si cambió, se vuelve a preguntar (founder, 16-dic). */
+    fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = ultimoCobrado
+        ?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }?.personasQueFaltan
+
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)
 

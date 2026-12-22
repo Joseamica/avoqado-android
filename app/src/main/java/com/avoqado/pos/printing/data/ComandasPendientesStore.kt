@@ -75,6 +75,11 @@ class ComandasPendientesStore @Inject constructor(
         val llave: String = java.util.UUID.randomUUID().toString(),
         /** Llaves de avisos idénticos que se juntaron en éste ([reemplazar]): la pantalla pudo pintar cualquiera. */
         val alias: Set<String> = emptySet(),
+        /**
+         * hz:d97109a2:D4: apuntada antes de su primer intento ([apartar]) y todavía imprimiéndose: ni se enseña ni la toma el
+         * reloj. Sólo en memoria: si la app muere a media impresión, al reabrir es un pendiente normal (repetido, nunca perdido).
+         */
+        val enCurso: Boolean = false,
     ) {
         fun es(aviso: EstadoDeComanda.NoSalio): Boolean {
             val l = aviso.llaveEnLaLibreta ?: return false
@@ -144,6 +149,7 @@ class ComandasPendientesStore @Inject constructor(
      * otra sucursal se SUSPENDE, no se borra: al volver a su sucursal, ahí sigue (Codex, 2026-09-08).
      */
     private fun visible(e: Entrada): Boolean {
+        if (e.enCurso) return false
         val cargado = venueCargado
         return if (cargado != null) e.venueId == cargado else e.aqui
     }
@@ -158,7 +164,7 @@ class ComandasPendientesStore @Inject constructor(
 
     /** Suelta lo vencido (8 h desde su primer fallo, o un reloj que se fue hacia atrás). @return si quitó algo. */
     private fun expirar(ahora: Long): Boolean {
-        val siguen = entradas.filter { it.desde == null || !vencida(it.desde, ahora) }
+        val siguen = entradas.filter { it.enCurso || it.desde == null || !vencida(it.desde, ahora) } // la que se está imprimiendo la cierra quien la apartó
         if (siguen.size == entradas.size) return false
         entradas = siguen
         return true
@@ -254,7 +260,7 @@ class ComandasPendientesStore @Inject constructor(
      * pueden conservar la suya, pero la verdad vive en este almacén.
      *
      * 1. **Sin trabajo, nada.** Un `NoSalio` sin trabajo (todas las estaciones saltadas, o el camino legado) no se
-     *    puede reimprimir; guardarlo no le da nada al reloj ni al botón. Devuelve `false` sin tocar nada.
+     *    puede reimprimir; guardarlo no le da nada al reloj ni al botón (para enseñarlo: [avisarSinTrabajo]). Devuelve `false` sin tocar nada.
      * 2. **Venue ajeno, se SUSPENDE.** Si `trabajo.venueId` no es el del último [cargar] (cambiaron de sucursal mientras
      *    su comanda seguía insistiendo), entra pero NO se publica: el reloj de reintento y Cobrar, que leen [pendientes],
      *    lo mandarían a las impresoras de la sucursal equivocada. Vuelve al regresar a su sucursal. 🔴 Antes se rechazaba
@@ -284,6 +290,97 @@ class ComandasPendientesStore @Inject constructor(
     }
 
     /**
+     * Un «No salió» que no se puede reimprimir (ninguna de sus estaciones tiene impresora): sólo se AVISA, en memoria, hasta que alguien lo
+     * cante o pasen 8 h. Aquí y no en la pantalla: Cobrar se rehace al cambiar de persona o de sucursal y era su único rastro
+     * (hz:4268d38a:D2, Codex r1 #2). Dos iguales dicen lo mismo: queda uno. [venueId]: la sucursal de la venta; `null` = la cargada.
+     */
+    fun avisarSinTrabajo(estado: EstadoDeComanda.NoSalio, venueId: String?, ahora: Long = System.currentTimeMillis()) = synchronized(cerrojo) {
+        asegurarLeido(ahora)
+        val suya = venueId ?: venueCargado
+        if (entradas.none { it.venueId == suya && it.estado == estado }) entradas = entradas + nuevaEntrada(estado, ahora, suya, aqui = true)
+        publicar()
+    }
+
+    /**
+     * Apunta [trabajo] en disco ANTES de imprimirlo (hz:d97109a2:D4); con [reemplaza], es lo que queda de esa misma hoja. Al
+     * terminar, quien lo apartó llama a [soltarSi] (ya no falta nada) o a [reemplazar] (queda lo que no salió). Mientras, no se
+     * enseña ni lo toma el reloj.
+     *
+     * Otro «¡MARCHAR!» del mismo tiempo: la hoja nueva ocupa el lugar de la que seguía pendiente, en la MISMA escritura, sólo si lleva
+     * todos sus renglones a las MISMAS estaciones. Si no (movieron un platillo a otra cuenta, o cambió de estación), la vieja se queda
+     * ENTERA: puede repetir un platillo, con su «ATRASADA» y su hora, como si las dos hubieran salido a tiempo. No la recortes: los
+     * platillos iguales van sumados en un renglón y el aviso hablaría sólo de una parte (Codex r10).
+     * Sin estaciones pasa igual con la impresora que el gerente ya sacó de las comandas: lo que le faltaba se queda (Codex r12 #1).
+     */
+    fun apartar(trabajo: TrabajoPendiente, reemplaza: TrabajoPendiente? = null, ahora: Long = System.currentTimeMillis()) {
+        synchronized(cerrojo) {
+            asegurarLeido(ahora)
+            if (reemplaza == null) {
+                val nuevas = renglonesPorEstacion(trabajo)
+                entradas = entradas.filterNot { e ->
+                    val suya = e.estado.trabajo
+                    suya?.marcha != null && suya.marcha == trabajo.marcha && e.venueId == trabajo.venueId && nuevas.containsAll(renglonesPorEstacion(suya))
+                }
+            }
+            if (entradas.any { it.estado.trabajo == trabajo }) return
+            val previa = reemplaza?.let { r -> entradas.firstOrNull { it.estado.trabajo == r } }
+            if (reemplaza != null && previa == null) return // ya la resolvió alguien: no se revive
+            val estaciones = trabajo.planes.map { plan ->
+                // Sin estaciones se llama como en el aviso en vivo ([ComandaPrinter]): «Cocina», no «SIN ESTACIÓN».
+                if (esImpresoraDeLaCaja(plan.stationId) || (plan.stationId == null && trabajo.config.sinEstacionesDeCocina())) COCINA_SIN_ESTACIONES
+                else trabajo.config.stations.firstOrNull { it.id == plan.stationId }?.name ?: UNROUTED_STATION_LABEL
+            }.distinct()
+            val aviso = EstadoDeComanda.NoSalio(estaciones, causa = null, orderNumber = trabajo.orderNumber, trabajo = trabajo)
+            entradas = if (previa != null) {
+                entradas.map { if (it === previa) it.copy(estado = it.publicado(aviso)) else it }
+            } else {
+                entradas + nuevaEntrada(aviso, ahora, trabajo.venueId, aqui = true).copy(enCurso = true)
+            }
+            persistir(ahora)
+            publicar()
+        }
+    }
+
+    /**
+     * hz:ffa5d034:D2: UNA hoja que se lleva en disco desde antes de su primer intento. El despachador apunta en ella lo que falta
+     * ([falta]) y la cierra ANTES de avisar ([cerrar]). Si la app o la pantalla se cierran en medio, queda pendiente y la manda el reloj.
+     *
+     * @param encabezado lo que dice la hoja si sale después: la cocina tiene que saber que no es un pedido nuevo.
+     * @param marcha ver [TrabajoPendiente.marcha].
+     */
+    inner class Hoja internal constructor(private val encabezado: List<String>, private val marcha: String?) {
+        private val apartado = java.util.concurrent.atomic.AtomicReference<TrabajoPendiente?>()
+
+        fun falta(trabajo: TrabajoPendiente) {
+            val hoja = trabajo.copy(encabezado = encabezado, marcha = marcha)
+            apartar(hoja, reemplaza = apartado.getAndSet(hoja))
+        }
+
+        /** Deja en la libreta sólo lo que de verdad falta. @return [estado], con el trabajo que quedó guardado. */
+        fun cerrar(estado: EstadoDeComanda): EstadoDeComanda {
+            val hoja = apartado.get() ?: return estado
+            val falta = (estado as? EstadoDeComanda.NoSalio)
+                // Una estación que nunca tuvo impresora: no hay qué reintentar. Sin trabajo por otra causa (tronó a media hoja) se conserva la
+                // completa; también si la caja ya no tiene NINGUNA de cocina: al apartarla sí tenía, la quitaron mientras salía el recibo.
+                ?.takeIf { it.trabajo != null || it.causa != ReintentoDeComanda.CAUSA_SIN_IMPRESORA || it.sinImpresoraDeCocina }
+                ?.let { it.copy(trabajo = it.trabajo?.copy(encabezado = encabezado, marcha = marcha) ?: hoja, sinImpresoraDeCocina = false) }
+            if (falta == null) soltarSi(hoja) else reemplazar(hoja, falta)
+            return falta ?: estado
+        }
+    }
+
+    /** Una [Hoja] nueva, con la hora de ahora. [titulo] va arriba de «ATRASADA» (el «TIEMPO COMPLETO» de un «¡MARCHAR!»). */
+    fun hoja(titulo: String? = null, marcha: String? = null): Hoja {
+        val hora = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.now()).format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        val encabezado = listOfNotNull(titulo, "ATRASADA · se pidió a las $hora").map { com.avoqado.pos.printing.data.model.MARCA_NEGRITA_ENCABEZADO + it }
+        return Hoja(encabezado, marcha)
+    }
+
+    private fun renglonesPorEstacion(trabajo: TrabajoPendiente): Set<Pair<String?, String>> = trabajo.planes.flatMap { plan ->
+        plan.lines.flatMap { it.orderItemIds }.map { plan.stationId to it }
+    }.toSet()
+
+    /**
      * Lo que dejó un reintento de [anterior] — el reloj o «Volver a imprimir» (D11, 16-nov-2026).
      *
      * 🔴 Existe porque el reintento sólo BORRABA cuando todo salía. Si Cocina salía y Barra volvía a fallar, el
@@ -309,8 +406,8 @@ class ComandasPendientesStore @Inject constructor(
         val previa = entradas.firstOrNull { it.estado.trabajo == anterior } ?: return false
         // Un reintento que falló igual devuelve un aviso NUEVO con el mismo contenido: la comanda se queda con el suyo (su
         // identidad es ese objeto, el que la pantalla pinta) y su historia no crece cada minuto.
-        if (resultado == previa.estado) return !discoAtrasado
-        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora)
+        if (resultado == previa.estado && !previa.enCurso) return !discoAtrasado
+        val nueva = previa.copy(estado = previa.publicado(resultado), desde = previa.desde ?: ahora, enCurso = false)
         // Sin nada reenviable y con un aviso IDÉNTICO a otro de la MISMA sucursal (mismo folio, estaciones y causa): al
         // cajero le dicen exactamente lo mismo y ninguno tiene qué reintentar, así que se queda uno, que hereda la llave
         // del otro (Codex D1 r7 #2; r8 #2: nunca entre sucursales).
@@ -363,7 +460,8 @@ class ComandasPendientesStore @Inject constructor(
         entradas.lastOrNull { it.venueId == venueIdActual && it.estado.trabajo != null }?.estado
     }
 
-    private fun vencida(desde: Long, ahora: Long) = ahora - desde > VIGENCIA_MS || ahora < desde
+    /** Con margen hacia atrás: un aparato que corrige su hora no puede tirar la comanda que acaba de fallar (hz:d97109a2:D4). */
+    private fun vencida(desde: Long, ahora: Long) = ahora - desde !in -MARGEN_DEL_RELOJ_MS..VIGENCIA_MS
 
     /**
      * Lo que hay en disco, de todas las sucursales, sin lo vencido a [ahora] (`null` = no se mira el reloj). Bajo [cerrojo].
@@ -483,6 +581,20 @@ class ComandasPendientesStore @Inject constructor(
         c.venueId == trabajo.venueId && c.orderNumber == trabajo.orderNumber && trabajo.planes.all { it in c.planes }
     }
 
+    private val turnos = HashMap<String, Any>()
+
+    /**
+     * hz:d97109a2:D4: un «¡MARCHAR!» lo imprime UNO a la vez —el toque del mesero, el reloj o «Volver a imprimir»—, también si sale de
+     * la mesa y vuelve a entrar. @return el turno para [soltarMarcha], o `null` si algo de [llaves] ya se está imprimiendo.
+     */
+    fun tomarMarcha(llaves: Set<String>): Any? = synchronized(turnos) {
+        if (llaves.any { it in turnos }) null else Any().also { turno -> llaves.forEach { turnos[it] = turno } }
+    }
+
+    fun soltarMarcha(turno: Any) {
+        synchronized(turnos) { turnos.values.removeAll { it === turno } }
+    }
+
     /** Vacía la libreta entera, en memoria y en disco (todas las sucursales). Lo normal es soltar UNA: [soltarSi]. */
     fun limpiar() = synchronized(cerrojo) {
         leidoDelDisco = true
@@ -498,6 +610,9 @@ class ComandasPendientesStore @Inject constructor(
         const val TAG = "ComandasPendientes"
         /** 8 horas: cubre un turno de mostrador y nunca llega al día siguiente. */
         const val VIGENCIA_MS = 8L * 60 * 60 * 1000
+
+        /** Más adelantado que esto, el sello no es de fiar: podría ser de otro turno. */
+        const val MARGEN_DEL_RELOJ_MS = 60L * 60 * 1000
     }
 }
 

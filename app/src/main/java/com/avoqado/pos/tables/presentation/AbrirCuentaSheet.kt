@@ -34,6 +34,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.tooling.preview.Preview
+import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.components.AvoqadoPillTextField
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
@@ -60,6 +61,7 @@ internal fun AbrirCuentaSheet(
     var nombre by remember { mutableStateOf("") }
     var covers by remember { mutableIntStateOf(2) }
     val foco = remember { FocusRequester() }
+    val enWindows = LocalEsEscritorio.current
     LaunchedEffect(Unit) { runCatching { foco.requestFocus() } }
     val trabajando = actionState is TableActionState.Working
     val puedeAbrir = nombre.isNotBlank() && !trabajando
@@ -85,7 +87,9 @@ internal fun AbrirCuentaSheet(
                 .focusRequester(foco)
                 .onPreviewKeyEvent { e ->
                     val enter = e.key == Key.Enter || e.key == Key.NumPadEnter
-                    if (enter && e.type == KeyEventType.KeyDown) { abrir(covers); true } else enter
+                    // En ANDROID el Enter es de la pistola: abría la cuenta con el código en el nombre. «Listo» del teclado no pasa por aquí.
+                    if (enWindows && enter && e.type == KeyEventType.KeyDown) abrir(covers)
+                    enter
                 },
         )
         when (actionState) {

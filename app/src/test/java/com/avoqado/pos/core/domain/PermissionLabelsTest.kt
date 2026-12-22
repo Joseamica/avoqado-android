@@ -13,12 +13,12 @@ class PermissionLabelsTest {
         assertEquals("fusionar cuentas", PermissionLabels.of("orders:merge"))
         assertEquals("hacer un reembolso", PermissionLabels.of("payments:refund"))
         assertEquals(
-            "devolver en efectivo un cobro que no fue en efectivo",
+            "reembolsar en efectivo un cobro que no fue en efectivo",
             PermissionLabels.of("payments:refund-to-cash"),
         )
         assertEquals("cancelar la cuenta", PermissionLabels.of("orders:cancel"))
         assertEquals("dar una cortesía", PermissionLabels.of("orders:comp"))
-        assertEquals("anular artículos", PermissionLabels.of("orders:void"))
+        assertEquals("cancelar productos", PermissionLabels.of("orders:void"))
         assertEquals("modificar la cuenta", PermissionLabels.of("orders:update"))
         assertEquals("aplicar un descuento", PermissionLabels.of("discounts:apply"))
         assertEquals("ver el historial de ventas de todo el equipo", PermissionLabels.of("orders:read-all"))
@@ -44,7 +44,7 @@ class PermissionLabelsTest {
         // Un CASHIER cobrando vio "te active «tpv:read»" en la pantalla de
         // propina: la app consulta sola qué terminales PAX están conectadas.
         // El código crudo no le dice a nadie qué estaba pasando.
-        assertEquals("ver las terminales del local", PermissionLabels.of("tpv:read"))
+        assertEquals("ver las terminales de la sucursal", PermissionLabels.of("tpv:read"))
     }
 
     // MARK: - labelOrNull: quien arma el mensaje necesita SABER si hubo etiqueta
@@ -57,7 +57,7 @@ class PermissionLabelsTest {
     fun `labelOrNull devuelve null cuando no hay etiqueta, y nunca el respaldo`() {
         assertNull(PermissionLabels.labelOrNull("cosas:raras"))
         assertNull(PermissionLabels.labelOrNull(""))
-        assertEquals("ver las terminales del local", PermissionLabels.labelOrNull("tpv:read"))
+        assertEquals("ver las terminales de la sucursal", PermissionLabels.labelOrNull("tpv:read"))
     }
 
     // MARK: - Cobertura: todo permiso que una ruta de mobile/tpv puede rechazar
@@ -144,8 +144,8 @@ class PermissionLabelsTest {
         // vivo ("no explica la causa real"). Van en minúscula porque se insertan
         // dentro de una frase ya hecha: "…que te active «abrir un turno»".
         assertEquals("hacer un presupuesto", PermissionLabels.of("estimates:create"))
-        assertEquals("abrir un turno", PermissionLabels.of("tpv-shifts:create"))
-        assertEquals("cerrar el turno", PermissionLabels.of("tpv-shifts:close"))
+        assertEquals("abrir la caja", PermissionLabels.of("tpv-shifts:create"))
+        assertEquals("cerrar la caja", PermissionLabels.of("tpv-shifts:close"))
         assertEquals("cancelar una cuenta sin cobrar", PermissionLabels.of("orders:cancel-unpaid"))
         assertEquals("cobrar la mesa de otro mesero", PermissionLabels.of("tables:pay-any"))
 

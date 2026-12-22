@@ -24,6 +24,7 @@ package com.avoqado.pos.core.domain
 object PermissionLabels {
     private val LABELS = mapOf(
         "cash-drawer:pay-out" to "retirar efectivo de la caja",
+        "cash-machine:configure" to "emparejar la máquina de efectivo con esta caja",
         "giftCards:read" to "consultar tarjetas de regalo",
         "giftCards:sell" to "vender tarjetas de regalo",
         "giftCards:redeem" to "cobrar con tarjeta de regalo",
@@ -41,7 +42,7 @@ object PermissionLabels {
         // viejo — y se vuelve mentira en cuanto ese fix se despliegue: mandaría
         // a pedir un permiso de administración a alguien que sólo quiere cobrar,
         // que es exactamente el bug que el fix eliminó.
-        "tpv:read" to "ver las terminales del local",
+        "tpv:read" to "ver las terminales de la sucursal",
         "tpv:create" to "dar de alta una terminal",
         "tpv:update" to "cambiar la configuración de una terminal",
         "tpv:delete" to "dar de baja una terminal",
@@ -60,17 +61,17 @@ object PermissionLabels {
         "payments:read" to "ver los cobros",
         "payments:create" to "cobrar",
         "payments:refund" to "hacer un reembolso",
-        "payments:refund-to-cash" to "devolver en efectivo un cobro que no fue en efectivo",
+        "payments:refund-to-cash" to "reembolsar en efectivo un cobro que no fue en efectivo",
         "payments:routing-read" to "ver por dónde se procesa cada cobro",
         "payments:routing-manage" to "cambiar por dónde se procesa cada cobro",
         "payment:create-manual" to "registrar un cobro a mano",
         // C4 (22-oct): «Ya revisé la terminal: no se cobró». El mesero no lo tiene y lo hace con el PIN de un gerente; el
         // teclado dice «Para confirmar que un cobro no se realizó».
         "payments:reconcile-uncharged" to "confirmar que un cobro no se realizó",
-        "tpv-payments:send-receipt" to "enviar el recibo",
+        "tpv-payments:send-receipt" to "enviar el ticket",
         "tpv-payments:pay-later" to "dejar la cuenta para pagar después",
-        "tender-types:read" to "ver los tipos de pago",
-        "tender-types:manage" to "configurar los tipos de pago",
+        "tender-types:read" to "ver las formas de pago",
+        "tender-types:manage" to "configurar las formas de pago",
 
         "giftCards:read" to "ver tarjetas de regalo",
         "giftCards:sell" to "vender tarjetas de regalo",
@@ -93,10 +94,10 @@ object PermissionLabels {
         // abierta ensuciaba el corte. El acotado sólo suelta cuentas SIN pagos.
         "orders:cancel-unpaid" to "cancelar una cuenta sin cobrar",
         "orders:comp" to "dar una cortesía",
-        "orders:void" to "anular artículos",
+        "orders:void" to "cancelar productos",
         "orders:merge" to "fusionar cuentas",
         "tpv-orders:comp" to "dar una cortesía",
-        "tpv-orders:void" to "anular artículos",
+        "tpv-orders:void" to "cancelar productos",
         // D4: el SERVIDOR sólo lo pide para un descuento con «Requiere aprobación» (lo de siempre es `discounts:apply`).
         "tpv-orders:discount" to "aprobar un descuento que pide autorización",
 
@@ -115,13 +116,13 @@ object PermissionLabels {
         "tpv-floor-elements:delete" to "borrar algo del plano del salón",
 
         // MARK: - Turnos y reloj checador
-        "shifts:read" to "ver los turnos",
-        "shifts:create" to "abrir un turno",
-        "shifts:update" to "modificar un turno",
-        "shifts:delete" to "borrar un turno",
-        "shifts:close" to "cerrar el turno",
-        "tpv-shifts:create" to "abrir un turno",
-        "tpv-shifts:close" to "cerrar el turno",
+        "shifts:read" to "ver los cortes de caja",
+        "shifts:create" to "abrir la caja",
+        "shifts:update" to "modificar un corte de caja",
+        "shifts:delete" to "borrar un corte de caja",
+        "shifts:close" to "cerrar la caja",
+        "tpv-shifts:create" to "abrir la caja",
+        "tpv-shifts:close" to "cerrar la caja",
         "tpv-time-entries:read" to "ver las marcas del reloj",
         "tpv-time-entries:write" to "marcar entrada y salida",
 
@@ -220,9 +221,9 @@ object PermissionLabels {
         "inventory-transfers:approve" to "aprobar un traspaso",
         "inventory-transfers:dispatch" to "enviar un traspaso",
         "inventory-transfers:receive" to "recibir un traspaso",
-        "serialized-inventory:sell" to "vender un artículo con número de serie",
-        "serialized-inventory:create" to "dar de alta artículos con número de serie",
-        "serialized-inventory:change-category" to "cambiar de categoría un artículo con número de serie",
+        "serialized-inventory:sell" to "vender un producto con número de serie",
+        "serialized-inventory:create" to "dar de alta productos con número de serie",
+        "serialized-inventory:change-category" to "cambiar de categoría un producto con número de serie",
         "tpv-sim-custody:accept" to "aceptar un traspaso de SIMs",
         "tpv-sim-custody:reject" to "rechazar un traspaso de SIMs",
 

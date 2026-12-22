@@ -42,6 +42,8 @@ class ReceiptTextTest {
         )
         assertEquals(listOf("abcd", "efgh", "ij"), ReceiptText.wrap("abcdefghij", 4))
         assertEquals(listOf(""), ReceiptText.wrap("   ", 10))
+        // Un emoji no se parte a la mitad (el nombre de un producto va así a la terminal).
+        assertEquals(listOf("abc", "🍋de"), ReceiptText.wrap("abc🍋de", 4))
     }
 
     @Test

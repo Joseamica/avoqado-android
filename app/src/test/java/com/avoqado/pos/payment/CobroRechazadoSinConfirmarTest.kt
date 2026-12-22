@@ -171,7 +171,7 @@ class CobroRechazadoSinConfirmarTest {
         every { terminalPaymentService.contextoDe(any()) } returns null
         every { terminalPaymentService.pendienteDeLaVenta(any()) } returns null
         coEvery { cashDrawerRepository.getOpenSession() } returns null
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         every { secureStorage.venueId } returns VENUE
         every { secureStorage.userId } returns "user-1"
         every { secureStorage.selectedStaffIdForCurrentVenue } returns "staff-1"
@@ -550,7 +550,7 @@ class CobroRechazadoSinConfirmarTest {
         vm.startPaymentFlow(otroImporte())
         cobrarEnEfectivo()
         assertEquals(1, disco.filas.size)
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     /** A1 (Codex r8 #1): un intento VIEJO que estaba suspendido no borra los apartados de la venta nueva. */
@@ -723,10 +723,10 @@ class CobroRechazadoSinConfirmarTest {
     fun `P1 D53 el cobro interrumpido dice como se cobro`() {
         assertEquals("Cobro en efectivo", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", null))
         assertEquals("Cobro con transferencia", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("TRANSFER", null))
-        assertEquals("Cobro con otro tipo de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1"))
+        assertEquals("Cobro con otra forma de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1"))
         // D68 #5: con el nombre del tipo del negocio, se dice su nombre; sin él, el genérico.
         assertEquals("Cobro con Transferencia", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1", "Transferencia"))
-        assertEquals("Cobro con otro tipo de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1", "  "))
+        assertEquals("Cobro con otra forma de pago", com.avoqado.pos.sync.presentation.tituloDelCobroInterrumpido("CASH", "tipo-1", "  "))
     }
 
     /** M-1 (espejo de iOS): tras «No se pudo cancelar», «Reintentar» reintenta la CANCELACIÓN, nunca el cobro. */
@@ -857,7 +857,7 @@ class CobroRechazadoSinConfirmarTest {
         caja.darPorCobradasLasAbandonadas()
         assertEquals("ni el barrido la toca", "EN_VUELO", disco.filas[b]?.syncStatus)
         // Rediseño r9: el cajón de la venta 1 lo registra su salida de `EN_VUELO` (aquí el repositorio de órdenes es de mentira), no el VM.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     /** Ronda 1b: lo mismo por el `/pay` legado de «Confirmar» (rama de efectivo de `processPaymentMethod`). */
@@ -888,7 +888,7 @@ class CobroRechazadoSinConfirmarTest {
         assertEquals("EN_VUELO", disco.filas[b]?.syncStatus)
         assertTrue("B sigue del flujo", caja.cobrosSinConfirmar().none { it.id == b })
         assertEquals("ni el barrido la toca", 0, caja.darPorCobradasLasAbandonadas())
-        coVerify { cashDrawerRepository.addCashSale(10_000, "order-1", any(), any(), any(), llaveDelCobro = any()) } // el cajón de la venta 1 sí se registra
+        coVerify { cashDrawerRepository.addCashSale(10_000, "order-1", any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } // el cajón de la venta 1 sí se registra
     }
 
     /** I3: mandar ESTA venta a la tarjeta es volver a cobrarla: antes de la terminal se borra el apartado del efectivo. */
@@ -1152,7 +1152,7 @@ class CobroRechazadoSinConfirmarTest {
             .replace(Regex("""\s+"""), "")
         assertFalse("una pantalla del cobro cierra sin borrar los apartados", codigo.contains("onCancel=onCancel,"))
         assertTrue(codigo.contains("if(viewModel.descartarApartadosDeEstaVenta())salirSinCobrar()"))
-        assertTrue(codigo.contains("valsalirSinCobrar:()->Unit={viewModel.alSalirSinCobrar();onCancel()}"))
+        assertTrue(codigo.contains("valsalirSinCobrar:()->Unit={viewModel.alSalirSinCobrar();onCancel();viewModel.quitarBotonesDelCliente()}"))
         // Con el efectivo en vuelo (o registrando el último pago) no se ofrece «Cancelar»; si no, cancela la venta.
         assertTrue(codigo.contains("registrandoUltimo||(currentStateas?PaymentFlowState.Processing)?.efectivoEnVuelo==true->nullelse->({viewModel.cancelarVenta()})"))
     }

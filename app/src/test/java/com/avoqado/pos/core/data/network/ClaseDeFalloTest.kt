@@ -33,7 +33,7 @@ class ClaseDeFalloTest {
     @Test fun `sin respuesta reintenta y sin sucursal o sesion es definitivo`() {
         assertEquals(listOf(REINTENTABLE), ClaseDeFallo.de(IOException("sin red")))
         assertEquals(listOf(REINTENTABLE), ClaseDeFallo.de(SesionSinRenovar("red:UnknownHost")))
-        assertEquals(listOf(DEFINITIVO), ClaseDeFallo.de(IllegalStateException("Sin venue activo")))
+        assertEquals(listOf(DEFINITIVO), ClaseDeFallo.de(IllegalStateException("Sin sucursal activa")))
         assertEquals(listOf(DENEGACION_PROPIA), ClaseDeFallo.de(LecturaFallida(FalloDeLectura.SERVIDOR, clases = listOf(DENEGACION_PROPIA))))
     }
 
@@ -48,5 +48,16 @@ class ClaseDeFalloTest {
         assertTrue(RespuestaProhibida.esDenegacionPropia("""{"message":"No"}"""))
         assertFalse(RespuestaProhibida.esDenegacionPropia("""{"error":null,"message":null}"""))
         assertFalse(RespuestaProhibida.esDenegacionPropia(portal403))
+    }
+
+    /** hz:a3cf9914:D28: el PIN se vuelve a pedir sólo si el «no» es de ESE permiso y el SERVIDOR ofrece el PIN. */
+    @Test fun `renovable es la falta de ese permiso con overridable`() {
+        val permiso = "loyalty:adjust"
+        assertTrue(RespuestaProhibida.esRenovable("""{"message":"x","required":"loyalty:adjust","overridable":true}""", permiso))
+        assertFalse("sin PIN en el negocio", RespuestaProhibida.esRenovable("""{"message":"x","required":"loyalty:adjust"}""", permiso))
+        assertFalse(RespuestaProhibida.esRenovable("""{"message":"x","required":"loyalty:adjust","overridable":false}""", permiso))
+        assertFalse("otro permiso", RespuestaProhibida.esRenovable("""{"message":"x","required":"loyalty:read","overridable":true}""", permiso))
+        assertFalse("plan", RespuestaProhibida.esRenovable("""{"message":"x","featureCode":"LOYALTY_PROGRAM"}""", permiso))
+        assertFalse(RespuestaProhibida.esRenovable(portal403, permiso))
     }
 }

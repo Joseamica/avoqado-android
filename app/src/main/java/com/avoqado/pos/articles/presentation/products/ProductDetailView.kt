@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.products
 
+import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.background
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -20,7 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -172,7 +173,7 @@ fun ProductDetailView(
     }
 
     AvoqadoFullScreenModal(
-        title = if (product == null) "Nuevo artículo" else "Editar artículo",
+        title = if (product == null) "Nuevo producto" else "Editar producto",
         onDismiss = onDismiss,
         primaryActionText = if (product == null) "Crear" else "Guardar",
         onPrimaryAction = { onSave() },
@@ -180,7 +181,7 @@ fun ProductDetailView(
         primaryActionDisabledReason = when {
             isSaving || abiertaSinConexion -> null
             !puedeGuardar -> accionDeGuardar.motivo
-            else -> "Ponle nombre al artículo"
+            else -> "Ponle nombre al producto"
         },
     ) {
         LazyColumn(
@@ -228,7 +229,7 @@ fun ProductDetailView(
                             Text("Nombre")
                         },
                         placeholder = {
-                            Text("Nombre del artículo *")
+                            Text("Nombre del producto *")
                         },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
@@ -372,7 +373,7 @@ fun ProductDetailView(
                 SectionCard(title = "INVENTARIO") {
                     SwitchRow(
                         label = "Rastrear inventario",
-                        subtitle = "Controla existencias de este artículo",
+                        subtitle = "Controla existencias de este producto",
                         checked = trackInventory,
                         onCheckedChange = { trackInventory = it },
                     )
@@ -389,7 +390,7 @@ fun ProductDetailView(
                         if (inventoryMethod == InventoryMethod.RECIPE) {
                             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
                             Text(
-                                text = "La receta se configura después de crear el artículo desde la sección de inventario",
+                                text = "La receta se configura después de crear el producto desde la sección de inventario",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -456,7 +457,7 @@ fun ProductDetailView(
                     Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                         TextButton(onClick = { showDeleteDialog = true }, enabled = !abiertaSinConexion) {
                             Text(
-                                text = "Eliminar artículo",
+                                text = "Eliminar producto",
                                 color = if (abiertaSinConexion) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
                             )
                         }
@@ -471,10 +472,10 @@ fun ProductDetailView(
 
     // MARK: - Delete confirmation dialog
     if (showDeleteDialog && product != null) {
-        AlertDialog(
+        AvoqadoAlertDialog(
             onDismissRequest = { showDeleteDialog = false },
-            title = { Text("Eliminar artículo") },
-            text = { Text("Esta acción no se puede deshacer. El artículo será eliminado permanentemente.") },
+            title = { Text("Eliminar producto") },
+            text = { Text("Esta acción no se puede deshacer. El producto será eliminado permanentemente.") },
             confirmButton = {
                 TextButton(onClick = {
                     viewModel.deleteProduct(product.id)
@@ -633,7 +634,7 @@ private fun <T> DropdownSelector(
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
-        ExposedDropdownMenu(
+        AvoqadoExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {
@@ -683,7 +684,7 @@ private fun CategoryDropdownSelector(
                 .fillMaxWidth()
                 .menuAnchor(MenuAnchorType.PrimaryNotEditable),
         )
-        ExposedDropdownMenu(
+        AvoqadoExposedDropdownMenu(
             expanded = expanded,
             onDismissRequest = { expanded = false },
         ) {

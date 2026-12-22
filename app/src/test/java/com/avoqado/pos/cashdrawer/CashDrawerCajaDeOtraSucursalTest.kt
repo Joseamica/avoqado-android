@@ -136,7 +136,7 @@ class CashDrawerCajaDeOtraSucursalTest {
         val supo = repositorio(dao, servidor(current = """{"success":true,"data":${caja("srv-A9", a, false, aperturaDelServer)}}""")).syncFromApi()
 
         assertTrue(supo)
-        assertEquals("srv-A9", dao.getOpenSession(a)?.id)
+        assertEquals("srv-A9", dao.getOpenSession(a, null)?.id)
     }
 
     @Test
@@ -149,7 +149,7 @@ class CashDrawerCajaDeOtraSucursalTest {
         val supo = repositorio(dao, servidor).syncFromApi()
 
         assertFalse("una respuesta de otra sucursal no confirma nada de la actual", supo)
-        assertNull("la caja abierta de A no aparece abierta en B", dao.getOpenSession(b))
+        assertNull("la caja abierta de A no aparece abierta en B", dao.getOpenSession(b, null))
         assertTrue("ni queda guardada: ${dao.sessions.values.map { it.id to it.venueId }}", dao.sessions.isEmpty())
     }
 
@@ -160,7 +160,7 @@ class CashDrawerCajaDeOtraSucursalTest {
         val supo = repositorio(dao, servidor(current = """{"success":true,"data":${caja("srv-B9", b, false, aperturaDelServer)}}""")).syncFromApi()
 
         assertFalse(supo)
-        assertNull(dao.getOpenSession(a))
+        assertNull(dao.getOpenSession(a, null))
         assertTrue(dao.sessions.isEmpty())
     }
 
@@ -199,8 +199,8 @@ class CashDrawerCajaDeOtraSucursalTest {
         val sinCambio = llegaLaCajaDeAConCambioEn(Int.MAX_VALUE)
         val total = lecturas
         assertTrue("la adopción lee la sucursal activa varias veces: $total", total >= 3)
-        assertEquals("sin cambio, la caja de A queda abierta en A", "srv-A9", sinCambio.getOpenSession(a)?.id)
-        assertEquals("y la de B sigue abierta en B", "local-B1", sinCambio.getOpenSession(b)?.id)
+        assertEquals("sin cambio, la caja de A queda abierta en A", "srv-A9", sinCambio.getOpenSession(a, null)?.id)
+        assertEquals("y la de B sigue abierta en B", "local-B1", sinCambio.getOpenSession(b, null)?.id)
 
         for (k in 1..total + 1) {
             val dao = llegaLaCajaDeAConCambioEn(k)

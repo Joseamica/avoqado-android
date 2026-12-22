@@ -11,7 +11,7 @@ class RenglonQuitadoTest {
     @Test fun `vivo no es quitado`() = assertNull(item("Agua de pepino", null).quitado())
 
     @Test fun `anulado en la caja separa la etiqueta del nombre`() =
-        assertEquals(RenglonQuitado("ANULADO", "Agua de pepino"), item("ANULADO · Agua de pepino", "2026-11-20T18:00:00.000Z").quitado())
+        assertEquals(RenglonQuitado("CANCELADO", "Agua de pepino"), item("ANULADO · Agua de pepino", "2026-11-20T18:00:00.000Z").quitado())
 
     @Test fun `retirado por la plataforma usa su etiqueta`() =
         assertEquals(RenglonQuitado("RETIRADO", "Tacos"), item("RETIRADO · Tacos", "2026-11-20T18:00:00.000Z").quitado())
@@ -28,11 +28,11 @@ class RenglonQuitadoTest {
     @Test fun `Recientes no cuenta lo anulado como platillo y lo dice aparte`() {
         val vivo = item("Agua", null)
         val anulado = item("ANULADO · Coca", "2026-11-20T18:00:00.000Z")
-        assertEquals("3 platillos · 1 anulado", resumenDePlatillos(listOf(vivo, vivo, vivo, anulado)))
-        assertEquals("1 platillo", resumenDePlatillos(listOf(vivo)))
-        assertEquals("0 platillos · 2 anulados", resumenDePlatillos(listOf(anulado, anulado)))
+        assertEquals("3 productos · 1 cancelado", resumenDePlatillos(listOf(vivo, vivo, vivo, anulado)))
+        assertEquals("1 producto", resumenDePlatillos(listOf(vivo)))
+        assertEquals("0 productos · 2 cancelados", resumenDePlatillos(listOf(anulado, anulado)))
     }
 
-    @Test fun `sin etiqueta conocida se dice ANULADO y el nombre queda entero`() =
-        assertEquals(RenglonQuitado("ANULADO", "Agua"), item("Agua", "2026-11-20T18:00:00.000Z").quitado())
+    @Test fun `sin etiqueta conocida se dice CANCELADO y el nombre queda entero`() =
+        assertEquals(RenglonQuitado("CANCELADO", "Agua"), item("Agua", "2026-11-20T18:00:00.000Z").quitado())
 }

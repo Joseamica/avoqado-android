@@ -34,6 +34,16 @@ data class FotoDeLaVenta(
     val descuentosDeClienteQuitados: Set<String> = emptySet(),
     /** Codex código POS r7 #1: la venta ya mandó un cobro con tarjeta (pegajoso): la foto restaurada tampoco va a la máquina. */
     val intentoConTarjeta: Boolean = false,
+    /**
+     * D19 (Codex r8 #2): la foto la tomó una app que ya conoce la «Compra mínima». Si es así, su descuento vuelve tal cual (D13: un mínimo
+     * nuevo del panel no toca una venta empezada). Falso en una foto de la app de antes, que viene sin el mínimo y lo toma del catálogo.
+     */
+    val minimoConocido: Boolean = false,
+    /** hz:539f3754:D1 (Codex plan r1 #3): el producto de la clase y con cuántas personas se armó; nulos en fotos de antes. */
+    val productoDeLaCita: String? = null,
+    val personasDeLaCita: Int? = null,
+    /** hz:83064746:D5: la venta que vuelve es la MISMA para la tarjeta y la máquina ([CartState.llaveParaLaMaquina]). Nula en fotos viejas. */
+    val llaveDeLaMaquina: String? = null,
 )
 
 fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = FotoDeLaVenta(
@@ -48,6 +58,8 @@ fun CartState.aFoto(cliente: CartViewModel.SelectedCustomer?): FotoDeLaVenta = F
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues, clienteId = cliente?.id, clienteNombre = cliente?.name,
     clienteDescuento = cliente?.descuentoDelCliente, autorizacionDelDescuento = autorizacionDelDescuento,
     descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(), intentoConTarjeta = intentoConTarjeta,
+    minimoConocido = true, llaveDeLaMaquina = llaveParaLaMaquina,
+    productoDeLaCita = productoDeLaCita, personasDeLaCita = personasDeLaCita,
 )
 
 fun FotoDeLaVenta.aCartState(): CartState = CartState(
@@ -61,5 +73,7 @@ fun FotoDeLaVenta.aCartState(): CartState = CartState(
     descuentoDeCuentaCongelado = descuentoDeCuentaCongelado?.copy(huellas = descuentoDeCuentaCongelado.huellas.toMap()),
     creacionIncierta = creacionIncierta, llavePagarDespues = llavePagarDespues,
     autorizacionDelDescuento = autorizacionDelDescuento, descuentosDeClienteQuitados = descuentosDeClienteQuitados.toSet(),
-    intentoConTarjeta = intentoConTarjeta,
+    intentoConTarjeta = intentoConTarjeta, llaveDeLaMaquina = llaveDeLaMaquina,
+    productoDeLaCita = productoDeLaCita.takeIf { reservationId != null },
+    personasDeLaCita = personasDeLaCita.takeIf { reservationId != null },
 )

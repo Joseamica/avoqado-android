@@ -3,6 +3,7 @@ package com.avoqado.pos.onlineorders
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
@@ -61,6 +62,7 @@ class SeccionAlLlegarPantallaTest {
         tienePlan: Boolean = true,
         vigilanteVio: Boolean = true,
         repo: OnlineOrdersRepository = mockk(),
+        leer: () -> ListaPorPagar = { lista },
     ): OnlineOrdersViewModel {
         coEvery { repo.inbox(any(), any(), any()) } returns Result.success(
             Inbox(Instant.parse("2026-12-05T10:00:00Z"), 0, 0, 0, emptyList(), false, false, null),
@@ -72,7 +74,7 @@ class SeccionAlLlegarPantallaTest {
             tienePlan = { tienePlan },
             hayPedidosAbiertos = { vigilanteVio }, // el vigilante lo prende con guardados (`hayAlLlegar`)
             permisoCobrar = { true },
-            leerPorPagar = { _, _, _ -> Result.success(lista) },
+            leerPorPagar = { _, _, _ -> Result.success(leer()) },
             foliosGuardados = { lista },
         )
     }
@@ -142,7 +144,55 @@ class SeccionAlLlegarPantallaTest {
         // La tarjeta del guardado queda abajo de la lista (fuera de la ventana de Robolectric): el toque se hace por el ViewModel.
         rule.runOnIdle { vm.yaLlego(guardado("g2", "W9P2")) }
         rule.waitForIdle()
-        rule.onNodeWithTag("folio-cobrar-o1").assertIsNotEnabled()
+        // hz:23731050:D2: el folio de OTRO pedido sólo espera: apagado, sin «Abriendo…».
+        rule.onNodeWithTag("folio-cobrar-o1").assertIsNotEnabled().assertTextEquals("Cobrar")
+    }
+
+    private fun folio(id: String, numero: String) = com.avoqado.pos.onlineorders.domain.OnlineOrder(
+        orderId = id, onlineOrderId = "oo-$id", orderNumber = numero,
+        status = com.avoqado.pos.onlineorders.domain.OnlineOrderStatus.PENDING_ACCEPTANCE, paymentMode = "PAY_AT_PICKUP",
+        paymentStatus = "PENDING", customerName = "Ana", customerPhone = null, note = null,
+        createdAt = Instant.parse("2026-12-05T10:00:00Z"), acceptDeadlineAt = null, estimatedReadyAt = null,
+        totalCents = 8400, remainingCents = 8400, needsPrint = false, items = emptyList(), requiresAcceptance = false,
+    )
+
+    @Test
+    fun elCobrarDelFolioQueNacioDeYaLlegoDiceAbriendoHastaQueTermina() {
+        // hz:23731050:D2: el SERVIDOR contesta «Cobrar», el folio APARECE en «Por pagar» con la relectura y el cobro todavía lee el
+        // saldo (red lenta): su «Cobrar» dice «Abriendo…» apagado, no gris sin texto. Al terminar (aquí, saldo no leído) vuelve a «Cobrar».
+        var actual = lista(guardado("g2", "W9P2"), guardado("g3", "Z9Q2", nombre = "Luis"))
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.yaLlego("g2", null, null) } coAnswers {
+            actual = lista(guardado("g3", "Z9Q2", nombre = "Luis")).copy(showTile = true, porPagar = listOf(folio("o1", "W9P2")),
+                counts = ConteosPorPagar(1, 0, 1))
+            ResultadoYaLlego.Cobrar("o1", "W9P2")
+        }
+        val saldo = kotlinx.coroutines.CompletableDeferred<Result<com.avoqado.pos.onlineorders.domain.SaldoDelPedido>>()
+        coEvery { repo.saldoDelPedido("o1") } coAnswers { saldo.await() }
+        val vm = armar(actual, repo = repo, leer = { actual })
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("folio-cobrar-o1").assertDoesNotExist()
+        rule.runOnIdle { vm.yaLlego(guardado("g2", "W9P2")) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("folio-cobrar-o1").assertIsNotEnabled().assertTextEquals("Abriendo…")
+        rule.runOnIdle { saldo.complete(Result.failure(IllegalStateException("500"))) }
+        rule.waitForIdle()
+        rule.onNodeWithTag("folio-cobrar-o1").assertIsEnabled().assertTextEquals("Cobrar")
+    }
+
+    @Test
+    fun cancelarElFolioNoDiceAbriendo() {
+        // Codex D2 r1 #1: cancelar ocupa el mismo folio, pero no lo está abriendo: su «Cobrar» se apaga sin decir «Abriendo…».
+        val l = lista().copy(showTile = true, porPagar = listOf(folio("o1", "W9P2")), counts = ConteosPorPagar(1, 0, 0))
+        val repo = mockk<OnlineOrdersRepository>()
+        coEvery { repo.cancel("o1") } coAnswers { kotlinx.coroutines.CompletableDeferred<com.avoqado.pos.onlineorders.domain.AccionResultado>().await() }
+        val vm = armar(l, repo = repo)
+        rule.setContent { OnlineOrdersScreen(onDismiss = {}, viewModel = vm) }
+        rule.waitForIdle()
+        rule.runOnIdle { vm.cancelar("o1") }
+        rule.waitForIdle()
+        rule.onNodeWithTag("folio-cobrar-o1").assertIsNotEnabled().assertTextEquals("Cobrar")
     }
 
     @Test

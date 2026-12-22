@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.data.model
 
+import com.avoqado.pos.core.util.Plurales
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.pos.presentation.product.inicialesDeTile
@@ -76,8 +77,8 @@ enum class DiscountType(val label: String) {
 }
 
 enum class DiscountScope(val label: String) {
-    ORDER("Orden"),
-    ITEM("Artículo"),
+    ORDER("Cuenta"),
+    ITEM("Producto"),
     CATEGORY("Categoría"),
     MODIFIER("Modificador"),
     MODIFIER_GROUP("Grupo de modificadores"),
@@ -252,7 +253,9 @@ data class AdminDiscount(
 
     val formattedValue: String
         get() = when (discountType) {
-            DiscountType.PERCENTAGE -> "${String.format(Locale.US, "%.0f", value)}%"
+            // hz:9520ac8a:D4 · B (Codex B r4 #5): con sus decimales (12.5 %, no 13 %); un entero se ve igual que antes.
+            DiscountType.PERCENTAGE ->
+                "${java.math.BigDecimal.valueOf(value).setScale(2, java.math.RoundingMode.HALF_UP).stripTrailingZeros().toPlainString()}%"
             DiscountType.FIXED -> "$${String.format(Locale.US, "%.2f", value)}"
             DiscountType.COMP -> "Cortesía"
         }
@@ -317,6 +320,8 @@ data class CreditPack(
     val price: Double = 0.0,
     val currency: String? = null,
     val validityDays: Int? = null,
+    /** hz:79185340:D6: los días de [validityDays] corren desde la primera clase reservada. Servidor viejo = sin la llave = normal. Se cambia en el DASHBOARD. */
+    val validityStartsOnFirstClass: Boolean = false,
     val maxPerCustomer: Int? = null,
     val active: Boolean? = null,
     val displayOrder: Int? = null,
@@ -326,9 +331,22 @@ data class CreditPack(
      * para que se entregue lo vendido aunque el paquete cambie. Null = servidor viejo o paquete sin foto: se entrega el vigente.
      */
     val saleProof: String? = null,
+    /**
+     * hz:3a184f5b:D5: clases o servicios del paquete que hoy impiden venderlo (sin «Acepta paquetes de créditos» o
+     * borrados). Lleno = el servidor no lo vende; null o vacío = se vende (null también es un servidor viejo que no lo manda).
+     */
+    val clasesSinPaquetes: List<String>? = null,
 ) {
     val displayPrice: String
         get() = "$${String.format(Locale.US, "%.2f", price)}"
+
+    /** La vigencia en la lista del POS: «30 días», «∞ días» o, hz:79185340:D6, «30 días desde la primera clase». */
+    val validityLabel: String
+        get() = if (validityStartsOnFirstClass && validityDays != null) {
+            "${Plurales.contar(validityDays, "día")} desde la primera clase"
+        } else {
+            "${validityDays ?: "∞"} días"
+        }
 
     /** Number of distinct products in the pack. */
     val itemCount: Int
@@ -369,6 +387,8 @@ data class CreditPackItemProduct(
 data class CreditPurchaseBalance(
     val id: String,
     val expiresAt: String? = null,
+    /** hz:79185340:D6: con número y sin [expiresAt], la compra espera su primera clase (un Ilimitado sin estrenar). Null = compra normal o servidor viejo. */
+    val daysFromFirstClass: Int? = null,
     val creditPack: CreditPackName? = null,
     val itemBalances: List<CreditBalanceItem> = emptyList(),
 ) {
@@ -399,7 +419,8 @@ fun CreditPurchaseBalance.textoDelSaldo(item: CreditBalanceItem, conTotal: Boole
     if (!item.unlimited) {
         return if (conTotal) "${item.remainingQuantity} de ${item.originalQuantity} disponibles" else "${item.remainingQuantity} disponibles"
     }
-    val vence = VenueDateTimeFormatter.parseIso(expiresAt) ?: return "Ilimitado"
+    val vence = VenueDateTimeFormatter.parseIso(expiresAt)
+        ?: return if (daysFromFirstClass != null) "Ilimitado · empieza en la primera clase" else "Ilimitado"
     val fecha = VenueTimeZone.at(vence, timezone).format(DateTimeFormatter.ofPattern("d 'de' MMMM", VenueDateTimeFormatter.SPANISH_MX))
     return "Ilimitado · vence el $fecha"
 }

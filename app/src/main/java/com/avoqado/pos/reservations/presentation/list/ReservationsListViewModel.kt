@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.model.ReservationFilters
-import com.avoqado.pos.reservations.domain.ReservationAction
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -64,33 +63,5 @@ class ReservationsListViewModel @Inject constructor(
         }
     }
 
-    fun runTransition(id: String, action: ReservationAction, payload: ReservationRepository.ActionPayload? = null) {
-        _state.update { it.copy(pendingTransitionIds = it.pendingTransitionIds + id, queuedMessage = null) }
-        viewModelScope.launch {
-            val r = repository.runAction(id, action, payload)
-            _state.update { current ->
-                val pendingCleared = current.pendingTransitionIds - id
-                if (r.isSuccess) {
-                    val updated = r.getOrNull()
-                    val filtered = if (updated != null && (updated.status in current.tab.statusFilter || current.tab.statusFilter.isEmpty())) {
-                        current.items.map { if (it.id == id && updated != null) updated else it }
-                    } else {
-                        current.items.filter { it.id != id }
-                    }
-                    current.copy(items = filtered, pendingTransitionIds = pendingCleared, error = null)
-                } else {
-                    val queued = r.exceptionOrNull() as? ReservationRepository.OfflineEnqueuedException
-                    if (queued != null) {
-                        // Sin red la acción SÍ quedó guardada: se avisa, no se acusa.
-                        current.copy(pendingTransitionIds = pendingCleared, queuedMessage = queued.message)
-                    } else {
-                        current.copy(pendingTransitionIds = pendingCleared, error = r.exceptionOrNull()?.message ?: "Error")
-                    }
-                }
-            }
-        }
-    }
-
     fun consumeError() = _state.update { it.copy(error = null) }
-    fun consumeQueuedMessage() = _state.update { it.copy(queuedMessage = null) }
 }

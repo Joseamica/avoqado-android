@@ -5,6 +5,8 @@ import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.sync.SyncOutbox
+import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.dactilar.HuellaDelPin
 import com.avoqado.pos.giftcards.data.SolicitudesDeTarjetaStore
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
 import com.avoqado.pos.maquina.CobroEnMaquinaDao
@@ -42,6 +44,7 @@ class FuenteRealDelCandado @Inject constructor(
     private val solicitudesDeTarjeta: SolicitudesDeTarjetaStore,
     private val maquina: MaquinaDeEfectivo,
     private val cobrosEnMaquinaDao: CobroEnMaquinaDao,
+    private val conexion: ConnectivityMonitor,
 ) : FuenteDelCandado {
     override fun ajuste() = tpvSettingsRepository.bloqueoDePantalla.value
     override fun sesion() = secureStorage.sesionDelCandado
@@ -85,7 +88,10 @@ class FuenteRealDelCandado @Inject constructor(
 
     override suspend fun prepararRelevo() = wasteSyncCoordinator.vaciarAntesDeCerrarSesion(secureStorage.userId)
 
-    override suspend fun destapar(pin: String, puedeRelevo: Boolean) = authRepository.destaparPantalla(pin, puedeRelevo)
+    override suspend fun destapar(pin: String, puedeRelevo: Boolean, huella: HuellaDelPin?) =
+        authRepository.destaparPantalla(pin, puedeRelevo, huella)
+
+    override fun enLinea() = conexion.isOnline()
 
     override suspend fun aprender(pin: String) = authRepository.aprenderPinDelCandado(pin)
 

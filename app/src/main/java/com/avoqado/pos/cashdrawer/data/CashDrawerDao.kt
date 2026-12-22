@@ -50,21 +50,27 @@ interface CashDrawerDao {
      *
      * Cinturón y tirantes: `adoptServerSession` ya evita que existan dos filas
      * abiertas; esto sostiene el caso en que alguna aparezca igual.
+     *
+     * 🔴 Varias cajas (v26): la abierta de UNA caja. `cajaId IS :cajaId` y no `=`: con `null` (la principal) `=` no casa nunca.
      */
     @Query(
-        "SELECT * FROM cash_drawer_sessions WHERE venueId = :venueId AND status = 'OPEN' " +
+        "SELECT * FROM cash_drawer_sessions WHERE venueId = :venueId AND cajaId IS :cajaId AND status = 'OPEN' " +
             "ORDER BY openedAt DESC, id DESC LIMIT 1",
     )
-    suspend fun getOpenSession(venueId: String): CashDrawerSessionEntity?
+    suspend fun getOpenSession(venueId: String, cajaId: String?): CashDrawerSessionEntity?
 
     /**
-     * TODAS las cajas abiertas del local — normalmente una. Existe para la
+     * TODAS las sesiones abiertas de UNA caja del local — normalmente una. Existe para la
      * reconciliación: cuando el server dice cuál es la suya, cualquier otra fila
-     * abierta es una provisional que hay que promover (ver
-     * `CashDrawerRepository.adoptServerSession`).
+     * abierta DE ESA CAJA es una provisional que hay que promover (ver
+     * `CashDrawerRepository.adoptServerSession`). Las de otra caja no se tocan: nunca se funden cajas distintas.
      */
+    @Query("SELECT * FROM cash_drawer_sessions WHERE venueId = :venueId AND cajaId IS :cajaId AND status = 'OPEN'")
+    suspend fun getOpenSessions(venueId: String, cajaId: String?): List<CashDrawerSessionEntity>
+
+    /** Las abiertas de TODAS las cajas del local. Sólo para la foto de las copias (leer de más no funde nada). */
     @Query("SELECT * FROM cash_drawer_sessions WHERE venueId = :venueId AND status = 'OPEN'")
-    suspend fun getOpenSessions(venueId: String): List<CashDrawerSessionEntity>
+    suspend fun getOpenSessionsDeTodasLasCajas(venueId: String): List<CashDrawerSessionEntity>
 
     /**
      * UNA caja por id, abierta o cerrada. La necesita la adopción para mudar a la del servidor una

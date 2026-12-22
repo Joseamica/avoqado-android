@@ -29,18 +29,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEventType
-import androidx.compose.ui.input.key.key
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.input.key.type
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.mandaAlSoltarEnter
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+
+/** La PC no escanea con cámara: usa su propio escáner (abajo). */
+@Suppress("UNUSED_PARAMETER")
+fun hayCamara(context: android.content.Context): Boolean = false
 
 /**
  * Reemplazo de escritorio: la misma firma, sin cámara (CameraX + ML Kit no existen en la PC). Lo dice en pantalla y
@@ -128,15 +128,7 @@ fun BarcodeScannerView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .focusRequester(manualCodeFocusRequester)
-                    .onPreviewKeyEvent { event ->
-                        val isSubmitKey = event.key == Key.Enter || event.key == Key.Tab
-                        if (isSubmitKey && event.type == KeyEventType.KeyUp) {
-                            submitCode(manualCode)
-                            true
-                        } else {
-                            false
-                        }
-                    },
+                    .mandaAlSoltarEnter { submitCode(manualCode) },
                 label = { Text(manualLabel) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),

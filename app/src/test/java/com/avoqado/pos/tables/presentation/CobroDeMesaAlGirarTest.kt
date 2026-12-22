@@ -43,6 +43,25 @@ class CobroDeMesaAlGirarTest {
     }
 
     @Test
+    fun `la mesa recuerda cuantas personas faltan, solo en su cuenta, hasta que se cobra de otra forma`() {
+        val cobro = CobroDeLaMesa()
+        val parte = PaymentCompletion(splitType = "EQUALPARTS", remainingBalanceCents = 30000, orderId = "o1", personasQueFaltan = 3)
+        assertEquals(null, cobro.personasQueFaltan(setOf("o1"), 30000))
+        cobro.anotarPago(parte)
+        cobro.anotarPago(parte) // el aviso del mismo cobro repetido no baja a nadie
+        cobro.ultimoPago = null // cerrar el recibo
+        assertEquals(3, cobro.personasQueFaltan(setOf("o1"), 30000))
+        assertEquals("abierta sin red: la cuenta conserva su id local", 3, cobro.personasQueFaltan(setOf("real", "o1"), 30000))
+        assertEquals("pidieron algo más: se vuelve a preguntar", null, cobro.personasQueFaltan(setOf("o1"), 35000))
+        assertEquals("otra caja cobró de la misma cuenta", null, cobro.personasQueFaltan(setOf("o1"), 20000))
+        assertEquals("otra cuenta de la mesa", null, cobro.personasQueFaltan(setOf("o2"), 30000))
+        cobro.anotarPago(PaymentCompletion(splitType = "FULLPAYMENT", remainingBalanceCents = 30000, orderId = "o1", saldoConfirmado = false))
+        assertEquals("salir con una tarjeta sin confirmar no borra el reparto", 3, cobro.personasQueFaltan(setOf("o1"), 30000))
+        cobro.anotarPago(parte.copy(splitType = "CUSTOMAMOUNT", personasQueFaltan = null))
+        assertEquals(null, cobro.personasQueFaltan(setOf("o1"), 30000))
+    }
+
+    @Test
     fun `tras el recibo sin cobro confirmado la mesa se cierra por cerrarCobro (no queda en PAYING)`() {
         assertEquals(PasoTrasCobrar.Cerrar, siguientePasoTrasCobrar(null))
     }
@@ -105,7 +124,20 @@ class CobroDeMesaAlGirarTest {
         )
         val hoja = mesa.substringAfter("if (showSplitImporte)").substringBefore("onConfirm =")
         assertTrue(hoja.contains("totalCents = paymentSeedCents"))
+        // hz:08ce1314:D1 (visto en la tablet): con la foto `session`, una cuenta recién abierta no reconocía su propio cobro.
+        assertTrue("las personas que faltan se buscan con la sesión viva, no con la foto de la pantalla",
+            hoja.contains("personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden"))
         assertTrue(hoja.contains("unitPrice = paymentSeedCents"))
+    }
+
+    @Test
+    fun `D7 v22 r23 #2 - Dividir importe anula los toques pendientes sólo si el anfitrión sale del cobro`() {
+        val plano = { ruta: String -> sinComentarios(leerFuente(ruta)).replace(Regex("""\s+"""), " ") }
+        val flujo = plano(FLUJO)
+        assertTrue(flujo.contains("viewModel.cerrarEntradaDePagoMixto(aperturaDelCobro, anular = false)"))
+        assertTrue(flujo.contains("if (dividir(saldoConfirmadoCents)) viewModel.anularToquesPendientes()"))
+        assertTrue("sin conexión, el mostrador no sale", plano(CHECKOUT).contains("cartViewModel.detenerDividirSinConexion()) return@onSplitImporte false"))
+        assertTrue("la mesa dice que salió", plano(PANTALLA).contains("showSplitImporte = true true }"))
     }
 
     @Test
@@ -187,6 +219,7 @@ class CobroDeMesaAlGirarTest {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
         const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"
         const val FORMAS = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentMethodSelectionScreen.kt"
+        const val CHECKOUT = "app/src/main/java/com/avoqado/pos/pos/presentation/checkout/CheckoutScreen.kt"
         const val VIEW_MODEL = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
     }
 

@@ -79,7 +79,7 @@ internal fun parseAreaTicketHttpError(body: String?, statusCode: Int): AreaTicke
         else -> apiError?.message ?: when (statusCode) {
             401 -> "La sesión venció. Inicia sesión de nuevo."
             403 -> "Esta terminal no tiene permiso para realizar esta operación."
-            404 -> "No encontramos ese vale o comprobante en este local."
+            404 -> "No encontramos ese vale o comprobante en esta sucursal."
             else -> "No se pudo completar la operación de vales."
         }
     }
@@ -295,7 +295,7 @@ class AreaTicketRepository @Inject constructor(
     private val payloadCache: PayloadCache,
 ) {
     private fun venueId(): String =
-        secureStorage.venueId ?: throw AreaTicketException("VENUE_REQUIRED", "Selecciona un local antes de continuar.", false)
+        secureStorage.venueId ?: throw AreaTicketException("VENUE_REQUIRED", "Selecciona una sucursal antes de continuar.", false)
 
     private fun <T> AreaTicketEnvelope<T>.unwrap(): T {
         if (success && data != null) return data

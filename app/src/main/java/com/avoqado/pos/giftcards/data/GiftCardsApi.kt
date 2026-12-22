@@ -22,6 +22,7 @@ object GiftCardsApi {
     fun parsearCobro(body: String): CobroConSaldo {
         val root = json.parseToJsonElement(body).jsonObject
         val receipt = root["digitalReceipt"] as? JsonObject
+        val estado = root.getValue("orderPaymentStatus").jsonPrimitive.content
         return CobroConSaldo(
             paymentId = root.getValue("paymentId").jsonPrimitive.content,
             orderId = root.getValue("orderId").jsonPrimitive.content,
@@ -29,8 +30,10 @@ object GiftCardsApi {
             amount = root.getValue("amount").jsonPrimitive.double,
             tipAmount = root.getValue("tipAmount").jsonPrimitive.double,
             redeemed = json.decodeFromJsonElement<List<Redimido>>(root.getValue("redeemed")),
-            orderRemaining = root.getValue("orderRemaining").jsonPrimitive.double,
-            orderPaymentStatus = root.getValue("orderPaymentStatus").jsonPrimitive.content,
+            // hz:a5bfa5e4:D6 (Codex r3 #2): si el SERVIDOR dice PAID, no se debe nada: su tolerancia de un centavo deja «faltan $0.01» en
+            // una venta ya pagada, y con eso la caja la trataba como abono (sin ticket ni comanda).
+            orderRemaining = if (estado == "PAID") 0.0 else root.getValue("orderRemaining").jsonPrimitive.double,
+            orderPaymentStatus = estado,
             receiptAccessKey = receipt?.texto("accessKey"), receiptUrl = receipt?.texto("receiptUrl"),
             replay = (root["replay"] as? JsonPrimitive)?.booleanOrNull ?: false,
             priceChanges = root["priceChanges"]?.takeUnless { it is JsonNull }?.let { json.decodeFromJsonElement<List<CambioDePrecio>>(it) },
@@ -38,8 +41,13 @@ object GiftCardsApi {
     }
     fun parsearRecuperacion(body: String): CobroConSaldo? {
         val root = json.parseToJsonElement(body).jsonObject
-        return if (root.getValue("found").jsonPrimitive.boolean) parsearCobro(root.getValue("payment").toString()) else null
+        // hz:a5bfa5e4:D6 (Codex r3 #1): la consulta por llave SIEMPRE es una respuesta repetida (trae el saldo de AHORA, no el de cuando se
+        // cobró), aunque el SERVIDOR no mande `replay` ahí.
+        return if (root.getValue("found").jsonPrimitive.boolean) parsearCobro(root.getValue("payment").toString()).copy(replay = true) else null
     }
+    /** hz:a029cb6b:D26: el cobro si ya se hizo; null SÓLO si el SERVIDOR cerró la llave. Otra cosa truena (= sin respuesta). */
+    fun parsearCierre(body: String): CobroConSaldo? = parsearRecuperacion(body)
+        ?: null.also { check(json.parseToJsonElement(body).jsonObject.getValue("closed").jsonPrimitive.boolean) }
     fun cuerpoDeConsulta(prueba: PruebaDeTarjeta): String = buildJsonObject {
         when (prueba) {
             is PruebaDeTarjeta.Codigo -> put("code", prueba.code)

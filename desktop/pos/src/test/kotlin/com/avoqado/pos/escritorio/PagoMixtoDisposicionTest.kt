@@ -239,7 +239,7 @@ class PagoMixtoDisposicionTest {
             val teclado = onNodeWithText("0", useUnmergedTree = true).assertIsDisplayed().getUnclippedBoundsInRoot()
             onNodeWithText("Otro billete", substring = true).assertIsDisplayed()
             onNodeWithText("Tarjeta").assertIsDisplayed()
-            onNodeWithText("Otro método", substring = true).assertIsDisplayed()
+            onNodeWithText("Otra forma de pago", substring = true).assertIsDisplayed()
             assertTrue(finalizar.top >= falta.bottom)
             assertTrue(efectivo.top >= teclado.bottom)
             if (it == 0) {

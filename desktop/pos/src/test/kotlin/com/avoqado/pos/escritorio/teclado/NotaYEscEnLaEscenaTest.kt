@@ -72,7 +72,7 @@ class NotaYEscEnLaEscenaTest {
     private val contexto = ContextoDeEscritorio(carpeta)
     @AfterTest fun limpiar() { carpeta.toFile().deleteRecursively() }
 
-    private val ayuda = "Agrega una nota para este artículo. Se mostrará en el ticket y en la cocina."
+    private val ayuda = "Agrega una nota para este producto. Se mostrará en el ticket y en la cocina."
 
     @Composable private fun ventana(content: @Composable () -> Unit) {
         val atajos = remember { AtajosDeLaVentana(AtajosDeTeclado::atender) }
@@ -129,7 +129,7 @@ class NotaYEscEnLaEscenaTest {
     @Test fun `nota del articulo - toma el foco y Esc la cierra primero, luego la ficha`() = runComposeUiTest {
         var cerrado = 0
         ficha { cerrado++ }
-        onNodeWithText("Nota del artículo").performClick()
+        onNodeWithText("Nota del producto").performClick()
         waitForIdle()
         campo().assertIsFocused()
         esc()
@@ -142,7 +142,7 @@ class NotaYEscEnLaEscenaTest {
     @Test fun `nota del articulo - con texto sin guardar Esc no la cierra ni lo borra`() = runComposeUiTest {
         var cerrado = 0
         ficha { cerrado++ }
-        onNodeWithText("Nota del artículo").performClick()
+        onNodeWithText("Nota del producto").performClick()
         waitForIdle()
         campo().performTextInput("sa")
         esc()
@@ -166,7 +166,7 @@ class NotaYEscEnLaEscenaTest {
 
     @Test fun `Enter no mete un salto en la nota`() = runComposeUiTest {
         ficha {}
-        onNodeWithText("Nota del artículo").performClick()
+        onNodeWithText("Nota del producto").performClick()
         waitForIdle()
         campo().performTextInput("a")
         campo().performKeyInput { pressKey(Key.Enter) }
@@ -183,7 +183,7 @@ class NotaYEscEnLaEscenaTest {
 
     @Test fun `una nota rapida se prende y se apaga`() = runComposeUiTest {
         ficha {}
-        onNodeWithText("Nota del artículo").performClick()
+        onNodeWithText("Nota del producto").performClick()
         onNodeWithText("Sin cebolla").performClick()
         onNodeWithText("Sin hielo").performClick()
         onNodeWithText("Sin cebolla").performClick()
@@ -215,7 +215,7 @@ class NotaYEscEnLaEscenaTest {
     @Test fun `carrito - la nota toma el foco y Esc la cierra sin cerrar el detalle`() = runComposeUiTest {
         var cerrado = 0
         carrito { cerrado++ }
-        onNodeWithText("Nota del artículo").performClick()
+        onNodeWithText("Nota del producto").performClick()
         waitForIdle()
         campo().assertIsFocused()
         esc()
@@ -279,7 +279,7 @@ class NotaYEscEnLaEscenaTest {
                 }
             }
         }
-        onNodeWithText("Sin recibo").performMouseInput { doubleClick() }
+        onNodeWithText("Sin ticket").performMouseInput { doubleClick() }
         waitForIdle()
         assertEquals(1, salidas, "el doble clic hizo más de una venta nueva")
         assertEquals(0, notas, "el segundo clic cayó en la venta nueva")
@@ -296,7 +296,7 @@ class NotaYEscEnLaEscenaTest {
                 )
             }
         }
-        onNodeWithText("Sin recibo").performClick()
+        onNodeWithText("Sin ticket").performClick()
         waitForIdle()
         assertEquals(1, salidas)
         onNodeWithText("Venta nueva").performMouseInput { doubleClick() }

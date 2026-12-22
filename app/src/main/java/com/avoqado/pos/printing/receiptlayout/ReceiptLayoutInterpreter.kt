@@ -79,7 +79,7 @@ object ReceiptLayoutInterpreter {
         val sale = input.sale
         if (sale.kind != "PRE_BILL") return emptyList()
         val lines = mutableListOf<LogicalLine>()
-        lines += T.wrap("PRE-CUENTA", width).map { text(it, Align.CENTER, bold = true) }
+        lines += T.wrap("PRECUENTA", width).map { text(it, Align.CENTER, bold = true) }
         lines += T.wrap("NO ACREDITA PAGO", width).map { text(it, Align.CENTER, bold = true) }
         val paid = sale.paidCents
         val remaining = sale.remainingCents
@@ -156,6 +156,8 @@ object ReceiptLayoutInterpreter {
         val valores = listOfNotNull(
             emisor.legalName?.takeIf { it.isNotEmpty() },
             emisor.rfc?.takeIf { it.isNotEmpty() }?.let { "${L.RFC} $it" },
+            // hz:41d22374:D3 (CFF 29-A fr. I): debajo del RFC; sin dato no sale «Régimen:» vacío.
+            emisor.regimenFiscal?.takeIf { it.isNotEmpty() }?.let { "${L.REGIMEN} $it" },
             emisor.lugarExpedicion?.takeIf { it.isNotEmpty() }?.let { "${L.LUGAR_EXPEDICION} $it" },
         )
         return valores.flatMap { v -> T.wrap(T.force(v), width).map { text(it, block.align) } }
@@ -197,6 +199,14 @@ object ReceiptLayoutInterpreter {
         return lines
     }
 
+    /**
+     * hz:a029cb6b:D28: un renglón por descuento, con su nombre. `null` = sale el «Descuento:» de siempre: faltan nombres, alguno queda
+     * ilegible al sanearlo (sólo emojis) o no suman EXACTO el descuento del ticket. Espejo de `renglonesDeDescuento` (SERVIDOR).
+     */
+    private fun renglonesDeDescuento(descuentos: List<ReceiptDiscount>?, total: Long): List<ReceiptDiscount>? =
+        descuentos.orEmpty().map { it.copy(name = T.force(it.name).trim()) }
+            .takeIf { r -> r.isNotEmpty() && r.all { d -> d.name.any { it.isLetterOrDigit() } && d.cents > 0L } && r.sumOf { it.cents } == total }
+
     private fun totals(block: ReceiptBlock.Totals, input: ReceiptInput, width: Int): List<LogicalLine> {
         val sale = input.sale
         fun money(label: String, cents: Long) = T.twoColumnLines(label, ReceiptFormat.money(cents), width).map { text(it) }
@@ -205,7 +215,11 @@ object ReceiptLayoutInterpreter {
         // D3 (plan 7 de IVA), espejo de `renderTotals` del servidor: el descuento, el cargo, el IVA cobrado APARTE y la propina
         // son parte de la suma del ticket y salen siempre que sean ≠ 0 (A7-R7: ni Square ni Toast dejan ocultar la propina
         // cobrada); `showDiscount`/`showTip` sólo evitarían un renglón en $0, que no sale; `showTax` sólo apaga la leyenda.
-        if ((sale.discountCents ?: 0L) != 0L) lines += money(L.DESCUENTO, -abs(sale.discountCents!!))
+        val descuento = abs(sale.discountCents ?: 0L)
+        if (descuento != 0L) {
+            (renglonesDeDescuento(sale.discounts, descuento) ?: listOf(ReceiptDiscount(L.DESCUENTO, descuento)))
+                .forEach { lines += money(it.name, -it.cents) }
+        }
         val cargo = sale.serviceChargeCents ?: 0L
         if (cargo > 0L) lines += money(L.CARGO_POR_SERVICIO, cargo)
         if (sale.taxCents > 0L) lines += money(L.IVA_AGREGADO, sale.taxCents)
@@ -285,11 +299,11 @@ object ReceiptLayoutInterpreter {
         val url = input.sale.receiptUrl?.let(T::jsTrim)?.takeIf { it.isNotEmpty() } ?: return emptyList()
         // La leyenda POR DEFECTO no promete factura donde el negocio no la tiene; una propia se respeta.
         val caption = when {
-            block.caption != L.QR_DEFAULT_CAPTION -> block.caption
+            block.caption != L.QR_DEFAULT_CAPTION && block.caption != L.QR_DEFAULT_CAPTION_ANTERIOR -> block.caption
             input.sale.pagos != null && input.sale.autofacturaAvailable == true -> L.QR_ULTIMO_PAGO_Y_FACTURA
             input.sale.pagos != null -> L.QR_ULTIMO_PAGO
             input.sale.autofacturaAvailable == false -> L.QR_SIN_FACTURA
-            else -> block.caption
+            else -> L.QR_DEFAULT_CAPTION
         }
         return listOf(feed(), text(T.divider(width))) +
             T.wrap(T.force(caption), width).map { text(it, Align.CENTER) } +

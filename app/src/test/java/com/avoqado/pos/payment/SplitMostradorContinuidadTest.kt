@@ -1,7 +1,6 @@
 package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
-import com.avoqado.pos.printing.data.ResultadoLegado
 import com.avoqado.pos.printing.data.AlmacenDeTexto
 import com.avoqado.pos.printing.data.ComandasPendientesStore
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
@@ -133,11 +132,10 @@ class SplitMostradorContinuidadTest {
         coEvery { orderRepository.recordFastCashPayment(any(), any(), any(), any(), any(), capturedVenueId = any()) } returns
             Result.success(OrderRepository.CashPayResult(paymentId = "fast-1", receiptAccessKey = null))
 
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         coEvery { kdsOrderBus.publish(any()) } returns Unit
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
         every { secureStorage.venueName } returns "Avoqado Test"
         every { secureStorage.userId } returns "user-456"
         every { secureStorage.venueId } returns "venue-1"
@@ -168,7 +166,7 @@ class SplitMostradorContinuidadTest {
                 printConfigRepository,
                 ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = tableSession,
             syncOutbox = mockk(relaxed = true),
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
@@ -377,6 +375,31 @@ class SplitMostradorContinuidadTest {
 
         assertEquals(5000, viewModel.buildCompletion().remainingBalanceCents)
     }
+
+    // hz:08ce1314:D1: «Partes iguales» volvía a empezar en 2 en cada cobro; el cobro dice cuántas personas faltan.
+    private suspend fun faltanTrasCobrar(tipo: String, partes: Int?, saldo: Int?): Int? {
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
+            Result.success(OrderRepository.CashPayResult(paymentId = "pay-1", receiptAccessKey = null, remainingBalanceCents = saldo))
+        viewModel.setSplitConfig(type = tipo, numberOfParts = partes, customAmountCents = 10000)
+        viewModel.startPaymentFlow(carritoConProductos(cents = 40000))
+        viewModel.selectPaymentMethod(PaymentMethod.CASH)
+        viewModel.processCashPayment(10000)
+        return viewModel.buildCompletion().personasQueFaltan
+    }
+
+    @Test
+    fun `una parte de cuatro deja tres personas por pagar`() = runTest { assertEquals(3, faltanTrasCobrar("EQUALPARTS", 4, 30000)) }
+
+    @Test
+    fun `una parte de dos deja a una persona`() = runTest { assertEquals(1, faltanTrasCobrar("EQUALPARTS", 2, 20000)) }
+
+    @Test
+    fun `con la cuenta pagada no falta nadie`() = runTest {
+        assertEquals(null, faltanTrasCobrar("EQUALPARTS", 4, 0))
+    }
+
+    @Test
+    fun `un monto personalizado no deja personas por pagar`() = runTest { assertEquals(null, faltanTrasCobrar("CUSTOMAMOUNT", 4, 30000)) }
 
     @Test
     fun `buildCompletion conserva los articulos pagados aunque el server mande el saldo`() = runTest {

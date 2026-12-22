@@ -8,6 +8,9 @@ import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.EndOfDaySummary
+import com.avoqado.pos.cashdrawer.data.LlegoDespues
+import com.avoqado.pos.cashdrawer.data.LoQueLlegoDespues
+import com.avoqado.pos.cashdrawer.data.MovimientoQueLlegoDespues
 import com.avoqado.pos.cashdrawer.data.UnpaidAreaTicket
 import com.avoqado.pos.cashdrawer.data.UnpaidAreaTickets
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -20,6 +23,7 @@ import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
+import io.mockk.clearMocks
 import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
@@ -142,6 +146,61 @@ class CorteNoEsperaALosValesTest {
     private fun pasan(ms: Long) {
         despachador.scheduler.advanceTimeBy(ms)
         despachador.scheduler.runCurrent()
+    }
+
+    // MARK: - «Ver más» de «Llegó después»
+
+    private val bloque = LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_OUT", -5_000, ahora)), "c1", -13_000, 13_000)
+
+    @Test
+    fun `Ver mas se apaga mientras carga y un segundo toque no pide otra pagina`() {
+        val contesta = CompletableDeferred<LoQueLlegoDespues?>()
+        coEvery { repo.paginaDeLlegoDespues("s1", "c1") } coAnswers { contesta.await() }
+        val vm = vm()
+
+        vm.verMasLlegoDespues("s1", bloque)
+        assertTrue(vm.cargandoLlegoDespues.value)
+        vm.verMasLlegoDespues("s1", bloque)
+        contesta.complete(null)
+
+        assertFalse(vm.cargandoLlegoDespues.value)
+        coVerify(exactly = 1) { repo.paginaDeLlegoDespues("s1", "c1") }
+    }
+
+    // Codex v12 clientes r4 B1: dos páginas con otra diferencia (conteo corregido entre lecturas): la pantalla pega sus renglones y
+    // conserva el total y la diferencia del bloque guardado; avanza su cursor en memoria.
+    @Test
+    fun `Ver mas pega las paginas en memoria y conserva la diferencia del bloque guardado`() {
+        coEvery { repo.paginaDeLlegoDespues("s1", "c1") } returns
+            LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_OUT", -8_000, ahora)), "c2", -21_000, 99_900)
+        coEvery { repo.paginaDeLlegoDespues("s1", "c2") } returns
+            LoQueLlegoDespues(listOf(MovimientoQueLlegoDespues("PAY_IN", 1_000, ahora)), null, -20_000, 77_700)
+        val vm = vm()
+
+        vm.verMasLlegoDespues("s1", bloque)
+        vm.verMasLlegoDespues("s1", bloque)
+        val enPantalla = LlegoDespues.enPantalla(bloque, vm.masLlegoDespues.value, "s1")
+
+        assertEquals(listOf(-5_000, -8_000, 1_000), enPantalla.movimientos.map { it.montoCents })
+        assertNull(enPantalla.siguiente)
+        assertEquals(-13_000, enPantalla.totalCents)
+        assertEquals(13_000, enPantalla.diferenciaCents)
+    }
+
+    // Codex v12 clientes r4 B2: con el corte cerrado abierto, volver la red corre UNA vez la sincronización del historial (la misma
+    // de «Historial»); abrirlo ya con red no pide nada de más.
+    @Test
+    fun `volver la red con un corte cerrado abierto sincroniza el historial una vez`() {
+        val vm = vm()
+        clearMocks(repo, answers = false, recordedCalls = true, childMocks = false, verificationMarks = true, exclusionRules = false)
+
+        vm.redDelCorteCambio("s1", enLinea = true, cerrada = true)
+        coVerify(exactly = 0) { repo.syncFromApi() }
+        vm.redDelCorteCambio("s1", enLinea = false, cerrada = true)
+        vm.redDelCorteCambio("s1", enLinea = true, cerrada = true)
+        vm.redDelCorteCambio("s1", enLinea = true, cerrada = true)
+
+        coVerify(exactly = 1) { repo.syncFromApi() }
     }
 
     // MARK: - El servidor contesta

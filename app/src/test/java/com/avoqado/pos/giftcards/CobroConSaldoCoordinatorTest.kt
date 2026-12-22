@@ -67,6 +67,16 @@ class CobroConSaldoCoordinatorTest {
         assertTrue(vioDiario); assertEquals(1, server.requestCount)
         assertTrue(store.delNegocio("a").isEmpty())
     }
+    /** Varias cajas (hz:de3ca3e4:D1): el cobro con saldo manda la caja del aparato con que empezó; sin ella, el cuerpo queda como hoy. */
+    @Test fun laCajaDelCobroViajaSoloSiSeConoce() = runBlocking {
+        server.enqueue(respuesta()); server.enqueue(respuesta())
+        assertTrue(coordinator.cobrar("a", "o", prueba, 8000, 0, cajaDelCobro = "caja-barra") is DesenlaceDeCobro.Cobrado)
+        val con = Json.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertEquals("caja-barra", con["cajaDelCobro"]!!.jsonPrimitive.content)
+        assertTrue(cuenta() is DesenlaceDeCobro.Cobrado)
+        val sin = Json.parseToJsonElement(server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8()).jsonObject
+        assertTrue(!sin.containsKey("cajaDelCobro"))
+    }
     @Test fun tipEsPesosYNoViajanCamposProhibidos() = runBlocking {
         for (tip in listOf(0, 2000)) {
             server.enqueue(respuesta()); assertTrue(nueva(tip) is DesenlaceDeCobro.Cobrado)
@@ -93,6 +103,57 @@ class CobroConSaldoCoordinatorTest {
         assertEquals(s.cuerpo, post.body.readUtf8()); assertEquals("Bearer Beatriz", post.getHeader("Authorization"))
         assertEquals(0, vaciados)
     }
+    private val conCombo get() = fila(nueva = true).copy(cuerpo = """{ "idempotencyKey": "k", "amount": 80.00, "stampRewardVersion": "2026-12-01T10:00:00.000Z" }""")
+    /** El SERVIDOR contesta [cierre] a `…/payments/k/close`; cualquier otra petición se cuenta: con un combo no debe haber ninguna. */
+    private fun soloElCierre(cierre: MockResponse): () -> Int {
+        var otras = 0
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "POST" && request.path!!.endsWith("/gift-cards/payments/k/close")) cierre else { otras++; respuesta() }
+        }
+        return { otras }
+    }
+    /**
+     * Codex r2 #1 (hz:ca384958:D3): la venta con combo no se reenvía. 🔴 D26 (hz:a029cb6b, Codex r1 #1): y sólo se suelta cuando el SERVIDOR
+     * CERRÓ la llave; antes bastaba «no lo encontré» y el primer envío podía cobrar después.
+     */
+    @Test fun comboCerradoEnElServidorNoSeReenviaYQuedaPorRecuperar() = runBlocking {
+        val otras = soloElCierre(respuesta(body = """{"success":true,"data":{"found":false,"closed":true}}"""))
+        assertTrue(store.guardar(conCombo))
+        val r = coordinator.resolver("k")
+        assertEquals("sólo el cierre, ningún reenvío", 0, otras())
+        assertTrue("$r", r is DesenlaceDeCobro.Rechazado)
+        assertTrue(store.delNegocio("a").single().porRecuperar)
+    }
+    @Test fun comboQueElServidorNoCerroSigueEnDudaYNoSeSuelta() = runBlocking {
+        for (noCerro in listOf(respuesta(body = """{"success":true,"data":{"found":false}}"""), respuesta(body = """{"success":true,"data":{"found":false,"closed":false}}"""),
+            respuesta(503, """{"message":"temporal"}"""), respuesta(404, """{"message":"Ruta no encontrada"}"""),
+            MockResponse().setResponseCode(404).setHeader("Content-Type", "text/html; charset=utf-8").setBody("<pre>Cannot POST</pre>"))) {
+            store.quitar("k")
+            val otras = soloElCierre(noCerro)
+            assertTrue(store.guardar(conCombo))
+            assertTrue(coordinator.resolver("k") is DesenlaceDeCobro.Incierto)
+            assertEquals(0, otras())
+            store.delNegocio("a").single().let { assertTrue(it.mandado); assertFalse(it.porRecuperar) }
+        }
+    }
+    @Test fun comboYaCobradoSeConfirmaAlCerrar() = runBlocking {
+        val pago = Json.parseToJsonElement(exito()).jsonObject["data"]!!
+        val otras = soloElCierre(respuesta(body = """{"success":true,"data":{"found":true,"closed":false,"payment":$pago}}"""))
+        assertTrue(store.guardar(conCombo))
+        assertTrue(coordinator.resolver("k") is DesenlaceDeCobro.Cobrado)
+        assertEquals(0, otras())
+        assertTrue(store.delNegocio("a").none { it.porRecuperar || it.mandado && !it.porTerminar })
+    }
+    @Test fun sinComboFoundFalseReenviaComoHoy() = runBlocking {
+        // Sin combo, como hoy: found=false reenvía.
+        store.quitar("k"); assertTrue(store.guardar(fila(nueva = true)))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse =
+                if (request.method == "GET") respuesta(body = """{"success":true,"data":{"found":false}}""") else respuesta()
+        }
+        assertTrue(coordinator.resolver("k") is DesenlaceDeCobro.Cobrado)
+    }
     @Test fun foundTrueNoReenvia() = runBlocking {
         assertTrue(store.guardar(fila()))
         val pago = Json.parseToJsonElement(exito()).jsonObject["data"]!!
@@ -106,6 +167,27 @@ class CobroConSaldoCoordinatorTest {
         assertEquals(3, server.requestCount); assertEquals(1, entregadas)
         val cuerpos = List(3) { server.takeRequest(1, TimeUnit.SECONDS)!!.body.readUtf8() }
         assertEquals(1, cuerpos.distinct().size); assertTrue(store.delNegocio("a").isEmpty())
+    }
+    @Test fun d21ElDescuentoQueElPinNoCubreDiceElTextoDelServidor() = runBlocking {
+        val texto = "El descuento cambió o es de otro carrito: el código del gerente no lo cubre. Quita el descuento y vuelve a ponerlo para que el gerente lo autorice otra vez."
+        server.enqueue(respuesta(403, """{"success":false,"code":"DESCUENTO_DE_CUENTA_SIN_AUTORIZACION","message":"$texto"}"""))
+        val r = nueva(); assertTrue("$r", r is DesenlaceDeCobro.Rechazado)
+        assertEquals(texto, (r as DesenlaceDeCobro.Rechazado).texto)
+        // Cualquier otro 403 sigue con el texto de siempre.
+        server.enqueue(respuesta(403, """{"success":false,"code":"PERMISSION_DENIED","message":"Forbidden"}"""))
+        assertEquals(TextosDeTarjetas.SIN_PERMISO_COBRAR, (nueva() as DesenlaceDeCobro.Rechazado).texto)
+    }
+    @Test fun unRechazo403ConCodigoNoSeDisfrazaDeFaltaDePermiso() = runBlocking {
+        suspend fun texto(cuerpo: String): String {
+            server.enqueue(respuesta(403, cuerpo)); return (nueva() as DesenlaceDeCobro.Rechazado).texto
+        }
+        assertEquals(com.avoqado.pos.core.data.network.ErrorNotifier.VENTAS_APAGADAS,
+            texto("""{"code":"VENUE_SALES_DISABLED","message":"La sucursal \"X\" no está habilitada para registrar ventas"}"""))
+        assertEquals("Las tarjetas de regalo están apagadas en este negocio.",
+            texto("""{"code":"GIFT_CARDS_DISABLED","message":"Las tarjetas de regalo están apagadas en este negocio."}"""))
+        // El 403 de permiso del SERVIDOR llega sin código y en inglés: se queda el texto de la caja.
+        assertEquals(TextosDeTarjetas.SIN_PERMISO_COBRAR,
+            texto("""{"error":"Forbidden","message":"Permission 'giftCards:redeem' required"}"""))
     }
     @Test fun conflictoSegundoIntentoExitoso() = runBlocking {
         server.enqueue(rechazo("ORDER_PAYMENT_CONFLICT")); server.enqueue(respuesta())

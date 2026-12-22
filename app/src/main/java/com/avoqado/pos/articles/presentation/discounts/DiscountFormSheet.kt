@@ -258,13 +258,13 @@ fun DiscountFormSheet(
             if (scope == DiscountScope.ITEM && puedeLeerElMenu) {
                 Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     Text(
-                        text = "ARTÍCULOS OBJETIVO",
+                        text = "PRODUCTOS OBJETIVO",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     if (products.isEmpty()) {
                         Text(
-                            text = "No hay artículos disponibles",
+                            text = "No hay productos disponibles",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -434,7 +434,7 @@ internal fun avisoSinMenu(
 ): String? = when {
     puedeLeerElMenu -> null
     alcanceGuardado == DiscountScope.ITEM ->
-        "Tu puesto no puede ver el menú: este descuento conserva los artículos que ya tiene, pero no los puedes cambiar."
+        "Tu puesto no puede ver el menú: este descuento conserva los productos que ya tiene, pero no los puedes cambiar."
     alcanceGuardado == DiscountScope.CATEGORY ->
         "Tu puesto no puede ver el menú: este descuento conserva las categorías que ya tiene, pero no las puedes cambiar."
     alcanceActual?.pideElMenu() == true ->

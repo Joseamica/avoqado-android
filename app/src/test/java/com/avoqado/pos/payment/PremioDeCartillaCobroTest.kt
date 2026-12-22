@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment
 
 import com.avoqado.pos.MainDispatcherRule
+import com.avoqado.pos.loyalty.cotizado
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.local.SecureStorage
@@ -369,7 +370,7 @@ class PremioDeCartillaCobroTest {
         io.mockk.coVerify(exactly = 0) {
             cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), venueId = any(), lineasDelTicket = any())
         }
-        io.mockk.coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        io.mockk.coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         val estado = paymentViewModel.state.value
         assertTrue("$estado", estado is PaymentFlowState.Error)
         assertTrue((estado as PaymentFlowState.Error).message.contains("necesita internet"))
@@ -507,6 +508,73 @@ class PremioDeCartillaCobroTest {
         assertTrue(conPremio["stampRewardPartsAware"]!!.jsonPrimitive.boolean)
         assertEquals(4500, conPremio["stampRewardExpectedDiscount"]!!.jsonPrimitive.content.toInt())
         assertFalse("sin premio el cuerpo queda como siempre", sinPremio.containsKey("stampRewardPartsAware"))
+    }
+
+    // MARK: - Fase 2 (hz:ca384958:D3): la caja declara el combo
+
+    @Test
+    fun `el cuerpo manda stampRewardComboAware con el premio y stampRewardVersion solo si viene`() {
+        fun cuerpo(version: String?, efectivo: com.avoqado.pos.payment.data.EfectivoDelCombo? = null) = Json.parseToJsonElement(
+            OrderRepository.buildCreateOrderPayload(
+                request = CreateOrderRequest(items = emptyList(), subtotal = 0, total = 0, paymentMethod = "CASH"),
+                staffId = "s1",
+                stampRewardId = "rw1",
+                stampRewardExpectedDiscount = 11500,
+                stampRewardVersion = version,
+                stampRewardCash = efectivo,
+            ),
+        ).jsonObject
+        val combo = cuerpo("2026-12-01T10:00:00.000Z", com.avoqado.pos.payment.data.EfectivoDelCombo(10000, 500, "NEAREST"))
+        assertTrue(combo["stampRewardComboAware"]!!.jsonPrimitive.boolean)
+        assertTrue(combo["stampRewardPartsAware"]!!.jsonPrimitive.boolean)
+        assertEquals("2026-12-01T10:00:00.000Z", combo["stampRewardVersion"]!!.jsonPrimitive.content)
+        val efectivo = combo["stampRewardCash"]!!.jsonObject
+        assertEquals(10000, efectivo["receivedCents"]!!.jsonPrimitive.content.toInt())
+        assertEquals(500, efectivo["tipCents"]!!.jsonPrimitive.content.toInt())
+        assertEquals("NEAREST", efectivo["roundingMode"]!!.jsonPrimitive.content)
+
+        val unaParte = cuerpo(null)
+        assertTrue("la marca va con cualquier premio", unaParte["stampRewardComboAware"]!!.jsonPrimitive.boolean)
+        assertFalse("sin combo no hay versión: el canje de una parte sigue su contrato", unaParte.containsKey("stampRewardVersion"))
+        assertFalse(unaParte.containsKey("stampRewardCash"))
+        val sinPremio = Json.parseToJsonElement(OrderRepository.buildCreateOrderPayload(
+            request = CreateOrderRequest(items = emptyList(), subtotal = 0, total = 0, paymentMethod = "CASH"), staffId = "s1",
+            stampRewardVersion = "v", stampRewardCash = com.avoqado.pos.payment.data.EfectivoDelCombo(1, 0, "OFF"),
+        )).jsonObject
+        assertFalse("sin premio el cuerpo queda como siempre", sinPremio.containsKey("stampRewardComboAware"))
+        assertFalse(sinPremio.containsKey("stampRewardVersion"))
+        assertFalse(sinPremio.containsKey("stampRewardCash"))
+    }
+
+    private val gelYLimonada = PremioPorAplicar(
+        id = "rw1", etiqueta = "Gel y limonada", tipo = "FREE_PRODUCT", valor = null, version = "2026-12-01T10:00:00.000Z",
+        partes = listOf(
+            com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-gel", nombre = "Gel"),
+            com.avoqado.pos.loyalty.data.ParteDelPremio("PRODUCTO", productId = "p-limonada", nombre = "Limonada"),
+        ),
+    )
+    private val cuentaDelCombo = listOf(
+        cafe.copy(id = "l-gel", type = CartItemType.ProductItem("p-gel"), unitPrice = 8000),
+        cafe.copy(id = "l-limonada", type = CartItemType.ProductItem("p-limonada"), unitPrice = 3500),
+        cafe.copy(id = "l-pan", type = CartItemType.ProductItem("p-pan"), unitPrice = 10000),
+    )
+
+    @Test
+    fun `la venta con tarjeta manda stampRewardVersion del combo`() = runTest {
+        val versiones = mutableListOf<String?>()
+        coEvery {
+            orderRepository.createOrder(any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), permisoDeGerente = any(),
+                stampRewardVersion = captureNullable(versiones), stampRewardCash = any())
+        } returns respuesta(StampRewardOnOrder(applied = true, discountAmount = 115.0))
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("Terminal timeout")
+
+        paymentViewModel.startPaymentFlow(CartState(items = cuentaDelCombo, pendingStampReward = gelYLimonada).cotizado(11500))
+        paymentViewModel.selectPaymentMethod(PaymentMethod.CARD)
+        paymentViewModel.selectTerminalAndPay("t1")
+        advanceUntilIdle()
+
+        assertEquals(listOf<String?>("2026-12-01T10:00:00.000Z"), versiones)
     }
 
     @Test
@@ -875,7 +943,7 @@ class PremioDeCartillaCobroTest {
             )
         every { cashPaymentRepository.processCashPayment(any(), any()) } returns
             CashPaymentResult.Success(changeCents = 0)
-        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) } returns null
+        coEvery { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) } returns null
         coEvery { kdsRepository.createOrder(any(), any(), any(), any()) } returns Result.success(Unit)
         every { secureStorage.venueName } returns "Avoqado Test"
         every { secureStorage.userId } returns "user-1"
@@ -909,7 +977,7 @@ class PremioDeCartillaCobroTest {
                 printConfigRepository,
                 ReintentoDeComanda(comandaPrinter, reporteDeComandas = mockk<ReporteDeComandas>(relaxed = true)),
                 printerService,
-            ),
+            ).enElHiloDeLaPrueba(),
             tableSession = com.avoqado.pos.tables.data.TableSession(),
             syncOutbox = mockk(relaxed = true),
             customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState(),
@@ -987,7 +1055,7 @@ class PremioDeCartillaCobroTest {
         io.mockk.coVerify(exactly = 0) {
             cashPaymentRepository.queueCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), venueId = any(), lineasDelTicket = any())
         }
-        io.mockk.coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        io.mockk.coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         val estado = paymentViewModel.state.value
         assertTrue("$estado", estado is PaymentFlowState.Error)
         assertEquals(com.avoqado.pos.payment.data.model.MENSAJE_CUPON_SIN_RED, (estado as PaymentFlowState.Error).message)

@@ -4,6 +4,7 @@ import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conSello
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -114,7 +115,17 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
     suspend fun cobrar(venueId: String, orderId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("orders", orderId, "pay-gift-card"), parsear = GiftCardsApi::parsearCobro)
     suspend fun cobrarNuevaCuenta(venueId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("gift-cards", "pay-new-order"), parsear = GiftCardsApi::parsearCobro)
     suspend fun recuperarCobro(venueId: String, llave: String): Respuesta<CobroConSaldo?> = pedir(venueId, null, listOf("gift-cards", "payments", llave), parsear = GiftCardsApi::parsearRecuperacion)
-    suspend fun regresarSaldoYCancelar(venueId: String, orderId: String, operationKey: String): Respuesta<Unit> = pedir(venueId, operacion(operationKey), listOf("orders", orderId, "gift-balance-return-and-cancel")) { confirmar(it, "cancelled") }
+    /** 🔴 hz:a029cb6b:D26: pregunta por el cobro Y, si no existe, cierra su llave: después de un `Ok(null)` ya no se puede cobrar con ella. */
+    suspend fun cerrarCobro(venueId: String, llave: String): Respuesta<CobroConSaldo?> = pedir(venueId, "{}", listOf("gift-cards", "payments", llave, "close"), parsear = GiftCardsApi::parsearCierre)
+    /**
+     * Permisos 4e-2 (hz:1c2e2347:D7): con el PIN del gerente van su token ([autorizacion]) y el tope que leyó ([hastaCentavos]), y la
+     * petición sale sellada con la sesión que pidió el PIN ([sello]). Sin token, el cuerpo es el de siempre.
+     */
+    suspend fun regresarSaldoYCancelar(venueId: String, orderId: String, operationKey: String, autorizacion: String? = null,
+        hastaCentavos: Long? = null, sello: Long? = null): Respuesta<Unit> = pedir(venueId, buildJsonObject {
+        put("operationKey", operationKey)
+        if (autorizacion != null) { put("autorizacion", autorizacion); put("hastaCentavos", hastaCentavos) }
+    }.toString(), listOf("orders", orderId, "gift-balance-return-and-cancel"), sello = sello) { confirmar(it, "cancelled") }
     suspend fun cuenta(venueId: String, orderId: String): Respuesta<CuentaDeTarjetas> = pedir(venueId, null, listOf("gift-cards", "orders", orderId), parsear = GiftCardsApi::parsearCuenta)
     suspend fun reenviar(venueId: String, giftCardId: String, operationKey: String): Respuesta<ResultadoDeReenvio> = pedir(venueId, operacion(operationKey), listOf("gift-cards", giftCardId, "resend"), parsear = GiftCardsApi::parsearReenvio)
     suspend fun cambiarDestino(venueId: String, giftCardId: String, operationKey: String, canal: String, telefonoE164: String?, correo: String?): Respuesta<ResultadoDeReenvio> = pedir(venueId, buildJsonObject {
@@ -144,11 +155,12 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
         val base = if (BuildConfig.DEBUG) System.getProperty("avoqado.test.baseUrl") ?: ApiConstants.BASE_URL else ApiConstants.BASE_URL
         return base.trimEnd('/').toHttpUrl().newBuilder().addPathSegment("mobile").addPathSegment("venues").addPathSegment(venueId).apply { ruta.forEach { segmento -> addPathSegment(segmento) } }.build()
     }
-    private suspend fun <T> pedir(venueId: String, cuerpo: String?, ruta: List<String>, gerente: Boolean = false, parsear: (String) -> T): Respuesta<T> {
+    private suspend fun <T> pedir(venueId: String, cuerpo: String?, ruta: List<String>, gerente: Boolean = false, sello: Long? = null,
+        parsear: (String) -> T): Respuesta<T> {
         val request = Request.Builder().url(url(venueId, ruta)).apply {
             if (!gerente) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
             if (cuerpo != null) post(cuerpo.toRequestBody(tipoJson))
-        }.build()
+        }.conSello(sello).build()
         val result = try { (if (gerente) clienteDeGerente else clienteDeCaja).newCall(request).respuesta() }
         catch (_: IOException) { return Respuesta.SinRespuesta }
         return when (result) {

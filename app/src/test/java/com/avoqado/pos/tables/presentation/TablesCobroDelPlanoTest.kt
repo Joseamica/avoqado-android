@@ -202,11 +202,16 @@ class TablesCobroDelPlanoTest {
         try {
             val fresh = subject.prepararPreCuenta(table)
             assertEquals(146.30, fresh!!.total, 0.0)
+            // hz:b7db38c8:D2: lo rechazado de una cuenta que se juntó en ésta.
+            coEvery { outbox.trabajoSinResolverDeLaOrden(any(), match { "mesa-7" in it }) } returns TrabajoSinResolver(1, 1, setOf("ADD_ITEMS"), 0)
+            coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(OrderDetail("o1", total = 146.30, cuentasUnidas = listOf("mesa-7")))
+            assertNull(subject.prepararPreCuenta(table))
+            assertEquals(TableActionState.Error(PRE_CUENTA_CON_RECHAZO), subject.actionState.value)
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(OrderDetail("otra", total = 146.30))
             assertNull(subject.prepararPreCuenta(table))
             coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IOException("sin red"))
             assertNull(subject.prepararPreCuenta(table))
-            assertEquals(TableActionState.Error("La cuenta no se pudo leer del servidor: la pre-cuenta sale cuando vuelva la conexión."), subject.actionState.value)
+            assertEquals(TableActionState.Error("La cuenta no se pudo leer del servidor: la precuenta sale cuando vuelva la conexión."), subject.actionState.value)
         } finally { subject.viewModelScope.cancel() }
     }
 
@@ -711,7 +716,7 @@ class TablesCobroDelPlanoTest {
             subject.printPreBill(table); advanceUntilIdle()
             assertTrue(receipt.isCaptured)
             val text = PreCuentaProducto4Fixtures.text(receipt.captured, listOf(com.avoqado.pos.printing.receiptlayout.ReceiptBlock.OrderInfo(showOrderType = false)))
-            assertTrue(text.contains("PRE-CUENTA"))
+            assertTrue(text.contains("PRECUENTA"))
             assertTrue(text.contains("NO ACREDITA PAGO"))
         } finally { subject.viewModelScope.cancel() }
     }
@@ -722,7 +727,7 @@ class TablesCobroDelPlanoTest {
             subject.printPreBill(table); advanceUntilIdle()
             assertTrue(receipt.isCaptured)
             val text = PreCuentaProducto4Fixtures.text(receipt.captured, emptyList())
-            assertTrue(text.contains("PRE-CUENTA"))
+            assertTrue(text.contains("PRECUENTA"))
             assertTrue(text.contains("NO ACREDITA PAGO"))
         } finally { subject.viewModelScope.cancel() }
     }

@@ -96,20 +96,18 @@ internal fun EfectivoRecibidoEnMesa(
             Modifier.fillMaxWidth()
                 .focusRequester(foco)
                 .onPreviewKeyEvent { evento ->
-                    if (enWindows && evento.key == Key.Escape) {
+                    if (!enWindows) return@onPreviewKeyEvent false   // ver `montoConTecla`
+                    if (evento.key == Key.Escape) {
                         if (evento.type == KeyEventType.KeyDown) onDismiss()
                         return@onPreviewKeyEvent true
                     }
                     if (!puedeConfirmar || !mostrarEditor) return@onPreviewKeyEvent false
-                    if (evento.key == Key.Enter || evento.key == Key.NumPadEnter) {
-                        if (!enWindows && evento.type == KeyEventType.KeyDown && !conservaSugerencia) confirmar()
-                        return@onPreviewKeyEvent true
-                    }
-                    if (enWindows && evento.key == Key.Spacebar) return@onPreviewKeyEvent true
+                    // Sólo F5 cobra: la pistola termina cada código con Enter (founder, 19-oct).
+                    if (evento.key == Key.Enter || evento.key == Key.NumPadEnter || evento.key == Key.Spacebar) return@onPreviewKeyEvent true
                     if (evento.type != KeyEventType.KeyDown || evento.isCtrlPressed || evento.isAltPressed ||
                         evento.isMetaPressed || evento.isShiftPressed
                     ) return@onPreviewKeyEvent false
-                    if (enWindows && evento.key == Key.F5) {
+                    if (evento.key == Key.F5) {
                         confirmar()
                         return@onPreviewKeyEvent true
                     }

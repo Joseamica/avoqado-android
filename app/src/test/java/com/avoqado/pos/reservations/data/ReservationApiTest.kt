@@ -160,19 +160,6 @@ class ReservationApiTest {
     }
 
     @Test
-    fun `un reintento automatico del retrier tambien va marcado`() = runTest {
-        server.enqueue(MockResponse().setBody(File("src/test/resources/fixtures/reservation_single.json").readText()))
-
-        api.confirm("res-1", background = true)
-
-        assertEquals(
-            "1",
-            server.takeRequest()
-                .getHeader(com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER),
-        )
-    }
-
-    @Test
     fun `una accion del usuario NO va marcada — ese 403 si tiene que verse`() = runTest {
         server.enqueue(MockResponse().setBody(File("src/test/resources/fixtures/reservation_single.json").readText()))
 
@@ -321,5 +308,126 @@ class ReservationApiTest {
         assertEquals(409, error.status)
         assertEquals("OVER_CAPACITY_CONFIRMATION_REQUIRED", error.code)
         assertEquals("2 de 1", error.preview)
+    }
+
+    @Test
+    fun `D9 - el 409 de cita duplicada trae la cita que ya existe`() = runTest {
+        server.enqueue(
+            MockResponse().setResponseCode(409).setBody(
+                """{"message":"Puede que esta cita ya exista.","code":"POSSIBLE_DUPLICATE_RESERVATION","details":{"existing":{"id":"r-antes","confirmationCode":"RES-AB12","startsAt":"2026-12-09T17:30:00.000Z","nombre":null}}}""",
+            ),
+        )
+
+        val error = api.get("res-1").exceptionOrNull() as ReservationApiException
+
+        assertEquals("POSSIBLE_DUPLICATE_RESERVATION", error.code)
+        assertEquals(CitaQueYaExiste("r-antes", "RES-AB12", "2026-12-09T17:30:00.000Z", null), error.existing)
+    }
+    // MARK: - hz:ea4f509b:D6 · dirección B: cada toque lleva su llave; escrituras y relectura con plazo propio
+
+    private val una get() = File("src/test/resources/fixtures/reservation_single.json").readText()
+
+    @Test
+    fun `cada escritura lleva su llave en Idempotency-Key y sin llave no la lleva`() = runTest {
+        repeat(9) { server.enqueue(MockResponse().setBody(una)) }
+
+        api.confirm("res-1", "k-confirm")
+        api.checkIn("res-1", "k-in")
+        api.complete("res-1", "k-fin")
+        api.noShow("res-1", "k-falta")
+        api.cancel("res-1", CancelReservationRequest(reason = "x"), "k-cancel")
+        api.reschedule("res-1", RescheduleRequest(startsAt = "2026-04-29T10:00:00Z", endsAt = "2026-04-29T11:00:00Z"), "k-mover")
+        api.update("res-1", com.avoqado.pos.reservations.data.model.UpdateReservationRequest(), "k-editar")
+        api.create(
+            com.avoqado.pos.reservations.data.model.CreateReservationRequest(
+                partySize = 1, startsAt = "2026-04-29T10:00:00Z", endsAt = "2026-04-29T11:00:00Z", duration = 60,
+            ),
+            "k-alta",
+        )
+        api.confirm("res-1")
+
+        val llaves = (1..9).map { server.takeRequest().getHeader("Idempotency-Key") }
+        assertEquals(listOf("k-confirm", "k-in", "k-fin", "k-falta", "k-cancel", "k-mover", "k-editar", "k-alta", null), llaves)
+    }
+
+    /**
+     * Codex A1 #5 y A2 #9: la marca de `RendirseRapido` y la bandera compartida de «sin conexión» son de mesas y del cobro. Una
+     * escritura de reservas que vence (o su relectura) no las toca: lo que ve la cajera en POS SOLO no cambia por una reserva lenta.
+     */
+    @Test
+    fun `una escritura o relectura de reservas que falla no baja la bandera compartida de sin conexion`() = runTest {
+        val monitor = mockk<com.avoqado.pos.core.util.ConnectivityMonitor>(relaxed = true)
+        val base = OkHttpClient.Builder().addInterceptor(com.avoqado.pos.core.data.network.ConnectivityInterceptor(monitor)).build()
+        val conMonitor = ReservationApi(secureStorage, base, { server.url("/api/v1").toString().removeSuffix("/") })
+        repeat(3) { server.enqueue(MockResponse().setResponseCode(503)) }
+
+        conMonitor.checkIn("res-1", "k")
+        conMonitor.releer("res-1")
+        io.mockk.verify(exactly = 0) { monitor.reportServerError() }
+
+        conMonitor.get("res-1") // abrir la reserva sigue como siempre
+        io.mockk.verify(exactly = 1) { monitor.reportServerError() }
+        val pedidas = (1..3).map { server.takeRequest() }
+        assertTrue(pedidas.all { it.getHeader(com.avoqado.pos.core.data.network.RendirseRapido.HEADER) == null })
+    }
+
+    /** Cada intento de escritura: 5 s para conectar y 10 s en total; la relectura, 5 s en total (Codex A2 #8). */
+    @Test
+    fun `cada escritura y su relectura llevan su propio plazo total`() = runTest {
+        val plazos = mutableListOf<Pair<Int, Long>>()
+        val base = OkHttpClient.Builder()
+            .readTimeout(30, java.util.concurrent.TimeUnit.SECONDS)
+            .addInterceptor { chain ->
+                plazos += chain.connectTimeoutMillis() to chain.call().timeout().timeoutNanos() / 1_000_000
+                chain.proceed(chain.request())
+            }
+            .build()
+        val conPlazos = ReservationApi(secureStorage, base, { server.url("/api/v1").toString().removeSuffix("/") })
+        repeat(3) { server.enqueue(MockResponse().setBody(una)) }
+
+        conPlazos.checkIn("res-1", "k")
+        conPlazos.releer("res-1")
+        conPlazos.get("res-1")
+
+        assertEquals(5_000 to 10_000L, plazos[0])
+        assertEquals(5_000 to 5_000L, plazos[1])
+        assertEquals("abrir la reserva sigue con el plazo general", 0L, plazos[2].second)
+    }
+
+    @Test
+    fun `los avisos de la llave del SERVIDOR traen su codigo`() = runTest {
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"IDEMPOTENCY_IN_FLIGHT","message":"Otra solicitud con la misma llave está en proceso."}"""))
+        server.enqueue(MockResponse().setResponseCode(409).setBody("""{"error":"IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_BODY","message":"La llave de idempotencia se usó previamente con un cuerpo diferente."}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"Bad Request","message":"Datos inválidos"}"""))
+
+        assertEquals("IDEMPOTENCY_IN_FLIGHT", (api.confirm("res-1", "k").exceptionOrNull() as ReservationApiException).code)
+        assertEquals("IDEMPOTENCY_KEY_REUSED_WITH_DIFFERENT_BODY", (api.confirm("res-1", "k").exceptionOrNull() as ReservationApiException).code)
+        assertNull("otro «error» no se vuelve código", (api.confirm("res-1", "k").exceptionOrNull() as ReservationApiException).code)
+    }
+
+    @Test
+    fun `la llegada trae outcome, y sin el sigue leyendose`() = runTest {
+        server.enqueue(MockResponse().setBody(una.trimEnd().removeSuffix("}") + ""","orderId":"o1","orderCreated":true,"outcome":"already"}"""))
+        server.enqueue(MockResponse().setBody(una))
+
+        assertEquals("already", api.checkIn("res-1", "k").getOrThrow().outcome)
+        assertNull(api.checkIn("res-1", "k2").getOrThrow().outcome)
+    }
+
+    @Test
+    fun `abrir la reserva no lleva la marca - su carga sigue como siempre`() = runTest {
+        server.enqueue(MockResponse().setBody(una))
+
+        api.get("res-1")
+
+        assertNull(server.takeRequest().getHeader(com.avoqado.pos.core.data.network.RendirseRapido.HEADER))
+    }
+
+    @Test
+    fun `el nombre de un cliente registrado se lee de su ficha`() = runTest {
+        server.enqueue(MockResponse().setBody("""{"id":"c1","firstName":"Ana","lastName":"López","phone":"5512345678"}"""))
+
+        assertEquals("Ana López", api.cliente("c1").getOrThrow().fullName)
+        assertTrue(server.takeRequest().path!!.endsWith("/dashboard/venues/v1/customers/c1"))
     }
 }

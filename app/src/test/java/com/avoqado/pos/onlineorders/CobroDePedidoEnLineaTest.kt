@@ -114,6 +114,26 @@ class CobroDePedidoEnLineaTest {
         coVerify(exactly = 0) { repo.saldoDelPedido(any()) }
     }
 
+    // MARK: - La clienta (hz:86fd7984:D2)
+
+    @Test
+    fun `D2 el cobro lleva a la clienta que dijo el servidor, y ninguna si no hay`() = runTest(dispatcher) {
+        val ana = com.avoqado.pos.onlineorders.domain.ClienteDelFolio("c1", "Ana López")
+        coEvery { repo.saldoDelPedido("web-1") } returns Result.success(SaldoDelPedido(20000L, cliente = ana))
+        val vm = armar()
+        vm.refrescar()
+        vm.cobrar(webOrder)
+        advanceUntilIdle()
+        assertEquals(ana, vm.cobroAbierto.value!!.cliente)
+
+        coEvery { repo.saldoDelPedido("web-1") } returns Result.success(SaldoDelPedido(20000L))
+        val otra = armar()
+        otra.refrescar()
+        otra.cobrar(webOrder)
+        advanceUntilIdle()
+        assertNull("sin clienta ligada se sigue ofreciendo «Agregar cliente»", otra.cobroAbierto.value!!.cliente)
+    }
+
     // MARK: - El saldo
 
     @Test

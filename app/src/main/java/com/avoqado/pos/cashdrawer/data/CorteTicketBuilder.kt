@@ -6,6 +6,7 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.presentation.tenderLabel
 import com.avoqado.pos.printing.data.ESCPOSPrinter
 import com.avoqado.pos.printing.data.model.PaperWidth
+import com.avoqado.pos.printing.receiptlayout.ReceiptText
 
 /**
  * Arma el ticket ESC/POS del corte de caja.
@@ -97,6 +98,61 @@ object CorteTicketBuilder {
      */
     fun ocultoEnCiego(method: String): Boolean = method != "CREDIT_CARD" && method != "DEBIT_CARD"
 
+    // MARK: - hz:80ad6cb1:D1 · «Corte que cuadra con el banco» (las tres partes, LAS MISMAS en pantalla y en papel)
+
+    const val LO_DEPOSITA_AVOQADO = "Lo deposita Avoqado"
+    const val OTRAS_FORMAS_DE_PAGO = "Otras formas de pago"
+    /** Lo de la terminal y en línea es lo COBRADO: el depósito llega sin las comisiones (el neto, en «Depósitos» del panel). */
+    const val ANTES_DE_COMISIONES = "Antes de comisiones"
+
+    /** Una parte del corte. [titulo] `null` = sus renglones van sin encabezado (el efectivo, como hoy). */
+    data class ParteDelCorte(val titulo: String?, val renglones: List<CashDrawerRepository.RenglonPorOrigen>) {
+        val nombre: String get() = titulo ?: renglones.first().etiqueta
+    }
+
+    /**
+     * Las partes del corte, en orden, si el desglose las trae ([CashDrawerRepository.Desglose.porOrigen]); `null` = el corte sale
+     * por método, como hoy. Una sección que la app no conoce va en «Otras formas de pago».
+     */
+    fun partesDelCorte(tenders: List<CashDrawerRepository.TenderRow>?): List<ParteDelCorte>? {
+        val porOrigen = (tenders as? CashDrawerRepository.Desglose)?.porOrigen?.takeIf { it.isNotEmpty() } ?: return null
+        val (efectivo, resto) = porOrigen.partition { it.seccion == "EFECTIVO" }
+        val (avoqado, otras) = resto.partition { it.seccion == "AVOQADO" }
+        return listOf(ParteDelCorte(null, efectivo), ParteDelCorte(LO_DEPOSITA_AVOQADO, avoqado), ParteDelCorte(OTRAS_FORMAS_DE_PAGO, otras))
+            .filter { it.renglones.isNotEmpty() }
+    }
+
+    /**
+     * En el conteo ciego, ¿se esconde también lo que esconden las tres partes (propinas de lo que no es tarjeta, «Total propinas» y lo
+     * que está en el cajón)? Sí con las partes y sí con el corte prendido que salió por método (Codex r8 #1); apagado, como hoy.
+     */
+    fun escondeComoTresPartes(tenders: List<CashDrawerRepository.TenderRow>?, partes: List<ParteDelCorte>?): Boolean =
+        partes != null || (tenders as? CashDrawerRepository.Desglose)?.prendido == true
+
+    /** Un renglón de «Propinas». [oculta]: conteo ciego, va sin importe. */
+    data class PropinaDelCorte(val nombre: String, val cents: Int, val oculta: Boolean = false)
+
+    /**
+     * Sin [partes], los renglones de hoy tal cual (uno por método). Con ellas, uno por parte, y en el conteo ciego se esconde la de una
+     * parte que trae propina en un renglón que se esconde ([ocultoEnCiego]).
+     */
+    fun propinasDelCorte(
+        tenders: List<CashDrawerRepository.TenderRow>?,
+        partes: List<ParteDelCorte>?,
+        ciego: Boolean,
+    ): List<PropinaDelCorte> =
+        partes?.mapNotNull { parte ->
+            val cents = parte.renglones.sumOf { it.tipsCents }
+            // Codex r7 #9: una propina y su devolución suman 0 pero la parte sí tuvo propinas; se queda su renglón, como el de hoy.
+            if (parte.renglones.none { it.tipsCents != 0 }) null else PropinaDelCorte(
+                parte.nombre, cents, oculta = ciego && parte.renglones.any { it.tipsCents != 0 && ocultoEnCiego(it.method) },
+            )
+        } ?: tenders.orEmpty().filter { it.tipsCents != 0 }.sortedByDescending { it.tipsCents }
+            .map {
+                val oculta = ciego && escondeComoTresPartes(tenders, null) && ocultoEnCiego(it.method)
+                PropinaDelCorte(tenderLabel(it.method), it.tipsCents, oculta)
+            }
+
     /**
      * «Ventas netas» = lo cobrado SIN propina. Los totales del desglose traen la propina adentro
      * (es lo que hay físicamente por método), pero la propina es del personal, no venta (regla 6
@@ -157,10 +213,26 @@ object CorteTicketBuilder {
         val ticketPromedioCents: Int,
     )
 
+    /**
+     * hz:bac4f430:D9: el desglose que se puede creer, para la pantalla y el papel. Una lista VACÍA del servidor con una venta en
+     * efectivo entre los movimientos DE ESTE corte (todavía no sube) no es «No hubo cobros»: cuenta como «no se pudo consultar».
+     * Se mira la lista del corte, no todo lo guardado: la venta que quedó fuera de un corte ya firmado no lo contradice.
+     */
+    fun desgloseCreible(
+        events: List<CashDrawerEventEntity>,
+        tenders: List<CashDrawerRepository.TenderRow>?,
+    ): List<CashDrawerRepository.TenderRow>? =
+        tenders?.takeUnless { it.isEmpty() && events.any { e -> e.type == CashDrawerEventType.CASH_SALE.name } }
+
     fun cifras(
         session: CashDrawerSessionEntity,
         events: List<CashDrawerEventEntity>,
         tenders: List<CashDrawerRepository.TenderRow>?,
+        /**
+         * hz:de3ca3e4:D1 (plan v12 §1 y §5): el esperado que FIRMÓ el SERVIDOR ([LlegoDespues.esperadoFirmadoCents]). Con él, el corte
+         * firmado no se recalcula con lo que haya en el aparato. `null` = sin firma del servidor: se calcula como siempre.
+         */
+        esperadoFirmadoCents: Int? = null,
     ): Cifras {
         fun deTipo(type: CashDrawerEventType) = events.filter { it.type == type.name }
         val ventas = deTipo(CashDrawerEventType.CASH_SALE)
@@ -171,6 +243,7 @@ object CorteTicketBuilder {
         // Los reembolsos en efectivo van APARTE de los demás egresos (ver [build]); el esperado resta TODOS.
         val reembolsos = deTipo(CashDrawerEventType.PAY_OUT).filter { it.note?.startsWith(PREFIJO_REEMBOLSO) == true }.sumOf { it.amountCents }
         val ventasEnEfectivo = cajon - redondeo
+        val desglose = desgloseCreible(events, tenders)
         return Cifras(
             cajonPorVentasCents = cajon,
             ventasEnEfectivoCents = ventasEnEfectivo,
@@ -178,16 +251,70 @@ object CorteTicketBuilder {
             ingresosCents = ingresos,
             egresosCents = egresosTodos - reembolsos,
             reembolsosCents = reembolsos,
-            esperadoCents = session.startingAmountCents + cajon + ingresos - egresosTodos,
+            esperadoCents = esperadoFirmadoCents ?: (session.startingAmountCents + cajon + ingresos - egresosTodos),
             transacciones = ventas.size,
-            ventasCents = if (tenders != null) ventasNetasCents(tenders) else ventasEnEfectivo,
-            ticketPromedioCents = ticketPromedioEfectivoCents(ventasEnEfectivo, ventas.size, tenders),
+            ventasCents = if (desglose != null) ventasNetasCents(desglose) else ventasEnEfectivo,
+            ticketPromedioCents = ticketPromedioEfectivoCents(ventasEnEfectivo, ventas.size, desglose),
         )
     }
+
+    /**
+     * 🔴 CONTRATO CON EL SERVIDOR (`NOTA_ANTES_DE_ABRIR` en `avoqado-server/src/services/shared/cashDrawerPosting.ts`), como
+     * [PREFIJO_REEMBOLSO]: la nota de la venta en efectivo que se cobró ANTES de abrir la caja y el SERVIDOR sumó a la apertura del
+     * mismo día («Antes de abrir la caja · 09:11»). Varias cajas, hz:de3ca3e4:D1.
+     */
+    const val PREFIJO_ANTES_DE_ABRIR = "Antes de abrir la caja · "
+
+    /** Lo cobrado antes de abrir la caja que ya va dentro del esperado: su suma y la hora del primero («09:11»). */
+    data class AntesDeAbrir(val cents: Int, val desde: String)
+
+    /**
+     * Suma los movimientos cuya nota empieza con [PREFIJO_ANTES_DE_ABRIR] (con su signo, como el esperado). La hora es la más temprana
+     * del día de negocio: antes de las 4:00 cuenta como el final del día (las 01:10 van después de las 23:50). null = no hubo.
+     */
+    fun antesDeAbrir(events: List<CashDrawerEventEntity>): AntesDeAbrir? {
+        val delPrefijo = events.filter { it.note?.startsWith(PREFIJO_ANTES_DE_ABRIR) == true }
+        if (delPrefijo.isEmpty()) return null
+        val cents = delPrefijo.sumOf { if (it.type == CashDrawerEventType.PAY_OUT.name) -it.amountCents else it.amountCents }
+        if (cents == 0) return null
+        val horas = delPrefijo.mapNotNull { e -> e.note?.removePrefix(PREFIJO_ANTES_DE_ABRIR)?.trim()?.takeIf { HORA_HH_MM.matches(it) } }
+        val desde = horas.minByOrNull { h -> h.substringBefore(':').toInt().let { if (it < 4) it + 24 else it } * 60 + h.substringAfter(':').toInt() }
+            ?: return AntesDeAbrir(cents, "--:--")
+        return AntesDeAbrir(cents, desde)
+    }
+
+    private val HORA_HH_MM = Regex("""\d{2}:\d{2}""")
+
+    /** «Incluye $326.00 cobrados antes de abrir la caja (09:11)»: va justo arriba de la diferencia. */
+    fun lineaAntesDeAbrir(a: AntesDeAbrir): String =
+        "Incluye ${com.avoqado.pos.core.util.formatMoneyFromCents(a.cents)} cobrados antes de abrir la caja (${a.desde})"
+
+    /** «Caja: Barra»: sólo cuando la caja NO es la principal (la principal no lleva renglón: así sale hoy). */
+    fun lineaDeLaCaja(session: CashDrawerSessionEntity, nombreDeLaCaja: String?): String? =
+        if (session.cajaId.isNullOrBlank()) null else nombreDeLaCaja?.takeIf { it.isNotBlank() }?.let { "Caja: $it" }
 
     /** «+$0.08» / «-$0.42» del renglón «Redondeo de efectivo» (ASCII en el papel, como los demás importes). */
     fun importeDelRedondeo(cents: Int): String =
         (if (cents > 0) "+" else "") + com.avoqado.pos.core.util.formatMoneyFromCents(cents)
+
+    /** «LLEGÓ DESPUÉS»: un renglón por movimiento (tipo e importe, luego hora y aparato), el total y la diferencia con eso. */
+    private fun imprimirLlegoDespues(p: ESCPOSPrinter, l: LoQueLlegoDespues, cierre: Long?, ancho: Int) {
+        p.setBold(true)
+        p.printLine(LlegoDespues.TITULO.uppercase())
+        p.setBold(false)
+        com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(LlegoDespues.EXPLICACION, ancho).forEach { p.printLine(it) }
+        l.movimientos.forEach { m ->
+            p.printTwoColumns(LlegoDespues.etiquetaDelTipo(m), LlegoDespues.importeConSigno(m.montoCents))
+            p.printLine("  " + LlegoDespues.detalle(m, cierre))
+        }
+        if (l.siguiente != null) p.printLine("Hay más: velos en la pantalla.")
+        p.setBold(true)
+        p.printTwoColumns("Total", LlegoDespues.importeConSigno(l.totalCents))
+        p.setBold(false)
+        LlegoDespues.lineaDeDiferencia(l.diferenciaCents)?.let { linea ->
+            com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(linea, ancho).forEach { p.printLine(it) }
+        }
+    }
 
     fun build(
         session: CashDrawerSessionEntity,
@@ -227,6 +354,12 @@ object CorteTicketBuilder {
         textoSinConteo: String = SIN_CONTEO,
         /** [conteoNoGuardado], bajo el conteo oficial de una caja que contó este aparato y cerró otro. `null` = no aplica. */
         conteoNoGuardado: String? = null,
+        /** Varias cajas: el nombre de la caja del corte; sólo se imprime si NO es la principal ([lineaDeLaCaja]). */
+        nombreDeLaCaja: String? = null,
+        /** El SERVIDOR firmó el corte ([CashDrawerRepository.CorteDeLaCaja.firmaDelServidor]): esperado y diferencia son los suyos. */
+        firmado: Boolean = false,
+        /** Lo que llegó después de la firma; sale debajo del corte sólo si hay algo (plan v12 §5). */
+        llegoDespues: LoQueLlegoDespues? = null,
     ): ByteArray {
         val fecha = java.time.format.DateTimeFormatter.ofPattern("dd MMM yyyy", java.util.Locale("es", "MX"))
         val hora = java.time.format.DateTimeFormatter.ofPattern("HH:mm", java.util.Locale("es", "MX"))
@@ -234,7 +367,7 @@ object CorteTicketBuilder {
         fun money(cents: Int) = com.avoqado.pos.core.util.formatMoneyFromCents(cents)
         fun at(millis: Long) = com.avoqado.pos.core.util.VenueTimeZone.at(java.time.Instant.ofEpochMilli(millis))
 
-        val c = cifras(session, events, tenders)
+        val c = cifras(session, events, tenders, if (firmado && !isPartial) LlegoDespues.esperadoFirmadoCents(session) else null)
         val cashSales = c.ventasEnEfectivoCents
         val payIns = c.ingresosCents
         val payOuts = c.egresosCents
@@ -242,6 +375,8 @@ object CorteTicketBuilder {
         val expected = c.esperadoCents
         val actual = session.actualAmountCents ?: 0
         val diff = actual - expected
+        @Suppress("NAME_SHADOWING")
+        val tenders = desgloseCreible(events, tenders)
         val hasServerBreakdown = tenders != null
         val totalSales = c.ventasCents
         val txCount = c.transacciones
@@ -275,6 +410,7 @@ object CorteTicketBuilder {
             },
         )
         p.printLine("Operador: ${session.openedByName}")
+        lineaDeLaCaja(session, nombreDeLaCaja)?.let { p.printLine(it) }
         p.printDivider()
 
         p.setAlignment(ESCPOSPrinter.TextAlignment.LEFT)
@@ -302,7 +438,7 @@ object CorteTicketBuilder {
         p.printDivider()
 
         p.setBold(true)
-        p.printLine("DESGLOSE POR MÉTODO DE PAGO")
+        p.printLine("DESGLOSE POR FORMA DE PAGO")
         p.setBold(false)
 // 🔴 Tres casos, no dos. El servidor contestando "no hubo cobros" NO es lo mismo que no
         // haber podido preguntar, y el ticket impreso queda en el cajón como comprobante: decir
@@ -310,9 +446,27 @@ object CorteTicketBuilder {
         // Conteo ciego: el renglón se queda (se sabe que hubo ese método) pero sin importe.
         fun renglon(method: String, cents: Int) =
             p.printTwoColumns(tenderLabel(method), if (ciego && ocultoEnCiego(method)) "--" else money(cents))
+        val partes = partesDelCorte(tenders)
         if (hasServerBreakdown && tenders.orEmpty().isEmpty()) {
             renglon("CASH", cashSales)
             p.printLine("No hubo cobros en este corte.")
+        } else if (partes != null) {
+            // hz:80ad6cb1:D1: «Corte que cuadra con el banco»: Efectivo, «Lo deposita Avoqado» y «Otras formas de pago».
+            partes.forEach { parte ->
+                parte.titulo?.let { titulo ->
+                    p.setBold(true)
+                    p.printLine(titulo)
+                    p.setBold(false)
+                    if (titulo == LO_DEPOSITA_AVOQADO) p.printLine(ANTES_DE_COMISIONES)
+                }
+                val sangria = if (parte.titulo == null) "" else "  "
+                // Codex r7 #10: el nombre se parte en renglones, nunca se recorta (dos vales largos salían iguales en 58 mm).
+                parte.renglones.forEach { r ->
+                    val importe = if (ciego && ocultoEnCiego(r.method)) "--" else money(r.totalCents)
+                    ReceiptText.twoColumnLines(r.etiqueta, importe, paperWidth.charsPerLine - sangria.length)
+                        .forEach { p.printLine(sangria + it) }
+                }
+            }
         } else if (hasServerBreakdown) {
             tenders.orEmpty().sortedByDescending { it.totalCents }.forEach { renglon(it.method, it.totalCents) }
         } else {
@@ -332,18 +486,21 @@ object CorteTicketBuilder {
         // propinas que hay que sacar del cajón. El total de cada método sigue
         // incluyéndolas —es lo que hay físicamente— pero ahora se ve cuánto es.
         val tips = tenders.orEmpty().filter { it.tipsCents != 0 }
-        if (tips.isNotEmpty()) {
+        val propinas = propinasDelCorte(tenders, partes, ciego)
+        if (propinas.isNotEmpty()) {
             p.setBold(true)
             p.printLine("PROPINAS")
             p.setBold(false)
-            tips.sortedByDescending { it.tipsCents }.forEach {
-                p.printTwoColumns(tenderLabel(it.method), money(it.tipsCents))
+            propinas.forEach {
+                ReceiptText.twoColumnLines(it.nombre, if (it.oculta) "--" else money(it.cents), paperWidth.charsPerLine).forEach { l -> p.printLine(l) }
             }
+            // hz:80ad6cb1:D1: con las tres partes, en el conteo ciego tampoco se ven el total ni lo que está en el cajón.
+            val ocultarTotales = ciego && escondeComoTresPartes(tenders, partes)
             p.setBold(true)
-            p.printTwoColumns("Total propinas", money(tips.sumOf { it.tipsCents }))
+            p.printTwoColumns("Total propinas", if (ocultarTotales) "--" else money(tips.sumOf { it.tipsCents }))
             p.setBold(false)
             val propinaEfectivo = tips.firstOrNull { it.method == "CASH" }?.tipsCents ?: 0
-            if (propinaEfectivo > 0) {
+            if (propinaEfectivo > 0 && !ocultarTotales) {
                 // De lo que hay en el cajón, esto le toca al personal.
                 //
                 // NO se pide registrar un egreso: el arqueo se cuenta ANTES de repartir,
@@ -365,8 +522,8 @@ object CorteTicketBuilder {
             // Redondeo de efectivo: aparte, nunca dentro de las ventas; con el mismo candado del conteo ciego que las ventas.
             if (c.redondeoCents != 0) p.printTwoColumns("Redondeo de efectivo", importeDelRedondeo(c.redondeoCents))
         }
-        p.printTwoColumns("Ingresos", "+" + money(payIns))
-        p.printTwoColumns("Egresos", "-" + money(payOuts))
+        p.printTwoColumns("Entradas de efectivo", "+" + money(payIns))
+        p.printTwoColumns("Retiros de efectivo", "-" + money(payOuts))
         if (reembolsos > 0) {
             p.printTwoColumns("Reembolsos en efectivo", "-" + money(reembolsos))
         }
@@ -384,6 +541,12 @@ object CorteTicketBuilder {
             p.setBold(false)
         } else {
             p.printTwoColumns("Conteo real", money(actual))
+            // Varias cajas: lo cobrado antes de abrir ya está en el esperado; se dice justo arriba de la diferencia (envuelto al papel).
+            antesDeAbrir(events)?.let { a ->
+                p.setBold(false)
+                com.avoqado.pos.printing.receiptlayout.ReceiptText.wrap(lineaAntesDeAbrir(a), paperWidth.charsPerLine).forEach { p.printLine(it) }
+                p.setBold(true)
+            }
             // D2: sin confirmar, ni sobrante ni faltante: la diferencia con su signo y «por confirmar».
             if (sinConfirmar && diff != 0) p.printTwoColumns(ETIQUETA_POR_CONFIRMAR_TICKET, (if (diff > 0) "+" else "") + money(diff))
             else p.printTwoColumns(etiquetaDeDiferencia(diff, sinConfirmar = false), money(kotlin.math.abs(diff)))
@@ -395,6 +558,10 @@ object CorteTicketBuilder {
             }
             // En dos renglones: cabe en el papel de 58 mm.
             conteoNoGuardado?.split(": ", limit = 2)?.let { partes -> partes.forEachIndexed { i, t -> p.printLine(if (i < partes.lastIndex) "$t:" else t) } }
+        }
+        if (!isPartial && llegoDespues?.hayAlgo == true) {
+            p.printDivider()
+            imprimirLlegoDespues(p, llegoDespues, session.closedAt, paperWidth.charsPerLine)
         }
         if (valesSinCobrar != null) {
             p.printDivider()

@@ -57,4 +57,17 @@ class CalendarioSeCortaTest {
         }
         assertTrue("la llamada se cortó al cancelar la carga", seCorto.await(3, TimeUnit.SECONDS))
     }
+
+    @Test
+    fun `salir del detalle corta la lectura de la clase`() {
+        val llego = CountDownLatch(1)
+        val seCorto = CountDownLatch(1)
+        val api = ClassSessionApi(storage, clienteQueEspera(llego, seCorto)) { "http://localhost:1/api/v1" }
+        runBlocking {
+            val lectura = launch(Dispatchers.Default) { api.get("s1") }
+            assertTrue(llego.await(3, TimeUnit.SECONDS))
+            lectura.cancel()
+        }
+        assertTrue("la llamada se cortó al salir del detalle", seCorto.await(3, TimeUnit.SECONDS))
+    }
 }

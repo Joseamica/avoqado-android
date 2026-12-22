@@ -19,6 +19,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -64,11 +65,13 @@ fun ReservationDetailScreen(
     val snack = remember { SnackbarHostState() }
     var successLabel by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(state.error) { state.error?.let { snack.showSnackbar(it); viewModel.consumeError() } }
-    // El aviso de "se guardó, se enviará al reconectar" va por el mismo canal
-    // pero NO es un error: sin esto la acción encolada no se anunciaba en absoluto.
-    LaunchedEffect(state.queuedMessage) {
-        state.queuedMessage?.let { snack.showSnackbar(it); viewModel.consumeQueuedMessage() }
+    // hz:fa9494ad:D13: los avisos («no sabemos si se guardó», «Ya estaba así», un rechazo) duran ~10 s, no ~4 s: si RECEPCIÓN no
+    // estaba mirando, alcanza a leer por qué la cita quedó como quedó.
+    LaunchedEffect(state.error) {
+        state.error?.let {
+            snack.showSnackbar(it, duration = SnackbarDuration.Long)
+            viewModel.consumeError()
+        }
     }
     LaunchedEffect(state.justCompletedAction) {
         successLabel = state.justCompletedAction?.let { successCopy(it) }
@@ -207,14 +210,16 @@ private fun ActionBar(
             Modifier.fillMaxWidth().padding(12.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            // D6 · A: mientras una acción espera al SERVIDOR, su botón dice «Guardando…» y TODOS quedan en gris.
             val pending = state.pendingAction
-            ActionPill("Confirmar", state.isAllowed(ReservationAction.CONFIRM), pending == ReservationAction.CONFIRM, onConfirm, Modifier.weight(1f))
-            ActionPill("Check-in", state.isAllowed(ReservationAction.CHECK_IN), pending == ReservationAction.CHECK_IN, onCheckIn, Modifier.weight(1f))
-            ActionPill("Completar", state.isAllowed(ReservationAction.COMPLETE), pending == ReservationAction.COMPLETE, onComplete, Modifier.weight(1f))
-            ActionPill("No se presentó", state.isAllowed(ReservationAction.NO_SHOW), pending == ReservationAction.NO_SHOW, onNoShow, Modifier.weight(1f))
-            ActionPill("Reagendar", state.isAllowed(ReservationAction.RESCHEDULE), false, onReschedule, Modifier.weight(1f))
-            ActionPill("Editar", state.isAllowed(ReservationAction.UPDATE), false, onEdit, Modifier.weight(1f))
-            ActionPill("Cancelar", state.isAllowed(ReservationAction.CANCEL), false, onCancel, Modifier.weight(1f), destructive = true)
+            val libre = pending == null
+            ActionPill("Confirmar", libre && state.isAllowed(ReservationAction.CONFIRM), pending == ReservationAction.CONFIRM, onConfirm, Modifier.weight(1f))
+            ActionPill("Check-in", libre && state.isAllowed(ReservationAction.CHECK_IN), pending == ReservationAction.CHECK_IN, onCheckIn, Modifier.weight(1f))
+            ActionPill("Completar", libre && state.isAllowed(ReservationAction.COMPLETE), pending == ReservationAction.COMPLETE, onComplete, Modifier.weight(1f))
+            ActionPill("No se presentó", libre && state.isAllowed(ReservationAction.NO_SHOW), pending == ReservationAction.NO_SHOW, onNoShow, Modifier.weight(1f))
+            ActionPill("Reagendar", libre && state.isAllowed(ReservationAction.RESCHEDULE), false, onReschedule, Modifier.weight(1f))
+            ActionPill("Editar", libre && state.isAllowed(ReservationAction.UPDATE), false, onEdit, Modifier.weight(1f))
+            ActionPill("Cancelar", libre && state.isAllowed(ReservationAction.CANCEL), false, onCancel, Modifier.weight(1f), destructive = true)
         }
     }
 }
@@ -239,10 +244,13 @@ private fun ActionPill(
         },
         shape = RoundedCornerShape(50),
     ) {
-        if (loading) {
-            CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-        } else {
-            Text(label, maxLines = 1)
-        }
+        Text(
+            if (loading) GUARDANDO else label,
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+        )
     }
 }
+
+/** D6 · A: lo que dice el botón mientras espera al SERVIDOR (gris, sin poder tocarlo otra vez). */
+internal const val GUARDANDO = "Guardando…"

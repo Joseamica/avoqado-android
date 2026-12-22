@@ -231,7 +231,8 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   se ve en papel Y en la pantalla (duplicado, nunca pérdida). Mostrador (`sale:`) y ronda de un tiempo marcan como siempre.
 - **Se guarda ANTES de tocar la red:** cada entrega «sólo pantalla» va a `entregas_kds_pendientes` (una fila por plan:
   `<folio>|<orderItemIds>`). Una fila se borra sólo cuando su papel se DECIDIÓ (acusó, salió, o la estación no tiene
-  impresora). Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo
+  impresora), y en cuanto sale, no al terminar de insistir con las demás impresoras (hz:ffa5d034:D7: un reinicio en ese minuto repetía la
+  hoja). Si el despacho truena o se cancela —también a media entrega—, sus filas se SUELTAN (`soltadaEnMillis`, bajo
   `NonCancellable`).
 - **Replay** (`ReplayDeEntregasKds`, al abrir y cada 60 s): toma filas de un proceso muerto o ya soltadas; una fila de
   este proceso sin soltar es de un despacho vivo y no se toca. < 10 min ⇒ se reempuja (espera ≤ 3 s a que aparezca la
@@ -269,6 +270,11 @@ config de ruteo distinta en caja y servidor la rompe, y ese renglón aparece en 
 red (`despacharEnFondo` refresca la config una vez, rutea todos y los guarda; cada curso se despacha sin volver a
 refrescar). Si el proceso muere entre dos cursos, el replay empuja o imprime el que faltaba. Sin esto el curso 2 no existía
 en ningún lado, y un LISTO sin red sobre el curso 1 cerraba el folio entero en el servidor: pérdida, no duplicado.
+
+🔴 **Los tiempos en papel (hz:d97109a2:D6):** primero UN intento de todos los tiempos, en orden, y después se insiste con lo que
+tronó, también en orden (`TurnoDeTiempo`). Así una impresora apagada no retrasa ~50 s el siguiente tiempo de las que sí sirven. La
+impresora que tronó con un tiempo no recibe los siguientes hasta que aquél salga o se rinda (`Result.detenidos`): si revive en
+medio, nunca salen al revés. Se reconoce por su dirección o su registro, no por la estación. Nunca hay dos tiempos imprimiendo a la vez.
 
 ---
 

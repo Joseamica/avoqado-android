@@ -78,6 +78,14 @@ class TokenRefreshAuthenticator @Inject constructor(
     internal var refreshBaseUrl: String = ApiConstants.BASE_URL
 
     /**
+     * hz:fa9f0001:D3 (Codex r3 #6): los encabezados del aparato (`x-device-id`…) para la liga a otra sucursal. El SERVIDOR registra el
+     * aparato en la sucursal nueva al ligarlo; sin ellos, la primera acción ahí puede salir «Este dispositivo todavía no está
+     * registrado». Lo pone `NetworkModule` (aquí sería un ciclo de dependencias).
+     */
+    @Volatile
+    internal var encabezadosDelAparato: okhttp3.Interceptor? = null
+
+    /**
      * R105 (Codex r7 #2): plazo TOTAL de cada renovación (`callTimeout`: conectar, esperar y leer todo el cuerpo). Los de conexión y
      * lectura valen por cada operación del socket: una respuesta a gotas no los vence nunca, y como la renovación corre DENTRO de la
      * llamada que recibió el 401, cancelar esa llamada no la corta: se quedaba esperando sin fin (y con ella el candado de «Por pagar»).
@@ -122,7 +130,11 @@ class TokenRefreshAuthenticator @Inject constructor(
      * intent; un rechazo de NEGOCIO se propaga tal cual").
      */
     private sealed class RefreshOutcome {
-        data class Success(val accessToken: String, val refreshToken: String) : RefreshOutcome()
+        data class Success(
+            val accessToken: String,
+            val refreshToken: String,
+            val marcasDeSucursal: List<com.avoqado.pos.core.data.local.MarcaDeSucursal> = emptyList(),
+        ) : RefreshOutcome()
         /** [motivo] = `red:<clase del fallo>`, para el reporte. Nunca lleva tokens. */
         data class NetworkFailure(val motivo: String) : RefreshOutcome()
 
@@ -298,9 +310,12 @@ class TokenRefreshAuthenticator @Inject constructor(
                 } else {
                     // Se guarda aquí, comparando con la llave que se mandó: si la sesión ya es otra, no se pisa.
                     when (val r = refreshTokens(refreshToken)) {
-                        is RefreshOutcome.Success ->
+                        is RefreshOutcome.Success -> {
+                            // hz:ddfcd1d0:D5: las marcas son de las sucursales, no de la sesión: se guardan aunque la sesión ya sea otra.
+                            secureStorage.anotarMarcas(r.marcasDeSucursal)
                             if (secureStorage.updateTokensSiSigue(refreshToken, r.accessToken, r.refreshToken)) r
                             else RefreshOutcome.SesionCambiada
+                        }
                         // El rechazo cierra sólo la sesión que se renovó: uno tardío no expulsa a quien entró después. Y uno «fue un
                         // relevo» con el relevo en camino no cierra (hz:5e806e4b:D7, B′): lo anota para cuando el relevo termine.
                         is RefreshOutcome.Rejected ->
@@ -432,11 +447,21 @@ class TokenRefreshAuthenticator @Inject constructor(
             .build()
     }
 
-    private fun refreshTokens(refreshToken: String): RefreshOutcome {
+    /**
+     * hz:fa9f0001:D3 (dirección A, Astra): la renovación que liga la sesión a otra sucursal, por el mismo camino síncrono y con el mismo
+     * plazo total que la del 401. Por el cliente de Retrofit podía quedarse esperando turno detrás de las peticiones que esperan esta
+     * misma renovación (el despachador de OkHttp tiene cupo por servidor) y no terminar nunca. Bloquea: llamarla fuera del hilo de
+     * pantalla y dentro de `RefrescoExclusivo`. `null` = no se renovó (sin red, el SERVIDOR tropezó o la negó): nada se guardó.
+     */
+    internal fun renovarParaLaSucursal(refreshToken: String, venueId: String): com.avoqado.pos.auth.data.model.RefreshResponse? =
+        (refreshTokens(refreshToken, venueId, conElAparato = true) as? RefreshOutcome.Success)
+            ?.let { com.avoqado.pos.auth.data.model.RefreshResponse(it.accessToken, it.refreshToken, it.marcasDeSucursal) }
+
+    private fun refreshTokens(refreshToken: String, venueId: String? = null, conElAparato: Boolean = false): RefreshOutcome {
         return try {
             val body = json.encodeToString(
                 TokenRefreshRequest.serializer(),
-                TokenRefreshRequest(refreshToken),
+                TokenRefreshRequest(refreshToken, venueId),
             ).toRequestBody("application/json".toMediaType())
 
             val request = Request.Builder()
@@ -445,14 +470,15 @@ class TokenRefreshAuthenticator @Inject constructor(
                 .post(body)
                 .build()
 
-            refreshHttpClient.newBuilder().callTimeout(plazoTotalDelRefrescoMs, TimeUnit.MILLISECONDS).build()
+            refreshHttpClient.newBuilder().callTimeout(plazoTotalDelRefrescoMs, TimeUnit.MILLISECONDS)
+                .apply { if (conElAparato) encabezadosDelAparato?.let { addInterceptor(it) } }.build()
                 .newCall(request).execute().use { httpResponse ->
                 if (httpResponse.isSuccessful) {
                     val tokens = httpResponse.body?.string()?.let {
                         json.decodeFromString<TokenRefreshResponse>(it)
                     }
                     if (tokens != null) {
-                        RefreshOutcome.Success(tokens.accessToken, tokens.refreshToken)
+                        RefreshOutcome.Success(tokens.accessToken, tokens.refreshToken, tokens.marcasDeSucursal)
                     } else {
                         // 200 sin cuerpo utilizable: SÍ hubo respuesta, pero
                         // ninguna que afirme que el refresh token es
@@ -500,10 +526,11 @@ internal fun esRechazoPorRelevo(cuerpo: String?): Boolean = try {
 }
 
 @Serializable
-private data class TokenRefreshRequest(val refreshToken: String)
+private data class TokenRefreshRequest(val refreshToken: String, val venueId: String? = null)
 
 @Serializable
 private data class TokenRefreshResponse(
     val accessToken: String,
     val refreshToken: String,
+    val marcasDeSucursal: List<com.avoqado.pos.core.data.local.MarcaDeSucursal> = emptyList(),
 )

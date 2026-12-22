@@ -16,6 +16,9 @@ data class SavedCart(
     /// Walk-in class link + attached customer — dropped on save before, so a
     /// restored cart lost its reservation link and its customer.
     val reservationId: String? = null,
+    /** hz:539f3754:D1: el producto de la clase y con cuántas personas se armó. Nulos en carritos guardados antes. */
+    val productoDeLaCita: String? = null,
+    val personasDeLaCita: Int? = null,
     val attachedCustomerId: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val cobroIniciadoEn: Long? = null,
@@ -27,6 +30,11 @@ data class SavedCart(
      * se retira (y si el retiro falla, sigue bloqueada: la cuenta ya existe).
      */
     val pagarDespuesSinDesenlace: Boolean = false,
+    /**
+     * hz:0fd37c8c:D1 (Codex r1 #2): por qué volvió aquí una venta de «Pagar después» que el SERVIDOR rechazó al subir desde la fila
+     * («Esta cita ya tiene su cuenta …»). Se enseña en «Carritos guardados»; al restaurarla no viaja al carrito. Nulo en los demás.
+     */
+    val motivoPagarDespues: String? = null,
     /**
      * D8: la sucursal del carrito; se enseña sólo en ella (como iOS). Nula en los guardados por versiones anteriores: son de
      * la sucursal en que estaban, porque cambiar de sucursal los borraba (`SavedCartsRepository.alCambiarLaSesion`).

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -31,7 +32,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -47,14 +50,23 @@ import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.inventory.data.model.PurchaseOrder
 import com.avoqado.pos.inventory.presentation.InventoryViewModel
+import kotlinx.coroutines.launch
 
 // MARK: - Purchase Orders List
 
 @Composable
 fun PurchaseOrdersView(viewModel: InventoryViewModel) {
     val purchaseOrders by viewModel.purchaseOrders.collectAsState()
+    val cargaFallo by viewModel.purchaseOrdersLoadFailed.collectAsState()
+    val scope = rememberCoroutineScope()
+    var reintentando by remember { mutableStateOf(false) }
     val searchQuery by viewModel.poSearchQuery.collectAsState()
-    var showCreateSheet by remember { mutableStateOf(false) }
+    // hz:e0204fcf:D12 — la hoja abierta la guarda el ViewModel (sobrevive a recrear la pantalla al volver de Inicio).
+    val showCreateSheet = viewModel.nuevaOrden.collectAsState().value != null
+    val listState = rememberLazyListState()
+    // La orden recién creada entra arriba DESPUÉS de cerrar la hoja; si la lista sube antes, se queda anclada en la que era la
+    // primera y la nueva queda escondida encima (full-testing en la SAMSUNG). Por eso sube cuando cambia la primera.
+    var subirAlCrear by remember { mutableStateOf(false) }
 
     val filteredOrders = if (searchQuery.isBlank()) {
         purchaseOrders
@@ -64,6 +76,17 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
             it.supplierName.lowercase().contains(query) ||
                 it.statusDisplay.lowercase().contains(query) ||
                 it.createdByName.lowercase().contains(query)
+        }
+    }
+
+    // Quien estaba hasta arriba sigue hasta arriba: una orden que llega con la recarga (la de otra persona, o la propia si salió de
+    // Inventario antes de la respuesta) no queda escondida encima y nadie la captura otra vez. Quien ya bajó conserva su lugar.
+    val primera = filteredOrders.firstOrNull()?.id
+    val estabaArriba = remember(primera) { Snapshot.withoutReadObservation { listState.firstVisibleItemIndex == 0 } }
+    LaunchedEffect(primera) {
+        if (subirAlCrear || estabaArriba) {
+            subirAlCrear = false
+            listState.scrollToItem(0)
         }
     }
 
@@ -93,7 +116,7 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                     .size(44.dp)
                     .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
                     .background(MaterialTheme.colorScheme.primary)
-                    .clickable { showCreateSheet = true },
+                    .clickable { viewModel.abrirNuevaOrden() },
                 contentAlignment = Alignment.Center,
             ) {
                 Icon(
@@ -104,7 +127,53 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
             }
         }
 
-        if (filteredOrders.isEmpty()) {
+        // Con algo guardado, el aviso va arriba de todo: también si la búsqueda no encuentra nada (Codex D2 r1 #5).
+        if (cargaFallo && purchaseOrders.isNotEmpty()) {
+            Text(
+                text = "No se pudo actualizar: estas son las órdenes guardadas en este aparato.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = AvoqadoTheme.spacing.lg),
+            )
+        }
+
+        if (cargaFallo && purchaseOrders.isEmpty()) {
+            // La carga falló y no hay nada guardado: decirlo, nunca «Sin órdenes de compra» (hz:8a5afd58:D2).
+            Box(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        text = "No se pudieron cargar las órdenes de compra",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
+                    Text(
+                        text = "Revisa tu conexión y vuelve a intentarlo.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                    PrimaryButton(
+                        text = "Reintentar",
+                        isLoading = reintentando,
+                        enabled = !reintentando,
+                        onClick = {
+                            reintentando = true
+                            scope.launch {
+                                try {
+                                    viewModel.reintentarOrdenesDeCompra().join()
+                                } finally {
+                                    reintentando = false
+                                }
+                            }
+                        },
+                    )
+                }
+            }
+        } else if (filteredOrders.isEmpty()) {
             // Empty state
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -137,13 +206,14 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
                         Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                         PrimaryButton(
                             text = "Crear orden de compra",
-                            onClick = { showCreateSheet = true },
+                            onClick = { viewModel.abrirNuevaOrden() },
                         )
                     }
                 }
             }
         } else {
             LazyColumn(
+                state = listState,
                 contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
             ) {
                 items(filteredOrders, key = { it.id }) { order ->
@@ -157,15 +227,13 @@ fun PurchaseOrdersView(viewModel: InventoryViewModel) {
         }
     }
 
-    // hz:7dc9092c:D8 (Codex r1 #2): si la primera carga del catálogo falló, «Seleccionar artículo» abría vacío y
-    // esta sección no lo volvía a pedir. Al abrir la nueva orden de compra se usa el rescate del cíclico.
-    LaunchedEffect(showCreateSheet) { if (showCreateSheet) viewModel.asegurarCatalogo() }
-
-    // Create sheet
-    if (showCreateSheet) {
+    // Create sheet. El rescate del catálogo (hz:7dc9092c:D8) va en abrirNuevaOrden. Con la sección bajo el candado del plan
+    // (vista previa), la captura guardada no se pinta encima (Codex D12 r2 #4).
+    if (showCreateSheet && viewModel.hasInventoryTracking) {
         CreatePurchaseOrderSheet(
             viewModel = viewModel,
-            onDismiss = { showCreateSheet = false },
+            onDismiss = { viewModel.cerrarNuevaOrden() },
+            onCreada = { subirAlCrear = true },
         )
     }
 }
@@ -221,8 +289,8 @@ private fun PurchaseOrderRow(
                     // aprobar una orden ni para saber cuál es la de esta semana.
                     text = listOfNotNull(
                         fechaCortaOc(order.createdAt),
-                        Plurales.articulos(order.items.size),
-                        order.totalCost?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
+                        Plurales.renglones(order.items.size),
+                        importeDeLaOrden(order)?.let { "$" + String.format(java.util.Locale.US, "%,.2f", it) },
                     ).joinToString(" · "),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,

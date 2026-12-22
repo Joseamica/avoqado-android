@@ -66,6 +66,12 @@ data class ResultadoDePiezas(
     val totalCents: Int get() = piezas.sumOf { it.centavos }
 }
 
+/**
+ * ¿El premio es un combo (fase 2, hz:ca384958:D3)? Más de una parte. El combo NO se calcula aquí: lo cotiza el SERVIDOR
+ * (`CotizacionDelCombo`). Una sola parte se comporta exactamente como en la fase 1.
+ */
+fun esCombo(partes: List<ParteDelPremio>?): Boolean = (partes?.size ?: 0) > 1
+
 /** Un renglón de la cuenta como lo lee la regla: sólo los productos del catálogo pueden regalarse. */
 private class RenglonParaPartes(
     val id: String,
@@ -167,11 +173,14 @@ fun elegirPiezas(partes: List<ParteDelPremio>, items: List<CartItem>): Resultado
 
 /** «Agrega Cafés para usar el premio». Con varias partes: «Agrega Café y Pan…» / «Agrega A, B y C…». Nada que agregar ⇒ ''. */
 fun textoDeFaltantes(partes: List<ParteDelPremio>, faltantes: List<Int>): String {
-    val nombres = faltantes.mapNotNull { partes.getOrNull(it)?.nombre }
-    if (nombres.isEmpty()) return ""
-    val lista = if (nombres.size == 1) nombres[0] else nombres.dropLast(1).joinToString(", ") + " y " + nombres.last()
+    val lista = unirNombres(faltantes.mapNotNull { partes.getOrNull(it)?.nombre })
+    if (lista.isEmpty()) return ""
     return "Agrega $lista para usar el premio"
 }
+
+/** «Café», «Café y Pan», «A, B y C». */
+fun unirNombres(nombres: List<String>): String =
+    if (nombres.size <= 1) nombres.firstOrNull().orEmpty() else nombres.dropLast(1).joinToString(", ") + " y " + nombres.last()
 
 /**
  * ¿Esta venta da sello? Espejo de `ventaCalificaParaSello` del SERVIDOR, con una diferencia a propósito: la caja sólo dice NO cuando
@@ -195,33 +204,116 @@ fun ventaCalifica(regla: ReglaDeSello?, items: List<CartItem>): Boolean {
 }
 
 /**
+ * hz:797e1cc9:D4: ¿la cuenta ya no cobra nada? Con renglones y su total a cobrar (sin propina) en $0 o menos, el SERVIDOR no la sella
+ * (D3, `ventaCalificaParaSello`), haya o no regla: la caja no promete el sello. Sin renglones todavía no hay venta que decidir.
+ */
+fun noCobraNada(items: List<CartItem>, totalCents: Int): Boolean = items.isNotEmpty() && totalCents <= 0
+
+/**
+ * hz:797e1cc9:D4 (Codex r5 #4): el renglón del sello de una venta de mostrador encolada sin red. [totalCents] y [premioCents] son los del
+ * carrito (el total ya le resta el premio ESTIMADO); [premioConfirmadoCents], lo que el SERVIDOR confirmó del premio al crear la orden
+ * (0 = lo rechazó; null = no se sabe o no había). «No suma» sólo si la cuenta no cobra nada sin contar un premio que el SERVIDOR no
+ * confirmó; si sólo ese premio la dejaba en $0 (pudo rechazarlo y la caja cobró el importe), no se dice nada: al sincronizar se pinta lo
+ * que diga el SERVIDOR.
+ */
+fun renglonDelSelloSinRed(
+    items: List<CartItem>,
+    totalCents: Int,
+    premioCents: Int,
+    premioConfirmadoCents: Int?,
+    cobradoCents: Int,
+): com.avoqado.pos.loyalty.domain.RenglonDelSello? = when {
+    // r6 #2: [cobradoCents] es lo que de verdad se encoló (el SERVIDOR pudo ajustar el precio al crear la orden). Si carrito y cobro no
+    // dicen lo mismo, no se afirma nada.
+    noCobraNada(items, totalCents + premioCents - (premioConfirmadoCents ?: 0)) && cobradoCents <= 0 ->
+        com.avoqado.pos.loyalty.domain.RenglonDelSello.NO_SUMA_SELLO
+    !noCobraNada(items, totalCents) && cobradoCents > 0 -> com.avoqado.pos.loyalty.domain.RenglonDelSello.SE_SUMA_AL_SINCRONIZAR
+    else -> null
+}
+
+/**
+ * hz:797e1cc9:D4: la frase «esta compra …» del aviso del escaneo y del «Ver» del premio; `null` = no se dice nada del sello.
+ * [premio] es el que se ofrece «Aplicar» (o null); el ya aplicado lo trae [cart].
+ * - Una cuenta que ya no cobra nada no suma sello (SERVIDOR, D3), también con un combo (Codex r1 #1).
+ * - Con un combo que no la deja en $0, lo que regala lo sabe el SERVIDOR al cobrar: no se dice nada (rumbo A).
+ * - «Aplicar» quita el descuento de la clienta (D2: nunca suman): con un premio que se ofrece, ese descuento no cuenta (Codex r1 #2).
+ * - El premio ya aplicado es un ESTIMADO: lo canjea el SERVIDOR al cobrar y pudo cambiar (otra caja lo usó, un reembolso lo canceló o volvió
+ *   con otra versión). El «no suma» sale sólo de lo que la cuenta ya no cobra SIN ese premio; si el premio la puede dejar en $0, no se dice
+ *   nada (Codex r1 #3, r2 #1, r3 #1 y r4 #1: comparar con la lectura abría un caso nuevo en cada ronda; callar nunca es falso).
+ * - Codex r5: lo mismo cuando la respuesta depende de algo que la caja no decide. Si el premio aplicado, junto con lo demás, deja la
+ *   cuenta en $0 (#1, #2), o si el $0 viene del descuento de la clienta y el premio que se ofrece lo reemplazaría al «Aplicar» (#3),
+ *   no se dice nada.
+ */
+fun estaCompraAlEscanear(
+    pronostico: StampThisSale?,
+    regla: ReglaDeSello?,
+    cart: com.avoqado.pos.pos.presentation.cart.CartState,
+    premio: PremioPorAplicar?,
+    conCombo: Boolean,
+): String? {
+    val enCero = noCobraNada(cart.items, cart.totalCents + cart.stampRewardCents)
+    if (!enCero && noCobraNada(cart.items, cart.totalCents)) return null
+    val sinElDeLaClienta = premio != null && cart.descuentoEsDelCliente
+    // r6 #3: sólo si es ESE descuento el que la deja en $0 (una cortesía ya la deja en $0 con o sin él).
+    if (enCero && sinElDeLaClienta && !noCobraNada(cart.items, cart.totalCents + cart.stampRewardCents + cart.orderDiscountCents)) return null
+    if (conCombo && !enCero) return null
+    val descuento = cart.orderDiscount.takeUnless { sinElDeLaClienta }
+    val descuentoCents = if (sinElDeLaClienta) 0 else cart.orderDiscountCents
+    // r6 #1: el ofrecido y el aplicado, cada uno: la CAJERA puede cerrar la ventana y quedarse con el aplicado.
+    val sinSello = !conCombo && listOfNotNull(premio, cart.pendingStampReward).distinct()
+        .ifEmpty { listOf(null) }
+        .any { puedeDejarSinSello(regla, cart.items, it, descuento, descuentoCents) }
+    return com.avoqado.pos.loyalty.domain.TextosDelSello.estaCompra(
+        pronostico, califica = ventaCalifica(regla, cart.items) && !enCero, puedeQuedarSinSello = sinSello,
+    )
+}
+
+/**
  * Ronda 1, C7: ¿el premio (o un descuento de la cuenta) puede dejar en $0 TODOS los renglones que dan sello? Entonces el SERVIDOR dirá
  * «Esta compra no suma sello» al cerrar y el escaneo no debe prometer «le suma otro». La caja sólo avisa por lo que SABE que puede pasar
  * (cota conservadora: avisar de más sólo calla una promesa; callarla de menos promete un sello que no llega):
  *  - un «producto gratis» regala UNA pieza: si esa pieza (o, si no se sabe cuál, cualquiera de una sola unidad) es lo único que da
  *    sello, lo deja en $0;
  *  - un descuento de la cuenta que cubre todo, o uno dirigido a todo lo que da sello.
- * Sin regla de qué da sello (toda venta suma) o sin renglón que dé sello, `false`.
+ * Sin regla de qué da sello, «lo que da sello» es todo lo que cobra: desde hz:797e1cc9:D4 el SERVIDOR (D3) no sella una venta que
+ * no cobra nada, haya o no regla. Una cuenta con renglones que ya no cobra nada, o que el premio y el descuento pueden dejar en $0, `true`
+ * (r9: antes de mirar la regla); una cuenta vacía o, con regla, sin renglón que dé sello, `false` (eso lo dice `ventaCalifica`).
  */
 fun puedeDejarSinSello(
     regla: ReglaDeSello?,
     items: List<CartItem>,
-    premio: PremioPorAplicar?,
+    premioOfrecido: PremioPorAplicar?,
     descuento: com.avoqado.pos.pos.data.model.Discount?,
     descuentoCents: Int,
 ): Boolean {
-    if (regla == null || (regla.productIds.isEmpty() && regla.categoryIds.isEmpty())) return false
-    val foto = regla.categoryProductIds?.toSet()
+    if (items.isNotEmpty() && items.none { !it.isCortesia && it.totalPrice > 0 }) return true
+    // Codex D4 r1 #2: el carrito sólo resta el premio si lleva un producto (`CartState.premioAplica`); «Otro importe» o un vale no.
+    val premio = premioOfrecido?.takeIf { items.any { it.type is CartItemType.ProductItem } }
+
+    val escenarios = if (premio?.tipo == "FREE_PRODUCT") regaloDelPremio(premio, items) else null
+    val neto = items.sumOf { it.totalPrice.coerceAtLeast(0) }
+    val deLaCuenta = when {
+        premio == null -> 0
+        premio.tipo != "FREE_PRODUCT" -> premioEstimadoCents(premio, items, (neto - descuentoCents).coerceAtLeast(0))
+        // r7 #2: la pieza regalada junto con un descuento de la cuenta también la puede dejar en $0 (cota alta: el regalo más caro posible).
+        escenarios != null -> escenarios.maxOfOrNull { it.values.sum() } ?: 0
+        // r8: con una promoción la caja ve el precio rebajado y el SERVIDOR regala al de lista (hasta lo que falte): no se sabe, calla.
+        items.any { it.promotionInstanceId != null } -> neto
+        else -> items.filter { it.type is CartItemType.ProductItem }.maxOfOrNull { it.unitPrice } ?: 0
+    }
+    // r9: si TODA la cuenta puede quedar en $0, no hay sello con regla o sin ella (aunque la caja no reconozca qué da sello).
+    if (neto > 0 && descuentoCents + deLaCuenta >= neto) return true
+    val sinRegla = regla == null || (regla.productIds.isEmpty() && regla.categoryIds.isEmpty())
+    val foto = regla?.categoryProductIds?.toSet()
     val califican = items.filter { item ->
         val productId = (item.type as? CartItemType.ProductItem)?.productId
-        productId != null && !item.isCortesia && item.totalPrice > 0 &&
-            (productId in regla.productIds || (item.categoryId != null && item.categoryId in regla.categoryIds) ||
-                (foto != null && productId in foto))
+        !item.isCortesia && item.totalPrice > 0 && (
+            sinRegla || (productId != null && regla != null && (productId in regla.productIds ||
+                (item.categoryId != null && item.categoryId in regla.categoryIds) || (foto != null && productId in foto)))
+            )
     }
     if (califican.isEmpty()) return false
-
     if (premio?.tipo == "FREE_PRODUCT") {
-        val escenarios = regaloDelPremio(premio, items)
         if (escenarios == null) {
             // No se sabe qué pieza regalará el SERVIDOR: si lo único que da sello es UNA unidad, podría ser esa.
             if (califican.size == 1 && califican[0].totalPrice <= califican[0].unitPrice) return true
@@ -231,11 +323,6 @@ fun puedeDejarSinSello(
         }
     }
 
-    val neto = items.sumOf { it.totalPrice.coerceAtLeast(0) }
-    val deLaCuenta = if (premio != null && premio.tipo != "FREE_PRODUCT") {
-        premioEstimadoCents(premio, items, (neto - descuentoCents).coerceAtLeast(0))
-    } else 0
-    if (neto > 0 && descuentoCents + deLaCuenta >= neto) return true
     if (descuento != null && descuentoCents > 0) {
         val dirigidos = descuento.targetItemIds.orEmpty().toSet()
         val categorias = descuento.targetCategoryIds.orEmpty().toSet()

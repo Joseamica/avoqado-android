@@ -155,11 +155,11 @@ class PagoMixtoPapelTest {
         assertTrue(seccionDeVales.any { "$400.00" in it })
     }
 
-    @Test fun `P1 el QR conserva la salida fiscal e identifica el recibo del ultimo pago`() = runTest {
+    @Test fun `P1 el QR conserva la salida fiscal e identifica el ticket del ultimo pago`() = runTest {
         val url = "https://example.test/receipts/public/ultimo-pago"
         val lines = papel(cuenta.copy(receiptUrl = url, autofacturaAvailable = true))
         assertEquals(1, lines.count { url in it })
-        assertTrue(lines.any { "recibo del último pago" in it.lowercase() })
+        assertTrue(lines.any { "ticket del último pago" in it.lowercase() })
         assertTrue(lines.any { "factur" in it.lowercase() })
     }
 }

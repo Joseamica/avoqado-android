@@ -23,6 +23,8 @@ data class WaitlistUiState(
     val isLoading: Boolean = false,
     val statusFilter: WaitlistStatus? = WaitlistStatus.WAITING,
     val error: String? = null,
+    /** hz:fa9494ad:D9 (Codex r4 #4): «Quitar» que el SERVIDOR rechazó (sin permiso, sin red); antes no decía nada. */
+    val avisoAlQuitar: String? = null,
 )
 
 @HiltViewModel
@@ -83,9 +85,30 @@ class WaitlistViewModel @Inject constructor(
         }
     }
 
+    /** Codex r5 #2: un segundo toque de «Quitar» sobre la misma fila mientras va el primero no se manda. */
+    private val quitando = mutableSetOf<String>()
+
     fun removeEntry(id: String) {
+        if (!quitando.add(id)) return
         viewModelScope.launch {
-            repository.removeEntry(id).onSuccess { load() }
+            repository.removeEntry(id)
+                // Quitada, se queda apartada: la fila sale al recargar y otro toque antes de eso no se manda.
+                .onSuccess { load() }
+                .onFailure { e ->
+                    quitando.remove(id)
+                    _state.update {
+                        it.copy(
+                            avisoAlQuitar = com.avoqado.pos.core.data.network.ServerErrorText.humanize(
+                                e,
+                                "No se pudo quitar de la lista de espera. Inténtalo de nuevo.",
+                            ),
+                        )
+                    }
+                }
         }
+    }
+
+    fun descartarAvisoAlQuitar() {
+        _state.update { it.copy(avisoAlQuitar = null) }
     }
 }
