@@ -105,22 +105,6 @@ class DeshacerLlegadaPantallaTest {
         verify(exactly = 1) { vm.undoCheckIn(match { it.checkedInAt == llego.checkedInAt }) }
     }
 
-    /** Se perdió la respuesta al deshacer y ya volvió a llegar: se dice junto al botón, para no borrar la verdadera. */
-    @Test
-    fun `P1 si la de ahora es otra llegada lo dice junto al boton, y si no, no`() {
-        val otra = "La de ahora es otra, más nueva: revísala."
-        every { vm.esOtraLlegada(any()) } answers { firstArg<Reservation>().checkedInAt == "2026-04-29T16:20:00.000Z" }
-        pintar()
-        rule.onNodeWithText(otra, substring = true).assertDoesNotExist()
-
-        estado.update { it.copy(reservation = llego.copy(checkedInAt = "2026-04-29T16:20:00.000Z")) }
-        rule.waitForIdle()
-
-        rule.onNodeWithText("Esa llegada ya se deshizo").performScrollTo().assertExists()
-        rule.onNodeWithText(otra, substring = true).assertExists()
-        rule.onNodeWithText(boton).assertExists()
-    }
-
     @Test
     fun `con anticipo pagado en linea dice que se conserva, y sin anticipo no lo menciona`() {
         val seConserva = "El anticipo pagado en línea se conserva en la reserva."

@@ -371,60 +371,23 @@ class ReservasSoloConInternetTest {
 
     private fun llegada(hora: String) = reserva(ReservationStatus.CHECKED_IN).copy(checkedInAt = hora)
 
-    /** Codex r2 #1 a r4 #1: el gerente la vuelve a deshacer y borra la verdadera. Lo que decide es lo que enseña la ficha, no el orden en que llega. */
+    /** Codex r2 #1: con «no sabemos si se guardó», el gerente la vuelve a deshacer y borra la llegada verdadera. */
     @Test
-    fun `P1 se pierde la respuesta y ya hay otra llegada - se sabe antes y despues de que falle, releida o no`() = runTest {
+    fun `P1 se pierde la respuesta y al releer ya hay otra llegada - dice que es otra, y si es la misma no lo inventa`() = runTest {
         conRed()
-        val contesta = kotlinx.coroutines.CompletableDeferred<Result<Reservation>>()
-        coEvery { api.undoCheckIn("r1", any(), any()) } coAnswers { contesta.await() }
-        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
-        assertEquals("nadie ha pedido deshacer nada", false, repo.esOtraLlegada(llegada("T2")))
-
-        val toque = async { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")) }
-        runCurrent()
-        assertTrue("la ficha ya trae la nueva y el primer intento todavía no falla", repo.esOtraLlegada(llegada("T2")))
-
-        contesta.complete(Result.failure(SocketTimeoutException("timeout")))
-        assertTrue(toque.await().exceptionOrNull() is ReservationRepository.UnknownOutcomeException)
-        assertTrue(repo.esOtraLlegada(llegada("T2")))
-        assertTrue("también al volver a abrir la ficha", repo.esOtraLlegada(llegada("T2")))
-        assertEquals("no se deshizo: sigue siendo la misma", false, repo.esOtraLlegada(llegada("T1")))
-        assertEquals("ya se completó", false, repo.esOtraLlegada(llegada("T2").copy(status = ReservationStatus.COMPLETED)))
-        assertEquals("otra reserva", false, repo.esOtraLlegada(llegada("T2").copy(id = "r2")))
-    }
-
-    /** Codex r4 #2: el aviso revivía sobre la llegada que se acababa de marcar. */
-    @Test
-    fun `P1 en cuanto se deshace, se marca otra vez o vence, ya no hay llegada en duda`() = runTest {
-        conRed()
-        var ahora = 0L
-        repo.reloj = { ahora }
-        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.checkIn("r1", any()) } returns Result.success(llegada("T2").copy(outcome = "applied"))
-        suspend fun enDuda() {
-            coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
-            repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1"))
-            assertTrue(repo.esOtraLlegada(llegada("T2")))
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        suspend fun alReleer(r: Reservation): Throwable? {
+            coEvery { api.releer("r1") } returns Result.success(r)
+            return repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull()
         }
 
-        enDuda()
-        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
-        repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1"))
-        assertEquals("el reintento sí la deshizo", false, repo.esOtraLlegada(llegada("T2")))
+        val otra = alReleer(llegada("T2")) as ReservationRepository.AvisoConReserva
+        assertEquals("Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala.", otra.message)
+        assertEquals("T2", otra.current?.checkedInAt)
 
-        enDuda()
-        repo.runAction("r1", ReservationAction.CHECK_IN)
-        assertEquals("esta caja acaba de marcar la nueva", false, repo.esOtraLlegada(llegada("T2")))
-
-        enDuda()
-        coEvery { api.undoCheckIn("r1", any(), any()) } returns
-            Result.failure(ReservationApiException(409, "Esta reserva ya tiene un cobro.", code = "CHECK_IN_UNDO_HAS_PAYMENT"))
-        repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T2"))
-        assertEquals("ya se pidió deshacer la nueva: es la que se está viendo", false, repo.esOtraLlegada(llegada("T2")))
-
-        enDuda()
-        ahora += 10 * 60_000
-        assertEquals("a los 10 min", false, repo.esOtraLlegada(llegada("T2")))
+        assertTrue("sigue siendo la misma", alReleer(llegada("T1")) is ReservationRepository.UnknownOutcomeException)
+        assertTrue("sí se deshizo", alReleer(reserva(ReservationStatus.CONFIRMED)) is ReservationRepository.UnknownOutcomeException)
+        assertTrue("se completó", alReleer(llegada("T2").copy(status = ReservationStatus.COMPLETED)) is ReservationRepository.UnknownOutcomeException)
     }
 
     /** Otra tablet deshizo la llegada en duda: el SERVIDOR lo dice y no marca otra; el toque siguiente ya es otra llegada. */

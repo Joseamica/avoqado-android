@@ -10,8 +10,6 @@ import com.avoqado.pos.core.data.network.SesionSinRenovar
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.ComandaPrinter
-import com.avoqado.pos.printing.data.GuardaDelPrimerByte
-import com.avoqado.pos.printing.data.PermisoParaImprimirVencido
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.PrintRoutingMapper
 import com.avoqado.pos.printing.routing.RoutableItem
@@ -29,11 +27,9 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import javax.inject.Inject
 import javax.inject.Provider
 
@@ -238,9 +234,6 @@ class ReservationDetailViewModel @Inject constructor(
         }
     }
 
-    /** La que enseña la ficha no es la llegada que se pidió deshacer sin saber si quedó, sino otra más nueva. */
-    fun esOtraLlegada(r: Reservation) = repository.esOtraLlegada(r)
-
     fun undoNoShow() {
         val r = _state.value.reservation ?: return
         if (!_state.value.canUndoNoShow) return
@@ -338,33 +331,16 @@ class ReservationDetailViewModel @Inject constructor(
 
             // «No lleva comanda»: el check-in es una venta del POS.
             val plans = PrintRoutingMapper.rutear(items, cfg, omitirSinComanda = true).plans
-            if (plans.isEmpty()) return
-            // Mientras se prepara, o espera su impresora, pueden deshacer esa llegada: ya no hay a quién atender (Codex r3 #2, r4 #3). Se
-            // pregunta justo antes del primer byte; si hay un «Deshacer» en camino se espera su respuesta, porque el SERVIDOR puede negarse.
-            var empezo = false // la que ya empezó sale completa, en todas sus estaciones
-            val guarda = GuardaDelPrimerByte { empezo || _state.value.sigueLa(reservation).also { empezo = it } }
-            while (_state.first { it.pendingAction != ReservationAction.UNDO_CHECK_IN }.sigueLa(reservation)) {
-                try {
-                    withContext(guarda) {
-                        comandaPrinter.printComandas(
-                            plans = plans,
-                            config = cfg,
-                            orderNumber = reservation.confirmationCode.takeLast(4).ifBlank { "RES" },
-                            orderType = "Reservación",
-                        )
-                    }
-                    return
-                } catch (_: PermisoParaImprimirVencido) {
-                    // Tocaron «Deshacer» mientras esperaba: no salió nada. Se vuelve a ver cómo quedó.
-                }
-            }
+            if (plans.isNotEmpty()) comandaPrinter.printComandas(
+                plans = plans,
+                config = cfg,
+                orderNumber = reservation.confirmationCode.takeLast(4).ifBlank { "RES" },
+                orderType = "Reservación",
+            )
         } catch (e: Exception) {
             Log.w(TAG, "⚠️ Check-in comanda print failed (check-in already succeeded): ${e.message}")
         }
     }
-
-    private fun ReservationDetailUiState.sigueLa(llegada: Reservation) =
-        pendingAction != ReservationAction.UNDO_CHECK_IN && reservation?.checkedInAt == llegada.checkedInAt
 
     companion object {
         private const val TAG = "ReservationDetailVM"
