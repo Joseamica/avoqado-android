@@ -26,6 +26,7 @@ import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.RoutableItem
 import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RenglonGuardado
 import com.avoqado.pos.tables.data.RondaConLlave
 import com.avoqado.pos.tables.data.TableServiceRepository
@@ -143,6 +144,9 @@ internal fun loQueSaleEnPapelAlAgregar(items: List<RoutableItem>, guardados: Lis
     val alCobrar = guardados.filter { it.sentToKitchenAt == null }.mapNotNull { it.externalId }.toSet()
     return items.filter { it.externalId !in alCobrar }
 }
+
+/** Al cobrar también se sella lo que salió en la pantalla: ése es posterior al renglón; el de agregar se tomó justo antes de guardarlo. */
+private val OrderDetailItem.selloAlAgregar: String? get() = sentToKitchenAt?.takeIf { sello -> createdAt.let { it == null || sello <= it } }
 
 // MARK: - El selector
 
@@ -285,7 +289,7 @@ class AgregarProductosViewModel @Inject constructor(
         if (desenlace != DesenlaceDelEnvio.Agregado) return
         if (sigueAqui) _agregado.value =
             Agregado(vista.id, respuesta.getOrNull()?.priceChanges?.takeIf { it.isNotEmpty() }?.let { avisoDeCambioDePrecio(it) })
-        val guardados = respuesta.getOrNull()?.items ?: leida?.items.orEmpty().map { RenglonGuardado(it.externalId, it.sentToKitchenAt) }
+        val guardados = respuesta.getOrNull()?.items ?: leida?.items.orEmpty().map { RenglonGuardado(it.externalId, it.selloAlAgregar) }
         imprimir(venue, vista, lineas, llave, guardados)
     }
 

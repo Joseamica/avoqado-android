@@ -416,12 +416,15 @@ class AgregarProductosACuentaTest {
     }
 
     @Test fun `P1 se perdio la respuesta - papel o pantalla se sabe leyendo la cuenta, no por lo que la caja recordaba`() = runTest(reloj) {
-        for ((sello, hojas) in listOf(null to 0, SELLO to 1)) {
+        // El tercero: iba a la pantalla y otra caja ya cobró; el cobro lo selló después de creado.
+        for ((sello, hojas) in listOf(null to 0, SELLO to 1, "2026-12-22T16:00:09.000Z" to 1)) {
             enviados.clear()
             contesta({ Result.failure(IOException()) })
-            alReleer { cuenta(version = 4, items = listOf(corte, conLlave(llaveDe(0)).last().copy(sentToKitchenAt = sello))) }
+            alReleer { cuenta(version = 4, items = listOf(corte, conLlave(llaveDe(0)).last().copy(sentToKitchenAt = sello, createdAt = "2026-12-22T16:00:00.040Z"))) }
             vm().conShampoo().agregar(); advanceUntilIdle()
-            verify(exactly = hojas) { comandas.despacharEnFondo("v1", any(), any(), "o1", any(), any(), any(), any()) }
+            verify(exactly = hojas) { // en total
+                comandas.despacharEnFondo("v1", any(), any(), "o1", any(), any(), any(), any())
+            }
         }
     }
 
