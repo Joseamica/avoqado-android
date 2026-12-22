@@ -81,6 +81,16 @@ class AvanceDeProductoNoCargadoRoomTest {
         assertEquals(PreparationCounts(HELD = 1), repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 1)))).single().preparation)
     }
 
+    /** Codex plan r2, D: el rechazo del primero deja al segundo colgando ([PreparationLocalLine.projected] truena); su propio rechazo tiene que entrar. */
+    @Test fun `con la cadena rota por un rechazo se sigue recibiendo lo que la corrige`() = runBlocking {
+        prende(); repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 1))))
+        assertEquals(1, persistencia.receive(libera)); assertEquals(1, persistencia.receive(empieza))
+        assertEquals(1, persistencia.receive(libera.copy(phase = "REJECTED")))
+        assertEquals(1, persistencia.receive(empieza.copy(phase = "REJECTED")))
+        val vista = repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 1)))).single()
+        assertEquals(PreparationCounts(HELD = 1), vista.preparation); assertEquals(0, vista.preparationRevision)
+    }
+
     @Test fun `la pagina del SERVIDOR que ya trae el avance no lo aplica dos veces`() = runBlocking {
         prende(); persistencia.receive(libera)
         val vista = repositorio.merge(VENUE, listOf(linea(PreparationCounts(PENDING = 1), revision = 1))).single()
