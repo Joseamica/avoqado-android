@@ -45,7 +45,7 @@ fun OpenDrawerSheet(
      * default a propósito (hz:nube0000:nadb8e1e): «Caja» no lo pasaba, compilaba igual y un corte firmó un faltante que no existía.
      */
     antes: EfectivoAntesDeAbrir?,
-    /** vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir (o se vuelve a preguntar al abrir): el botón dice «Revisando…» y no se puede tocar. */
+    /** vc-r3-final #4: todavía no se sabe lo cobrado antes de abrir: el botón dice «Revisando…» y no se puede tocar. */
     revisando: Boolean,
     // Task 16 (hz:de3ca3e4:D1): lo que cambia cuando la hoja la pide un COBRO.
     titulo: String = "Abrir caja",
@@ -53,8 +53,8 @@ fun OpenDrawerSheet(
     error: String? = null,
 ) {
     var amountText by remember { mutableStateOf("") }
-    var tocado by remember { mutableStateOf(false) }
-    val fondoCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt() // Codex 3ª: toInt() truncaba centavos al abrir
+    // null = todavía no es un importe. Función y no valor: el botón lo lee AL TOCARLO; el de cuando se pintó puede ir una cifra atrás.
+    fun fondoCents(): Int? = amountText.toDoubleOrNull()?.let { (it * 100).roundToInt() } // Codex 3ª: toInt() truncaba centavos al abrir
 
     val abriendoAhora by rememberUpdatedState(abriendo)
     AvoqadoModalBottomSheet(
@@ -110,18 +110,17 @@ fun OpenDrawerSheet(
             OutlinedTextField(
                 value = amountText,
                 onValueChange = { newValue ->
-                    // Sólo dígitos y un punto, y nada que no quepa en centavos (`fondoCents` es Int): lo que se ve es lo que se guarda.
+                    // Sólo dígitos y un punto, y nada que no quepa en centavos (son Int): lo que se ve es lo que se guarda.
                     if (newValue.matches(Regex("^\\d*\\.?\\d{0,2}$")) && (newValue.toDoubleOrNull() ?: 0.0) * 100 <= Int.MAX_VALUE) {
                         amountText = newValue
                     }
                 },
                 label = { Text(PuertaDeLaCaja.etiquetaDelFondo(antes) ?: "Monto inicial ($)") },
-                supportingText = PuertaDeLaCaja.conCuantoEmpieza(fondoCents, antes)?.let { cuenta ->
+                supportingText = PuertaDeLaCaja.conCuantoEmpieza(fondoCents() ?: 0, antes)?.let { cuenta ->
                     { Text(cuenta, style = MaterialTheme.typography.bodyMedium) }
                 },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
-                readOnly = abriendo || (tocado && revisando), // ya se tocó «Abrir caja»: lo que se ve es el fondo con que abre
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.lg),
             )
@@ -138,11 +137,8 @@ fun OpenDrawerSheet(
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
 
             Button(
-                onClick = {
-                    tocado = true
-                    onConfirm(fondoCents)
-                },
-                enabled = !abriendo && !revisando && amountText.toDoubleOrNull() != null,
+                onClick = { fondoCents()?.let(onConfirm) },
+                enabled = !abriendo && !revisando && fondoCents() != null,
                 shape = RoundedCornerShape(50),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,

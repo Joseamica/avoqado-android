@@ -84,10 +84,10 @@
 - **Caja · «Abrir caja» avisa lo que ya se cobró en efectivo antes de abrir (ANDROID y WINDOWS, tarjeta hz:nube0000:nadb8e1e).** Si hoy ya se
   cobró con la caja cerrada, la hoja dice cuánto y pide el fondo sin ese dinero, porque al abrir se suma solo: «Fondo (sin los $461.00)» y
   «Con esos $461.00, la caja empieza con $1,461.00.». Antes, quien contaba todo el cajón lo tecleaba otra vez y el corte firmaba un
-  «Faltante» que no existía. Al tocar «Abrir caja» vuelve a preguntar: si otro aparato cobró o devolvió mientras tanto, lo dice y no abre
-  hasta que se revise el fondo; si ya no hay respuesta, lo aclara una vez y deja abrir. Mientras pregunta, el botón dice «Revisando…» (4 s
-  como mucho). Sin red desde el principio se abre como siempre, sin el aviso. Un punto solo ya no abre con fondo de cero, y el campo no
-  acepta un importe que no quepa. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  «Faltante» que no existía. Mientras se cuenta el cajón, el importe se pone al día solo si otro aparato cobra o devuelve, y el aviso dice
+  hasta qué hora cuenta («de 9:11 a 16:40»). La primera vez que pregunta, el botón dice «Revisando…» (4 s como mucho). Sin red desde el
+  principio se abre como siempre, sin el aviso. Un punto solo ya no abre con fondo de cero, y el campo no acepta un importe que no quepa.
+  iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **WINDOWS · la Tienda sale con el número de versión de Android.** Si la publicación de Android tardaba más de 30 minutos, el paquete decía
   «73»; ahora la espera hasta 90.
 - **Mesas · unir dos cuentas ya no deja avisos falsos ni cobra de menos (ANDROID y WINDOWS, tarjetas hz:b7db38c8:D1 y D2).** Si la unión

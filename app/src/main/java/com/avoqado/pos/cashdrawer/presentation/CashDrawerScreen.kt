@@ -61,10 +61,10 @@ import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.ManagerOverrideSheet
 import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,7 +82,6 @@ import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerStatus
 import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
-import com.avoqado.pos.cashdrawer.domain.PuertaDeLaCaja
 import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
@@ -472,47 +471,33 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
 
 /**
  * «Abrir caja» desde la pantalla Caja, la misma pieza en tableta y teléfono (hz:nube0000:nadb8e1e): le pregunta al SERVIDOR lo ya cobrado
- * en efectivo con la caja cerrada (4 s como mucho; mientras, el botón dice «Revisando…») y otra vez al tocar «Abrir caja», porque contar el
- * cajón tarda. Si cambió, lo dice y no abre hasta que la cajera lo revise ([PuertaDeLaCaja.revisarAlAbrir]).
+ * en efectivo con la caja cerrada (4 s como mucho; mientras, el botón dice «Revisando…»). Contar el cajón tarda y otro aparato puede cobrar:
+ * con la hoja abierta el importe se pone al día solo, y la línea dice hasta qué hora cuenta. Tocar «Abrir caja» no pregunta ni espera nada.
  */
 @Composable
 private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> Unit) {
-    val scope = rememberCoroutineScope()
-    var antes by remember { mutableStateOf<EfectivoAntesDeAbrir?>(null) }
-    var aviso by remember { mutableStateOf<String?>(null) }
     var revisando by remember { mutableStateOf(true) }
-    // El tope es de la pantalla, no sólo de la red: aunque la consulta no termine, nadie se queda sin poder abrir. Corre en Default para no
-    // depender de los hilos de la red, que un SERVIDOR colgado puede tener ocupados.
-    suspend fun preguntar(): EfectivoAntesDeAbrir? {
-        val consulta = scope.async { viewModel.efectivoAntesDeAbrir() }
-        return withContext(Dispatchers.Default) { withTimeoutOrNull(TOPE_ANTES_DE_ABRIR_S * 1_000) { consulta.await() } }
-            .also { consulta.cancel() }
-    }
     LaunchedEffect(Unit) {
-        antes = preguntar()
+        // De la pantalla y con el reloj de verdad, no sólo de la red: aunque la consulta no termine, nadie se queda sin poder abrir.
+        withContext(Dispatchers.Default) { delay(TOPE_ANTES_DE_ABRIR_S * 1_000) }
         revisando = false
+    }
+    val antes by produceState<EfectivoAntesDeAbrir?>(initialValue = null) {
+        // ponytail: sigue aunque la app quede en segundo plano con la hoja abierta (una lectura chica cada 5 s); `repeatOnLifecycle` si pesa.
+        while (true) coroutineScope {
+            launch { delay(5_000) } // 5 s desde que EMPIEZA la consulta: con la red lenta el importe no envejece de más
+            viewModel.efectivoAntesDeAbrir()?.let { value = it } // sin respuesta se queda lo último que dijo, con su hora
+            revisando = false
+        }
     }
     OpenDrawerSheet(
         onConfirm = { fondoCents ->
-            if (!revisando) {
-                revisando = true
-                scope.launch {
-                    val cambio = PuertaDeLaCaja.revisarAlAbrir(antes, preguntar())
-                    if (cambio == null) {
-                        viewModel.openSession(fondoCents)
-                        onCerrar()
-                    } else {
-                        antes = cambio.first
-                        aviso = cambio.second
-                        revisando = false
-                    }
-                }
-            }
+            viewModel.openSession(fondoCents)
+            onCerrar()
         },
         onDismiss = onCerrar,
         antes = antes,
         revisando = revisando,
-        error = aviso,
     )
 }
 

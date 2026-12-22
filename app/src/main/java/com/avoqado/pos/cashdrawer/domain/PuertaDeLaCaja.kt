@@ -74,27 +74,15 @@ object PuertaDeLaCaja {
 
     // MARK: - La línea «antes de abrir» de la hoja
 
-    /** La línea de la hoja, o null si no hay nada cobrado antes de abrir. La hora, en la zona del negocio (no la del aparato). */
+    /**
+     * La línea de la hoja, o null si no hay nada cobrado antes de abrir. Dice de qué hora a qué hora cuenta, en la zona del negocio (no la del
+     * aparato): lo que se cobre después de esa hora todavía no está en la cifra (hz:nube0000:nadb8e1e).
+     */
     fun lineaAntesDeAbrir(antes: EfectivoAntesDeAbrir?, zona: ZoneId = VenueTimeZone.zoneId()): String? {
         if (antes == null || antes.cents <= 0) return null
         val monto = formatMoneyFromCents(antes.cents)
-        val hora = horaCorta(antes.desdeMillis, zona)
-        val linea = "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir (desde las $hora). Se suman solos: cuenta el fondo sin esos $monto."
-        return if (antes.alDia) linea else "$linea No se pudo volver a revisar. Si otro aparato acaba de cobrar o devolver en efectivo, este importe pudo cambiar; si está bien, toca «Abrir caja» otra vez."
-    }
-
-    /**
-     * Al tocar «Abrir caja» se le vuelve a preguntar al SERVIDOR, porque contar el cajón tarda y otro aparato pudo cobrar o devolver
-     * (hz:nube0000:nadb8e1e). null = se abre. Si no, lo que la hoja enseña ANTES de abrir, con su aviso: el importe nuevo, o el mismo sin
-     * poder confirmarlo (sin respuesta y con un importe a la vista se avisa UNA vez; sin importe se abre, como siempre sin red).
-     */
-    fun revisarAlAbrir(visto: EfectivoAntesDeAbrir?, ahora: EfectivoAntesDeAbrir?): Pair<EfectivoAntesDeAbrir, String?>? {
-        val vistos = (visto?.cents ?: 0).coerceAtLeast(0)
-        return when {
-            ahora == null -> visto?.takeIf { vistos > 0 && it.alDia }?.let { it.copy(alDia = false) to null }
-            ahora.cents.coerceAtLeast(0) == vistos -> null
-            else -> ahora to "Lo cobrado antes de abrir cambió. Revisa el fondo y toca «Abrir caja» otra vez."
-        }
+        val horas = "de ${horaCorta(antes.desdeMillis, zona)} a ${horaCorta(antes.hastaMillis, zona)}"
+        return "Hoy ya se cobraron $monto en efectivo en esta caja antes de abrir ($horas). Se suman solos: cuenta el fondo sin esos $monto."
     }
 
     /** El nombre del campo del fondo: «Fondo (sin los $X)» si hay algo antes de abrir; si no, null (la hoja deja el suyo). */
@@ -122,6 +110,6 @@ object PuertaDeLaCaja {
 data class EfectivoAntesDeAbrir(
     val cents: Int,
     val desdeMillis: Long,
-    /** false = al tocar «Abrir caja» el SERVIDOR ya no contestó: es lo último que dijo, y la línea lo aclara. */
-    val alDia: Boolean = true,
+    /** Cuándo se le preguntó, con la hora de este aparato. Sin default: sin esta hora, un importe viejo se lee como si fuera de ahora. */
+    val hastaMillis: Long,
 )

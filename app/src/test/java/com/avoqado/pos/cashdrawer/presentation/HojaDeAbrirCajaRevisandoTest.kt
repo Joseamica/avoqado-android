@@ -28,7 +28,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class HojaDeAbrirCajaRevisandoTest {
 
-    private val antes = EfectivoAntesDeAbrir(32_600, 1_796_483_460_000L)
+    private val antes = EfectivoAntesDeAbrir(32_600, 1_796_483_460_000L, 1_796_485_200_000L)
 
     private fun puerta(respuesta: suspend () -> EfectivoAntesDeAbrir?) = mockk<PuertaDelCobro>().also { p ->
         coEvery { p.revisar() } returns PuertaDelCobro.Revision("PRINCIPAL", DecisionDeCaja.PedirAbrir("Caja principal"))
@@ -109,30 +109,5 @@ class HojaDeAbrirCajaRevisandoTest {
         assertTrue((hoja.estado.value as HojaDeAbrirCaja.Estado.Pidiendo).revisando)
         advanceTimeBy(2)
         assertFalse((hoja.estado.value as HojaDeAbrirCaja.Estado.Pidiendo).revisando)
-    }
-
-    /** hz:nube0000:nadb8e1e: la hoja del cobro también vuelve a preguntar al abrir: con un importe viejo el corte firmaba un faltante falso. */
-    @Test
-    fun `si lo cobrado antes cambio mientras contaba lo dice y no abre`() = runTest {
-        var dice = antes
-        val puerta = puerta { dice }
-        val hoja = HojaDeAbrirCaja(puerta, this)
-        var siguio = 0
-        hoja.revisar("apertura-1") { siguio++ }
-        advanceUntilIdle()
-
-        dice = antes.copy(cents = 40_000)
-        hoja.abrir(50_000)
-        advanceUntilIdle()
-        val lista = hoja.estado.value as HojaDeAbrirCaja.Estado.Pidiendo
-        assertEquals(dice, lista.antes)
-        assertEquals("Lo cobrado antes de abrir cambió. Revisa el fondo y toca «Abrir caja» otra vez.", lista.error)
-        assertFalse(lista.abriendo)
-        coVerify(exactly = 0) { puerta.abrir(any()) }
-
-        hoja.abrir(42_600)
-        advanceUntilIdle()
-        coVerify(exactly = 1) { puerta.abrir(42_600) }
-        assertEquals("la venta sigue sola", 1, siguio)
     }
 }

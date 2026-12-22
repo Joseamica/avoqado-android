@@ -1328,18 +1328,22 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: SÓLO lo que diga el SERVIDOR
      * (`/current.efectivoAntesDeAbrir`, con un tope corto). La app no suma lo de su cola (vc-r4 #4, founder: opción C): eso lo suma el
-     * SERVIDOR cuando le llega. null = no contestó, o la caja anterior de este aparato sigue sin subir; con `cents` 0, contestó
-     * que nada. En los dos la hoja va sin línea. Nunca lanza.
+     * SERVIDOR cuando le llega. null = no contestó, o la caja anterior de este aparato todavía va a subir; con `cents` 0, contestó
+     * que nada. Nunca lanza, y corre en IO: ni la red ni el candado de la cola detienen la pantalla.
      * [guardarFoto] = la hoja del cobro, que con esa foto vuelve a preguntarle a la puerta; la de «Caja» no la usa y no espera al disco.
      */
-    suspend fun efectivoAntesDeAbrir(guardarFoto: Boolean = true): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? = runCatching {
-        val sucursal = venueId
-        if (sucursal.isBlank() || enNinguna()) return@runCatching null
-        // Se mira ANTES de preguntar: si la apertura o el cierre anterior de este aparato sigue en la cola, el SERVIDOR contesta con el efectivo
-        // de ESA caja como si nadie la hubiera abierto, y restarlo deja un sobrante falso (hz:nube0000:nadb8e1e, r4 #1).
-        val cajaSinSubir = pendientesDe(sucursal).any { (it.kind == "OPEN" || it.kind == "CLOSE") && it.rechazadaEn == null }
-        leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto).takeUnless { cajaSinSubir }
-    }.getOrNull()
+    suspend fun efectivoAntesDeAbrir(guardarFoto: Boolean = true): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val sucursal = venueId
+                if (sucursal.isBlank() || enNinguna()) return@runCatching null
+                // Se mira ANTES de preguntar: si la apertura o el cierre anterior de este aparato todavía va a subir, el SERVIDOR contesta con el
+                // efectivo de ESA caja como si nadie la hubiera abierto, y restarlo deja un sobrante falso (hz:nube0000:nadb8e1e, r4 #1). Lo que
+                // se quedó detrás de una apertura rechazada no cuenta: no va a subir, y esconder por eso lo de hoy es un faltante falso (r5 #1).
+                val anterior = pendientesDe(sucursal).filter { it.kind == "OPEN" || it.kind == "CLOSE" }
+                leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto).takeIf { contarSinSubir(anterior) == 0 }
+            }.getOrNull()
+        }
 
     /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?». null = no contestó a tiempo; `cents` 0 = nada. */
     private suspend fun leerAntesDeAbrir(
@@ -1351,21 +1355,20 @@ class CashDrawerRepository @Inject constructor(
             .url("${baseUrlDe(sucursal)}/current".toHttpUrl().newBuilder().addQueryParameter("caja", caja).build())
             .get()
             .build()
+        val hasta = reloj()
         // 🔴 `leerCancelable` y no `execute()` (hz:nube0000:nadb8e1e): renovar la sesión corre DENTRO de la llamada, hasta 15 s, y el tope de la
-        // llamada no la corta: la hoja se quedaba en «Revisando…» y nadie podía abrir la caja. El plazo corre en IO, con el reloj de verdad.
-        val (code, body) = withContext(Dispatchers.IO) {
-            withTimeoutOrNull(TimeUnit.SECONDS.toMillis(TOPE_ANTES_DE_ABRIR_S)) { client.leerCancelable(request) }
-        } ?: return null
+        // llamada no la corta: la hoja se quedaba en «Revisando…» y nadie podía abrir la caja.
+        val (code, body) = withTimeoutOrNull(TimeUnit.SECONDS.toMillis(TOPE_ANTES_DE_ABRIR_S)) { client.leerCancelable(request) } ?: return null
         if (code !in 200..299 || body.isBlank()) return null
         val raiz = json.parseToJsonElement(body).jsonObject
         // Salida A (r2 #3): este `/current` también trae la foto; aplicarla deja que la hoja vuelva a preguntarle a la puerta y se cierre
         // sola si otra caja ya abrió la gaveta. Sólo la foto: Room no se toca aquí.
         if (guardarFoto) guardarFotoDe(raiz, sucursal, OrigenDeLaFoto.ACTUAL)
-        val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(0, 0)
+        val antes = raiz["efectivoAntesDeAbrir"] as? JsonObject ?: return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(0, hasta, hasta)
         val cents = antes["cents"]?.jsonPrimitive?.doubleOrNull?.roundToInt() ?: return null
         val desde = antes["desde"]?.jsonPrimitive?.content?.let { runCatching { java.time.Instant.parse(it).toEpochMilli() }.getOrNull() }
             ?: return null
-        return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde)
+        return com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir(cents, desde, hasta)
     }
 
     // MARK: - Tender breakdown (corte de caja — all payment methods, not just cash)
