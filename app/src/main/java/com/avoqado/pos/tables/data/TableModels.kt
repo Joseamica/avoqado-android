@@ -290,6 +290,17 @@ data class AddOrderItemRequest(
      * deduplica la ronda por `(orderId, externalId)` y arma UNA comanda con folio `round:<roundKey>`.
      */
     val externalId: String? = null,
+    /**
+     * «Se cobra el precio que vio el cliente» (hz:nube0000:na04be1d): lo que mostró la tableta en un renglón del CATÁLOGO (el producto
+     * y cada extra, `{ modifierId: centavos }`) y la hora de ese catálogo. El SERVIDOR cobra el más bajo entre eso y lo de hoy. Null =
+     * no viaja (importe libre, combo, renglón viejo): igual que [modifierNotes], tampoco por Retrofit.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedUnitPrice: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedModifierPrices: Map<String, Int>? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val catalogAt: String? = null,
 )
 
 @Serializable
@@ -299,7 +310,13 @@ data class AddItemsRequest(val items: List<AddOrderItemRequest>, val version: In
 data class AddItemsResponse(val success: Boolean = true, val data: UpdatedOrder? = null)
 
 @Serializable
-data class UpdatedOrder(val id: String, val version: Int = 1, val total: Double? = null)
+data class UpdatedOrder(
+    val id: String,
+    val version: Int = 1,
+    val total: Double? = null,
+    /** Lo que el SERVIDOR cobró distinto de lo que mostró la tableta. Vacía = todo al precio mostrado (o un servidor viejo). */
+    val priceChanges: List<com.avoqado.pos.pos.data.model.CambioDePrecio> = emptyList(),
+)
 
 /** POST /mobile/venues/:id/orders/:orderId/pay body (existing endpoint). */
 @Serializable

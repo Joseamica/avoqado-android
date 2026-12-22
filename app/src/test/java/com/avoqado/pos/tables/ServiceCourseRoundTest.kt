@@ -1,6 +1,5 @@
 package com.avoqado.pos.tables
 
-import com.avoqado.pos.tables.data.categoriaDelCatalogo
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
@@ -152,7 +151,7 @@ class ServiceCourseRoundTest {
                 category = com.avoqado.pos.pos.data.model.ProductCategory(id = "panaderia", name = "Panadería")),
         )
         val copies = com.avoqado.pos.tables.data.buildRepeatedTableLines(listOf(cafe, pan)) { id ->
-            catalogo.firstOrNull { it.id == id }?.let { categoriaDelCatalogo(it) }
+            catalogo.firstOrNull { it.id == id }
         }
         assertEquals(listOf("barra", "panaderia"), copies.map { it.categoryId })
     }
