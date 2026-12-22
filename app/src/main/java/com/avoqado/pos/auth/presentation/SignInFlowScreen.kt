@@ -208,12 +208,7 @@ internal fun ElegirSucursal(
             .filter { sinAcentos(it.name).contains(sinAcentos(busqueda.trim())) }
     }
     Column(Modifier.fillMaxSize().padding(horizontal = 40.dp).imePadding()) {
-        // Fijo arriba: con la lista ya desplazada, el aviso se tiene que ver igual.
-        if (aviso != null) {
-            Spacer(Modifier.height(AvoqadoTheme.spacing.md))
-            AuthErrorCard(errorMessage = aviso)
-        }
-        LazyColumn(Modifier.weight(1f).testTag("elegir-sucursal")) {
+        LazyColumn(Modifier.weight(1f, fill = false).testTag("elegir-sucursal")) {
             item {
                 Text(
                     text = "¿A qué sucursal vas a entrar?",
@@ -250,6 +245,13 @@ internal fun ElegirSucursal(
             if (visibles.isEmpty()) {
                 item { Text("Ninguna sucursal tiene ese nombre.", style = MaterialTheme.typography.bodyMedium) }
             }
+        }
+        // Debajo y no arriba: arriba bajaba la lista un renglón, y quien volvía a tocar en el mismo punto entraba a la sucursal de al lado
+        // (visto en la tablet, 22-dic). Va fuera de la lista para que se vea aunque esté desplazada.
+        if (aviso != null) {
+            Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+            AuthErrorCard(errorMessage = aviso)
+            Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         }
     }
 }

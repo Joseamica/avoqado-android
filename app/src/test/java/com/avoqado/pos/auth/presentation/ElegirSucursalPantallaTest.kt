@@ -50,6 +50,25 @@ class ElegirSucursalPantallaTest {
         assertEquals(listOf("n"), tocadas)
     }
 
+    /** El aviso pide volver a tocar: si la lista se moviera al salir, el mismo punto caería en la sucursal de al lado. */
+    @Test
+    fun `al salir el aviso ningun renglon se mueve, con dos o con sesenta`() {
+        var sucursales by mutableStateOf(listOf(sucursal("n", "Norte"), sucursal("c", "Centro")))
+        var aviso by mutableStateOf<String?>(null)
+        rule.setContent { ElegirSucursal(sucursales, null, aviso) {} }
+        val dosAntes = rule.onNodeWithText("Centro").fetchSemanticsNode().boundsInRoot
+        aviso = AuthRepository.SIN_CONEXION_PARA_LA_SUCURSAL
+        assertEquals(dosAntes, rule.onNodeWithText("Centro").fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithText(AuthRepository.SIN_CONEXION_PARA_LA_SUCURSAL).assertIsDisplayed()
+
+        aviso = null
+        sucursales = (1..60).map { sucursal("v$it", "Sucursal %02d".format(it)) }
+        rule.onNodeWithTag("elegir-sucursal").performScrollToNode(hasText("Sucursal 30"))
+        val sesentaAntes = rule.onNodeWithText("Sucursal 30").fetchSemanticsNode().positionInRoot
+        aviso = AuthRepository.SIN_CONEXION_PARA_LA_SUCURSAL
+        assertEquals(sesentaAntes, rule.onNodeWithText("Sucursal 30").fetchSemanticsNode().positionInRoot)
+    }
+
     @Test
     fun `con sesenta llega a la ultima, busca sin acentos y el aviso se ve aunque la lista este abajo`() {
         val sesenta = listOf(sucursal("s", "Zócalo")) + (1..59).map { sucursal("v$it", "Sucursal %02d".format(it)) }
