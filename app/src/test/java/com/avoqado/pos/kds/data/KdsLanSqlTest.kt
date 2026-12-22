@@ -110,6 +110,9 @@ class KdsLanSqlTest {
         }
         assertEquals(listOf(listOf("round:r2:st_cocina|oi_2", "st_barra", 2L, 77L), listOf("round:r3:st_cocina|oi_3", "st_barra", 3L, null)), filas)
         assertEquals("la recibida sigue en la tabla", 3, folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-1").size)
+        fun enLaPantallaDe(estacion: String, venue: String = "venue-1") = folios(KdsLanSql.EN_LA_PANTALLA_DE, "venueId" to venue, "stationId" to estacion)
+        assertEquals(listOf("round:r1:st_cocina"), enLaPantallaDe("st_barra"))
+        assertEquals(emptyList<String>(), enLaPantallaDe("st_cocina") + enLaPantallaDe("st_barra", venue = "venue-2"))
     }
 
     /** hz:74e85c6b:D2: descartar una ronda se lleva todas sus copias y ninguna otra: ni la de una llave que empieza igual, ni otra sucursal. */
@@ -121,6 +124,15 @@ class KdsLanSqlTest {
         assertEquals(setOf("round:r10:st_cocina", "round:R1:st_cocina", "sale:r1:st_cocina"),
             folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-1").toSet())
         assertEquals(1, folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-2").size)
+    }
+
+    /** Codex código r3 #3: su pantalla ya la tiene y se le debe una hoja que sobra. Es la única prueba: no se va con la ronda. */
+    @Test
+    fun `P1 borrar de la ronda deja la que su pantalla ya recibio`() {
+        entrega("round:r1:st_cocina", renglones = "oi_1"); entrega("round:r1:st_barra", renglones = "oi_2")
+        actualizar(KdsLanSql.YA_EN_SU_PANTALLA, "entregaId" to "round:r1:st_barra|oi_2")
+        assertEquals(1, actualizar(KdsLanSql.BORRAR_DE_LA_RONDA, "venueId" to "venue-1", "prefijo" to "round:r1:"))
+        assertEquals(listOf("round:r1:st_barra"), folios(KdsLanSql.ENTREGAS_DEL_VENUE, "venueId" to "venue-1"))
     }
 
     /** N2: el despacho vivo SUELTA la fila cuyo papel no salió; el reloj del replay la toma sin esperar a reabrir. */

@@ -23,6 +23,7 @@ import com.avoqado.pos.printing.data.ReintentoDeComanda
 import com.avoqado.pos.printing.data.ReporteDeComandas
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.data.model.KitchenItem
+import com.avoqado.pos.printing.data.respaldoQueSobra
 import com.avoqado.pos.printing.data.model.KitchenTicketData
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
@@ -1834,8 +1835,8 @@ class ComandaDispatcherTest {
         /** La primera pasada tras reiniciar: las filas que encuentra son del proceso anterior, también las que nadie soltó. */
         suspend fun ticAlReabrir() = tic(arranqueDelProceso = Long.MAX_VALUE)
 
-        /** Nadie espera nada: a lo más queda la prueba de que su pantalla ya la tiene, que dura lo mismo que su hoja en la libreta (8 h). */
-        fun soloQuedanPruebas(): Boolean = tabla.filas.values.all { it.enSuPantalla }
+        /** Nadie espera nada: de cada fila sólo queda la prueba de que su pantalla ya la tiene y su hoja sobra (dura lo que la hoja en la libreta, 8 h). */
+        fun pruebas(): List<String> = tabla.filas.values.onEach { assertNotNull(it.entregaId, it.respaldoQueSobra()) }.map { it.stationId }
 
         /** ¿Cada fila de la tabla conserva su papel? */
         fun filasConPapel(): List<Boolean> = tabla.filas.values.sortedBy { it.entregaId }.map { f ->
@@ -1948,7 +1949,7 @@ class ComandaDispatcherTest {
 
             assertEquals("mientras=$mientrasSaleLaOtra", listOf("st_postres" to false), cocina.hojas)
             assertEquals("mientras=$mientrasSaleLaOtra", emptyList<EstadoDeComanda.NoSalio>(), cocina.libreta.pendientes.value)
-            assertTrue("Barra la tiene en su pantalla y Postres en papel", cocina.soloQuedanPruebas())
+            assertEquals("Barra la tiene en su pantalla y Postres en papel", listOf("st_barra"), cocina.pruebas())
         }
     }
 
@@ -1967,7 +1968,7 @@ class ComandaDispatcherTest {
         cocina.tabla.fallaDelVenue = false
         assertEquals(EstadoDeComanda.Salio, cocina.laLibretaImprime())
         assertEquals("la de Barra ya no hacía falta", listOf("st_postres" to false), cocina.hojas)
-        assertTrue(cocina.soloQuedanPruebas())
+        assertEquals(listOf("st_barra"), cocina.pruebas())
     }
 
     /** En vivo, la duda se resuelve imprimiendo: nadie la ha intentado todavía. */
@@ -2005,7 +2006,7 @@ class ComandaDispatcherTest {
 
             assertEquals("en cuanto la tiene su pantalla se deja de insistir", 3, esperas)
             assertEquals(emptyList<Pair<String?, Boolean>>(), cocina.hojas)
-            assertTrue("no queda nada pendiente", cocina.soloQuedanPruebas())
+            assertEquals("no queda nada pendiente", listOf("st_barra"), cocina.pruebas())
         }
         coVerify(exactly = 0) { cola.enqueue(any(), any(), any(), any(), any()) }
     }

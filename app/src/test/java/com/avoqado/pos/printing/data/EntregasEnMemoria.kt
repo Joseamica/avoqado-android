@@ -37,7 +37,7 @@ internal class EntregasEnMemoria : EntregasKdsPendientesDao {
 
     override suspend fun borrarDeLaRonda(venueId: String, prefijo: String): Int {
         currentCoroutineContext().ensureActive()
-        return filas.values.filter { it.venueId == venueId && it.sourceKey.startsWith(prefijo) }.count { filas.remove(it.entregaId) != null }
+        return filas.values.filter { it.venueId == venueId && it.sourceKey.startsWith(prefijo) && it.mensajeJson.isNotEmpty() }.count { filas.remove(it.entregaId) != null }
     }
 
     override suspend fun soltar(entregaId: String, ahora: Long): Int = cambiar(entregaId) { it.copy(soltadaEnMillis = ahora) }
@@ -50,6 +50,9 @@ internal class EntregasEnMemoria : EntregasKdsPendientesDao {
     }
 
     override suspend fun yaEnSuPantalla(entregaId: String): Int = cambiar(entregaId) { it.copy(mensajeJson = "") }
+
+    override suspend fun enLaPantallaDe(venueId: String, stationId: String) =
+        delVenue(venueId).filter { it.stationId == stationId && it.mensajeJson.isEmpty() }
 
     private suspend fun cambiar(entregaId: String, como: (EntregaKdsPendienteEntity) -> EntregaKdsPendienteEntity): Int {
         currentCoroutineContext().ensureActive()

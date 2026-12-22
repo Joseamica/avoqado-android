@@ -109,9 +109,12 @@ internal object KdsLanSql {
     const val SOLTAR_CON_TRABAJO: String =
         "UPDATE entregas_kds_pendientes SET trabajoJson = :trabajoJson, soltadaEnMillis = :ahora WHERE entregaId = :entregaId"
 
-    /** hz:74e85c6b:D2: todas las copias de una ronda (`round:<id>:` + su estación). Por prefijo exacto: `LIKE` no distingue mayúsculas. */
+    /**
+     * hz:74e85c6b:D2: las copias de una ronda (`round:<id>:` + su estación) que su pantalla no ha recibido. La que ya recibió es la prueba de que
+     * su hoja sobra: ésa se queda (Codex código r3 #3). Por prefijo exacto: `LIKE` no distingue mayúsculas.
+     */
     const val BORRAR_DE_LA_RONDA: String =
-        "DELETE FROM entregas_kds_pendientes WHERE venueId = :venueId AND substr(sourceKey, 1, length(:prefijo)) = :prefijo"
+        "DELETE FROM entregas_kds_pendientes WHERE venueId = :venueId AND substr(sourceKey, 1, length(:prefijo)) = :prefijo AND mensajeJson != ''"
 
     /** hz:74e85c6b:D2: las que su pantalla no ha recibido. */
     const val POR_ENTREGAR: String =
@@ -120,6 +123,10 @@ internal object KdsLanSql {
 
     /** hz:74e85c6b:D2: la recibió, y su hoja se sigue debiendo ([enSuPantalla]). */
     const val YA_EN_SU_PANTALLA: String = "UPDATE entregas_kds_pendientes SET mensajeJson = '' WHERE entregaId = :entregaId"
+
+    /** hz:74e85c6b:D2: ésas, de una estación. Se consulta antes de cada hoja de respaldo: sin leer todo lo pendiente de la sucursal. */
+    const val EN_LA_PANTALLA_DE: String =
+        "SELECT * FROM entregas_kds_pendientes WHERE venueId = :venueId AND stationId = :stationId AND mensajeJson = ''"
 
     const val TICKET_POR_FOLIO: String = "SELECT * FROM kds_tickets_locales WHERE sourceKey = :sourceKey"
 
@@ -190,6 +197,9 @@ interface EntregasKdsPendientesDao {
 
     @Query(KdsLanSql.YA_EN_SU_PANTALLA)
     suspend fun yaEnSuPantalla(entregaId: String): Int
+
+    @Query(KdsLanSql.EN_LA_PANTALLA_DE)
+    suspend fun enLaPantallaDe(venueId: String, stationId: String): List<EntregaKdsPendienteEntity>
 
     @Query(KdsLanSql.BORRAR_ENTREGA)
     suspend fun borrar(entregaId: String): Int

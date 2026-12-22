@@ -184,13 +184,13 @@ class ReplayDeEntregasKds @Inject constructor(
             dao.borrar(fila.entregaId)
             return
         }
+        if (fila.respaldoQueSobra() != null) return
         val guardado = fila.trabajo()
         if (guardado == null || !fila.enSuPantalla && KdsLanProtocol.decodeComanda(fila.mensajeJson) == null) {
             Log.w(TAG, "Entrega ilegible ${fila.entregaId}: se descarta")
             dao.borrar(fila.entregaId)
             return
         }
-        if (fila.respaldoQueSobra() != null) return
         if (fila.entregaId in yaSalieron) {
             dao.papelDecidido(fila, guardado, salio = true) // si vuelve a tronar, se queda en el conjunto y el siguiente tic insiste
             yaSalieron.remove(fila.entregaId)

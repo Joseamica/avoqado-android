@@ -125,7 +125,7 @@ class EntregaPorWifi @Inject constructor(
                     ),
                 )
                 // Y otra vez DESPUÉS de escribir: la pudieron descartar en medio. Lo que se descarte de aquí en adelante la encuentra y la borra.
-                if (syncOutbox?.seDioPorResuelta(e.mensaje.sourceKey) == true) dao.borrar(id) else enDisco += id
+                if (syncOutbox?.seDioPorResuelta(e.mensaje.sourceKey) == true) dao.borrarDeLaRonda(e.mensaje.venueId, e.mensaje.sourceKey) else enDisco += id
             }
         }
         return enDisco
@@ -247,9 +247,10 @@ class EntregaPorWifi @Inject constructor(
      * leer: no se sabe. Quién pregunta y cuándo: [ReintentoDeComanda.insistir].
      */
     suspend fun yaEnSuPantalla(venueId: String, orderNumber: String, plan: TicketPlan): Boolean? {
+        val estacion = plan.stationId ?: return false
         var recibidos: Set<String>? = null
         sinTumbar("No se pudo leer qué tiene ya la pantalla de $orderNumber") {
-            recibidos = dao.delVenue(venueId).filter { it.stationId == plan.stationId }.mapNotNull { it.respaldoQueSobra() }
+            recibidos = dao.enLaPantallaDe(venueId, estacion).mapNotNull { it.respaldoQueSobra() }
                 .filter { it.orderNumber == orderNumber }.flatMap { it.planes }.flatMap { p -> p.lines.flatMap { it.orderItemIds } }.toSet()
         }
         val ids = plan.lines.flatMap { it.orderItemIds }

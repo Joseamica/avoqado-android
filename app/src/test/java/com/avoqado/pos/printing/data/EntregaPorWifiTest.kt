@@ -340,10 +340,12 @@ class EntregaPorWifiTest {
     /** hz:74e85c6b:D2: la hoja de respaldo que se va a imprimir sobra si su pantalla ya recibió TODOS sus renglones, de esa misma orden. */
     @Test
     fun `P1 yaEnSuPantalla solo si su pantalla recibio todos los renglones de esa hoja`() = runTest {
-        coEvery { dao.delVenue("venue-1") } returns listOf(
+        val tabla = EntregasEnMemoria()
+        listOf(
             filaDe(hoja("st_barra", "oi_1"), ""), filaDe(hoja("st_barra", "oi_2"), ""), filaDe(hoja("st_barra", "oi_3"), "{}"), filaDe(hoja("st_postres", "oi_4"), ""),
             filaDe(hoja("st_mixta", "oi_5"), ""),
-        )
+        ).forEach { tabla.guardar(it) }
+        val entrega = EntregaPorWifi(transporte, tabla, cliente)
         suspend fun ya(plan: TicketPlan, orden: String = "1234") = entrega.yaEnSuPantalla("venue-1", orden, plan)
 
         assertEquals(true, ya(hoja("st_barra", "oi_1", "oi_2")))
@@ -352,7 +354,7 @@ class EntregaPorWifiTest {
         assertEquals("es de otra orden", false, ya(hoja("st_barra", "oi_1"), orden = "9999"))
         assertEquals("su hoja no era de respaldo: se debe aunque su pantalla la tenga", false, ya(hoja("st_mixta", "oi_5")))
         assertEquals("sin renglones no hay con qué comparar", false, ya(hoja("st_barra")))
-        coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
+        tabla.fallaDelVenue = true
         assertEquals("sin poder leer no se sabe", null, ya(hoja("st_barra", "oi_1")))
     }
 
@@ -381,7 +383,7 @@ class EntregaPorWifiTest {
 
         every { cola.seDioPorResuelta(any()) } returnsMany listOf(false, true)
         assertEquals(emptySet<String>(), conCola.guardar(listOf(EntregaKds(mensaje("st_barra"), trabajo))))
-        coVerifyOrder { dao.guardar(any()); dao.borrar("sale:ext-1:st_barra|") }
+        coVerifyOrder { dao.guardar(any()); dao.borrarDeLaRonda("venue-1", "sale:ext-1:st_barra") } // la que su pantalla ya tenga se queda
     }
 
     /** Codex código r1 #9: una de un solo «Listo» no se parte. Si no cabe en una línea ninguna pantalla la va a recibir, y nadie lo promete. */

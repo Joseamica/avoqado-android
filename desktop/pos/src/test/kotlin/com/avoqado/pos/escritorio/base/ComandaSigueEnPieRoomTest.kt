@@ -14,6 +14,7 @@ import com.avoqado.pos.printing.data.EntregaPorWifi
 import com.avoqado.pos.printing.data.TrabajoPendiente
 import com.avoqado.pos.printing.routing.ConsolidatedLine
 import com.avoqado.pos.printing.routing.PrintConfig
+import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import java.nio.file.Files
@@ -130,18 +131,44 @@ class ComandaSigueEnPieRoomTest {
         assertTrue(base.syncIntentDao().rejectedIntents(V).isEmpty())
     }
 
+    private val entrega = inyector.getInstance(EntregaPorWifi::class.java)
+    private val plan = TicketPlan("s", false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, listOf("oi"))))
+    private suspend fun guarda(vararg rondas: String) = entrega.guardar(rondas.map { EntregaKds(comanda(ronda = it), TrabajoPendiente(planes = listOf(plan),
+        config = PrintConfig(stations = listOf(StationInfo(id = "s", name = "Barra", hasKitchenDisplay = true))), orderNumber = "24", orderType = "Mesa 3",
+        serverName = null, comboNames = emptyMap(), venueId = V, orderId = "A")) })
+
+    // Codex código r3 #3: la cocina ya la tiene en su pantalla y la libreta todavía debe la hoja de respaldo. Sin esa prueba, la hoja saldría.
+    @Test fun `P1 descartar una ronda no borra la prueba de que su pantalla ya la tiene`() = runBlocking {
+        ronda(SyncIntentEntity.STATUS_REJECTED); guarda("r1", "r2")
+        assertEquals(false, entrega.yaEnSuPantalla(V, "24", plan))
+        base.entregasKdsPendientesDao().yaEnSuPantalla("round:r1:s|")
+        cola.dismissRejected(V, "r1")
+        assertEquals(emptySet(), guarda("r1"), "su despacho sigue vivo")
+        assertEquals(true, entrega.yaEnSuPantalla(V, "24", plan))
+    }
+
     // Codex código r1 #3: el despacho de esa ronda sigue vivo y guarda (otra vez) su copia cuando ya la descartaron.
     @Test fun `P1 una copia que se guarda despues de descartar su ronda no se queda`() = runBlocking {
-        val entrega = inyector.getInstance(EntregaPorWifi::class.java)
-        val plan = TicketPlan("s", false, listOf(ConsolidatedLine("Café", 1, emptyList(), null, listOf("oi"))))
-        suspend fun guarda(vararg rondas: String) = entrega.guardar(rondas.map { EntregaKds(comanda(ronda = it), TrabajoPendiente(planes = listOf(plan),
-            config = PrintConfig(), orderNumber = "24", orderType = "Mesa 3", serverName = null, comboNames = emptyMap(), venueId = V, orderId = "A")) })
         ronda(SyncIntentEntity.STATUS_REJECTED)
         assertEquals(setOf("round:r1:s|"), guarda("r1"))
         cola.dismissRejected(V, "r1")
 
         assertEquals(setOf("round:r2:s|"), guarda("r1", "r2"))
         assertEquals(listOf("round:r2:s"), base.entregasKdsPendientesDao().delVenue(V).map { it.sourceKey })
+    }
+
+    // Codex código r3 #2: a la pantalla que guardó ese avance todavía hay que decirle que no. Se esconde, y se limpia con lo ya confirmado.
+    @Test fun `P1 un avance de cocina que se marca resuelto no se ve ni cuenta, y se sigue sabiendo que lo rechazaron`() = runBlocking {
+        val dao = base.syncIntentDao()
+        fila("avance", "KDS_ITEM_PROGRESS", "{}", SyncIntentEntity.STATUS_REJECTED); ronda(SyncIntentEntity.STATUS_REJECTED)
+        cola.dismissRejected(V, "avance"); cola.dismissRejected(V, "r1")
+        assertTrue(dao.rejectedIntents(V).isEmpty()); assertTrue(dao.pendingFifo(V).isEmpty()); assertTrue(dao.filasSinResolver(V).isEmpty())
+        assertEquals(0, dao.rejectedCount(V)); assertEquals(0, cola.blockingWorkCount(V))
+        assertEquals(0, base.salesNoticeDao().summary(V, emptySet()).let { it.pendingCount + it.untouchedRejected })
+        suspend fun seSabe() = dao.preparationStatuses(V, listOf("avance", "r1")).map { it.id to it.status }
+        assertEquals(listOf("avance" to SyncIntentEntity.STATUS_REJECTED), seSabe())
+        dao.deleteOldAcked(System.currentTimeMillis() + 1)
+        assertTrue(seSabe().isEmpty())
     }
 
     private companion object { const val V = "v-en-pie" }
