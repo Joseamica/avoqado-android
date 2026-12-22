@@ -43,6 +43,9 @@ object CategoriasDelCorte {
     /** No da una causa que no conoce, y deja claro que el dinero contado no se toca. */
     const val NO_CUADRA = "No suma igual que «Ventas netas». No es un faltante y tu corte no cambia."
 
+    /** El corte salió sin su desglose y sólo trae el efectivo: sin esto, el total por categoría parecería de más. */
+    const val SIN_DESGLOSE = "Suma todas las formas de pago, no sólo el efectivo."
+
     /** Lo que se enseña de [ventas] en este corte; `null` = la sección no sale. */
     fun aLaVista(
         ventas: VentasPorCategoria?,
@@ -60,9 +63,12 @@ object CategoriasDelCorte {
         else -> ventas
     }
 
-    /** [ventasNetasCents] `null` = el corte no trae «Ventas netas» (salió sin desglose): no hay contra qué comparar. */
-    fun noCuadra(lista: VentasPorCategoria.Lista, ventasNetasCents: Int?): Boolean =
-        ventasNetasCents != null && ventasNetasCents != lista.totalCents
+    /** Lo que va debajo del total, si hace falta. [ventasNetasCents] `null` = el corte salió sin desglose y no trae «Ventas netas». */
+    fun aclaracion(lista: VentasPorCategoria.Lista, ventasNetasCents: Int?): String? = when (ventasNetasCents) {
+        null -> SIN_DESGLOSE
+        lista.totalCents -> null
+        else -> NO_CUADRA
+    }
 
     /** «Bebidas · 12 unidades»; sin piezas, sólo el nombre. */
     fun etiqueta(r: VentasPorCategoria.Renglon): String =
@@ -83,7 +89,7 @@ object CategoriasDelCorte {
                 p.setBold(true)
                 p.printTwoColumns("Total", formatMoneyFromCents(ventas.totalCents))
                 p.setBold(false)
-                if (noCuadra(ventas, ventasNetasCents)) texto(NO_CUADRA)
+                aclaracion(ventas, ventasNetasCents)?.let(::texto)
             }
             VentasPorCategoria.Ocultas -> texto(CorteTicketBuilder.OCULTO_CIEGO)
             else -> texto(NO_DISPONIBLE_TICKET)

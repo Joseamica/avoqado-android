@@ -146,8 +146,11 @@ class CategoriasDelCorteTest {
         assertTrue(CategoriasDelCorte.NO_CUADRA.contains("No es un faltante"))
     }
 
-    @Test fun `sin desglose no hay Ventas netas contra que comparar`() {
-        assertFalse(seccion(papel(lista.copy(totalCents = 35_000), tenders = null)).contains("No suma igual"))
+    @Test fun `sin desglose el papel solo trae el efectivo, y el total por categoria dice que suma todo`() {
+        val ventas = seccion(papel(lista, tenders = null)).replace(Regex("""\s+"""), " ")
+        assertTrue(ventas.contains(CategoriasDelCorte.SIN_DESGLOSE))
+        assertFalse(ventas.contains("No suma igual"))
+        assertFalse(seccion(papel(lista)).contains("Suma todas"))
     }
 
     @Test fun `P1 a ciegas el parcial no imprime importes, aunque lleguen`() {

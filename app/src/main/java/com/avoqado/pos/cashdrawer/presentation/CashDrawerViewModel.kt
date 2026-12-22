@@ -256,6 +256,21 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
+    /** El corte PARCIAL sigue vendiendo: sus dos consultas se piden juntas, o «Ventas netas» y las categorías dirían horas distintas. */
+    fun cargarParcial(caja: CashDrawerSessionEntity) {
+        loadTenderBreakdown(llaveDelCorte(caja), caja.openedAt, null, caja.id)
+        loadCategorias(llaveDelCorte(caja), caja.id)
+    }
+
+    /** Al volver la red: si al parcial le falló una de las dos, se piden las dos. */
+    fun recargarParcialSiFalta(caja: CashDrawerSessionEntity) {
+        val corte = llaveDelCorte(caja)
+        val falloElDesglose = _desgloses.value[corte]?.let { it.filas == null && !it.consultando } == true
+        if (falloElDesglose || _categorias.value[corte] == VentasPorCategoria.NoDisponible) return cargarParcial(caja)
+        recargarDesgloseSiFalta(corte, caja.openedAt, null, caja.id)
+        recargarCategoriasSiFaltan(corte, caja.id)
+    }
+
     /**
      * Las categorías del papel. El corte cerrado imprime lo que ya se ve; si falta, y siempre en el parcial (que imprime lo de este
      * momento), se consultan con el mismo tope que los vales: el papel nunca espera por ellas más de eso.

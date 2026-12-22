@@ -569,7 +569,7 @@ fun DailyReportView(
 
             CategoriasDelCorte.aLaVista(ventasPorCategoria, events, isPartial, ciego)?.let {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxl))
-                VentasPorCategoriaDelCorte(it, totalSalesCents.takeIf { hasServerBreakdown }, onRetryCategorias)
+                VentasPorCategoriaDelCorte(it, totalSalesCents.takeIf { hasServerBreakdown }, cargandoDesglose, onRetryCategorias)
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.xxxl))
@@ -662,7 +662,12 @@ private fun LlegoDespuesDelCorte(
 
 /** «Ventas por categoría» (hz:310453f8:D3), con los mismos textos y reglas que el papel ([CategoriasDelCorte]). Informativa: sin colores de alarma. */
 @Composable
-private fun VentasPorCategoriaDelCorte(ventas: VentasPorCategoria, ventasNetasCents: Int?, onReintentar: () -> Unit) {
+private fun VentasPorCategoriaDelCorte(
+    ventas: VentasPorCategoria,
+    ventasNetasCents: Int?,
+    cargandoDesglose: Boolean,
+    onReintentar: () -> Unit,
+) {
     @Composable
     fun Nota(texto: String) = Text(
         text = texto,
@@ -676,7 +681,7 @@ private fun VentasPorCategoriaDelCorte(ventas: VentasPorCategoria, ventasNetasCe
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.sm))
             ventas.renglones.forEach { ReportRow(label = CategoriasDelCorte.etiqueta(it), value = formatCurrency(it.totalCents)) }
             ReportRow(label = "Total", value = formatCurrency(ventas.totalCents), isBold = true)
-            if (CategoriasDelCorte.noCuadra(ventas, ventasNetasCents)) Nota(CategoriasDelCorte.NO_CUADRA)
+            if (!cargandoDesglose) CategoriasDelCorte.aclaracion(ventas, ventasNetasCents)?.let { Nota(it) }
         }
         VentasPorCategoria.Ocultas -> Nota(CorteTicketBuilder.OCULTO_CIEGO)
         VentasPorCategoria.Consultando -> Nota(CategoriasDelCorte.CONSULTANDO)

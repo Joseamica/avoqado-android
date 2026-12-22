@@ -139,6 +139,27 @@ class CategoriasEnElCorteTest {
         coVerify(exactly = 2) { repo.getCategoriasDelCorte("s1", any()) }
     }
 
+    @Test fun `en el parcial, reintentar y volver la red piden las dos partes, para que no digan horas distintas`() {
+        val parcial = llaveDelCorte(abierta)
+        val filas = listOf(CashDrawerRepository.TenderRow("CASH", 200))
+        coEvery { repo.getTenderBreakdown(any(), any(), any()) } returns filas
+        vm.cargarParcial(abierta)
+        assertEquals(VentasPorCategoria.NoDisponible, vm.categorias.value[parcial])
+
+        // Entró una venta mientras faltaban las categorías.
+        val filasDespues = listOf(CashDrawerRepository.TenderRow("CASH", 500))
+        coEvery { repo.getTenderBreakdown(any(), any(), any()) } returns filasDespues
+        coEvery { repo.getCategoriasDelCorte("s1", any()) } returns lista("Tacos", 500)
+        vm.recargarParcialSiFalta(abierta)
+
+        assertEquals(lista("Tacos", 500), vm.categorias.value[parcial])
+        assertEquals(filasDespues, vm.desgloses.value[parcial]?.filas)
+
+        vm.recargarParcialSiFalta(abierta) // ya están las dos: no se pide nada
+        coVerify(exactly = 2) { repo.getCategoriasDelCorte("s1", any()) }
+        coVerify(exactly = 2) { repo.getTenderBreakdown(any(), any(), any()) }
+    }
+
     // MARK: - El papel no depende del SERVIDOR
 
     @Test fun `el corte cerrado imprime lo que ya se ve, sin preguntar otra vez`() {

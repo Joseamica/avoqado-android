@@ -857,17 +857,13 @@ private fun CurrentDrawerContent(
             // El corte parcial también pregunta al servidor: sin eso enseña el esperado sin el
             // reembolso o la venta de la terminal que sólo él conoce.
             viewModel.alEntrar()
-            viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
-            viewModel.loadCategorias(corteParcial, partialSession.id)
+            viewModel.cargarParcial(partialSession)
         }
         val categorias by viewModel.categorias.collectAsState()
         // D68 #13: lo mismo en el corte parcial.
         val enLineaDelParcial by viewModel.enLinea.collectAsState()
         LaunchedEffect(partialSession.id, enLineaDelParcial) {
-            if (enLineaDelParcial) {
-                viewModel.recargarDesgloseSiFalta(corteParcial, partialSession.openedAt, null, partialSession.id)
-                viewModel.recargarCategoriasSiFaltan(corteParcial, partialSession.id)
-            }
+            if (enLineaDelParcial) viewModel.recargarParcialSiFalta(partialSession)
         }
         DailyReportView(
             session = partialSession,
@@ -878,12 +874,10 @@ private fun CurrentDrawerContent(
             isPartial = true,
             showExpected = viewModel.puedeVerEsperado,
             isPrinting = isPrintingCorte,
-            onRetryBreakdown = {
-                viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
-            },
+            onRetryBreakdown = { viewModel.cargarParcial(partialSession) },
             sinConfirmar = !confirmado,
             ventasPorCategoria = categorias[corteParcial] ?: VentasPorCategoria.Consultando,
-            onRetryCategorias = { viewModel.loadCategorias(corteParcial, partialSession.id) },
+            onRetryCategorias = { viewModel.cargarParcial(partialSession) },
             onPrint = { viewModel.printPartialCorte(partialSession, events) },
             onDismiss = { showPartialReport = false },
         )
