@@ -97,15 +97,17 @@ class ReservationRepository @Inject constructor(
     /** [venueId]: la sucursal de un aviso de la franja (null = la de la sesión). */
     /** [background]: sin el aviso de permisos ni el PIN de gerente en un 403 (D13: la consulta de la clase pendiente es opcional). */
     suspend fun fetchOne(id: String, venueId: String? = null, background: Boolean = false): Result<Reservation> =
-        api.get(id, venueId, background).onSuccess { r ->
-            val pedida = llegadasEnDuda.remove(id)
-            if (pedida != null && r.esOtraLlegadaQue(pedida)) dejarAviso(id, Aviso(ES_OTRA_LLEGADA, sinRed = true, reserva = r))
-        }
+        api.get(id, venueId, background)
 
-    /** Reserva → la llegada que se pidió deshacer, sin respuesta ni relectura. La primera lectura buena dice si ya es otra (Codex r3 #1). */
-    private val llegadasEnDuda = java.util.concurrent.ConcurrentHashMap<String, String>()
-
-    private fun Reservation.esOtraLlegadaQue(pedida: String?) = status == ReservationStatus.CHECKED_IN && checkedInAt != pedida
+    /**
+     * ¿Se pidió deshacer una llegada de [r] sin saber si quedó, y la de ahora ya es OTRA? Volver a tocar borraría la verdadera. Se contesta
+     * cada vez con la llave de ese toque, guardada ANTES de mandarlo: no hay un aviso guardado que llegue tarde ni que reviva
+     * (hz:nube0000:na59c6c6, Codex r4 #1 y #2).
+     */
+    fun esOtraLlegada(r: Reservation): Boolean = r.status == ReservationStatus.CHECKED_IN && llaves.any { (toque, llave) ->
+        toque.reservationId == r.id && toque.payload is ActionPayload.UndoCheckIn &&
+            toque.payload.expectedCheckedInAt != r.checkedInAt && reloj() - llave.second < VIGENCIA_DE_LLAVE_MS
+    }
 
     /**
      * D6 · B simplificada (coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se manda
@@ -121,18 +123,17 @@ class ReservationRepository @Inject constructor(
     ): Result<Reservation?> {
         if (!connectivity.isOnline()) return Result.failure(OfflineRequiredException(mensajeSinRed(action)))
         val toque = Toque(reservationId, action, payload)
-        val deshace = action == ReservationAction.UNDO_CHECK_IN
-        // Una llegada sin respuesta guardó su llave. Si ahora se deshace, la SIGUIENTE llegada es otro toque: con aquella llave el
-        // SERVIDOR contestaría que ésa ya se deshizo, y habría que tocar dos veces.
-        if (deshace) llaves.remove(Toque(reservationId, ReservationAction.CHECK_IN, null))
-        val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
+        // Marcar o deshacer deja atrás lo que quedó en duda de otra llegada: con la llave de aquélla, el SERVIDOR contestaría que ésa ya
+        // se deshizo (y habría que tocar dos veces), y la que se acaba de marcar saldría como «otra».
+        if (action in DE_LA_LLEGADA) llaves.keys.removeAll { it.reservationId == reservationId && it.action in DE_LA_LLEGADA && it != toque }
+        val plazo = if (action == ReservationAction.UNDO_CHECK_IN) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
         val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
             when (action) {
                 ReservationAction.CONFIRM -> api.confirm(reservationId, llave).map { it as Reservation? }
                 ReservationAction.CHECK_IN -> api.checkIn(reservationId, llave).map { it as Reservation? }
                 ReservationAction.UNDO_CHECK_IN -> (payload as ActionPayload.UndoCheckIn).let {
                     val contexto = "Para deshacer la llegada de ${it.deQuien} y cancelar su cuenta sin cobrar"
-                    api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto).map { r -> r as Reservation? }
+                    api.undoCheckIn(reservationId, UndoCheckInRequest(it.expectedCheckedInAt), contexto)
                 }
                 ReservationAction.COMPLETE -> api.complete(reservationId, llave).map { it as Reservation? }
                 ReservationAction.NO_SHOW -> api.noShow(reservationId, llave).map { it as Reservation? }
@@ -150,16 +151,10 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
             }
         }
-        val dudosa = r.exceptionOrNull() as? UnknownOutcomeException
-        val pedida = (payload as? ActionPayload.UndoCheckIn)?.expectedCheckedInAt
-        if (dudosa != null && dudosa.current == null && pedida != null) llegadasEnDuda[reservationId] = pedida
-        return when {
-            action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
-                comoQuedoAlReagendar(reservationId, payload, r)
-            // Sin respuesta, pero al releer ya hay OTRA llegada: la que se pidió deshacer ya no está. Con «no sabemos si se guardó» se
-            // volvería a tocar y se borraría la verdadera (Codex r2 #1).
-            deshace && dudosa?.current?.esOtraLlegadaQue(pedida) == true -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, dudosa.current))
-            else -> r
+        return if (action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule) {
+            comoQuedoAlReagendar(reservationId, payload, r)
+        } else {
+            r
         }
     }
 
@@ -409,12 +404,12 @@ class ReservationRepository @Inject constructor(
             com.avoqado.pos.core.data.network.ManagerOverrideCoordinator.PROMPT_TIMEOUT_MS + 2 * PLAZO_DE_ESCRITURA_MS
         const val PLAZO_DE_RELECTURA_MS = 5_000L
         private const val VIGENCIA_DE_LLAVE_MS = 10 * 60_000L
+        private val DE_LA_LLEGADA = setOf(ReservationAction.CHECK_IN, ReservationAction.UNDO_CHECK_IN)
 
         /** La respuesta repetida de una llave que ya consumió otro toque de este aparato: no imprime otra comanda. */
         const val REPETIDA = "repeated"
 
         const val YA_ESTABA = "Ya estaba así: no se cambió nada."
-        const val ES_OTRA_LLEGADA = "Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala."
         const val REAGENDADA_PERO_CANCELADA = "La cita ya está cancelada."
         const val NO_QUEDO_EN_ESE_HORARIO = "La cita no quedó en ese horario: así está ahora."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."

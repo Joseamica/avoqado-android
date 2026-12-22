@@ -23,7 +23,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -370,39 +369,82 @@ class ReservasSoloConInternetTest {
         assertEquals(ReservationStatus.CHECKED_IN, e.current?.status)
     }
 
-    /** Codex r2 #1: con «no sabemos si se guardó», el gerente la vuelve a deshacer y borra la llegada verdadera. */
+    private fun llegada(hora: String) = reserva(ReservationStatus.CHECKED_IN).copy(checkedInAt = hora)
+
+    /** Codex r2 #1 a r4 #1: el gerente la vuelve a deshacer y borra la verdadera. Lo que decide es lo que enseña la ficha, no el orden en que llega. */
     @Test
-    fun `P1 se pierde la respuesta y al releer ya hay otra llegada - dice que es otra`() = runTest {
+    fun `P1 se pierde la respuesta y ya hay otra llegada - se sabe antes y despues de que falle, releida o no`() = runTest {
         conRed()
-        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
-        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN).copy(checkedInAt = "T2"))
+        val contesta = kotlinx.coroutines.CompletableDeferred<Result<Reservation>>()
+        coEvery { api.undoCheckIn("r1", any(), any()) } coAnswers { contesta.await() }
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        assertEquals("nadie ha pedido deshacer nada", false, repo.esOtraLlegada(llegada("T2")))
 
-        val e = repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull() as ReservationRepository.AvisoConReserva
+        val toque = async { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")) }
+        runCurrent()
+        assertTrue("la ficha ya trae la nueva y el primer intento todavía no falla", repo.esOtraLlegada(llegada("T2")))
 
-        assertEquals("Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala.", e.message)
-        assertEquals("T2", e.current?.checkedInAt)
+        contesta.complete(Result.failure(SocketTimeoutException("timeout")))
+        assertTrue(toque.await().exceptionOrNull() is ReservationRepository.UnknownOutcomeException)
+        assertTrue(repo.esOtraLlegada(llegada("T2")))
+        assertTrue("también al volver a abrir la ficha", repo.esOtraLlegada(llegada("T2")))
+        assertEquals("no se deshizo: sigue siendo la misma", false, repo.esOtraLlegada(llegada("T1")))
+        assertEquals("ya se completó", false, repo.esOtraLlegada(llegada("T2").copy(status = ReservationStatus.COMPLETED)))
+        assertEquals("otra reserva", false, repo.esOtraLlegada(llegada("T2").copy(id = "r2")))
     }
 
-    /** Codex r3 #1: sin respuesta y sin relectura, la ficha volvía a abrirse con la llegada nueva como si fuera la de siempre. */
+    /** Codex r4 #2: el aviso revivía sobre la llegada que se acababa de marcar. */
     @Test
-    fun `P1 se pierde la respuesta y tampoco se pudo releer - la primera lectura buena dice si ya es otra llegada`() = runTest {
+    fun `P1 en cuanto se deshace, se marca otra vez o vence, ya no hay llegada en duda`() = runTest {
         conRed()
-        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        var ahora = 0L
+        repo.reloj = { ahora }
         coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
-        suspend fun alAbrirla(llegada: String?, status: ReservationStatus = ReservationStatus.CHECKED_IN): ReservationRepository.Aviso? {
+        coEvery { api.checkIn("r1", any()) } returns Result.success(llegada("T2").copy(outcome = "applied"))
+        suspend fun enDuda() {
+            coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
             repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1"))
-            coEvery { api.get("r1", any(), any()) } returns Result.success(reserva(status).copy(checkedInAt = llegada))
-            repo.fetchOne("r1")
-            return repo.tomarAviso("r1")
+            assertTrue(repo.esOtraLlegada(llegada("T2")))
         }
 
-        val aviso = alAbrirla("T2")
-        assertEquals("Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala.", aviso?.texto)
-        assertEquals("T2", aviso?.reserva?.checkedInAt)
-        repo.fetchOne("r1")
-        assertNull("sólo la primera vez", repo.tomarAviso("r1"))
-        assertNull("no se deshizo: sigue siendo la misma", alAbrirla("T1"))
-        assertNull("sí se deshizo", alAbrirla(null, ReservationStatus.CONFIRMED))
+        enDuda()
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
+        repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1"))
+        assertEquals("el reintento sí la deshizo", false, repo.esOtraLlegada(llegada("T2")))
+
+        enDuda()
+        repo.runAction("r1", ReservationAction.CHECK_IN)
+        assertEquals("esta caja acaba de marcar la nueva", false, repo.esOtraLlegada(llegada("T2")))
+
+        enDuda()
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns
+            Result.failure(ReservationApiException(409, "Esta reserva ya tiene un cobro.", code = "CHECK_IN_UNDO_HAS_PAYMENT"))
+        repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T2"))
+        assertEquals("ya se pidió deshacer la nueva: es la que se está viendo", false, repo.esOtraLlegada(llegada("T2")))
+
+        enDuda()
+        ahora += 10 * 60_000
+        assertEquals("a los 10 min", false, repo.esOtraLlegada(llegada("T2")))
+    }
+
+    /** Otra tablet deshizo la llegada en duda: el SERVIDOR lo dice y no marca otra; el toque siguiente ya es otra llegada. */
+    @Test
+    fun `P1 repetir una llegada que otra tablet deshizo lo dice, y el toque siguiente lleva otra llave`() = runTest {
+        conRed()
+        val llaves = mutableListOf<String?>()
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CONFIRMED))
+        coEvery { api.checkIn("r1", captureNullable(llaves)) } returnsMany listOf(
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.failure(ReservationApiException(409, "Esa llegada ya se deshizo. Si ya llegó, márcala otra vez.", code = "CHECK_IN_ALREADY_UNDONE")),
+            Result.success(llegada("T2").copy(outcome = "applied")),
+        )
+
+        repo.runAction("r1", ReservationAction.CHECK_IN)
+        assertEquals("Esa llegada ya se deshizo. Si ya llegó, márcala otra vez.", repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull()?.message)
+        assertEquals("applied", repo.runAction("r1", ReservationAction.CHECK_IN).getOrThrow()?.outcome)
+
+        assertEquals(llaves[0], llaves[1])
+        assertNotEquals(llaves[1], llaves[2])
     }
 
     @Test

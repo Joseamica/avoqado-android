@@ -5,10 +5,13 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.pos.data.ProductsRepository
 import com.avoqado.pos.printing.data.ComandaPrinter
+import com.avoqado.pos.printing.data.GuardaDelPrimerByte
+import com.avoqado.pos.printing.data.PermisoParaImprimirVencido
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
 import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.printing.routing.TicketPlan
+import com.avoqado.pos.reservations.data.ReservationApi
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.reservations.data.ReservationApiException
 import com.avoqado.pos.reservations.data.model.ClassSessionLite
@@ -656,9 +659,9 @@ class ReservationDetailViewModelTest {
         assertFalse(vm.state.value.isLoading)
     }
 
-    /** Codex r3 #1: cerró la ficha sin respuesta y la volvió a abrir; el aviso llega antes que su primera consulta. */
+    /** Cerró la ficha sin respuesta y la volvió a abrir: el aviso llega antes que su primera consulta. */
     @Test
-    fun `el aviso de que ya es otra llegada no se borra cuando termina de cargar la ficha`() = runTest(dispatcher) {
+    fun `el aviso que llega antes de terminar de cargar la ficha no se borra`() = runTest(dispatcher) {
         val avisos = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
         val otra = yaLlego.copy(checkedInAt = "2026-04-29T10:02:41.000Z", updatedAt = "2026-04-29T10:02:41.000Z")
         val repo = repoCon(yaLlego)
@@ -666,13 +669,13 @@ class ReservationDetailViewModelTest {
         val vm = buildVm(repo, avisosDeHojas = avisos)
         testScheduler.runCurrent()
         every { repo.tomarAviso("r1") } returnsMany
-            listOf(ReservationRepository.Aviso(ReservationRepository.ES_OTRA_LLEGADA, sinRed = true, reserva = otra), null)
+            listOf(ReservationRepository.Aviso(ReservationRepository.SIN_SABER_SI_SE_GUARDO, sinRed = true, reserva = otra), null)
 
         avisos.tryEmit("r1")
         advanceUntilIdle()
 
         assertFalse(vm.state.value.isLoading)
-        assertEquals(ReservationRepository.ES_OTRA_LLEGADA, vm.state.value.error)
+        assertEquals(ReservationRepository.SIN_SABER_SI_SE_GUARDO, vm.state.value.error)
         assertTrue(vm.state.value.errorSinRed)
         assertEquals(otra.checkedInAt, vm.state.value.reservation?.checkedInAt)
     }
@@ -710,6 +713,89 @@ class ReservationDetailViewModelTest {
 
         assertEquals(0, comandas(Result.success(stub(ReservationStatus.CONFIRMED).copy(outcome = "applied", updatedAt = "2026-04-29T10:03:00.000Z"))))
         assertEquals(1, comandas(Result.failure(ReservationApiException(409, "Esta reserva ya tiene un cobro.", code = "CHECK_IN_UNDO_HAS_PAYMENT"))))
+    }
+
+    /** Codex r4 #3: la impresora está ocupada con otro ticket; en ese rato la deshacen. Se pregunta justo antes del primer byte. */
+    @Test
+    fun `P1 la comanda espera su impresora y deshacen la llegada - no sale, y sale una vez si el SERVIDOR no la deshizo`() = runTest(dispatcher) {
+        // [impresora]: lo que tarda en tener turno. [respuesta]: lo que tarda el SERVIDOR en contestar «Deshacer», tocado al segundo 1.
+        suspend fun comandas(impresora: Long, respuesta: Long, alDeshacer: Result<Reservation?>): Int {
+            val llego = yaLlego.copy(productId = "prod-1", product = ProductLite(id = "prod-1", name = "Corte"), updatedAt = "2026-04-29T10:02:00.000Z")
+            val repo = repoCon(stub(ReservationStatus.CONFIRMED))
+            coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego)
+            coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, any()) } coAnswers { kotlinx.coroutines.delay(respuesta); alDeshacer }
+            var hojas = 0
+            val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+            coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } coAnswers {
+                // Como `PrinterService`: espera su turno y pregunta en cada hoja, justo antes del primer byte.
+                repeat(2) {
+                    kotlinx.coroutines.delay(impresora)
+                    val guarda = kotlinx.coroutines.currentCoroutineContext()[GuardaDelPrimerByte]
+                    if (guarda != null && !guarda.puedeEscribir()) throw PermisoParaImprimirVencido()
+                    hojas++
+                }
+                ComandaPrinter.Result(attempted = 2, printed = 2, skippedNoPrinter = 0, lastError = null)
+            }
+            val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
+            val vm = buildVm(
+                repo,
+                printConfigRepository = defaultPrintConfigRepository(PrintConfig(stations = listOf(station), defaultStationId = "st1")),
+                comandaPrinter = comandaPrinter,
+            )
+            testScheduler.advanceUntilIdle()
+            vm.runAction(ReservationAction.CHECK_IN)
+            testScheduler.advanceTimeBy(1_000)
+            vm.undoCheckIn(llego)
+            testScheduler.advanceUntilIdle()
+            return hojas
+        }
+        val seDeshizo = Result.success<Reservation?>(stub(ReservationStatus.CONFIRMED).copy(outcome = "applied", updatedAt = "2026-04-29T10:03:00.000Z"))
+        val seNego = Result.failure<Reservation?>(ReservationApiException(409, "Esta reserva ya tiene un cobro.", code = "CHECK_IN_UNDO_HAS_PAYMENT"))
+
+        assertEquals("ya se había deshecho cuando le tocó", 0, comandas(impresora = 5_000, respuesta = 500, seDeshizo))
+        assertEquals("le tocó con el «Deshacer» en camino", 0, comandas(impresora = 2_000, respuesta = 4_000, seDeshizo))
+        assertEquals("en camino, y el SERVIDOR se negó: las dos hojas, una sola vez", 2, comandas(impresora = 2_000, respuesta = 4_000, seNego))
+        assertEquals("ya iba saliendo: sale completa", 2, comandas(impresora = 900, respuesta = 4_000, seDeshizo))
+    }
+
+    /** La llegada sin respuesta la deshizo otra tablet. Con el repositorio de verdad: llave K1, K1 (409) y K2. */
+    @Test
+    fun `P1 repetir una llegada que otra tablet deshizo no manda comanda, y marcarla otra vez manda una`() = runTest(dispatcher) {
+        val api = mockk<ReservationApi>()
+        val confirmada = stub(ReservationStatus.CONFIRMED, productId = "prod-1", product = ProductLite(id = "prod-1", name = "Corte"))
+            .copy(updatedAt = "2026-04-29T10:08:00.000Z")
+        val llegoOtraVez = confirmada.copy(
+            status = ReservationStatus.CHECKED_IN, checkedInAt = "2026-04-29T10:09:00.000Z", updatedAt = "2026-04-29T10:09:00.000Z", outcome = "applied",
+        )
+        coEvery { api.get("r1", any(), any()) } returns Result.success(confirmada)
+        coEvery { api.releer("r1") } returns Result.success(confirmada)
+        coEvery { api.checkIn("r1", any()) } returnsMany listOf(
+            Result.failure(java.net.SocketTimeoutException("timeout")),
+            Result.failure(ReservationApiException(409, "Esa llegada ya se deshizo. Si ya llegó, márcala otra vez.", code = "CHECK_IN_ALREADY_UNDONE")),
+            Result.success(llegoOtraVez),
+        )
+        val dao = mockk<com.avoqado.pos.reservations.data.PendingReservationActionDao> { every { pendingCount() } returns kotlinx.coroutines.flow.flowOf(0) }
+        val conRed = connectivity().also { every { it.isOnline() } returns true }
+        val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
+        val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+        val vm = buildVm(
+            io.mockk.spyk(ReservationRepository(api, dao, conRed)),
+            printConfigRepository = defaultPrintConfigRepository(PrintConfig(stations = listOf(station), defaultStationId = "st1")),
+            comandaPrinter = comandaPrinter,
+        )
+        testScheduler.advanceUntilIdle()
+
+        val avisos = listOf(0, 0, 1).map { comandas ->
+            vm.runAction(ReservationAction.CHECK_IN)
+            testScheduler.advanceUntilIdle()
+            coVerify(exactly = comandas) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+            vm.state.value.error
+        }
+
+        assertTrue(avisos[0]!!.startsWith("Sin conexión: no sabemos si se guardó."))
+        assertEquals("Esa llegada ya se deshizo. Si ya llegó, márcala otra vez.", avisos[1])
+        assertNull(avisos[2])
+        assertEquals(ReservationStatus.CHECKED_IN, vm.state.value.reservation?.status)
     }
 
     @Test
