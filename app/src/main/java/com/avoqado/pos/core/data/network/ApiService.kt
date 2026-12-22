@@ -37,6 +37,8 @@ interface ApiService {
 
     // MARK: - Auth
 
+    /** hz:23ae0a89:D3: el encabezado dice que esta app sabe preguntar a qué sucursal entrar; el SERVIDOR anterior lo ignora. */
+    @Headers("X-Puede-Elegir-Sucursal: 1")
     @POST("mobile/auth/login")
     suspend fun login(@Body request: LoginRequest): LoginResponse
 
@@ -44,14 +46,21 @@ interface ApiService {
     @retrofit2.http.GET("mobile/auth/google/config")
     suspend fun configDeGoogle(): com.avoqado.pos.auth.data.model.GoogleConfigResponse
 
+    @Headers("X-Puede-Elegir-Sucursal: 1")
     @POST("mobile/auth/google")
     suspend fun loginWithGoogleState(@Body request: com.avoqado.pos.auth.data.model.GoogleStateRequest): LoginResponse
 
+    @Headers("X-Puede-Elegir-Sucursal: 1")
     @POST("mobile/auth/google")
     suspend fun loginWithGoogleCode(@Body request: com.avoqado.pos.auth.data.model.GoogleCodeRequest): LoginResponse
 
     @POST("mobile/auth/refresh")
     suspend fun refreshToken(@Body request: RefreshRequest): RefreshResponse
+
+    /** hz:23ae0a89:D3: la misma renovación, para terminar de entrar a la sucursal elegida. Su 403 lo dice la pregunta, no el aviso global. */
+    @Headers("X-Puede-Elegir-Sucursal: 1", "X-Avoqado-Local-Error: 1")
+    @POST("mobile/auth/refresh")
+    suspend fun entrarALaSucursal(@Body request: RefreshRequest): RefreshResponse
 
     /** hz:4e87da3e:D7 · «Cerrar sesión»: el SERVIDOR cierra la sesión de esta llave (siempre contesta 200; sin red no pasa nada). */
     @POST("mobile/auth/logout")

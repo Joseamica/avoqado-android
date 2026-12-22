@@ -2,6 +2,7 @@ package com.avoqado.pos.auth.presentation
 
 import android.content.Context
 import android.content.ContextWrapper
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -34,6 +37,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -43,10 +47,15 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -55,10 +64,14 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.avoqado.pos.auth.data.model.VenueData
+import com.avoqado.pos.auth.data.toStoredVenue
+import com.avoqado.pos.customers.domain.sinAcentos
 import com.avoqado.pos.designsystem.components.AuthButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.BackButton
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.SearchPillField
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
 
@@ -88,6 +101,18 @@ fun SignInFlowScreen(
             Spacer(modifier = Modifier.weight(1f))
         }
 
+        // hz:23ae0a89:D3: fuera del `verticalScroll` de abajo, porque la lista trae su propio desplazamiento (hay quien tiene 60 sucursales).
+        if (uiState.step == SignInStep.SUCURSAL) {
+            // «Atrás» del sistema: sin esto la app se iba al fondo con la pregunta de esta persona abierta para la siguiente.
+            BackHandler { viewModel.atras(onBack) }
+            ElegirSucursal(
+                sucursales = uiState.sucursales,
+                entrandoA = uiState.entrandoA,
+                aviso = uiState.errorMessage,
+                onElegir = { viewModel.elegirSucursal(it, onLoginSuccess) },
+            )
+        }
+
         // Content
         //
         // D6 (2-nov): en la tableta Samsung SM-X133 en horizontal, el teclado dejaba «Iniciar sesión» debajo de lo visible:
@@ -95,7 +120,7 @@ fun SignInFlowScreen(
         // queda anclado ABAJO: se ven el botón y, arriba de él, el campo; lo que se recorta es el título. Sin teclado todo
         // cabe y se ve igual que antes. El margen de arriba va DENTRO del scroll, para que no se coma 40 dp de lo poco que
         // deja el teclado.
-        Column(
+        else Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(horizontal = 40.dp)
@@ -146,6 +171,7 @@ fun SignInFlowScreen(
                             viewModel.loginWithPassword(onLoginSuccess)
                         },
                     )
+                    SignInStep.SUCURSAL -> Unit // se pinta arriba, fuera de este scroll
                 }
             }
         }
@@ -161,6 +187,69 @@ fun SignInFlowScreen(
             },
         ) {
             Text(text = aviso, style = MaterialTheme.typography.bodyMedium)
+        }
+    }
+}
+
+/** Con esta cantidad de sucursales o más, la pregunta trae buscador. */
+internal const val BUSCADOR_DE_SUCURSALES_DESDE = 10
+
+/** hz:23ae0a89:D3 · La primera vez en un aparato, quien tiene varias sucursales toca a cuál entra. La sugerida va primero, sin marcarla. */
+@Composable
+internal fun ElegirSucursal(
+    sucursales: List<VenueData>,
+    entrandoA: String?,
+    aviso: String?,
+    onElegir: (String) -> Unit,
+) {
+    var busqueda by rememberSaveable { mutableStateOf("") }
+    val visibles = remember(sucursales, busqueda) {
+        (sucursales.take(1) + sucursales.drop(1).sortedBy { sinAcentos(it.name) })
+            .filter { sinAcentos(it.name).contains(sinAcentos(busqueda.trim())) }
+    }
+    Column(Modifier.fillMaxSize().padding(horizontal = 40.dp).imePadding()) {
+        // Fijo arriba: con la lista ya desplazada, el aviso se tiene que ver igual.
+        if (aviso != null) {
+            Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+            AuthErrorCard(errorMessage = aviso)
+        }
+        LazyColumn(Modifier.weight(1f).testTag("elegir-sucursal")) {
+            item {
+                Text(
+                    text = "¿A qué sucursal vas a entrar?",
+                    style = MaterialTheme.typography.displayMedium,
+                    modifier = Modifier.padding(top = 40.dp),
+                )
+                Text(
+                    text = "La próxima vez, este aparato entra directo. Puedes cambiarla en Más › Sucursal.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.lg),
+                )
+            }
+            if (sucursales.size >= BUSCADOR_DE_SUCURSALES_DESDE) {
+                item {
+                    SearchPillField(
+                        query = busqueda,
+                        onQueryChange = { busqueda = it },
+                        placeholder = "Buscar sucursal",
+                        modifier = Modifier.fillMaxWidth().padding(bottom = AvoqadoTheme.spacing.md),
+                    )
+                }
+            }
+            items(visibles, key = { it.id }) { sucursal ->
+                VenueRow(
+                    venue = sucursal.toStoredVenue(),
+                    isSelected = false,
+                    enabled = entrandoA == null,
+                    entrando = entrandoA == sucursal.id,
+                    onClick = { onElegir(sucursal.id) },
+                )
+                HorizontalDivider()
+            }
+            if (visibles.isEmpty()) {
+                item { Text("Ninguna sucursal tiene ese nombre.", style = MaterialTheme.typography.bodyMedium) }
+            }
         }
     }
 }

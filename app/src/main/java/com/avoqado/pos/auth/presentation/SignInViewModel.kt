@@ -6,11 +6,13 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.BiometricAuthManager
 import com.avoqado.pos.auth.data.ConfigDeGoogle
+import com.avoqado.pos.auth.data.EntradaPendiente
 import com.avoqado.pos.auth.data.EntrarConGoogle
 import com.avoqado.pos.auth.data.model.PaseDeGoogle
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import kotlinx.coroutines.Job
 import com.avoqado.pos.auth.data.model.LoginResult
+import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.core.data.local.SecureStorage
 import dagger.hilt.android.lifecycle.HiltViewModel
 import androidx.fragment.app.FragmentActivity
@@ -18,12 +20,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 import com.avoqado.pos.core.data.network.ServerErrorText
 
-enum class SignInStep { EMAIL, PASSWORD }
+enum class SignInStep { EMAIL, PASSWORD, SUCURSAL }
 
 data class SignInUiState(
     val step: SignInStep = SignInStep.EMAIL,
@@ -42,6 +45,10 @@ data class SignInUiState(
     val pidiendoEnlace: Boolean = false,
     /** El aviso tras pedir el enlace (mismo texto que iOS); null = cerrado. */
     val avisoContrasena: String? = null,
+    /** hz:23ae0a89:D3: entre cuáles elige quien entra por primera vez en este aparato (paso [SignInStep.SUCURSAL]). */
+    val sucursales: List<VenueData> = emptyList(),
+    /** La que tocó, mientras contesta el SERVIDOR. */
+    val entrandoA: String? = null,
 ) {
     val isEmailValid: Boolean
         // Real format check — "a@" used to advance to the password step and
@@ -61,6 +68,11 @@ class SignInViewModel @Inject constructor(
     /** El intento de Google vivo (si hay): «Cancelar» y Atrás lo cortan. */
     private var intentoDeGoogle: Job? = null
 
+    /** Contraseña o sucursal elegida en camino: Atrás lo corta, y así lo que conteste después no le aparece a la siguiente persona. */
+    private var enCamino: Job? = null
+
+    /** hz:23ae0a89:D3: la entrada a medias, sólo en memoria. */
+    private var pendiente: EntradaPendiente? = null
 
     private val _uiState = MutableStateFlow(estadoInicial())
     val uiState: StateFlow<SignInUiState> = _uiState.asStateFlow()
@@ -82,8 +94,40 @@ class SignInViewModel @Inject constructor(
      * anterior: el botón salía con la ruedita, deshabilitado, y sólo cerrar la app lo destrababa (D3, 2.25.8, 20-oct).
      */
     private fun alEntrar(onSuccess: () -> Unit) {
+        pendiente = null
         onSuccess()
         _uiState.value = estadoInicial()
+    }
+
+    /** hz:23ae0a89:D3: «¿A qué sucursal vas a entrar?». Conserva el correo escrito, por si toca Atrás; la contraseña no. */
+    private fun preguntarSucursal(entrada: EntradaPendiente) {
+        pendiente = entrada
+        _uiState.value = estadoInicial().copy(
+            step = SignInStep.SUCURSAL,
+            email = _uiState.value.email,
+            sucursales = entrada.sucursales,
+        )
+    }
+
+    /** La persona tocó una sucursal. Volver a tocar tras «Sin conexión» es el reintento. */
+    fun elegirSucursal(venueId: String, onSuccess: () -> Unit) {
+        val entrada = pendiente ?: return
+        if (_uiState.value.isLoading) return
+        _uiState.update { it.copy(isLoading = true, entrandoA = venueId, errorMessage = null) }
+
+        enCamino = viewModelScope.launch {
+            val r = authRepository.entrarALaSucursal(entrada, venueId)
+            ensureActive()
+            when (r) {
+                is LoginResult.Success -> alEntrar(onSuccess)
+                is LoginResult.EligeSucursal -> preguntarSucursal(r.pendiente)
+                is LoginResult.Error -> {
+                    val texto = ServerErrorText.humanize(r.message)
+                    if (r.volverAEntrar) volverAlCorreo(texto)
+                    else _uiState.update { it.copy(isLoading = false, entrandoA = null, errorMessage = texto) }
+                }
+            }
+        }
     }
 
     fun onEmailChange(email: String) {
@@ -104,9 +148,29 @@ class SignInViewModel @Inject constructor(
         _uiState.update { it.copy(step = SignInStep.PASSWORD, errorMessage = null) }
     }
 
+    /**
+     * «Cambiar» y Atrás: corta lo que va en camino y descarta la entrada a medias (avisándole al SERVIDOR, sin esperarlo). Este
+     * ViewModel no muere al salir a la portada: sin esto, a la siguiente persona le saldría la pregunta de la anterior.
+     */
     fun goBackToEmail() {
+        enCamino?.cancel()
+        volverAlCorreo(null)
+    }
+
+    private fun volverAlCorreo(aviso: String?) {
+        enCamino = null
+        pendiente?.llave?.let { llave -> viewModelScope.launch { authRepository.avisarCierreAlServidor(llave) } }
+        pendiente = null
         _uiState.update {
-            it.copy(step = SignInStep.EMAIL, password = "", errorMessage = null, isPasswordVisible = false)
+            it.copy(
+                step = SignInStep.EMAIL,
+                password = "",
+                errorMessage = aviso,
+                isPasswordVisible = false,
+                isLoading = false,
+                sucursales = emptyList(),
+                entrandoA = null,
+            )
         }
     }
 
@@ -144,14 +208,17 @@ class SignInViewModel @Inject constructor(
         // El «Done» del teclado no mira si ya hay un login en camino: dos seguidos con distinto correo cruzaban sesiones (D4).
         if (state.isLoading || !state.isEmailValid || state.password.length < 4) return
 
-        viewModelScope.launch {
+        enCamino = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
 
-            when (val result = authRepository.loginWithEmail(state.email, state.password)) {
+            val result = authRepository.loginWithEmail(state.email, state.password)
+            ensureActive()
+            when (result) {
                 is LoginResult.Success -> {
                     Log.d("🔐", "✅ Login success, navigating...")
                     alEntrar(onSuccess)
                 }
+                is LoginResult.EligeSucursal -> preguntarSucursal(result.pendiente)
                 is LoginResult.Error -> {
                     _uiState.update { it.copy(isLoading = false, errorMessage = ServerErrorText.humanize(result.message)) }
                 }
@@ -243,6 +310,7 @@ class SignInViewModel @Inject constructor(
                     _uiState.update { it.copy(esperandoNavegador = false, enviandoGoogle = true) }
                     when (val r = authRepository.loginWithGoogle(pase, sello)) {
                         is LoginResult.Success -> alEntrar(onSuccess)
+                        is LoginResult.EligeSucursal -> preguntarSucursal(r.pendiente)
                         is LoginResult.Error -> falloDeGoogle(ServerErrorText.humanize(r.message))
                     }
                 }
@@ -273,7 +341,7 @@ class SignInViewModel @Inject constructor(
     fun atras(onBack: () -> Unit) {
         if (_uiState.value.enviandoGoogle) return
         cancelarGoogle()
-        if (_uiState.value.step == SignInStep.PASSWORD) goBackToEmail() else onBack()
+        if (_uiState.value.step != SignInStep.EMAIL) goBackToEmail() else onBack()
     }
 
     /** «Cancelar» y Atrás: el intento de Google se descarta y no se instala nada. */
