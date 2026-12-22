@@ -84,6 +84,8 @@ data class KDSOrderItem(
      * viejas. `null` = sigue vivo.
      */
     val removedAt: String? = null,
+    /** hz:74e85c6b:D2: llegó por el WiFi después de haberse mandado (la pantalla estaba apagada o no contestó). */
+    val tardia: Boolean = false,
 )
 
 /** D15 × D17 (QA del conjunto): «Recientes» cuenta sólo lo que se preparó; lo anulado (o retirado) va aparte. */

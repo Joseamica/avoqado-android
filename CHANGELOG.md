@@ -12,6 +12,11 @@
   un botón y una pregunta que dice de quién es y a qué hora se marcó; la reserva regresa a como estaba y su cuenta sin cobrar se cancela. Si
   la marcó otra persona, pide el código de un gerente. Si ya se cobró, trae otros productos o se separó, dice por qué no se puede. Sólo con
   internet. Necesita el SERVIDOR que cancela la cuenta. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Los botones de una cuenta por cobrar (ANDROID y WINDOWS, hz:nube0000:na59c6c6).** En Más › Cuentas, «Cobrar» es el único botón fuerte
+  y abre de una vez las formas de pago; lo demás va parejo, con contorno. «Cuenta abierta» es una ventana chica y sólo sale si la cuenta
+  cambió o no se pudo consultar. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Buscar» de Cobrar abre vacío (ANDROID y WINDOWS, tarjeta hz:310453f8:D1).** Con F3 o tocando la barra, el campo ya no trae lo que
+  se buscó antes: se escribe de una vez, sin borrar. En Mesas no cambia. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Pedidos en línea · «Entregado» apagado mientras falte cobrar (ANDROID y WINDOWS, tarjeta hz:a79a8778:D1).** En un pedido «pagar al
   recoger» que todavía debe, «Entregado» sale en gris y abajo dice «Falta cobrarlo», igual que en el panel. Antes se podía tocar y
   contestaba «Cobra el pedido antes de entregarlo.»; con el PIN de gerente prendido, el gerente ponía su código para nada. Pagado, se

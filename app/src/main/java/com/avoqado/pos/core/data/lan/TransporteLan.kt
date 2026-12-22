@@ -99,7 +99,7 @@ class TransporteLan @Inject constructor(
     @Volatile private var nombreCaja: String? = null
     @Volatile private var receptor: (suspend (KdsComanda) -> Boolean)? = null
     @Volatile private var preparationReceiver: (suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean)? = null
-    @Volatile private var preparationDisplay: ((com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String>)? = null
+    @Volatile private var preparationDisplay: (suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String>)? = null
 
     /**
      * Task 8b (paridad iOS `RuteoLan.generacion`): sube SÓLO al desactivar el receptor, al cambiar de estación o al
@@ -216,7 +216,7 @@ class TransporteLan @Inject constructor(
     fun desactivarReceptor() = fijarReceptor(emptySet(), null)
 
     fun activarPreparacion(receiver: suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Boolean,
-        display: (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String> = { emptySet() }, urgencyVersion: Int = 0) {
+        display: suspend (com.avoqado.pos.kds.domain.PreparationPeerProgress) -> Set<String> = { emptySet() }, urgencyVersion: Int = 0) {
         this.urgencyVersion = urgencyVersion
         preparationReceiver = receiver
         preparationDisplay = display
