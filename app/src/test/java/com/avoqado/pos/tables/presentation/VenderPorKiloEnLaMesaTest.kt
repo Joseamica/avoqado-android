@@ -404,8 +404,10 @@ class VenderPorKiloEnLaMesaTest {
     fun `Repetir dos piezas de algo que ahora es por kilo pide dos pesos`() = runTest {
         val vm = conCuenta(enviada850.copy(quantity = 2, weightQuantity = null))
         vm.repeatCourse("Fuertes")
-        assertEquals(2, vm.porPesar.value.size)
-        vm.pesar(0.3); vm.pesar(0.4)
+        assertEquals(listOf(Triple(1, 2, null), Triple(2, 2, null)), vm.porPesar.value.map { Triple(it.numero, it.de, it.kgYaAgregados) })
+        vm.pesar(0.3)
+        assertEquals("la que sigue sabe qué puede seguir en el plato", Triple(2, 2, 0.3), vm.porPesar.value.single().let { Triple(it.numero, it.de, it.kgYaAgregados) })
+        vm.pesar(0.4)
         assertEquals(listOf(0.3, 0.4), vm.pending.value.map { it.item.weightKg })
         assertEquals("quitar uno no quita el otro", 2, vm.pending.value.map { it.item.id }.distinct().size)
     }

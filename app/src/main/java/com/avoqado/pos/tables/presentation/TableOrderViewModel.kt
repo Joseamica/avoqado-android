@@ -1284,10 +1284,20 @@ class TableOrderViewModel @Inject constructor(
     // MARK: - Venta por kilo (hz:a9657299:D1)
 
     /** Una pieza por kilo que espera su peso: un toque del catálogo o, con [repetida], un renglón de «Repetir» al que sólo le falta pesarse. */
-    data class PiezaPorPesar(val captura: CapturaDePeso, val orderId: String, val repetida: PendingLine? = null)
+    data class PiezaPorPesar(
+        val captura: CapturaDePeso,
+        val orderId: String,
+        val repetida: PendingLine? = null,
+        /** «Pieza 2 de 3» de la fila de «Repetir». */
+        val numero: Int = 1,
+        val de: Int = 1,
+        /** Los kilos que se acaban de agregar en esta fila: esa pieza puede seguir en el plato. */
+        val kgYaAgregados: Double? = null,
+    )
 
     private val _porPesar = MutableStateFlow<List<PiezaPorPesar>>(emptyList())
     private var aperturaDePeso = 0L
+    private var kgYaAgregados: Double? = null
 
     /** Lo que falta pesar, en orden: la primera es la ventana «Peso» abierta. Sólo lo de la cuenta y la persona de esta pantalla. */
     val porPesar: StateFlow<List<PiezaPorPesar>> = combine(_porPesar, tableSession.active) { _, _ -> porPesarAhora() }
@@ -1312,16 +1322,19 @@ class TableOrderViewModel @Inject constructor(
         val pieza = porPesarAhora().firstOrNull()?.takeIf { it.captura.apertura == apertura } ?: return
         if (_isSending.value) {
             // No entra en la ronda que ya viaja: se pide otra vez, con una captura nueva.
-            _porPesar.value = listOf(piezaPorPesar(pieza.captura.product, pieza.orderId, pieza.repetida)) + porPesarAhora().drop(1)
+            _porPesar.value = listOf(pieza.copy(captura = CapturaDePeso(pieza.captura.product, ++aperturaDePeso))) + porPesarAhora().drop(1)
             showError("La ronda se está enviando. Pesa otra vez «${pieza.captura.product.name}» en un momento.")
             return
         }
+        kgYaAgregados = weightKg
         agregarConKilos(pieza.captura.product, weightKg, pieza.repetida ?: renglonDe(pieza.captura.product))
     }
 
     /** Se cerró la ventana [apertura] (agregó, o la X la saltó): sigue la siguiente. */
     fun cerrarPesada(apertura: Long) {
-        if (porPesarAhora().firstOrNull()?.captura?.apertura == apertura) _porPesar.value = porPesarAhora().drop(1)
+        val fila = porPesarAhora()
+        if (fila.firstOrNull()?.captura?.apertura != apertura) return
+        _porPesar.value = fila.drop(1).mapIndexed { i, pieza -> if (i == 0) pieza.copy(kgYaAgregados = kgYaAgregados) else pieza }
     }
 
     /** Cada pesada es SIEMPRE un renglón nuevo, como en Cobrar: `quantity` 1, `unitPrice` por kilo y el importe lo da [CartItem.totalPrice]. */
@@ -3508,12 +3521,14 @@ class TableOrderViewModel @Inject constructor(
         val orderId = tableSession.current()?.orderId ?: return
         pendingLines = _pending.value + copies
         _selectedCourse.value = course
-        _porPesar.value = porPesarAhora() + porPesarOtraVez.flatMap { linea ->
+        kgYaAgregados = null
+        val fila = porPesarAhora() + porPesarOtraVez.flatMap { linea ->
             val productId = (linea.item.type as CartItemType.ProductItem).productId
             val producto = productsRepository.getProduct(productId)
                 ?: Product(id = productId, name = linea.item.name, priceValue = linea.item.unitPrice / 100.0, soldByWeight = true)
             List(linea.item.quantity) { piezaPorPesar(producto, orderId, linea) }
         }
+        _porPesar.value = fila.mapIndexed { i, pieza -> pieza.copy(numero = i + 1, de = fila.size) }
         if (copies.isEmpty()) return
         showMessage(copies.sumOf { it.item.quantity }.let { n -> "${com.avoqado.pos.core.util.Plurales.articulos(n)} ${if (n == 1) "repetido" else "repetidos"} en ${course ?: "Inmediato"}" })
     }

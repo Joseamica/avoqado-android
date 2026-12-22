@@ -91,4 +91,34 @@ class LecturaVigenteTest {
             ScaleConnectionState.Problem("Rhino", "sin cable"),
         ).forEach { assertSame(it, it.vigente(null, t + 60_000)) }
     }
+
+    // hz:a9657299:D1: la fila de «Repetir»; la pieza anterior sigue en el plato cuando se abre la ventana siguiente.
+
+    @Test
+    fun `la pieza que se acaba de agregar no se ofrece otra vez mientras siga en el plato`() {
+        val plato = PlatoPorCambiar(0.85)
+        listOf(0L, 250L, 1_750L, 3_600L).forEach { assertEquals(ScaleConnectionState.Ready("Rhino"), plato.filtra(estable(t + it, "0.850"))) }
+        val otra = estable(t + 3_850, "0.500")
+        assertSame("la siguiente sí", otra, plato.filtra(otra))
+    }
+
+    @Test
+    fun `una pieza que pesa lo mismo se ofrece si el plato se movio o se quedo vacio`() {
+        val movido = PlatoPorCambiar(0.85)
+        movido.filtra(estable(t, "0.850"))
+        movido.filtra(ScaleConnectionState.Unstable("Rhino", lectura(t + 250, "0.410")))
+        val igual = estable(t + 500, "0.850")
+        assertSame(igual, movido.filtra(igual))
+
+        val vacio = PlatoPorCambiar(0.85) // el plato vacío no manda tramas: sólo se nota el hueco
+        vacio.filtra(estable(t, "0.850"))
+        val despues = estable(t + DEFAULT_SCALE_READING_MAX_AGE_MILLIS + 1, "0.850")
+        assertSame(despues, vacio.filtra(despues))
+    }
+
+    @Test
+    fun `sin una pesada anterior no espera nada`() {
+        val estado = estable(t, "0.850")
+        assertSame(estado, PlatoPorCambiar(null).filtra(estado))
+    }
 }

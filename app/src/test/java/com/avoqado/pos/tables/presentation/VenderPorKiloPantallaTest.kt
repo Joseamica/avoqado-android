@@ -5,15 +5,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.data.model.NormalizedScaleReading
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.presentation.checkout.CapturaDePeso
 import com.avoqado.pos.scale.ScaleConnectionState
@@ -77,7 +80,7 @@ class VenderPorKiloPantallaTest {
     @Test
     fun `P1 dos capturas seguidas del mismo producto no comparten peso ni se cierran entre ellas`() {
         val arrachera = Product(id = "a", name = "Arrachera", priceValue = 420.0, soldByWeight = true)
-        var cola by mutableStateOf(listOf(1L, 2L).map { PiezaPorPesar(CapturaDePeso(arrachera, it), "o1") })
+        var cola by mutableStateOf(listOf(1, 2).map { PiezaPorPesar(CapturaDePeso(arrachera, it.toLong()), "o1", numero = it, de = 2) })
         val agregadas = mutableListOf<Pair<Long, Double>>()
         compose.setContent {
             AvoqadoTheme {
@@ -95,10 +98,53 @@ class VenderPorKiloPantallaTest {
         compose.waitForIdle()
         assertEquals("queda la segunda", listOf(2L), cola.map { it.captura.apertura })
         compose.onNodeWithText("Agregar").assertExists() // sin el peso de la anterior
+        compose.mainClock.advanceTimeBy(600)
         compose.onNode(hasSetTextAction()).performTextInput("0.5")
         compose.onNodeWithText("Agregar • $210.00").performClick()
         compose.waitForIdle()
         assertEquals(listOf(1L to 0.85, 2L to 0.5), agregadas)
         compose.onAllNodesWithText("Peso").assertCountEquals(0)
+    }
+
+    /** Auditoría r1: la ventana siguiente se abre en el mismo lugar, con la pieza anterior todavía en el plato. */
+    @Test
+    fun `P1 un doble toque en Agregar no mete la segunda pieza con el peso de la primera`() {
+        val arrachera = Product(id = "a", name = "Arrachera", priceValue = 420.0, soldByWeight = true)
+        var cola by mutableStateOf(listOf(
+            PiezaPorPesar(CapturaDePeso(arrachera, 1L), "o1", numero = 1, de = 2),
+            PiezaPorPesar(CapturaDePeso(arrachera, 2L), "o1", numero = 2, de = 2, kgYaAgregados = 0.85),
+        ))
+        fun trama(kg: String) = ScaleConnectionState.Stable("Rhino", NormalizedScaleReading("rhino", netKg = kg, stable = true, observedAtEpochMillis = System.currentTimeMillis()))
+        var bascula by mutableStateOf<ScaleConnectionState>(ScaleConnectionState.Ready("Rhino"))
+        val agregadas = mutableListOf<Pair<Long, Double>>()
+        compose.setContent {
+            AvoqadoTheme {
+                Column {
+                    cola.firstOrNull()?.let { pieza ->
+                        VentanaDePeso(pieza, isTablet = true, scaleState = bascula, onRetryScale = {},
+                            onAdd = { apertura, kg -> agregadas += apertura to kg },
+                            onDismiss = { apertura -> if (cola.firstOrNull()?.captura?.apertura == apertura) cola = cola.drop(1) })
+                    }
+                }
+            }
+        }
+        compose.onNodeWithText("Pieza 1 de 2").assertExists()
+        bascula = trama("0.850"); compose.waitForIdle()
+        compose.onNodeWithText("Agregar • $357.00").performClick()
+        compose.waitForIdle()
+
+        Thread.sleep(5); bascula = trama("0.850"); compose.waitForIdle() // la primera sigue en el plato
+        compose.onNodeWithText("Pieza 2 de 2: cambia la pieza de la báscula").assertExists()
+        compose.onNodeWithText("Agregar").assertIsNotEnabled()
+        compose.onNodeWithContentDescription("Cerrar").performClick() // doble toque en la X: tampoco salta la segunda
+        compose.waitForIdle()
+        assertEquals(listOf(2L), cola.map { it.captura.apertura })
+
+        compose.mainClock.advanceTimeBy(600)
+        bascula = trama("0.500"); compose.waitForIdle()
+        compose.onNodeWithText("Pieza 2 de 2").assertExists()
+        compose.onNodeWithText("Agregar • $210.00").performClick()
+        compose.waitForIdle()
+        assertEquals(listOf(1L to 0.85, 2L to 0.5), agregadas)
     }
 }

@@ -4073,7 +4073,8 @@ private fun CalculatorDialog(onDismiss: () -> Unit) {
 
 /**
  * hz:a9657299:D1: la ventana «Peso» de Cobrar, para la primera pieza de la fila. `key` por apertura: la siguiente (aunque sea del mismo
- * producto) empieza vacía y con su báscula recién arrancada.
+ * producto) empieza vacía. Como se abre en el mismo lugar y con la pieza anterior quizá todavía en el plato (auditoría r1), dice qué pieza
+ * es, no hace caso a un toque doble y no ofrece el peso que se acaba de agregar.
  */
 @Composable
 internal fun VentanaDePeso(
@@ -4085,16 +4086,30 @@ internal fun VentanaDePeso(
     onDismiss: (apertura: Long) -> Unit,
 ) = androidx.compose.runtime.key(pieza.captura.apertura) {
     val apertura = pieza.captura.apertura
-    BackHandler { onDismiss(apertura) }
+    var atiende by remember { mutableStateOf(pieza.numero == 1) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(ESPERA_ENTRE_PESADAS_MS)
+        atiende = true
+    }
+    val plato = remember { com.avoqado.pos.scale.PlatoPorCambiar(pieza.kgYaAgregados) }
+    val bascula = plato.filtra(scaleState)
+    val faltaCambiarla = plato.esperando && scaleState is com.avoqado.pos.scale.ScaleConnectionState.Stable
+    val cerrar = { if (atiende) onDismiss(apertura) }
+    BackHandler { cerrar() }
     com.avoqado.pos.pos.presentation.product.WeightCapturePanel(
         product = pieza.captura.product,
         isTablet = isTablet,
-        scaleState = scaleState,
+        scaleState = bascula,
+        avisoDeEtiqueta = if (pieza.de == 1) null
+            else "Pieza ${pieza.numero} de ${pieza.de}" + if (faltaCambiarla) ": cambia la pieza de la báscula" else "",
+        atiende = atiende,
         onRetryScale = onRetryScale,
         onAdd = { kg -> onAdd(apertura, kg) },
-        onDismiss = { onDismiss(apertura) },
+        onDismiss = cerrar,
     )
 }
+
+private const val ESPERA_ENTRE_PESADAS_MS = 500L
 
 /** «0.850 kg × $420.00/kg» bajo el nombre, como en el carrito de Cobrar. Nada en lo que no es por kilo. */
 @Composable

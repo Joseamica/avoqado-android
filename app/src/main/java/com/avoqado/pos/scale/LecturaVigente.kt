@@ -55,6 +55,29 @@ fun ScaleConnectionState.vigentePara(lecturaAlAbrir: NormalizedScaleReading?): S
     return if (caducada && conLectura != null) ScaleConnectionState.Ready(conLectura.first) else estado
 }
 
+/**
+ * hz:a9657299:D1: en la fila de «Repetir», la ventana siguiente se abre con la pieza anterior todavía en el plato, y su trama nueva
+ * (cada 250 ms) ya cuenta como lectura de esta ventana. Mientras el plato siga dando [kgYaAgregados], se pinta «Lista»; deja de esperar
+ * en cuanto la lectura cambia, se mueve o se calla más de 2 s (plato vacío: esas tramas no llegan).
+ */
+class PlatoPorCambiar(private val kgYaAgregados: Double?) {
+    private var ultima: NormalizedScaleReading? = null
+    var esperando = kgYaAgregados != null
+        private set
+
+    fun filtra(estado: ScaleConnectionState): ScaleConnectionState {
+        if (!esperando) return estado
+        val lectura = (estado as? ScaleConnectionState.Stable)?.reading
+        val callada = ultima?.let { lectura != null && lectura.observedAtEpochMillis - it.observedAtEpochMillis > DEFAULT_SCALE_READING_MAX_AGE_MILLIS } ?: false
+        if (lectura == null || callada || lectura.netKg.toDoubleOrNull() != kgYaAgregados) {
+            esperando = false
+            return estado
+        }
+        ultima = lectura
+        return ScaleConnectionState.Ready(estado.profileName)
+    }
+}
+
 private fun ScaleConnectionState.perfilYLectura(): Pair<String, NormalizedScaleReading>? = when (this) {
     is ScaleConnectionState.Stable -> profileName to reading
     is ScaleConnectionState.Unstable -> profileName to reading
