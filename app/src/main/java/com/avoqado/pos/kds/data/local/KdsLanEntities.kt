@@ -139,9 +139,15 @@ internal fun unirItemsJson(previos: String, nuevos: String): String {
     val b = runCatching { jsonDeItems.decodeFromString(serializer, nuevos) }.getOrDefault(emptyList())
     val ids = a.map { it.id }.toSet()
     val nuevos = b.filter { it.id !in ids }
+    // hz:74e85c6b:D2: la caja vuelve a mandar una comanda con lo que sabe AHORA de cada producto: gana la revisión mayor.
+    val porId = b.associateBy { it.id }
+    val alDia = a.map { viejo ->
+        val otra = porId[viejo.id]?.takeIf { it.preparationRevision > viejo.preparationRevision } ?: return@map viejo
+        viejo.copy(quantity = otra.quantity, preparation = otra.preparation, preparationRevision = otra.preparationRevision)
+    }
     // Nada nuevo ⇒ la fila se queda tal cual (reescribirla le agregaba al texto campos nuevos en `null`, como `course`).
-    if (nuevos.isEmpty()) return previos
-    return jsonDeItems.encodeToString(serializer, a + nuevos)
+    if (nuevos.isEmpty() && alDia == a) return previos
+    return jsonDeItems.encodeToString(serializer, alDia + nuevos)
 }
 
 /** Los ids de los renglones de una fila guardada; un JSON ilegible es «sin renglones» (por eso todo lo que llegue es nuevo). */
@@ -213,7 +219,9 @@ interface KdsTicketsLocalesDao {
             return true
         }
         if (previa.listaEnMillis != null && (idsEntrantes - idsDeItemsJson(previa.itemsJson)).isNotEmpty()) return false
-        guardar(previa.copy(itemsJson = unirItemsJson(previa.itemsJson, nueva.itemsJson)))
+        // hz:74e85c6b:D2: vale la hora más vieja (la real de la comanda). Una LISTA conserva la suya: es lo que dura escondida.
+        val hora = if (previa.listaEnMillis == null) minOf(previa.recibidaEnMillis, nueva.recibidaEnMillis) else previa.recibidaEnMillis
+        guardar(previa.copy(itemsJson = unirItemsJson(previa.itemsJson, nueva.itemsJson), recibidaEnMillis = hora))
         return true
     }
 

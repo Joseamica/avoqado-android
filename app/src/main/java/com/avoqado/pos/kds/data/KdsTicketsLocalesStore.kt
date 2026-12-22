@@ -45,11 +45,16 @@ class KdsTicketsLocalesStore @Inject constructor(private val dao: KdsTicketsLoca
         require(comanda.preparationVersion != 1 || comanda.items.all {
             it.serviceCourse?.preparationVersion == 1 && it.preparation?.validFor(it.quantity) == true && it.externalId != null
         }) { "La comanda necesita identificadores y estados por producto" }
+        // hz:74e85c6b:D2: la que llega tarde nace con la hora en que se mandó (una duración, acotada: el reloj de la caja no cuenta) y con
+        // su marca, que sólo pone esta pantalla.
+        val tarde = comanda.haceMillis != null
+        val renglones = comanda.items.map { it.copy(tardia = tarde) }
         val guardada = dao.unir(
             KdsTicketLocalEntity(
                 sourceKey = comanda.sourceKey, venueId = comanda.venueId, stationId = comanda.stationId,
                 orderNumber = comanda.orderNumber, orderType = comanda.orderType,
-                itemsJson = json.encodeToString(items, comanda.items), recibidaEnMillis = ahora, listaEnMillis = null,
+                itemsJson = json.encodeToString(items, renglones),
+                recibidaEnMillis = ahora - (comanda.haceMillis ?: 0).coerceIn(0, LO_MAS_TARDE_MS), listaEnMillis = null,
             ),
             idsEntrantes = comanda.items.map { it.id }.toSet(),
         )
@@ -113,12 +118,15 @@ class KdsTicketsLocalesStore @Inject constructor(private val dao: KdsTicketsLoca
         sourceKey = sourceKey, venueId = venueId, stationId = stationId, orderNumber = orderNumber, orderType = orderType,
         items = runCatching { json.decodeFromString(items, itemsJson) }.getOrDefault(emptyList())
             .map { KDSOrderItem(id = it.id, productName = it.productName, quantity = it.quantity, modifiers = it.modifiers, notes = it.notes, course = it.course,
-                externalId = it.externalId, serviceCourse = it.serviceCourse, orderPromotionId = it.orderPromotionId, preparation = it.preparation) },
+                externalId = it.externalId, serviceCourse = it.serviceCourse, orderPromotionId = it.orderPromotionId, preparation = it.preparation,
+                preparationRevision = it.preparationRevision, tardia = it.tardia) },
         recibidaEnMillis = recibidaEnMillis, listaEnMillis = listaEnMillis,
     )
 
     companion object {
         /** 12 h (D8): una comanda de ayer que nadie marcó no se queda en la pantalla para siempre. */
         const val VIGENCIA_MS = 12L * 60 * 60 * 1_000
+        /** hz:74e85c6b:D2: la caja no manda copias de más de 8 h (`ReplayDeEntregasKds.VIGENCIA_MS`); una hora más vieja no es creíble. */
+        private const val LO_MAS_TARDE_MS = com.avoqado.pos.printing.data.ReplayDeEntregasKds.VIGENCIA_MS
     }
 }

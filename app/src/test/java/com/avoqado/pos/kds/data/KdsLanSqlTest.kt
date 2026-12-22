@@ -325,4 +325,35 @@ class KdsLanSqlTest {
 
         assertEquals(lista, dao.porFolio(folio))
     }
+
+    // MARK: - hz:74e85c6b:D2: la caja vuelve a mandar una comanda con lo que sabe ahora de cada producto
+
+    @Test
+    fun `P1 un reenvio con la cantidad corregida actualiza el renglon y conserva lo demas`() = runBlocking<Unit> {
+        val dao = DaoSobreSqlite()
+        dao.guardar(fila("""[{"id":"a","productName":"Taco","quantity":2,"notes":"sin sal","preparationRevision":1,"tardia":true}]""", recibida = 5L))
+        assertTrue(dao.unir(fila("""[{"id":"a","productName":"Taco","quantity":1,"preparationRevision":2}]""", recibida = 99L), idsEntrantes = setOf("a")))
+        val texto = dao.porFolio(folio)!!.itemsJson
+        assertTrue(texto, texto.contains("\"quantity\":1") && texto.contains("\"preparationRevision\":2"))
+        assertTrue(texto, texto.contains("sin sal") && texto.contains("\"tardia\":true"))
+    }
+
+    @Test
+    fun `una revision igual o menor no toca el texto guardado`() = runBlocking<Unit> {
+        val dao = DaoSobreSqlite()
+        val guardado = """[{"id":"a","productName":"Taco","quantity":2,"preparationRevision":2}]"""
+        dao.guardar(fila(guardado, recibida = 5L))
+        assertTrue(dao.unir(fila("""[{"id":"a","productName":"Taco","quantity":1,"preparationRevision":2}]""", recibida = 99L), idsEntrantes = setOf("a")))
+        assertEquals(guardado, dao.porFolio(folio)!!.itemsJson)
+    }
+
+    @Test
+    fun `la hora que queda es la mas antigua, salvo en una LISTA`() = runBlocking<Unit> {
+        val dao = DaoSobreSqlite()
+        dao.guardar(fila("[$renglonA]", recibida = 50L))
+        dao.unir(fila("[$renglonA]", recibida = 7L), idsEntrantes = setOf("a")); assertEquals(7L, dao.porFolio(folio)!!.recibidaEnMillis)
+        dao.unir(fila("[$renglonA]", recibida = 99L), idsEntrantes = setOf("a")); assertEquals(7L, dao.porFolio(folio)!!.recibidaEnMillis)
+        dao.guardar(fila("[$renglonA]", recibida = 50L).copy(listaEnMillis = 60L))
+        dao.unir(fila("[$renglonA]", recibida = 7L), idsEntrantes = setOf("a")); assertEquals(50L, dao.porFolio(folio)!!.recibidaEnMillis)
+    }
 }
