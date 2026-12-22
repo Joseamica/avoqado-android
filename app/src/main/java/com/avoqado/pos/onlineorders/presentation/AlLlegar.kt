@@ -87,7 +87,16 @@ fun textoDeDesenlace(r: ResultadoYaLlego, folio: String): String? = when (r) {
     ResultadoYaLlego.SinRespuesta -> TextosPedidosEnLinea.NO_SE_PUDO_CONFIRMAR_LLEGADA
     ResultadoYaLlego.SinPermiso -> TextosPedidosEnLinea.SIN_PERMISO_YA_LLEGO
     is ResultadoYaLlego.Rechazo -> TextosPedidosEnLinea.noSePudoAbrir(folio)
+    // Permisos 4e-1 (hz:1c2e2347:D7): el texto del SERVIDOR; pedir el PIN otra vez es de la pantalla.
+    is ResultadoYaLlego.NoSirveElPin -> r.texto
 }
+
+/** Permisos 4e-1 (hz:1c2e2347:D7): lo que lee el gerente en el teclado de «Ya llegó»: el total que se acepta y lo que se quita. */
+internal fun motivoDeYaLlego(g: GuardadoParaCaja, totalAceptado: String?, quitar: List<String>?): String = TextosPedidosEnLinea.motivoYaLlego(
+    g.folio,
+    totalAceptado?.let(::pesosDelServidor) ?: formatoPesos(g.totalCents),
+    quitar.orEmpty().distinct().sorted().mapNotNull { TextosPedidosEnLinea.BENEFICIO_QUE_SE_QUITA[it] },
+)
 
 /** El diálogo «Cambió desde la noche»: el guardado y lo que contestó el SERVIDOR. */
 data class CambioPendiente(val guardado: GuardadoParaCaja, val cambio: ResultadoYaLlego.CambioDeTotal)

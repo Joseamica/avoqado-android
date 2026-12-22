@@ -1018,4 +1018,69 @@ class CartViewModelDescuentoDelClienteTest {
         assertNull(vm.cartState.value.orderDiscount)
         assertEquals(AVISO_COBRO_ABIERTO, vm.avisoDelCobroAbierto.value)
     }
+
+    // MARK: - hz:9520ac8a:D4 · B · al escanear la tarjeta, la clienta llega con su ficha (como desde «Clientes»)
+
+    @Test
+    fun `D4B la tarjeta escaneada con su ficha pone su descuento, como al elegirla en Clientes`() {
+        val vm = carrito()
+        vm.addProduct(playera)
+
+        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", DescuentoDelCliente("d-10", "Cliente frecuente", "PERCENTAGE", 10.0))
+
+        assertEquals("d-10", vm.cartState.value.orderDiscount?.id)
+        assertEquals(DESCUENTO_DEL_CLIENTE_SOURCE, vm.cartState.value.orderDiscount?.source)
+        assertEquals(9000, vm.cartState.value.totalCents)
+    }
+
+    @Test
+    fun `D4B escanear otra vez cuando el panel le quito el descuento lo quita (la ficha dice null)`() {
+        val vm = carrito().conPlayeraYCecilia()
+        assertEquals("d-10", vm.cartState.value.orderDiscount?.id)
+
+        vm.setSelectedCustomerConSuFicha("c-cecilia", "FULLTEST-Cecilia", null)
+
+        assertNull(vm.cartState.value.orderDiscount)
+        assertNull(vm.selectedCustomer.value?.descuentoDelCliente)
+    }
+
+    @Test
+    fun `D4B la respuesta del escaneo trae la ficha, null es ya no tiene y sin ficha es servidor viejo`() {
+        val json = Json { ignoreUnknownKeys = true }
+        val leer = { s: String -> json.decodeFromString<com.avoqado.pos.loyalty.data.WalletScanResponse>(s) }
+        val cliente = """{"found":true,"customer":{"id":"c1","firstName":"Ana","lastName":null}"""
+
+        val conDescuento = leer(cliente + ""","ficha":{"descuentoDelCliente":{"discountId":"p-15","name":"Premio","type":"PERCENTAGE","value":15,"maxDiscountAmount":null}}}""")
+        assertEquals(DescuentoDelCliente("p-15", "Premio", "PERCENTAGE", 15.0, null), conDescuento.ficha?.descuentoDelCliente)
+
+        val yaNoTiene = leer(cliente + ""","ficha":{"descuentoDelCliente":null}}""")
+        assertTrue(yaNoTiene.ficha != null)
+        assertNull(yaNoTiene.ficha?.descuentoDelCliente)
+
+        assertNull(leer("$cliente}").ficha)
+    }
+
+    @Test
+    fun `D4B la tarjeta leida sin su ficha avisa a quien puede ver clientes, y a quien no, nada`() {
+        permisos = listOf("discounts:apply", "customers:read")
+        val vm = carrito()
+        vm.avisarFichaSinLeer("FULLTEST-Cecilia")
+        assertEquals(textoFichaSinLeer("FULLTEST-Cecilia"), vm.avisoDeDescuento.value)
+
+        permisos = listOf("discounts:apply")
+        val sinVer = carrito()
+        sinVer.avisarFichaSinLeer("FULLTEST-Cecilia")
+        assertNull(sinVer.avisoDeDescuento.value)
+    }
+
+    @Test
+    fun `D4B cada eleccion de cliente sube la revision, aunque repita los mismos datos (un escaneo leido antes ya es viejo)`() {
+        val vm = carrito().conPlayeraYCecilia()
+        val antes = vm.revisionDeCliente
+
+        vm.setSelectedCustomer(cecilia)
+
+        assertTrue(vm.revisionDeCliente > antes)
+    }
 }
+

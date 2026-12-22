@@ -1,5 +1,6 @@
 package com.avoqado.pos.kds.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoAlertDialog
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.zIndex
@@ -356,14 +357,15 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
                     } else items(state.items, key = { it.stableKey }) { row ->
                         Card(Modifier.fillMaxWidth()) { Column(Modifier.padding(AvoqadoTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                             Text("#" + row.orderNumber + " · " + (row.serviceCourse?.label ?: "Inmediato"), style = MaterialTheme.typography.labelLarge)
-                            Text(row.quantity.toString() + " × " + row.productName, style = MaterialTheme.typography.titleMedium)
+                            // D2 (un mismo nombre): el SERVIDOR todavía antepone «ANULADO · »; en pantalla se lee «CANCELADO · ».
+                            Text(row.quantity.toString() + " × " + row.productName.replaceFirst("ANULADO · ", "CANCELADO · "), style = MaterialTheme.typography.titleMedium)
                             PreparationBadges(row.preparation, row.stableKey in state.pendingKeys)
                             row.unavailableReason?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                             if (row.stationCount > 1) Text("${row.stationCount} estaciones · Entregar exige que todas estén listas", style = MaterialTheme.typography.bodySmall)
                             if (state.items.count { it.urgencyProductKey == row.urgencyProductKey } < row.stationCount)
                                 Text("Carga las demás estaciones del producto antes de liberarlo o entregarlo.", style = MaterialTheme.typography.bodySmall)
                             // D15: lo anulado en la caja ya no tiene acciones (ni «Reabrir»): el SERVIDOR las rechaza.
-                            if (row.removedAt != null) Text("Anulado en la caja: ya no se prepara ni se entrega.",
+                            if (row.removedAt != null) Text("Cancelado en la caja: ya no se prepara ni se entrega.",
                                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                             else PreparationControls(row.productName, row.preparation,
                                 listOf(PreparationAction.RELEASE, PreparationAction.DELIVER, PreparationAction.CANCEL, PreparationAction.REOPEN, PreparationAction.CLEAR_URGENT),
@@ -387,7 +389,7 @@ fun PreparationServiceScreen(orderId: String? = null, onDismiss: () -> Unit, urg
         }
     }
     retryPaper?.let { issue ->
-        AlertDialog(onDismissRequest = { retryPaper = null }, title = { Text("Reimprimir liberación") },
+        AvoqadoAlertDialog(onDismissRequest = { retryPaper = null }, title = { Text("Reimprimir liberación") },
             text = { Text("Reimprime sólo si falta el ticket y cocina todavía necesita preparar estos productos. Si ya se lo avisaste, usa «Ya avisé a cocina».") },
             confirmButton = { Button(onClick = { retryPaper = null; viewModel.resolvePaper(issue, true) }) { Text("Reimprimir") } },
             dismissButton = { TextButton(onClick = { retryPaper = null }) { Text("Volver") } })

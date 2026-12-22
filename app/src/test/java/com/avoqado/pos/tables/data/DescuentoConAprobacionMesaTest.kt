@@ -8,6 +8,7 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import retrofit2.HttpException
@@ -56,7 +57,7 @@ class DescuentoConAprobacionMesaTest {
 
         val r = repo().applyOrderDiscount("v1", "o1", "d-10")
 
-        assertTrue(r.isSuccess)
+        assertEquals("hz:95925cb6:D12: en la cola no es «aplicado»", Aplicado.AL_SINCRONIZAR, r.getOrThrow())
         coVerify(exactly = 1) { outbox.enqueue("v1", "APPLY_DISCOUNT", any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 }

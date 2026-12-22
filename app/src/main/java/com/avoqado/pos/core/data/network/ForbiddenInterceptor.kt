@@ -8,6 +8,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import okhttp3.Interceptor
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -32,13 +33,24 @@ private data class ForbiddenResponse(
     val overridable: Boolean? = null,
 )
 
+/** hz:ddfcd1d0:D5: casi siempre es falta de permiso, pero no todo «no» lo es (las ventas apagadas tampoco). */
+data class AvisoDeRechazo(val titulo: String, val mensaje: String)
+
 @Singleton
 class ErrorNotifier @Inject constructor() {
-    private val _forbiddenError = MutableStateFlow<String?>(null)
-    val forbiddenError: StateFlow<String?> = _forbiddenError.asStateFlow()
+    private val _forbiddenError = MutableStateFlow<AvisoDeRechazo?>(null)
+    val forbiddenError: StateFlow<AvisoDeRechazo?> = _forbiddenError.asStateFlow()
 
-    fun notify(message: String) {
-        _forbiddenError.value = message
+    /** Título y texto viajan JUNTOS (Codex r16): dos rechazos casi a la vez no pueden cruzar el título de uno con el texto del otro. */
+    fun notify(message: String, titulo: String = TITULO_SIN_PERMISO) {
+        _forbiddenError.value = AvisoDeRechazo(titulo, message)
+    }
+
+    companion object {
+        const val TITULO_SIN_PERMISO = "No tienes permiso"
+        const val TITULO_VENTAS_APAGADAS = "Ventas apagadas"
+        const val VENTAS_APAGADAS =
+            "Esta sucursal tiene las ventas apagadas: aquí no se vende. Si aquí sí se debe vender, pídele al dueño que lo revise en el panel."
     }
 
     fun clear() {
@@ -49,6 +61,8 @@ class ErrorNotifier @Inject constructor() {
 class ForbiddenInterceptor(
     private val errorNotifier: ErrorNotifier,
     private val overrideCoordinator: ManagerOverrideCoordinator,
+    /** hz:133bb4b6:D4: ¿el token sigue en la sucursal anterior tras un cambio ([com.avoqado.pos.core.data.local.SecureStorage.sucursalPorLigar])? */
+    private val sucursalPorLigar: () -> Boolean = { false },
     /** ¿La sesión sigue siendo la del sello de la petición? (D4). Las pruebas que no lo miran la dan por buena. */
     private val sigueLaSesion: (Long) -> Boolean = { true },
 ) : Interceptor {
@@ -83,12 +97,20 @@ class ForbiddenInterceptor(
          * permiso, comparten UN PIN de gerente en vez de abrir un teclado cada una. Sin ella, un PIN por petición.
          */
         const val RAFAGA_HEADER = "X-Avoqado-Rafaga"
+
+        /**
+         * hz:a3cf9914:D28: la respuesta del reenvío con el PIN del gerente. Sólo la lee [sinConfirmarTrasAutorizar]; ningún otro
+         * lector de encabezados la mira.
+         */
+        const val CON_AUTORIZACION_HEADER = "X-Avoqado-Con-Autorizacion"
     }
 
     private val json = Json { ignoreUnknownKeys = true }
 
     override fun intercept(chain: Interceptor.Chain): Response {
         val request = chain.request()
+        // hz:133bb4b6:D4: se mira AL SALIR (la liga puede terminar mientras la petición viaja).
+        val salioSinLigar = sucursalPorLigar()
         val response = chain.proceed(request)
 
         // 🔴 Un rechazo de una tarea de FONDO no interrumpe a nadie.
@@ -112,6 +134,14 @@ class ForbiddenInterceptor(
         if (request.header(LOCAL_ERROR_HEADER) != null) return response
 
         if (response.code != 403) return response
+
+        // hz:133bb4b6:D4: tras cambiar de sucursal sin SERVIDOR, una pantalla pide la nueva con el token aún de la anterior y
+        // `validateVenueAccess` contesta este texto (URL ≠ token). No es falta de permiso: en cuanto se liga, la pantalla vuelve a
+        // pedir. Sólo ese texto y sólo si salió sin ligar; cualquier otro «no» (o éste con la sucursal ya ligada) sigue igual.
+        if (salioSinLigar && RespuestaProhibida.esTokenDeOtraSucursal(response.peekBody(4096).string())) {
+            Log.w("🔒 RBAC", "403 de sucursal sin ligar en ${request.url.encodedPath} — el token sigue en la anterior, sin ventana")
+            return response
+        }
 
         return classifyForbidden(chain, request, response)
     }
@@ -157,6 +187,15 @@ class ForbiddenInterceptor(
                 "403 sin cuerpo nuestro en ${request.url.encodedPath} " +
                     "(${response.header("Content-Type")}) — intermediario, no permisos",
             )
+            return response
+        }
+
+        // hz:ddfcd1d0:D5 (full-testing en la D3): las ventas apagadas tampoco. La tablet lo sabe desde que entra y ni llega aquí;
+        // esto es la ventana en que el dueño las apagó con la caja ya abierta (se entera sola al renovar la sesión, ≤ 10 min).
+        // Decía «No tienes permiso» y mandaba al gerente a revisar el puesto.
+        if (RespuestaProhibida.esVentasApagadas(body)) {
+            Log.w("🔒 RBAC", "403 de ventas apagadas en ${request.url.encodedPath} — no es falta de permiso")
+            errorNotifier.notify(ErrorNotifier.VENTAS_APAGADAS, ErrorNotifier.TITULO_VENTAS_APAGADAS)
             return response
         }
 
@@ -208,7 +247,20 @@ class ForbiddenInterceptor(
                     .header(PERMISSION_OVERRIDE_HEADER, token)
                     .build()
                 Log.d("🔒 RBAC", "Reintentando ${request.url.encodedPath} con autorización de gerente")
-                val retriedResponse = chain.proceed(retriedRequest)
+                // hz:a3cf9914:D28: el reenvío con el PIN se lee ENTERO aquí, para que un corte a media respuesta también salga marcado.
+                // Sólo se MARCA: la misma excepción (su tipo, mensaje y causa) o la misma respuesta con su cuerpo ya leído.
+                val retriedResponse = try {
+                    val crudo = chain.proceed(retriedRequest)
+                    val cuerpo = crudo.body
+                    val bytes = cuerpo?.bytes()
+                    crudo.newBuilder()
+                        .header(CON_AUTORIZACION_HEADER, "1")
+                        .apply { if (cuerpo != null) body(bytes!!.toResponseBody(cuerpo.contentType())) }
+                        .build()
+                } catch (e: java.io.IOException) {
+                    e.addSuppressed(EnviadoConAutorizacion)
+                    throw e
+                }
                 // Si el token no alcanzó (caducó, ya se usó), el "no" NO puede
                 // quedarse mudo — un botón que no hace nada es el bug que este
                 // interceptor existe para evitar. Se clasifica igual, y la rama
@@ -242,3 +294,23 @@ class ForbiddenInterceptor(
         return response
     }
 }
+
+/**
+ * hz:a3cf9914:D28: la marca de «esto se reenvió con el PIN del gerente y no sabemos si el SERVIDOR lo aplicó». Viaja en `suppressed` de
+ * la MISMA excepción (su tipo, mensaje y causa no cambian, Dudas #6). Sin traza: nada que copiar.
+ */
+internal object EnviadoConAutorizacion : Throwable("Se reenvió con la autorización del gerente y no llegó la respuesta") {
+    override fun fillInStackTrace(): Throwable = this
+}
+
+/** hz:a3cf9914:D28: ¿lo que falló se reenvió con el PIN del gerente y se perdió la respuesta? Lo leen sólo los que deciden encolar en Mesas. */
+fun Throwable.sinConfirmarTrasAutorizar(): Boolean =
+    // La causa también cuenta: la recuperación de pilas de las corrutinas copia la excepción con la original como causa.
+    generateSequence(this) { it.cause }.take(20).any { e ->
+        when (e) {
+            is java.io.IOException -> e.suppressed.any { it === EnviadoConAutorizacion }
+            is retrofit2.HttpException -> e.code() in 502..504 &&
+                e.response()?.headers()?.get(ForbiddenInterceptor.CON_AUTORIZACION_HEADER) == "1"
+            else -> false
+        }
+    }

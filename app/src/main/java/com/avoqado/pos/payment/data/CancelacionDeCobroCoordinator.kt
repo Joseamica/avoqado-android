@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -32,6 +33,9 @@ interface CancelacionDeCobroTransport {
     suspend fun pedirCancelacion(venueId: String, terminalId: String, requestId: String): RespuestaDeCancelacion
     suspend fun consultarEstado(venueId: String, requestId: String): ConsultaDeEstado
     suspend fun cancelarOrden(venueId: String, orderId: String): ResultadoDeCancelarOrden
+
+    /** hz:ca384958:D3: cierra la llave del alta si su venta no nació, o devuelve su folio. Sin respuesta ⇒ [CierreDeLlave.NoSeSabe]. */
+    suspend fun cerrarLlaveDelAlta(venueId: String, llave: String): CierreDeLlave
 
     /** Suelta la llave durable del cobro SÓLO si es la de esta solicitud. */
     suspend fun soltarLlaveSiEs(requestId: String)
@@ -54,8 +58,12 @@ sealed class EstadoDeCancelacion {
     /** Consta que no se cobró; falta cancelar la orden, que sigue en cola. */
     data class NoSeCobroOrdenPendiente(val sinRed: Boolean) : EstadoDeCancelacion()
 
-    /** No se cobró y no queda nada por hacer. */
-    data object Cerrada : EstadoDeCancelacion()
+    /**
+     * No se cobró y no queda nada por hacer. D9 (hz:cf6cbc51:D9): [ordenAnulada] es la orden que ESTA cancelación borró en el
+     * SERVIDOR (o que ya no existía); null si no borró ninguna (mesa, split, o la cuenta ya tenía dinero).
+     * D1 (hz:34b8fc6d:D1): [ventaConservada] — la terminal aceptó el cancel y la orden NO se borró: queda para reintentar.
+     */
+    data class Cerrada(val ordenAnulada: String? = null, val ventaConservada: Boolean = false) : EstadoDeCancelacion()
 
     /** La terminal sí cobró: la venta queda pagada y la orden NO se borra. */
     data class SeCobro(val paymentId: String?) : EstadoDeCancelacion()
@@ -101,10 +109,27 @@ class CancelacionDeCobroCoordinator internal constructor(
         saldoPendiente = { venue, order -> com.avoqado.pos.giftcards.domain.SolicitudesDeTarjeta.cuentaTrabada(secureStorage.giftCardRequestsJson, venue, order) },
     )
 
+    /** D1: ids cuya marca de conservar se apagó en este proceso; una corrida en vuelo con la copia vieja no la revive. */
+    private val sinConservar: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    init {
+        // D1: la marca sólo vale mientras la pantalla que la puso siga viva. Al arrancar no hay nadie que ofrezca
+        // «Reintentar tarjeta», así que lo guardado con ella borra como hoy.
+        store.todas().filter { it.conservarSiCancelAceptado }.forEach {
+            if (!store.actualizar(it.copy(conservarSiCancelAceptado = false))) sinConservar.add(it.id)
+        }
+    }
+
     private val _pendientes = MutableStateFlow(store.todas())
 
     /** Lo que queda por cancelar, para el banner de Cobrar y la hoja de pendientes. */
     val pendientes: StateFlow<List<IntencionDeCancelarCobro>> = _pendientes.asStateFlow()
+
+    /**
+     * hz:ca384958:D3 (Codex r10 #1): hay una venta con premio combo cancelándose (su intención `alta:<llave>` sigue aquí). Mientras
+     * tanto su premio puede no salir al escanear: la caja lo dice en vez de dejar sólo «Listo».
+     */
+    fun hayAltaConComboPendiente(): Boolean = _pendientes.value.any { it.id.startsWith("alta:") }
 
     private val _enCurso = MutableStateFlow<Set<String>>(emptySet())
     val enCurso: StateFlow<Set<String>> = _enCurso.asStateFlow()
@@ -130,7 +155,25 @@ class CancelacionDeCobroCoordinator internal constructor(
      * sola petición — quien llama tiene que decirlo en pantalla.
      */
     fun registrar(intencion: IntencionDeCancelarCobro): Boolean {
+        val nueva = store.leer(intencion.id) == null
         val guardada = store.registrar(intencion)
+        if (guardada) refrescarPendientes()
+        if (guardada && nueva) {
+            // D1: el desenlace publicado de una intención anterior con el mismo id no es el de ésta.
+            sinConservar.remove(intencion.id)
+            _estados.update { it - intencion.id }
+        }
+        return guardada
+    }
+
+    /**
+     * D1 (hz:34b8fc6d:D1): la pantalla que iba a ofrecer «Reintentar tarjeta» se fue: si la terminal acepta el cancel, se borra
+     * como hoy. `false` si la intención no existe o el disco no aceptó (la marca igual queda apagada en este proceso).
+     */
+    fun olvidarConservar(id: String): Boolean {
+        val intencion = store.leer(id) ?: return false
+        sinConservar.add(id)
+        val guardada = store.actualizar(intencion.copy(conservarSiCancelAceptado = false))
         if (guardada) refrescarPendientes()
         return guardada
     }
@@ -281,7 +324,11 @@ class CancelacionDeCobroCoordinator internal constructor(
                         is DesenlaceDeCancelacion.NoSeCobro -> {
                             desenlaces[requestId] = desenlace
                             transporte.soltarLlaveSiEs(requestId)
-                            if (intencion.borrarOrden && intencion.orderId != null) {
+                            val conservar = intencion.conservarSiCancelAceptado && intencion.id !in sinConservar &&
+                                CancelacionDeCobro.canceloLaTerminal(probe)
+                            if (conservar) {
+                                return cerrar(intencion, ventaConservada = true)
+                            } else if (intencion.borrarOrden && intencion.orderId != null) {
                                 intencion = avanzar(intencion, FaseDeCancelacion.BORRAR_ORDEN)
                             } else {
                                 return cerrar(intencion)
@@ -303,6 +350,18 @@ class CancelacionDeCobroCoordinator internal constructor(
                     }
                 }
 
+                FaseDeCancelacion.BUSCAR_POR_LLAVE -> {
+                    val llave = intencion.externalId ?: return cerrar(intencion)
+                    when (val cierre = transporte.cerrarLlaveDelAlta(intencion.venueId, llave)) {
+                        // La venta no nació y ya no puede nacer con esa llave: nada más que hacer.
+                        CierreDeLlave.Cerrada -> return cerrar(intencion)
+                        is CierreDeLlave.Existe -> intencion = guardar(
+                            intencion.copy(orderId = cierre.orderId, fase = FaseDeCancelacion.BORRAR_ORDEN.name),
+                        )
+                        CierreDeLlave.NoSeSabe -> return quedarPendiente(intencion, sinRed = !(conectado.value && servidorAlcanzable.value))
+                    }
+                }
+
                 FaseDeCancelacion.BORRAR_ORDEN -> {
                     val orderId = intencion.orderId
                     if (!intencion.borrarOrden || orderId == null) return cerrar(intencion)
@@ -310,7 +369,11 @@ class CancelacionDeCobroCoordinator internal constructor(
                         motivo = com.avoqado.pos.giftcards.domain.TextosDeTarjetas.COMPROBANDO_COBRO)
                     val resultado = transporte.cancelarOrden(intencion.venueId, orderId)
                     when (val paso = CancelacionDeCobro.trasBorrar(resultado, intencion.requestId)) {
-                        is PasoTrasBorrar.Cerrar -> return cerrar(intencion)
+                        // D9 (Codex r3 #1): sólo el «borrada» explícito del SERVIDOR dice que ESA orden se anuló; un 404 de
+                        // «ya no existe» (que pudo contestar un intermediario) cierra igual, pero no suelta el PIN de cuenta.
+                        is PasoTrasBorrar.Cerrar -> return cerrar(
+                            intencion, ordenAnulada = orderId.takeIf { resultado is ResultadoDeCancelarOrden.Cancelada },
+                        )
                         is PasoTrasBorrar.CerrarConDinero -> {
                             Log.w(TAG, "La cuenta ${intencion.orderId} ya tiene dinero: no se cancela (${paso.mensaje})")
                             return cerrar(intencion)
@@ -353,14 +416,20 @@ class CancelacionDeCobroCoordinator internal constructor(
             }
         }
         store.quitar(intencion.id)
+        sinConservar.remove(intencion.id)
         refrescarPendientes()
         return EstadoDeCancelacion.SeCobro(paymentId)
     }
 
-    private fun cerrar(intencion: IntencionDeCancelarCobro): EstadoDeCancelacion {
+    private fun cerrar(
+        intencion: IntencionDeCancelarCobro,
+        ordenAnulada: String? = null,
+        ventaConservada: Boolean = false,
+    ): EstadoDeCancelacion {
         store.quitar(intencion.id)
+        sinConservar.remove(intencion.id)
         refrescarPendientes()
-        return EstadoDeCancelacion.Cerrada
+        return EstadoDeCancelacion.Cerrada(ordenAnulada, ventaConservada)
     }
 
     private fun quedarPendiente(
@@ -424,7 +493,7 @@ class CancelacionDeCobroCoordinator internal constructor(
     }
 
     private fun publicar(id: String, estado: EstadoDeCancelacion) {
-        _estados.value = _estados.value + (id to estado)
+        _estados.update { it + (id to estado) }
     }
 
     private fun marcarEnCurso(id: String, activo: Boolean) {

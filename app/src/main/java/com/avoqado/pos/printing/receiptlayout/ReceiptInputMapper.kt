@@ -46,6 +46,7 @@ object ReceiptInputMapper {
         subtotalCents = r.subtotal.toLong(),
         taxCents = r.taxAmount.toLong(),
         discountCents = r.discountAmount?.toLong(),
+        discounts = r.discounts,
         tipCents = r.tipAmount?.toLong(),
         serviceChargeCents = r.serviceChargeAmount?.toLong(),
         totalCents = r.total.toLong(),
@@ -92,7 +93,7 @@ object ReceiptInputMapper {
             callerEmisor -> listOf(ReceiptFiscalEmisor(id = "caller", legalName = r.venueLegalName, rfc = r.venueRfc, lugarExpedicion = r.venueLugarExpedicion))
             info?.fiscalEmisors != null -> info.fiscalEmisors
             info?.legalName != null || info?.rfc != null ->
-                listOf(ReceiptFiscalEmisor(id = "principal", legalName = info?.legalName, rfc = info?.rfc, lugarExpedicion = info?.lugarExpedicion))
+                listOf(ReceiptFiscalEmisor(id = "principal", legalName = info?.legalName, rfc = info?.rfc, lugarExpedicion = info?.lugarExpedicion, regimenFiscal = info?.regimenFiscal))
             else -> emptyList()
         }
         val callerAddress = r.venueAddress != null

@@ -45,6 +45,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import com.avoqado.pos.cashdrawer.data.CajaYaCerrada
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
 
 /**
  * Ronda 5 de la Task 14 (Codex llave r4 #3, #5 y #6; hz:de3ca3e4:D1): el corte de una caja sale de UNA fuente. La hoja que se abre
@@ -208,6 +211,48 @@ class CashDrawerCorteDeUnaFuenteTest {
     }
 
     /**
+     * D6 (hz:7790b122:D6, 1 de 4 en el CI): una relectura del corte que lee la fila ($480) justo antes de que el 409 la deje sin
+     * conteo, y las marcas justo después, pintaba «Sin conteo: la cerró otro aparato» junto con los $480. El escritor deja la fila
+     * antes que las marcas; el lector lee las marcas antes que la fila. Aquí el 409 «se escribe» entre las dos lecturas.
+     */
+    @Test
+    fun `d6 el 409 escrito a media lectura no junta la marca con la cifra descartada`() {
+        val almacenD6 = AlmacenDelCierre()
+        var escribirElCierreAlLeerLaFila = false
+        val daoD6 = object : FakeCashDrawerDao() {
+            override suspend fun getSession(sessionId: String): com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity? {
+                val leida = super.getSession(sessionId)
+                if (escribirElCierreAlLeerLaFila && leida != null) {
+                    escribirElCierreAlLeerLaFila = false
+                    // Lo que hace cerradaSinFirmar, en su orden: la fila sin conteo y después la marca.
+                    sessions[sessionId] = leida.copy(actualAmountCents = null, overShortCents = null)
+                    almacenD6.yaCerradas = Json.encodeToString(ListSerializer(CajaYaCerrada.serializer()), listOf(CajaYaCerrada(sessionId, haceMinutos(0))))
+                }
+                return leida
+            }
+        }
+        daoD6.insertSessionBlocking(
+            sesionLocal(caja, openedAt = haceMinutos(120), startingAmountCents = 50_000, status = "CLOSED")
+                .copy(closedAt = haceMinutos(1), actualAmountCents = 48_000),
+        )
+        val repoD6 = CashDrawerRepository(
+            dao = daoD6, secureStorage = almacenD6.st, client = clienteDelCierre(mutableListOf()) { emptyMap() },
+            pendingCashSales = sinCobrosEnCola(), conectividad = conectividadDePrueba(),
+        )
+
+        escribirElCierreAlLeerLaFila = true
+        val aMedias = runBlocking { repoD6.corteDe(caja) }!!
+        assertFalse(
+            "la marca salió junto con la cifra descartada: $aMedias",
+            aMedias.estado.textoSinConteo == CorteTicketBuilder.SIN_CONTEO_CERRO_OTRO && aMedias.caja.actualAmountCents != null,
+        )
+
+        val despues = runBlocking { repoD6.corteDe(caja) }!!
+        assertEquals(CorteTicketBuilder.SIN_CONTEO_CERRO_OTRO, despues.estado.textoSinConteo)
+        assertNull(despues.caja.actualAmountCents)
+    }
+
+    /**
      * r4 #6: el corte oficial llega mientras la CAJERA sigue en «Corte de caja». La pantalla cambia sola al oficial, con SUS
      * movimientos, y el papel sale igual: $550 contados contra $550 esperados, sin el «Sobrante $50.00» que salía al mezclar.
      */
@@ -222,7 +267,9 @@ class CashDrawerCorteDeUnaFuenteTest {
         vm.alEntrar()
         vm.esperarSuTrabajo()
 
-        val oficial = vistos.cuando { !it.estado.porConfirmar }
+        // La sincronización escribe la caja y DESPUÉS sus movimientos (el DAO falso no tiene transacción): la pantalla puede ver un
+        // paso intermedio. Se espera al corte oficial ya con sus movimientos; lo que no puede pasar nunca lo cuida el papel de abajo.
+        val oficial = vistos.cuando { !it.estado.porConfirmar && it.movimientos.any { m -> m.id == "srv-entrada-1" } }
         assertEquals("la pantalla cambió sola al conteo oficial", 55_000, oficial.caja.actualAmountCents)
         assertTrue("con sus movimientos", oficial.movimientos.any { it.id == "srv-entrada-1" })
         assertFalse("ya no está por confirmar", oficial.estado.porConfirmar)

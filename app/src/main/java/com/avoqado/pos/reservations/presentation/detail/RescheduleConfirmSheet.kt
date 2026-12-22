@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import com.avoqado.pos.core.util.VenueTimeZone
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -24,7 +25,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -72,6 +72,8 @@ fun RescheduleConfirmSheet(
     /** Lo que salió mal al enviar, a la vista sobre los botones. Sin red va neutro (no es una falla); un rechazo, en rojo. */
     aviso: String? = null,
     avisoSinRed: Boolean = false,
+    /** D6 · B (Codex A2 #4): false si la reserva ya no se puede reagendar (llegó, se canceló): el botón se apaga. */
+    sePuede: Boolean = true,
 ) {
     // nafc2b18: «push» ya avisa por WhatsApp o correo; sin teléfono ni correo viene marcado «Sin notificación».
     var selected by remember { mutableStateOf(CanalDeAviso.porOmision(reservation)) }
@@ -83,6 +85,7 @@ fun RescheduleConfirmSheet(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),
     ) {
+        com.avoqado.pos.giftcards.presentation.SinDisparosDeLaPistola()
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface,
@@ -120,11 +123,12 @@ fun RescheduleConfirmSheet(
                                     shape = RoundedCornerShape(50),
                                     enabled = !isSubmitting,
                                 ) { Text("Cancelar", style = MaterialTheme.typography.titleMedium) }
+                                // D6: mientras espera al SERVIDOR, en gris y diciendo «Guardando…» (red lenta).
                                 PrimaryButton(
-                                    text = "Reprogramar cita",
+                                    text = if (isSubmitting) GUARDANDO else "Reprogramar cita",
                                     onClick = { onConfirm(selected, message.ifBlank { null }) },
                                     modifier = Modifier.weight(1f),
-                                    isLoading = isSubmitting,
+                                    enabled = !isSubmitting && sePuede,
                                     fullWidth = true,
                                 )
                             }
@@ -295,7 +299,7 @@ private fun ChannelSelector(
                 )
                 Icon(Icons.Filled.ArrowDropDown, contentDescription = null)
             }
-            DropdownMenu(
+            AvoqadoDropdownMenu(
                 expanded = expanded,
                 onDismissRequest = { expanded = false },
                 modifier = Modifier.width(360.dp),

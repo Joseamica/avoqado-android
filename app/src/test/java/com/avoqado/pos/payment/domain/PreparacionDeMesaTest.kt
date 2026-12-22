@@ -1,5 +1,6 @@
 package com.avoqado.pos.payment.domain
 
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -110,6 +111,33 @@ class PreparacionDeMesaTest {
         val distinto = PreparacionDeMesa().agregar(300, exacto)!!
         val datos = mapOf("staff-qa" to elegido, "staff-2" to distinto)
         assertEquals(datos, PersistenciaPreparacionDeMesa.leer(PersistenciaPreparacionDeMesa.escribir(datos)))
+    }
+
+    // hz:0e17ea18:D2: lo que otro cobró de la cuenta después de preparar (otro usuario en este aparato, otra caja).
+    private fun pago(id: String, cents: Int) = PagoDeLaCuenta(id, "Efectivo", cents, 0, esEfectivo = true)
+
+    @Test fun `D2 un pago que la cuenta no tenia al preparar cuenta como cobrado por otros`() {
+        val plan = PreparacionDeMesa(pagosVistosIds = setOf("p-antes")).agregar(10_000, exacto)!!
+        assertEquals(0, plan.cobradoPorOtrosCents(listOf(pago("p-antes", 5_000))))
+        assertEquals(10_000, plan.cobradoPorOtrosCents(listOf(pago("p-antes", 5_000), pago("p-de-b", 10_000))))
+    }
+
+    @Test fun `D2 sin filas preparadas no se avisa`() {
+        assertEquals(0, PreparacionDeMesa().cobradoPorOtrosCents(listOf(pago("p-de-b", 10_000))))
+    }
+
+    @Test fun `D2 el disco conserva los pagos vistos y un plan de la version anterior avisa con los pagos que ya trae la cuenta`() {
+        val conVistos = PreparacionDeMesa(pagosVistosIds = setOf("p-1", "p-2")).agregar(1_000, exacto)!!
+        val sinPagos = PreparacionDeMesa().agregar(2_000, exacto)!!
+        val datos = mapOf("staff-qa" to conVistos, "staff-2" to sinPagos)
+        assertEquals(datos, PersistenciaPreparacionDeMesa.leer(PersistenciaPreparacionDeMesa.escribir(datos)))
+
+        // Codex promesa r1 #1: un plan con filas guardado antes de la actualización no sabe qué pagos vio: revisa una vez.
+        val anterior = JSONObject(PersistenciaPreparacionDeMesa.escribir(mapOf("staff-qa" to sinPagos)))
+        anterior.getJSONObject("operadores").getJSONObject("staff-qa").remove("vistos")
+        val leido = PersistenciaPreparacionDeMesa.leer(anterior.toString()).getValue("staff-qa")
+        assertEquals(emptySet<String>(), leido.pagosVistosIds)
+        assertEquals(5_000, leido.cobradoPorOtrosCents(listOf(pago("p-viejo", 5_000))))
     }
 
     @Test fun `un numero repetido no acredita dos filas y una version ilegible no equivale a un plan nuevo`() {

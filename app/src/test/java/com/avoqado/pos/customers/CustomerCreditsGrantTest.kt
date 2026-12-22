@@ -50,7 +50,8 @@ class CustomerCreditsGrantTest {
         queue: PendingGrantQueue,
     ): CustomerCreditsViewModel {
         val roles: RoleManager = mockk()
-        every { roles.canManageCustomers } returns true
+        every { roles.canVenderPaquetes } returns true
+        every { roles.canUsarPaquetes } returns true
         every { roles.canReadCreditPacks } returns true
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
         // hz:5fad4f26:D4: la ficha tira los paquetes de quien salió antes de leer la lista; aquí la sesión no cambia.

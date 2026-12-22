@@ -39,6 +39,26 @@ class GiftCardsApiTest {
         assertNull(GiftCardsApi.parsearCobro(JsonObject(replay).toString()).priceChanges)
         assertNull(GiftCardsApi.parsearRecuperacion("""{"found":false}"""))
     }
+    /** hz:a5bfa5e4:D6 (Codex r3 #1 y #2): PAID manda sobre el centavo de tolerancia, y la consulta por llave siempre es una respuesta repetida. */
+    @Test fun `P1 pagada no debe el centavo de tolerancia y la consulta por llave es repetida`() {
+        fun con(falta: Double, estado: String) = JsonObject(Json.parseToJsonElement(FijasDeTarjetas.cobro).jsonObject.toMutableMap().apply {
+            put("orderRemaining", JsonPrimitive(falta)); put("orderPaymentStatus", JsonPrimitive(estado)) }).toString()
+        assertEquals(0.0, GiftCardsApi.parsearCobro(con(0.01, "PAID")).orderRemaining, 0.0)
+        assertEquals(20.0, GiftCardsApi.parsearCobro(con(20.0, "PARTIAL")).orderRemaining, 0.0)
+        assertEquals(false, GiftCardsApi.parsearCobro(FijasDeTarjetas.cobro).replay)
+        assertEquals(true, GiftCardsApi.parsearRecuperacion("""{"found":true,"payment":${FijasDeTarjetas.cobro}}""")!!.replay)
+    }
+    /** hz:a5bfa5e4:D6 (Codex r4 #1): en la respuesta repetida, cubrir la venta salvo el centavo de tolerancia no es abono; y si la
+     *  repetida dice «pagada» tras un abono, la caja no imprime sola y lo dice. */
+    @Test fun `P1 la repetida de una venta cubierta salvo un centavo no es abono y la ambigua lo dice`() {
+        fun con(estado: String) = GiftCardsApi.parsearCobro(JsonObject(Json.parseToJsonElement(FijasDeTarjetas.cobro).jsonObject.toMutableMap().apply {
+            put("orderPaymentStatus", JsonPrimitive(estado)); remove("priceChanges") }).toString()).copy(replay = true)
+        val pagada = con("PAID")
+        assertEquals(false, esAbonoConSaldo(pagada, cobradoCents = 10000, baseDeLaVentaCents = 10001))
+        assertEquals(true, esAbonoConSaldo(pagada, cobradoCents = 6500, baseDeLaVentaCents = 11500))
+        assertEquals(pagada.textoDelAbono() + " " + com.avoqado.pos.giftcards.domain.TextosDeTarjetas.RECUPERADO_Y_PAGADA, pagada.avisoTrasElAbono())
+        assertEquals(con("PARTIAL").textoDelAbono(), con("PARTIAL").avisoTrasElAbono())
+    }
     @Test fun `telefono conserva orden hayMas y no inventa total global`() {
         val r = GiftCardsApi.parsearTelefono(FijasDeTarjetas.telefono)
         assertTrue(r.hayMas)

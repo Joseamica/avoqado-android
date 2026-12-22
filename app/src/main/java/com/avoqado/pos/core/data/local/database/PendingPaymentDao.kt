@@ -212,13 +212,18 @@ interface PendingPaymentDao {
     @Query("UPDATE pending_payments SET syncStatus = :status, lastError = :error WHERE id = :id")
     suspend fun updateStatusWithError(id: String, status: String, error: String?)
 
-    @Query("UPDATE pending_payments SET retryCount = retryCount + 1, lastRetryAt = :timestamp, syncStatus = 'PENDING' WHERE id = :id")
+    /** Un fallo del SERVIDOR o de la red: cuenta en el total y en `fallosDelServidor` (hz:7790b122:D2). */
+    @Query("UPDATE pending_payments SET retryCount = retryCount + 1, fallosDelServidor = fallosDelServidor + 1, lastRetryAt = :timestamp, syncStatus = 'PENDING' WHERE id = :id")
     suspend fun incrementRetry(id: String, timestamp: Long = System.currentTimeMillis())
+
+    /** hz:7790b122:D2: un fallo del camino (408/429/4xx de un intermediario) sólo cuenta en el total. */
+    @Query("UPDATE pending_payments SET retryCount = retryCount + 1, lastRetryAt = :timestamp, syncStatus = 'PENDING' WHERE id = :id")
+    suspend fun incrementRetryDelCamino(id: String, timestamp: Long)
 
     @Query("UPDATE pending_payments SET syncStatus = 'PENDING' WHERE syncStatus = 'SYNCING'")
     suspend fun resetSyncingToPending()
 
-    @Query("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL")
+    @Query("UPDATE pending_payments SET syncStatus = 'PENDING', retryCount = 0, fallosDelServidor = 0, lastError = NULL, lastRetryAt = NULL WHERE id = :id AND syncStatus = 'FAILED' AND q15Reason IS NULL")
     suspend fun retryFailed(id: String)
 
     /** Estado actual de UN cobro. Lo usa el reintento manual para saber cómo le
@@ -447,7 +452,7 @@ const val Q16_RELEASE_SALE_SQL = """UPDATE pending_payments SET q15Reason=NULL,q
 
 /** Sólo estado de reintento; la comparación íntegra y el contexto corresponden al wrapper transaccional. */
 const val Q4_COURTESY_RETRY_SQL = """UPDATE pending_payments
-SET syncStatus='PENDING',retryCount=0,lastError=NULL,lastRetryAt=NULL
+SET syncStatus='PENDING',retryCount=0,fallosDelServidor=0,lastError=NULL,lastRetryAt=NULL
 WHERE venueId=:venueId AND id=:id AND syncStatus='FAILED' AND q15Reason IS NULL
   AND paymentType='ORDER' AND method='CASH' AND amountCents=0 AND tipCents=0
   AND tenderTypeId IS NULL AND tenderRevision IS NULL"""

@@ -65,6 +65,26 @@ class PagarDespuesFilaTest {
     private fun creada(total: String? = "100.0") =
         """{"success":true,"order":{"id":"ord-1"${total?.let { ""","total":$it""" } ?: ""}}}"""
 
+    // MARK: - hz:6745134d:D2: avisa cuando la cuenta existe en el servidor, nunca antes
+
+    @Test
+    fun `avisa al confirmarse la cuenta, no al mandarla ni al fallar`() = runTest {
+        val avisos = com.avoqado.pos.core.data.sync.AvisosDeVentasSubidas()
+        val q = PayLaterQueue(disco.context, ordenes, storage, SavedCartsRepository(copias.context), mockk(relaxed = true), avisosDeVentas = avisos)
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila())
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } throws java.io.IOException("sin red")
+        q.drenar()
+        assertEquals(0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+
+        coEvery { ordenes.enviarPagarDespues(any(), any()) } coAnswers {
+            assertEquals("todavía no contesta", 0L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+            OrderRepository.RespuestaCruda(201, "application/json", null, creada(), "cid")
+        }
+        q.drenar()
+        assertEquals(1L, (avisos.conCuentas.value["venue-A"] ?: 0L))
+    }
+
     // MARK: - Cómo se lee la respuesta
 
     private fun lee(code: Int, body: String, ct: String = "application/json", cid: String? = "cid") =
@@ -569,8 +589,86 @@ class PagarDespuesFilaTest {
 
         // D1 (full-testing en la SAMSUNG, 31-oct): en la MISMA pasada, no hasta la siguiente (reabrir, reconectar o 15 min).
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")),
+            guardados.savedCarts.value)
         coVerify(exactly = 1) { ordenes.cerrarLlaveDePagarDespues("venue-A", "pay-later:1") }
+    }
+
+    @Test
+    fun `hz0fd37c8c-D1 la venta que vuelve a Carritos guardados dice por que no se dejo para despues`() = runTest {
+        val (q, guardados) = colaConGuardados()
+        q.guardar(fila(estado = Estado.PENDIENTE, copia = "copia-1").copy(venta = ventaDeAna))
+        responde(400, """{"message":"Esta cita ya tiene su cuenta RES-1: cóbrala ahí.","code":"RESERVATION_ORDER_EXISTS"}""")
+        cierra(200, """{"success":true,"released":true}""")
+
+        q.drenar()
+
+        assertEquals("Esta cita ya tiene su cuenta RES-1: cóbrala ahí.", guardados.savedCarts.value.single().motivoPagarDespues)
+    }
+
+    @Test
+    fun `D5 r4-1 la fila de una venta que una tarjeta ya pago no se manda - vuelve a Carritos guardados frenada`() = runTest {
+        val (q, guardados) = colaConGuardados()
+        every { storage.ventasCobradasConTarjetaJson } returns
+            com.avoqado.pos.payment.domain.VentasCobradasConTarjeta.anotar(null, "req-1", "venta-ana", 1_000L)
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+
+        q.drenar()
+
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
+        assertTrue(q.filas.value.isEmpty())
+        assertEquals(listOf("venta-ana"), guardados.savedCarts.value.map { it.llaveDeLaMaquina })
+    }
+
+    @Test
+    fun `D5 r8-1 con la tarjeta de la venta en duda la cola pregunta al SERVIDOR antes de mandar`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { cobros.hayDudaDe("venta-ana") } returns true
+        every { cobros.ventaCobradaEn("venta-ana") } returns 1_000L
+        coEvery { cobros.revisarDudasDe(setOf("venta-ana")) } answers { every { cobros.ventaYaCobrada("venta-ana") } returns true; Unit }
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        coVerify(exactly = 1) { cobros.revisarDudasDe(setOf("venta-ana")) }
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
+    }
+
+    @Test
+    fun `D5 r9-13 si el SERVIDOR tarda la cola espera 5 s pero no corta la consulta que comparte con la pantalla`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>(relaxed = true)
+        every { cobros.hayDudaDe("venta-ana") } returns true
+        val sigue = kotlinx.coroutines.CompletableDeferred<Unit>()
+        var cortada = false
+        coEvery { cobros.revisarDudasDe(setOf("venta-ana")) } coAnswers {
+            try { sigue.await() } catch (e: kotlinx.coroutines.CancellationException) { cortada = true; throw e }
+        }
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        assertFalse("la consulta sigue viva", cortada)
+        sigue.complete(Unit)
+    }
+
+    @Test
+    fun `D5 r5-1 la cola pregunta al servicio de cobros, que tambien ve lo que el disco no acepto`() = runTest {
+        val cobros = mockk<com.avoqado.pos.payment.data.TerminalPaymentService>()
+        every { cobros.hayDudaDe("venta-ana") } returns false // Codex r9 #12
+        every { cobros.ventaYaCobrada("venta-ana") } returns true
+        every { cobros.ventaCobradaEn("venta-ana") } returns 1_000L
+        val guardados = SavedCartsRepository(copias.context)
+        val q = PayLaterQueue(disco.context, ordenes, storage, guardados, mockk(relaxed = true), cobrosConTarjeta = { cobros })
+            .apply { io = Dispatchers.Unconfined }
+        q.guardar(fila(estado = Estado.PENDIENTE).copy(venta = ventaDeAna.copy(llaveDeLaMaquina = "venta-ana")))
+        cierra(200, """{"success":true,"released":true}""")
+        q.drenar()
+        coVerify(exactly = 0) { ordenes.enviarPagarDespues(any(), any()) }
     }
 
     @Test
@@ -588,7 +686,7 @@ class PagarDespuesFilaTest {
         copias.discoSano = true
         q.mantenimientoLocal()
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test
@@ -608,7 +706,7 @@ class PagarDespuesFilaTest {
         every { storage.venueId } returns "venue-A"
         q.mantenimientoLocal()
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test
@@ -621,7 +719,7 @@ class PagarDespuesFilaTest {
         assertTrue(q.reintentar("pay-later:1") is DesenlacePagarDespues.Rechazada)
 
         assertTrue(q.filas.value.isEmpty())
-        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null)), guardados.savedCarts.value)
+        assertEquals(listOf(ventaDeAna.copy(llavePagarDespues = null, cobroIniciadoEn = null, motivoPagarDespues = "Producto inválido")), guardados.savedCarts.value)
     }
 
     @Test

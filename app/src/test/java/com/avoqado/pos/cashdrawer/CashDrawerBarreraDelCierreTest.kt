@@ -146,9 +146,15 @@ class CashDrawerBarreraDelCierreTest {
             ?.firstOrNull { it.kind == "CLOSE" }
     }
 
-    private fun repoDeLaCaja(almacen: AlmacenDeLaCaja, llamadas: MutableList<LlamadaCapturada>, cobros: PendingCashSales, hayRed: Boolean = true) =
+    private fun repoDeLaCaja(
+        almacen: AlmacenDeLaCaja,
+        llamadas: MutableList<LlamadaCapturada>,
+        cobros: PendingCashSales,
+        hayRed: Boolean = true,
+        dao: FakeCashDrawerDao = FakeCashDrawerDao(),
+    ) =
         CashDrawerRepository(
-            dao = FakeCashDrawerDao(),
+            dao = dao,
             secureStorage = almacen.st,
             client = cashDrawerClient(capturadas = llamadas),
             pendingCashSales = cobros,
@@ -207,6 +213,23 @@ class CashDrawerBarreraDelCierreTest {
         repo.reproducirPendientes()
 
         assertFalse(seMandoElCierre(llamadas))
+        assertEquals(1, repo.cierreEsperaVentas.value)
+    }
+
+    /**
+     * Codex a-codigo r2 #2: la CAJERA abrió A sin red y cobró $100; el SERVIDOR ligó A a la gaveta srv-1 del GERENTE. Al cerrar srv-1
+     * desde este aparato, el cierre espera esa venta (viaja con la llave de A y el SERVIDOR la pone en srv-1).
+     */
+    @Test
+    fun `P1 el cierre de una gaveta espera los cobros de la apertura que el SERVIDOR ligo a ella`() = runTest {
+        val alias = AliasDeCaja("caja-local-a", servidor = null, en = 1, apertura = "llave-a", ligada = "srv-1")
+        val almacen = AlmacenDeLaCaja(colaCon(cierre("srv-1", 25000)), listOf(alias))
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = listOf(cobroDeLaCaja("p1", "caja-local-a"))))
+
+        repo.reproducirPendientes()
+
+        assertFalse("el cierre salió antes que la venta de la apertura ligada: $llamadas", seMandoElCierre(llamadas))
         assertEquals(1, repo.cierreEsperaVentas.value)
     }
 
@@ -430,5 +453,120 @@ class CashDrawerBarreraDelCierreTest {
         assertNull(textoDelCierreQueEspera(0))
         assertEquals("El cierre de caja espera a que suban 3 ventas", textoDelCierreQueEspera(3))
         assertEquals("El cierre de caja espera a que suba 1 venta", textoDelCierreQueEspera(1))
+    }
+
+    // MARK: - vc-r3-final #2: el cierre espera al efectivo de antes de abrir (regla del mercado C)
+
+    private val mediodia = java.time.LocalDate.now().atTime(12, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    private fun cierreEn(sessionId: String, cents: Int, at: Long) =
+        """{"kind":"CLOSE","sessionId":"$sessionId","amountCents":$cents,"at":$at}"""
+
+    private fun cajaCerradaHoy() = FakeCashDrawerDao().apply {
+        sessions["srv-1"] = sesionLocal("srv-1", openedAt = mediodia, status = "CLOSED")
+    }
+
+    private fun antesDeAbrir(id: String, estado: String = PaymentSyncStatus.PENDING.name, caja: String? = "PRINCIPAL") =
+        cobroEncolado(id, 32_600, syncStatus = estado, createdAt = mediodia - 10 * 60_000L).copy(cajaDelCobro = caja)
+
+    /**
+     * **CAJERA** cobra $326 en efectivo SIN RED con la caja cerrada → abre con $500 → cierra contando $826 → vuelve la red. El cierre
+     * sólo esperaba a los cobros CON caja y salía antes que esa venta: el SERVIDOR firmaba un sobrante falso de $326 (después del
+     * cierre ya no la suma). Ahora la espera, como a las suyas.
+     */
+    @Test
+    fun `P1 el cierre espera al cobro sin caja de esa caja cobrado antes de abrir`() = runTest {
+        val almacen = AlmacenDeLaCaja(colaCon(cierreEn("srv-1", 82_600, at = mediodia + 60 * 60_000L)))
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = listOf(antesDeAbrir("antes"))), dao = cajaCerradaHoy())
+
+        repo.reproducirPendientes()
+
+        assertFalse("el cierre salió antes que la venta de antes de abrir: $llamadas", seMandoElCierre(llamadas))
+        assertEquals(1, repo.cierreEsperaVentas.value)
+    }
+
+    /**
+     * vc-r4 #5: sucursal en Tijuana y aparato con la hora de la Ciudad de México. **CAJERA** cobra $326 en efectivo SIN RED con la caja
+     * cerrada a la 1:50 (hora de Tijuana) → abre a las 2:00 → cierra a las 2:15 → vuelve la red. El cierre contaba sólo lo cobrado desde
+     * las 4:00 del día de negocio en la zona del APARATO (en la Ciudad de México ya eran las 4:00 al abrir): el cobro quedaba fuera y el
+     * cierre salía antes que él, con un sobrante falso de $326. Ahora espera a todo cobro sin caja de esa caja hecho antes del cierre.
+     */
+    @Test
+    fun `P1 el cierre espera al cobro sin caja aunque el aparato tenga otra zona horaria que la sucursal`() = runTest {
+        val tijuana = java.time.ZoneId.of("America/Tijuana")
+        val hoy = java.time.LocalDate.now(tijuana)
+        fun aLas(h: Int, m: Int) = hoy.atTime(h, m).atZone(tijuana).toInstant().toEpochMilli()
+        val zonaDelAparato = java.util.TimeZone.getDefault()
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("America/Mexico_City"))
+        try {
+            val almacen = AlmacenDeLaCaja(colaCon(cierreEn("srv-1", 82_600, at = aLas(2, 15))))
+            val dao = FakeCashDrawerDao().apply { sessions["srv-1"] = sesionLocal("srv-1", openedAt = aLas(2, 0), status = "CLOSED") }
+            val cobro = cobroEncolado("antes", 32_600, createdAt = aLas(1, 50)).copy(cajaDelCobro = "PRINCIPAL")
+            val llamadas = mutableListOf<LlamadaCapturada>()
+            val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = listOf(cobro)), dao = dao)
+
+            repo.reproducirPendientes()
+
+            assertFalse("el cierre salió antes que el cobro de la 1:50: $llamadas", seMandoElCierre(llamadas))
+            assertEquals(1, repo.cierreEsperaVentas.value)
+        } finally {
+            java.util.TimeZone.setDefault(zonaDelAparato)
+        }
+    }
+
+    /** P2: un cobro de antes de abrir RECHAZADO (FAILED, cuarentena) no traba el cierre; tampoco uno de «Ninguna» ni de otra caja. */
+    @Test
+    fun `P2 un cobro sin caja rechazado, de Ninguna o de otra caja no traba el cierre`() = runTest {
+        val almacen = AlmacenDeLaCaja(colaCon(cierreEn("srv-1", 82_600, at = mediodia + 60 * 60_000L)))
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        val cobros = listOf(
+            antesDeAbrir("rechazado", PaymentSyncStatus.FAILED.name),
+            antesDeAbrir("ninguna", caja = "NINGUNA"),
+            antesDeAbrir("barra", caja = "caja-barra"),
+        )
+        val repo = repoDeLaCaja(almacen, llamadas, colaDeCobros(cobros = cobros), dao = cajaCerradaHoy())
+
+        repo.reproducirPendientes()
+
+        assertTrue("sólo lo que todavía puede subir y es de esta caja detiene el cierre: $llamadas", seMandoElCierre(llamadas))
+        assertEquals(0, repo.cierreEsperaVentas.value)
+    }
+
+    /**
+     * El orden de punta a punta (corrección del coordinador): **CAJERA** cobra $326 SIN RED con la caja cerrada → abre → cierra → vuelve la
+     * red. Sale la APERTURA; el cobro sin caja espera a que la apertura llegue (el SERVIDOR lo pone en el turno de HOY, no en el de un día
+     * anterior que la apertura releva) y sale DESPUÉS de ella; el CIERRE espera a ese cobro y sale al final: apertura → cobro → cierre.
+     */
+    @Test
+    fun `P1 el orden al volver la red es apertura, cobro sin caja y cierre`() = runTest {
+        val almacen = AlmacenDeLaCaja(colaCon(
+            """{"kind":"OPEN","sessionId":"prov-A","amountCents":50000,"localId":"abrir-A","at":$mediodia}""",
+            cierreEn("prov-A", 82_600, at = mediodia + 60 * 60_000L),
+        ))
+        val dao = FakeCashDrawerDao().apply { sessions["prov-A"] = sesionLocal("prov-A", openedAt = mediodia, status = "CLOSED") }
+        val cobros = mutableListOf(antesDeAbrir("antes"))
+        val llamadas = mutableListOf<LlamadaCapturada>()
+        fun repo(hayRed: Boolean) = CashDrawerRepository(
+            dao = dao,
+            secureStorage = almacen.st,
+            // Sin red, ninguna ruta contesta (y lo que intente no cuenta en el orden); con red, `/open` sí.
+            client = if (hayRed) cashDrawerClient("/cash-drawer/open" to sesionJson("srv-A", openedAt = mediodia), capturadas = llamadas)
+            else cashDrawerClient(),
+            pendingCashSales = colaDeCobros(cobros = cobros),
+            conectividad = conectividadDePrueba(hayRed),
+        )
+
+        assertFalse("sin red la apertura sigue en la cola y el cobro sin caja la espera", repo(hayRed = false).sincronizarCajonPrimero())
+
+        val conRed = repo(hayRed = true)
+        assertTrue("la apertura salió: el cobro sin caja ya puede subir", conRed.sincronizarCajonPrimero())
+        assertTrue("primero la apertura: $llamadas", llamadas.any { it.path.endsWith("/open") })
+        assertFalse("el cierre espera al cobro de antes de abrir: $llamadas", seMandoElCierre(llamadas))
+
+        cobros[0] = cobros[0].copy(syncStatus = PaymentSyncStatus.SYNCED.name) // el cobro subió
+        conRed.sincronizarCajonPrimero()
+        assertEquals("apertura → (cobro) → cierre", listOf("open", "close"),
+            llamadas.map { it.path.substringAfterLast('/') }.filter { it == "open" || it == "close" })
     }
 }

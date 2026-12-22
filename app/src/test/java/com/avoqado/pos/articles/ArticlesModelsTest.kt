@@ -98,6 +98,13 @@ class ArticlesModelsTest {
     }
 
     @Test
+    fun `hz9520ac8a D4 discount formattedValue keeps the decimals of a percentage`() {
+        assertEquals("12.5%", AdminDiscount(id = "1", type = "PERCENTAGE", value = 12.5).formattedValue)
+        assertEquals("12.25%", AdminDiscount(id = "1", type = "PERCENTAGE", value = 12.25).formattedValue)
+        assertEquals("15%", AdminDiscount(id = "1", type = "PERCENTAGE", value = 15.0).formattedValue)
+    }
+
+    @Test
     fun `discount formattedValue shows Cortesia for COMP type`() {
         val discount = AdminDiscount(id = "1", name = "Cortesia", type = "COMP", value = 0.0)
         assertEquals("Cortesía", discount.formattedValue)
@@ -221,6 +228,52 @@ class ArticlesModelsTest {
         assertEquals("3 de 5 disponibles", compra.textoDelSaldo(normal))
         assertEquals("3 disponibles", compra.textoDelSaldo(normal, conTotal = false))
         assertEquals("Ilimitado", compra.copy(expiresAt = null).textoDelSaldo(ilimitado))
+    }
+
+    // MARK: - hz:79185340:D6 · la vigencia cuenta desde la primera clase
+
+    @Test
+    fun `decodifica validityStartsOnFirstClass y daysFromFirstClass, y sin ellos todo queda como hoy`() {
+        val nuevo = json.decodeFromString<CreditPack>("""{"id":"p1","name":"Mensual","validityDays":30,"validityStartsOnFirstClass":true}""")
+        assertTrue(nuevo.validityStartsOnFirstClass)
+        val sinEstrenar = json.decodeFromString<CreditPurchaseBalance>("""{"id":"c1","expiresAt":null,"daysFromFirstClass":30}""")
+        assertEquals(30, sinEstrenar.daysFromFirstClass)
+
+        // SERVIDOR viejo: ninguno de los dos campos.
+        val viejo = json.decodeFromString<CreditPack>("""{"id":"p1","name":"Mensual","validityDays":30}""")
+        assertFalse(viejo.validityStartsOnFirstClass)
+        assertNull(json.decodeFromString<CreditPurchaseBalance>("""{"id":"c1","expiresAt":null}""").daysFromFirstClass)
+        // Compra normal: el SERVIDOR manda `null`.
+        assertNull(json.decodeFromString<CreditPurchaseBalance>("""{"id":"c1","daysFromFirstClass":null}""").daysFromFirstClass)
+    }
+
+    @Test
+    fun `la lista del POS dice 30 dias desde la primera clase, y la de hoy no cambia`() {
+        assertEquals("30 días desde la primera clase", CreditPack(id = "p", validityDays = 30, validityStartsOnFirstClass = true).validityLabel)
+        assertEquals("1 día desde la primera clase", CreditPack(id = "p", validityDays = 1, validityStartsOnFirstClass = true).validityLabel)
+        assertEquals("30 días", CreditPack(id = "p", validityDays = 30).validityLabel)
+        assertEquals("∞ días", CreditPack(id = "p").validityLabel)
+        // Sin días no hay nada que contar (el SERVIDOR lo guarda apagado): se queda lo de hoy.
+        assertEquals("∞ días", CreditPack(id = "p", validityStartsOnFirstClass = true).validityLabel)
+    }
+
+    @Test
+    fun `el saldo de un Ilimitado sin estrenar dice que empieza en la primera clase`() {
+        val ilimitado = CreditBalanceItem(id = "b1", originalQuantity = 99_999, remainingQuantity = 99_999, unlimited = true)
+        val normal = CreditBalanceItem(id = "b2", originalQuantity = 5, remainingQuantity = 5)
+        val sinEstrenar = CreditPurchaseBalance(id = "c1", expiresAt = null, daysFromFirstClass = 30, itemBalances = listOf(ilimitado, normal))
+
+        assertEquals("Ilimitado · empieza en la primera clase", sinEstrenar.textoDelSaldo(ilimitado))
+        assertEquals("Ilimitado · empieza en la primera clase", sinEstrenar.textoDelSaldo(ilimitado, conTotal = false))
+        // Lo normal no cambia: sus clases se cuentan igual.
+        assertEquals("5 de 5 disponibles", sinEstrenar.textoDelSaldo(normal))
+        // Ya estrenado (con fecha): «vence el …» como hoy.
+        assertEquals(
+            "Ilimitado · vence el 22 de diciembre",
+            sinEstrenar.copy(expiresAt = "2026-12-23T05:59:59.000Z").textoDelSaldo(ilimitado, timezone = "America/Mexico_City"),
+        )
+        // Compra normal sin fecha: «Ilimitado», como hoy.
+        assertEquals("Ilimitado", sinEstrenar.copy(daysFromFirstClass = null).textoDelSaldo(ilimitado))
     }
 
     @Test

@@ -304,7 +304,7 @@ fun StockCountingView(
                     // ya lo llamaba "Siguiente artículo" — era el nombre, no la lógica.
                     val esUltimoArticulo = selectedIndex >= countItems.size - 1
                     PrimaryButton(
-                        text = if (esUltimoArticulo) "Revisar conteo" else "Siguiente artículo",
+                        text = if (esUltimoArticulo) "Revisar conteo" else "Siguiente",
                         onClick = {
                             if (esUltimoArticulo) viewModel.finishCounting() else viewModel.moveToNextItem()
                         },
@@ -393,7 +393,7 @@ fun StockCountingView(
                 // botón cierra el conteo en vez de quedarse apagado sin explicación.
                 val esUltimoArticuloCompacto = selectedIndex >= countItems.size - 1
                 PrimaryButton(
-                    text = if (esUltimoArticuloCompacto) "Revisar conteo" else "Siguiente artículo",
+                    text = if (esUltimoArticuloCompacto) "Revisar conteo" else "Siguiente",
                     onClick = {
                         if (esUltimoArticuloCompacto) viewModel.finishCounting() else viewModel.moveToNextItem()
                     },
@@ -861,7 +861,7 @@ private fun SearchBar(
             TextField(
                 value = searchText,
                 onValueChange = onSearchChange,
-                placeholder = { Text("Buscar artículos") },
+                placeholder = { Text("Buscar productos o insumos") },
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
                 modifier = Modifier.weight(1f),
                 singleLine = true,
@@ -876,7 +876,7 @@ private fun SearchBar(
 
             if (isCycle && puedeAgregar) {
                 IconButton(onClick = onAddItems, enabled = motivoSinAgregar == null) {
-                    Icon(Icons.Filled.Add, contentDescription = "Agregar artículos")
+                    Icon(Icons.Filled.Add, contentDescription = "Agregar productos o insumos")
                 }
             }
         }
@@ -939,13 +939,13 @@ private fun ItemListPanel(
                             tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.3f),
                         )
                         Text(
-                            text = "Busca o agrega artículos para contar",
+                            text = "Busca o agrega productos o insumos para contar",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                         if (isCycle && puedeEditar && motivoSinAgregar == null) {
                             PrimaryButton(
-                                text = "Agregar artículos",
+                                text = "Agregar productos o insumos",
                                 onClick = onAddItems,
                                 )
                         }
@@ -1361,7 +1361,7 @@ internal fun AddItemsPopup(
                 Spacer(modifier = Modifier.weight(1f))
 
                 Text(
-                    text = "Agregar artículos",
+                    text = "Agregar productos o insumos",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )

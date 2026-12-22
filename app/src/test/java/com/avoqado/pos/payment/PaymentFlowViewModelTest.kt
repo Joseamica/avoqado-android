@@ -9,7 +9,6 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.payment.domain.CardChargeDecision
 import com.avoqado.pos.payment.domain.CardChargeOutcome
 import com.avoqado.pos.payment.domain.PendientesDeTarjeta
-import com.avoqado.pos.printing.data.ResultadoLegado
 import com.avoqado.pos.printing.data.ReplayDeComandasPendientes
 import com.avoqado.pos.printing.data.AlmacenDeTexto
 import com.avoqado.pos.printing.data.ComandasPendientesStore
@@ -43,6 +42,7 @@ import com.avoqado.pos.payment.data.model.PaymentMethod
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.customerdisplay.CustomerContent
 import com.avoqado.pos.payment.presentation.AVISO_SALDO_SIN_CONFIRMAR
+import com.avoqado.pos.payment.presentation.COBRO_SIN_RESPUESTA_SOLO_CON_RED
 import com.avoqado.pos.payment.presentation.PaymentFlowViewModel
 import com.avoqado.pos.payment.presentation.cobraLosValesDeLaSesion
 import com.avoqado.pos.payment.presentation.evidenciaDelCobro
@@ -88,6 +88,8 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.cancel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -150,7 +152,18 @@ class PaymentFlowViewModelTest {
             colaDeMarcas,
             entregaPorWifi,
             estadoDePantallas,
+            // El ámbito de la app, sobre el reloj de la prueba: los reintentos no duermen de verdad.
+        ).also { it.fondo = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.Main) }
+    }
+
+    /** Un negocio sin estaciones con UNA impresora de cocina automática. */
+    private fun conImpresoraDeCocina() {
+        val cocina = com.avoqado.pos.printing.data.model.SavedPrinter(
+            id = "k1", name = "Cocina", connectionType = "wifi", address = "192.168.1.50", port = 9100,
+            roles = listOf("kitchen"), autoPrintKitchenTickets = true,
         )
+        every { printerService.savedPrinters } returns kotlinx.coroutines.flow.MutableStateFlow(listOf(cocina))
+        every { printerService.getPrinters(com.avoqado.pos.printing.data.model.PrinterRole.KITCHEN) } returns listOf(cocina)
     }
 
     private lateinit var viewModel: PaymentFlowViewModel
@@ -188,6 +201,8 @@ class PaymentFlowViewModelTest {
 
     @Before
     fun setup() {
+        // hz:f32fb920:D1: el mock relajado inventaría un pago encontrado por su llave; por default el SERVIDOR no lo tiene.
+        coEvery { orderRepository.pagoDeValesPorLlave(any(), any(), any()) } returns null
         every {
             tpvSettingsRepository.getCurrentSettings()
         } returns TpvSettings(showReviewScreen = false, showTipScreen = false)
@@ -216,7 +231,7 @@ class PaymentFlowViewModelTest {
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "fast-pay-1", receiptAccessKey = null))
 
         coEvery {
-            cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any())
+            cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any())
         } returns null
 
         coEvery {
@@ -225,7 +240,6 @@ class PaymentFlowViewModelTest {
 
         coEvery { kdsOrderBus.publish(any()) } returns Unit
         coEvery { printerService.autoPrintReceipt(any()) } returns Unit
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
         coEvery { printerService.manualPrintReceipt(any()) } returns PrinterService.PrintOutcome.Printed(1)
         // D2 (Codex código r1 #2): el despachador lee las impresoras guardadas de la caja; un mock relajado no da una lista.
         every { printerService.savedPrinters } returns kotlinx.coroutines.flow.MutableStateFlow(emptyList())
@@ -251,6 +265,8 @@ class PaymentFlowViewModelTest {
         // exercising the legacy single-ticket path unless a test overrides this.
         coEvery { printConfigRepository.refresh(any()) } returns Unit
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
+        coEvery { printConfigRepository.savedConfig(any()) } coAnswers { printConfigRepository.getCurrentConfig() }
+        every { printerService.getPrinters(any()) } returns emptyList()
         coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
@@ -271,7 +287,13 @@ class PaymentFlowViewModelTest {
     }
 
     /** D12 · arreglo final: el MISMO ViewModel, con otra puerta de cuentas (la REAL, en las pruebas de dos cajas). */
-    private fun nuevoViewModel(cuentas: com.avoqado.pos.core.data.lan.CuentasEntreCajas = cuentasEntreCajas) =
+    private fun nuevoViewModel(
+        cuentas: com.avoqado.pos.core.data.lan.CuentasEntreCajas = cuentasEntreCajas,
+        /** hz:a5bfa5e4:D7: la MISMA pantalla del cliente para un segundo cobro, como en la app (es un singleton). */
+        pantalla: com.avoqado.pos.customerdisplay.CustomerDisplayState? = null,
+        /** hz:d97109a2:D2: de dónde relee la cuenta el ticket final; null = sin relectura. */
+        mesas: com.avoqado.pos.tables.data.TableServiceRepository? = null,
+    ) =
         PaymentFlowViewModel(
             orderRepository = orderRepository,
             cashPaymentRepository = cashPaymentRepository,
@@ -305,12 +327,13 @@ class PaymentFlowViewModelTest {
             comandaDispatcher = comandaDispatcherReal,
             tableSession = sesionDeMesa,
             syncOutbox = mockk(relaxed = true),
-            customerDisplay = com.avoqado.pos.customerdisplay.CustomerDisplayState().also { customerDisplay = it },
+            customerDisplay = pantalla ?: com.avoqado.pos.customerdisplay.CustomerDisplayState().also { customerDisplay = it },
             areaTicketRepository = areaTicketRepository,
             cancelacionDeCobro = cancelacionDeCobro,
             savedStateHandle = androidx.lifecycle.SavedStateHandle(),
             copiaDeCuentas = copiaDeCuentas,
             cuentasEntreCajas = cuentas,
+            tableServiceRepository = mesas,
         )
 
     @Test
@@ -1068,7 +1091,6 @@ class PaymentFlowViewModelTest {
 
         assertEquals(deliveryCode, printedReceipt.captured.areaDeliveryCode)
         coVerify(exactly = 0) { kdsRepository.createOrder(any(), any(), any(), any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
     }
 
     // MARK: - Vales: lo que se cobra es lo que tiene el servidor (pendientes del 19-oct, Codex r5 y r6)
@@ -2065,6 +2087,188 @@ class PaymentFlowViewModelTest {
         )
     }
 
+    // hz:f32fb920:D1 (D3, 7-dic): el pago de vales en efectivo se quedó sin respuesta, pero el SERVIDOR sí lo registró. Mientras la
+    // CAJERA leía el error, el latido vio el apartado PAID y lo olvidó; su «Reintentar» decía «ya no están apartados» y nunca
+    // reenviaba el pago. Ahora el aviso dice que no se sabe y «Reintentar» manda el MISMO pago con su llave: el SERVIDOR lo
+    // contesta sin cobrar otra vez y la caja enseña «Cobrado».
+    private fun pagoDeValesSinRespuestaYLuegoRegistrado(llaves: MutableList<String>, sesion: () -> Unit) {
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } answers {
+            if (llaves.size == 1) {
+                sesion()
+                Result.failure(java.io.IOException("unexpected end of stream on http://192.168.100.70:3006/..."))
+            } else {
+                Result.success(OrderRepository.CashPayResult(paymentId = "pago-vales", receiptAccessKey = null, orderPaymentStatus = "PAID"))
+            }
+        }
+    }
+
+    @Test
+    fun `P1 D1 el pago de vales sin respuesta se reintenta con la misma llave aunque el latido ya olvido el apartado`() = runTest {
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        val llaves = mutableListOf<String>()
+        pagoDeValesSinRespuestaYLuegoRegistrado(llaves) { sesionActual = null }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+
+        assertEquals(
+            PaymentFlowState.Error(message = COBRO_SIN_RESPUESTA_SOLO_CON_RED, source = PaymentErrorSource.SERVER),
+            viewModel.state.value,
+        )
+
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("el mismo pago, dos envíos", 2, llaves.size)
+        assertEquals("con la misma llave", llaves[0], llaves[1])
+        val estado = viewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Success)
+        coVerify(exactly = 1) { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `P1 D1 si el reenvio recibe un error temporal, el siguiente Reintentar vuelve a mandar el mismo pago`() = runTest {
+        // Codex r4 #1: un 429 de un intermediario gastaba el reenvío y el siguiente toque decía «ya no están apartados».
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        val llaves = mutableListOf<String>()
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } answers {
+            when (llaves.size) {
+                1 -> { sesionActual = null; Result.failure(java.io.IOException("unexpected end of stream")) }
+                2 -> Result.failure(RuntimeException("Error al registrar pago (429)"))
+                else -> Result.success(OrderRepository.CashPayResult(paymentId = "pago-vales", receiptAccessKey = null, orderPaymentStatus = "PAID"))
+            }
+        }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+        viewModel.retry()
+        advanceUntilIdle()
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("tres envíos del mismo pago", 3, llaves.size)
+        assertEquals("con la misma llave", 1, llaves.toSet().size)
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Success)
+    }
+
+    /** El primer envío se queda sin respuesta (y el latido olvida el apartado); cada reenvío recibe [rechazo]. */
+    private fun reenvioDeValesRechazado(llaves: MutableList<String>, rechazo: Throwable): () -> Unit {
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), capture(llaves), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } answers {
+            if (llaves.size == 1) {
+                sesionActual = null
+                Result.failure(java.io.IOException("unexpected end of stream"))
+            } else {
+                Result.failure(rechazo)
+            }
+        }
+        return {
+            viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+            viewModel.confirmCashCustom(100)
+        }
+    }
+
+    @Test
+    fun `D1 si el reenvio es rechazado y el SERVIDOR no tiene el pago, se ensena el rechazo y el reenvio sigue`() = runTest {
+        // Codex r5 y r7 #2: un «no lo tengo» puede ser un primer envío lento que todavía no se guarda; borrar el reenvío perdía la
+        // confirmación. La cuenta cancelada desde el panel repite su rechazo y «Cancelar» sale (como en `develop`).
+        val llaves = mutableListOf<String>()
+        val cobrar = reenvioDeValesRechazado(llaves, OrderRepository.ServerException(409, "La sesión está en estado CANCELLED.", codigo = "CHECKOUT_PAYMENT_NOT_ALLOWED"))
+        coEvery { orderRepository.pagoDeValesPorLlave(any(), any(), any()) } returns null
+
+        cobrar()
+        advanceUntilIdle()
+        viewModel.retry()
+        advanceUntilIdle()
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("cada «Reintentar» manda el mismo pago", 3, llaves.size)
+        assertEquals(1, llaves.toSet().size)
+        coVerify(exactly = 2) { orderRepository.pagoDeValesPorLlave(any(), llaves[0], any()) }
+    }
+
+    @Test
+    fun `P1 D1 si el reenvio es rechazado pero el SERVIDOR si tiene el pago, la venta se cierra con lo que el registro`() = runTest {
+        // Codex r6 #1: un 413 de nuestra API sale antes de buscar la llave; el primer envío sí había entrado.
+        // Codex r7 #1: el SERVIDOR recortó el efectivo a $0.80 (otro precio): el cambio sale de lo que él registró, no de lo local.
+        val llaves = mutableListOf<String>()
+        val cobrar = reenvioDeValesRechazado(llaves, OrderRepository.ServerException(413, "Payload too large", codigo = "PAYLOAD_TOO_LARGE"))
+        coEvery { orderRepository.pagoDeValesPorLlave(any(), any(), any()) } returns OrderRepository.CashPayResult(
+            paymentId = "pago-vales", receiptAccessKey = null, remainingBalanceCents = 0, orderPaymentStatus = "PAID",
+            recordedAmountCents = 80, recordedTipCents = 0, cashRetainedCents = 80, cashRoundingCents = 0,
+        )
+
+        cobrar()
+        advanceUntilIdle()
+        viewModel.retry()
+        advanceUntilIdle()
+
+        val estado = viewModel.state.value
+        assertTrue("$estado", estado is PaymentFlowState.Success)
+        estado as PaymentFlowState.Success
+        assertEquals("lo que registró el SERVIDOR", 80, estado.totalAmount)
+        assertEquals("cambio = recibido − registrado", 20, estado.changeAmount)
+        assertEquals("pago-vales", estado.paymentId)
+        assertEquals("dos envíos con la misma llave", listOf(llaves[0], llaves[0]), llaves)
+    }
+
+    @Test
+    fun `D1 el primer rechazo sin un envio perdido antes no pregunta por la llave`() = runTest {
+        // Sólo el REENVÍO pregunta: un rechazo al primer envío se decide como siempre.
+        val sesion = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } returns sesion
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } returns sesion
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.failure(OrderRepository.ServerException(409, "La sesión está en estado CANCELLED.", codigo = "CHECKOUT_PAYMENT_NOT_ALLOWED"))
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+
+        assertTrue("${viewModel.state.value}", viewModel.state.value is PaymentFlowState.Error)
+        coVerify(exactly = 0) { orderRepository.pagoDeValesPorLlave(any(), any(), any()) }
+    }
+
+    @Test
+    fun `D1 el reenvio del pago de vales no sobrevive a cancelar la venta`() = runTest {
+        var sesionActual: AreaTicketCheckout? = sesionDeVales("0.00", valeDeArea("a", "1.00"))
+        every { areaTicketRepository.session.current() } answers { sesionActual }
+        coEvery { areaTicketRepository.materialize(any(), any(), any(), any(), any(), any(), any(), any()) } answers { sesionActual!! }
+        val llaves = mutableListOf<String>()
+        pagoDeValesSinRespuestaYLuegoRegistrado(llaves) { }
+
+        viewModel.startPaymentFlow(CartState(items = listOf(lineaDeVale("a", 100))))
+        viewModel.confirmCashCustom(100)
+        advanceUntilIdle()
+        viewModel.cancelarVenta()
+        advanceUntilIdle()
+        viewModel.salirDejandoPendiente()
+        viewModel.startPaymentFlow(CartState(items = listOf(CartItem(id = "x", type = CartItemType.CustomAmount, name = "Otro", unitPrice = 50))), apertura = "B")
+        viewModel.retry()
+        advanceUntilIdle()
+
+        assertEquals("el pago de la venta cancelada no se reenvía en la venta nueva", 1, llaves.size)
+    }
+
     @Test
     fun `no print stations configured falls back to the legacy single kitchen ticket`() = runTest {
         coEvery {
@@ -2074,6 +2278,7 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-legacy", receiptAccessKey = null))
         // Default from setup(): printConfigRepository.getCurrentConfig() returns PrintConfig() (no stations)
+        conImpresoraDeCocina()
 
         val cart = CartState(
             items = listOf(
@@ -2086,8 +2291,9 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        coVerify(exactly = 1) { printerService.autoPrintKitchenTicket(any()) }
-        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 1) {
+            comandaPrinter.printComandas(match { it.single().stationId == "impresora:k1" }, any(), any(), any(), any(), any(), any(), any(), any())
+        }
     }
 
     /**
@@ -2106,8 +2312,10 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-legacy-2", receiptAccessKey = null))
 
-        val ticketSlot = slot<KitchenTicketData>()
-        coEvery { printerService.autoPrintKitchenTicket(capture(ticketSlot)) } returns ResultadoLegado(intentadas = 1, fallidas = emptyList())
+        conImpresoraDeCocina()
+        val planes = slot<List<TicketPlan>>()
+        coEvery { comandaPrinter.printComandas(capture(planes), any(), "1234", "En tienda", any(), any(), any(), any(), any()) } returns
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         val cart = CartState(
             items = listOf(
@@ -2138,13 +2346,9 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(2500)
         advanceUntilIdle()
 
-        val ticket = ticketSlot.captured
-        assertEquals("1234", ticket.orderNumber) // últimos 4 del orderId
-        assertEquals("En tienda", ticket.orderType)
-        assertEquals(
-            listOf(KitchenItem("Taco", 2, listOf("Sin cebolla"), "bien dorado", "Antojitos")),
-            ticket.items,
-        )
+        // «1234»: últimos 4 del orderId. El importe libre no va a cocina.
+        val renglon = planes.captured.single().lines.single()
+        assertEquals(listOf("Taco", 2, listOf("Sin cebolla"), "bien dorado"), listOf(renglon.productName, renglon.quantity, renglon.modifiers, renglon.notes))
     }
 
     @Test
@@ -2178,7 +2382,6 @@ class PaymentFlowViewModelTest {
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         coVerify(exactly = 1) { printConfigRepository.refreshConTope("venue-1", any()) }
         coVerify(exactly = 1) { comandaPrinter.printComandas(any(), config, any(), any(), any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
         assertEquals(listOf("Taco"), plansSlot.captured.single().lines.map { it.productName })
     }
 
@@ -2221,7 +2424,7 @@ class PaymentFlowViewModelTest {
 
         // El cobro salió bien — el aviso es informativo, jamás bloquea el dinero.
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        val aviso = viewModel.comandaWarning.value
+        val aviso = avisoEnPantalla()
         assertTrue(
             "el aviso debe nombrar la estación: $aviso",
             aviso is EstadoDeComanda.NoSalio && aviso.estaciones.contains("Barra"),
@@ -2253,7 +2456,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        assertTrue(viewModel.comandaWarning.value == null)
+        assertTrue(avisoEnPantalla() == null)
     }
 
     /**
@@ -2288,8 +2491,7 @@ class PaymentFlowViewModelTest {
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { printerService.autoPrintKitchenTicket(any()) }
-        assertNull("lo de una estación sin comanda no avisa", viewModel.comandaWarning.value)
+        assertNull("lo de una estación sin comanda no avisa", avisoEnPantalla())
     }
 
     /**
@@ -2323,7 +2525,7 @@ class PaymentFlowViewModelTest {
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         coVerify(exactly = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertNull("una tienda sin cocina no debe ver aviso de comanda", viewModel.comandaWarning.value)
+        assertNull("una tienda sin cocina no debe ver aviso de comanda", avisoEnPantalla())
         coVerify(exactly = 0) { reporteDeComandas.reportar(any(), any(), any(), any(), any(), any(), any()) }
     }
 
@@ -2366,7 +2568,7 @@ class PaymentFlowViewModelTest {
         coVerify(atLeast = 1) {
             reporteDeComandas.reportar(any(), any(), any(), match { it is EstadoDeComanda.NoSalio && !it.sinImpresoraDeCocina }, any(), any(), any())
         }
-        assertTrue("la cocina que falló se avisa", viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue("la cocina que falló se avisa", avisoEnPantalla() is EstadoDeComanda.NoSalio)
     }
 
     /** D6 de Flautas (20-nov): COCINA 1 «sólo pantalla», sin impresoras y la pantalla sin acuse por el WiFi. */
@@ -2402,7 +2604,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertNull("la pantalla la toma del servidor", viewModel.comandaWarning.value)
+        assertNull("la pantalla la toma del servidor", avisoEnPantalla())
     }
 
     /** D6 (Codex r2 #1): con el saldo desconocido (p. ej. tarjeta, servidor que no lo manda) no es un abono: no se avisa. */
@@ -2417,7 +2619,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertNull(viewModel.comandaWarning.value)
+        assertNull(avisoEnPantalla())
     }
 
     /** D6 (Codex r8 #3): el dueño apagó la pantalla en el panel y la caja sigue con su config vieja: se avisa. */
@@ -2432,7 +2634,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.NoSalio)
     }
 
     /** D6 (Codex r1 #1): con un ABONO conocido el servidor todavía no arma la comanda de pantalla: se avisa. */
@@ -2447,7 +2649,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         coVerify(atLeast = 1) { comandaPrinter.printComandas(any(), any(), any(), any(), any()) }
-        assertTrue("el abono no arma comanda en el servidor", viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue("el abono no arma comanda en el servidor", avisoEnPantalla() is EstadoDeComanda.NoSalio)
     }
 
     /**
@@ -2462,7 +2664,7 @@ class PaymentFlowViewModelTest {
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Salio, "AAAA")
         advanceUntilIdle()
 
-        assertEquals(primerTiempo, viewModel.comandaWarning.value)
+        assertEquals(primerTiempo, avisoEnPantalla())
     }
 
     /**
@@ -2475,11 +2677,31 @@ class PaymentFlowViewModelTest {
 
         viewModel.aplicarEstadoDeComanda(primerTiempo, "AAAA")
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Insistiendo(2, 3, listOf("Barra"), "AAAA"), "AAAA")
-        assertEquals(primerTiempo, viewModel.comandaWarning.value)
+        assertEquals(primerTiempo, avisoEnPantalla())
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Salio, "AAAA")
         advanceUntilIdle()
 
-        assertEquals(primerTiempo, viewModel.comandaWarning.value)
+        assertEquals(primerTiempo, avisoEnPantalla())
+    }
+
+    /**
+     * hz:d97109a2:D6 (Codex r1 #3): el tiempo sin impresora da su veredicto ANTES que el que insiste. El fallo final de éste va a la
+     * libreta y no borra el único aviso de aquél, que no tiene nada que reimprimir.
+     */
+    @Test
+    fun `P1 D6 el fallo final de un tiempo no borra el aviso sin trabajo de otro de la misma venta`() = runTest {
+        val sinImpresora = EstadoDeComanda.NoSalio(estaciones = listOf("Postres"), causa = "sin impresora", orderNumber = comandaX.orderNumber)
+
+        viewModel.aplicarEstadoDeComanda(sinImpresora, comandaX.orderNumber)
+        assertTrue(storeDePendientes.guardar(comandaX)) // la deja el despachador, antes de avisar
+        viewModel.aplicarEstadoDeComanda(comandaX, comandaX.orderNumber)
+        advanceUntilIdle()
+
+        assertEquals(sinImpresora, avisoEnPantalla())
+        assertEquals("el otro sigue en la libreta", comandaX, storeDePendientes.pendiente.value)
+        yaLaCante() // el que se pintó
+        advanceUntilIdle()
+        assertEquals("al atenderlo se ve el que faltaba", comandaX, avisoEnPantalla())
     }
 
     /** El reverso: el «salió» SÍ borra el «reintentando» de su propia venta (lo de hoy no cambia). */
@@ -2489,7 +2711,7 @@ class PaymentFlowViewModelTest {
         viewModel.aplicarEstadoDeComanda(EstadoDeComanda.Salio, "AAAA")
         advanceUntilIdle()
 
-        assertNull(viewModel.comandaWarning.value)
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -2524,7 +2746,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        val aviso = viewModel.comandaWarning.value
+        val aviso = avisoEnPantalla()
         assertTrue("la cocina que no recibió el pedido se avisa: $aviso", aviso is EstadoDeComanda.NoSalio && aviso.estaciones.contains("Cocina"))
     }
 
@@ -2541,7 +2763,6 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-tienda", receiptAccessKey = null))
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 0, fallidas = emptyList())
 
         val cart = CartState(
             items = listOf(
@@ -2554,7 +2775,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        assertNull("una tienda sin cocina no debe ver aviso de comanda", viewModel.comandaWarning.value)
+        assertNull("una tienda sin cocina no debe ver aviso de comanda", avisoEnPantalla())
     }
 
     @Test
@@ -2566,7 +2787,13 @@ class PaymentFlowViewModelTest {
             orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-resto", receiptAccessKey = null))
         every { printConfigRepository.getCurrentConfig() } returns PrintConfig()
-        coEvery { printerService.autoPrintKitchenTicket(any()) } returns ResultadoLegado(intentadas = 1, fallidas = listOf("Cocina"))
+        conImpresoraDeCocina()
+        coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            ComandaPrinter.Result(
+                attempted = 1, printed = 0, skippedNoPrinter = 0, lastError = "sin papel",
+                failedStations = listOf("Cocina"), failedPlans = firstArg(),
+            )
+        }
 
         val cart = CartState(
             items = listOf(
@@ -2578,7 +2805,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashCustom(1000)
         advanceUntilIdle()
 
-        val aviso = viewModel.comandaWarning.value
+        val aviso = avisoEnPantalla()
         assertTrue("una impresora de cocina que falla se sigue avisando: $aviso", aviso is EstadoDeComanda.NoSalio)
     }
 
@@ -2986,7 +3213,7 @@ class PaymentFlowViewModelTest {
     private fun laImpresoraFallaSiempre() {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -3007,7 +3234,7 @@ class PaymentFlowViewModelTest {
         completarCobroEnEfectivo()
         advanceUntilIdle()
 
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
         assertEquals(listOf("Cocina"), aviso.estaciones)
         assertEquals("failed to connect to /192.168.1.141 (port 9100)", aviso.causa)
     }
@@ -3032,20 +3259,49 @@ class PaymentFlowViewModelTest {
         // ...y la prueba de que no fue casualidad: la comanda sigue insistiendo en este
         // instante exacto, no ha terminado. Si `dispatch` se hubiera esperado desde el camino
         // del cobro, `state` seguiría en Loading/Processing y esto ni se alcanzaría a leer.
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.Insistiendo)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.Insistiendo)
+    }
+
+    /** hz:ffa5d034:D2: antes el reintento vivía en la pantalla del cobro: salir de ella lo cancelaba y la comanda se perdía. */
+    @Test
+    fun `salir del cobro mientras insiste no pierde la comanda`() = runTest {
+        laImpresoraFallaSiempre()
+        completarCobroEnEfectivo()
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.Insistiendo)
+
+        viewModel.viewModelScope.cancel()
+        advanceUntilIdle()
+
+        val hoja = storeDePendientes.pendiente.value?.trabajo
+        assertEquals(listOf("st_cocina"), hoja?.planes?.map { it.stationId })
+        assertTrue("la cocina tiene que leer que va tarde: ${hoja?.encabezado}", hoja?.encabezado.orEmpty().single().contains("ATRASADA · se pidió a las "))
+    }
+
+    /** hz:ffa5d034:D2: la impresora de recibos no contesta y la app se cierra: la comanda ya estaba en el disco. */
+    @Test
+    fun `la comanda queda en disco antes de que salga el recibo`() = runTest {
+        every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
+        coEvery { printerService.autoPrintReceipt(any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+
+        completarCobroEnEfectivo()
+        testScheduler.runCurrent()
+
+        coVerify(exactly = 0) { comandaPrinter.printComandas(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        val alReabrir = ComandasPendientesStore(almacenDePendientes).also { it.cargar("venue-1") }
+        assertEquals(listOf("st_cocina"), alReabrir.pendiente.value?.trabajo?.planes?.map { it.stationId })
     }
 
     @Test
     fun `una comanda que salio no deja aviso`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } returns ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
 
-        assertNull(viewModel.comandaWarning.value)
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -3062,7 +3318,7 @@ class PaymentFlowViewModelTest {
         advanceUntilIdle()
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
         assertEquals("disco lleno", aviso.causa)
     }
 
@@ -3113,7 +3369,7 @@ class PaymentFlowViewModelTest {
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-A", receiptAccessKey = null))
         viewModel.startPaymentFlow(cartConUnProducto())
         viewModel.confirmCashCustom(1000)
-        val avisoTrasA = viewModel.comandaWarning.value as EstadoDeComanda.Insistiendo
+        val avisoTrasA = avisoEnPantalla() as EstadoDeComanda.Insistiendo
         assertEquals("AAAA", avisoTrasA.orderNumber)
 
         // Antes de que A reintente, el cajero ya cobró la venta B. Avanza el reloj un poco para
@@ -3127,7 +3383,7 @@ class PaymentFlowViewModelTest {
         } returns Result.success(OrderRepository.CashPayResult(paymentId = "payment-B", receiptAccessKey = null))
         viewModel.startPaymentFlow(cartConUnProducto())
         viewModel.confirmCashCustom(1000)
-        val avisoTrasB = viewModel.comandaWarning.value as EstadoDeComanda.Insistiendo
+        val avisoTrasB = avisoEnPantalla() as EstadoDeComanda.Insistiendo
         assertEquals("BBBB", avisoTrasB.orderNumber)
 
         // Avanza hasta DESPUÉS de que el reintento de A (programado antes, a los 2000ms) resuelve
@@ -3136,7 +3392,7 @@ class PaymentFlowViewModelTest {
         // llegar a los 2500ms en que despierta el propio reintento de B.
         advanceTimeBy(1600)
 
-        val avisoFinal = viewModel.comandaWarning.value
+        val avisoFinal = avisoEnPantalla()
         assertTrue(
             "un Salio de A no debe limpiar el aviso de B, que sigue reintentando: $avisoFinal",
             avisoFinal is EstadoDeComanda.Insistiendo && avisoFinal.orderNumber == "BBBB",
@@ -3156,7 +3412,7 @@ class PaymentFlowViewModelTest {
         var enManual = false
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             llamadas++
@@ -3174,11 +3430,11 @@ class PaymentFlowViewModelTest {
         completarCobroEnEfectivo()
         advanceUntilIdle() // agota los 6 intentos automáticos y se rinde con NoSalio
         val llamadasTrasElAutomatico = llamadas
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.NoSalio)
 
         enManual = true
-        viewModel.reintentarComanda() // entra y se queda esperando en la puerta
-        viewModel.reintentarComanda() // NO-OP: el primero sigue en vuelo
+        viewModel.avisosDeComanda.volverAImprimir() // entra y se queda esperando en la puerta
+        viewModel.avisosDeComanda.volverAImprimir() // NO-OP: el primero sigue en vuelo
         assertEquals("el segundo toque disparó otro ciclo", llamadasTrasElAutomatico + 1, llamadas)
 
         puertaDelManual.complete(Unit)
@@ -3192,7 +3448,7 @@ class PaymentFlowViewModelTest {
         var enManual = false
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             if (enManual) puertaDelManual.await()
@@ -3204,15 +3460,15 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        assertFalse(viewModel.reintentandoComandaManualmente.value)
+        assertFalse(viewModel.avisosDeComanda.reintentando.value)
 
         enManual = true
-        viewModel.reintentarComanda()
-        assertTrue("no marcó 'en vuelo' con el reintento suspendido", viewModel.reintentandoComandaManualmente.value)
+        viewModel.avisosDeComanda.volverAImprimir()
+        assertTrue("no marcó 'en vuelo' con el reintento suspendido", viewModel.avisosDeComanda.reintentando.value)
 
         puertaDelManual.complete(Unit)
         advanceUntilIdle()
-        assertFalse("quedó marcado 'en vuelo' tras terminar", viewModel.reintentandoComandaManualmente.value)
+        assertFalse("quedó marcado 'en vuelo' tras terminar", viewModel.avisosDeComanda.reintentando.value)
     }
 
     /**
@@ -3229,7 +3485,7 @@ class PaymentFlowViewModelTest {
         var llamadas = 0
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             llamadas++
@@ -3241,11 +3497,11 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.NoSalio)
+        assertTrue(avisoEnPantalla() is EstadoDeComanda.NoSalio)
 
-        viewModel.clearComandaWarning()
+        yaLaCante()
         val antes = llamadas
-        viewModel.reintentarComanda()
+        viewModel.avisosDeComanda.volverAImprimir()
         advanceUntilIdle()
 
         assertEquals("reimprimió leyendo el carrito en vez del aviso", antes, llamadas)
@@ -3262,7 +3518,7 @@ class PaymentFlowViewModelTest {
         val planesMandados = mutableListOf<List<TicketPlan>>()
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             foliosMandados += thirdArg<String>()
@@ -3275,18 +3531,18 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
 
         // 🔴 Lo que hace que esta prueba GUARDE algo: el cajero empieza otra venta, con OTRO
         // producto. A partir de aquí el carrito vigente y el trabajo congelado son DISTINTOS —
         // antes eran idénticos, así que una regresión que volviera a leer `cartState` habría
         // pasado igual de verde (P2 #15 de la 2ª auditoría de Codex, 2026-09-07).
         viewModel.startPaymentFlow(cartConOtroProducto())
-        assertEquals("el aviso de la venta anterior se perdió", aviso, viewModel.comandaWarning.value)
+        assertEquals("el aviso de la venta anterior se perdió", aviso, avisoEnPantalla())
         foliosMandados.clear()
         planesMandados.clear()
 
-        viewModel.reintentarComanda()
+        viewModel.avisosDeComanda.volverAImprimir()
         advanceUntilIdle()
 
         assertEquals("no se mandó ni un lote", 1, planesMandados.size)
@@ -3312,7 +3568,7 @@ class PaymentFlowViewModelTest {
     fun `P1 empezar otra venta NO borra una comanda que no salio`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -3323,7 +3579,7 @@ class PaymentFlowViewModelTest {
 
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        val aviso = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
+        val aviso = avisoEnPantalla() as EstadoDeComanda.NoSalio
 
         // El cajero empieza la venta siguiente.
         viewModel.startPaymentFlow(cartConUnProducto())
@@ -3331,12 +3587,12 @@ class PaymentFlowViewModelTest {
         assertEquals(
             "la comanda que no salió se volvió inalcanzable al empezar otra venta",
             aviso,
-            viewModel.comandaWarning.value,
+            avisoEnPantalla(),
         )
 
         // Y sí se va cuando una PERSONA lo decide.
-        viewModel.clearComandaWarning()
-        assertNull(viewModel.comandaWarning.value)
+        yaLaCante()
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -3347,7 +3603,7 @@ class PaymentFlowViewModelTest {
     fun `P1 una comanda que no salio queda guardada en el aparato, sin que nadie la guarde a mano`() = runTest {
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
         coEvery {
-            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any())
+            comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any())
         } coAnswers {
             val plans = firstArg<List<TicketPlan>>()
             ComandaPrinter.Result(
@@ -3460,7 +3716,7 @@ class PaymentFlowViewModelTest {
                 receiptAccessKey = "rak-123",
             )
         }
-        assertEquals("Recibo enviado por correo", viewModel.emailResult.value)
+        assertEquals("Ticket enviado por correo", viewModel.emailResult.value)
     }
 
     @Test
@@ -3506,7 +3762,7 @@ class PaymentFlowViewModelTest {
                 receiptAccessKey = "rak-456",
             )
         }
-        assertEquals("Recibo enviado por WhatsApp", viewModel.whatsAppResult.value)
+        assertEquals("Ticket enviado por WhatsApp", viewModel.whatsAppResult.value)
     }
 
     @Test
@@ -3603,6 +3859,288 @@ class PaymentFlowViewModelTest {
         viewModel.submitTip(tip.options[0].tipCents)
         val next = viewModel.state.value as PaymentFlowState.SelectingPaymentMethod
         assertEquals(tip.amountCents + tipCentsForPercent(base, 10), next.amount)
+    }
+
+    /**
+     * hz:a5bfa5e4:D7 (un café, 14-dic): al abrir una cuenta en «Cuentas abiertas», «Regresar saldo» crea su propio cobro
+     * (`hiltViewModel(key = "regreso-<orden>")`). Ese cobro nuevo se quedaba con los toques de la pantalla del cliente y,
+     * como nunca pide propina, el toque del cliente no hacía nada hasta reiniciar la app. Los toques son del cobro a la vista.
+     */
+    @Test
+    fun `P1 la propina del cliente llega al cobro aunque otra pantalla haya creado su propio cobro`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns
+            TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+        val pantalla = customerDisplay
+        viewModel.alAparecer() // la pantalla de cobro de la caja está a la vista
+        nuevoViewModel(pantalla = pantalla) // el cobro de «Regresar saldo», creado DESPUÉS del de la caja, nunca a la vista
+        val cart = CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000)))
+        viewModel.startPaymentFlow(cart)
+
+        val tip = pantalla.content.value as CustomerContent.Tip
+        pantalla.onTipPicked!!.invoke(tip.options[0].tipCents)
+
+        val next = viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod
+        assertEquals("el toque del cliente pone la propina en ESTE cobro", 10_000 + tip.options[0].tipCents, next?.amount)
+    }
+
+    /** hz:a5bfa5e4:D7 (Codex r4): unos centavos calculados para OTRA venta (otro cobro repintó tarde la pantalla) no se cobran aquí. */
+    @Test
+    fun `P1 la propina del cliente con centavos de otra venta no se aplica a este cobro`() = runTest {
+        every { tpvSettingsRepository.getCurrentSettings() } returns
+            TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+        // Sin pantalla de cobro, como «Consultar saldo» (Codex r6): empezar el cobro ya toma los toques del cliente.
+        viewModel.startPaymentFlow(CartState(items = listOf(CartItem(id = "l1", type = CartItemType.ProductItem("p1"), name = "Café", unitPrice = 10_000))))
+
+        customerDisplay.onTipPicked!!.invoke(1_850) // el 15 % de una venta de $123.33: no es opción de ésta ($10.00 / $15.00)
+        assertTrue("una propina ajena no avanza el cobro", viewModel.state.value is PaymentFlowState.CollectingTip)
+
+        customerDisplay.onTipPicked!!.invoke(0) // «Sin propina» siempre vale
+        assertEquals(10_000, (viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod)?.amount)
+    }
+
+    // MARK: - hz:7fab3d27:D1 · un cobro cuya pantalla ya se fue no pinta encima del que la cajera tiene a la vista
+
+    private fun ventaDe(cents: Int) =
+        CartState(items = listOf(CartItem(id = "l$cents", type = CartItemType.ProductItem("p$cents"), name = "Café", unitPrice = cents)))
+
+    private fun conPropina() = every { tpvSettingsRepository.getCurrentSettings() } returns
+        TpvSettings(showReviewScreen = false, showTipScreen = true, tipSuggestions = listOf(10, 15))
+
+    private fun laTerminalAprueba(cobro: PaymentFlowViewModel, pago: String = "pay-1") {
+        stubOrderCreation()
+        coEvery { terminalPaymentService.sendPaymentToTerminal(any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Success(paymentId = pago, requestId = "req-$pago")
+        cobro.startPaymentFlow(cardCart(), apertura = "A")
+        cobro.selectPaymentMethod(PaymentMethod.CARD)
+        cobro.selectTerminalAndPay("t1")
+    }
+
+    private fun propinaDe() = (customerDisplay.content.value as? CustomerContent.Tip)?.amountCents
+
+    /** La cajera sale de A (aviso «Ver», otra pestaña) y cobra B: A responde tarde y el cliente sigue viendo lo de B; al volver a A, lo de A. */
+    @Test
+    fun `P1 un cobro escondido no pinta encima del cobro a la vista y al volver enseña lo suyo`() = runTest {
+        conPropina()
+        val pantalla = customerDisplay
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
+        viewModel.alDesaparecer()
+        val b = nuevoViewModel(pantalla = pantalla)
+        b.alAparecer()
+        b.startPaymentFlow(ventaDe(15_000), apertura = "B")
+
+        viewModel.submitTip(0) // A avanza escondido (como una respuesta tardía)
+        assertEquals("el cliente sigue con lo de B", 15_000, propinaDe())
+
+        b.alDesaparecer()
+        viewModel.alAparecer()
+        viewModel.volverALaVista() // la misma apertura: el cobro no vuelve a empezar
+        assertEquals("el cliente ve la venta A", 10_000, (pantalla.content.value as? CustomerContent.Total)?.totalCents)
+    }
+
+    /** «Cobro con saldo recuperado» se abre encima de «Cobrar»: al cerrarlo, la venta de abajo recupera pantalla y toques. */
+    @Test
+    fun `P1 al cerrar un cobro abierto encima el de abajo vuelve a pedir su propina y recibe el toque`() = runTest {
+        conPropina()
+        val pantalla = customerDisplay
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
+        val b = nuevoViewModel(pantalla = pantalla) // nace con A a la vista: no le quita su pantalla
+        assertEquals(10_000, propinaDe())
+        b.alAparecer()
+        assertEquals("mientras B no pinte, el cliente sigue con A y sus toques", 10_000, propinaDe())
+        val propinaDeA = pantalla.content.value
+        b.startPaymentFlow(ventaDe(10_000), apertura = "C")
+        assertFalse("la propina de otra venta por lo mismo no es la misma (Codex r5 #1)", pantalla.sigueEnPantalla(propinaDeA))
+        b.startPaymentFlow(ventaDe(15_000), apertura = "B")
+        viewModel.volverALaVista() // un acuse relanza el arranque de A, que sigue debajo: no le gana a B (Codex r2 #4)
+        assertEquals(15_000, propinaDe())
+
+        b.alSalirSinCobrar()
+        b.quitarBotonesDelCliente()
+        b.alDesaparecer()
+        val tip = pantalla.content.value as CustomerContent.Tip
+        assertEquals(10_000, tip.amountCents)
+        pantalla.onTipPicked!!.invoke(tip.options[0].tipCents)
+        assertEquals(11_000, (viewModel.state.value as? PaymentFlowState.SelectingPaymentMethod)?.amount)
+    }
+
+    /** Codex r2 #3: dos pantallas pueden compartir el mismo cobro y la que se va puede irse DESPUÉS de que apareció la nueva. */
+    @Test
+    fun `P1 la salida tardia de otra pantalla del mismo cobro no le quita la propina al cliente`() = runTest {
+        conPropina()
+        viewModel.alAparecer()
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
+        viewModel.alDesaparecer()
+        val otro = nuevoViewModel(pantalla = customerDisplay) // «Regresar saldo» nace y nunca está a la vista
+        assertEquals(10_000, propinaDe())
+        otro.startPaymentFlow(ventaDe(15_000))
+        assertEquals("A sigue a la vista", 10_000, propinaDe())
+    }
+
+    /** Codex r2 #2: sin nada de otra venta en la pantalla todo sigue como siempre, también lo que responde tarde. */
+    @Test
+    fun `P1 sin otro cobro a la vista el cobro escondido sigue pintando como siempre`() = runTest {
+        conPropina()
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
+        viewModel.alDesaparecer()
+        assertEquals("salir de la pantalla no quita nada", 10_000, propinaDe())
+        viewModel.submitTip(0)
+        assertEquals(10_000, (customerDisplay.content.value as? CustomerContent.Total)?.totalCents)
+    }
+
+    /** En Mesas, «Pedidos en línea» y cuentas nadie repinta al cerrar con la X: los botones se quedaban vivos. */
+    @Test
+    fun `P2 al cerrar el cobro con la X el cliente deja de ver sus botones`() = runTest {
+        conPropina()
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
+        viewModel.alSalirSinCobrar()
+        viewModel.quitarBotonesDelCliente()
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+    }
+
+    /** Codex r3 #2: en «Cobrar» la X vuelve al carrito; pasar por la marca estrenaba el diseño nuevo a media venta. */
+    @Test
+    fun `P1 la X de Cobrar regresa al carrito sin pasar por el reposo`() = runTest {
+        conPropina()
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000), apertura = "A")
+        val nuevo = com.avoqado.pos.customerdisplay.AppliedDesign(mockk(relaxed = true), logoFile = null)
+        customerDisplay.offerDesign(nuevo)
+        viewModel.alSalirSinCobrar()
+        customerDisplay.showCart(ventaDe(10_000)) // `onCancel` de «Cobrar»
+        viewModel.quitarBotonesDelCliente()
+        assertTrue(customerDisplay.content.value is CustomerContent.Cart)
+        assertNull("el diseño nuevo espera al reposo", customerDisplay.design.value)
+    }
+
+    /** B ya se cobró y su cliente sigue viendo su «Gracias»; la terminal de A (su pantalla ya se fue) contesta tarde. */
+    @Test
+    fun `P1 un cobro escondido no tapa el Gracias de otra venta ni el carrito de la siguiente`() = runTest {
+        val b = nuevoViewModel(pantalla = customerDisplay)
+        b.alAparecer()
+        laTerminalAprueba(b, pago = "pay-2")
+        advanceTimeBy(5_000)
+        b.alDesaparecer()
+        val graciasDeB = customerDisplay.content.value
+        laTerminalAprueba(viewModel, pago = "pay-1")
+        advanceTimeBy(5_000)
+        assertEquals(graciasDeB, customerDisplay.content.value)
+
+        customerDisplay.showCart(ventaDe(7_000)) // la cajera ya captura otra venta
+        b.startPaymentFlow(ventaDe(15_000)) // «Consultar saldo»: arranca sin su pantalla
+        assertTrue(customerDisplay.content.value is CustomerContent.Cart)
+    }
+
+    /** Codex r4 #1: A se aprueba debajo de B: no le cambia el «Gracias» ni el «Enviar» a B; al cerrar B, sale el suyo. */
+    @Test
+    fun `P1 el cobro de abajo que se aprueba tarde no le cambia el ticket al cliente del de arriba`() = runTest {
+        viewModel.alAparecer()
+        val b = nuevoViewModel(pantalla = customerDisplay)
+        b.alAparecer()
+        laTerminalAprueba(b, pago = "pay-2")
+        advanceTimeBy(5_000)
+        val graciasDeB = customerDisplay.content.value
+        assertTrue(graciasDeB is CustomerContent.Done)
+
+        laTerminalAprueba(viewModel, pago = "pay-1")
+        advanceTimeBy(5_000)
+        assertTrue(customerDisplay.sigueEnPantalla(graciasDeB))
+        coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any()) } returns Result.success(Unit)
+        customerDisplay.onWhatsAppSubmit!!.invoke("5512345678")
+        advanceTimeBy(1_000)
+        coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-2", phone = any(), receiptAccessKey = any()) }
+        b.alDesaparecer()
+        customerDisplay.onWhatsAppSubmit!!.invoke("5500000000")
+        advanceTimeBy(1_000)
+        coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-1", phone = any(), receiptAccessKey = any()) }
+    }
+
+    /** Codex r3 #1: B se cobró encima del recibo de A; el cliente sigue viendo el «Gracias» de B y su «Enviar» manda el ticket de B. */
+    @Test
+    fun `P1 el ticket que pide el cliente es el de la venta que tiene enfrente`() = runTest {
+        viewModel.alAparecer()
+        laTerminalAprueba(viewModel)
+        advanceTimeBy(5_000)
+        val b = nuevoViewModel(pantalla = customerDisplay)
+        b.alAparecer()
+        laTerminalAprueba(b, pago = "pay-2")
+        advanceTimeBy(5_000)
+        val graciasDeB = customerDisplay.content.value
+        b.alDesaparecer() // «Sin ticket»: debajo sigue el recibo de A
+        assertEquals(graciasDeB, customerDisplay.content.value)
+        // «Agregar cliente» de A contesta después de volver y cambia su resultado (Codex r6 #2; sólo lo hace con el aviso de cliente).
+        val estadoDeA = PaymentFlowViewModel::class.java.getDeclaredField("_state").apply { isAccessible = true }.get(viewModel)
+        @Suppress("UNCHECKED_CAST")
+        (estadoDeA as kotlinx.coroutines.flow.MutableStateFlow<PaymentFlowState>).let { it.value = (it.value as PaymentFlowState.Success).copy(customerLinkWarning = "Revisa el cliente") }
+        advanceTimeBy(1_000)
+        assertEquals(graciasDeB, customerDisplay.content.value)
+        coEvery { orderRepository.sendReceiptWhatsApp(any(), any(), any()) } returns Result.success(Unit)
+        customerDisplay.onWhatsAppSubmit!!.invoke("5512345678")
+        advanceTimeBy(1_000)
+        coVerify(exactly = 1) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-2", phone = any(), receiptAccessKey = any()) }
+        coVerify(exactly = 0) { orderRepository.sendReceiptWhatsApp(paymentId = "pay-1", phone = any(), receiptAccessKey = any()) }
+    }
+
+    /** Codex r2 #5: girar la tablet con el recibo abierto y el «Gracias» ya vencido no revive el «Enviar». */
+    @Test
+    fun `P1 volver a un cobro terminado no revive un Gracias que el cliente ya vio`() = runTest {
+        viewModel.alAparecer()
+        laTerminalAprueba(viewModel)
+        advanceTimeBy(5_000)
+        assertTrue(customerDisplay.content.value is CustomerContent.Done)
+        advanceUntilIdle() // pasan los 30 s: vuelve la marca del negocio
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+        viewModel.alDesaparecer() // la cajera gira la tablet
+        viewModel.alAparecer()
+        viewModel.volverALaVista()
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+    }
+
+    /** Un «Gracias» que llegó escondido detrás de otro cobro se enseña al volver. */
+    @Test
+    fun `P1 el Gracias que llego escondido detras de otro cobro se ve al volver`() = runTest {
+        viewModel.alAparecer()
+        viewModel.alDesaparecer()
+        val b = nuevoViewModel(pantalla = customerDisplay)
+        b.alAparecer()
+        laTerminalAprueba(viewModel)
+        advanceUntilIdle()
+        assertFalse("el cliente de B no ve el Gracias de A", customerDisplay.content.value is CustomerContent.Done)
+        b.alDesaparecer()
+        viewModel.alAparecer()
+        viewModel.volverALaVista()
+        assertTrue(customerDisplay.content.value is CustomerContent.Done)
+    }
+
+    /** Mesas: al volver al plano el cobro se destruye; el «Enviar» del cliente ya no mandaba nada. */
+    @Test
+    fun `P2 al destruirse el cobro el Gracias conserva el QR sin el formulario que ya no envia`() = runTest {
+        val almacen = androidx.lifecycle.ViewModelStore()
+        val mesa = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
+        mesa.alAparecer()
+        customerDisplay.show(CustomerContent.Done(totalCents = 11_500, receiptUrl = "https://recibo"), de = mesa)
+        mesa.alDesaparecer()
+        almacen.clear()
+        assertEquals(CustomerContent.Done(totalCents = 11_500, receiptUrl = "https://recibo", conFormulario = false), customerDisplay.content.value)
+        assertNull(customerDisplay.onWhatsAppSubmit)
+
+        // A medio cobro no queda pegado «Sigue las instrucciones…»: ya nadie lo quitaría.
+        val otra = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
+        customerDisplay.show(CustomerContent.Charging(totalCents = 5_000, message = "Sigue las instrucciones en la terminal"), de = otra)
+        almacen.clear()
+        assertEquals(CustomerContent.Idle, customerDisplay.content.value)
+
+        // Con otro cobro ya dueño de los toques, destruir el viejo no le quita nada.
+        val vieja = nuevoViewModel(pantalla = customerDisplay).also { almacen.put("mesa", it) }
+        vieja.alAparecer(); vieja.startPaymentFlow(ventaDe(8_000)); vieja.alDesaparecer()
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(ventaDe(10_000))
+        almacen.clear()
+        assertNotNull(customerDisplay.onWhatsAppSubmit)
     }
 
     @Test
@@ -3705,7 +4243,7 @@ class PaymentFlowViewModelTest {
         )
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     /** El efectivo real SÍ tiene que seguir entrando al arqueo. */
@@ -3733,7 +4271,7 @@ class PaymentFlowViewModelTest {
         // Rediseño r9: con apartado de efectivo puro (el repositorio de cobros de esta prueba lo acepta) la venta entra al arqueo
         // por su salida de `EN_VUELO` (`SalidaDelApartadoRoomTest`), no por el ViewModel.
         coVerify(exactly = 1) { cashPaymentRepository.reservarCobro(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), lineasDelTicket = any()) }
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -3775,7 +4313,7 @@ class PaymentFlowViewModelTest {
         assertEquals(400, success.totalAmount)
         // Rediseño r9: el cajón lo anota la salida de `EN_VUELO` con la MISMA función (`OrderRepository.importeCobradoEnEfectivo`),
         // fijada con su 2xx en `CashDrawerVentaDadaPorCobradaTest`.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -3928,6 +4466,66 @@ class PaymentFlowViewModelTest {
         )
     }
 
+    // MARK: - hz:d97109a2:D2: el efectivo que termina una venta ya empezada
+
+    /** «Saldo pendiente» de $80 que la CAJERA cobra en efectivo con $100; el SERVIDOR registra [registrado]. Devuelve el papel. */
+    private suspend fun kotlinx.coroutines.test.TestScope.ticketDelResto(registrado: Int): ReceiptData {
+        coEvery {
+            orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any())
+        } returns Result.success(OrderRepository.CashPayResult(paymentId = "p2", receiptAccessKey = null, recordedAmountCents = registrado,
+            recordedTipCents = 0, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+        val impresos = mutableListOf<ReceiptData>()
+        coEvery { printerService.autoPrintReceipt(capture(impresos)) } returns Unit
+        viewModel.startPaymentFlow(CartState(items = listOf(
+            CartItem(id = "saldo", type = CartItemType.CustomAmount, name = "Saldo pendiente", unitPrice = 8000))), resumeOrderId = "o")
+        viewModel.confirmCashPreset(tenderedCents = 10000)
+        advanceUntilIdle()
+        return impresos.single()
+    }
+
+    @Test
+    fun `D2 si otra caja abono mientras tanto y no hay relectura, el papel dice lo cobrado sin inventar un descuento`() = runTest {
+        // Codex r5 #1: otra caja abonó $30; de los $80 sólo se cobraron $50. Antes: «Saldo pendiente $80 · Descuento −$30 · TOTAL $50».
+        val recibo = ticketDelResto(registrado = 5000)
+        assertNull("no hubo descuento", recibo.discountAmount)
+        assertEquals(listOf(5000), recibo.items.map { it.totalPrice })
+        assertEquals(5000, recibo.subtotal)
+        assertEquals(5000, recibo.total)
+        assertEquals("el cambio de verdad", 5000, recibo.changeAmount)
+    }
+
+    @Test
+    fun `D2 el resto en efectivo imprime el ticket de toda la venta con la relectura lenta`() = runTest {
+        // Codex r1 #7 a r4: el camino común (efectivo desde «Cobrar»), no sólo el saldo de tarjeta de regalo. D1: el abono con su nombre.
+        val mesas = mockk<com.avoqado.pos.tables.data.TableServiceRepository>(relaxed = true)
+        coEvery { mesas.cuentaEnSegundoPlano(any(), "o") } coAnswers {
+            kotlinx.coroutines.delay(3_000) // red lenta
+            com.avoqado.pos.tables.data.OrderDetail("o", orderNumber = "ORD-7", paymentStatus = "PAID", esDeMesa = false, subtotal = 100.0, total = 100.0,
+                preBillBalance = com.avoqado.pos.tables.data.PreBillBalance(10000, 10000, 0, 0),
+                payments = listOf(
+                    com.avoqado.pos.tables.data.OrderDetailPayment("p0", 20.0, 0.0, "COMPLETED", "OTHER", tenderLabel = "Vales"),
+                    com.avoqado.pos.tables.data.OrderDetailPayment("p2", 80.0, 0.0, "COMPLETED", "CASH")),
+                items = listOf(com.avoqado.pos.tables.data.OrderDetailItem(id = "i1", productId = "c", productName = "Café", quantity = 1,
+                    unitPrice = 100.0, total = 100.0)))
+        }
+        viewModel = nuevoViewModel(mesas = mesas)
+        val recibo = ticketDelResto(registrado = 8000)
+        assertEquals(listOf("Café"), recibo.items.map { it.name })
+        assertEquals(listOf("Vales" to 2000, "Efectivo" to 8000), recibo.pagos?.map { it.etiqueta to it.montoCents })
+        assertEquals(listOf(null, 10000), recibo.pagos?.map { it.recibidoCents })
+        assertEquals(listOf(null, 2000), recibo.pagos?.map { it.cambioCents })
+        assertEquals(10000, recibo.total)
+    }
+
+    @Test
+    fun `D2 el resto completo en efectivo sale igual que siempre si no hay relectura`() = runTest {
+        val recibo = ticketDelResto(registrado = 8000)
+        assertNull(recibo.discountAmount)
+        assertEquals(listOf("Saldo pendiente" to 8000), recibo.items.map { it.name to it.totalPrice })
+        assertEquals(8000, recibo.total)
+        assertEquals(2000, recibo.changeAmount)
+    }
+
     // MARK: - A5 (pedidos en línea 1c): cobrar un pedido sin mesa
 
     /** El carrito que siembra la bandeja: un solo renglón de importe por el saldo del pedido (molde: `TableOrderScreen`). */
@@ -3969,7 +4567,7 @@ class PaymentFlowViewModelTest {
 
         assertTrue(viewModel.state.value is PaymentFlowState.Success)
         assertEquals(com.avoqado.pos.onlineorders.data.CobroDeLaBandeja(13400, esFolio = true), bandeja.captured)
-        verify(exactly = 1) { terminalPaymentService.reconocerCobro("req-folio") }
+        verify(exactly = 1) { terminalPaymentService.adoptarCobro("req-folio") } // hz:83064746:D5: sin copia guardada lo aplica y suelta (r5 #8)
     }
 
     /**
@@ -4157,7 +4755,7 @@ class PaymentFlowViewModelTest {
         assertEquals(29500, exito.changeAmount)
         assertEquals("venta 175 + propina 20 + Rappi 10", 20500, exito.totalAmount)
         // Con apartado puro, SalidaDelApartado anota los 20500 (RetenidoEnElApartadoDevelopTest); el VM no los duplica.
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
         val llaveDelApartado = slot<String>()
         coVerify(exactly = 1) {
             cashPaymentRepository.reservarCobro(
@@ -4379,7 +4977,7 @@ class PaymentFlowViewModelTest {
         viewModel.confirmCashPreset(tenderedCents = 0)
         advanceUntilIdle()
 
-        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any()) }
+        coVerify(exactly = 0) { cashDrawerRepository.addCashSale(any(), any(), any(), any(), any(), llaveDelCobro = any(), roundingCents = any(), cajaDelCobro = any()) }
     }
 
     @Test
@@ -4737,7 +5335,7 @@ class PaymentFlowViewModelTest {
         val peticion = viewModel.pidiendoPinDeGerente.value
         assertNotNull("montaje: el teclado está abierto", peticion)
 
-        // «Ese código tampoco tiene este permiso» cubre los dos casos sin mentir; el tope tiene su texto.
+        // «Ese código no autoriza «confirmar que un cobro no se realizó»» cubre los dos casos sin mentir; el tope tiene su texto.
         assertEquals(com.avoqado.pos.core.data.network.OverrideResult.Insufficient, viewModel.enviarPinDeGerente("0000"))
         assertEquals(com.avoqado.pos.core.data.network.OverrideResult.TooManyAttempts, viewModel.enviarPinDeGerente("1111"))
         advanceUntilIdle()
@@ -6148,9 +6746,10 @@ class PaymentFlowViewModelTest {
         assertTrue(storeDePendientes.guardar(comandaX))
         laImpresoraFallaSiempre()
         completarCobroEnEfectivo()
-        assertTrue(viewModel.comandaWarning.value is EstadoDeComanda.Insistiendo)
+        assertTrue(viewModel.comandaInsistiendo.value is EstadoDeComanda.Insistiendo)
+        assertEquals("el «Reintentando» tapó la que se está leyendo", comandaX, avisoEnPantalla())
 
-        viewModel.clearComandaWarning()
+        viewModel.ocultarInsistiendo()
 
         assertEquals("XXXX", storeDePendientes.pendiente.value?.orderNumber)
         coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
@@ -6169,7 +6768,7 @@ class PaymentFlowViewModelTest {
         )
         assertTrue(storeDePendientes.guardar(cursoQueNoSalio))
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
-        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any()) } returns
+        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any()) } returns
             ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
         coEvery {
             orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any())
@@ -6193,14 +6792,105 @@ class PaymentFlowViewModelTest {
     fun `P1 D1 Ya la cante tacha el aviso que se pinto aunque haya llegado otra comanda`() = runTest {
         assertTrue(storeDePendientes.guardar(comandaX))
         advanceUntilIdle()
-        val pintado = viewModel.comandaWarning.value
+        val pintado = avisoEnPantalla()
         assertEquals(comandaX, pintado)
         val otra = comandaX.copy(orderNumber = "YYYY", trabajo = comandaX.trabajo!!.copy(orderNumber = "YYYY", orderId = "order-y"))
         assertTrue(storeDePendientes.guardar(otra)) // llega justo antes del toque
 
-        viewModel.clearComandaWarning(pintado)
+        yaLaCante(pintado)
 
         assertEquals("se tachó la comanda que nadie cantó", listOf("YYYY"), storeDePendientes.pendientes.value.map { it.orderNumber })
+    }
+
+    /** Lo que pinta la pantalla del cobro (ver `PaymentFlowScreen`): la que no salió y la persona tiene enfrente, o el «Reintentando». */
+    private fun avisoEnPantalla(): EstadoDeComanda? = with(viewModel.avisosDeComanda) {
+        reloj = { horaDelToque }
+        laQueSeVe(avisos.value)?.also(::seEnseno) ?: viewModel.comandaInsistiendo.value
+    }
+    private var horaDelToque = 10_000L
+
+    /** «Ya la canté» sobre el aviso [pintado], cuando ya dio tiempo de leerlo (un doble toque no cuenta). */
+    private fun yaLaCante(pintado: EstadoDeComanda? = avisoEnPantalla()) = cerrar(pintado) { viewModel.avisosDeComanda.yaLaCante(it) }
+    private fun ocultarAviso(pintado: EstadoDeComanda? = avisoEnPantalla()) = cerrar(pintado) { viewModel.avisosDeComanda.ocultar(it) }
+    private fun cerrar(pintado: EstadoDeComanda?, noSalio: (EstadoDeComanda.NoSalio) -> Unit) {
+        horaDelToque += 1_000
+        if (pintado is EstadoDeComanda.NoSalio) noSalio(pintado) else viewModel.ocultarInsistiendo()
+    }
+
+    private fun otraComanda(folio: String) =
+        comandaX.copy(orderNumber = folio, trabajo = comandaX.trabajo!!.copy(orderNumber = folio, orderId = "order-$folio"))
+
+    /**
+     * hz:4268d38a:D2. La cajera lee la XXXX y va a cantarla; mientras, falla la YYYY. Si el aviso cambiaba solo a la nueva, al volver
+     * tocaba «Ya la canté» sin releer y tachaba la que nadie cantó: cocina nunca la recibía.
+     */
+    @Test
+    fun `P1 D2 una comanda que falla despues no le quita el lugar a la que se esta leyendo`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        advanceUntilIdle()
+        assertEquals(comandaX, avisoEnPantalla())
+
+        assertTrue(storeDePendientes.guardar(otraComanda("YYYY")))
+        advanceUntilIdle()
+
+        assertEquals("el aviso cambió solo a la nueva", comandaX, avisoEnPantalla())
+        yaLaCante(avisoEnPantalla()) // toca sin releer
+        advanceUntilIdle()
+        assertEquals("se tachó la que nadie cantó", listOf("YYYY"), storeDePendientes.pendientes.value.map { it.orderNumber })
+    }
+
+    /** hz:4268d38a:D2. Lo mismo con un «No salió» que no se puede reimprimir (sin trabajo): espera su turno, y no se pierde. */
+    @Test
+    fun `P1 D2 un aviso sin trabajo de otra venta tampoco le quita el lugar a la que se esta leyendo`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        advanceUntilIdle()
+        assertEquals(comandaX, avisoEnPantalla()) // la está leyendo
+        val sinImpresora = EstadoDeComanda.NoSalio(estaciones = listOf("Postres"), causa = "sin impresora", orderNumber = "ZZZZ")
+
+        viewModel.aplicarEstadoDeComanda(sinImpresora, "ZZZZ")
+        advanceUntilIdle()
+
+        assertEquals("el aviso cambió solo a la nueva", comandaX, avisoEnPantalla())
+        yaLaCante(avisoEnPantalla())
+        advanceUntilIdle()
+        assertEquals("el único rastro de la ZZZZ se perdió", sinImpresora, avisoEnPantalla())
+    }
+
+    /** hz:4268d38a:D2. La que se lee por fin sale sola: la otra no hereda sus botones sin que la cajera se entere. */
+    @Test
+    fun `P1 D2 si la que se esta leyendo sale sola se avisa antes de ensenar la otra`() = runTest {
+        assertTrue(storeDePendientes.guardar(comandaX))
+        assertTrue(storeDePendientes.guardar(otraComanda("YYYY")))
+        advanceUntilIdle()
+        assertEquals(comandaX, avisoEnPantalla())
+
+        storeDePendientes.soltarSi(comandaX.trabajo!!)
+        advanceUntilIdle()
+
+        val avisos = viewModel.avisosDeComanda
+        assertEquals(comandaX, avisos.laQueSeFue(avisos.avisos.value))
+        avisos.verLaQueFalta()
+        assertNull(avisos.laQueSeFue(avisos.avisos.value))
+        assertEquals("YYYY", (avisoEnPantalla() as EstadoDeComanda.NoSalio).orderNumber)
+    }
+
+    /** hz:4268d38a:D2. Los que no se pueden reimprimir no se pisan entre sí, y empezar otra venta no los borra: son su único rastro. */
+    @Test
+    fun `P1 D2 dos avisos sin trabajo se ensenan los dos, uno por uno, aunque empiece otra venta`() = runTest {
+        fun sinImpresora(folio: String) = EstadoDeComanda.NoSalio(listOf("Postres"), "sin impresora", folio)
+        viewModel.aplicarEstadoDeComanda(sinImpresora("AAAA"), "AAAA")
+        viewModel.aplicarEstadoDeComanda(sinImpresora("BBBB"), "BBBB")
+        viewModel.aplicarEstadoDeComanda(sinImpresora("BBBB"), "BBBB") // el mismo otra vez: no hay dos que cantar
+        viewModel.startPaymentFlow(cartConUnProducto())
+        advanceUntilIdle()
+
+        assertEquals(sinImpresora("AAAA"), avisoEnPantalla())
+        yaLaCante()
+        advanceUntilIdle()
+        assertEquals(sinImpresora("BBBB"), avisoEnPantalla())
+        ocultarAviso()
+        advanceUntilIdle()
+        assertNull(avisoEnPantalla())
     }
 
     /**
@@ -6214,15 +6904,12 @@ class PaymentFlowViewModelTest {
         assertTrue(storeDePendientes.guardar(cursoA))
         assertTrue(storeDePendientes.guardar(cursoB))
         advanceUntilIdle()
-        assertEquals(cursoB, viewModel.comandaWarning.value)
+        assertEquals(cursoA, avisoEnPantalla())
 
-        viewModel.ocultarAvisoDeComanda(viewModel.comandaWarning.value) // el que se pintó
+        ocultarAviso(avisoEnPantalla()) // el que se pintó
         advanceUntilIdle()
-        assertNull(viewModel.comandaWarning.value)
-        storeDePendientes.soltarSi(cursoB.trabajo!!) // el curso B por fin salió
-        advanceUntilIdle()
-
-        assertEquals("el aviso del curso A se quedó escondido", cursoA, viewModel.comandaWarning.value)
+        assertEquals("el aviso del curso B se quedó escondido", cursoB, avisoEnPantalla())
+        assertEquals("ocultar no resuelve nada", listOf(cursoA, cursoB), storeDePendientes.pendientes.value)
     }
 
     /** El cierre solo del toast (y Atrás / tocar fuera) va a `ocultarAvisoDeComanda`: la libreta y sus filas quedan. */
@@ -6232,7 +6919,7 @@ class PaymentFlowViewModelTest {
         laImpresoraFallaSiempre()
         completarCobroEnEfectivo()
 
-        viewModel.ocultarAvisoDeComanda()
+        viewModel.ocultarInsistiendo()
 
         assertEquals(comandaX, storeDePendientes.pendiente.value)
         coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
@@ -6243,18 +6930,18 @@ class PaymentFlowViewModelTest {
     fun `P1 Ya la cante sobre el aviso de otra venta no resuelve la comanda de la libreta`() = runTest {
         assertTrue(storeDePendientes.guardar(comandaX))
         every { printConfigRepository.getCurrentConfig() } returns cocinaActivaConfig
-        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any()) } returns ComandaPrinter.Result(
+        coEvery { comandaPrinter.printComandas(any(), cocinaActivaConfig, any(), any(), any(), any(), any(), any(), any()) } returns ComandaPrinter.Result(
             attempted = 1, printed = 0, skippedNoPrinter = 1, lastError = null,
             skippedStations = listOf("Cocina"), failedPlans = emptyList(),
         )
         completarCobroEnEfectivo()
         advanceUntilIdle()
-        val visto = viewModel.comandaWarning.value as EstadoDeComanda.NoSalio
-        assertNull("el aviso de S no trae trabajo", visto.trabajo)
+        assertEquals("la más vieja va primero", comandaX, avisoEnPantalla())
+        val deOtraVenta = viewModel.avisosDeComanda.avisos.value.single { it.trabajo == null }
 
-        viewModel.clearComandaWarning()
+        yaLaCante(deOtraVenta)
 
-        assertEquals(comandaX, storeDePendientes.pendiente.value)
+        assertEquals(listOf(comandaX), storeDePendientes.pendientes.value)
         coVerify(exactly = 0) { entregaPorWifi.cerrarPorPapel(any(), any(), any()) }
     }
 
@@ -6385,20 +7072,28 @@ class PaymentFlowViewModelTest {
     // emitía y el espejo no volvía a poner las estrellas: la caja decía «El cliente está calificando» y el cliente veía
     // «Tu compra».
 
-    /** La X tal como la hace `CheckoutScreen.onCancel`: el cobro se cierra sin cobrar y el carrito repinta la venta. */
+    /** La X tal como la hacen `salirSinCobrar` y `CheckoutScreen.onCancel`: se cierra sin cobrar, el carrito repinta y la pantalla se va. */
     private fun salirConLaX(cart: CartState) {
         viewModel.alSalirSinCobrar()
         customerDisplay.showCart(cart)
+        viewModel.quitarBotonesDelCliente()
+        viewModel.alDesaparecer()
+    }
+
+    /** «Cobrar»: la pantalla de cobro se monta y arranca (hz:7fab3d27:D1: pinta el cobro que está a la vista). */
+    private fun cobrar(cart: CartState, apertura: String) {
+        viewModel.alAparecer()
+        viewModel.startPaymentFlow(cart, apertura = apertura)
     }
 
     @Test
     fun `D2 un Cobrar nuevo por el mismo importe vuelve a poner las estrellas en la pantalla del cliente`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = true, showTipScreen = true)
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-1")
+        cobrar(cartConImporteTecleado(), "apertura-1")
         assertTrue("montaje: el cliente ve las estrellas", customerDisplay.content.value is CustomerContent.Rating)
         salirConLaX(cartConImporteTecleado())
 
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-2")
+        cobrar(cartConImporteTecleado(), "apertura-2")
 
         assertTrue(viewModel.state.value is PaymentFlowState.CollectingRating)
         val visto = customerDisplay.content.value
@@ -6408,10 +7103,10 @@ class PaymentFlowViewModelTest {
     @Test
     fun `D2 lo mismo con la propina cuando el cobro empieza en ella`() = runTest {
         every { tpvSettingsRepository.getCurrentSettings() } returns TpvSettings(showReviewScreen = false, showTipScreen = true)
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-1")
+        cobrar(cartConImporteTecleado(), "apertura-1")
         salirConLaX(cartConImporteTecleado())
 
-        viewModel.startPaymentFlow(cartConImporteTecleado(), apertura = "apertura-2")
+        cobrar(cartConImporteTecleado(), "apertura-2")
 
         assertTrue(viewModel.state.value is PaymentFlowState.CollectingTip)
         val visto = customerDisplay.content.value
@@ -6459,9 +7154,9 @@ class PaymentFlowViewModelTest {
     @Test
     fun `Ya la cante sobre el aviso de la libreta la resuelve y cierra sus entregas`() = runTest {
         assertTrue(storeDePendientes.guardar(comandaX))
-        assertEquals(comandaX, viewModel.comandaWarning.value)
+        assertEquals(comandaX, avisoEnPantalla())
 
-        viewModel.clearComandaWarning()
+        yaLaCante()
 
         assertNull(storeDePendientes.pendiente.value)
         coVerify(timeout = 5_000, exactly = 1) { entregaPorWifi.cerrarPorPapel("venue-1", "XXXX", listOf(planBarraDeX)) }
@@ -6737,6 +7432,7 @@ class PaymentFlowViewModelTest {
     private fun conLaCajaDeLaCopia() {
         coEvery { cashDrawerRepository.getOpenSession() } returns cajaAbierta("caja-local")
         every { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
         every { cashDrawerRepository.cajasQueEsperanSuApertura() } returns emptySet()
     }
 
@@ -6854,7 +7550,9 @@ class PaymentFlowViewModelTest {
         // Tras confirmar, la caja abierta ya es otra: el envío conserva la que se leyó al confirmar.
         coEvery { cashDrawerRepository.getOpenSession() } returnsMany listOf(cajaAbierta("caja-local"), cajaAbierta("otra-caja"))
         every { cashDrawerRepository.idDeCajaParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") } returns "caja-servidor"
         every { cashDrawerRepository.idDeCajaParaElServidor("otra-caja", any()) } returns "otra-servidor"
+        every { cashDrawerRepository.cajaDelCobroParaElServidor("otra-caja", any()) } returns "otra-servidor"
         every { cashDrawerRepository.cajasQueEsperanSuApertura() } returns emptySet()
         alCobrarEnEfectivo(
             Result.success(
@@ -7082,8 +7780,9 @@ class PaymentFlowViewModelTest {
         coVerify(exactly = 0) { orderRepository.createOrder(any(), any(), any(), any(), any(), capturedVenueId = any()) }
     }
 
+    /** vc-r7 #2 (founder, ronda 8: «A»): un cobro NORMAL tampoco es captura previa, pero ya manda su gaveta (la del toque). */
     @Test
-    fun `un cobro NORMAL no manda caja en el primer envio`() = runTest {
+    fun `un cobro NORMAL manda su gaveta en el primer envio sin ser captura previa`() = runTest {
         conLaCajaDeLaCopia()
         alCobrarEnEfectivo(cobroRegistrado(amount = 6000, retenido = 6000))
         viewModel.startPaymentFlow(carritoDeLaCopia(), resumeOrderId = "o1")
@@ -7092,7 +7791,7 @@ class PaymentFlowViewModelTest {
 
         coVerify(exactly = 1) {
             orderRepository.recordCashPayment("o1", 6000, any(), 0, any(), any(), null, null, capturedVenueId = any(),
-                capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = null)
+                capturaPrevia = false, lineasDelTicket = any(), cashDrawerSessionId = "caja-servidor")
         }
         coVerify(exactly = 1) {
             cashPaymentRepository.reservarCobro(
@@ -7102,7 +7801,7 @@ class PaymentFlowViewModelTest {
                 enLugarDe = any(), lineasDelTicket = any(), restanteEsperadoCents = null,
             )
         }
-        verify(exactly = 0) { cashDrawerRepository.idDeCajaParaElServidor(any(), any()) }
+        verify(exactly = 1) { cashDrawerRepository.cajaDelCobroParaElServidor("caja-local", "venue-1") }
     }
 
     // MARK: - Final fix (F1, I-2): el cobro CON RED de este aparato pone al día la copia de «Pedidos»

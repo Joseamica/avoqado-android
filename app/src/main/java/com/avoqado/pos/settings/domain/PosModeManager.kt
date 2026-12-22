@@ -20,8 +20,7 @@ class PosModeManager @Inject constructor(
     private val _currentMode = MutableStateFlow(loadMode())
     val currentMode: StateFlow<PosMode> = _currentMode.asStateFlow()
 
-    private fun prefKey(): String {
-        val venueId = secureStorage.venueId
+    private fun prefKey(venueId: String? = secureStorage.venueId): String {
         return if (venueId != null) "posMode_$venueId" else "pos_mode"
     }
 
@@ -37,11 +36,12 @@ class PosModeManager @Inject constructor(
         return PosMode.RETAIL
     }
 
-    fun switchMode(mode: PosMode) {
+    /** @param venueId la sucursal donde se pidió el cambio (el candado la captura antes del PIN; Codex b1 #2). */
+    fun switchMode(mode: PosMode, venueId: String? = secureStorage.venueId) {
         if (mode == _currentMode.value) return
         // Loader de recarga (Square): el rebuild del NavHost hace el resto.
         switchState.pulse("Cambiando a modo ${mode.displayName}…")
-        prefs.edit().putString(prefKey(), mode.key).apply()
+        prefs.edit().putString(prefKey(venueId), mode.key).apply()
         _currentMode.value = mode
     }
 

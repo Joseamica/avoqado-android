@@ -431,7 +431,7 @@ class ImpresionDeComandasDeRepartoTest {
         assertEquals(false, d.callar)
         val t = tickets.single()
         assertEquals("st-empaque", t.estacion)
-        assertEquals("EMPAQUE · Delivery", t.encabezado)
+        assertEquals("EMPAQUE · A domicilio", t.encabezado)
         assertEquals(listOf("Taco", "Refresco"), t.lineas)
         coVerify { repo.marcarImpresion("a", "dev-1", "confirm-print") }
     }
@@ -513,7 +513,7 @@ class ImpresionDeComandasDeRepartoTest {
         coVerify(exactly = 0) { despacho() }
         val t = tickets.single()
         assertEquals("caja", t.estacion)
-        assertEquals("EMPAQUE · Delivery", t.encabezado)
+        assertEquals("EMPAQUE · A domicilio", t.encabezado)
         assertEquals(listOf("Taco", "Refresco"), t.lineas)
         coVerify { repo.marcarImpresion("a", "dev-1", "confirm-print") }
         assertTrue(pizarra.avisos.value.single().salioEnPapel)

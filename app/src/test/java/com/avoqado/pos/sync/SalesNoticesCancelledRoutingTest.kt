@@ -77,7 +77,8 @@ class SalesNoticesCancelledRoutingTest {
                     return when {
                         path.endsWith("/orders") -> MockResponse().setResponseCode(201).setBody(
                             """{"success":true,"data":{"id":"$ORDER","total":0,"items":[{"externalId":"$LINE","productId":"$PRODUCT","quantity":1,"isCortesia":true,"cortesiaReason":"Invitación"}]}}""")
-                        path.endsWith("/pay") -> MockResponse().setResponseCode(400).setBody("""{"message":"rechazo original"}""")
+                        path.endsWith("/pay") -> MockResponse().setResponseCode(400).setHeader("X-Correlation-ID", "prueba") // lo contesta la API, no un intermediario (D3)
+                            .setBody("""{"message":"rechazo original"}""")
                         else -> MockResponse().setResponseCode(500).setBody("{}")
                     }
                 }

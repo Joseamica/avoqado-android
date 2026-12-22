@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,11 @@ internal fun confirmaConTecla(key: Key, pin: String, minLength: Int, maxLength: 
     else -> null
 }
 
+/** Las ventanas con un teclado de PIN: ahí Enter confirma (lo mira `SinDisparosDeLaPistola`, que en las demás no deja pasar ninguno). */
+internal object PinEnPantalla {
+    val ventanas = mutableListOf<android.view.View>()
+}
+
 @Composable
 fun PinPadView(
     pin: String,
@@ -89,6 +95,11 @@ fun PinPadView(
     // en el botón, el foco se quedaba allá y los dígitos ya no entraban (Codex, 4-oct).
     val foco = remember { FocusRequester() }
     LaunchedEffect(pin.isEmpty()) { if (pin.isEmpty()) foco.requestFocus() }
+    val ventana = androidx.compose.ui.platform.LocalView.current
+    DisposableEffect(ventana) {
+        PinEnPantalla.ventanas += ventana
+        onDispose { PinEnPantalla.ventanas -= ventana }
+    }
 
     fun cambiar(nuevo: String) {
         if (nuevo != leerPin()) onPinChange(nuevo)

@@ -1,5 +1,6 @@
 package com.avoqado.pos.inventory.presentation
 
+import com.avoqado.pos.designsystem.components.AvoqadoDropdownMenu
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.lifecycle.compose.LifecycleResumeEffect
@@ -39,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -53,7 +55,6 @@ import androidx.compose.runtime.collectAsState
 import com.avoqado.pos.designsystem.components.AvoqadoErrorToast
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -84,6 +85,7 @@ import com.avoqado.pos.inventory.data.ConteoEnCurso
 import com.avoqado.pos.inventory.data.model.StockCount
 import com.avoqado.pos.inventory.data.model.StockItem
 import com.avoqado.pos.inventory.data.model.StockSortOption
+import com.avoqado.pos.inventory.presentation.purchaseorders.AvisoDeLaFicha
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrderDetailView
 import com.avoqado.pos.inventory.presentation.purchaseorders.PurchaseOrdersView
 import com.avoqado.pos.inventory.presentation.transfers.TransferDetailView
@@ -135,9 +137,27 @@ fun InventoryScreen(
     // Show error as Snackbar
     LaunchedEffect(errorMessage) {
         errorMessage?.let {
-            snackbarHostState.showSnackbar(it)
+            // Un aviso largo («No supimos si se guardó la recepción…») no se alcanza a leer en 4 s: se queda hasta cerrarlo
+            // (full-testing en aparato, 8-dic: a los 6 s ya no estaba).
+            if (it.length > 120) {
+                snackbarHostState.showSnackbar(it, withDismissAction = true, duration = SnackbarDuration.Indefinite)
+            } else {
+                snackbarHostState.showSnackbar(it)
+            }
             viewModel.clearError()
         }
+    }
+
+    // Va ANTES de los returns tempranos: sale encima de lo que quede en pantalla (la lista, tras recibir).
+    val avisoDeExito by viewModel.avisoDeExito.collectAsState()
+    avisoDeExito?.let {
+        AvoqadoSuccessToast(message = it.titulo, subtitle = it.subtitulo, onDismiss = viewModel::avisoDeExitoVisto)
+    }
+
+    // También antes de los returns: se ve sobre el detalle y sobre la hoja de crear, y se queda hasta cerrarlo (hz:8a5afd58:D5).
+    val errorDeTransferencia by viewModel.errorDeTransferencia.collectAsState()
+    errorDeTransferencia?.let {
+        AvisoDeLaFicha(titulo = "No se pudo confirmar", texto = it, onCerrar = viewModel::errorDeTransferenciaVisto)
     }
 
     // Disparadores del spec de refresco §4.8: entrada + regreso de background.
@@ -766,7 +786,7 @@ private fun StockOverviewContent(
                     contentDescription = "Imprimir",
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
-                DropdownMenu(expanded = showPrintMenu, onDismissRequest = { showPrintMenu = false }) {
+                AvoqadoDropdownMenu(expanded = showPrintMenu, onDismissRequest = { showPrintMenu = false }) {
                     DropdownMenuItem(
                         text = {
                             Text(if (impresion.locked) "Etiquetas de precio · ${impresion.tierLabel}" else "Etiquetas de precio")
@@ -827,7 +847,7 @@ private fun StockOverviewContent(
                     )
                     Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
                     Text(
-                        text = "Sin artículos con inventario",
+                        text = "Sin productos con inventario",
                         style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.onSurface,
                     )

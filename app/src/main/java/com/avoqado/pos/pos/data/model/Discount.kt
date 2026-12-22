@@ -59,7 +59,21 @@ data class Discount(
      * como Square): el carrito es la única autoridad; el SERVIDOR no revisa el mínimo de un descuento que llega como importe.
      */
     val minPurchaseAmount: Double? = null,
+    /**
+     * hz:3f9045b4:D2: tiene un cupón activo (lo manda el SERVIDOR en la lista). Se da tecleando su código en «Cupón»: la caja no lo
+     * ofrece en sus listas (regla «a» del founder del 8-dic, como la TPV y Toast). Ausente = false (servidor viejo: se ve como antes).
+     */
+    val soloConCupon: Boolean = false,
 ) {
+    /**
+     * hz:9520ac8a:D4: va en la lista de la caja: activo y no es un premio de referidos (es de UNA clienta; le llega por su ficha). Codex B
+     * r1 #2: la copia guardada por una versión anterior, o un servidor anterior a D4, todavía los traía.
+     */
+    val esDeLaListaGeneral: Boolean get() = active && source != "REFERRAL_TIER"
+
+    /** hz:3f9045b4:D2: lo que la caja ofrece en sus listas de descuentos (cuenta, Mesas y producto). */
+    val seOfreceEnCaja: Boolean get() = active && !soloConCupon
+
     /** D4: un % o fijo que pide aprobación de un gerente (una cortesía la decide `orders:comp`). */
     val pideAprobacion: Boolean get() = requiresApproval && !type.equals("COMP", ignoreCase = true)
 
@@ -173,13 +187,17 @@ data class AutorizacionDelDescuento(
 
 /**
  * D6 (hz:1d10e3f9:D6): el PIN de un gerente para `discounts:apply` que pidió al TOCAR un descuento de cuenta quien no tiene el permiso,
- * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`; el SERVIDOR lo emitió con `descuento-cuenta:<etiqueta>`), sin
- * monto, como Square: la cuenta puede crecer. Vive en el carrito (nunca en disco) y viaja en el cuerpo de la venta, que lo reclama.
+ * atado a ESE descuento ([etiqueta]: el id del catálogo o `manual`), sin monto, como Square: la cuenta puede crecer. Vive en el carrito
+ * (nunca en disco) y viaja en el cuerpo de la venta, que lo reclama.
+ * D21 (hz:a3cf9914:D21): también atado a ESE carrito ([venta], su identidad) y a ESE valor ([valor]: `p<diezmilésimas de %>` o
+ * `m<centavos>`); el SERVIDOR lo emitió con `descuento-venta:<etiqueta>:<venta>:<valor>` y sólo lo gasta esa venta con ese valor.
  * [emitidoEnMs]: el SERVIDOR lo vence a los 7 días; la caja deja de usarlo a los 6 ([PIN_DE_CUENTA_VIGENCIA_MS]).
  */
 data class AutorizacionDeCuenta(
     val token: String,
     val etiqueta: String,
+    val venta: String,
+    val valor: String,
     val emitidoEnMs: Long = System.currentTimeMillis(),
 )
 

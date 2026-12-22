@@ -126,4 +126,24 @@ class CancelacionesDeCobroStoreTest {
 
         assertEquals(FaseDeCancelacion.ESPERAR_DESENLACE, CancelacionesDeCobroEnTexto(almacen).leer("req-1")!!.faseActual)
     }
+
+    @Test
+    fun `D1 - lo guardado sin la marca se lee con false`() {
+        val almacen = AlmacenQuePuedeFallar().apply {
+            texto = """{"v":1,"intenciones":[{"id":"req-1","venueId":"venue-1","borrarOrden":true,"creadaEn":1}]}"""
+        }
+
+        assertEquals(false, CancelacionesDeCobroEnTexto(almacen).leer("req-1")!!.conservarSiCancelAceptado)
+    }
+
+    @Test
+    fun `D1 - la intencion con la marca conserva borrarOrden = true en el JSON`() {
+        val almacen = AlmacenQuePuedeFallar()
+        CancelacionesDeCobroEnTexto(almacen).registrar(intencion().copy(conservarSiCancelAceptado = true))
+
+        // Una versión vieja ignora el campo nuevo y sigue leyendo «borrar la orden»: borra como hoy.
+        val texto = almacen.texto!!
+        assertTrue(texto.contains("\"borrarOrden\":true"))
+        assertTrue(texto.contains("\"conservarSiCancelAceptado\":true"))
+    }
 }

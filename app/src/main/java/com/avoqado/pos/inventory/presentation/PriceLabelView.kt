@@ -90,7 +90,7 @@ fun PriceLabelSheet(
         primaryActionEnabled = !viewModel.locked && total > 0 && !imprimiendo,
         primaryActionDisabledReason = when {
             viewModel.locked -> textoDePlan(viewModel.tierLabel) { "Disponible en el plan $it" }
-            total == 0 -> "Elige al menos un artículo"
+            total == 0 -> "Elige al menos un producto"
             else -> null
         },
     ) {
@@ -123,7 +123,7 @@ fun PriceLabelSheet(
                         text = if (menuNegado) {
                             AVISO_ETIQUETAS_SIN_MENU
                         } else {
-                            "No hay artículos en este equipo. Conéctate a internet una vez para bajar tu catálogo."
+                            "No hay productos en este equipo. Conéctate a internet una vez para bajar tu catálogo."
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,

@@ -70,7 +70,7 @@ class InterVenueTransferStockRefreshTest {
     fun setup() {
         coEvery { api.list() } returns Result.success(TransferListPage())
         coEvery { api.get(any()) } returns Result.success(detail)
-        coEvery { api.receive(any(), any()) } returns Result.success(detail)
+        coEvery { api.receive(any(), any(), any()) } returns Result.success(detail)
         coEvery { api.approve(any()) } returns Result.success(detail)
     }
 

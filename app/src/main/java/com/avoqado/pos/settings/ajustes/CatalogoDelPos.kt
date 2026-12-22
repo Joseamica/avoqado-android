@@ -1,16 +1,23 @@
 package com.avoqado.pos.settings.ajustes
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.LocalAtm
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Monitor
+import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.QrCodeScanner
+import androidx.compose.material.icons.outlined.SwapHoriz
+import androidx.compose.material.icons.outlined.SystemUpdate
+import androidx.compose.material.icons.outlined.VolumeUp
 import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.Payments
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.Tune
 import com.avoqado.pos.bloqueo.AjusteDelBloqueo
 import com.avoqado.pos.bloqueo.subtituloDelBloqueo
+import com.avoqado.pos.dactilar.ajustes.TextosDelLector
 import com.avoqado.pos.maquina.TEXTO_SIN_PERMISO
 import com.avoqado.pos.printing.data.model.PaperWidth
 import com.avoqado.pos.printing.data.model.PrinterConnectionType
@@ -20,6 +27,8 @@ import com.avoqado.pos.printing.presentation.PINES_DEL_CAJON
 import com.avoqado.pos.printing.presentation.TEXTO_IMPRESORA_GENERICA
 import com.avoqado.pos.printing.presentation.esteAparato
 import com.avoqado.pos.printing.presentation.rolesConfigurables
+import com.avoqado.pos.settings.domain.AjustesDelAparato
+import com.avoqado.pos.settings.domain.Aspecto
 import com.avoqado.pos.settings.domain.EnElPanelWeb
 import com.avoqado.pos.settings.domain.PosMode
 import com.avoqado.pos.settings.domain.PreferenciasDelMenu
@@ -34,6 +43,12 @@ object IdsDeAjustes {
     const val ESCONDER_BARRAS = "esconder-barras"
     const val MAQUINA_DE_EFECTIVO = "maquina-de-efectivo"
     const val BLOQUEO_DE_PANTALLA = "bloqueo-de-pantalla"
+    const val LECTOR_DE_HUELLAS = "lector-de-huellas"
+    const val ASPECTO = "aspecto"
+    const val LADO_DEL_CARRITO = "lado-del-carrito"
+    const val SONIDO_SIN_COBRO = "sonido-sin-cobro"
+    const val ESCANER_CON_CAMARA = "escaner-con-camara"
+    const val ACTUALIZAR_APP = "actualizar-app"
 
     fun panel(destino: EnElPanelWeb): String = "panel:${destino.name}"
 }
@@ -49,7 +64,7 @@ data class ContextoDeAjustes(
     val rolesDeImpresoras: Set<String>,
     /** «Impresoras» enseña «Otras impresoras de …»: hay guardadas que no son de recibos. */
     val hayOtrasImpresoras: Boolean,
-    /** «Impresoras» enseña «Comandas del local»: hay impresoras del panel que esta caja no tiene guardadas. */
+    /** «Impresoras» enseña «Comandas de la sucursal»: hay impresoras del panel que esta caja no tiene guardadas. */
     val hayImpresorasDelLocal: Boolean,
     /** Quien mira puede cambiarlas en el panel: ve «Editar en el panel web» (si no, «Pídele a tu gerente…»). */
     val puedeEditarImpresorasEnElPanel: Boolean,
@@ -60,6 +75,14 @@ data class ContextoDeAjustes(
     val bloqueoDePantalla: AjusteDelBloqueo,
     /** ADMIN_UP: lo cambia. Los demás lo abren en gris y leen otra frase de permiso; se indexa sólo la que ve. */
     val puedeCambiarBloqueo: Boolean,
+    /** La ventana mide 600 dp o más: Cobrar y Mesas enseñan el carrito al lado (sólo ahí tiene sentido «Lado del carrito»). */
+    val esTablet: Boolean = true,
+    val versionDeLaApp: String = "",
+    val esSunmi: Boolean = false,
+    /** Lo que este aparato tiene guardado de sí mismo (Ajustes › Este aparato). */
+    val delAparato: AjustesDelAparato = AjustesDelAparato(),
+    /** Hay cajas sin cámara (Sunmi D3): ahí «Escáner con la cámara» no tiene qué ajustar (hz:f28a005c:D7). */
+    val tieneCamara: Boolean = true,
 )
 
 /** Qué se abre al tocar cada entrada de la tablet: las pantallas que hoy abre la hoja de Ajustes. */
@@ -72,6 +95,12 @@ data class ContenidosDelPos(
     val esconderBarras: DestinoDeAjuste.Pagina,
     val maquinaDeEfectivo: DestinoDeAjuste.Pagina,
     val bloqueoDePantalla: DestinoDeAjuste.Pagina,
+    val lectorDeHuellas: DestinoDeAjuste.Pagina,
+    val aspecto: DestinoDeAjuste.Pagina,
+    val ladoDelCarrito: DestinoDeAjuste.Pagina,
+    val sonidoSinCobro: DestinoDeAjuste.Pagina,
+    val escanerConCamara: DestinoDeAjuste.Pagina,
+    val actualizarApp: DestinoDeAjuste.Pagina,
 )
 
 fun valorDeImpresoras(guardadas: Int): String = when (guardadas) {
@@ -153,6 +182,17 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
                 "¿Volver a la pantalla normal?",
             ),
         ),
+        // El lector de huellas sólo se conecta a la PC (WINDOWS; hz:45c542ef:D1). Todos la abren: activar, registrar y quitar piden
+        // `teams:update` o la autorización de un gerente adentro.
+        EntradaDeAjuste(
+            id = IdsDeAjustes.LECTOR_DE_HUELLAS,
+            seccion = SeccionDeAjustes.HARDWARE,
+            titulo = "Lector de huellas",
+            descripcion = "Entrar con el dedo en esta caja",
+            icono = Icons.Outlined.Fingerprint,
+            destino = contenidos.lectorDeHuellas,
+            palabras = listOf("huella", "dedo", "lector", "biometrico") + TextosDelLector.fijos,
+        ).takeIf { ctx.esEscritorio },
         EntradaDeAjuste(
             id = IdsDeAjustes.MODO,
             seccion = SeccionDeAjustes.ESTE_APARATO,
@@ -164,6 +204,8 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             palabras = listOf(
                 "punto de venta", "Elige el modo de operación para este dispositivo", "Sugerido para tu giro",
                 "Activo en 1 dispositivo", "¡Listo!",
+                // Los avisos del candado del modo (hz:66afeac5): «¿por qué no me deja cambiar el modo?» lleva aquí.
+                com.avoqado.pos.settings.domain.AVISO_SIN_PERMISO_CAMBIAR_MODO,
             ) + PosMode.entries.flatMap { listOf(it.displayName, it.description) },
         ),
         EntradaDeAjuste(
@@ -236,7 +278,66 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
             ),
             razonNoDisponible = if (ctx.puedeConfigurarMaquina) null else TEXTO_SIN_PERMISO,
         ).takeIf { ctx.esEscritorio },
-    )
+        EntradaDeAjuste(
+            id = IdsDeAjustes.ASPECTO,
+            seccion = SeccionDeAjustes.ESTE_APARATO,
+            titulo = "Aspecto",
+            descripcion = "Claro, oscuro o como el sistema",
+            icono = Icons.Outlined.Palette,
+            destino = contenidos.aspecto,
+            valor = ctx.delAparato.aspecto.etiqueta,
+            palabras = listOf("tema", "modo oscuro", TextosDelAparato.ASPECTO) + Aspecto.entries.map { it.etiqueta },
+        ),
+        EntradaDeAjuste(
+            id = IdsDeAjustes.LADO_DEL_CARRITO,
+            seccion = SeccionDeAjustes.ESTE_APARATO,
+            titulo = "Lado del carrito",
+            descripcion = "Derecha o izquierda",
+            icono = Icons.Outlined.SwapHoriz,
+            destino = contenidos.ladoDelCarrito,
+            valor = if (ctx.delAparato.carritoALaIzquierda) TextosDelAparato.IZQUIERDA else TextosDelAparato.DERECHA,
+            palabras = listOf("zurdo", "cuenta", TextosDelAparato.LADO_DEL_CARRITO, TextosDelAparato.DERECHA, TextosDelAparato.IZQUIERDA),
+        ).takeIf { ctx.esTablet },
+        EntradaDeAjuste(
+            id = IdsDeAjustes.SONIDO_SIN_COBRO,
+            seccion = SeccionDeAjustes.HARDWARE,
+            titulo = "Sonidos",
+            descripcion = TextosDelAparato.SONAR,
+            icono = Icons.Outlined.VolumeUp,
+            destino = contenidos.sonidoSinCobro,
+            valor = prendido(ctx.delAparato.sonarSiNoSeCobra),
+            palabras = listOf("rechazo", "tarjeta rechazada", "tono", TextosDelAparato.SONAR, TextosDelAparato.SONAR_DESCRIPCION),
+        ),
+        EntradaDeAjuste(
+            id = IdsDeAjustes.ESCANER_CON_CAMARA,
+            seccion = SeccionDeAjustes.HARDWARE,
+            titulo = "Escáner con la cámara",
+            descripcion = "Leer códigos con la cámara",
+            icono = Icons.Outlined.QrCodeScanner,
+            destino = contenidos.escanerConCamara,
+            valor = prendido(ctx.delAparato.escanerConCamara),
+            palabras = listOf("pistola", "código de barras", "lector", TextosDelAparato.ESCANER, TextosDelAparato.ESCANER_DESCRIPCION),
+        ).takeIf { !ctx.esEscritorio && ctx.tieneCamara }, // la PC no tiene cámara: usa su propio escáner
+        EntradaDeAjuste(
+            id = IdsDeAjustes.ACTUALIZAR_APP,
+            seccion = SeccionDeAjustes.ESTE_APARATO,
+            titulo = "Actualizar la app",
+            descripcion = "Versión ${ctx.versionDeLaApp}",
+            icono = Icons.Outlined.SystemUpdate,
+            destino = contenidos.actualizarApp,
+            palabras = listOf("versión", "actualización", TextosDelAparato.VERSION_INSTALADA, ctx.versionDeLaApp) + when {
+                ctx.esEscritorio -> listOf(TextosDelAparato.BUSCAR_EN_STORE, TextosDelAparato.SI_NO_SE_ABRE)
+                ctx.esSunmi -> listOf(TextosDelAparato.SUNMI)
+                else -> listOf(TextosDelAparato.BUSCAR_EN_PLAY)
+            },
+        ),
+    ).map { e ->
+        // «Sólo en este aparato» sólo donde es verdad: lo que guarda únicamente esta caja. Las que mezclan (huellas, máquina de
+        // efectivo, impresoras, propinas, pantalla del cliente, bloqueo) se quedan sin letrero: su texto ya dice qué llega a
+        // otras cajas (Codex r1 #13, r2 #12).
+        if (e.id !in PAGINAS_DE_ESTE_APARATO) e
+        else "Sólo en ${esteAparato(ctx.esEscritorio)}".let { a -> e.copy(alcance = a, palabras = e.palabras + a) }
+    }
 
     val ligas = EnElPanelWeb.entries.mapNotNull { destino ->
         if (destino.soloAdministradores && !ctx.esAdministrador) return@mapNotNull null
@@ -254,11 +355,17 @@ fun catalogoDelPos(ctx: ContextoDeAjustes, contenidos: ContenidosDelPos): List<E
     return tablet + ligas
 }
 
+/** Las páginas que sólo guardan en este aparato: llevan el letrero «Sólo en este aparato». */
+val PAGINAS_DE_ESTE_APARATO: Set<String> = setOf(
+    IdsDeAjustes.ASPECTO, IdsDeAjustes.LADO_DEL_CARRITO, IdsDeAjustes.SONIDO_SIN_COBRO, IdsDeAjustes.ESCANER_CON_CAMARA,
+    IdsDeAjustes.ACTUALIZAR_APP, IdsDeAjustes.MODO, IdsDeAjustes.ESCONDER_BARRAS, IdsDeAjustes.PERSONALIZAR_MENU,
+)
+
 /** Lo que se lee en «Impresoras y cajón» (la lista) y en «Configurar impresora». */
 private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
     val aparato = esteAparato(ctx.esEscritorio)
     val lista = listOf(
-        "Recibos y cajón de esta caja", "Imprimir prueba", "Abrir cajón", "No configurada",
+        "Tickets y cajón de esta caja", "Imprimir prueba", "Abrir cajón", "No configurada",
         "${aparato.replaceFirstChar { it.uppercase() }} no tiene impresora de tickets: sin ella no sale el ticket ni abre el " +
             "cajón. Agrégala abajo, en «Disponibles para agregar».",
         "Comandas de cocina: sin impresora",
@@ -274,7 +381,7 @@ private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
     val otras = if (ctx.hayOtrasImpresoras) listOf("Otras impresoras de $aparato") else emptyList()
     // «Editar en el panel web» sólo lo ve quien puede editarlas (Codex código r3): la cajera ve «Pídele a tu gerente…».
     val delLocal = if (!ctx.hayImpresorasDelLocal) emptyList() else listOf(
-        "Comandas del local", "Llegan a todas las cajas. Si cambian de dirección, la app las encuentra sola.",
+        "Comandas de la sucursal", "Llegan a todas las cajas. Si cambian de dirección, la app las encuentra sola.",
         if (ctx.puedeEditarImpresorasEnElPanel) "Editar en el panel web ↗" else "Pídele a tu gerente que las cambie en el panel web.",
     )
     val configurar = listOf(
@@ -288,7 +395,7 @@ private fun palabrasDeImpresoras(ctx: ContextoDeAjustes): List<String> {
         "Déjala en Normal salvo que los acentos salgan como símbolos (CAFETER═A). Imprime la página de prueba: trae una línea " +
             "con acentos por cada tabla. Elige aquí la que salga bien.",
         TEXTO_IMPRESORA_GENERICA, AYUDA_IMPRESORA_GENERICA,
-        "Impresión automática", "Imprimir recibos automáticamente", "Imprimir comandas automáticamente",
+        "Impresión automática", "Imprimir tickets automáticamente", "Imprimir comandas automáticamente",
         "Abrir cajón en ventas de efectivo", "Conector del cajón",
         "Elige el conector que indica el cable de tu cajón; el 2 es el más común. Si eliges el equivocado, el cajón no abre o " +
             "puede abrirse otro cajón conectado. Pruébalo con «Abrir cajón de dinero».",

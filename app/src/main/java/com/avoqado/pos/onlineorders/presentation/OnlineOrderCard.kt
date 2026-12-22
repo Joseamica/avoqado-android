@@ -40,10 +40,21 @@ internal fun estaPagado(pedido: OnlineOrder): Boolean = pedido.paymentStatus == 
 /** Cancelar sólo aplica a un pedido SIN dinero: nada cobrado ni abonado. */
 internal fun sinDinero(pedido: OnlineOrder): Boolean = pedido.paymentStatus == "PENDING" && pedido.remainingCents >= pedido.totalCents
 
+/**
+ * Permisos 4e-1 (hz:1c2e2347:D7): «Cancelar» de la tarjeta. En la base sólo existía dentro del bloque de acciones (`orders:update`) Y pedía
+ * cancelar: con el PIN de gerente apagado ([muestraAcciones] == `orders:update`) se ve como hoy; con el PIN prendido [muestraAcciones] es
+ * verdadero y manda [muestraCancelar] (Codex código r1 #3).
+ */
+internal fun verCancelarEnLaTarjeta(pedido: OnlineOrder, muestraAcciones: Boolean, muestraCancelar: Boolean): Boolean =
+    muestraAcciones && muestraCancelar && sinDinero(pedido)
+
 internal fun esTarjetaEnLinea(pedido: OnlineOrder): Boolean = pedido.paymentMode == "CARD_ONLINE"
 
+/** hz:a79a8778:D1: un pedido «pagar al recoger» que todavía debe. El SERVIDOR no lo deja entregar (409 «Cobra el pedido antes de entregarlo.»). */
+internal fun faltaCobrar(pedido: OnlineOrder): Boolean = !esTarjetaEnLinea(pedido) && !estaPagado(pedido)
+
 /** «Cobrar» nunca se ofrece en un pedido de tarjeta en línea (la tarjeta se cobra sola al aceptar); en los demás, sólo con saldo. */
-internal fun sePuedeCobrar(pedido: OnlineOrder, permiso: Boolean): Boolean = permiso && !esTarjetaEnLinea(pedido) && !estaPagado(pedido)
+internal fun sePuedeCobrar(pedido: OnlineOrder, permiso: Boolean): Boolean = permiso && faltaCobrar(pedido)
 
 /** «Listo» sólo en preparación y sin marca de «Devolviendo…»/«Devuelto»/«No recogido» (como la tarjeta del folio): ese pedido no se entrega. */
 internal fun muestraListo(pedido: OnlineOrder, seccion: SeccionDePedido): Boolean =
@@ -84,7 +95,10 @@ private fun textoDeDineroEnLocal(pedido: OnlineOrder): String =
  * - En preparación: Listo, Cobrar, Entregado, y Cancelar (sin dinero, con `orders:cancel-unpaid`).
  * - Listos: Cobrar, Entregado, y Cancelar (igual).
  * - Hoy: sólo lectura.
- * Sin `orders:update` no se pinta NINGÚN botón de acción. «Cobrar» sólo se muestra si queda saldo.
+ * «Cobrar» sólo se muestra si queda saldo; mientras quede, «Entregado» sale apagado (hz:a79a8778:D1).
+ * Permisos 4e-1 (hz:1c2e2347:D7): «Aceptar», «Rechazar», «Listo», «Entregado» y «Cancelar» se
+ * ven con el permiso O con el «PIN de gerente» prendido ([muestraAcciones], [muestraCancelar]: al tocar, un gerente pone su PIN);
+ * «Reimprimir» y «Cobrar» siguen pidiendo `orders:update` ([puedeActualizar]).
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -96,6 +110,9 @@ fun OnlineOrderCard(
     puedeCobrar: Boolean,
     sinConexion: Boolean,
     ocupado: Boolean,
+    /** Permisos 4e-1: ver las acciones autorizables (el permiso o el PIN de gerente prendido); por defecto, el permiso de hoy. */
+    muestraAcciones: Boolean = puedeActualizar,
+    muestraCancelar: Boolean = puedeCancelar,
     /** Aceptar, rechazar y cancelar piden su diálogo a la bandeja: viven fuera de la lista (la fila puede salir de la ventana). */
     onPedirDialogo: (TipoDeDialogo) -> Unit,
     onListo: () -> Unit,
@@ -156,7 +173,19 @@ fun OnlineOrderCard(
                 }
             }
 
-            val hayAcciones = puedeActualizar && seccion != SeccionDePedido.HOY
+            // Permisos 4e-1: antes un solo `puedeActualizar` abría todo el bloque; ahora cada botón trae su condición y el bloque se pinta si
+            // se ve alguno. «Reimprimir» y «Cobrar» no son autorizables: siguen con `orders:update` aunque el bloque se pinte por otro botón.
+            val verListo = muestraAcciones && muestraListo(pedido, seccion)
+            val verCobrar = puedeActualizar && sePuedeCobrar(pedido, puedeCobrar)
+            val verEntregado = muestraAcciones && sePuedeEntregar(pedido)
+            // hz:a79a8778:D1: mientras deba, «Entregado» sale apagado con su porqué (como el DASHBOARD): el SERVIDOR lo rechazaría.
+            val debe = faltaCobrar(pedido)
+            val verCancelar = verCancelarEnLaTarjeta(pedido, muestraAcciones, muestraCancelar)
+            val hayAcciones = when (seccion) {
+                SeccionDePedido.POR_ACEPTAR -> muestraAcciones
+                SeccionDePedido.EN_PREPARACION, SeccionDePedido.LISTOS -> verListo || verCobrar || puedeActualizar || verEntregado || verCancelar
+                SeccionDePedido.HOY -> false
+            }
             if (hayAcciones) {
                 Spacer(Modifier.height(espacio.xxs))
                 // Sin red las acciones en línea se apagan con texto neutro; el efectivo («Cobrar») se guarda y sube solo.
@@ -172,36 +201,38 @@ fun OnlineOrderCard(
                             }
                         }
                         SeccionDePedido.EN_PREPARACION, SeccionDePedido.LISTOS -> {
-                            if (muestraListo(pedido, seccion)) {
+                            if (verListo) {
                                 Button(onClick = onListo, enabled = enLinea, modifier = Modifier.testTag("listo-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.LISTO)
                                 }
                             }
-                            if (sePuedeCobrar(pedido, puedeCobrar)) {
+                            if (verCobrar) {
                                 Button(onClick = onCobrar, enabled = !ocupado, modifier = Modifier.testTag("cobrar-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.COBRAR)
                                 }
                             }
                             // La comanda sale en la impresora de ESTE aparato: no necesita red (el servidor no interviene).
-                            OutlinedButton(onClick = onReimprimir, enabled = !ocupado, modifier = Modifier.testTag("reimprimir-${pedido.orderId}")) {
-                                Text(TextosPedidosEnLinea.REIMPRIMIR)
-                            }
-                            // Ronda 3: la comanda de un pedido marcado se puede reimprimir (lo pide una persona), pero junto al botón se dice qué es.
-                            marcaDelPedido(pedido)?.let { marca ->
-                                Text(
-                                    marca,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.align(Alignment.CenterVertically).testTag("marca-${pedido.orderId}"),
-                                )
+                            if (puedeActualizar) {
+                                OutlinedButton(onClick = onReimprimir, enabled = !ocupado, modifier = Modifier.testTag("reimprimir-${pedido.orderId}")) {
+                                    Text(TextosPedidosEnLinea.REIMPRIMIR)
+                                }
+                                // Ronda 3: la comanda de un pedido marcado se puede reimprimir (lo pide una persona), pero junto al botón se dice qué es.
+                                marcaDelPedido(pedido)?.let { marca ->
+                                    Text(
+                                        marca,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.align(Alignment.CenterVertically).testTag("marca-${pedido.orderId}"),
+                                    )
+                                }
                             }
                             // R2-2: un pedido devuelto, devolviéndose o no recogido no se entrega.
-                            if (sePuedeEntregar(pedido)) {
-                                OutlinedButton(onClick = onEntregado, enabled = enLinea, modifier = Modifier.testTag("entregado-${pedido.orderId}")) {
+                            if (verEntregado) {
+                                OutlinedButton(onClick = onEntregado, enabled = enLinea && !debe, modifier = Modifier.testTag("entregado-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.ENTREGADO)
                                 }
                             }
-                            if (puedeCancelar && sinDinero(pedido)) {
+                            if (verCancelar) {
                                 TextButton(onClick = { onPedirDialogo(TipoDeDialogo.CANCELAR) }, enabled = enLinea, modifier = Modifier.testTag("cancelar-${pedido.orderId}")) {
                                     Text(TextosPedidosEnLinea.CANCELAR, color = MaterialTheme.colorScheme.error)
                                 }
@@ -210,12 +241,13 @@ fun OnlineOrderCard(
                         SeccionDePedido.HOY -> Unit
                     }
                 }
-                if (sinConexion && seccion != SeccionDePedido.HOY) {
-                    Text(
-                        TextosPedidosEnLinea.REINTENTA,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                val porQueApagado = when {
+                    sinConexion -> TextosPedidosEnLinea.REINTENTA
+                    seccion != SeccionDePedido.POR_ACEPTAR && verEntregado && debe -> TextosPedidosEnLinea.FALTA_COBRARLO
+                    else -> null
+                }
+                if (porQueApagado != null) {
+                    Text(porQueApagado, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }

@@ -182,10 +182,10 @@ fun PaymentResultScreen(
     // Combine result messages for display (customer/whatsApp/email/print)
     val visiblePrintResult = printResultMessage?.takeUnless { it == LOCAL_PRINTER_UNAVAILABLE }
     val resultMessage = customerResultMessage ?: whatsAppResultMessage ?: emailResultMessage ?: visiblePrintResult
-    val isResultSuccess = resultMessage == "Recibo enviado por WhatsApp" ||
-        resultMessage == "Recibo enviado por correo" ||
-        resultMessage == "Recibo impreso" ||
-        resultMessage == "Recibo impreso en TPV" ||
+    val isResultSuccess = resultMessage == "Ticket enviado por WhatsApp" ||
+        resultMessage == "Ticket enviado por correo" ||
+        resultMessage == "Ticket impreso" ||
+        resultMessage == "Ticket impreso en la terminal" ||
         resultMessage?.startsWith("Cliente agregado") == true
 
     androidx.compose.runtime.LaunchedEffect(Unit) { onRevisarImpresora?.invoke() }
@@ -443,7 +443,7 @@ fun PaymentResultScreen(
                 if (!entregarTarjeta) {
                     ReceiptOptionRow(
                         icon = rememberVectorPainter(Icons.Filled.Block),
-                        title = "Sin recibo",
+                        title = "Sin ticket",
                         onClick = onDone,
                         esSalida = true,
                     )
@@ -452,7 +452,7 @@ fun PaymentResultScreen(
 
                 ReceiptOptionRow(
                     icon = rememberVectorPainter(Icons.Filled.Print),
-                    title = if (isPrintingReceipt) "Imprimiendo..." else "Imprimir recibo",
+                    title = if (isPrintingReceipt) "Imprimiendo..." else "Imprimir ticket",
                     detalle = if (!hayImpresoraDeRecibos && !isPrintingReceipt) "Sin impresora · Configurar" else null,
                     enabled = !isPrintingReceipt,
                     onClick = {
@@ -510,7 +510,7 @@ fun PaymentResultScreen(
     // WhatsApp phone input dialog
     if (showWhatsAppInput) {
         WhatsAppReceiptDialog(
-            title = if (cuentaMixta == null) "Enviar recibo por WhatsApp" else "Enviar recibo del último pago",
+            title = if (cuentaMixta == null) "Enviar ticket por WhatsApp" else "Enviar ticket del último pago",
             description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Selecciona el país y escribe el número del cliente",
             country = whatsAppCountry,
             onCountryChange = { whatsAppCountry = it },
@@ -533,7 +533,7 @@ fun PaymentResultScreen(
     // Email input dialog
     if (showEmailInput) {
         ReceiptInputDialog(
-            title = if (cuentaMixta == null) "Enviar recibo por correo" else "Enviar recibo del último pago",
+            title = if (cuentaMixta == null) "Enviar ticket por correo" else "Enviar ticket del último pago",
             description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "Ingresa el correo electronico del cliente",
             placeholder = "cliente@ejemplo.com",
             value = emailAddress,
@@ -581,11 +581,11 @@ fun PaymentResultScreen(
     if (showNoPrinterDialog) {
         val enTerminal = canPrintOnTerminal && onPrintOnTerminalReceipt != null
         AvoqadoDialog(
-            title = "Sin impresora de recibos",
+            title = "Sin impresora de tickets",
             description = if (enTerminal) {
-                "Esta caja no tiene impresora de recibos. Imprímelo en la terminal o configura una impresora."
+                "Esta caja no tiene impresora de tickets. Imprímelo en la terminal o configura una impresora."
             } else {
-                "Esta caja no tiene impresora de recibos. Configura una para imprimir tickets y abrir el cajón."
+                "Esta caja no tiene impresora de tickets. Configura una para imprimir tickets y abrir el cajón."
             },
             onDismiss = { showNoPrinterDialog = false },
             actionButton = {
@@ -630,7 +630,7 @@ fun PaymentResultScreen(
     if (showTerminalPrintDialog) {
         AvoqadoDialog(
             title = "Sin impresora local",
-            description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "No hay una impresora de recibos disponible en este dispositivo.",
+            description = if (!accionesDeRedHabilitadas) com.avoqado.pos.giftcards.domain.TextosDeTarjetas.SIN_RED else "No hay una impresora de tickets disponible en este dispositivo.",
             onDismiss = {
                 showTerminalPrintDialog = false
                 onClearPrintResult?.invoke()
@@ -900,7 +900,7 @@ fun PaymentErrorView(
                 noSeCobro -> Icons.Filled.Info
                 else -> Icons.Filled.Error
             },
-            contentDescription = when {
+            contentDescription = titleLabel ?: when {
                 sinRed -> "Sin conexión"
                 pideGerente -> "Lo autoriza un gerente"
                 noSeCobro -> "No se cobró"

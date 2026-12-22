@@ -520,6 +520,8 @@ class DeviceCapabilitySyncCoordinator internal constructor(
     private val clock: CoordinatorClock,
     private val jitter: PollJitter,
     private val customerDisplaySync: CustomerDisplaySync? = null,
+    /** Varias cajas (hz:de3ca3e4:D1): donde se guarda la caja que manda el sondeo. null en pruebas que no la miran. */
+    private val cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore? = null,
 ) : DefaultLifecycleObserver {
 
     @Inject
@@ -530,6 +532,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         secureStorage: SecureStorage,
         connectivityMonitor: ConnectivityMonitor,
         customerDisplaySync: CustomerDisplaySync,
+        cajaDelAparatoStore: com.avoqado.pos.cashdrawer.data.CajaDelAparatoStore,
     ) : this(
         remote = RepositoryDeviceCapabilityRemote(repository),
         processor = processor,
@@ -543,6 +546,7 @@ class DeviceCapabilitySyncCoordinator internal constructor(
             Random.Default.nextLong(from = baseMs, until = maximumMs + 1L)
         },
         customerDisplaySync = customerDisplaySync,
+        cajaDelAparatoStore = cajaDelAparatoStore,
     )
 
     private val wakeups = Channel<Unit>(Channel.CONFLATED)
@@ -726,6 +730,16 @@ class DeviceCapabilitySyncCoordinator internal constructor(
         polled?.let { (terminalId, signals) ->
             lastDesignCapability = signals.designCapability
             designCapabilityKnown = true
+            // Varias cajas: la huella nueva SÓLO actualiza la caja guardada. No pide `/current` ni `/history`: un MESERO sin
+            // `payments:read` no gana ningún 403 por cada apertura o cierre de su caja.
+            signals.cajaDelAparato?.let { caja ->
+                try {
+                    cajaDelAparatoStore?.aplicarFoto(session.venueId, caja) // salida A: una foto con n.º menor que el conocido se ignora
+                } catch (cancellation: CancellationException) {
+                    throw cancellation
+                } catch (_: Exception) {
+                }
+            }
             val sync = customerDisplaySync ?: return@let
             try {
                 if (sync.afterPoll(session.venueId, terminalId, signals)) shouldRetrySoon = true

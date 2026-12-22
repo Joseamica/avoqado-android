@@ -1,5 +1,7 @@
 package com.avoqado.pos.kiosk.domain
 
+import com.avoqado.pos.core.util.Plurales
+
 /**
  * El panel del código de llegada: la persona toca su nombre, le mandamos un código y lo teclea.
  * Sólo estado y textos; la red vive en `KioskCheckInApi`.
@@ -63,11 +65,19 @@ fun textoDelPanel(p: KioskCodePanel): String = when (p.note) {
     }
 }
 
-fun vigenciaTexto(days: Int?): String = when (days) {
-    null -> "Sin vencimiento"
-    1 -> "Vigencia: 1 día"
+/**
+ * Lo que dice el paquete que se ofrece o se acaba de comprar. [desdePrimeraClase] (hz:79185340:D6): los días no corren hasta la
+ * primera clase reservada. Sin días no hay nada que contar, así que se queda «Sin vencimiento».
+ */
+fun vigenciaTexto(days: Int?, desdePrimeraClase: Boolean = false): String = when {
+    days == null -> "Sin vencimiento"
+    desdePrimeraClase -> "${Plurales.contar(days, "día")} desde tu primera clase"
+    days == 1 -> "Vigencia: 1 día"
     else -> "Vigencia: $days días"
 }
+
+/** Una compra con días y sin fecha todavía (hz:79185340:D6): su primera clase reservada la estrena. Nunca «Sin vencimiento». */
+fun vigenciaSinEstrenarTexto(days: Int): String = "Empieza en tu primera clase · ${Plurales.contar(days, "día")}"
 
 fun primerNombre(displayName: String): String = displayName.trim().substringBefore(' ')
 
@@ -84,12 +94,8 @@ fun textoDeBienvenida(sinRed: Boolean?): String = when (sinRed) {
     false -> "El registro se abre antes de cada clase."
 }
 
-/**
- * «3 de 12 ya llegaron» con los LUGARES del SERVIDOR (Codex r4 #6: una reserva de 2 cuenta 2) y, aparte, los lugares de
- * llegadas viejas de la cola que todavía no suben («· 1 por subir»): ésos no se suman al total del SERVIDOR.
- */
+/** «3 de 12 ya llegaron» con los LUGARES del SERVIDOR (Codex r4 #6: una reserva de 2 cuenta 2). */
 fun contadorDeLlegadas(r: KioskContent.Roster): String? {
     if (r.expectedCount <= 0) return null
-    val porSubir = r.people.filter { it.reservationId in r.porSubir }.sumOf { it.partySize }
-    return "${r.arrivedCount} de ${r.expectedCount} ya llegaron" + if (porSubir > 0) " · $porSubir por subir" else ""
+    return "${r.arrivedCount} de ${r.expectedCount} ya llegaron"
 }

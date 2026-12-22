@@ -73,10 +73,11 @@ internal fun detalleDeLinea(item: CartItem): String? = listOfNotNull(
  * que el servidor confirmó (`premioEnLaCuenta`).
  */
 fun descuentosParaElCliente(cart: CartState, premioCents: Int): List<DescuentoCliente> = listOfNotNull(
-    DescuentoCliente("Descuento en productos", cart.itemDiscountCents).takeIf { it.cents > 0 },
+    // Codex rumbo A r2 #7: con la cotización del combo, los descuentos del SERVIDOR tal cual (el mismo número que el carrito y el cobro).
+    DescuentoCliente("Descuento en productos", cart.descuentoDeProductosMostradoCents).takeIf { it.cents > 0 },
     DescuentoCliente(
         cart.orderDiscount?.name?.takeIf { it.isNotBlank() }?.let { "Descuento ($it)" } ?: "Descuento",
-        cart.orderDiscountCents,
+        cart.descuentoDeCuentaMostradoCents,
     ).takeIf { it.cents > 0 },
     DescuentoCliente(
         cart.pendingStampReward?.etiqueta?.takeIf { it.isNotBlank() }?.let { "Premio: $it" } ?: "Premio",
@@ -108,7 +109,7 @@ fun desgloseDelCobro(
         // El carrito ya restó su estimado del premio; se cambia por el que manda.
         totalCents = cart.totalCents + cart.stampRewardCents - premioCents + tipCents,
         renglones = renglonesParaElCliente(cart.items),
-        subtotalCents = cart.subtotalCents,
+        subtotalCents = cart.subtotalMostradoCents,
         descuentos = descuentosParaElCliente(cart, premioCents),
         taxCents = cart.taxCents,
         tipCents = tipCents,

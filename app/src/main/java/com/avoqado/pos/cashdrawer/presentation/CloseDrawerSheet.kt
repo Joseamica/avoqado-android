@@ -73,6 +73,11 @@ fun CloseDrawerSheet(
     cerrando: Boolean = false,
     /** Lo que este aparato recuerda del «fondo para mañana» (D6): el interruptor y el campo empiezan ahí. */
     preferencias: PreferenciasDelCierre = PreferenciasDelCierre(),
+    /**
+     * Plan v12 §9 (hz:de3ca3e4:D1): «Última actividad de Barra: 20:45» por cada otra caja POS callada que dice el SERVIDOR. Sólo
+     * informa (lo que cobraron sin red llegará después del corte); vacía si la lectura falló o no hay ninguna.
+     */
+    actividadDeOtrosAparatos: List<String> = emptyList(),
 ) {
     var amountText by remember { mutableStateOf("") }
     var noteText by remember { mutableStateOf("") }
@@ -134,6 +139,13 @@ fun CloseDrawerSheet(
             if (retiros.isNotEmpty()) {
                 Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
                 RetirosDelDia(retiros)
+            }
+
+            if (actividadDeOtrosAparatos.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.md))
+                actividadDeOtrosAparatos.forEach { linea ->
+                    Text(text = linea, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
             }
 
             Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))

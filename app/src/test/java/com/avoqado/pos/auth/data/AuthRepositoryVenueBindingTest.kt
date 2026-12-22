@@ -3,6 +3,9 @@ package com.avoqado.pos.auth.data
 import com.avoqado.pos.auth.data.model.RefreshRequest
 import com.avoqado.pos.auth.data.model.RefreshResponse
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.StoredVenue
+import com.avoqado.pos.dactilar.AlmacenEnMemoria
+import com.avoqado.pos.dactilar.LlavesDactilares
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.data.network.RefrescoExclusivo
 import com.avoqado.pos.inventory.data.InventoryRepository
@@ -19,7 +22,9 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -28,7 +33,10 @@ class AuthRepositoryVenueBindingTest {
     private val apiService = mockk<ApiService>()
     private val secureStorage = mockk<SecureStorage>(relaxed = true) {
         every { siSigueLaGeneracion(any(), any()) } answers { secondArg<() -> Unit>().invoke(); true }
+        every { switchVenue(any()) } returns true
     }
+    private val almacenDactilar = AlmacenEnMemoria()
+    private val sincronizador = mockk<com.avoqado.pos.dactilar.SincronizadorDeHuellas>(relaxed = true)
     private val repository = AuthRepository(
         apiService = apiService,
         secureStorage = secureStorage,
@@ -41,6 +49,8 @@ class AuthRepositoryVenueBindingTest {
         transactionRepository = mockk<TransactionRepository>(relaxed = true),
         notificationsRepository = mockk<NotificationsRepository>(relaxed = true),
         refrescoExclusivo = RefrescoExclusivo(),
+        almacenDactilar = almacenDactilar,
+        sincronizadorDeHuellas = sincronizador,
     )
 
     @Test
@@ -122,5 +132,51 @@ class AuthRepositoryVenueBindingTest {
 
         assertFalse(repository.repairCurrentVenueBinding())
         coVerify(exactly = 1) { apiService.refreshToken(any()) }
+    }
+
+    @Test
+    fun `switchVenue vacía lista y cajita de huellas y el secreto de cada caja se queda`() = runTest {
+        // hz:45c542ef:D1: la lista y los PINs son de la sucursal; la activación de la caja vive en el SERVIDOR y no se pierde.
+        almacenDactilar.escribir(LlavesDactilares.lista("venue-atole"), "lista")
+        almacenDactilar.escribir(LlavesDactilares.pines("venue-atole"), "pines")
+        almacenDactilar.escribir(LlavesDactilares.caja("venue-atole"), "secreto")
+        every { secureStorage.venueId } returns "venue-otra"
+        every { secureStorage.refreshSiSigue(any(), any()) } returns null
+
+        repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro"))
+
+        assertNull(almacenDactilar.leer(LlavesDactilares.lista("venue-atole")))
+        assertNull(almacenDactilar.leer(LlavesDactilares.pines("venue-atole")))
+        assertEquals("secreto", almacenDactilar.leer(LlavesDactilares.caja("venue-atole")))
+        assertEquals("una descarga de la sucursal anterior ya no escribe", 1L, almacenDactilar.epoca())
+    }
+
+    @Test
+    fun `switchVenue detiene el sondeo de la sucursal anterior antes de vaciar, y vacía fuera del hilo que lo llama`() = runTest {
+        // Codex windows r1 #4: un tic de la anterior entre vaciar y arrancar la nueva escribía su lista con la época nueva. Y en ANDROID
+        // quien llama es el hilo de pantalla (revisión final, menor 4).
+        var epocaAlDetener: Long? = null
+        every { sincronizador.detener() } answers { epocaAlDetener = almacenDactilar.epoca() }
+        every { secureStorage.venueId } returns "venue-otra"
+        every { secureStorage.refreshSiSigue(any(), any()) } returns null
+
+        repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro"))
+
+        assertEquals("se detuvo ANTES de vaciar", 0L, epocaAlDetener)
+        assertEquals(1L, almacenDactilar.epoca())
+        org.junit.Assert.assertNotSame("se vació en el hilo que llamó", Thread.currentThread(), almacenDactilar.hiloDelVaciado)
+    }
+
+    /** hz:b258abec:D1: si el disco no guardó el cambio, la caja sigue en la anterior y no pierde nada de ella. */
+    @Test
+    fun `un cambio de sucursal que no se guardo no vacia nada de la anterior ni pide nada`() = runTest {
+        every { secureStorage.switchVenue(any()) } returns false
+        almacenDactilar.escribir(LlavesDactilares.lista("venue-atole"), "lista")
+
+        assertFalse(repository.switchVenue(StoredVenue(id = "venue-otra", name = "Sucursal Centro")))
+
+        assertEquals("lista", almacenDactilar.leer(LlavesDactilares.lista("venue-atole")))
+        verify(exactly = 0) { sincronizador.detener() }
+        coVerify(exactly = 0) { apiService.refreshToken(any()) }
     }
 }

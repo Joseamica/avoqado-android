@@ -32,7 +32,7 @@ class CobroVivoBloqueaAnularTest {
 
         assertEquals(
             CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA,
-            ServerErrorText.humanizeCancelacionDeCuenta(error, "No se pudo anular la cuenta"),
+            ServerErrorText.humanizeCancelacionDeCuenta(error, "No se pudo cancelar la cuenta"),
         )
     }
 
@@ -42,15 +42,15 @@ class CobroVivoBloqueaAnularTest {
 
         assertEquals(
             "Esta cuenta ya tiene pagos registrados. Reembólsalos antes de cancelarla.",
-            ServerErrorText.humanizeCancelacionDeCuenta(error, "No se pudo anular la cuenta"),
+            ServerErrorText.humanizeCancelacionDeCuenta(error, "No se pudo cancelar la cuenta"),
         )
     }
 
     @Test
     fun `sin mensaje del servidor se usa el respaldo de quien llama`() {
         assertEquals(
-            "No se pudo anular la cuenta",
-            ServerErrorText.humanizeCancelacionDeCuenta(http(500, ""), "No se pudo anular la cuenta"),
+            "No se pudo cancelar la cuenta",
+            ServerErrorText.humanizeCancelacionDeCuenta(http(500, ""), "No se pudo cancelar la cuenta"),
         )
     }
 
@@ -58,7 +58,7 @@ class CobroVivoBloqueaAnularTest {
     fun `un fallo de red se sigue leyendo como falta de conexion`() {
         assertEquals(
             "Sin conexión. Revisa la red e inténtalo de nuevo.",
-            ServerErrorText.humanizeCancelacionDeCuenta(java.net.UnknownHostException("no dns"), "No se pudo anular la cuenta"),
+            ServerErrorText.humanizeCancelacionDeCuenta(java.net.UnknownHostException("no dns"), "No se pudo cancelar la cuenta"),
         )
     }
 }

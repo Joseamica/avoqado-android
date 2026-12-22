@@ -73,10 +73,10 @@ class VisibilidadDeSaldoR6Test {
         assertTrue(pago.contains("else viewModel.cuentaParaContinuarConSaldo?.let { onCuentaConSaldo?.invoke(it) }"))
         val descartaAntesDeAbrir = Regex(
             // 175d80ef: la segunda hoja conserva de dónde se abrió (`hojaMostrada.alIdentificar(it)`).
-            """(?m)^[ \t]*viewModel\.descartarSaldoInsuficienteAlIdentificar\(\)\s+hojaDelSaldo\s*=\s*(HojaDeSaldo\(it\)|hojaMostrada\.alIdentificar\(it\))""",
+            """(?m)^[ \t]*viewModel\.descartarAvisoAlIdentificar\(\)\s+hojaDelSaldo\s*=\s*(HojaDeSaldo\(it\)|hojaMostrada\.alIdentificar\(it\))""",
         )
         assertEquals(2, descartaAntesDeAbrir.findAll(pago).count())
-        assertEquals(2, Regex("viewModel\\.descartarSaldoInsuficienteAlIdentificar\\(\\)").findAll(pago).count())
+        assertEquals(2, Regex("viewModel\\.descartarAvisoAlIdentificar\\(\\)").findAll(pago).count())
     }
     private fun fuente(nombre: String): String {
         var d: File? = File(System.getProperty("user.dir") ?: ".").absoluteFile
@@ -110,6 +110,14 @@ class VisibilidadDeSaldoR6Test {
             assertTrue(hojaDeSaldoVigente(resultado, false, "key", "venue", listOf(durable), entradaDisponible = false))
         }
         assertEquals(cobro, (siguienteAvisoDeSaldo(contexto, contexto, listOf(cobro), emptyList(), emptyList()) as AvisoDeSaldo.Cobro).cobro)
+    }
+    /** Codex r2 #3 (hz:ca384958:D3): el flujo ya decidió salir al carrito (combo en un solo pago): la hoja se cierra sola, salvo saldo en vuelo. */
+    @Test fun `Codex r2 3 - el flujo que sale cierra la hoja del saldo`() {
+        val rechazo = DesenlaceDeCobro.Rechazado("El premio combo se cobra en un solo pago", false, "STAMP_COMBO_ONE_PAYMENT")
+        assertTrue(hojaDeSaldoVigente(rechazo, false, null, "venue", emptyList()))
+        assertFalse(hojaDeSaldoVigente(rechazo, false, null, "venue", emptyList(), saliendo = true))
+        assertTrue("con saldo en vuelo se conserva", hojaDeSaldoVigente(null, true, null, "venue", emptyList(), saliendo = true))
+        assertTrue(fuente("payment/presentation/PaymentFlowScreen").contains("saliendo = debeSalir"))
     }
     @Test fun `union E todas las entradas observan capacidades y dinero mantiene sus pantallas`() {
         val checkout = fuente("pos/presentation/checkout/CheckoutScreen")

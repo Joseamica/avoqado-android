@@ -8,6 +8,7 @@ import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -15,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.test.waitUntilDoesNotExist
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -49,7 +51,7 @@ import kotlin.test.assertTrue
  * lo escribe en el buscador: tiene que salir esa página. Así un botón, una opción o un aviso nuevo sin su palabra en el
  * catálogo truena aquí, no en la tableta de una cajera. «Impresoras y cajón» se revisa vacía y con una impresora de recibos
  * y una de cocina guardadas, y «Configurar impresora» con la de recibos. «Bloqueo de pantalla» se revisa prendido a 5 min y con
- * quien puede cambiarlo (dueña), sin nombre en la sesión.
+ * quien puede cambiarlo (dueña), sin nombre en la sesión. «Lector de huellas» se revisa como sale en una PC sin lector ni caja activada.
  *
  * No se rinde: «Comandas del local» y su «Editar en el panel web» (piden impresoras del panel, que vienen del servidor) y la
  * hoja de una impresora de cocina (lo suyo es lo mismo que la de recibos, menos el cajón). Lo que depende de quién mira lo
@@ -97,7 +99,7 @@ class BuscadorEncuentraLoDeAdentroTest {
             puedeEditarImpresorasEnElPanel = false, pantallaDelClienteDetectada = false, barrasEscondidas = false, modoActual = "",
             bloqueoDePantalla = bloqueo, puedeCambiarBloqueo = true,
         )
-        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada, nada))
+        catalogoDelPos(ctx, ContenidosDelPos(nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada, nada))
             .filter { it.destino is DestinoDeAjuste.Pagina }
     }
 
@@ -127,6 +129,9 @@ class BuscadorEncuentraLoDeAdentroTest {
 
     /** Escribe en el buscador cada texto de la página abierta; devuelve los que no la traen. */
     private fun ComposeUiTest.revisar(donde: String, id: String, impresoras: PrinterService): List<String> {
+        // «Máquina de efectivo» abre diciendo «Revisando…» mientras lee lo guardado: es de paso y nadie lo busca. Con la máquina
+        // lenta (el CI) la prueba la leía antes de tiempo (hz:83064746:D2). Si nunca se quita, truena aquí.
+        waitUntilDoesNotExist(hasText("Revisando…"), timeoutMillis = 30_000)
         val vistos = textosDeLaPagina().filterNot { variable(it, impresoras) }
         assertTrue(vistos.isNotEmpty(), "$donde: la página no pintó nada, la prueba no prueba nada")
         val faltan = vistos.filterNot { texto ->

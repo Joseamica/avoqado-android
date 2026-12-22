@@ -185,7 +185,9 @@ class CajasPorTcpEnElTransporteTest {
         val antes = encendido(transporte())
         try {
             vistaPorNsd(antes)
-            esperar("quedó en disco") { disco.keys.any { it.startsWith(PayloadCache.TYPE_CAJAS_RECORDADAS) } }
+            // hz:a79a8778:D4: el transporte escribe en `disco` desde otro hilo; recorrer sus llaves sin su candado
+            // daba ConcurrentModificationException a veces en el CI.
+            esperar("quedó en disco") { synchronized(disco) { disco.keys.any { it.startsWith(PayloadCache.TYPE_CAJAS_RECORDADAS) } } }
         } finally {
             antes.detener()
         }

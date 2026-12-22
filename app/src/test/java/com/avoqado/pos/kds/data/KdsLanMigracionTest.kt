@@ -43,8 +43,8 @@ class KdsLanMigracionTest {
     }
 
     @Test
-    fun `el esquema exportado es la version 25`() {
-        assertEquals("25", esquema.nameWithoutExtension)
+    fun `el esquema exportado es la version 27`() {
+        assertEquals("27", esquema.nameWithoutExtension)
     }
 
     @Test

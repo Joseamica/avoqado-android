@@ -4,6 +4,8 @@ import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -35,10 +37,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.giftcards.presentation.VentanaDeAviso
 import kotlinx.coroutines.delay
 
 /**
@@ -92,6 +93,16 @@ fun AvoqadoWarningToast(
      * Mismo aviso, en gris y con el wifi tachado, como el «Sin conexión» de la pantalla de cobro.
      */
     sinRed: Boolean = false,
+    /**
+     * El aviso sale por la pistola o por la ronda del mesero («marcaba 0», «Ronda enviada»): no le quita la pistola a la pantalla de abajo
+     * (hz:bddf63f4:D1). Por default se queda con el teclado, como siempre: los demás se leen antes de seguir (Codex r10).
+     */
+    pasajero: Boolean = false,
+    /**
+     * hz:ffa5d034:D1: `true` = salió solo y puede quedarse horas sin que nadie lo toque: no impide que la pantalla se bloquee. Sólo
+     * para quien se quita con `PantallaDelPos.avisosEsperan`; si no, quedaría encima del candado.
+     */
+    dejaBloquear: Boolean = false,
 ) {
     var visible by remember { mutableStateOf(false) }
     val esAccionable = (primaryLabel != null && onPrimary != null) || secondaryLabel != null
@@ -118,15 +129,10 @@ fun AvoqadoWarningToast(
     )
 
     // Un aviso ámbar se lee antes de seguir: con él encima, las teclas de la pantalla esperan (Windows).
-    BarreraDeAtajos()
-    Dialog(
-        onDismissRequest = { (onCerrarSinResolver ?: onDismiss)() },
-        properties = DialogProperties(
-            dismissOnBackPress = true,
-            dismissOnClickOutside = true,
-            usePlatformDefaultWidth = false,
-        ),
-    ) {
+    BarreraDeAtajos(cuentaComoVentana = !dejaBloquear)
+    // Sólo el que pide quien lo pinta y sin botones. Con el foco suelto, Enter apretaba «Venta nueva» detrás del saldo (Codex r9 #1) y la
+    // cajera podía seguir sin leer «La terminal sí cobró» o «Venta a medio cobrar» (r10).
+    VentanaDeAviso(pasajero = pasajero && !esAccionable, alCerrar = onCerrarSinResolver ?: onDismiss) {
         Surface(
             modifier = Modifier
                 .widthIn(min = 260.dp, max = 360.dp)
@@ -176,7 +182,8 @@ fun AvoqadoWarningToast(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center,
-                        modifier = Modifier.fillMaxWidth(),
+                        // Un texto largo se desplaza: los botones de abajo nunca se quedan fuera de la pantalla.
+                        modifier = Modifier.fillMaxWidth().weight(1f, fill = false).verticalScroll(rememberScrollState()),
                     )
                 }
 

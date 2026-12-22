@@ -80,19 +80,20 @@ object ReceiptFormat {
     }
 }
 
-data class ResolvedEmisor(val legalName: String?, val rfc: String?, val lugarExpedicion: String?)
+/** `regimenFiscal`: sólo de un emisor; las columnas legacy del negocio no tienen régimen (hz:41d22374:D3). */
+data class ResolvedEmisor(val legalName: String?, val rfc: String?, val lugarExpedicion: String?, val regimenFiscal: String? = null)
 
 /** Espejo de `resolveEmisor.ts`: el emisor del merchant que cobró → el principal → el legacy. */
 object FiscalEmisorResolver {
     fun resolve(venue: ReceiptVenueInfo, merchantAccountId: String?): ResolvedEmisor? {
         val byMerchant = merchantAccountId?.takeIf { it.isNotEmpty() }
             ?.let { id -> venue.fiscalEmisors.firstOrNull { id in it.merchantAccountIds } }
-        if (byMerchant != null) return ResolvedEmisor(byMerchant.legalName, byMerchant.rfc, byMerchant.lugarExpedicion)
+        if (byMerchant != null) return ResolvedEmisor(byMerchant.legalName, byMerchant.rfc, byMerchant.lugarExpedicion, byMerchant.regimenFiscal)
 
         val principal = venue.principalEmisorId?.takeIf { it.isNotEmpty() }
             ?.let { pid -> venue.fiscalEmisors.firstOrNull { it.id == pid } }
             ?: venue.fiscalEmisors.firstOrNull()
-        if (principal != null) return ResolvedEmisor(principal.legalName, principal.rfc, principal.lugarExpedicion)
+        if (principal != null) return ResolvedEmisor(principal.legalName, principal.rfc, principal.lugarExpedicion, principal.regimenFiscal)
 
         if (!venue.legacy.legalName.isNullOrEmpty() || !venue.legacy.rfc.isNullOrEmpty()) {
             return ResolvedEmisor(venue.legacy.legalName, venue.legacy.rfc, null)

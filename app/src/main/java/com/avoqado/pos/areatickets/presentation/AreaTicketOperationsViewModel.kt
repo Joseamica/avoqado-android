@@ -821,7 +821,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
     private suspend fun printAndRecord(ticket: AreaTicket, reprint: Boolean, venueId: String?) {
         val printer = printerService.getDefaultPrinterWithHardwareFallback(PrinterRole.RECEIPT)
         if (printer == null) {
-            recordFailedPrint(ticket, reprint, "No hay impresora de recibos configurada.", "PRINTER_NOT_CONFIGURED")
+            recordFailedPrint(ticket, reprint, "No hay impresora de tickets configurada.", "PRINTER_NOT_CONFIGURED")
             throw IllegalStateException(
                 areaTicketPrintFailureMessage(
                     code = ticket.code,
@@ -864,7 +864,7 @@ class AreaTicketOperationsViewModel @Inject constructor(
      */
     private suspend fun recordOutput(venueId: String?, ticketId: String, code: String, reprint: Boolean, reason: String? = null) {
         if (venueId.isNullOrBlank()) {
-            throw AreaTicketException("VENUE_REQUIRED", "Selecciona un local antes de continuar.", false)
+            throw AreaTicketException("VENUE_REQUIRED", "Selecciona una sucursal antes de continuar.", false)
         }
         val record = PendingAreaTicketPrintRecord(
             venueId = venueId,

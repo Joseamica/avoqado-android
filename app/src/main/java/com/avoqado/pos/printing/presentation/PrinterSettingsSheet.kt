@@ -393,7 +393,7 @@ fun ListaDeImpresoras(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.xs))
-                    Text(text = "Comandas del local", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(text = "Comandas de la sucursal", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 }
                 Text(
                     text = "Llegan a todas las cajas. Si cambian de dirección, la app las encuentra sola.",
@@ -604,7 +604,7 @@ private fun TarjetaDeRecibos(
             )
             .padding(AvoqadoTheme.spacing.lg),
     ) {
-        Text(text = "Recibos y cajón de esta caja", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(text = "Tickets y cajón de esta caja", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         nombreDelAparato?.let {
             Text(text = it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }

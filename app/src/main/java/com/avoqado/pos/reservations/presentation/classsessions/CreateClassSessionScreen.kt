@@ -143,7 +143,7 @@ fun CreateClassSessionScreen(
                 onClick = { activeSheet = ClassCreateSheet.CAPACITY },
             )
             SummaryRow(
-                sectionLabel = "Staff (opcional)",
+                sectionLabel = "Personal (opcional)",
                 icon = Icons.Filled.Person,
                 primaryText = draft.assignedStaffName ?: "Cualquiera",
                 placeholder = "Cualquiera",
@@ -165,7 +165,7 @@ fun CreateClassSessionScreen(
                         viewModel.update { it.copy(internalNotes = text.ifBlank { null }) }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                    placeholder = { Text("Visible solo para staff") },
+                    placeholder = { Text("Visible sólo para el personal") },
                     minLines = 3,
                     shape = RoundedCornerShape(12.dp),
                 )
@@ -234,7 +234,7 @@ private enum class ClassCreateSheet(val title: String) {
     PRODUCT("Clase"),
     DATE_TIME("Fecha y hora"),
     CAPACITY("Capacidad"),
-    STAFF("Staff"),
+    STAFF("Personal"),
     RECURRENCE("Repetición"),
 }
 

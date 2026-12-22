@@ -52,7 +52,7 @@ class PantallaDelCandadoChicaTest {
                     estado = EstadoDelCandado(armado = Armado.ARMADO, tapada = true, nombre = "Ana López"),
                     encabezado = "Pantalla bloqueada · Local",
                     avisoDeSesion = null,
-                    onEntrar = {},
+                    onEntrar = { _, _ -> },
                     onCerrarSesion = {},
                     onCerrarAviso = {},
                 )

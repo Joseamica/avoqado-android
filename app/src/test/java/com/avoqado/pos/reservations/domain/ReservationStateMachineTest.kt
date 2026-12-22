@@ -37,10 +37,11 @@ class ReservationStateMachineTest {
     }
 
     @Test
-    fun `cancel allowed from any active status`() {
+    fun `cancel allowed before arrival, like the server (Codex A2 #4)`() {
         assertTrue(ReservationStateMachine.canExecute(PENDING, ReservationAction.CANCEL))
         assertTrue(ReservationStateMachine.canExecute(CONFIRMED, ReservationAction.CANCEL))
-        assertTrue(ReservationStateMachine.canExecute(CHECKED_IN, ReservationAction.CANCEL))
+        // El SERVIDOR sólo deja COMPLETED desde CHECKED_IN: un botón de cancelar ahí sólo daría un rechazo.
+        assertFalse(ReservationStateMachine.canExecute(CHECKED_IN, ReservationAction.CANCEL))
         assertFalse(ReservationStateMachine.canExecute(COMPLETED, ReservationAction.CANCEL))
     }
 

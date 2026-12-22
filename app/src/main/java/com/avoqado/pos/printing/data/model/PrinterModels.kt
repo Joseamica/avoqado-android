@@ -37,7 +37,7 @@ enum class PrinterRole(val value: String) {
 
     val displayName: String
         get() = when (this) {
-            RECEIPT -> "Recibos"
+            RECEIPT -> "Tickets"
             KITCHEN -> "Cocina"
             BAR -> "Bar"
             LABEL -> "Etiquetas"
@@ -321,6 +321,8 @@ data class ReceiptData(
     val tipAmount: Int? = null, // cents
     val discountAmount: Int? = null, // cents
     val total: Int, // cents
+    /** hz:a029cb6b:D28: el nombre de cada descuento ([descuentosDelTicket]). Sólo se pintan si suman exacto [discountAmount]. */
+    val discounts: List<com.avoqado.pos.printing.receiptlayout.ReceiptDiscount>? = null,
     val paymentMethod: String? = null,
     val cardLastFour: String? = null,
     val venueName: String,

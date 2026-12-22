@@ -51,19 +51,34 @@ fun stampTableRoundLines(lines: List<com.avoqado.pos.tables.presentation.TableOr
     }
 }
 
-/** Preserve ordinary history; never repeat package components as separately priced products. */
-fun buildRepeatedTableLines(items: List<OrderDetailItem>): List<CartItem> {
+/** La categoría de un producto del catálogo: a veces llega sólo anidada (`category.id`). Decide su impresora (hz:a029cb6b:D24). */
+fun categoriaDelCatalogo(product: com.avoqado.pos.pos.data.model.Product): String? = product.categoryId ?: product.category?.id
+
+/**
+ * Preserve ordinary history; never repeat package components as separately priced products.
+ * La línea de la cuenta no trae categoría: [categoriaDe] la toma del catálogo, o la comanda repetida saldría en la estación por
+ * default en vez de la de su categoría (hz:a029cb6b:D24).
+ */
+fun buildRepeatedTableLines(items: List<OrderDetailItem>, categoriaDe: (productId: String) -> String? = { null }): List<CartItem> {
     require(items.none { it.orderPromotionId != null }) { "Este tiempo incluye un combo. Elige el paquete completo desde Combos para conservar su precio." }
     return items.mapNotNull { item ->
         val productId = item.productId ?: return@mapNotNull null
-        CartItem(type = CartItemType.ProductItem(productId), name = item.productName ?: "Artículo",
+        CartItem(type = CartItemType.ProductItem(productId), name = item.productName ?: "Producto",
             unitPrice = kotlin.math.round(item.unitPrice * 100).toInt(), quantity = item.quantity,
             selectedModifiers = item.modifiers.map {
                 com.avoqado.pos.pos.data.model.SelectedModifier("", "", it.id, it.name, kotlin.math.round(it.price * 100).toInt(), note = it.notes)
             },
-            itemNote = item.notes, serviceCourse = item.serviceCourse)
+            itemNote = item.notes, serviceCourse = item.serviceCourse, categoryId = categoriaDe(productId))
     }
 }
+
+/** Lo que «Repetir» copia de un renglón que sigue en la cola, como si ya estuviera en la cuenta: sin su cortesía ni sus rebajas. */
+fun comoRenglonDeLaCuenta(line: com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine) = OrderDetailItem(
+    id = line.item.id, productId = (line.item.type as? CartItemType.ProductItem)?.productId, productName = line.item.name,
+    quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, notes = line.item.itemNote,
+    modifiers = line.item.selectedModifiers.map { OrderDetailModifier(it.modifierId, it.modifierName, it.priceInCents / 100.0, it.note) },
+    serviceCourse = line.item.serviceCourse, orderPromotionId = line.item.promotionInstanceId,
+)
 
 fun kitchenCourseLabel(snapshot: com.avoqado.pos.pos.data.model.ServiceCourseSnapshot?, legacy: String?): String? =
     if (snapshot?.kind == "IMMEDIATE" && snapshot.label == "Inmediato") null else snapshot?.label ?: legacy
@@ -76,7 +91,11 @@ fun compactRoundPreparationConfig(lines: List<com.avoqado.pos.tables.presentatio
     val overrides = config.productOverrides.filter { it.productId in products }
     val routes = config.categoryRouting.filter { it.categoryId in categories }
     val ids = (overrides.map { it.printStationId } + routes.map { it.printStationId } + listOfNotNull(config.defaultStationId, config.packingStationId)).toSet()
-    val stations = config.stations.filter { it.id in ids }
+    val usadas = config.stations.filter { it.id in ids }
+    // hz:d97109a2:D3: la copia no puede decir «este negocio no tiene estaciones de cocina» si sí tiene: lo sin ruta saldría en todas las
+    // impresoras de la caja. Va una de testigo aunque esta ronda no la use, sin su impresora: nadie le imprime ni hay que buscarla.
+    val testigo = config.stations.firstOrNull { it.active && it.sendsComanda }?.takeIf { usadas.none { u -> u.active && u.sendsComanda } }
+    val stations = usadas + listOfNotNull(testigo?.copy(printerId = null))
     val printers = stations.mapNotNull { it.printerId }.toSet()
     return config.copy(stations = stations, printers = config.printers.filter { it.id in printers }, categoryRouting = routes, productOverrides = overrides)
 }

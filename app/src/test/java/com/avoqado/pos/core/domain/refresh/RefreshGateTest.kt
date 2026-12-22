@@ -2,6 +2,7 @@ package com.avoqado.pos.core.domain.refresh
 
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -176,5 +177,55 @@ class RefreshGateTest {
         assertEquals(RefreshOutcome.SkippedBusy, g.run({ true }, manual = false) { calls++; Result.success(Unit) })
         assertEquals(RefreshOutcome.SkippedBusy, g.run({ true }, manual = true) { calls++; Result.success(Unit) })
         assertEquals(0, calls)
+    }
+
+    // hz:6745134d:D3: unirse a una lectura que salió ANTES de invalidar deja a la vista lo del filtro o la búsqueda anterior.
+
+    @Test
+    fun `quien invalida con una lectura en vuelo pide la suya al terminar esa`() = runTest {
+        val g = gate()
+        val pedidas = mutableListOf<String>()
+        val latch = CompletableDeferred<Unit>()
+        val vieja = async { g.run({ false }, manual = false) { pedidas += "todos"; latch.await(); Result.success(Unit) } }
+        testScheduler.advanceUntilIdle()
+        g.invalidate()
+        val nueva = async { g.run({ false }, manual = false) { pedidas += "abiertas"; Result.success(Unit) } }
+        testScheduler.advanceUntilIdle()
+        latch.complete(Unit)
+        assertEquals(RefreshOutcome.Completed, vieja.await())
+        assertEquals(RefreshOutcome.Completed, nueva.await())
+        assertEquals(listOf("todos", "abiertas"), pedidas)
+    }
+
+    @Test
+    fun `si la lectura vieja falla la nueva se pide igual sin esperar el enfriamiento`() = runTest {
+        val g = gate()
+        var nuevas = 0
+        val latch = CompletableDeferred<Unit>()
+        val vieja = async { g.run({ false }, manual = false) { latch.await(); Result.failure(Exception("503")) } }
+        testScheduler.advanceUntilIdle()
+        g.invalidate()
+        val nueva = async { g.run({ false }, manual = false) { nuevas++; Result.success(Unit) } }
+        testScheduler.advanceUntilIdle()
+        latch.complete(Unit)
+        assertEquals(RefreshOutcome.Failed, vieja.await())
+        assertEquals(RefreshOutcome.Completed, nueva.await())
+        assertEquals(1, nuevas)
+    }
+
+    @Test
+    fun `varios cambios durante la misma lectura piden una sola vez mas`() = runTest {
+        val g = gate()
+        var calls = 0
+        val latch = CompletableDeferred<Unit>()
+        val block: suspend () -> Result<Unit> = { calls++; if (calls == 1) latch.await() else delay(100); Result.success(Unit) }
+        val vieja = async { g.run({ false }, manual = false, block = block) }
+        testScheduler.advanceUntilIdle()
+        val nuevas = List(3) { g.invalidate(); async { g.run({ false }, manual = false, block = block) } }
+        testScheduler.advanceUntilIdle()
+        latch.complete(Unit)
+        vieja.await()
+        nuevas.forEach { it.await() }
+        assertEquals(2, calls)
     }
 }

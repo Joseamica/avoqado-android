@@ -147,9 +147,22 @@ data class OpenCheckSummary(
      * cuenta su tiempo antes de que el servidor mande `createdAt` (colores de mesa por tiempo).
      */
     val abiertaLocalEn: String? = null,
+    /** hz:403fe421:D3: lo que falta según el SERVIDOR. null = servidor viejo, cuenta de otro sistema o abierta aquí sin red. */
+    val saldo: SaldoDeLaCuenta? = null,
 ) {
     val totalDisplay: String get() = "$${String.format(java.util.Locale.US, "%.2f", total)}"
+
+    /** Lo que falta, sólo si ya hay algo PAGADO (el criterio de la cuenta: un pago en curso baja `restante` sin ser abono).
+     *  Informativo: cobrar relee la cuenta. */
+    val porPagar: Double? get() = saldo?.takeIf { it.pagado > 0 }?.restante
 }
+
+/**
+ * Espejo de `openOrders[].saldo` del SERVIDOR, en pesos: los mismos números que la cuenta abierta. No se resta contra
+ * [OpenCheckSummary.total]: esa columna a veces trae la propina.
+ */
+@Serializable
+data class SaldoDeLaCuenta(val total: Double = 0.0, val pagado: Double = 0.0, val restante: Double = 0.0)
 
 @Serializable
 data class TableOrder(
@@ -300,6 +313,9 @@ data class CancelOrderRequest(
     /** Ola 4: dónde estaba la cuenta cuando se eligió (el SERVIDOR contesta 409 `ORDER_MOVED` si cambió). Null = no viaja (como hoy). */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val esperado: EsperadoDeAnular? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7): el token del PIN del gerente atado a la cuenta. Null = no viaja (como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autorizacion: String? = null,
 )
 
 /** Ola 4 (el SERVIDOR como juez): la mesa o ficha donde estaba la cuenta en la foto; `tableId = null` = cuenta sin mesa. */
@@ -345,11 +361,18 @@ data class MergeOrdersRequest(
     /** Ola 4: dónde estaban el destino y el origen cuando se eligieron (409 `ORDER_MOVED` si cambiaron). Null = no viaja. */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val esperado: EsperadoDeUnir? = null,
+    /** hz:b7db38c8:D1: la llave del toque, la misma con que la cola lo reenvía. Null (aparato sin UUID) = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val httpOperation: HttpOperationToken? = null,
 )
 
 /** POST .../orders/:orderId/split body — separar artículos en cuenta nueva. */
 @Serializable
 data class SplitOrderRequest(val itemIds: List<String>)
+
+/** hz:9520ac8a:D2: POST .../orders/:orderId/discounts/coupon — el código del cupón que dio la clienta (sólo en línea). */
+@Serializable
+data class ApplyOrderCouponRequest(val couponCode: String)
 
 /** POST .../orders/:orderId/discounts body. */
 @Serializable
@@ -397,7 +420,38 @@ data class VoidItemResponse(val success: Boolean = true, val data: UpdatedOrder?
 @Serializable
 data class SimpleSuccessResponse(val success: Boolean = true, val message: String? = null)
 
+/** Permisos 4e-2 (Codex código r2 #1): la respuesta de «Cancelar cuenta». Sólo `success: true` la confirma (sin el campo, no se sabe). */
+@Serializable
+data class CancelacionDeCuenta(val success: Boolean = false, val message: String? = null)
+
+/**
+ * POST .../orders/:orderId/details. hz:d8f737a3:D3: al cambiar o quitar la clienta, el SERVIDOR (D1, hz:1b1ff063:D1) quita lo que
+ * sólo era de la anterior y dice QUÉ quitó en `data.removedDiscounts` (campo opcional: un SERVIDOR viejo no lo manda ⇒ lista vacía).
+ */
+@Serializable
+data class OrderDetailsResponse(val success: Boolean = true, val data: OrderDetailsResult? = null)
+
+@Serializable
+data class OrderDetailsResult(val removedDiscounts: List<RemovedDiscount> = emptyList())
+
+@Serializable
+data class RemovedDiscount(val name: String = "")
+
 // MARK: - Full order detail (check panel)
+
+/**
+ * hz:d8f737a3:D6 (visto en la SAMSUNG): lo que el panel «Cliente» y el cobro enseñan como la clienta de la cuenta. Manda
+ * `customerId`: sin él, null («Sin cliente asignado»), aunque la etiqueta siga diciendo «Ana». Con él, su nombre; si la ficha no
+ * tiene nombre (sólo teléfono o correo, que no viajan), «Cliente sin nombre», para que «Quitar» siga a la vista.
+ */
+fun OrderDetail.clientaLigada(): String? =
+    if (customerId.isNullOrBlank()) null else customerDisplayName?.trim()?.takeIf { it.isNotEmpty() } ?: "Cliente sin nombre"
+
+/**
+ * Lo que enseña el cobro arriba a la derecha (y el recibo): la clienta ligada; sin clienta, la etiqueta de la cuenta, como antes.
+ * Codex r4: con `null` el cobro pinta «Agregar cliente», y ligar ahí a alguien reescribe la etiqueta que el mesero escribió a mano.
+ */
+fun OrderDetail.nombreParaElCobro(): String? = clientaLigada() ?: customerName
 
 /** GET /mobile/venues/:id/orders/:orderId — note the envelope key is `order`, not `data`. */
 @Serializable
@@ -412,8 +466,12 @@ data class OrderDetailResponse(val success: Boolean = true, val order: OrderDeta
 data class OrderDetail(
     val id: String,
     val esCuentaDeTarjetas: Boolean = false,
+    /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos). El SERVIDOR lo manda aparte de `payments`; null en uno viejo. */
+    val pagadoEnLineaCents: Int? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
+    /** hz:b7db38c8:D2: las cuentas que se juntaron en ésta («Fusionar cuentas»). Null = no se sabe (SERVIDOR o foto de antes). */
+    val cuentasUnidas: List<String>? = null,
     val orderNumber: String = "",
     val status: String = "",
     val paymentStatus: String = "",
@@ -424,6 +482,8 @@ data class OrderDetail(
     val customerName: String? = null,
     /** Cliente adjunto — necesario para leer su saldo de puntos (Recompensas). */
     val customerId: String? = null,
+    /** Aditivo (hz:d8f737a3:D6): el nombre de la clienta LIGADA; `customerName` es la etiqueta y no la sigue al cambiarla. */
+    val customerDisplayName: String? = null,
     val specialRequests: String? = null,
     val covers: Int? = null,
     /** Cumplimiento actual del cheque. */
@@ -441,6 +501,8 @@ data class OrderDetail(
     /** Dueño del cheque — read-only de propiedad de mesa (aditivo del server). */
     val waiter: TableWaiter? = null,
     val items: List<OrderDetailItem> = emptyList(),
+    /** hz:eee2741e:D2: los combos de la cuenta con el nombre con que se vendieron; el papel agrupa sus piezas (`orderPromotionId`). */
+    val promotions: List<com.avoqado.pos.payment.data.model.OrderPromotionData> = emptyList(),
     /** IVA cobrado aparte, en pesos; ausencia en servidores antiguos conserva 0. */
     val addedTaxAmount: Double = 0.0,
     /** Saldo autoritativo opcional; importes en centavos, propina ausente conserva cero. */
@@ -448,6 +510,12 @@ data class OrderDetail(
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
     val source: String? = null,
+    /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
+     *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
+    val externalId: String? = null,
+    /** Permisos 4e-2 (hz:1c2e2347:D7), aditivo: lo cobrado con tarjetas de regalo vivas (importe + propina, centavos). Es el tope del PIN de
+     *  «Regresar el saldo y cancelar». null = SERVIDOR viejo: sin tope no se ofrece con el PIN. */
+    val saldoConTarjetasCents: Long? = null,
 )
 
 @Serializable
@@ -482,12 +550,19 @@ data class AppliedOrderDiscount(
     val id: String,
     val name: String = "",
     val amount: Double = 0.0,
+    /** hz:eee2741e:D3: el nombre para el papel del cliente ([name] puede ser una razón interna vieja). Un SERVIDOR viejo no lo manda. */
+    val ticketName: String? = null,
     /**
      * D15 (18-nov): la rebaja quedó FIJA al cobrar los vales (la del vale y la del suelto de esa venta): el SERVIDOR no la deja
      * quitar. El diálogo «Descuentos» enseña su «Quitar» en gris con la razón. Un SERVIDOR viejo no lo manda: queda `false`, como hoy.
      */
     val congeladoPorVales: Boolean = false,
-)
+    /** hz:39c8d06e:D2: el del catálogo (null en el manual, o con un SERVIDOR viejo). Con él «Disponibles» quita lo ya puesto. */
+    val discountId: String? = null,
+) {
+    /** Lo que lee el CLIENTE (papel y su pantalla): nunca la razón interna que un descuento viejo guardó como nombre. */
+    val nombreParaElCliente: String get() = ticketName ?: name
+}
 
 @Serializable
 data class OrderDetailItem(
@@ -498,6 +573,10 @@ data class OrderDetailItem(
     val quantity: Int = 1,
     val unitPrice: Double = 0.0,
     val total: Double = 0.0,
+    /** hz:a5bfa5e4:D6: kilos de una línea vendida por peso (null en las demás). La comanda de una cuenta guardada la nombra con ellos. */
+    val weightQuantity: Double? = null,
+    /** hz:a5bfa5e4:D6: la categoría vigente del producto según el SERVIDOR (null con un SERVIDOR viejo o en un importe libre). */
+    val categoryId: String? = null,
     val notes: String? = null,
     val modifiers: List<OrderDetailModifier> = emptyList(),
     /** Course/tiempo the line was fired under. Null = "Inmediato". */
@@ -744,6 +823,10 @@ data class OrderDetailPayment(
     val tipAmount: Double = 0.0,
     val status: String = "",
     val method: String? = null,
+    /** El SERVIDOR lo manda desde la 1b de tarjetas de regalo: este pago se hizo con saldo de una tarjeta de regalo. */
+    val esSaldoDeTarjeta: Boolean = false,
+    /** hz:89bb2e77:D1: el nombre de la forma de pago del negocio («Vales»). Un SERVIDOR viejo no lo manda. */
+    val tenderLabel: String? = null,
 )
 
 @Serializable
@@ -758,7 +841,15 @@ data class AppliedServiceCharge(
 
 /** POST .../orders/:orderId/service-charges body. */
 @Serializable
-data class ApplyServiceChargeRequest(val serviceChargeId: String)
+data class ApplyServiceChargeRequest(
+    val serviceChargeId: String,
+    /**
+     * hz:6d7988af:D4, la misma llave: la llave del toque. El SERVIDOR guarda su recibo y, si este POST entró y se perdió la respuesta,
+     * el reenvío de la cola (encolado con ESTE id) no vuelve a poner el cargo. Sin llave no viaja: el SERVIDOR rechaza un `null`.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val httpOperation: HttpOperationToken? = null,
+)
 
 // MARK: - Menús por horario (Square: "Menús")
 

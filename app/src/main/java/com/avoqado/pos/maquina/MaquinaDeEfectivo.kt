@@ -585,6 +585,9 @@ class MaquinaDeEfectivo internal constructor(
             if (!cobrableEnMaquina(sale + tip)) return InicioEnLaMaquina.NoSeCobra(TEXTO_SIN_CENTAVOS)
             // Antes de escribir en disco: si ya se salió de este cobro, ni se guarda.
             if (puerta.siSigueAbierta { true } == null) return InicioEnLaMaquina.NoSeCobra(TEXTO_COBRO_ABANDONADO)
+            // hz:ddfcd1d0:D5 (Codex r6 #1): en una sucursal que no vende la máquina no recibe billetes, con o sin red. Lo más tarde posible
+            // (la marca pudo llegar con «Cobrar» abierto o mientras se cotizaba); si llega ya con los billetes adentro, el SERVIDOR lo registra.
+            secureStorage.avisoSinVentasDe(v.venueId)?.takeIf { it.isNotBlank() }?.let { return InicioEnLaMaquina.NoSeCobra(it) }
             val venta = VentaParaLaMaquina(
                 v.venueId, v.llaveDeVenta, v.pedidoJson, sale, tip, turno.turnoActual(), quoteId,
                 papelParaCongelar(renglones, v.impuestoAgregadoCents, v.atendio), vigenteHasta, prefs.bindingId,

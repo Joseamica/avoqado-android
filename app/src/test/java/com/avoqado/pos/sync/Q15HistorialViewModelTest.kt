@@ -131,10 +131,10 @@ class Q15HistorialViewModelTest {
             "FULLTEST-A","p1","o1",10000,0,splitType="FULLPAYMENT",method="CASH"))
         val r=row("p1").copy(q15CaptureJson=capture,q15ResultJson="""{"paymentId":"sp1","amountCents":10000,"tipCents":0,"method":"CREDIT_CARD","splitType":"EQUALPARTS","tenderTypeId":"tt-1"}""")
         val detail=vm().detalle(r)
-        assertTrue(detail.toString(),detail.contains("Método original: Efectivo · cuenta completa"))
-        assertTrue(detail.toString(),detail.contains("Método registrado: Tarjeta de crédito · partes iguales · tipo de pago personalizado"))
+        assertTrue(detail.toString(),detail.contains("Forma de pago original: Efectivo · cuenta completa"))
+        assertTrue(detail.toString(),detail.contains("Forma de pago registrada: Tarjeta de crédito · partes iguales · forma de pago personalizada"))
         assertFalse(detail.toString(),detail.any { it.contains("CASH") || it.contains("FULLPAYMENT") || it.contains("EQUALPARTS") || it.contains("tt-1") })
-        assertFalse(detail.toString(),detail.any { it.startsWith("Método") && it.contains("Sin confirmar") })
+        assertFalse(detail.toString(),detail.any { it.startsWith("Forma de pago") && it.contains("Sin confirmar") })
     }
     @Test fun revisado_por_dice_el_nombre_y_nunca_el_id()=runTest {
         coEvery { staff.getActiveStaff(any()) } returns Result.success(listOf(com.avoqado.pos.pos.data.StaffMember("staff-9","Ana","López")))
@@ -159,7 +159,7 @@ class Q15HistorialViewModelTest {
         val capture=com.avoqado.pos.payment.data.ConciliacionDelCobro.guardarCaptura(com.avoqado.pos.payment.data.CapturaDelCobro(
             "FULLTEST-A","p1","o1",10000,0,splitType="FULLPAYMENT",tenderTypeId="tt-1",tenderRevision=1))
         val detail=vm().detalle(row("p1").copy(q15CaptureJson=capture))
-        assertTrue(detail.toString(),detail.contains("Método original: Tipo de pago personalizado · cuenta completa"))
+        assertTrue(detail.toString(),detail.contains("Forma de pago original: Forma de pago personalizada · cuenta completa"))
     }
     @Test fun sin_lista_de_personal_no_muestra_el_id()=runTest {
         coEvery { staff.getActiveStaff(any()) } returns Result.failure(java.io.IOException("sin red"))

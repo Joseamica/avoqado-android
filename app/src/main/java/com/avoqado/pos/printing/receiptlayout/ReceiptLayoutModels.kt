@@ -78,6 +78,9 @@ sealed interface LogicalLine {
 data class ReceiptInput(val sale: ReceiptSale, val venue: ReceiptVenueInfo)
 
 @Serializable
+data class ReceiptDiscount(val name: String, val cents: Long)
+
+@Serializable
 data class ReceiptSale(
     val kind: String = "SALE",
     val orderNumber: String,
@@ -89,6 +92,8 @@ data class ReceiptSale(
     /** 🔴 SÓLO el IVA cobrado APARTE (D3, plan 7). Con IVA incluido va 0 y el ticket imprime la leyenda. */
     val taxCents: Long,
     val discountCents: Long? = null,
+    /** hz:a029cb6b:D28: el nombre de cada descuento o premio. Sólo se pinta si suma EXACTO [discountCents]. */
+    val discounts: List<ReceiptDiscount>? = null,
     val tipCents: Long? = null,
     /** Cargo por servicio. Se imprime cuando existe (regla de cuadre, IVA por producto plan 7). */
     val serviceChargeCents: Long? = null,
@@ -186,6 +191,8 @@ data class ReceiptFiscalEmisor(
     val legalName: String? = null,
     val rfc: String? = null,
     val lugarExpedicion: String? = null,
+    /** hz:41d22374:D3 (CFF 29-A fr. I): «<clave> <nombre>» listo para imprimir. Un SERVIDOR viejo no lo manda. */
+    val regimenFiscal: String? = null,
     val merchantAccountIds: List<String> = emptyList(),
 )
 
@@ -206,17 +213,17 @@ data class ReceiptVenueInfo(
     val legacy: ReceiptLegacyFiscal = ReceiptLegacyFiscal(),
 )
 
-/** Etiquetas congeladas del ticket (espejo de `labels.es.ts`). */
+/** Etiquetas congeladas del ticket (espejo de `labels.es.ts`; glosario de un mismo nombre, hz:abdd85a0:D2). */
 object ReceiptLabels {
-    const val ORDEN = "Orden #:"
-    const val DEVOLUCION = "Devolución #:"
-    const val DEVOLUCION_TITULO = "DEVOLUCIÓN"
+    const val ORDEN = "Folio:"
+    const val DEVOLUCION = "Folio:"
+    const val DEVOLUCION_TITULO = "REEMBOLSO"
     const val FECHA = "Fecha:"
     const val TIPO = "Tipo:"
     const val REIMPRESION = "Reimpresión:"
     const val ATENDIO = "Atendió:"
     const val CANT = "Cant"
-    const val ARTICULO = "Artículo"
+    const val ARTICULO = "Producto"
     const val PRECIO = "Precio"
     const val NOTA = "Nota:"
     const val CORTESIA = "CORTESÍA"
@@ -242,16 +249,20 @@ object ReceiptLabels {
     const val COMPROBANTE_DE_LA_MAQUINA = "COMPROBANTE DE LA MÁQUINA"
     const val REVISAR_EN_EL_PANEL = "Revisar en el panel"
     const val ENTREGA_POR_AREA = "ENTREGA POR ÁREA"
-    const val PRESENTA_COMPROBANTE = "Presenta este comprobante en el área"
-    const val FISCAL_NOTICE = "Este comprobante no es un CFDI"
+    const val PRESENTA_COMPROBANTE = "Presenta este ticket en el área"
+    const val FISCAL_NOTICE = "Este ticket no es una factura"
     const val RFC = "RFC:"
+    const val REGIMEN = "Régimen:"
     const val LUGAR_EXPEDICION = "Lugar de expedición: CP"
     const val TEL = "Tel:"
     const val ID = "ID:"
     const val VERSION = "Avoqado v"
     const val POWERED_BY = "Powered by Avoqado"
-    const val QR_DEFAULT_CAPTION = "Escanea para tu recibo y factura"
-    const val QR_SIN_FACTURA = "Escanea para tu recibo digital"
-    const val QR_ULTIMO_PAGO = "Recibo del último pago"
-    const val QR_ULTIMO_PAGO_Y_FACTURA = "Recibo del último pago y factura de la cuenta"
+    const val QR_DEFAULT_CAPTION = "Escanea para tu ticket y factura"
+
+    /** La de fábrica de antes (plantillas guardadas y el SERVIDOR, que la manda así a las apps viejas): también es de fábrica. */
+    const val QR_DEFAULT_CAPTION_ANTERIOR = "Escanea para tu recibo y factura"
+    const val QR_SIN_FACTURA = "Escanea para tu ticket digital"
+    const val QR_ULTIMO_PAGO = "Ticket del último pago"
+    const val QR_ULTIMO_PAGO_Y_FACTURA = "Ticket del último pago y factura de la cuenta"
 }

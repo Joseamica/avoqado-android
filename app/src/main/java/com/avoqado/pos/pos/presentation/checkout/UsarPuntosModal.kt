@@ -88,7 +88,7 @@ fun UsarPuntosModal(
             ) {
                 Text(text = nombre ?: "Sin cliente", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Text(
-                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.totalDisplay,
+                    text = enCurso?.let { com.avoqado.pos.core.util.formatMoneyFromCents(it.totalCents) } ?: cartState.sinCombo().totalDisplay,
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                 )
@@ -103,7 +103,11 @@ fun UsarPuntosModal(
             }
             // Sin red, sin cliente o sin puntos es un estado normal: el mismo color de las notas, nunca rojo.
             Text(
-                text = error ?: (if (mandando) null else motivo) ?: explicacionDelAtajo(nombre ?: "el cliente"),
+                // Fase 2 (r5 #5): con un premio combo, se dice que se usa al cobrar y la cuenta sigue sin él.
+                text = error ?: (if (mandando) null else motivo) ?: (
+                    (if (cartState.premioEsCombo) com.avoqado.pos.pos.presentation.cart.PREMIO_COMBO_SOLO_AL_COBRAR + ".\n" else "") +
+                        explicacionDelAtajo(nombre ?: "el cliente")
+                    ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = if (error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

@@ -80,7 +80,9 @@ class RebajaFijaCopiaYCableadoTest {
         val dialogo = pantalla.substring(pantalla.indexOf("private fun OrderDiscountsDialog("))
         val aplicados = dialogo.substring(0, dialogo.indexOf("Text(\"Disponibles\""))
         assertTrue(aplicados.contains("val quitar = quitarDeLaRebaja(d)"))
-        assertTrue(aplicados.contains("TextButton(onClick = { onRemove(d.id) }, enabled = quitar.quitarActivo)"))
+        // hz:26a49023:D5: además de la regla de vales, el botón se apaga mientras otro envío va en camino.
+        assertTrue(aplicados.contains("val libre = quitar.quitarActivo && enCurso == null && d.id !in quitados"))
+        assertTrue(aplicados.contains("TextButton(onClick = { onRemove(d.id) }, enabled = libre)"))
         assertTrue(aplicados.contains("quitar.nota?.let"))
         assertTrue(aplicados.contains("Modifier.clickable(onClickLabel = \"Ver por qué está fija\") { conRazon = !conRazon }"))
         assertTrue(aplicados.contains("quitar.razon?.let"))

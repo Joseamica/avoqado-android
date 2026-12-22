@@ -185,7 +185,7 @@ fun CreateProductView(
                                 onFailure = { error ->
                                     Log.e("📦", "Create failed: ${error.message}")
                                     isSaving = false
-                                    createError = error.message ?: "No se pudo crear el artículo. Intenta de nuevo."
+                                    createError = error.message ?: "No se pudo crear el producto. Intenta de nuevo."
                                 },
                             )
                         }
@@ -223,7 +223,7 @@ fun CreateProductView(
                 verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.lg),
             ) {
                 Text(
-                    text = if (productType == "CLASS") "Crear clase nueva" else "Crear artículo nuevo",
+                    text = if (productType == "CLASS") "Crear clase nueva" else "Crear producto nuevo",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                 )

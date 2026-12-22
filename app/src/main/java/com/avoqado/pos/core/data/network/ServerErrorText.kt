@@ -72,9 +72,20 @@ object ServerErrorText {
             // Response.error()" y filtrar esa jerga a la pantalla es el mismo
             // defecto que estamos arreglando, sólo que con otro texto.
             is retrofit2.HttpException -> serverMessageFrom(error)?.let { humanize(it, fallback) } ?: fallback
-            else -> humanize(error.message, fallback)
+            else -> if (esCorteAMediaRespuesta(error)) offlineMessage else humanize(error.message, fallback)
         }
     }
+
+    /**
+     * hz:539f3754:D2: el servidor o la red cortan la conexión a media respuesta. OkHttp lo lanza como un `IOException` a
+     * secas («unexpected end of stream on http://…», con un `EOFException` dentro) y su texto en inglés llegaba a la
+     * pantalla. Sólo cambia el TEXTO: `isOffline` sigue sin contarlo como sin red a propósito (N6, abajo). Se busca el
+     * corte exacto y no cualquier `IOException`: la app lanza varios propios con un texto en español que debe verse.
+     */
+    private fun esCorteAMediaRespuesta(error: Throwable): Boolean =
+        error is java.io.EOFException ||
+            error.cause is java.io.EOFException ||
+            error.message?.startsWith("unexpected end of stream", ignoreCase = true) == true
 
     /**
      * El `message` que el server puso en el cuerpo del error, o null si no vino.
@@ -143,6 +154,11 @@ object ServerErrorText {
         } catch (_: Exception) {
             null
         }
+        return humanizeCancelacionDeCuentaDesdeCuerpo(body, fallback)
+    }
+
+    /** Permisos 4e-2 (hz:1c2e2347:D7): lo mismo con el cuerpo ya leído (quien también lo clasifica lo lee una sola vez). */
+    fun humanizeCancelacionDeCuentaDesdeCuerpo(body: String?, fallback: String): String {
         val root = try {
             body?.takeIf { it.isNotBlank() }?.let(JSON::parseToJsonElement) as? kotlinx.serialization.json.JsonObject
         } catch (_: Exception) {

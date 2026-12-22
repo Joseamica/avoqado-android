@@ -34,6 +34,7 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.After
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertTrue
 import org.junit.Ignore
@@ -114,6 +115,49 @@ class ComandaDeLaRondaSinRedTest {
         val planes = mutableListOf<List<TicketPlan>>()
         io.mockk.coVerify { impresora.printComandas(capture(planes), any(), any(), any(), any(), any(), any(), any()) }
         assertTrue("la reimpresión lleva el Café de la ronda en cola: $planes", planes.flatten().toString().contains("Café"))
+    }
+
+    /** D24 (Codex r1 #1): el renglón nació sin categoría (catálogo aún sin el producto); al enviar la toma del catálogo, también anidada. */
+    @Test fun `D24 al enviar el renglon sin categoria la toma del catalogo para su estacion`() = runTest {
+        val mesa = vm()
+        mesa.agregarCafe() // el Café de la ronda no trae categoría
+        every { productos.getProduct("p-cafe") } returns Product(id = "p-cafe", name = "Café",
+            category = com.avoqado.pos.pos.data.model.ProductCategory(id = "barra", name = "Barra"))
+        mesa.sendRound(); advanceUntilIdle()
+
+        val pedidos = mutableListOf<List<ComandaDispatcher.Pedido>>()
+        verify { despachador.despacharEnFondo(any(), any(), capture(pedidos), any(), any(), any(), any(), any()) }
+        assertEquals(listOf("barra"), pedidos.flatten().flatMap { it.lines }.map { it.categoryId })
+    }
+
+    /** hz:d97109a2:D3: sin estaciones, la ronda en cola sale en cada impresora de cocina, y antes de cada una se pregunta por su rechazo. */
+    private fun dosDeCocina() = every { printerService.getPrinters(PrinterRole.KITCHEN) } returns listOf("pr1", "pr2").map {
+        SavedPrinter(id = it, name = it, connectionType = "wifi", address = "192.168.1.50", port = 9100,
+            roles = listOf(PrinterRole.KITCHEN.value), autoPrintKitchenTickets = true)
+    }
+
+    @Test fun `D3 la ronda en cola se reimprime en las dos impresoras de cocina`() = runTest {
+        val mesa = vm(); dosDeCocina()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+
+        mesa.reprintComandas(); advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 2) { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
+        assertEquals("2 comandas reimpresas", mesa.actionMessage.value)
+    }
+
+    @Test fun `D3 si el servidor rechaza la ronda tras la primera impresora ya no sale en la segunda`() = runTest {
+        val mesa = vm(); dosDeCocina()
+        mesa.agregarCafe(); mesa.sendRound(); advanceUntilIdle()
+        coEvery { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) } answers {
+            val i = cola.indexOfFirst { it.tipo == "ADD_ITEMS" }
+            cola[i] = cola[i].copy(estado = "REJECTED")
+            ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+        }
+
+        mesa.reprintComandas(); advanceUntilIdle()
+
+        io.mockk.coVerify(exactly = 1) { impresora.printComandas(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
     /** Codex r1 (R3): una ronda que el SERVIDOR ya rechazó no se vuelve a mandar a cocina desde «Volver a imprimir». */
@@ -268,6 +312,6 @@ class ComandaDeLaRondaSinRedTest {
         val despues = vm(keepSession = true)
         despues.loadCheck(); advanceUntilIdle()
 
-        verify(atLeast = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any()) }
+        verify(atLeast = 1) { despachador.despacharEnFondo(any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 }

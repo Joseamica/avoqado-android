@@ -631,7 +631,7 @@ class KDSRepository @Inject constructor(
                 val msg = runCatching { JSONObject(body).optString("error") }
                     .getOrNull()
                     ?.takeIf { it.isNotBlank() }
-                    ?: "No se pudo avisarle a la app de delivery ($code)"
+                    ?: "No se pudo avisarle a la app de reparto ($code)"
                 Log.e(TAG, "Delivery $accion falló: $code - $body")
                 Result.failure(Exception(msg))
             }
@@ -717,7 +717,7 @@ internal fun tipoDeLaComanda(etiqueta: String?, mesa: String?, orderType: String
     else -> when (orderType) {
         "DINE_IN" -> "En tienda"
         "TAKEOUT" -> "Para llevar"
-        "DELIVERY" -> "Delivery"
+        "DELIVERY" -> "A domicilio"
         // Pedido de la tienda web (1c): el cliente lo recoge, no es de una app de delivery.
         "PICKUP" -> "Para recoger"
         else -> orderType

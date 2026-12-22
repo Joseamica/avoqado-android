@@ -29,12 +29,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -56,15 +58,37 @@ import com.avoqado.pos.transactions.presentation.exchange.TextosCambio
 
 /**
  * ¿Se puede guardar el alta? Con [requirePhone] (el saldo a favor se usa con el teléfono, spec §4) pide nombre Y un teléfono de 10 a 15 dígitos (la misma regla de «Guardar teléfono»);
- * sin él, basta un dato, como siempre.
+ * sin él, el teléfono o el correo: el SERVIDOR no guarda a nadie sin uno de los dos (hz:95925cb6:D3).
  */
 internal fun puedeGuardarCliente(firstName: String, lastName: String, phone: String, email: String, requirePhone: Boolean): Boolean =
     if (requirePhone) (firstName.isNotBlank() || lastName.isNotBlank()) && telefonoValido(phone)
-    else firstName.isNotBlank() || lastName.isNotBlank() || phone.isNotBlank() || email.isNotBlank()
+    else phone.isNotBlank() || email.isNotBlank()
 
 /** W-1 (A5): con teléfono obligatorio, lo tecleado que todavía no alcanza se marca (la ayuda «10 a 15 dígitos» dice por qué). */
 internal fun telefonoIncompleto(phone: String, requirePhone: Boolean): Boolean =
     requirePhone && phone.isNotBlank() && !telefonoValido(phone)
+
+/**
+ * Lo tecleado en «Crear cliente». Si lo guarda quien abre el formulario (el VM de Clientes) sobrevive también al giro que CAMBIA de
+ * rama tablet/teléfono: ahí Compose tira lo guardado por posición (hz:95925cb6:D10). Sin él, el formulario lo guarda como siempre.
+ */
+class BorradorDeCliente {
+    var firstName by mutableStateOf("")
+    var lastName by mutableStateOf("")
+    var phone by mutableStateOf("")
+    var email by mutableStateOf("")
+    /** Lo traído de la búsqueda siembra el formulario sólo la primera vez. */
+    var sembrado by mutableStateOf(false)
+
+    fun limpiar() { firstName = ""; lastName = ""; phone = ""; email = ""; sembrado = false }
+
+    companion object {
+        val Guardable = listSaver<BorradorDeCliente, Any>(
+            save = { listOf(it.firstName, it.lastName, it.phone, it.email, it.sembrado) },
+            restore = { v -> BorradorDeCliente().also { it.firstName = v[0] as String; it.lastName = v[1] as String; it.phone = v[2] as String; it.email = v[3] as String; it.sembrado = v[4] as Boolean } },
+        )
+    }
+}
 
 @Composable
 fun CreateCustomerView(
@@ -80,6 +104,7 @@ fun CreateCustomerView(
     alta: Long?,
     onAlta: (Long?) -> Unit,
     requirePhone: Boolean = false,
+    borrador: BorradorDeCliente? = null,
 ) {
     val context = LocalContext.current
     val isSaving by viewModel.isSaving.collectAsState()
@@ -90,14 +115,23 @@ fun CreateCustomerView(
     LaunchedEffect(desenlace) {
         desenlace?.cliente?.let { onAlta(null); alCrear(it) }
     }
+    // hz:a3cf9914:D28: el formulario se va (X, atrás, guardado, la hoja): suelta la autorización de su PIN y retira su teclado.
+    DisposableEffect(Unit) { onDispose { viewModel.cerrarAlta() } }
 
     // W-2 (A5): lo tecleado sobrevive a girar (el formulario restaurado no se ve vacío ni pierde lo escrito si el alta se rechaza).
     // Lo que se trajo de la búsqueda sólo siembra el formulario la primera vez.
     val nombreInicial = initialName.orEmpty().split(" ", limit = 2)
-    var firstName by rememberSaveable { mutableStateOf(nombreInicial.getOrElse(0) { "" }) }
-    var lastName by rememberSaveable { mutableStateOf(nombreInicial.getOrElse(1) { "" }) }
-    var phone by rememberSaveable { mutableStateOf(initialPhone.orEmpty()) }
-    var email by rememberSaveable { mutableStateOf("") }
+    val b = borrador ?: rememberSaveable(saver = BorradorDeCliente.Guardable) { BorradorDeCliente() }
+    remember(b) {
+        if (!b.sembrado) {
+            b.firstName = nombreInicial.getOrElse(0) { "" }; b.lastName = nombreInicial.getOrElse(1) { "" }
+            b.phone = initialPhone.orEmpty(); b.sembrado = true
+        }
+    }
+    var firstName by b::firstName
+    var lastName by b::lastName
+    var phone by b::phone
+    var email by b::email
 
     val contactPickerLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
@@ -254,6 +288,16 @@ fun CreateCustomerView(
         ) {
             Spacer(modifier = Modifier.height(if (denseMode) AvoqadoTheme.spacing.sm else AvoqadoTheme.spacing.md))
 
+            // hz:a3cf9914:D28: cancelaron el teclado (o el PIN renovado no sirvió): gris, sin rojo, y «Guardar» lo vuelve a pedir.
+            if (desenlace?.sinAutorizar == true) {
+                Text(
+                    "Se necesita autorización",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = AvoqadoTheme.spacing.sm),
+                )
+            }
+
             Button(
                 onClick = {
                     val intent = Intent(Intent.ACTION_PICK, ContactsContract.Contacts.CONTENT_URI)
@@ -300,7 +344,7 @@ fun CreateCustomerView(
                 onValueChange = { phone = it },
                 // W-1 (A5): con teléfono obligatorio (saldo a favor) se marca y se dice qué pide, para que «Guardar» en gris se entienda.
                 label = { Text(if (requirePhone) "Teléfono *" else "Teléfono") },
-                supportingText = if (requirePhone) { { Text(TextosCambio.TELEFONO_DIGITOS) } } else null,
+                supportingText = { Text(if (requirePhone) TextosCambio.TELEFONO_DIGITOS else "Escribe el teléfono o el correo") },
                 isError = telefonoIncompleto(phone, requirePhone),
                 modifier = Modifier.fillMaxWidth(),
                 singleLine = true,
@@ -324,7 +368,7 @@ fun CreateCustomerView(
 
     desenlace?.error?.let { motivo ->
         AvoqadoDialog(
-            title = "No se pudo crear el cliente",
+            title = if (desenlace.enDuda) "No se pudo confirmar" else "No se pudo crear el cliente",
             onDismiss = { onAlta(null) },
             actionButton = {
                 PrimaryButton(

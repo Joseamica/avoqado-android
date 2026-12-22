@@ -245,7 +245,7 @@ private fun DetailsTab(session: ClassSession, zone: ZoneId, onCancel: () -> Unit
         InfoRow("Clase", session.title)
         InfoRow("Horario", formatRange(session, zone))
         InfoRow("Capacidad", "${session.capacity}")
-        InfoRow("Staff", session.assignedStaff?.displayName ?: "Cualquiera")
+        InfoRow("Personal", session.assignedStaff?.displayName ?: "Cualquiera")
         InfoRow("Notas", session.internalNotes ?: "Sin notas")
         if (session.status != ClassSessionStatus.CANCELLED) {
             Spacer(Modifier.height(AvoqadoTheme.spacing.lg))
@@ -532,7 +532,7 @@ fun ClassSessionEditScreen(
                 Text("$capacity plazas", style = MaterialTheme.typography.titleMedium)
                 FilterChip(selected = false, onClick = { capacity++ }, label = { Text("+") })
             }
-            Text("Staff", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Personal", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 FilterChip(selected = selectedStaffId == null, onClick = { selectedStaffId = null; selectedStaffName = null }, label = { Text("Cualquiera") })
             }

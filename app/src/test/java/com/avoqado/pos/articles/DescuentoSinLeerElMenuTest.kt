@@ -511,7 +511,7 @@ class DescuentoSinLeerElMenuTest {
         assertFalse("«Crear» apagado (alcanceValido)", alcanceElegible(alcance, puedeLeerElMenu = false, alcanceGuardado = null))
         assertTrue("al tocar «Orden» se puede crear", alcanceElegible(DiscountScope.ORDER, puedeLeerElMenu = false, alcanceGuardado = null))
         assertEquals(
-            "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta. Elige «Orden» para crearlo.",
+            "Tu puesto no puede ver el menú: este descuento sólo puede ser para toda la cuenta. Elige «Cuenta» para crearlo.",
             avisoSinMenu(puedeLeerElMenu = false, alcanceGuardado = null, alcanceActual = DiscountScope.ITEM),
         )
         assertEquals(
@@ -541,7 +541,7 @@ class DescuentoSinLeerElMenuTest {
         assertTrue(renglonNoDisponible("p1", disponibles = setOf("p2")))
         assertFalse(renglonNoDisponible("p1", disponibles = setOf("p1")))
         assertFalse("un renglón todavía sin elegir no es «no disponible»", renglonNoDisponible("", disponibles = setOf("p1")))
-        assertEquals("Este artículo ya no está disponible: elige otro o quítalo.", AVISO_RENGLON_NO_DISPONIBLE)
+        assertEquals("Este producto ya no está disponible: elige otro o quítalo.", AVISO_RENGLON_NO_DISPONIBLE)
     }
 
     @Test
@@ -583,7 +583,7 @@ class DescuentoSinLeerElMenuTest {
         assertFalse(hayCambiosDeRenglones(leidos, listOf(ArticlesViewModel.CreditPackItemInput("p1", 2))))
         assertTrue("de 2 a 3 créditos", hayCambiosDeRenglones(leidos, listOf(ArticlesViewModel.CreditPackItemInput("p1", 3))))
         assertEquals(
-            "Tu puesto no puede ver el menú: los cambios a los artículos no se pueden guardar con este puesto; quedaron como estaban.",
+            "Tu puesto no puede ver el menú: los cambios a los productos no se pueden guardar con este puesto; quedaron como estaban.",
             AVISO_PAQUETE_CAMBIOS_DESCARTADOS,
         )
     }
@@ -829,7 +829,7 @@ class DescuentoSinLeerElMenuTest {
     fun `la seccion cuya lista niega el servidor lo dice en su lugar`() {
         assertEquals("Tu puesto puede crear descuentos pero no ver la lista.", avisoDeListaNegada(ArticleSection.DISCOUNTS, puedeCrear = true))
         assertEquals("Tu puesto no puede ver los descuentos.", avisoDeListaNegada(ArticleSection.DISCOUNTS, puedeCrear = false))
-        assertEquals("Tu puesto puede crear artículos pero no ver la lista.", avisoDeListaNegada(ArticleSection.PRODUCTS, puedeCrear = true))
+        assertEquals("Tu puesto puede crear productos pero no ver la lista.", avisoDeListaNegada(ArticleSection.PRODUCTS, puedeCrear = true))
         assertEquals("Tu puesto no puede ver los paquetes de crédito.", avisoDeListaNegada(ArticleSection.CREDIT_PACKS, puedeCrear = false))
     }
 
@@ -844,14 +844,14 @@ class DescuentoSinLeerElMenuTest {
             avisoCuponSinDescuentos(editando = true),
         )
         assertEquals(
-            "Tu puesto no puede ver el menú: un paquete necesita al menos un artículo, así que no lo puedes crear.",
+            "Tu puesto no puede ver el menú: un paquete necesita al menos un producto, así que no lo puedes crear.",
             avisoPaqueteSinMenu(editando = false),
         )
         assertEquals(
-            "Tu puesto no puede ver el menú: el paquete conserva sus artículos, pero no los puedes cambiar.",
+            "Tu puesto no puede ver el menú: el paquete conserva sus productos, pero no los puedes cambiar.",
             avisoPaqueteSinMenu(editando = true),
         )
-        assertEquals("Tu puesto no puede ver el menú: no hay artículos para imprimir etiquetas.", AVISO_ETIQUETAS_SIN_MENU)
+        assertEquals("Tu puesto no puede ver el menú: no hay productos para imprimir etiquetas.", AVISO_ETIQUETAS_SIN_MENU)
     }
 
     // ── La hoja de descuento: qué alcance se puede elegir y qué le dice a la gerente ────────────
@@ -869,11 +869,11 @@ class DescuentoSinLeerElMenuTest {
 
     @Test
     fun `descuento de articulos que ya existe sin leer el menu - se abre y conserva su seleccion`() {
-        assertTrue("puede seguir siendo de artículos", alcanceElegible(DiscountScope.ITEM, false, DiscountScope.ITEM))
+        assertTrue("puede seguir siendo de productos", alcanceElegible(DiscountScope.ITEM, false, DiscountScope.ITEM))
         assertTrue("o pasar a toda la cuenta", alcanceElegible(DiscountScope.ORDER, false, DiscountScope.ITEM))
         assertFalse("pero no elegir categorías que no ve", alcanceElegible(DiscountScope.CATEGORY, false, DiscountScope.ITEM))
         assertEquals(
-            "Tu puesto no puede ver el menú: este descuento conserva los artículos que ya tiene, pero no los puedes cambiar.",
+            "Tu puesto no puede ver el menú: este descuento conserva los productos que ya tiene, pero no los puedes cambiar.",
             avisoSinMenu(puedeLeerElMenu = false, alcanceGuardado = DiscountScope.ITEM),
         )
         assertEquals(
