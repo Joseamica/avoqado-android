@@ -904,17 +904,19 @@ internal const val REFERRAL_DISCOUNT_SOURCE = "REFERRAL_NEW_CUSTOMER"
 /**
  * Al restaurar un carrito, el descuento de CUENTA. D13: el del catálogo VIVO (tipo, valor, tope y mínimo) manda sobre la foto
  * guardada. D19 (Codex r3 #5): el del CLIENTE no toma el mínimo del catálogo (como en [CartState.conMinimoDelCatalogo]). Un referido no vuelve. Sin catálogo cargado, se queda lo guardado.
- * 🔴 DINERO. D14 (Codex r1 #1): también se queda lo guardado si el vivo ya no es lo que se puso: dejó de ser de TODA la cuenta, o el de la
- * ficha del cliente se volvió cortesía (el SERVIDOR sólo da un % o un fijo por la ficha): el carrito habría regalado la venta sin elegirlo.
+ * 🔴 DINERO. D14 (Codex r1 #1): restaurar nunca convierte en cortesía lo que no lo era; ése se queda como lo puso la CAJERA (founder, 8-dic, como
+ * Square: docs/audit/2026-12-08-d2-descuento-con-cupon-pos/promesa.md). El carrito de $450 volvía en $0.00 sin que nadie lo eligiera (visto en la
+ * D3). Ya no pide aprobación: el SERVIDOR lee el catálogo de hoy, y una cortesía no la pide (r2 #2).
  */
 internal fun descuentoDeCuentaRestaurado(guardado: Discount?, catalogoVivo: Map<String, Discount>): Discount? =
     guardado?.takeIf { it.source != REFERRAL_DISCOUNT_SOURCE }?.let { g ->
-        val delCliente = g.source == DESCUENTO_DEL_CLIENTE_SOURCE
-        catalogoVivo[g.id]
-            ?.takeIf { it.discountScope == com.avoqado.pos.pos.data.model.DiscountScope.ORDER && !(delCliente && it.esCortesia) }
-            ?.let { vivo ->
-                vivo.copy(source = g.source, minPurchaseAmount = if (delCliente) g.minPurchaseAmount else vivo.minPurchaseAmount)
-            } ?: g
+        catalogoVivo[g.id]?.let { vivo ->
+            if (vivo.esCortesia && !g.esCortesia) return@let g.copy(requiresApproval = false)
+            vivo.copy(
+                source = g.source,
+                minPurchaseAmount = if (g.source == DESCUENTO_DEL_CLIENTE_SOURCE) g.minPurchaseAmount else vivo.minPurchaseAmount,
+            )
+        } ?: g
     }
 
 /** hz:9520ac8a:D4 · B: el permiso con que el SERVIDOR manda la ficha al escanear (el mismo de «Clientes»). */

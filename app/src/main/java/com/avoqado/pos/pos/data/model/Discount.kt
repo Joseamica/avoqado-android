@@ -71,8 +71,11 @@ data class Discount(
      */
     val esDeLaListaGeneral: Boolean get() = active && source != "REFERRAL_TIER"
 
-    /** hz:3f9045b4:D2: lo que la caja ofrece en sus listas de descuentos (cuenta, Mesas y producto). */
-    val seOfreceEnCaja: Boolean get() = active && !soloConCupon
+    /**
+     * hz:3f9045b4:D2: lo que la caja ofrece en sus listas de descuentos (cuenta, Mesas y producto). D14 (Codex r2 #4): sólo los alcances que
+     * sabe aplicar; cualquier otro del catálogo ([discountScope]) se leía como «toda la cuenta».
+     */
+    val seOfreceEnCaja: Boolean get() = active && !soloConCupon && DiscountScope.entries.any { it.name.equals(scope, ignoreCase = true) }
 
     /** D4: un % o fijo que pide aprobación de un gerente (una cortesía la decide `orders:comp`). */
     val pideAprobacion: Boolean get() = requiresApproval && !type.equals("COMP", ignoreCase = true)

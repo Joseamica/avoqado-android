@@ -3,6 +3,8 @@ package com.avoqado.pos.pos.data.model
 import com.avoqado.pos.pos.presentation.cart.DESCUENTO_DEL_CLIENTE_SOURCE
 import com.avoqado.pos.pos.presentation.cart.descuentoDeCuentaRestaurado
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
@@ -40,19 +42,38 @@ class CortesiaDelCatalogoTest {
     @Test fun `el valor que se ve de una cortesia es 100 por ciento aunque se haya guardado 0`() =
         assertEquals("100%", cortesia(0.0).displayValue)
 
-    // Codex r1 #1: el DUEÑO convierte el descuento en cortesía mientras un carrito guardado lo trae puesto (mismo id, tipo nuevo).
+    // Codex r1 #1, r2 y r3: el DUEÑO cambia el descuento en el panel mientras un carrito guardado lo trae puesto (mismo id). Restaurar nunca
+    // convierte en cortesía lo que no lo era: nadie la eligió, y a la clienta ya se le dijo ese total. En lo demás manda el de hoy (D13).
 
     private val fijoDe50 = Discount(id = "c", name = "Vecina", value = 50.0, type = "FIXED_AMOUNT")
 
-    private fun rebajaAlRestaurar(guardado: Discount, vivo: Discount) =
-        descuentoDeCuentaRestaurado(guardado, mapOf("c" to vivo))?.calculateDiscount(30000)
+    private fun alRestaurar(guardado: Discount, vivo: Discount?) =
+        descuentoDeCuentaRestaurado(guardado, listOfNotNull(vivo).associateBy { it.id })!!
 
-    @Test fun `al restaurar un carrito, el descuento de la ficha del cliente no se vuelve una cortesia`() =
-        assertEquals(5000, rebajaAlRestaurar(fijoDe50.copy(source = DESCUENTO_DEL_CLIENTE_SOURCE), vivo = cortesia(50.0, tope = 200.0)))
+    @Test fun `al restaurar un carrito, el descuento que se volvio cortesia se queda como se guardo`() =
+        listOf(
+            "el que puso la cajera" to alRestaurar(fijoDe50, vivo = cortesia(50.0)),
+            "el de la ficha del cliente" to alRestaurar(fijoDe50.copy(source = DESCUENTO_DEL_CLIENTE_SOURCE), vivo = cortesia(50.0, tope = 200.0)),
+            "hoy es cortesia de una categoria" to alRestaurar(fijoDe50, vivo = cortesia(50.0).copy(scope = "CATEGORY")),
+        ).forEach { (caso, vuelve) -> assertEquals(caso, 5000, vuelve.calculateDiscount(30000)) }
 
-    @Test fun `al restaurar un carrito, una cortesia de una sola categoria no regala toda la cuenta`() =
-        assertEquals(5000, rebajaAlRestaurar(fijoDe50, vivo = cortesia(50.0).copy(scope = "CATEGORY")))
+    @Test fun `al restaurar un carrito, el que pedia aprobacion y hoy es cortesia ya no la pide, como el SERVIDOR`() {
+        val pedia = fijoDe50.copy(requiresApproval = true)
+        assertFalse(alRestaurar(pedia, vivo = cortesia(50.0).copy(requiresApproval = true)).pideAprobacion)
+        assertTrue("sigue igual en el panel: la sigue pidiendo", alRestaurar(pedia, vivo = pedia).pideAprobacion)
+    }
 
-    @Test fun `al restaurar un carrito, el del catalogo que ya es cortesia de toda la cuenta si la toma (D13)`() =
-        assertEquals(30000, rebajaAlRestaurar(fijoDe50, vivo = cortesia(50.0)))
+    @Test fun `al restaurar un carrito, una cortesia que dejo de serlo toma el de hoy, con su aprobacion`() {
+        val vuelve = alRestaurar(cortesia(0.0, tope = 200.0), vivo = fijoDe50.copy(requiresApproval = true))
+        assertEquals(5000, vuelve.calculateDiscount(30000))
+        assertTrue(vuelve.pideAprobacion)
+    }
+
+    @Test fun `al restaurar un carrito, una cortesia que ya lo era toma el maximo de hoy`() =
+        assertEquals(20000, alRestaurar(cortesia(0.0), vivo = cortesia(50.0, tope = 200.0)).calculateDiscount(30000))
+
+    @Test fun `la caja no ofrece un descuento con un alcance que no conoce`() {
+        assertFalse(cortesia(0.0).copy(scope = "MODIFIER").seOfreceEnCaja)
+        listOf("ORDER", "ITEM", "CATEGORY").forEach { assertTrue(it, cortesia(0.0).copy(scope = it).seOfreceEnCaja) }
+    }
 }
