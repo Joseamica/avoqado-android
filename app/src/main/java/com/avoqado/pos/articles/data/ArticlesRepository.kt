@@ -17,7 +17,10 @@ import com.avoqado.pos.articles.data.model.RawMaterial
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.EnvioConLlave
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.SesionCambiada
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.pos.data.model.Product
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
@@ -33,6 +36,8 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -76,6 +81,16 @@ internal fun saldoDeRespuesta(body: String): SaldoDelCliente {
     val sobre = jsonDelSaldo.decodeFromString(CustomerBalanceEnvelope.serializer(), body)
     val enSuMaximo = if (sobre.packsAtLimitUnknown == true) null else sobre.packsAtLimit.orEmpty().toSet()
     return SaldoDelCliente(sobre.purchases, enSuMaximo)
+}
+
+/** hz:16b4e757:D3: cómo terminó un toque en «Canjear». */
+sealed interface ResultadoDeCanje {
+    data object Hecho : ResultadoDeCanje
+
+    /** Se mandó y no sabemos si quedó. Nunca es «falló»: volver a tocar lo confirma, sin descontar otro. */
+    data object SinConfirmar : ResultadoDeCanje
+    data object SinRed : ResultadoDeCanje
+    data class Error(val mensaje: String) : ResultadoDeCanje
 }
 
 /** Lo que contestó el servidor al entregar un paquete. `code` null = no hubo respuesta. */
@@ -1232,29 +1247,41 @@ class ArticlesRepository @Inject constructor(
         null
     }
 
-    /** Redeem one credit from a balance. */
-    suspend fun redeemCredit(balanceId: String): Boolean {
-        val url = baseUrl() ?: return false
+    /** hz:16b4e757:D3: el SERVIDOR guarda la llave en la fila del canje, así que una duda se puede terminar todo el día. */
+    internal val canjes = EnvioConLlave(client, EnvioConLlave.UN_DIA_NANOS)
+
+    private fun urlDeCanje(balanceId: String): String? = baseUrl()?.let { "$it/credit-balances/$balanceId/redeem" }
+
+    /** ¿Un canje de este saldo se mandó y sigue sin saberse si quedó? El siguiente toque lo termina: no descuenta otro. */
+    fun canjeEnDuda(balanceId: String): Boolean = urlDeCanje(balanceId)?.let { canjes.enDuda(it, "{}") } ?: false
+
+    /** Canjear un crédito de un saldo. Online-only a propósito: otra caja o la clienta pueden estar usando el mismo saldo. */
+    suspend fun redeemCredit(balanceId: String): ResultadoDeCanje {
+        val url = urlDeCanje(balanceId) ?: return ResultadoDeCanje.Error("Sin negocio activo")
         return try {
-            val request = Request.Builder()
-                .url("$url/credit-balances/$balanceId/redeem")
-                .post("{}".toRequestBody(JSON_MEDIA))
-                .build()
-            val (code, _) = executeRequest(request)
-            if (code in 200..299) {
-                Log.d(TAG, "✅ Credit $balanceId redeemed")
-                true
-            } else {
-                Log.e(TAG, "❌ redeemCredit error: HTTP $code")
-                _errorMessage.value = "Error al canjear el crédito"
-                false
+            // La repetición también sale sólo con la sesión de quien tocó «Canjear».
+            when (val r = canjes.post(url, "{}", confirma = ::esCanje) { conSello(secureStorage.generacion) }) {
+                EnvioConLlave.Desenlace.SinConfirmar -> ResultadoDeCanje.SinConfirmar
+                EnvioConLlave.Desenlace.NuncaSalio -> ResultadoDeCanje.SinRed
+                is EnvioConLlave.Desenlace.Respondio ->
+                    if (r.codigo in 200..299) ResultadoDeCanje.Hecho
+                    else ResultadoDeCanje.Error(ServerErrorText.fromResponseBody(r.cuerpo, "No se pudo canjear el crédito"))
             }
+        } catch (e: SesionCambiada) {
+            ResultadoDeCanje.SinConfirmar // entró otra persona: la llave se queda, y quien vuelva a abrir el canje lo termina
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
         } catch (e: Exception) {
-            Log.e(TAG, "❌ redeemCredit exception: ${e.message}", e)
-            _errorMessage.value = "Error al canjear el crédito"
-            false
+            Log.e(TAG, "❌ redeemCredit: ${e.message}", e)
+            ResultadoDeCanje.SinConfirmar // no se sabe hasta dónde llegó, y la llave sigue guardada
         }
     }
+
+    /** El 2xx de NUESTRA ruta trae el movimiento; uno cortado o ajeno (la página de un WiFi con portal) no es un «sí». */
+    private fun esCanje(cuerpo: String): Boolean = runCatching {
+        val movimiento = json.parseToJsonElement(cuerpo).jsonObject["transaction"]?.jsonObject
+        !movimiento?.get("id")?.jsonPrimitive?.contentOrNull.isNullOrBlank()
+    }.getOrDefault(false)
 
     // MARK: - Product Options
 

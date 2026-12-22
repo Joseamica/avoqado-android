@@ -139,7 +139,10 @@ fun CustomerCreditsSection(
                                 RedeemChip(
                                     enabled = canRedeem && item.remainingQuantity > 0 && busyId == null,
                                     busy = busyId == item.id,
-                                    onClick = { showRedeemConfirm = item },
+                                    onClick = {
+                                        viewModel.abrirCanje(item.id)
+                                        showRedeemConfirm = item
+                                    },
                                 )
                             }
                         }
@@ -152,11 +155,9 @@ fun CustomerCreditsSection(
     showRedeemConfirm?.let { item ->
         ConfirmarCanjeDialog(
             item = item,
+            viewModel = viewModel,
+            customerId = customer.id,
             onDismiss = { showRedeemConfirm = null },
-            onConfirm = {
-                viewModel.redeem(item.id, customer.id)
-                showRedeemConfirm = null
-            },
         )
     }
 
@@ -169,16 +170,43 @@ fun CustomerCreditsSection(
     }
 }
 
-/** La confirmación antes de registrar un uso. La usan la ficha del cliente y la tarjeta «Membresías» del carrito (D687). */
+/**
+ * La confirmación antes de registrar un uso. La usan la ficha del cliente y la tarjeta «Membresías» del carrito (D687).
+ *
+ * hz:16b4e757:D3: se queda abierta hasta que el SERVIDOR contesta. Antes se cerraba al tocar, y si la respuesta se perdía nadie se
+ * enteraba: el saldo se veía igual y se volvía a canjear.
+ */
 @Composable
-internal fun ConfirmarCanjeDialog(item: CreditBalanceItem, onDismiss: () -> Unit, onConfirm: () -> Unit) {
+internal fun ConfirmarCanjeDialog(
+    item: CreditBalanceItem,
+    viewModel: CustomerCreditsViewModel,
+    customerId: String,
+    onDismiss: () -> Unit,
+) {
+    val enviando by viewModel.busyBalanceId.collectAsStateWithLifecycle()
+    val aviso by viewModel.avisoDeCanje.collectAsStateWithLifecycle()
     AvoqadoDialog(
         title = "Canjear crédito",
         description = if (item.unlimited) "Se registrará 1 uso del Ilimitado de ${item.productName}. Esta acción no se puede deshacer."
         else "Se descontará 1 de ${item.productName}. Esta acción no se puede deshacer.",
-        onDismiss = onDismiss,
-        actionButton = { PrimaryButton(text = "Canjear", onClick = onConfirm) },
-        content = {},
+        onDismiss = { if (enviando == null) onDismiss() },
+        actionButton = {
+            PrimaryButton(
+                text = "Canjear",
+                isLoading = enviando != null,
+                onClick = { viewModel.redeem(item.id, customerId, onHecho = onDismiss) },
+            )
+        },
+        content = {
+            // Mientras envía, el aviso anterior ya se leyó: el botón gira.
+            aviso?.takeIf { enviando == null }?.let {
+                Text(
+                    text = it.texto,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (it.esError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
     )
 }
 

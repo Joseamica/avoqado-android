@@ -56,6 +56,13 @@ fun CartCreditsCard(
     // créditos. Si el server dice que no, se cuenta abajo, en esta tarjeta.
     LaunchedEffect(customerId) { viewModel.load(customerId, background = true) }
 
+    // hz:73e6a32c:D687: la misma confirmación de la ficha. Con un Ilimitado el saldo no cambia al canjear, y un toque suelto
+    // registraba usos sin que nadie lo notara. Atada al cliente: si lo cambian, la confirmación del anterior se cierra.
+    // hz:16b4e757:D3: va ANTES de los `return`: la lista puede quedar vacía al releer (último crédito, sin red) y la duda se iba con ella.
+    porCanjear?.let { item ->
+        ConfirmarCanjeDialog(item = item, viewModel = viewModel, customerId = customerId, onDismiss = { porCanjear = null })
+    }
+
     val items = balances.flatMap { compra -> compra.itemBalances.map { compra to it } }
     if (!viewModel.puedeVerSaldo) {
         // hz:b81d3c03:D3: el puesto no puede verlas. Esconder la tarjeta diría que no tiene, y podría cobrarle otra vez.
@@ -134,7 +141,10 @@ fun CartCreditsCard(
                                 if (enabled) MaterialTheme.colorScheme.primary
                                 else MaterialTheme.colorScheme.surfaceVariant,
                             )
-                            .clickable(enabled = enabled) { porCanjear = item }
+                            .clickable(enabled = enabled) {
+                                viewModel.abrirCanje(item.id)
+                                porCanjear = item
+                            }
                             .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.xs),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -152,18 +162,5 @@ fun CartCreditsCard(
                 }
             }
         }
-    }
-
-    // hz:73e6a32c:D687: la misma confirmación de la ficha. Con un Ilimitado el saldo no cambia al canjear, y un toque suelto
-    // registraba usos sin que nadie lo notara. Atada al cliente: si lo cambian, la confirmación del anterior se cierra.
-    porCanjear?.let { item ->
-        ConfirmarCanjeDialog(
-            item = item,
-            onDismiss = { porCanjear = null },
-            onConfirm = {
-                viewModel.redeem(item.id, customerId)
-                porCanjear = null
-            },
-        )
     }
 }

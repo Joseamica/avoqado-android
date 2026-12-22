@@ -3,6 +3,7 @@ package com.avoqado.pos.customers.presentation
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPurchaseBalance
 import com.avoqado.pos.customers.data.DesenlaceDeEntrega
@@ -218,18 +219,47 @@ class CustomerCreditsViewModel @Inject constructor(
         }
     }
 
-    fun redeem(balanceId: String, customerId: String) {
+    /** hz:16b4e757:D3: lo que la ventana «Canjear crédito» dice del último intento. Null = nada que decir. */
+    private val _avisoDeCanje = MutableStateFlow<AvisoDeCanje?>(null)
+    val avisoDeCanje: StateFlow<AvisoDeCanje?> = _avisoDeCanje.asStateFlow()
+
+    /** Se abrió «Canjear crédito»: si el último canje de ese saldo sigue sin saberse, lo dice ANTES de tocar. */
+    fun abrirCanje(balanceId: String) {
+        _avisoDeCanje.value = CANJE_SIN_CONFIRMAR.takeIf { articlesRepository.canjeEnDuda(balanceId) }?.let { AvisoDeCanje(it) }
+    }
+
+    fun redeem(balanceId: String, customerId: String, onHecho: () -> Unit) {
         // hz:73e6a32c:D687: un doble toque llega dos veces antes de que el botón se apague; con un canje en vuelo el segundo no
         // registra otro uso (con un Ilimitado no se nota en la pantalla). Se marca ANTES de lanzar, como `sell`.
         if (_busyBalanceId.value != null) return
         _busyBalanceId.value = balanceId
         viewModelScope.launch {
-            val ok = articlesRepository.redeemCredit(balanceId)
-            _busyBalanceId.value = null
-            if (ok && customerId == clienteActual) load(customerId)
+            try {
+                val r = articlesRepository.redeemCredit(balanceId)
+                _avisoDeCanje.value = when (r) {
+                    ResultadoDeCanje.Hecho -> null
+                    ResultadoDeCanje.SinConfirmar -> AvisoDeCanje(CANJE_SIN_CONFIRMAR)
+                    ResultadoDeCanje.SinRed -> AvisoDeCanje(CANJE_SIN_RED)
+                    is ResultadoDeCanje.Error -> AvisoDeCanje(r.mensaje, esError = true)
+                }
+                // En la duda también se relee: si sí quedó, el saldo ya lo dice.
+                val pudoMoverse = r == ResultadoDeCanje.Hecho || r == ResultadoDeCanje.SinConfirmar
+                if (pudoMoverse && customerId == clienteActual) load(customerId)
+                if (r == ResultadoDeCanje.Hecho) onHecho()
+            } finally {
+                _busyBalanceId.value = null
+            }
         }
     }
 }
+
+/** hz:16b4e757:D3: [esError] sólo para un «no» del SERVIDOR; la falta de red y la duda van en gris. */
+data class AvisoDeCanje(val texto: String, val esError: Boolean = false)
+
+/** Vale al momento y al reabrir horas después: el toque TERMINA ese canje; el de hoy es otro y va aparte. */
+internal const val CANJE_SIN_CONFIRMAR =
+    "El último canje quedó sin confirmar. Toca «Canjear» para terminarlo: no se descuenta dos veces. Si va a usar otro, canjéalo después."
+internal const val CANJE_SIN_RED = "Sin conexión: para canjear necesitas internet."
 
 /**
  * hz:e681e423:D2: por qué la ficha no deja vender este paquete, o null si se puede. La cajera cobra ANTES de tocar «Ya cobré», y

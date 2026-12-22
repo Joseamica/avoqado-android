@@ -27,7 +27,11 @@ import javax.net.ssl.SSLPeerUnverifiedException
  * teclado del gerente: nadie la tocó, y su formulario pudo cerrarse. Si sigue en duda, [Desenlace.SinConfirmar] y la llave se queda
  * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también.
  */
-class EnvioConLlave(private val client: OkHttpClient) {
+class EnvioConLlave(
+    private val client: OkHttpClient,
+    /** Cuánto vale una llave en duda. Más de 10 min sólo si el SERVIDOR la guarda para siempre y la pantalla dice que hay una duda. */
+    private val vigenciaNanos: Long = VIGENCIA_NANOS,
+) {
     sealed interface Desenlace {
         /** El SERVIDOR contestó, y eso es lo que pasó. */
         data class Respondio(val codigo: Int, val cuerpo: String) : Desenlace
@@ -50,6 +54,11 @@ class EnvioConLlave(private val client: OkHttpClient) {
     /** Tope de la repetición sola: quien espera ya esperó una vez, no le cuesta otro plazo entero. */
     internal var plazoDeLaRepeticionMs = 10_000L
 
+    private fun vencio(intento: Intento) = reloj() - intento.desdeNanos >= vigenciaNanos
+
+    /** ¿Lo mismo ya se mandó y sigue sin una respuesta cierta? Mandarlo ahora termina ESE envío, no empieza otro. */
+    fun enDuda(url: String, json: String): Boolean = abiertos["$url\n$json"]?.let { !vencio(it) } ?: false
+
     /**
      * @param confirma ¿este cuerpo de un 2xx es el de NUESTRA ruta? Uno cortado o ajeno (la página de un WiFi con portal) no es un «sí».
      * @param cabeceras las de la petición (sello, PIN del gerente…). Un [SesionCambiada] se relanza: entró otra persona.
@@ -58,7 +67,7 @@ class EnvioConLlave(private val client: OkHttpClient) {
         val firma = "$url\n$json"
         val nuevo = Intento(UUID.randomUUID().toString(), reloj())
         // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
-        abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= VIGENCIA_NANOS }
+        abiertos.entries.removeAll { vencio(it.value) }
         val intento = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
         val peticion = Request.Builder().url(url).apply(cabeceras)
             .header("Idempotency-Key", intento.llave)
@@ -106,9 +115,10 @@ class EnvioConLlave(private val client: OkHttpClient) {
         return Desenlace.NuncaSalio
     }
 
-    private companion object {
-        const val ESPERA_MS = 1_000L
-        const val VIGENCIA_NANOS = 10 * 60_000_000_000L
+    companion object {
+        private const val ESPERA_MS = 1_000L
+        private const val VIGENCIA_NANOS = 10 * 60_000_000_000L
+        const val UN_DIA_NANOS = 24 * 60 * 60_000_000_000L
     }
 }
 

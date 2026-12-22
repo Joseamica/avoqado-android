@@ -72,6 +72,26 @@ class EnvioConLlaveTest {
         assertNotEquals(primera, llave())
     }
 
+    @Test fun `la duda se puede preguntar, y vence con su llave`() = runTest {
+        assertFalse(envio.enDuda(url, "{}"))
+        repeat(2) { server.enqueue(corte) }
+        post()
+        assertTrue(envio.enDuda(url, "{}"))
+        assertFalse("otro cuerpo es otro envío", envio.enDuda(url, "{\"a\":1}"))
+        ahora = 11 * 60_000_000_000L
+        assertFalse(envio.enDuda(url, "{}"))
+    }
+
+    @Test fun `con vigencia de un dia la llave sigue siendo la misma horas despues`() = runTest {
+        val largo = EnvioConLlave(cliente, EnvioConLlave.UN_DIA_NANOS).also { it.reloj = { ahora } }
+        repeat(4) { server.enqueue(corte) }
+        largo.post(url, "{}", confirma = { true })
+        ahora = TimeUnit.HOURS.toNanos(23)
+        assertTrue(largo.enDuda(url, "{}"))
+        largo.post(url, "{}", confirma = { true })
+        assertEquals(1, List(4) { llave() }.toSet().size)
+    }
+
     @Test fun `no conectar es que no salio, salvo que otro intento pudiera llegar`() {
         assertTrue(nuncaSalio(ConnectException()))
         assertTrue(nuncaSalio(ConnectException().apply { addSuppressed(EnviadoConAutorizacion) }))

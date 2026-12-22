@@ -1,11 +1,15 @@
 package com.avoqado.pos.customers
 
 import com.avoqado.pos.articles.data.ArticlesRepository
+import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.DesenlaceDeEntrega
 import com.avoqado.pos.customers.data.PendingGrant
 import com.avoqado.pos.customers.data.PendingGrantQueue
+import com.avoqado.pos.customers.presentation.AvisoDeCanje
+import com.avoqado.pos.customers.presentation.CANJE_SIN_CONFIRMAR
+import com.avoqado.pos.customers.presentation.CANJE_SIN_RED
 import com.avoqado.pos.customers.presentation.CustomerCreditsViewModel
 import io.mockk.coEvery
 import io.mockk.coVerify
@@ -52,6 +56,7 @@ class CustomerCreditsGrantTest {
         val roles: RoleManager = mockk()
         every { roles.canVenderPaquetes } returns true
         every { roles.canUsarPaquetes } returns true
+        every { roles.canVerSaldoDePaquetes } returns true
         every { roles.canReadCreditPacks } returns true
         every { repo.creditPacks } returns MutableStateFlow(emptyList())
         // hz:5fad4f26:D4: la ficha tira los paquetes de quien salió antes de leer la lista; aquí la sesión no cambia.
@@ -212,25 +217,80 @@ class CustomerCreditsGrantTest {
         // hz:73e6a32c:D687: con un Ilimitado la pantalla no cambia al canjear, así que el segundo toque no se nota y quedaban 2 usos.
         val repo: ArticlesRepository = mockk(relaxed = true)
         val queue: PendingGrantQueue = mockk(relaxed = true)
-        val enVuelo = CompletableDeferred<Boolean>()
+        val enVuelo = CompletableDeferred<ResultadoDeCanje>()
         coEvery { repo.redeemCredit("saldo-1") } coAnswers { enVuelo.await() }
 
         val vm = buildViewModel(repo, queue)
-        vm.redeem("saldo-1", "cli-1")
-        vm.redeem("saldo-1", "cli-1")   // mismo cuadro: el botón todavía no se apagó
+        vm.redeem("saldo-1", "cli-1") {}
+        vm.redeem("saldo-1", "cli-1") {}   // mismo cuadro: el botón todavía no se apagó
         advanceUntilIdle()
-        vm.redeem("saldo-1", "cli-1")   // con el primero esperando al servidor
+        vm.redeem("saldo-1", "cli-1") {}   // con el primero esperando al servidor
         assertEquals("saldo-1", vm.busyBalanceId.value)
-        enVuelo.complete(true)
+        enVuelo.complete(ResultadoDeCanje.Hecho)
         advanceUntilIdle()
 
         coVerify(exactly = 1) { repo.redeemCredit(any()) }
         assertNull(vm.busyBalanceId.value)
 
         // Terminado el primero, otro canje sí sale.
-        vm.redeem("saldo-1", "cli-1")
+        vm.redeem("saldo-1", "cli-1") {}
         advanceUntilIdle()
         coVerify(exactly = 2) { repo.redeemCredit(any()) }
+    }
+
+    // hz:16b4e757:D3: la ventana «Canjear crédito» dice cómo terminó. Antes se cerraba al tocar y una respuesta perdida no se veía.
+
+    private suspend fun kotlinx.coroutines.test.TestScope.alCanjear(r: ResultadoDeCanje): Triple<CustomerCreditsViewModel, ArticlesRepository, Int> {
+        val repo: ArticlesRepository = mockk(relaxed = true)
+        coEvery { repo.redeemCredit("saldo-1") } returns r
+        var cerradas = 0
+        val vm = buildViewModel(repo, mockk(relaxed = true))
+        vm.load("cli-1")
+        advanceUntilIdle()
+        vm.redeem("saldo-1", "cli-1") { cerradas++ }
+        advanceUntilIdle()
+        assertNull("el botón vuelve a servir", vm.busyBalanceId.value)
+        return Triple(vm, repo, cerradas)
+    }
+
+    @Test
+    fun `P1 canje hecho cierra la ventana y relee el saldo`() = runTest {
+        val (vm, repo, cerradas) = alCanjear(ResultadoDeCanje.Hecho)
+        assertEquals(1, cerradas)
+        assertNull(vm.avisoDeCanje.value)
+        coVerify(exactly = 2) { repo.fetchCustomerCredits("cli-1", any()) }
+    }
+
+    @Test
+    fun `P1 canje en duda no cierra la ventana, lo dice en gris y relee el saldo`() = runTest {
+        val (vm, repo, cerradas) = alCanjear(ResultadoDeCanje.SinConfirmar)
+        assertEquals(0, cerradas)
+        assertEquals(AvisoDeCanje(CANJE_SIN_CONFIRMAR), vm.avisoDeCanje.value)
+        coVerify(exactly = 2) { repo.fetchCustomerCredits("cli-1", any()) }
+    }
+
+    @Test
+    fun `P1 sin red lo dice en gris, y un no del SERVIDOR en rojo - ninguno cierra la ventana`() = runTest {
+        val (sinRed, repo, cerradas) = alCanjear(ResultadoDeCanje.SinRed)
+        assertEquals(0, cerradas)
+        assertEquals(AvisoDeCanje(CANJE_SIN_RED), sinRed.avisoDeCanje.value)
+        coVerify(exactly = 1) { repo.fetchCustomerCredits("cli-1", any()) }
+
+        val (rechazado, _, cerradasPorError) = alCanjear(ResultadoDeCanje.Error("Los créditos han expirado"))
+        assertEquals(0, cerradasPorError)
+        assertEquals(AvisoDeCanje("Los créditos han expirado", esError = true), rechazado.avisoDeCanje.value)
+    }
+
+    @Test
+    fun `P1 al reabrir con un canje sin confirmar lo dice antes de tocar, y con otro saldo no`() = runTest {
+        val repo: ArticlesRepository = mockk(relaxed = true)
+        every { repo.canjeEnDuda("saldo-1") } returns true
+        every { repo.canjeEnDuda("saldo-2") } returns false
+        val vm = buildViewModel(repo, mockk(relaxed = true))
+        vm.abrirCanje("saldo-1")
+        assertEquals(CANJE_SIN_CONFIRMAR, vm.avisoDeCanje.value?.texto)
+        vm.abrirCanje("saldo-2")
+        assertNull(vm.avisoDeCanje.value)
     }
 
     @Test
