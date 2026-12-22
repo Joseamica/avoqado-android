@@ -22,12 +22,11 @@ fun PuertaDeLaCajaUi(
         is HojaDeAbrirCaja.Estado.Pidiendo -> OpenDrawerSheet(
             onConfirm = onAbrir,
             onDismiss = { if (!estado.abriendo) onCerrar() },
+            antes = estado.antes,
+            revisando = estado.revisando,
             titulo = estado.titulo,
-            lineaAntesDeAbrir = estado.linea,
-            etiquetaDelCampo = estado.etiquetaDelFondo ?: "Monto inicial ($)",
             abriendo = estado.abriendo,
             error = estado.error,
-            revisando = estado.revisando,
         )
         is HojaDeAbrirCaja.Estado.Avisando -> AvoqadoDialog(
             title = estado.titulo,

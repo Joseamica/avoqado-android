@@ -14,6 +14,7 @@ import com.avoqado.pos.cashdrawer.data.RetiroTicketBuilder
 import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.cashdrawer.data.nombreDeLaSesion
 import com.avoqado.pos.cashdrawer.domain.AccesoAlRetiro
+import com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir
 import com.avoqado.pos.cashdrawer.domain.accesoAlRetiro
 import com.avoqado.pos.cashdrawer.data.CierreConFondo
 import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
@@ -518,6 +519,9 @@ class CashDrawerViewModel @Inject constructor(
     /** hz:bac4f430:D9: mientras la caja nueva no queda guardada en el aparato, la pantalla dice «Abriendo caja…» y no se abre otra. */
     private val _abriendoCaja = MutableStateFlow(false)
     val abriendoCaja: StateFlow<Boolean> = _abriendoCaja.asStateFlow()
+
+    /** Lo ya cobrado en efectivo con la caja cerrada, para «Abrir caja» (hz:nube0000:nadb8e1e). null = sin respuesta del SERVIDOR. */
+    suspend fun efectivoAntesDeAbrir(): EfectivoAntesDeAbrir? = repository.efectivoAntesDeAbrir(guardarFoto = false)
 
     fun openSession(startingAmountCents: Int) {
         if (!_abriendoCaja.compareAndSet(expect = false, update = true)) return
