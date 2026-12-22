@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.escritorio.Inyector
 import com.avoqado.pos.kds.data.KitchenPreparationRepository
 import com.avoqado.pos.kds.data.PreparationPeerPersistence
+import com.avoqado.pos.kds.data.recibosPorProducto
 import com.avoqado.pos.kds.domain.PreparationAction
 import com.avoqado.pos.kds.domain.PreparationCounts
 import com.avoqado.pos.kds.domain.PreparationLine
@@ -18,8 +19,10 @@ import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -66,6 +69,29 @@ class AvanceDeProductoNoCargadoRoomTest {
         assertEquals(1, persistencia.receive(libera))
         val vista = repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 1)))).single()
         assertEquals(PreparationCounts(PREPARING = 1), vista.preparation); assertEquals(2, vista.preparationRevision)
+    }
+
+    // Codex código r1 #1: con esto la pantalla contesta «lo estoy enseñando»; guardado en espera no es enseñado.
+    @Test fun `P1 un avance cuenta como aplicado hasta que esta en el producto`() = runBlocking {
+        prende(); persistencia.receive(empieza)
+        assertFalse(persistencia.aplicado(empieza), "ese producto ni siquiera está aquí")
+        repositorio.merge(VENUE, listOf(linea(PreparationCounts(HELD = 1))))
+        assertFalse(persistencia.aplicado(empieza), "le falta el anterior")
+        persistencia.receive(libera)
+        assertTrue(persistencia.aplicado(libera)); assertTrue(persistencia.aplicado(empieza))
+        // Uno urgente también sube la revisión del producto.
+        val urge = avance("u", PreparationAction.URGENT, 2, PreparationCounts(PREPARING = 1)).copy(version = 2)
+        assertFalse(persistencia.aplicado(urge)); persistencia.receive(urge); assertTrue(persistencia.aplicado(urge))
+    }
+
+    // Codex código r1 #6: en 12 horas se juntan miles de avances. Para armar o guardar UNA comanda sólo se leen los de su folio.
+    @Test fun `de los avances recibidos se leen solo los del folio que se pide`() = runBlocking {
+        prende(); persistencia.receive(libera)
+        persistencia.receive(libera.copy(deliveryId = "z:0", intentId = "z",
+            items = listOf(PreparationPeerItem("round:r2:s", "sync:r2:0", "s", 1, 0, PreparationCounts(HELD = 1)))))
+        assertEquals(2, dao.recibosPorProducto(VENUE).size)
+        assertEquals(listOf(libera), dao.recibosPorProducto(VENUE, folio = "round:r:s").values.single())
+        assertTrue(dao.recibosPorProducto(VENUE, folio = "round:r").isEmpty(), "el folio entero, no su principio")
     }
 
     @Test fun `ACTION despues de su ACKED se da por recibido y no lo regresa`() = runBlocking {

@@ -61,7 +61,7 @@ interface CachedPayloadDao {
     suspend fun preparationPaperPage(venueId: String, prefix: String, after: String): List<CachedPayloadEntity>
 
     @Query(PreparationCacheSql.RECEIPTS_SINCE)
-    suspend fun recibosDePreparacion(venueId: String, prefix: String, desde: Long): List<CachedPayloadEntity>
+    suspend fun recibosDePreparacion(venueId: String, prefix: String, desde: Long, contiene: String): List<CachedPayloadEntity>
 
     @Query(PreparationCacheSql.PURGE_RECEIPTS)
     suspend fun purgarRecibos(venueId: String, prefix: String, antesDe: Long): Int

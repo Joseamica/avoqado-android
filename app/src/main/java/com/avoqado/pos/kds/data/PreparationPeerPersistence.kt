@@ -6,18 +6,20 @@ import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.kds.domain.*
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
 
 /** hz:74e85c6b:D2: lo que una comanda vive en la pantalla (12 h); un avance más viejo ya no espera a su producto. */
-private const val VENTANA_DE_RECIBOS_MS = 12L * 60 * 60 * 1_000
+internal const val VENTANA_DE_RECIBOS_MS = 12L * 60 * 60 * 1_000
 
 internal fun prefijoDeRecibos(venueId: String) = "preparation:$venueId:receipt:"
 
 /**
- * hz:74e85c6b:D2: los avances de otros aparatos recibidos hace poco, por producto (`stableKey`). Uno ilegible se salta.
- * ponytail: se decodifican todos los de la ventana en una lectura; con miles por turno, un índice por producto.
+ * hz:74e85c6b:D2: los avances de otros aparatos recibidos hace poco, por producto (`stableKey`). Uno ilegible se salta. Con [folio], sólo los
+ * de esa comanda: poner al día una pantalla los pide comanda por comanda, y en una noche se juntan miles (Codex código r1 #6).
  */
-internal suspend fun CachedPayloadDao.recibosPorProducto(venueId: String, ahora: Long = System.currentTimeMillis()): Map<String, List<PreparationPeerProgress>> =
-    recibosDePreparacion(venueId, prefijoDeRecibos(venueId), ahora - VENTANA_DE_RECIBOS_MS)
+internal suspend fun CachedPayloadDao.recibosPorProducto(venueId: String, ahora: Long = System.currentTimeMillis(),
+    folio: String? = null): Map<String, List<PreparationPeerProgress>> =
+    recibosDePreparacion(venueId, prefijoDeRecibos(venueId), ahora - VENTANA_DE_RECIBOS_MS, folio?.let { "\"sourceKey\":" + JsonPrimitive(it) }.orEmpty())
         .mapNotNull { runCatching { PreparationPeerProtocol.json.decodeFromString<PreparationPeerProgress>(it.json) }.getOrNull() }
         .flatMap { recibo -> recibo.items.map { it.stableKey to recibo } }.groupBy({ it.first }, { it.second })
 
@@ -66,6 +68,19 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
             cache.upsertAll(cambiadas + CachedPayloadEntity(receiptKey, command.venueId,
                 json.encodeToString(PreparationPeerProgress.serializer(), command), ahora))
             cambiadas.size
+        }
+    }
+
+    /**
+     * hz:74e85c6b:D2 (Codex código r1 #1): ¿[command] ya está en TODOS sus productos? [receive] también guarda el que espera a su producto o a
+     * un avance anterior: ése está recibido, pero la cocina sigue viendo el producto como estaba.
+     */
+    suspend fun aplicado(command: PreparationPeerProgress): Boolean {
+        val filas = database.cachedPayloadDao().preparationSnapshots(command.venueId, command.items.map { "preparation:${command.venueId}:${it.stableKey}" })
+            .associateBy { it.cacheKey }
+        return command.items.all { item ->
+            val fila = filas["preparation:${command.venueId}:${item.stableKey}"] ?: return@all false
+            runCatching { json.decodeFromString<PreparationLocalLine>(fila.json).projected().preparationRevision > item.expectedRevision }.getOrDefault(false)
         }
     }
 }

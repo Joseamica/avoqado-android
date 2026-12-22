@@ -146,8 +146,8 @@ class PreparationDeliveryService @Inject constructor(
             check(!reprint || job.paper != null && !(job.paperState == "REVIEW" && job.urgencyNeedsScreen == true)) { "Este aviso no necesita otro ticket. Avisa a cocina y confirma." }
             check(!reprint || origin.status != SyncIntentEntity.STATUS_REJECTED && job.phase != "REJECTED") { "Esta acción no fue aceptada. Avisa a cocina." }
             check(current(v) && storage.userId == actor && PreparationAction.RELEASE.permissions.all { roles.hasVenuePermission(it) }) { "Cambió la sesión o tu acceso a la liberación" }
-            val resolved = if (reprint) job.copy(paperState = "QUEUED", manualPaper = true, resolvedByStaffId = actor, message = null)
-                else job.copy(paperState = "CONFIRMED", resolvedByStaffId = actor, message = null)
+            val resolved = if (reprint) job.copy(paperState = "QUEUED", manualPaper = true, resolvedByStaffId = actor, message = null, esperaPantalla = false)
+                else job.copy(paperState = "CONFIRMED", resolvedByStaffId = actor, message = null, esperaPantalla = false)
             save(row, resolved)
         } finally { mutex.unlock() }
         if (current(v)) wake(v)
@@ -194,8 +194,10 @@ class PreparationDeliveryService @Inject constructor(
                 }
             }, display = { command ->
                 val shown = display
-                if (shown.venueId == command.venueId && command.items.all { it.stableKey in shown.keys })
-                    command.items.mapNotNull { it.stationId }.toSet() else emptySet()
+                // hz:74e85c6b:D2 (Codex código r1 #1): con la tarjeta a la vista Y el avance ya puesto en ella.
+                val loEnsena = shown.venueId == command.venueId && command.items.all { it.stableKey in shown.keys } &&
+                    try { persistence.aplicado(command) } catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+                if (loEnsena) command.items.mapNotNull { it.stationId }.toSet() else emptySet()
             }, urgencyVersion = cap.urgencyVersion)
             receiverVenue = v
             receiverUrgencyVersion = cap.urgencyVersion
@@ -278,7 +280,8 @@ class PreparationDeliveryService @Inject constructor(
         if (job.phase == "REJECTED") job = job.copy(
             paperState = if (job.paperState == "QUEUED") "CANCELLED" else job.paperState,
             // Conjunto, punto 1: el texto del servidor ya trae su punto final («…Revisa su estado.»): sin «..».
-            message = "La preparación no fue aceptada: ${origin?.message?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() } ?: "revisa la cola"}. Avisa a cocina.")
+            message = "La preparación no fue aceptada: ${origin?.message?.trim()?.trimEnd('.')?.takeIf { it.isNotBlank() } ?: "revisa la cola"}. Avisa a cocina.",
+            esperaPantalla = false)
         save(row, job)
         val peers = transport.peers.value.filter { it.preparationVersion == 1 }.sortedBy { it.deviceId }
         val sends = job.commands.flatMap { command -> peers.filter { command.version == 1 || it.urgencyVersion == 1 }.map { command to it } }
@@ -291,8 +294,12 @@ class PreparationDeliveryService @Inject constructor(
                 if (!current(job.venueId)) return@withTimeoutOrNull
                 val key = "${peer.deviceId}|${command.deliveryId}"
                 job = job.copy(sendCursor = (index + 1).mod(sends.size))
-                if (job.receipts[key] == job.phase && (job.urgencyNeedsScreen != true && job.message != ReintentoDeComanda.CAUSA_SU_PANTALLA ||
-                        command.deliveryId in job.screenReceipts)) continue
+                val faltaQueLoEnsene = job.urgencyNeedsScreen == true ||
+                    job.esperaPantalla && job.paper?.planes.orEmpty().any { it.stationId == command.items.first().stationId }
+                if (job.receipts[key] == job.phase && (!faltaQueLoEnsene || command.deliveryId in job.screenReceipts)) continue
+                // hz:74e85c6b:D2 (Codex código r1 #2): ese aparato lo puede guardar y perderse su respuesta. Queda anotado ANTES de mandárselo:
+                // aunque se apague, después hay que decirle cómo acabó.
+                if (key !in job.receipts) { job = job.copy(receipts = job.receipts + (key to ENVIADO)); save(row, job) }
                 val wire = command.copy(phase = job.phase)
                 val ack = client.enviar(peer, json.encodeToString(PreparationPeerProgress.serializer(), wire))
                 if (PreparationPeerProtocol.acknowledged(ack, wire)) {
@@ -305,11 +312,15 @@ class PreparationDeliveryService @Inject constructor(
         if (!current(job.venueId)) return
         // hz:74e85c6b:D2: no había en qué imprimirla. Ya no queda nada por revisar si su pantalla la enseña o, de vuelta el internet, si el
         // SERVIDOR la tiene y esa estación es pantalla (la regla de D16): la cocina pudo terminarla antes de que se le volviera a mandar.
-        if (job.message == ReintentoDeComanda.CAUSA_SU_PANTALLA) {
-            val respaldo = job.paper?.config?.stations.orEmpty().filter { it.respaldoLocal }.map { it.id }
-            if (job.commands.all { it.deliveryId in job.screenReceipts } || job.phase == "ACKED" &&
-                pantallasDelServidor(job.paper?.planes.orEmpty().filter { it.stationId in respaldo }, respaldo))
-                job = job.copy(paperState = "DONE", message = null)
+        // Cuentan sólo las estaciones que no tuvieron en qué: la hoja de las demás ya salió (Codex código r1 #5).
+        if (job.esperaPantalla) {
+            val planes = job.paper?.planes.orEmpty()
+            val lasEnsenan = planes.isNotEmpty() && planes.all { plan ->
+                val suyos = job.commands.filter { it.items.first().stationId == plan.stationId }
+                suyos.isNotEmpty() && suyos.all { it.deliveryId in job.screenReceipts }
+            }
+            if (lasEnsenan || job.phase == "ACKED" && pantallasDelServidor(planes, planes.mapNotNull { it.stationId }))
+                job = job.copy(paperState = "DONE", message = null, esperaPantalla = false)
         }
         if (job.phase != "REJECTED" && job.paperState == "QUEUED" && job.paper != null) {
             // D16 (Codex r3 #3): se inscribe ANTES de releer el estado. Un ACK/REJECT que cae después de la relectura encuentra
@@ -357,16 +368,27 @@ class PreparationDeliveryService @Inject constructor(
                     val result = printer.reintentar(pending, maxIntentos = 1)
                     job = when (result) {
                         EstadoDeComanda.Salio -> job.copy(paperState = "DONE", message = null)
-                        // D16 (la regla de D6): el servidor ya la tiene, nada tronó y lo único sin papel son estaciones de
-                        // respaldo que el servidor confirma como pantalla ⇒ no hay nada que avisar ni que revisar.
-                        is EstadoDeComanda.NoSalio -> if (soloPantallas && acked && result.trabajo == null &&
-                            pantallasDelServidor(result.saltados, decision.respaldo)) job.copy(paperState = "DONE", message = null)
-                            else job.copy(paper = result.trabajo ?: pending, paperState = "FAILED", message = when {
-                                // hz:74e85c6b:D2: su estación no usa impresora: esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
-                                !job.manualPaper && job.urgencyNeedsScreen != true && result.trabajo == null && result.saltados.isNotEmpty() &&
-                                    result.saltados.all { it.stationId in decision.respaldo } -> ReintentoDeComanda.CAUSA_SU_PANTALLA
-                                else -> result.causa ?: "No salió el ticket de liberación. Avisa a cocina."
-                            })
+                        is EstadoDeComanda.NoSalio -> {
+                            // Nada tronó y lo que no salió es de estaciones «sólo pantalla» sin en qué imprimirlo. La hoja de las demás ya
+                            // salió: en el trabajo queda sólo lo que falta (hz:74e85c6b:D2, Codex código r1 #5).
+                            val faltaSuPantalla = !job.manualPaper && job.urgencyNeedsScreen != true && result.trabajo == null &&
+                                result.saltados.isNotEmpty() && result.saltados.all { it.stationId in decision.respaldo }
+                            val delServidor = faltaSuPantalla && pantallasDelServidor(result.saltados, decision.respaldo)
+                            when {
+                                // D16 (la regla de D6): el servidor ya la tiene y confirma que son pantallas ⇒ nada que avisar ni que revisar.
+                                delServidor && acked -> job.copy(paperState = "DONE", message = null)
+                                // Todavía no la tiene: se espera su «sí» igual que cuando era lo único que faltaba.
+                                delServidor && origin != null && esperaElSi(job) -> {
+                                    waitingNow = true
+                                    job.copy(paper = pending.copy(planes = result.saltados), paperState = "QUEUED")
+                                }
+                                else -> job.copy(paper = result.trabajo ?: pending.copy(planes = result.saltados.ifEmpty { pending.planes }),
+                                    paperState = "FAILED", esperaPantalla = faltaSuPantalla,
+                                    // Esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
+                                    message = if (faltaSuPantalla) ReintentoDeComanda.CAUSA_SU_PANTALLA
+                                        else result.causa ?: "No salió el ticket de liberación. Avisa a cocina.")
+                            }
+                        }
                         else -> job.copy(paperState = "UNCERTAIN", message = "Revisa si salió el ticket de liberación.")
                     }
                     save(row, job)
@@ -378,7 +400,9 @@ class PreparationDeliveryService @Inject constructor(
             job = if (displayed) job.copy(paperState = if (job.paper == null) "NONE" else "DONE", message = null)
                 else job.copy(paperState = "REVIEW", message = "Urgencia guardada. Ninguna pantalla compatible confirmó todos los productos; avisa a cocina.")
         }
-        val pendingReceipts = job.receipts.values.any { it != job.phase } ||
+        // Al que no contestó se le espera lo que vive una comanda en la pantalla: después, ese avance ya no se aplica allá.
+        val esperaRespuesta = System.currentTimeMillis() - job.createdAtMillis < VENTANA_DE_RECIBOS_MS
+        val pendingReceipts = job.receipts.values.any { it != job.phase && (it != ENVIADO || esperaRespuesta) } ||
             sends.any { (command, peer) -> job.receipts["${peer.deviceId}|${command.deliveryId}"] != job.phase }
         job = job.copy(done = job.phase != "ACTION" && !pendingReceipts && job.paperState in setOf("NONE", "DONE", "CANCELLED", "CONFIRMED"))
         save(row, job)
@@ -434,6 +458,8 @@ class PreparationDeliveryService @Inject constructor(
         const val TOPE_DE_LA_ESPERA_MS = com.avoqado.pos.tables.presentation.TableOrderViewModel.PRESUPUESTO_RONDA_MS
         /** D16 (Codex r3 #1): la liberación en cola cuyo intent desapareció sin haberse confirmado. Texto fijo. */
         const val AVISO_LIBERACION_SIN_CONFIRMAR = "No se pudo confirmar la liberación: avisa a cocina"
+        /** hz:74e85c6b:D2: en [PreparationDeliveryJob.receipts], el aparato al que se le mandó y no ha contestado. */
+        private const val ENVIADO = "ENVIADO"
         /** hz:74e85c6b:D2: 7 días, lo mismo que dura un intent ya confirmado en la cola. */
         private const val RECIBOS_VIEJOS_MS = 7L * 24 * 60 * 60 * 1_000
         /** Conjunto, punto 2: cuánto se queda un aviso publicado antes de quitarse solo (si nadie lo cambió). */

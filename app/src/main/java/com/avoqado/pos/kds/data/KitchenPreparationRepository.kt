@@ -383,7 +383,7 @@ class KitchenPreparationRepository @Inject constructor(
      */
     suspend fun paraPantalla(comanda: KdsComanda): ComandaTardia? {
         if (comanda.preparationVersion != 1) return ComandaTardia(comanda)
-        val recibos = cache.recibosPorProducto(comanda.venueId)
+        val recibos = cache.recibosPorProducto(comanda.venueId, folio = comanda.sourceKey)
         val (suyas, aceptados) = guardadas(comanda.venueId, comanda.items.mapNotNull { lineaDe(comanda, it) })
         val porReenviar = mutableListOf<Pair<Int, PreparationPeerProgress>>()
         val items = comanda.items.mapNotNull { item ->
@@ -417,7 +417,7 @@ class KitchenPreparationRepository @Inject constructor(
             val venueId = comanda.venueId
             val suyas = comanda.items.map { item -> requireNotNull(lineaDe(comanda, item)) { "La comanda necesita estados por producto" }.base }
             require(suyas.all { it.externalId != null && it.preparation.validFor(it.quantity) }) { "La comanda necesita identificadores y estados por producto" }
-            val recibos = cache.recibosPorProducto(venueId)
+            val recibos = cache.recibosPorProducto(venueId, folio = comanda.sourceKey)
             val (mias, _) = guardadas(venueId, suyas.map { PreparationLocalLine(it) })
             val lineas = suyas.map { suya ->
                 val mia = mias[suya.stableKey]

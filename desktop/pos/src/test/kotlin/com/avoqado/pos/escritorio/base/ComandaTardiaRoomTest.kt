@@ -1,16 +1,23 @@
 package com.avoqado.pos.escritorio.base
 
 import com.avoqado.escritorio.ActividadDeEscritorio
+import com.avoqado.pos.core.data.lan.EnrutadorLan
 import com.avoqado.pos.core.data.lan.KdsComanda
 import com.avoqado.pos.core.data.lan.KdsComandaItem
+import com.avoqado.pos.core.data.lan.LanPeer
+import com.avoqado.pos.core.data.lan.LineaAcotada
+import com.avoqado.pos.core.data.lan.TransporteLan
+import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.escritorio.Inyector
 import com.avoqado.pos.kds.data.KitchenPreparationRepository
+import com.avoqado.pos.kds.data.PreparationDeliveryService
 import com.avoqado.pos.kds.data.PreparationPeerPersistence
 import com.avoqado.pos.kds.domain.PreparationAction
 import com.avoqado.pos.kds.domain.PreparationCounts
+import com.avoqado.pos.kds.domain.PreparationDeliveryJob
 import com.avoqado.pos.kds.domain.PreparationEffect
 import com.avoqado.pos.kds.domain.PreparationLine
 import com.avoqado.pos.kds.domain.PreparationLocalLine
@@ -19,13 +26,21 @@ import com.avoqado.pos.kds.domain.PreparationPeerProgress
 import com.avoqado.pos.kds.domain.PreparationPeerProtocol
 import com.avoqado.pos.kds.domain.PreparationState
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
+import com.avoqado.pos.printing.routing.PrintConfig
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
+import kotlin.concurrent.thread
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -40,15 +55,14 @@ class ComandaTardiaRoomTest {
         val base: AvoqadoDatabase = inyector.getInstance(AvoqadoDatabase::class.java)
         val preparacion: KitchenPreparationRepository = inyector.getInstance(KitchenPreparationRepository::class.java)
         val dao = base.cachedPayloadDao()
+        fun <T> pieza(clase: Class<T>): T = inyector.getInstance(clase)
         private fun llave(linea: PreparationLine) = "preparation:$VENUE:${linea.stableKey}"
         suspend fun guarda(linea: PreparationLocalLine) = dao.upsert(CachedPayloadEntity(llave(linea.base), VENUE,
             PreparationPeerProtocol.json.encodeToString(PreparationLocalLine.serializer(), linea), System.currentTimeMillis()))
         suspend fun guardada(linea: PreparationLine): PreparationLocalLine? =
             dao.get(llave(linea))?.let { PreparationPeerProtocol.json.decodeFromString(PreparationLocalLine.serializer(), it.json) }
-        suspend fun recibe(avance: PreparationPeerProgress) {
-            dao.upsert(CachedPayloadEntity("preparation_capabilities:$VENUE", VENUE, """{"version":1,"enabled":true,"urgencyVersion":1}""", 1))
-            PreparationPeerPersistence(base).receive(avance)
-        }
+        suspend fun prende() = dao.upsert(CachedPayloadEntity("preparation_capabilities:$VENUE", VENUE, """{"version":1,"enabled":true,"urgencyVersion":1}""", 1))
+        suspend fun recibe(avance: PreparationPeerProgress) { prende(); PreparationPeerPersistence(base).receive(avance) }
         suspend fun contesta(intentId: String, estado: String) = base.syncIntentDao().insert(SyncIntentEntity(intentId, VENUE, "mesero", 1,
             "KDS_ITEM_PROGRESS", "{}", status = estado))
         fun cerrar() { runCatching { base.close() }; carpeta.toFile().deleteRecursively() }
@@ -207,6 +221,57 @@ class ComandaTardiaRoomTest {
         pantalla.preparacion.recibirDeLaCaja(viaja().comanda)
         assertTrue(pantalla.base.syncIntentDao().pendingFifo(VENUE).isEmpty())
         assertTrue(pantalla.dao.preparationDeliveries(VENUE, "preparation:$VENUE:delivery:").isEmpty())
+    }
+
+    // MARK: - Codex código r1 #2: la caja le habla a la pantalla por un socket de verdad y la respuesta se pierde
+
+    /** Guarda lo que llega y contesta por el ruteo real; con [contesta] apagado, la respuesta se pierde en el camino. */
+    private class PorElWifi(private val aparato: Aparato) : AutoCloseable {
+        @Volatile var contesta = true
+        private val servidor = ServerSocket(0, 50, InetAddress.getLoopbackAddress())
+        val peer = LanPeer("pantalla", "127.0.0.1", servidor.localPort, kdsStations = setOf("s"), preparationVersion = 1)
+        init {
+            thread(isDaemon = true) {
+                while (!servidor.isClosed) runCatching {
+                    servidor.accept().use { socket ->
+                        val linea = assertNotNull(LineaAcotada.leer(socket.getInputStream().buffered()))
+                        val respuesta = runBlocking { EnrutadorLan.responder(linea, VENUE, setOf("s"), hub = null, receptor = { true },
+                            preparation = { aparato.recibe(it); true }) }
+                        if (contesta) socket.getOutputStream().write((respuesta + "\n").toByteArray())
+                    }
+                }
+            }
+        }
+        override fun close() = servidor.close()
+    }
+
+    @Test fun `P1 la pantalla que recibio un avance y se apago se entera de que lo rechazaron`() = runBlocking {
+        val servicio = caja.pieza(PreparationDeliveryService::class.java); val transporte = caja.pieza(TransporteLan::class.java)
+        @Suppress("UNCHECKED_CAST")
+        val alcanzables = TransporteLan::class.java.getDeclaredField("_peers").apply { isAccessible = true }.get(transporte) as MutableStateFlow<List<LanPeer>>
+        caja.pieza(SecureStorage::class.java).apply { venueId = VENUE; userId = "mesero" }
+        caja.prende(); pantalla.guarda(linea(revision = 0, estado = dosRetenidos))
+        caja.dao.upsert(servicio.makeJob(VENUE, "mesero", "mio", listOf(linea(revision = 0, estado = dosRetenidos).base), PreparationAction.RELEASE, 1,
+            null, null, frozen = PrintConfig(), withPaper = false))
+        caja.contesta("mio", SyncIntentEntity.STATUS_PENDING)
+        suspend fun termino() = PreparationPeerProtocol.json.decodeFromString(PreparationDeliveryJob.serializer(),
+            assertNotNull(caja.dao.get("preparation:$VENUE:delivery:mio")).json).done
+        // Sin su reloj: aquí las vueltas se dan a mano.
+        servicio.useScopeForTest(CoroutineScope(Job().apply { cancel() })); servicio.start(VENUE)
+        PorElWifi(pantalla).use { wifi ->
+            wifi.contesta = false; alcanzables.value = listOf(wifi.peer)
+            servicio.pass(VENUE)
+            assertEquals(PreparationCounts(HELD = 1, PENDING = 1), seVe().preparation, "la cocina ya lo ve liberado")
+            // Se apaga (o se queda sin WiFi) y, al volver internet, el SERVIDOR lo rechaza.
+            alcanzables.value = emptyList()
+            caja.base.syncIntentDao().resolve("mio", SyncIntentEntity.STATUS_REJECTED, null, "Otro aparato cambió el producto", null)
+            servicio.pass(VENUE)
+            assertFalse(termino(), "falta decírselo a esa pantalla")
+            wifi.contesta = true; alcanzables.value = listOf(wifi.peer)
+            servicio.pass(VENUE)
+            assertEquals(dosRetenidos, seVe().preparation, "la cocina ya no lo prepara")
+            assertTrue(termino())
+        }
     }
 
     private companion object { const val VENUE = "v-tardia" }
