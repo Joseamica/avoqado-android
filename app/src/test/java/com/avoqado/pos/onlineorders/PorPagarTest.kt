@@ -734,16 +734,15 @@ class PorPagarBandejaTest {
         assertNotNull(textoDeVencimiento(folio("b", vence = "2026-11-06T18:30:00Z"), Instant.parse("2026-11-06T18:10:00Z"), false))
     }
 
-    /** hz:a5bfc2b4:D1: su salida ya dice para cuándo es, y puede ser de otro día: «Vence…» sólo entra en la última media hora. */
+    /** hz:a5bfc2b4:D1: su salida ya dice para cuándo es, y pueden faltar horas: «Vence en N min» sólo entra en la última media hora. */
     @Test
-    fun `P2 un folio con su salida a la vista no dice Vence si faltan mas de 30 min`() {
+    fun `P2 un folio con su salida a la vista no dice Vence en N min si faltan mas de 30`() {
         val ahora = Instant.parse("2026-11-06T18:00:00Z")
         val salida = SalidaDeClase(Instant.parse("2026-11-06T18:01:00Z"), "Yoga")
         fun deSalida(vence: String) = folio("s", vence = vence).copy(esDeSalida = true, salida = salida)
         assertNull(textoDeVencimiento(deSalida("2026-11-06T18:30:01Z"), ahora, sinConexion = false))
-        assertNull("sin red tampoco", textoDeVencimiento(deSalida("2026-11-06T18:30:01Z"), ahora, sinConexion = true))
+        assertTrue("sin red, la hora fija de hoy", textoDeVencimiento(deSalida("2026-11-06T18:30:01Z"), ahora, sinConexion = true)?.texto.orEmpty().startsWith("Vence a las "))
         assertEquals("Vence en 30 min", textoDeVencimiento(deSalida("2026-11-06T18:30:00Z"), ahora, sinConexion = false)!!.texto)
-        assertTrue(textoDeVencimiento(deSalida("2026-11-06T18:30:00Z"), ahora, sinConexion = true)!!.texto.startsWith("Vence a las "))
         assertTrue(textoDeVencimiento(deSalida("2026-11-06T17:59:00Z"), ahora, sinConexion = false)!!.texto.startsWith("Venció a las "))
         // Con la clase cancelada (es de salida, pero no dice de cuál) y en uno de siempre, como hoy.
         assertEquals("Vence en 31 min", textoDeVencimiento(folio("c", vence = "2026-11-06T18:31:00Z").copy(esDeSalida = true), ahora, false)!!.texto)

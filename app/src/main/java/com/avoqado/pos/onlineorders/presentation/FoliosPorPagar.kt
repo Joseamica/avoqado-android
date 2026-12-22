@@ -245,15 +245,15 @@ data class VencimientoFolio(val texto: String, val pronto: Boolean)
  * Con red «Vence en N min» (N redondeado hacia arriba: nunca promete de más); sin red la hora fija «Vence a las HH:MM», porque un
  * contador sin conexión miente. Ya vencido: «Venció a las HH:MM», sin cuenta ni color. `null` si el folio no trae vencimiento, o si
  * tiene abono (A5, Codex r1 #5): el SERVIDOR conserva vivo un folio con dinero; la tarjeta dice «Ya pagó $X de $Y» y «Falta $Z».
- * hz:a5bfc2b4:D1: tampoco en uno con su salida a la vista si faltan más de 30 min: puede ser de otro día, y su tarjeta ya dice para cuándo es.
+ * hz:a5bfc2b4:D1: con su salida a la vista pueden faltar horas, y la tarjeta ya dice para cuándo es: los minutos salen en la última media hora.
  */
 fun textoDeVencimiento(pedido: OnlineOrder, ahora: Instant, sinConexion: Boolean): VencimientoFolio? {
     if (hayAbono(pedido)) return null
     val vence = pedido.acceptDeadlineAt ?: return null
     if (!vence.isAfter(ahora)) return VencimientoFolio(TextosPedidosEnLinea.yaVencio(horaDelNegocio(vence)), pronto = false)
+    if (sinConexion) return VencimientoFolio(TextosPedidosEnLinea.venceALas(horaDelNegocio(vence)), pronto = false)
     val restante = Duration.between(ahora, vence)
     if (pedido.salida != null && restante > Duration.ofMinutes(30)) return null
-    if (sinConexion) return VencimientoFolio(TextosPedidosEnLinea.venceALas(horaDelNegocio(vence)), pronto = false)
     val minutos = restante.toMinutes() + if (restante.toMillis() % 60_000 > 0) 1 else 0
     return VencimientoFolio(TextosPedidosEnLinea.venceEn(minutos.toInt()), pronto = minutos <= 5)
 }
