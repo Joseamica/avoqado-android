@@ -131,9 +131,12 @@ class TableServiceRepository @Inject constructor(
     /** Ola 5/7: la cuenta tiene trabajo en la cola: su Anular / Unir va por la cola, detrás de él ([envioDe]). */
     private class PorLaCola : java.io.IOException("La cuenta tiene trabajo en la cola: va por la cola, detrás de él")
 
-    /** orderId real, o localOrderId si es una cuenta provisional ([esProvisional]). */
-    private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String) {
-        if (esProvisional(orderId)) {
+    /**
+     * orderId real, o localOrderId si es una cuenta provisional ([esProvisional]) o lo era al tocar: su apertura pudo confirmarse mientras
+     * el envío directo fallaba, y el id local en `orderId` no nombra ninguna cuenta del SERVIDOR (hz:a3cf9914:D15, Codex r1 #4).
+     */
+    private fun kotlinx.serialization.json.JsonObjectBuilder.putOrderRef(orderId: String, eraLocal: Boolean = false) {
+        if (eraLocal || esProvisional(orderId) || tableSession.current()?.localOrderId == orderId) {
             put("localOrderId", kotlinx.serialization.json.JsonPrimitive(orderId))
         } else {
             put("orderId", kotlinx.serialization.json.JsonPrimitive(orderId))
@@ -1154,12 +1157,29 @@ class TableServiceRepository @Inject constructor(
          */
         baseItemIds: List<String> = emptyList(),
     ): Result<Aplicado> {
+        // La barra de abajo cierra la mesa con el SERVIDOR colgado («atrás» no deja): el envío termina igual y, si falla, queda en la cola; al
+        // volver, otro toque no manda otro mientras el primero siga en el aire.
+        val gesto = Triple(venueId, orderId, discountId)
+        if (!descuentosEnElAire.add(gesto)) return Result.failure(IllegalStateException(com.avoqado.pos.tables.domain.DESCUENTO_EN_CAMINO))
+        return try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                mandarDescuento(venueId, orderId, discountId, pideAprobacion, motivo, baseItemIds)
+            }
+        } finally { descuentosEnElAire.remove(gesto) }
+    }
+
+    private val descuentosEnElAire = java.util.concurrent.ConcurrentHashMap.newKeySet<Triple<String, String, String>>()
+
+    private suspend fun mandarDescuento(venueId: String, orderId: String, discountId: String, pideAprobacion: Boolean,
+        motivo: com.avoqado.pos.pos.domain.MotivoElegido?, baseItemIds: List<String>): Result<Aplicado> {
         // hz:a3cf9914:D23: un gesto, una llave. Si ese descuento ya espera en la cola de esta cuenta, otro toque no crea otro; sin poder leer
         // la cola no se manda (podría ser el segundo).
         try {
             if (discountId in syncOutbox.descuentosEnLaCola(venueId, setOf(orderId)).values) return Result.success(Aplicado.AL_SINCRONIZAR)
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { return Result.failure(e) }
         val toque = java.util.UUID.randomUUID().toString()
+        val quien = tableSession.contextoActual()
+        val eraLocal = esProvisional(orderId) // al fallar ya pudo confirmarse, y el mesero pudo salir de la mesa
         val enLinea = runCatching {
             apiService.applyOrderDiscount(
                 venueId,
@@ -1169,8 +1189,10 @@ class TableServiceRepository @Inject constructor(
             )
             Aplicado.AHORA
         }
-        val resultado = if (pideAprobacion) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR, id = toque) {
-            putOrderRef(orderId)
+        // Si mientras tanto entró otra persona o cambió la sucursal, no se guarda: subiría a su nombre.
+        val sinCola = pideAprobacion || tableSession.contextoActual() != quien
+        val resultado = if (sinCola) enLinea else enLinea.orQueueOffline(venueId, "APPLY_DISCOUNT", Aplicado.AL_SINCRONIZAR, id = toque) {
+            putOrderRef(orderId, eraLocal)
             put("discountId", kotlinx.serialization.json.JsonPrimitive(discountId))
             // Viaja también VACÍA (con la cuenta sin leer, el SERVIDOR no regala lo que la caja no veía); con más del tope no viaja: la
             // rechazaría, y queda como antes.

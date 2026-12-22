@@ -60,7 +60,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -693,24 +692,28 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * hz:a3cf9914:D15: los descuentos de la lista que ESTA cuenta tiene en la cola (fila → descuento): su renglón dice «Se aplicará al
-     * sincronizar» y no se vuelve a tocar. Sale de la cola guardada, así que sigue ahí si se cerró la app.
+     * sincronizar» y no se vuelve a tocar. Sale de la cola guardada, así que sigue ahí si se cerró la app; null = todavía no se lee.
      */
-    private val _descuentosEnLaCola = MutableStateFlow<Map<String, String>>(emptyMap())
-    val descuentosEnLaCola: StateFlow<Map<String, String>> = _descuentosEnLaCola.asStateFlow()
+    private val _descuentosEnLaCola = MutableStateFlow<Map<String, String>?>(null)
+    val descuentosEnLaCola: StateFlow<Map<String, String>?> = _descuentosEnLaCola.asStateFlow()
     private var cuentaDeLosDescuentos: String? = null
+    /** Filas que ya no esperan (rechazadas, o confirmadas y con la cuenta ya releída): una lectura del disco que empezó antes no las revive. */
+    private var descuentosSueltos = emptySet<String>()
 
     /**
-     * Agrega lo que la cola guardada trae AHORA y devuelve esas filas; nunca suelta: entre el acuse y la relectura la pantalla todavía enseña
-     * la cuenta sin el descuento, y un toque más lo volvería a dar. Si la cola no se puede leer se queda lo que había (el envío la revisa otra vez).
+     * Agrega lo que trae la cola guardada; nunca suelta: entre el acuse y la relectura la pantalla todavía enseña la cuenta sin el descuento,
+     * y un toque más lo volvería a dar. Si la cola no se puede leer se queda lo que había (el envío la revisa otra vez).
      */
-    private suspend fun leerDescuentosEnLaCola(vId: String, s: TableSession.Active): Set<String>? {
+    private suspend fun leerDescuentosEnLaCola(vId: String, s: TableSession.Active) {
         val enLaCola = try { syncOutbox.descuentosEnLaCola(vId, idsEnLaCola(s)) }
-        catch (e: CancellationException) { throw e } catch (_: Exception) { return null }
-        if (tableSession.current()?.orderId != s.orderId) return null
-        val antes = _descuentosEnLaCola.value.takeIf { cuentaDeLosDescuentos in s.idsDeLaOrden }.orEmpty()
-        cuentaDeLosDescuentos = s.orderId
-        _descuentosEnLaCola.value = antes + enLaCola
-        return enLaCola.keys
+        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyMap() }
+        if (s.orderId in tableSession.current()?.idsDeLaOrden.orEmpty())
+            _descuentosEnLaCola.value = _descuentosEnLaCola.value.orEmpty() + (enLaCola - descuentosSueltos)
+    }
+
+    private fun soltarDescuentos(filas: Set<String>) {
+        descuentosSueltos += filas
+        _descuentosEnLaCola.value = _descuentosEnLaCola.value?.minus(filas)
     }
 
     /** Pendientes de sincronizar del outbox (badge global de la pantalla). */
@@ -730,7 +733,7 @@ class TableOrderViewModel @Inject constructor(
                 val vId = venueId ?: return@collect
                 val session = tableSession.current() ?: return@collect
                 ponerAlDiaElAvisoDeLaCola() // hz:d8f737a3:D1: un rechazo puede llegar sin resultado
-                if (ack.status == "REJECTED") _descuentosEnLaCola.value -= ack.id // se puede volver a dar
+                if (ack.status == "REJECTED") soltarDescuentos(setOf(ack.id)) // se puede volver a dar
                 val result = ack.result ?: return@collect
                 val ackOrder = result["orderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 val localRef = result["localOrderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -1094,6 +1097,9 @@ class TableOrderViewModel @Inject constructor(
         // Un GET nuevo todavía no acredita el cargo anterior, incluso si falla la lectura o el disco.
         tableSession.start(session.copy(serviceChargeCents = 0))
         venueId?.let { restoreDraft(it, session) }
+        if (cuentaDeLosDescuentos !in session.idsDeLaOrden) _descuentosEnLaCola.value = null // los de otra cuenta no dicen nada de ésta
+        cuentaDeLosDescuentos = session.orderId
+        venueId?.let { v -> val s = session; viewModelScope.launch { leerDescuentosEnLaCola(v, s) } } // en paralelo: la cuenta no espera al disco
         if (draftRecoveryFailed) { _chequeAlDia.value = false; _isLoadingCheck.value = false; return }
         session = tableSession.current() ?: return
         // Sesión provisional (mesa abierta offline): la orden aún no existe en
@@ -1102,7 +1108,6 @@ class TableOrderViewModel @Inject constructor(
         if (session.isProvisional) {
             _chequeAlDia.value = false
             viewModelScope.launch { saldoSinRedDeDisco(); leerTrabajo(session) }
-            venueId?.let { v -> viewModelScope.launch { leerDescuentosEnLaCola(v, session) } }
             _check.value = null
             _isLoadingCheck.value = false
             return
@@ -1112,8 +1117,6 @@ class TableOrderViewModel @Inject constructor(
             // Codex r5: lecturas encimadas (una conexión que va y viene) no renuevan la espera: cuenta desde que empezó a cargar.
             if (!_isLoadingCheck.value) lecturaEnVueloDesdeMs = relojMs()
             _isLoadingCheck.value = true
-            // Arranca antes del GET y en paralelo: la cuenta no espera al disco.
-            val esperabanAlPedir = async(start = CoroutineStart.UNDISPATCHED) { leerDescuentosEnLaCola(vId, session) }
             // D45: cómo estaban los cobros de la cuenta en la cola de COBROS al pedirla; si cambian después, esta lectura no sirve para cobrar.
             val firmaAlLeer = cobrosEnColaDeCobros(session)?.second
             // D5 · B2b: con el piloto, la lectura se registra antes del GET (sin cobro abierto) y puede volverse foto limpia.
@@ -1140,11 +1143,7 @@ class TableOrderViewModel @Inject constructor(
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
-                    // Lo que al PEDIR la cuenta ya no estaba en la cola viene en esta lectura: se suelta. Lo que subió después, con la suya.
-                    launch {
-                        val esperan = esperabanAlPedir.await() ?: return@launch
-                        if (generation == checkLoadGeneration) _descuentosEnLaCola.value = _descuentosEnLaCola.value.filterKeys { it in esperan }
-                    }
+                    soltarDescuentos(confirmadasAlPedir) // ya vienen en esta lectura; lo que se confirme después, con la suya
                     if (pedido != null) tomarFoto(vId, session, detail, pedido) {
                         tableSession.contextoActual() == contextoDeSesion && generation == checkLoadGeneration && generacionAlSalir == generacion &&
                             venueId == vId && tableSession.current()?.orderId == session.orderId
@@ -1166,7 +1165,6 @@ class TableOrderViewModel @Inject constructor(
                     }
                 },
             ) } finally { pedido?.let { fotos?.terminarLectura(it.lectura) } }
-            if (!_chequeAlDia.value) esperabanAlPedir.join() // sin internet el botón se suelta en seguida: que ya diga «Se aplicará al sincronizar»
             // D5 · B2b: sin la cuenta al día, la pantalla dice el saldo con el que se cobraría sin internet.
             if (generation == checkLoadGeneration && !_chequeAlDia.value) refrescarSaldoSinRed()
             if (generation != checkLoadGeneration) return@launch
@@ -2311,7 +2309,12 @@ class TableOrderViewModel @Inject constructor(
     val motivosDeDescuento: com.avoqado.pos.pos.domain.MotivosDeDescuento
         get() = com.avoqado.pos.pos.domain.MotivosDeDescuento(secureStorage.discountReasonRequired, secureStorage.discountReasons)
 
-    fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
+    /** hz:a3cf9914:D15: los renglones que se ven AHORA: lo que una cortesía dada sin internet puede regalar. */
+    fun renglonesALaVista(): List<String> = splittableItems.value.map { it.id }
+
+    fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
+        /** Los que se veían al TOCAR: con «Pedir motivo», los de antes del diálogo. */
+        loQueVe: List<String> = renglonesALaVista()) {
         // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
         // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.
         if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }
@@ -2330,13 +2333,14 @@ class TableOrderViewModel @Inject constructor(
             return
         }
         val sinCola = pideAprobacion || conGerente
-        val loQueVe = splittableItems.value.map { it.id } // hz:a3cf9914:D15: lo que se ve al TOCAR, no lo que llegue mientras contesta
         // hz:39c8d06e:D2: un toque, un envío, y «Aplicando…» mientras el SERVIDOR contesta (colgado, tarda más de un minuto en rendirse).
         unSoloEnvio(discountId) {
             mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo, loQueVe) }}.fold(
                 onSuccess = { aplicado ->
                     avisarAplicado(aplicado, "Descuento aplicado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+                    // «Aplicando…» no se suelta hasta que su renglón ya diga que espera.
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR) tableSession.current()?.let { leerDescuentosEnLaCola(vId, it) }
                 },
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)

@@ -8,6 +8,9 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -27,12 +30,13 @@ import org.junit.Test
  * - Viaja con la MISMA llave que llevó su POST: si el POST sí entró y se perdió la respuesta, el reenvío no la da otra vez.
  * - Mientras espera en la cola, otro toque no manda ni encola otra.
  */
+@OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
 class CortesiaEncoladaConSusRenglonesTest {
     private val venue = "venue-d15"
     private val aparato = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d"
 
     private class Mundo(val repo: TableServiceRepository, val api: ApiService, val outbox: SyncOutbox,
-        val encolados: MutableList<Triple<String, JsonObject, String>>, val cuerpos: MutableList<ApplyOrderDiscountRequest>)
+        val encolados: MutableList<Triple<String, JsonObject, String>>, val cuerpos: MutableList<ApplyOrderDiscountRequest>, val sesion: TableSession)
 
     /** La cola de verdad recuerda lo encolado: `descuentosEnLaCola` lo contesta como el disco. */
     private fun mundo(deviceId: String = aparato): Mundo {
@@ -41,18 +45,19 @@ class CortesiaEncoladaConSusRenglonesTest {
         val outbox = mockk<SyncOutbox>()
         every { outbox.deviceId } returns deviceId
         coEvery { outbox.descuentosEnLaCola(venue, any()) } answers {
-            encolados.filter { it.second["orderId"]!!.jsonPrimitive.content in secondArg<Set<String>>() }
+            encolados.filter { (it.second["orderId"] ?: it.second["localOrderId"])!!.jsonPrimitive.content in secondArg<Set<String>>() }
                 .associate { it.third to it.second["discountId"]!!.jsonPrimitive.content }
         }
         coEvery { outbox.enqueue(venue, any(), any(), any()) } answers {
             encolados += Triple(secondArg(), thirdArg(), arg(3))
             arg(3)
         }
+        val sesion = TableSession()
         val repo = TableServiceRepository(
-            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, TableSession(), mockk(relaxed = true), mockk(relaxed = true),
+            api, PayloadCache(mockk<CachedPayloadDao>(relaxed = true)), outbox, sesion, mockk(relaxed = true), mockk(relaxed = true),
             coloresDeMesaEnMemoria(),
         )
-        return Mundo(repo, api, outbox, encolados, mutableListOf())
+        return Mundo(repo, api, outbox, encolados, mutableListOf(), sesion)
     }
 
     private fun Mundo.falla(e: Throwable) = coEvery { api.applyOrderDiscount(any(), any(), capture(cuerpos)) } throws e
@@ -119,6 +124,44 @@ class CortesiaEncoladaConSusRenglonesTest {
         coEvery { m.api.applyOrderDiscount(venue, "orden-1", capture(m.cuerpos)) } returns SimpleSuccessResponse(success = true)
         repeat(2) { m.repo.applyOrderDiscount(venue, "orden-1", "cortesia-1") }
         assertNotEquals(m.cuerpos[0].httpOperation!!.id, m.cuerpos[1].httpOperation!!.id)
+    }
+
+    // Codex r1 #4: la mesa se abrió sin internet y su apertura se confirmó con este POST en el aire.
+    @Test fun `la mesa se confirma mientras el POST falla - la cola lleva el id local en su campo, no como si fuera el del SERVIDOR`() = runTest {
+        val m = mundo()
+        m.sesion.start(TableSession.Active("t1", "5", "Patio", "L-1", null, 1, 0, TableSession.Mode.ORDERING, isProvisional = true, localOrderId = "L-1"))
+        coEvery { m.api.applyOrderDiscount(venue, "L-1", any()) } coAnswers {
+            m.sesion.promoteProvisional("L-1", "o-real", "ORD-1", 2)
+            throw java.net.SocketTimeoutException("sin respuesta")
+        }
+        m.repo.applyOrderDiscount(venue, "L-1", "cortesia-1")
+        val payload = m.encolados.single().second
+        assertEquals("L-1", payload["localOrderId"]?.jsonPrimitive?.content)
+        assertNull(payload["orderId"])
+    }
+
+    @Test fun `el mesero sale de la mesa con el SERVIDOR colgado - se guarda igual, y al volver otro toque no manda otra`() = runTest {
+        val m = mundo()
+        val colgado = kotlinx.coroutines.CompletableDeferred<Unit>()
+        coEvery { m.api.applyOrderDiscount(venue, "orden-1", capture(m.cuerpos)) } coAnswers { colgado.await(); throw java.net.SocketTimeoutException("sin respuesta") }
+        val pantalla = launch { m.repo.applyOrderDiscount(venue, "orden-1", "cortesia-1") }
+        runCurrent()
+        pantalla.cancel() // «Volver al plano»
+        assertTrue("al volver, con el primero en el aire", m.repo.applyOrderDiscount(venue, "orden-1", "cortesia-1").isFailure)
+        colgado.complete(Unit); advanceUntilIdle()
+        assertEquals(m.cuerpos.single().httpOperation!!.id, m.encolados.single().third)
+        assertEquals("ya en la cola", Aplicado.AL_SINCRONIZAR, m.repo.applyOrderDiscount(venue, "orden-1", "cortesia-1").getOrThrow())
+        assertEquals("un POST", 1, m.cuerpos.size)
+    }
+
+    @Test fun `entra otra persona con el POST en el aire - no se guarda a su nombre`() = runTest {
+        val m = mundo()
+        m.sesion.sincronizarContexto("ana", venue)
+        coEvery { m.api.applyOrderDiscount(venue, "orden-1", any()) } coAnswers {
+            m.sesion.sincronizarContexto("beto", venue); throw java.net.SocketTimeoutException("sin respuesta")
+        }
+        assertTrue(m.repo.applyOrderDiscount(venue, "orden-1", "cortesia-1").isFailure)
+        assertTrue(m.encolados.isEmpty())
     }
 
     @Test fun `si la cola no se puede leer no se manda nada - podria ser la segunda`() = runTest {

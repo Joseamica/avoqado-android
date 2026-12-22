@@ -3382,7 +3382,8 @@ private fun DescuentosDeLaCuenta(
     alCerrar: () -> Unit,
 ) {
     // f998c8: el descuento de la mesa que espera su motivo (id y si pide aprobación).
-    var descuentoDeMesaEsperandoMotivo by remember { mutableStateOf<Pair<String, Boolean>?>(null) }
+    // hz:a3cf9914:D15: y los renglones que se veían al TOCAR «Aplicar»: detrás del diálogo la cuenta se sigue refrescando.
+    var descuentoDeMesaEsperandoMotivo by remember { mutableStateOf<Triple<String, Boolean, List<String>>?>(null) }
     // 7133e3: el descuento manual de la mesa que espera su motivo.
     var descuentoManualEsperandoMotivo by remember { mutableStateOf<DescuentoManualPendiente?>(null) }
     run {
@@ -3395,7 +3396,7 @@ private fun DescuentosDeLaCuenta(
         val descuentosEnLaCola by viewModel.descuentosEnLaCola.collectAsState()
         OrderDiscountsDialog(
             enCurso = botonEnCurso,
-            enLaCola = descuentosEnLaCola.values.toSet(),
+            enLaCola = descuentosEnLaCola?.values?.toSet(),
             quitados = botonesQuitados,
             // hz:3f9045b4:D2: los de cupón no se ofrecen (el SERVIDOR también los rechaza por su id en línea).
             available = allDiscounts.filter { it.scope == "ORDER" && it.seOfreceEnCaja },
@@ -3404,7 +3405,7 @@ private fun DescuentosDeLaCuenta(
             // f998c8: con «Pedir motivo», primero el motivo (sirve sin red: la lista está guardada en el aparato).
             onApply = { id ->
                 val pide = allDiscounts.firstOrNull { it.id == id }?.pideAprobacion == true
-                if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = id to pide
+                if (viewModel.motivosDeDescuento.sePide) descuentoDeMesaEsperandoMotivo = Triple(id, pide, viewModel.renglonesALaVista())
                 else viewModel.applyDiscount(id, pideAprobacion = pide)
             },
             onRemove = { id -> viewModel.removeDiscount(id) },
@@ -3432,7 +3433,7 @@ private fun DescuentosDeLaCuenta(
             onCancelar = { descuentoManualEsperandoMotivo = null },
         )
     }
-    descuentoDeMesaEsperandoMotivo?.let { (id, pide) ->
+    descuentoDeMesaEsperandoMotivo?.let { (id, pide, vistos) ->
         val allDiscounts by catalogViewModel.discountsRepository.discounts.collectAsState()
         com.avoqado.pos.pos.presentation.components.DialogoMotivoDeDescuento(
             motivos = viewModel.motivosDeDescuento.lista,
@@ -3440,7 +3441,7 @@ private fun DescuentosDeLaCuenta(
             detalle = listOfNotNull(allDiscounts.firstOrNull { it.id == id }?.name),
             textoConfirmar = "Aplicar descuento",
             onConfirmar = { motivo ->
-                viewModel.applyDiscount(id, pideAprobacion = pide, motivo = motivo)
+                viewModel.applyDiscount(id, pideAprobacion = pide, motivo = motivo, loQueVe = vistos)
                 descuentoDeMesaEsperandoMotivo = null
             },
             onCancelar = { descuentoDeMesaEsperandoMotivo = null },
@@ -3458,8 +3459,8 @@ private fun OrderDiscountsDialog(
     available: List<com.avoqado.pos.pos.data.model.Discount>,
     applied: List<com.avoqado.pos.tables.data.AppliedOrderDiscount>,
     enCurso: String?,
-    /** hz:a3cf9914:D15: los que ya se dieron sin internet y esperan en la cola: se dice y no se vuelven a tocar. */
-    enLaCola: Set<String>,
+    /** hz:a3cf9914:D15: los que ya se dieron sin internet y esperan en la cola: se dice y no se vuelven a tocar (null = sin leerla todavía). */
+    enLaCola: Set<String>?,
     quitados: Set<String>,
     onApply: (String) -> Unit,
     onRemove: (String) -> Unit,
@@ -3594,8 +3595,7 @@ private fun OrderDiscountsDialog(
                     )
                 }
                 disponibles.forEach { d ->
-                    val espera = d.id in enLaCola
-                    val libre = !aplicandoCupon && enCurso == null && !espera
+                    val (texto, libre) = com.avoqado.pos.tables.domain.botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -3621,11 +3621,7 @@ private fun OrderDiscountsDialog(
                             }
                         }
                         Text(
-                            when {
-                                espera -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
-                                enCurso == d.id -> "Aplicando…"
-                                else -> "Aplicar"
-                            },
+                            texto,
                             color = if (libre) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }

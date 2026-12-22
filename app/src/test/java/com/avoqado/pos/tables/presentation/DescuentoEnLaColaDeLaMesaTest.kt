@@ -17,6 +17,7 @@ import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR
+import com.avoqado.pos.tables.domain.botonDelDescuento
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
@@ -90,7 +91,7 @@ class DescuentoEnLaColaDeLaMesaTest {
     }
 
     private fun acuse(id: String, estado: String, result: JsonObject? = buildJsonObject { put("orderId", "o1") }) = SyncAck(id, estado, result = result)
-    private fun TableOrderViewModel.enCola() = descuentosEnLaCola.value.values.toList()
+    private fun TableOrderViewModel.enCola() = descuentosEnLaCola.value?.values.orEmpty().toList()
     private fun prueba(vm: () -> TableOrderViewModel, cuerpo: suspend TestScope.(TableOrderViewModel) -> Unit) = runTest {
         val s = vm()
         try { cuerpo(s) } finally { s.viewModelScope.cancel() }
@@ -184,12 +185,88 @@ class DescuentoEnLaColaDeLaMesaTest {
         assertEquals(emptyList<String>(), s.enCola())
     }
 
-    @Test fun `la hoja de Descuentos lo dice y no deja tocarlo`() {
+    /** El disco contesta cuando la prueba quiere, con lo que traía al EMPEZAR a leer. */
+    private fun discoLento(): CompletableDeferred<Unit> = CompletableDeferred<Unit>().also { disco ->
+        coEvery { outbox.descuentosEnLaCola("v1", any()) } coAnswers {
+            val leido = cola.filterValues { it.first in secondArg<Set<String>>() }.mapValues { it.value.second }
+            disco.await(); leido
+        }
+    }
+
+    // Codex r1 #2: la lectura vieja del disco volvía a poner lo que el SERVIDOR ya había rechazado, y el renglón se quedaba trabado.
+    @Test fun `el rechazo llega con una lectura del disco en camino - no revive`() = prueba(::vm) { s ->
+        cola["i1"] = "o1" to "casa"
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("r1"))
+        val disco = discoLento()
+        s.loadCheck(); runCurrent()
+        cola.remove("i1"); acks.emit(acuse("i1", "REJECTED", result = null)); runCurrent()
+        disco.complete(Unit); advanceUntilIdle()
+        assertEquals(emptyList<String>(), s.enCola())
+    }
+
+    @Test fun `el acuse llega con una lectura del disco en camino - espera la relectura y se suelta`() = prueba(::vm) { s ->
+        cola["i1"] = "o1" to "casa"
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("r1"))
+        val disco = discoLento()
+        s.loadCheck(); runCurrent()
+        cola.remove("i1"); acks.emit(acuse("i1", "ACKED")); runCurrent()
+        disco.complete(Unit); advanceUntilIdle()
+        assertEquals(emptyList<String>(), s.enCola())
+    }
+
+    // Codex r1 #3: en una mesa abierta sin internet «Aplicando…» se soltaba antes de leer la cola.
+    @Test fun `mesa abierta sin internet con el disco lento - Aplicando no se suelta antes`() = prueba({ vm(provisional = true, orden = "L-1") }) { s ->
+        sinInternet(); s.loadCheck(); advanceUntilIdle()
+        val disco = discoLento()
+        s.applyDiscount("casa"); runCurrent()
+        assertEquals("casa", s.botonEnCurso.value)
+        disco.complete(Unit); advanceUntilIdle()
+        assertEquals(null, s.botonEnCurso.value); assertEquals(listOf("casa"), s.enCola())
+    }
+
+    @Test fun `al abrir la mesa, mientras no se lee la cola no se puede tocar ninguno`() = prueba(::vm) { s ->
+        cola["i1"] = "o1" to "casa"
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("r1"))
+        val disco = discoLento()
+        s.loadCheck(); runCurrent()
+        assertEquals("la cuenta ya se ve; la cola, todavía no", null, s.descuentosEnLaCola.value)
+        disco.complete(Unit); advanceUntilIdle()
+        assertEquals(listOf("casa"), s.enCola())
+    }
+
+    @Test fun `la cola no se puede leer - no traba la hoja, el envio la revisa otra vez`() = prueba(::vm) { s ->
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("r1"))
+        coEvery { outbox.descuentosEnLaCola("v1", any()) } throws IOException("disco")
+        s.loadCheck(); advanceUntilIdle()
+        assertEquals(emptyMap<String, String>(), s.descuentosEnLaCola.value)
+    }
+
+    // Codex r1 #1: con «Pedir motivo», otra caja agregó un producto mientras el MESERO elegía el motivo.
+    @Test fun `con motivo viajan los renglones del primer toque, no los que llegaron detras del dialogo`() = prueba(::vm) { s ->
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua", "tacos"))
+        val vistos = mutableListOf<List<String>>()
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), capture(vistos)) } returns Result.success(Aplicado.AL_SINCRONIZAR)
+        s.loadCheck(); advanceUntilIdle()
+        val alTocar = s.renglonesALaVista()
+        coEvery { repository.getOrderDetail(any(), any()) } returns Result.success(detalle("agua", "tacos", "de-otra-caja"))
+        s.loadCheck(); advanceUntilIdle()
+        s.applyDiscount("casa", loQueVe = alTocar); advanceUntilIdle()
+        assertEquals(listOf(listOf("agua", "tacos")), vistos)
+    }
+
+    @Test fun `el boton dice que espera y no deja tocarlo, los demas si`() {
+        assertEquals(SE_APLICARA_AL_SINCRONIZAR to false, botonDelDescuento("casa", setOf("casa"), null, false))
+        assertEquals("Aplicar" to true, botonDelDescuento("d10", setOf("casa"), null, false))
+        assertEquals("Aplicando…" to false, botonDelDescuento("casa", emptySet(), "casa", false))
+        assertEquals("Aplicar" to false, botonDelDescuento("d10", emptySet(), "casa", false))
+        assertEquals("sin leer la cola todavía", "Aplicar" to false, botonDelDescuento("casa", null, null, false))
+        assertEquals("validando un cupón", "Aplicar" to false, botonDelDescuento("casa", emptySet(), null, true))
+    }
+
+    @Test fun `la hoja usa ese boton y guarda los renglones al tocar, antes del motivo`() {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt").readText()
-        assertTrue(pantalla.contains("enLaCola = descuentosEnLaCola.values.toSet(),"))
-        val desde = pantalla.indexOf("private fun OrderDiscountsDialog(")
-        val hoja = pantalla.substring(desde, pantalla.indexOf("// MARK: - Fusionar cuentas", desde))
-        assertTrue(hoja.contains("val libre = !aplicandoCupon && enCurso == null && !espera"))
-        assertTrue(hoja.contains("espera -> com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR"))
+        assertTrue(pantalla.contains("botonDelDescuento(d.id, enLaCola, enCurso, aplicandoCupon)"))
+        assertTrue(pantalla.contains("descuentoDeMesaEsperandoMotivo = Triple(id, pide, viewModel.renglonesALaVista())"))
+        assertTrue(pantalla.contains("viewModel.applyDiscount(id, pideAprobacion = pide, motivo = motivo, loQueVe = vistos)"))
     }
 }
