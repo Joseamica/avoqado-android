@@ -227,12 +227,41 @@ class CobroDeCuentaViewModel @Inject constructor(
     var dineroConocido: com.avoqado.pos.payment.domain.DineroConocido = com.avoqado.pos.payment.domain.DineroConocido.NADA
         private set
 
-    /** La cuenta del «Cobrar $X» que abrió el cobro. Aquí y no en la pantalla: sobrevive a girar la tablet, no a que maten la app. */
-    internal var cobroTocado: Pair<com.avoqado.pos.tables.data.OrderDetail, com.avoqado.pos.payment.domain.DineroConocido>? = null
+    /**
+     * El cobro abierto: la cuenta que se leyó en el toque de «Cobrar $X», la foto de su dinero (D13) y si va sólo con conexión (D39 r10).
+     * Vive aquí y es la única que dice si hay un cobro abierto: ninguna consulta posterior lo quita ni le cambia el importe, girar la
+     * tablet lo conserva y, si el sistema mata la app, se vuelve a la ventana con lo que falta hoy (Codex botones r1–r4).
+     */
+    internal data class CobroAbierto(val cuenta: com.avoqado.pos.tables.data.OrderDetail,
+        val dinero: com.avoqado.pos.payment.domain.DineroConocido, val soloConConexion: Boolean)
+    private val cobro = MutableStateFlow<CobroAbierto?>(null)
+    internal val cobroAbierto: StateFlow<CobroAbierto?> = cobro.asStateFlow()
+    internal fun cerrarCobro() { cobro.value = null }
+    private val tocando = MutableStateFlow(false)
+    /** Se está leyendo la cuenta por un toque de «Cobrar»: otro toque no cuenta y ninguna relectura automática le quita su turno. */
+    val abriendoCobro: StateFlow<Boolean> = tocando.asStateFlow()
 
-    /** La cuenta recién leída con la foto de su dinero (D13), juntas: lo que se cobra. null = no hay lectura de [orderId]. */
-    internal fun cuentaParaCobrar(orderId: String): Pair<com.avoqado.pos.tables.data.OrderDetail, com.avoqado.pos.payment.domain.DineroConocido>? =
-        detalle.value?.takeIf { it.id == orderId }?.let { it to dineroConocido }
+    /** Qué pasó con un toque de «Cobrar»: abre la ventana de la cuenta, con el cobro ya abierto ([cobroAbierto]) o con [aviso]. */
+    internal data class ToqueDeCobrar(val aviso: String?)
+    /**
+     * El toque de «Cobrar $X»: vuelve a leer la cuenta y sólo abre el cobro si sigue debiendo [tocado]. [tocado] null = sólo enseñar lo
+     * que falta. Devuelve null si ya no se cobra (lo dice `mensaje` u `oferta`) o si ya había un toque en curso.
+     */
+    internal suspend fun tocarCobrar(orderId: String, tocado: Int?, laTraeUnCarrito: Boolean): ToqueDeCobrar? {
+        if (!tocando.compareAndSet(expect = false, update = true)) return null
+        try {
+            cerrarCobro()
+            // D39 (Codex r2 #2, r3 #1): mientras viaja un canje no se abre el cobro; se mira otra vez después de esperar.
+            if (!puedeCobrar || cobroBloqueadoPorCanje(orderId)) return null
+            if (ofertaParaCobrar(orderId, laTraeUnCarrito) != com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER || cobroBloqueadoPorCanje(orderId)) return null
+            val leida = foto.value?.takeIf { it.id == orderId } ?: return null // Antes de otra espera: después pudo vaciarse.
+            val dinero = dineroConocido
+            if (tocado == null) return ToqueDeCobrar(aviso = null)
+            avisoDeSaldoDistinto(tocado, restanteCents(leida))?.let { return ToqueDeCobrar(it) }
+            cobro.value = CobroAbierto(leida, dinero, soloConConexion = tieneCanjeAqui(orderId))
+            return ToqueDeCobrar(aviso = null)
+        } finally { tocando.value = false }
+    }
 
     suspend fun ofertaParaCobrar(orderId: String, laTraeUnCarrito: Boolean = false): com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta {
         // D39 C1: al abrir la cuenta, su «Reintentar el canje» y su cobro bloqueado (aunque el canje se haya hecho en otra pantalla).
@@ -880,13 +909,8 @@ fun CobroDeCuentaScreen(
     avisoAlAbrir: String? = null,
     /** hz:a5bfa5e4:D6: se llama al salir sin cobrar si la cuenta sigue debiendo (Codex r1 #6: no si otra caja ya la pagó o canceló). */
     onSalirConSaldoPendiente: (() -> Unit)? = null,
-    /**
-     * Lo que decía el «Cobrar $X» que la cajera ya tocó: si la cuenta sigue debiendo eso, se abren de una vez las formas de pago, como
-     * «Pagar» en Square, sin pedirle el mismo toque otra vez. null = enseña primero lo que falta.
-     */
-    saldoYaTocado: Int? = null,
-    /** D39 r10: con [saldoYaTocado], si esta caja canjeó puntos en la cuenta (`tieneCanjeAqui`, leído en ese mismo toque). */
-    conCanjeAqui: Boolean = true,
+    /** Por qué el toque de «Cobrar $X» no abrió el cobro («La cuenta cambió…»); null si no hay nada que decir. */
+    avisoDelToque: String? = null,
 ) {
     if (saldoSinRed != null) { CobroDesdeLaCopia(orderId, saldoSinRed, onSalir, viewModel); return }
     val conectado by viewModel.conectado.collectAsState()
@@ -899,6 +923,7 @@ fun CobroDeCuentaScreen(
     val cerrarResultadoDeSaldo = LocalCerrarCuentaDeSaldo.current
     fun salir(cierre: CierreDeCuenta) {
         if (cierre != CierreDeCuenta.ABIERTA) cerrarResultadoDeSaldo(orderId)
+        viewModel.cerrarCobro()
         onSalir(cierre)
     }
     val mensaje by viewModel.mensaje.collectAsState()
@@ -906,26 +931,21 @@ fun CobroDeCuentaScreen(
     LaunchedEffect(detalle) { detalle?.let { ultimaLecturaDebia = sigueConSaldo(it) } }
     fun salirAbierta() {
         if (avisarQueSigueAbierta(detalle, ultimaLecturaDebia, mensaje)) onSalirConSaldoPendiente?.invoke()
+        viewModel.cerrarCobro()
         onSalir(CierreDeCuenta.ABIERTA)
     }
     val canjeEnVuelo by viewModel.canjeEnVuelo.collectAsState()
     val canjeEnDuda by viewModel.canjeEnDuda.collectAsState()
     val scope = rememberCoroutineScope()
-    // Sólo al abrir: el toque de «Cobrar $X» acaba de leer la cuenta y de pedir la oferta. Tras un abono se ve lo que falta y se vuelve a tocar.
-    var cobrar by rememberSaveable(orderId) { mutableStateOf(abreDirectoElCobro(viewModel, orderId, saldoYaTocado).also { if (it) viewModel.cobroTocado = viewModel.cuentaParaCobrar(orderId) }) }
-    // El cobro abierto se queda con la cuenta (y la foto de su dinero, D13) del toque que lo abrió: una consulta que venía en camino
-    // vacía y cambia `detalle`, y lo quitaba de la pantalla o lo reabría por otro importe (Codex botones r1 #1, r2 #1 #2).
-    val tocada = viewModel.cobroTocado?.takeIf { cobrar && it.first.id == orderId }
-    // Si el sistema mató la app, ya no se sabe qué se tocó: se vuelve a la ventana con lo que falta hoy (Codex botones r3 #1).
-    LaunchedEffect(orderId) { if (cobrar && tocada == null) cobrar = false }
-    // Lo que se tocó ya no es lo que se debe (otra caja abonó o agregó): no se abre el cobro, se dice cuánto falta ahora.
-    var avisoLocal by rememberSaveable(orderId) { mutableStateOf(saldoYaTocado?.let { avisoDeSaldoDistinto(it, viewModel.detalle.value?.takeIf { d -> d.id == orderId }?.let(::restanteCents)) }) }
+    // Abierto por el toque de «Cobrar $X» (aquí o en la cuenta). Tras un abono se cierra: se ve lo que falta y se vuelve a tocar.
+    val abierto by viewModel.cobroAbierto.collectAsState()
+    val tocada = abierto?.takeIf { it.cuenta.id == orderId }
+    val cobrar = tocada != null
+    val abriendo by viewModel.abriendoCobro.collectAsState()
+    var avisoLocal by rememberSaveable(orderId) { mutableStateOf(avisoDelToque) }
     var restanteTrasCobrar by rememberSaveable(orderId) { mutableStateOf<Int?>(null) }
-    // D39 r10: se decide al tocar «Cobrar»; mientras, lo estricto.
-    var soloConConexion by rememberSaveable(orderId) { mutableStateOf(!cobrar || conCanjeAqui) }
     // Codex r4 #3: al girar la tablet con el cobro abierto no se relee (leer vacía la foto y desmontaría el cobro en curso).
     LaunchedEffect(orderId) { if (leeAlAbrir(enLinea, cobrar, detalle?.id == orderId)) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) }
-    var abriendo by remember(orderId) { mutableStateOf(false) } // Un toque de «Cobrar» a la vez.
     // Codex r3 #9 y r4 #2: una lectura que quedó pendiente (la de abrir falló, o un cobro terminó sin red) se hace sola al volver la
     // red. Codex r4 #4: UNA vez; si esa lectura también falla (p. ej. un 500, que baja y sube la conexión), sigue «Volver a consultar».
     val lecturaPendiente = remember(orderId) { booleanArrayOf(true) }
@@ -947,28 +967,15 @@ fun CobroDeCuentaScreen(
             if (!viewModel.lecturaFallida) return@launch
             kotlinx.coroutines.delay(2_000)
             // Ya se leyó bien con «Volver a consultar», o hay un toque de «Cobrar» leyéndola: ésta le quitaría su turno (Codex botones r3 #2).
-            if (abriendo || cobrar || !viewModel.lecturaFallida) return@launch
+            if (viewModel.abriendoCobro.value || viewModel.cobroAbierto.value != null || !viewModel.lecturaFallida) return@launch
             viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
             if (viewModel.lecturaFallida) lecturaPendiente[0] = true
         }
     }
-    // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro, y sólo por ese $X.
     fun intentarCobrar(tocado: Int) {
-        if (abriendo) return
-        abriendo = true
-        scope.launch {
-            try {
-                avisoLocal = null
-                if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) && viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(orderId)) {
-                    val leida = viewModel.cuentaParaCobrar(orderId) ?: return@launch // Antes de otra espera: después pudo vaciarse.
-                    avisoLocal = avisoDeSaldoDistinto(tocado, restanteCents(leida.first))
-                    if (avisoLocal != null) return@launch
-                    soloConConexion = viewModel.tieneCanjeAqui(orderId)
-                    viewModel.cobroTocado = leida
-                    cobrar = true
-                }
-            } finally { abriendo = false }
-        }
+        if (!enLinea) return
+        avisoLocal = null
+        scope.launch { viewModel.tocarCobrar(orderId, tocado, cuentaDelCarrito() == orderId)?.let { avisoLocal = it.aviso } }
     }
     var avisoDelSaldo by rememberSaveable(orderId) { mutableStateOf(avisoAlAbrir) }
     Dialog(onDismissRequest = { salirAbierta() }, properties = DialogProperties(
@@ -978,7 +985,7 @@ fun CobroDeCuentaScreen(
             com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
             onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
         }
-        val cuenta = if (cobrar) tocada?.first else detalle
+        val cuenta = if (cobrar) tocada?.cuenta else detalle
         val cents = cuenta?.let(::restanteCents)
         // Permisos 4e-2 (hz:1c2e2347:D7): mientras la cuenta se vuelve a leer (la foto queda vacía), «Regresar el saldo» sigue con la
         // última lectura para que su ventana no se cierre a media relectura; su botón no se toca hasta que llegue la nueva.
@@ -996,13 +1003,13 @@ fun CobroDeCuentaScreen(
                 cuentaDeTarjetas = cuenta.esCuentaDeTarjetas, desdeCuentasAbiertas = true,
                 // D13: la foto de antes de leer esta cuenta, con los pagos que trajo ESTA misma cuenta (de donde sale el saldo que se cobra);
                 // lo que llegue después lo frena la puerta del efectivo.
-                dineroConocido = (tocada?.second ?: viewModel.dineroConocido).copy(pagosContados = cuenta.payments.filter { it.status == "COMPLETED" }.map { it.id }.toSet()),
+                dineroConocido = (tocada?.dinero ?: viewModel.dineroConocido).copy(pagosContados = cuenta.payments.filter { it.status == "COMPLETED" }.map { it.id }.toSet()),
                 // hz:bdd815fd:D5: lo que faltaba según ESTA pantalla, sólo si lo dijo el SERVIDOR (`preBillBalance`); si un abono entra
                 // antes de que la terminal reciba el cobro, el SERVIDOR no cobra y lo dice.
                 saldoLeidoDeLaCuenta = saldoLeidoDelServidor(cuenta, cents),
-                soloConConexion = soloConConexion,
-                antesDeRecibirEfectivo = if (soloConConexion) suspend { viewModel.sinConexionParaElEfectivo() } else null,
-                onCuentaConSaldo = { cobrar = false; releerTrasCobrar() },
+                soloConConexion = tocada?.soloConConexion != false,
+                antesDeRecibirEfectivo = if (tocada?.soloConConexion != false) suspend { viewModel.sinConexionParaElEfectivo() } else null,
+                onCuentaConSaldo = { viewModel.cerrarCobro(); releerTrasCobrar() },
                 // hz:a5bfa5e4:D6 (plan B): otro abono con saldo regresa aquí, con lo que pagó arriba de lo que falta.
                 alSaltarReciboDeSaldo = { cobro -> avisoDelSaldo = cobro.avisoTrasElAbono() },
                 cuentaNacidaDeSaldo = com.avoqado.pos.giftcards.data.cuentaNacidaDeSaldo(cuenta, externalIdDeLaCuenta),
@@ -1010,13 +1017,13 @@ fun CobroDeCuentaScreen(
                 onDone = {
                     if (restanteTrasCobrar == 0) salir(CierreDeCuenta.PAGADA)
                     else {
-                        cobrar = false
+                        viewModel.cerrarCobro()
                         restanteTrasCobrar = null
                         releerTrasCobrar()
                     }
                 },
                 onCancel = { salirAbierta() },
-                onPreviousChargeResolved = { texto -> cobrar = false; avisoLocal = texto; releerTrasCobrar() },
+                onPreviousChargeResolved = { texto -> viewModel.cerrarCobro(); avisoLocal = texto; releerTrasCobrar() },
             )
         } else {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { AvoqadoDialogCard(
@@ -1286,10 +1293,8 @@ fun AccionesDeCuentaAbierta(
     val enLinea = controlDeRedDeCuenta(conectado, servidor, true)
     val scope = rememberCoroutineScope()
     var abierta by rememberSaveable(order.id) { mutableStateOf(false) }
-    var saldoTocado by rememberSaveable(order.id) { mutableStateOf<Int?>(null) }
-    var conCanjeAqui by rememberSaveable(order.id) { mutableStateOf(true) }
-    // Un toque a la vez: la relectura de un segundo toque vaciaría la foto del cobro que abrió el primero.
-    var abriendo by remember(order.id) { mutableStateOf(false) }
+    var avisoDelToque by rememberSaveable(order.id) { mutableStateOf<String?>(null) }
+    val abriendo by viewModel.abriendoCobro.collectAsState()
     var aviso by rememberSaveable(order.id) { mutableStateOf<String?>(null) }
     // D12: el saldo YA decidido del cobro sin red abierto con la copia (null = ninguno). No depende de `conCopia`: sigue abierto
     // aunque vuelva la red a medio cobro. T12b (O2): sobrevive a reconstruir la Activity, como `abierta`.
@@ -1307,7 +1312,7 @@ fun AccionesDeCuentaAbierta(
         // T12b (M-n2): la oferta también (recarga la cuenta): si la recarga trae la misma cuenta, el efecto de abajo no corre.
         scope.launch { if (enLinea) viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) }
         alSalirDelCobro(order.id, cierre, false)
-    }, viewModel = viewModel, saldoYaTocado = saldoTocado, conCanjeAqui = conCanjeAqui)
+    }, viewModel = viewModel, avisoDelToque = avisoDelToque)
     // Al volver, sin «La venta quedó en Cuentas abiertas» (un cobro guardado no es salir sin cobrar). Si la revalidación dijo que no,
     // la cuenta se queda con ese gris; si no, se vuelve a decidir y se refresca (un cobro encolado se ve «sin sincronizar»).
     pinta.cobroSinRed?.let { saldo ->
@@ -1334,19 +1339,18 @@ fun AccionesDeCuentaAbierta(
     var consultaPedida by remember(order.id) { mutableStateOf(false) }
     LaunchedEffect(order, solicitudesPropias) {
         consultaPedida = true
-        if (pideOfertaAlRecargar(enLinea, cobroAbierto = abierta || cobroSinRed != null)) viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id)
+        if (pideOfertaAlRecargar(enLinea, cobroAbierto = abierta || abriendo || cobroSinRed != null)) viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id)
     }
     val cents = detalle?.let(::restanteCents)
     // D12: sin red, la cuenta que respalda la copia se decide con la FILA de la copia, no con este detalle reconstruido (`payments`
     // null abriría la compuerta de abonos por accidente). Con red, todo como siempre.
     val conCopia = !enLinea && copia != null && copia.cuenta.id == order.id
-    // I2: con internet, la caja que la abrió también ofrece «No se cobró: cobrar aquí» cuando otra la comprometió y no confirmó.
-    if (enLinea && elegible) NoConfirmoEnLinea(order.id, viewModel) {
-        scope.launch {
-            // D39 (Codex r3 #1): tampoco abre el cobro mientras viaja un canje (su relectura vaciaría la foto del cobro).
-            if (viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(order.id) && viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(order.id)) { saldoTocado = null; abierta = true }
-        }
+    // El toque de «Cobrar $X»: la ventana sale con las formas de pago ya abiertas o con lo que cambió ([CobroDeCuentaViewModel.tocarCobrar]).
+    fun tocar(tocado: Int?) {
+        if (enLinea) scope.launch { viewModel.tocarCobrar(order.id, tocado, cuentaDelCarrito() == order.id)?.let { avisoDelToque = it.aviso; abierta = true } }
     }
+    // I2: con internet, la caja que la abrió también ofrece «No se cobró: cobrar aquí» cuando otra la comprometió y no confirmó.
+    if (enLinea && elegible) NoConfirmoEnLinea(order.id, viewModel) { tocar(null) }
     if (conCopia) CobrarCuentaSinRed(order.id, copia!!, viewModel) { saldo -> cobroSinRed = saldo }
     else if (elegible) {
         if (detalle == null && cuentaEnConsulta(consultasEnCurso, enLinea, consultaPedida)) PrimaryButton(text = TextosDeTarjetas.CONSULTANDO, enabled = false, onClick = {}, fullWidth = true)
@@ -1357,7 +1361,7 @@ fun AccionesDeCuentaAbierta(
         // D39 (Codex r2 #2): mientras viaja un canje no se abre el cobro: su relectura vaciaría la foto y reiniciaría el cobro abierto.
         // D39 r10: la que quedó en $0.00 (los puntos la cubren) se cierra con el mismo cobro, en $0.00.
         else if (cents != null && (cents > 0 || detalle?.let(::cierraEnCero) == true)) PrimaryButton(fullWidth = true, text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != order.id && !abriendo),
-            onClick = { if (!abriendo) { abriendo = true; scope.launch { try { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(order.id) && viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(order.id)) { conCanjeAqui = viewModel.tieneCanjeAqui(order.id); saldoTocado = cents; abierta = true } } finally { abriendo = false } } } })
+            onClick = { tocar(cents.takeIf { it > 0 }) }) // En $0.00 se confirma en la ventana.
         if (!viewModel.puedeCobrar) Text("No tienes permiso para cobrar. Pídeselo a tu gerente.")
     } else if (ofreceReintentarDetalle(order, enLinea)) TextButton(onClick = onReintentar) { Text(TextosDeTarjetas.REINTENTAR) }
     // Lo que pasó con el cobro se dice pegado a su botón, antes de las demás acciones.
@@ -1573,12 +1577,6 @@ internal fun lecturaDelRegresoAlDia(consultasEnCurso: Int, detalleId: String?, o
 /** null = se debe lo mismo que decía el botón (o no se pudo leer, que ya lo dice su propio aviso). */
 internal fun avisoDeSaldoDistinto(tocado: Int, leido: Int?): String? =
     if (leido == null || leido == tocado) null else "La cuenta cambió: antes faltaban ${com.avoqado.pos.core.util.formatMoneyFromCents(tocado)}."
-
-/** ¿El toque de «Cobrar $X» vale también aquí? Sólo si la cuenta recién leída sigue debiendo eso; lo que cierra en $0 se confirma aparte. */
-internal fun abreDirectoElCobro(viewModel: CobroDeCuentaViewModel, orderId: String, tocado: Int?): Boolean =
-    tocado != null && tocado > 0 && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) &&
-        viewModel.oferta.value == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER &&
-        viewModel.detalle.value?.takeIf { it.id == orderId }?.let(::restanteCents) == tocado
 
 /** hz:a5bfa5e4:D6 (Codex r4 #3): la lectura de abrir la ventana. No se repite sobre un cobro ya abierto con su cuenta (al girar la tablet). */
 internal fun leeAlAbrir(enLinea: Boolean, cobrando: Boolean, hayCuenta: Boolean): Boolean = enLinea && !(cobrando && hayCuenta)
