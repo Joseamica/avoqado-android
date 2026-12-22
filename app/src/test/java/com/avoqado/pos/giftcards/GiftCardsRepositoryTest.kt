@@ -402,4 +402,75 @@ class GiftCardsRepositoryTest {
         assertEquals("1", conPin.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
         assertEquals(listOf(null, SelloDePeticion(7)), sellos)
     }
+
+    // Permisos 4e-3 (hz:1c2e2347:D7). Se anota, de cada petición, su sello y el plazo de lectura (30 000 = gerente, 10 000 = caja).
+    private val vistas = mutableListOf<Pair<SelloDePeticion?, Int>>()
+    private fun repoQueAnota() = GiftCardsRepository(OkHttpClient.Builder().addInterceptor { chain ->
+        vistas += chain.request().tag(SelloDePeticion::class.java) to chain.readTimeoutMillis(); chain.proceed(chain.request())
+    }.build(), storage)
+
+    @Test fun `cancelarVenta con autorizacion lleva el encabezado de error local, el sello y el token`() = runBlocking {
+        val repo = repoQueAnota()
+        ok("{\"giftCardIds\":[\"g\"]}")
+        assertTrue(repo.cancelarVenta("v", "o", "operation", autorizacion = "tok", sello = 7) is Respuesta.Ok)
+        val q = server.takeRequest()
+        assertEquals("/api/v1/mobile/venues/v/gift-cards/orders/o/cancel-sale", q.path)
+        assertEquals("{\"operationKey\":\"operation\",\"autorizacion\":\"tok\"}", q.body.readUtf8())
+        assertEquals("1", q.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        assertEquals(listOf(SelloDePeticion(7) to 30_000), vistas)
+    }
+
+    @Test fun `liberarCancelacion con autorizacion lleva el encabezado, el sello, el token y la cancelacion vista`() = runBlocking {
+        val repo = repoQueAnota()
+        ok("{\"released\":true}")
+        assertTrue(repo.liberarCancelacion("v", "o", "operation", cancelacionDesde = "2026-12-21T10:00:00.000Z",
+            autorizacion = "tok", sello = 7) is Respuesta.Ok)
+        val q = server.takeRequest()
+        assertEquals("/api/v1/mobile/venues/v/gift-cards/orders/o/release-cancel", q.path)
+        assertEquals("{\"operationKey\":\"operation\",\"confirmacionNoDevuelto\":true," +
+            "\"cancelacionDesde\":\"2026-12-21T10:00:00.000Z\",\"autorizacion\":\"tok\"}", q.body.readUtf8())
+        assertEquals("1", q.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        assertEquals(listOf(SelloDePeticion(7) to 30_000), vistas)
+    }
+
+    @Test fun `sin autorizacion, sin el encabezado, como hoy`() = runBlocking {
+        val repo = repoQueAnota()
+        ok("{\"giftCardIds\":[\"g\"]}"); repo.cancelarVenta("v", "o", "operation")
+        ok("{\"released\":true}"); repo.liberarCancelacion("v", "o", "operation")
+        ok("{\"released\":true}"); repo.liberarCancelacion("v", "o", "operation", cancelacionDesde = "2026-12-21T10:00:00.000Z")
+        val cuerpos = List(3) {
+            val q = server.takeRequest()
+            assertNull(q.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+            q.body.readUtf8()
+        }
+        assertEquals(listOf("{\"operationKey\":\"operation\"}",
+            "{\"operationKey\":\"operation\",\"confirmacionNoDevuelto\":true}",
+            "{\"operationKey\":\"operation\",\"confirmacionNoDevuelto\":true,\"cancelacionDesde\":\"2026-12-21T10:00:00.000Z\"}"), cuerpos)
+        assertEquals(List<Pair<SelloDePeticion?, Int>>(3) { null to 30_000 }, vistas)
+    }
+
+    @Test fun `vender lleva el sello que le den y sigue por el cliente de caja`() = runBlocking {
+        val repo = repoQueAnota()
+        val venta = "{\"orderId\":\"o\",\"orderNumber\":\"n\",\"total\":500,\"sobres\":[]}"
+        ok(venta); repo.vender("v", "{}", sello = 7)
+        ok(venta); repo.vender("v", "{}")
+        assertEquals(listOf(SelloDePeticion(7) to 10_000, null to 10_000), vistas)
+        assertEquals("1", server.takeRequest().getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+    }
+
+    @Test fun `revelarCuenta con autorizacion la lleva en el cuerpo`() = runBlocking {
+        val repo = repoQueAnota()
+        ok("{\"tarjetas\":[]}")
+        assertTrue(repo.revelarCuenta("v", "o", "operation", autorizacion = "tok") is Respuesta.Ok)
+        val q = server.takeRequest()
+        assertEquals("{\"operationKey\":\"operation\",\"autorizacion\":\"tok\"}", q.body.readUtf8())
+        assertEquals("1", q.getHeader(ForbiddenInterceptor.LOCAL_ERROR_HEADER))
+        assertEquals(listOf(null to 10_000), vistas)
+    }
+
+    @Test fun `la cuenta trae desde cuando hay una cancelacion en curso, y un servidor viejo no`() {
+        val con = GiftCardsApi.json.decodeFromString(Cancelacion.serializer(), "{\"allowed\":false,\"desde\":\"2026-12-21T10:00:00.000Z\"}")
+        assertEquals("2026-12-21T10:00:00.000Z", con.desde)
+        assertNull(GiftCardsApi.json.decodeFromString(Cancelacion.serializer(), "{\"allowed\":true}").desde)
+    }
 }

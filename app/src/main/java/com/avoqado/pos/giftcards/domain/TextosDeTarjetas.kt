@@ -168,6 +168,9 @@ object TextosDeTarjetas {
         return if (n == 1) "Cobro con saldo sin confirmar$monto. Todavía puede cobrarse: no cobres otra vez esa venta."
         else "$n cobros con saldo sin confirmar$monto. Todavía pueden cobrarse: no cobres otra vez esas ventas."
     }
+    /** Permisos 4e-3 (hz:1c2e2347:D7): el PIN de la venta ya no sirve y quien está en la caja no es quien la empezó: no se borra. */
+    fun ventaDeOtraPersona(nombre: String?) =
+        "Esta venta la empezó ${nombre?.takeIf { it.isNotBlank() } ?: "otra persona"}: que la retome con su sesión."
     fun cobrar(totalCents: Int) = "Cobrar ${formatMoneyFromCents(totalCents)}"
     /** hz:a5bfa5e4:D6 (plan B): en la ventana de la cuenta, arriba de «Falta $X de $Y», tras un abono con saldo. */
     fun yaPagoConSaldo(montoCents: Int, last4: String?, quedanCents: Int?) =

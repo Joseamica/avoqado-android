@@ -882,12 +882,19 @@ class TableOrderViewModel @Inject constructor(
         const val PISTA_COMANDA_REINTENTO = "Se vuelve a intentar sola cuando la impresora responda."
         const val PISTA_COMANDA_SIN_IMPRESORA = com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SIN_IMPRESORA
 
+        /** Qué pasa con la comanda que no salió: se vuelve a imprimir, le llega sola a su pantalla (hz:74e85c6b:D2) o falta una impresora. */
+        fun pistaDeComanda(estado: com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio): String = when {
+            estado.trabajo != null -> PISTA_COMANDA_REINTENTO
+            estado.causa == com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SU_PANTALLA -> com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SU_PANTALLA
+            else -> PISTA_COMANDA_SIN_IMPRESORA
+        }
+
         /**
          * D16 (2.ª pasada con aparatos, B9): «No salió la comanda de: …» pide una acción (avisar a cocina); en los 2.2 s de un aviso
          * cualquiera no da tiempo de leerlo. El de la comanda se queda 60 s (se cierra antes tocando fuera); los demás, como siempre.
          */
         fun duracionDelAvisoDeError(pista: String?, mensaje: String = ""): Long = when {
-            pista == PISTA_COMANDA_SIN_IMPRESORA || pista == PISTA_COMANDA_REINTENTO -> AVISO_DE_COMANDA_MS
+            pista == PISTA_COMANDA_REINTENTO || com.avoqado.pos.printing.data.ReintentoDeComanda.faltaImpresora(pista) -> AVISO_DE_COMANDA_MS
             // hz:d8f737a3:D3 (visto en la SAMSUNG): un rechazo largo del SERVIDOR (p. ej. «Esta cuenta ya recibió un pago… Cóbrala a su
             // nombre…», ~190 letras) no se alcanza a leer en 2.2 s.
             mensaje.length > AVISO_LARGO_LETRAS -> AVISO_DE_DESCUENTOS_QUITADOS_MS
@@ -2130,10 +2137,7 @@ class TableOrderViewModel @Inject constructor(
         // observable con lanzar y que se cancele sola.
         if (viewModelScope.isActive) {
             viewModelScope.launch {
-                showError(
-                    mensajeComandaNoSalio(estado.estaciones),
-                    if (estado.trabajo != null) PISTA_COMANDA_REINTENTO else PISTA_COMANDA_SIN_IMPRESORA,
-                )
+                showError(mensajeComandaNoSalio(estado.estaciones), pistaDeComanda(estado))
             }
         }
     }

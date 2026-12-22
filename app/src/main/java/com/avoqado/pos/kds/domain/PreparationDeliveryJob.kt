@@ -24,6 +24,8 @@ data class PreparationDeliveryJob(
     val screenReceipts: Set<String> = emptySet(),
     val manualPaper: Boolean = false,
     val resolvedByStaffId: String? = null,
+    /** hz:74e85c6b:D2: lo que queda en [paper] no tuvo en qué salir y es de estaciones «sólo pantalla»: se resuelve cuando su pantalla lo enseña. */
+    val esperaPantalla: Boolean = false,
 )
 
 data class PreparationPaperIssue(val intentId: String, val orderNumber: String, val state: String,

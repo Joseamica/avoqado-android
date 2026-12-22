@@ -92,7 +92,9 @@ fun CobroConSaldo.textoDelAbono(): String = redeemed.singleOrNull().let { tarjet
 /** La cuenta nació de un abono con saldo si su `externalId` (el del SERVIDOR, o el que guardó esta caja al cobrar) empieza con `giftpay:`. */
 fun cuentaNacidaDeSaldo(detalle: com.avoqado.pos.tables.data.OrderDetail, externalIdConocido: String?): CuentaNacidaDeSaldo? =
     (detalle.externalId ?: externalIdConocido)?.takeIf { it.startsWith("giftpay:") }?.let { CuentaNacidaDeSaldo(it, detalle) }
-@Serializable data class Cancelacion(val allowed: Boolean, val reason: String? = null, val message: String? = null)
+@Serializable data class Cancelacion(val allowed: Boolean, val reason: String? = null, val message: String? = null,
+    /** Permisos 4e-3 (hz:1c2e2347:D7): desde cuándo está la cancelación en curso; «Liberar» la regresa como `cancelacionDesde`. */
+    val desde: String? = null)
 @Serializable data class SobreDeLaCuenta(
     val id: String, val ultimos4: String, val monto: Double, val saldo: Double, val status: String, val venceEl: String? = null,
     val deliveryChannel: String, val deliveryStatus: String? = null, val deliveredAt: String? = null,
