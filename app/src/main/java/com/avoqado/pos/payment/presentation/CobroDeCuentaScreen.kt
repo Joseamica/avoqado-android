@@ -1130,6 +1130,7 @@ private fun CobrarCuentaSinRed(orderId: String, copia: CuentaGuardada, viewModel
         }
     }
     fun pedir(accion: suspend () -> DecisionSinRed) {
+        viewModel.cerrarCobro() // Un «Cobrar» con internet que siga esperando ya no abre nada: manda este toque (Codex botones r5 #1, r6).
         revisando = true
         scope.launch {
             try {
@@ -1357,7 +1358,7 @@ fun AccionesDeCuentaAbierta(
     }
     // I2: con internet, la caja que la abrió también ofrece «No se cobró: cobrar aquí» cuando otra la comprometió y no confirmó.
     if (enLinea && elegible) NoConfirmoEnLinea(order.id, viewModel) { if (!abierta) tocar(null) } // Con el cobro ya abierto no se quita (r5 #3).
-    if (conCopia) CobrarCuentaSinRed(order.id, copia!!, viewModel) { saldo -> viewModel.cerrarCobro(); abierta = false; cobroSinRed = saldo }
+    if (conCopia) CobrarCuentaSinRed(order.id, copia!!, viewModel) { saldo -> cobroSinRed = saldo }
     else if (elegible) {
         if (detalle == null && cuentaEnConsulta(consultasEnCurso, enLinea, consultaPedida)) PrimaryButton(text = TextosDeTarjetas.CONSULTANDO, enabled = false, onClick = {}, fullWidth = true)
         else if (detalle == null) TextButton(enabled = enLinea, onClick = {
