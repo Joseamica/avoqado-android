@@ -22,7 +22,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
@@ -104,7 +103,7 @@ fun CloseDrawerSheet(
 
     AvoqadoModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = estadoDeHojaDeCaja(),
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(
