@@ -2217,6 +2217,25 @@ class KDSViewModelTest {
         }
     }
 
+    /** Codex código r3 #5: para la caja sigue «Lista» y aquí la reabrieron. Que llegue otra no la quita del tablero mientras se lee lo guardado. */
+    @Test fun `P1 la reabierta aqui no desaparece mientras se lee otra que llega`() = runTest {
+        val vm = conUnaTardia(Conteos(READY = 1))
+        val llega = locales.value.single()
+        locales.value = emptyList()
+        var lee = CompletableDeferred(Unit)
+        coEvery { preparacion.merge(any(), any(), any()) } coAnswers {
+            lee.await(); secondArg<List<PreparationLine>>().map { it.copy(preparation = Conteos(PENDING = 1), preparationRevision = 2) }
+        }
+        conLaPantallaAbierta(vm) {
+            locales.value = listOf(llega); runCurrent()
+            lee = CompletableDeferred()
+            locales.value = listOf(llega, llega.copy(sourceKey = "round:u:st-barra")); runCurrent()
+            assertEquals("la otra todavía se está leyendo", listOf("lan:$folioTarde"), vm.comandas.value.map { it.id })
+            lee.complete(Unit); runCurrent()
+            assertEquals(2, vm.comandas.value.size)
+        }
+    }
+
     /** Sin poder leer lo guardado, la cocina ve lo que hay y lo oye: nunca menos que hoy. */
     @Test fun `P1 si no se puede leer lo guardado la que llego tarde se ve y suena`() = runTest {
         val vm = conUnaTardia(Conteos(PENDING = 1))

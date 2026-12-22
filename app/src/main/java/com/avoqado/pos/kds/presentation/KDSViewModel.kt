@@ -495,11 +495,11 @@ class KDSViewModel @Inject constructor(
         val servidor = delServidor.map { c -> tardias[c.sourceKey]?.let(c::comoLlegoTarde) ?: c }
         val todas = juntarPorFolio(servidor, locales.filterNot { it.sourceKey in terminadasEnLinea }).filterNot { it.id in bumpsVigentes() }
         todas.filter { esLocal(it.id) && it.conTardias() }.forEach { tardias[it.sourceKey!!] = it }
-        // hz:74e85c6b:D2 (Codex código r2 #9): qué le falta a cada producto lo dice lo guardado aquí. Mientras se lee, la que ya se ve se queda como
-        // está: con lo que dicen el SERVIDOR o la caja, uno ya cancelado reaparecía un instante.
+        // hz:74e85c6b:D2 (Codex código r2 #9 y r3 #5): qué le falta a cada producto lo dice lo guardado aquí. Mientras se lee, la que ya se ve se
+        // queda como está: con lo que dicen el SERVIDOR o la caja, uno ya cancelado reaparecía un instante y una reabierta aquí se quitaba.
         fun seLee(c: KDSOrder) = preparationRepository != null && c.preparationVersion == 1 && c.items.any { it.preparation != null }
         val aLaVista = _comandas.value.associateBy { it.sourceKey ?: it.id }
-        val juntas = sinTerminadasEnCocina(todas, capacidadesDePreparacion()).filterNot {
+        val juntas = sinTerminadasEnCocina(todas.map { c -> aLaVista[c.sourceKey ?: c.id]?.takeIf { seLee(c) } ?: c }, capacidadesDePreparacion()).filterNot {
             // Codex r6 #3: antes de la primera proyección de ESTA estación no se sabe cuáles terminó la cocina, sin depender de que ya
             // se hayan leído las capacidades guardadas.
             it.id in ocultasPorTerminadas || (!proyeccionLeida && preparationRepository != null && it.preparationVersion == 1)
@@ -515,7 +515,7 @@ class KDSViewModel @Inject constructor(
         if (sonar) suenan(listas)
         previousOrderIds = porSonar.map { it.sourceKey ?: it.id }.toSet()
         if (desdeServidor) hasLoadedFromAPI = true
-        _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }.map { c -> aLaVista[c.sourceKey ?: c.id]?.takeIf { seLee(c) } ?: c }
+        _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }
         val epoch = ++preparationEpoch
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
