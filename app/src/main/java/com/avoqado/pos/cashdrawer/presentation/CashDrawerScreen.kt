@@ -134,7 +134,8 @@ fun CashDrawerScreen(
     // 🔴 Va DESPUÉS de los layouts: así las hojas restauradas ya se anunciaron cuando esto corre.
     var yaEntro by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        if (!yaEntro || viewModel.puedePonerseAlDia()) viewModel.alEntrar()
+        // Cuando no toca preguntar (sin red, algo abierto), lo del aparato se relee igual: lo cobrado aquí no puede faltar.
+        if (!yaEntro || viewModel.puedePonerseAlDia()) viewModel.alEntrar() else viewModel.releerSinTronar()
         yaEntro = true
     }
 }

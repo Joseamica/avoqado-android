@@ -368,7 +368,8 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    private suspend fun releerSinTronar() {
+    /** Sólo lo guardado en el aparato, sin red. */
+    suspend fun releerSinTronar() {
         runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
     }
 

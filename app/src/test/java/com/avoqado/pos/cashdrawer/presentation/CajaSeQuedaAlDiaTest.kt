@@ -11,6 +11,7 @@ import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
 import com.avoqado.pos.cashdrawer.cashDrawerSecureStorageConCola
+import com.avoqado.pos.cashdrawer.eventoLocal
 import com.avoqado.pos.cashdrawer.llamadaFalsa
 import com.avoqado.pos.cashdrawer.sesionLocal
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -193,6 +194,21 @@ class CajaSeQuedaAlDiaTest {
         tablet.emulateSavedInstanceStateRestore()
         Thread.sleep(1_000)
         assertEquals(antes, preguntas.get())
+    }
+
+    @Test
+    fun `al volver sin red se ve lo que este aparato ya cobro`() {
+        val dao = FakeCashDrawerDao()
+        kotlinx.coroutines.runBlocking { dao.insertSession(sesionLocal("srv-1", System.currentTimeMillis())) }
+        val vm = pantalla(dao)
+        val tablet = StateRestorationTester(rule)
+        tablet.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        rule.waitUntil(5_000) { preguntas.get() >= 1 }
+        hayRed.value = false
+        rule.waitForIdle()
+        kotlinx.coroutines.runBlocking { dao.insertEvent(eventoLocal("e1", "srv-1", "CASH_SALE", 20_000)) }
+        tablet.emulateSavedInstanceStateRestore()
+        rule.waitUntil(5_000) { vm.events.value.isNotEmpty() }
     }
 
     /** Girar la tableta recrea la pantalla: es lo que hace [StateRestorationTester]. */
