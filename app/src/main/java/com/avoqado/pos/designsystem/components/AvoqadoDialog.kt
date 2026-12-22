@@ -69,87 +69,101 @@ fun AvoqadoDialog(
         ),
     ) {
         ImmersiveWindow()
-        Surface(
-            modifier = modifier
-                .widthIn(min = 280.dp, max = 480.dp)
-                .padding(horizontal = AvoqadoTheme.spacing.xl),
-            shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.xl),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        AvoqadoDialogCard(title, onDismiss, modifier, description, actionButton, centerTitle, content)
+    }
+}
+
+/** La tarjeta de [AvoqadoDialog] sin su ventana: para la pantalla que ya abrió la suya (el cobro de una cuenta). */
+@Composable
+fun AvoqadoDialogCard(
+    title: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    description: String? = null,
+    actionButton: (@Composable () -> Unit)? = null,
+    centerTitle: Boolean = false,
+    content: @Composable () -> Unit,
+) {
+    Surface(
+        modifier = modifier
+            .widthIn(min = 280.dp, max = 480.dp)
+            .padding(horizontal = AvoqadoTheme.spacing.xl),
+        shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.xl),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+    ) {
+        Column(
+            modifier = Modifier
+                // Techo de altura: sin esto el diálogo crece con el contenido
+                // hasta salirse de la pantalla.
+                .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
+                .padding(
+                    start = AvoqadoTheme.spacing.xl,
+                    end = AvoqadoTheme.spacing.sm,
+                    top = AvoqadoTheme.spacing.sm,
+                    bottom = AvoqadoTheme.spacing.xl,
+                ),
         ) {
+            // Header: title + X
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .padding(end = if (centerTitle) AvoqadoTheme.spacing.md else 0.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                // Reserve the same space as the close control so the title
+                // stays centered in the dialog, including when it wraps.
+                if (centerTitle) Spacer(Modifier.size(36.dp))
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = AvoqadoTheme.spacing.md),
+                )
+                IconButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.size(36.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Cerrar",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            if (description != null) {
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(
+                        end = AvoqadoTheme.spacing.md,
+                        bottom = AvoqadoTheme.spacing.md,
+                    ),
+                )
+            }
+
+            // 🔴 El contenido cede espacio ANTES que la acción. Con una lista
+            // larga (Separar en otra cuenta, Fusionar, Menús…) el botón
+            // primario se salía por abajo y NO había forma de confirmar: se
+            // podían marcar artículos y no separar nada. `fill = false` deja
+            // que un diálogo corto siga siendo corto.
             Column(
                 modifier = Modifier
-                    // Techo de altura: sin esto el diálogo crece con el contenido
-                    // hasta salirse de la pantalla.
-                    .heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.85f).dp)
-                    .padding(
-                        start = AvoqadoTheme.spacing.xl,
-                        end = AvoqadoTheme.spacing.sm,
-                        top = AvoqadoTheme.spacing.sm,
-                        bottom = AvoqadoTheme.spacing.xl,
-                    ),
+                    .weight(1f, fill = false)
+                    .padding(end = AvoqadoTheme.spacing.md),
             ) {
-                // Header: title + X
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .padding(end = if (centerTitle) AvoqadoTheme.spacing.md else 0.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    // Reserve the same space as the close control so the title
-                    // stays centered in the dialog, including when it wraps.
-                    if (centerTitle) Spacer(Modifier.size(36.dp))
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        textAlign = if (centerTitle) TextAlign.Center else TextAlign.Start,
-                        modifier = Modifier
-                            .weight(1f)
-                            .padding(vertical = AvoqadoTheme.spacing.md),
-                    )
-                    IconButton(
-                        onClick = onDismiss,
-                        modifier = Modifier.size(36.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Close,
-                            contentDescription = "Cerrar",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
-                }
+                content()
+            }
 
-                if (description != null) {
-                    Text(
-                        text = description,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(
-                            end = AvoqadoTheme.spacing.md,
-                            bottom = AvoqadoTheme.spacing.md,
-                        ),
-                    )
-                }
-
-                // 🔴 El contenido cede espacio ANTES que la acción. Con una lista
-                // larga (Separar en otra cuenta, Fusionar, Menús…) el botón
-                // primario se salía por abajo y NO había forma de confirmar: se
-                // podían marcar artículos y no separar nada. `fill = false` deja
-                // que un diálogo corto siga siendo corto.
-                Column(
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = AvoqadoTheme.spacing.md),
-                ) {
-                    content()
-                }
-
-                if (actionButton != null) {
-                    Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
-                    Box(modifier = Modifier.padding(end = AvoqadoTheme.spacing.md)) {
-                        actionButton()
-                    }
+            if (actionButton != null) {
+                Spacer(modifier = Modifier.height(AvoqadoTheme.spacing.lg))
+                Box(modifier = Modifier.padding(end = AvoqadoTheme.spacing.md)) {
+                    actionButton()
                 }
             }
         }

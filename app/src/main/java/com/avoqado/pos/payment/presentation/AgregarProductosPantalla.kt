@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -27,7 +26,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.VerticalDivider
 import androidx.compose.runtime.Composable
@@ -61,6 +59,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoWarningToast
 import com.avoqado.pos.designsystem.components.ImmersiveWindow
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SearchPillField
+import com.avoqado.pos.designsystem.components.SecondaryButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.giftcards.presentation.LectorHidDeLaVentana
 import com.avoqado.pos.payment.domain.PaymentOverlayState
@@ -91,15 +90,12 @@ import com.avoqado.pos.tables.presentation.NotaDeLineaPendiente
 
 /** Junto a «Cobrar», en la cuenta de una cita. En gris dice por qué y a quién pedírselo. */
 @Composable
-internal fun BotonAgregarProductos(detalle: OrderDetail, enLinea: Boolean, viewModel: AgregarProductosViewModel) {
+internal fun BotonAgregarProductos(detalle: OrderDetail, enLinea: Boolean, viewModel: AgregarProductosViewModel, modifier: Modifier = Modifier) {
     val porQueNo = viewModel.porQueNo(enLinea)
-    OutlinedButton(
-        onClick = { viewModel.abrir(detalle) },
-        enabled = porQueNo == null,
-        modifier = Modifier.heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
-        shape = RoundedCornerShape(50),
-    ) { Text(TextosDeAgregar.BOTON) }
-    porQueNo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+        SecondaryButton(TextosDeAgregar.BOTON, onClick = { viewModel.abrir(detalle) }, modifier = Modifier.fillMaxWidth(), enabled = porQueNo == null)
+        porQueNo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+    }
 }
 
 /**
