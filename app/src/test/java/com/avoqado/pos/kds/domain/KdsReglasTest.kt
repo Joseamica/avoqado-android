@@ -344,4 +344,35 @@ class KdsReglasTest {
         assertEquals("La caja todavía tiene que liberar: Plato 0, Flan", TextosDeCocina.cajaTieneQueLiberar(listOf("Plato 0", "Flan")))
         assertEquals(emptyList<String>(), porLiberarEnCaja(viva))
     }
+
+    // MARK: - hz:74e85c6b:D2: la comanda que llegó tarde a esta pantalla
+
+    private fun KDSOrder.tarde(vararg renglones: Int) = copy(items = items.mapIndexed { i, it -> if (i in renglones) it.copy(tardia = true) else it })
+
+    @Test fun `el letrero dura mientras falte preparar algo de lo que llego tarde`() {
+        val viva = conTiempos(PreparationCounts(PENDING = 1), PreparationCounts(PREPARING = 1), PreparationCounts(HELD = 1))
+        assertFalse("llegó a tiempo", llegoTarde(viva))
+        assertTrue(llegoTarde(viva.tarde(0)))
+        assertTrue(llegoTarde(viva.tarde(1)))
+        assertFalse("lo que espera su tiempo no lo ha hecho nadie", llegoTarde(viva.tarde(2)))
+        assertFalse("ya está listo; lo pendiente llegó a tiempo", llegoTarde(conTiempos(PreparationCounts(READY = 1), PreparationCounts(PENDING = 1)).tarde(0)))
+        val cancelado = viva.tarde(0).let { o -> o.copy(items = o.items.mapIndexed { i, it -> if (i == 0) it.copy(removedAt = "2026-12-22T12:00:00.000Z") else it }) }
+        assertFalse("cancelado en la caja", llegoTarde(cancelado))
+        assertTrue("con un solo Listo, hasta que se marca", llegoTarde(delServidor("k1", null, 1).tarde(0)))
+        assertEquals("Llegó tarde · revisa si ya se preparó", TextosDeCocina.LLEGO_TARDE)
+    }
+
+    @Test fun `la copia del SERVIDOR conserva la hora y la marca de lo que llego tarde`() {
+        fun renglon(externo: String, tarde: Boolean = false) = KDSOrderItem("i-$externo", "Taco", 1, externalId = externo, preparation = PreparationCounts(PENDING = 1), tardia = tarde)
+        val tarjeta = delServidor("lan:round:a:s", "round:a:s", creada = 1_000).copy(preparationVersion = 1, items = listOf(renglon("x", tarde = true), renglon("y")))
+        val suya = delServidor("k1", "round:a:s", creada = 9_000).copy(preparationVersion = 1, items = listOf(renglon("x"), renglon("y")))
+
+        val junta = suya.comoLlegoTarde(tarjeta)
+        assertEquals("k1", junta.id)
+        assertEquals("la hora en que se mandó, no la de cuando volvió internet", 1_000L, junta.createdAt)
+        assertEquals("sólo el producto que llegó tarde", listOf(true, false), junta.items.map { it.tardia })
+        assertEquals("la del SERVIDOR es más vieja", 500L, suya.copy(createdAt = 500).comoLlegoTarde(tarjeta).createdAt)
+        // Con un solo «Listo» los renglones no traen identificador: la comanda llega entera.
+        assertTrue(delServidor("k2", "sale:b:s", 9_000).comoLlegoTarde(delServidor("lan:sale:b:s", "sale:b:s", 1_000).tarde(0)).items.all { it.tardia })
+    }
 }

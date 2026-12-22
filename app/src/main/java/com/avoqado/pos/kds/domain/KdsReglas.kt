@@ -109,6 +109,23 @@ fun terminadaEnCocina(comanda: KDSOrder): Boolean =
 fun sinTerminadasEnCocina(comandas: List<KDSOrder>, capacidades: PreparationCapabilities): List<KDSOrder> =
     if (capacidades.kitchenDoneVersion >= 1) comandas.filterNot(::terminadaEnCocina) else comandas
 
+// MARK: - hz:74e85c6b:D2: la comanda que llegó tarde a esta pantalla
+
+private val KDSOrderItem.porPreparar: Int get() = if (removedAt != null) 0 else preparation?.let { it.PENDING + it.PREPARING } ?: 0
+
+/** El letrero dura mientras falte preparar algo de lo que llegó tarde. Lo retenido no cuenta: eso no lo ha hecho nadie. */
+fun llegoTarde(comanda: KDSOrder): Boolean =
+    comanda.items.any { it.tardia && (it.porPreparar > 0 || it.preparation == null && it.removedAt == null) }
+
+/**
+ * Al volver internet, la copia del SERVIDOR reemplaza a la [tarjeta] que llegó tarde por el WiFi, y no sabe a qué hora se mandó (la suya es la
+ * de cuando se sincronizó) ni que llegó tarde. Con tiempos, la marca va sólo en los productos que llegaron tarde.
+ */
+fun KDSOrder.comoLlegoTarde(tarjeta: KDSOrder): KDSOrder {
+    val tarde = tarjeta.items.filter { it.tardia }.map { it.externalId }
+    return copy(createdAt = minOf(createdAt, tarjeta.createdAt), items = items.map { it.copy(tardia = preparationVersion != 1 || it.externalId in tarde) })
+}
+
 // MARK: - hz:6ee38407:D2 «Terminar comanda» (sólo con internet)
 
 /** El botón es sólo este estado; el texto de cada gris lo pone la tarjeta. */
@@ -303,6 +320,8 @@ object TextosDeCocina {
     const val APAGAR_SIN_IMPRESORA = "Las comandas dejan de llegar a la pantalla y vuelven a salir en la impresora de cocina de la caja."
     const val ENTENDIDO = "Entendido"
     const val CANCELAR = "Cancelar"
+    /** hz:74e85c6b:D2: se mandó cuando esta pantalla no estaba; puede que ya la hayan hecho con el papel. */
+    const val LLEGO_TARDE = "Llegó tarde · revisa si ya se preparó"
     // hz:6ee38407:D2 «Terminar comanda»
     const val TERMINAR_COMANDA = "Terminar comanda"
     const val TERMINAR_SIN_RED = "Sin conexión: márcala producto por producto o espera a que regrese la red"

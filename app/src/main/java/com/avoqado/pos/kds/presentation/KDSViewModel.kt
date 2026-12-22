@@ -23,6 +23,7 @@ import com.avoqado.pos.kds.domain.KDSOrder
 import com.avoqado.pos.kds.domain.KdsTicketLocal
 import com.avoqado.pos.kds.domain.TextosDeCocina
 import com.avoqado.pos.kds.domain.avisoDeFallo
+import com.avoqado.pos.kds.domain.comoLlegoTarde
 import com.avoqado.pos.kds.domain.esLocal
 import com.avoqado.pos.kds.domain.sinTerminadasEnCocina
 import com.avoqado.pos.kds.domain.esSinRed
@@ -62,6 +63,9 @@ private const val TAG = "🍳 KDS-VM"
 
 /** M4: ventana en la que un LISTO recién confirmado protege su comanda de un sondeo viejo que la traiga de vuelta. */
 private const val VENTANA_BUMP_RECIENTE_MS = 15_000L
+
+/** hz:74e85c6b:D2: las comandas atrasadas llegan en montón: suena la primera, y otra vez si siguen llegando pasado este tiempo. */
+private const val ENTRE_SONIDOS_DE_TARDIAS_MS = 10_000L
 
 /** Ajustes de ESTA tablet (se guardan en [KdsPrefs]). «Auto-completar» se quitó: nadie cierra por tiempo (spec §7). */
 data class KDSSettings(
@@ -250,6 +254,14 @@ class KDSViewModel @Inject constructor(
     /** Codex 3.6 (#2): la estación de la que viene [delServidor] (lectura buena o foto del aparato); `null` = nada todavía. */
     private var estacionDelServidor: String? = null
     private var locales: List<KdsTicketLocal> = emptyList()
+    /**
+     * hz:74e85c6b:D2: las tarjetas que llegaron tarde por el WiFi, por folio, mientras la app siga abierta: su hora y su letrero pasan a la copia
+     * del SERVIDOR ([comoLlegoTarde]). Sólo las que aquí se vieron primero por el WiFi: la que ya estaba por internet no llegó tarde.
+     */
+    private val tardias = mutableMapOf<String, KDSOrder>()
+    private var sonoUnaTardia: Job? = null
+    /** hz:74e85c6b:D2: folios de un solo «Listo» que esta pantalla terminó con internet: si su copia llega después por el WiFi, no reviven. */
+    private val terminadasEnLinea = mutableSetOf<String>()
     /** hz:6ee38407:D4 (Codex r1 #4): desde qué copia sigue la pregunta de folios en la próxima vuelta. */
     private var inicioDeFolios = 0
     private var localesJob: Job? = null
@@ -467,11 +479,14 @@ class KDSViewModel @Inject constructor(
     }
 
     /**
-     * D9: `servidor ∪ locales` por folio, menos los bumps en vuelo (M4). Suena sólo si ya hubo un tablero base y [sonar]
-     * (la primera lectura de Room de cada apertura es parte de la base, M2).
+     * D9: `servidor ∪ locales` por folio, menos los bumps en vuelo (M4). Lo del SERVIDOR suena sólo si ya hubo un tablero base; lo que
+     * llega por el WiFi, desde la segunda lectura de Room de cada apertura (la primera es parte de la base, M2), aunque el SERVIDOR siga
+     * sin contestar (hz:74e85c6b:D2: mudo, tarda hasta 30 s y las atrasadas llegan antes).
      */
-    private fun publicar(desdeServidor: Boolean, sonar: Boolean = true) {
-        val todas = juntarPorFolio(delServidor, locales).filterNot { it.id in bumpsVigentes() }
+    private fun publicar(desdeServidor: Boolean, sonar: Boolean = hasLoadedFromAPI) {
+        val servidor = delServidor.map { c -> tardias[c.sourceKey]?.let(c::comoLlegoTarde) ?: c }
+        val todas = juntarPorFolio(servidor, locales.filterNot { it.sourceKey in terminadasEnLinea }).filterNot { it.id in bumpsVigentes() }
+        todas.filter { esLocal(it.id) && it.conTardias() }.forEach { tardias[it.sourceKey!!] = it }
         val juntas = sinTerminadasEnCocina(todas, capacidadesDePreparacion()).filterNot {
             // Codex r6 #3: antes de la primera proyección de ESTA estación no se sabe cuáles terminó la cocina, sin depender de que ya
             // se hayan leído las capacidades guardadas.
@@ -480,9 +495,12 @@ class KDSViewModel @Inject constructor(
         // Codex r7 #2: el sonido se decide aquí con lo que dice el servidor (también las comandas con tiempos que todavía esperan su
         // proyección), no después: una actualización silenciosa que se cruzara ya no puede comérselo.
         val porSonar = sinTerminadasEnCocina(todas, capacidadesDePreparacion()).filterNot { it.id in ocultasPorTerminadas }
-        val claves = porSonar.map { it.sourceKey ?: it.id }.toSet()
-        if (sonar && hasLoadedFromAPI && (claves - previousOrderIds).isNotEmpty()) playNotificationSound()
-        previousOrderIds = claves
+        val nuevas = porSonar.filterNot { (it.sourceKey ?: it.id) in previousOrderIds }
+        if (sonar && nuevas.isNotEmpty() && !(nuevas.all { it.conTardias() } && sonoUnaTardia?.isActive == true)) {
+            playNotificationSound()
+            if (nuevas.any { it.conTardias() }) sonoUnaTardia = viewModelScope.launch { delay(ENTRE_SONIDOS_DE_TARDIAS_MS) }
+        }
+        previousOrderIds = porSonar.map { it.sourceKey ?: it.id }.toSet()
         if (desdeServidor) hasLoadedFromAPI = true
         _comandas.value = juntas
         val epoch = ++preparationEpoch
@@ -502,7 +520,7 @@ class KDSViewModel @Inject constructor(
             val proyectadas = todas.map { order -> order.copy(items = order.items.map { item ->
                 val baseline = preparationLine(order, item)
                 val row = baseline?.let { projected[it.stableKey] }
-                if (row == null) item else item.copy(preparation = row.preparation,
+                if (row == null) item else item.copy(quantity = row.quantity, preparation = row.preparation,
                     preparationRevision = row.preparationRevision, pendingPreparation = row.stableKey in pending)
             }) }
             val visibles = sinTerminadasEnCocina(proyectadas, capacidadesDePreparacion())
@@ -525,6 +543,7 @@ class KDSViewModel @Inject constructor(
     }
 
     private fun String.esSinConexion() = startsWith("Sin conexión")
+    private fun KDSOrder.conTardias() = items.any { it.tardia }
 
     /**
      * QA del conjunto (20-nov): la UI no miente. Al primer sondeo bueno del tablero se quita todo «Sin conexión…» que se quedó a
@@ -826,7 +845,7 @@ class KDSViewModel @Inject constructor(
         bumpsRecientes[id] = System.currentTimeMillis()
         viewModelScope.launch {
             // D1 «B»: tras el 200 se relee el tablero en seguida; esa lectura deja la foto al día (los botones no la tocan).
-            kdsRepository.bumpOrder(id).onSuccess { refrescarTablero() }.onFailure { e ->
+            kdsRepository.bumpOrder(id).onSuccess { comanda.sourceKey?.let(terminadasEnLinea::add); refrescarTablero() }.onFailure { e ->
                 bumpsRecientes.remove(id)
                 if (esSinRed(e) && comanda.sourceKey != null) {
                     // D10: sin red, con folio ⇒ marca BUMP por la cola + `listaEnMillis`. Sale de la pantalla y NO dice error.
@@ -896,7 +915,10 @@ class KDSViewModel @Inject constructor(
         delServidorIds.forEach { bumpsRecientes[it] = ahora }
         viewModelScope.launch {
             kdsRepository.bumpBatch(delServidorIds)
-                .onSuccess { refrescarTablero() } // D1 «B»: la relectura deja la foto al día
+                .onSuccess {
+                    quitadas.filter { it.id in delServidorIds }.mapNotNullTo(terminadasEnLinea) { it.sourceKey }
+                    refrescarTablero() // D1 «B»: la relectura deja la foto al día
+                }
                 .onFailure { e ->
                     // El lote no aplicó: se sueltan del blindaje también, o un sondeo real que SÍ las trae de
                     // vuelta (porque siguen pendientes de verdad) las escondería por hasta 15 s.
@@ -983,6 +1005,7 @@ class KDSViewModel @Inject constructor(
                     // Ronda 1 (Task 8): lo mismo con la marca LISTO sin red de este folio, que la escondería 12 h. En
                     // memoria al instante (se ve ya) y en el disco (sobrevive a cerrar la pantalla).
                     if (folio != null) {
+                        terminadasEnLinea -= folio
                         locales = locales.map { if (it.sourceKey == folio) it.copy(listaEnMillis = null) else it }
                         ticketsLocales.quitarLista(folio)
                     }

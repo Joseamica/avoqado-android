@@ -1111,6 +1111,142 @@ class KDSViewModelTest {
         }
     }
 
+    // MARK: - hz:74e85c6b:D2: las comandas que llegan tarde por el WiFi
+
+    private fun tarde(folio: String, recibida: Long) = local(folio, recibida).let { it.copy(items = it.items.map { i -> i.copy(tardia = true) }) }
+
+    /** La pantalla abierta y sondeando; [prueba] recibe cuántas veces ha sonado. */
+    private suspend fun kotlinx.coroutines.test.TestScope.conLaPantallaAbierta(vm: KDSViewModel, prueba: suspend (sonidos: () -> Int) -> Unit) {
+        var sonidos = 0
+        mockkStatic(RingtoneManager::class)
+        every { RingtoneManager.getDefaultUri(any()) } answers { sonidos++; null }
+        every { RingtoneManager.getRingtone(any(), any()) } returns null
+        val job = launch { vm.mientrasSeVe() }
+        try {
+            runCurrent()
+            assertEquals("abrir no suena", 0, sonidos)
+            prueba { sonidos }
+        } finally {
+            job.cancelAndJoin()
+            unmockkStatic(RingtoneManager::class)
+        }
+    }
+
+    @Test
+    fun `P2 de varias atrasadas juntas suena la primera, y otra vez pasados 10 s`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("round:a:st-barra", 1_000)); runCurrent()
+            assertEquals(1, sonidos())
+            locales.value += tarde("round:b:st-barra", 2_000); runCurrent()
+            advanceTimeBy(5_000)
+            locales.value += tarde("round:c:st-barra", 3_000); runCurrent()
+            assertEquals("llegan con la primera", 1, sonidos())
+            advanceTimeBy(6_000)
+            locales.value += tarde("round:d:st-barra", 4_000); runCurrent()
+            assertEquals(2, sonidos())
+            assertEquals("la más vieja primero", listOf("a", "b", "c", "d").map { "lan:round:$it:st-barra" }, vm.comandas.value.map { it.id })
+        }
+    }
+
+    @Test
+    fun `P1 una comanda en vivo suena aunque una atrasada acabe de sonar, y la misma dos veces suena una`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("round:a:st-barra", 1_000)); runCurrent()
+            locales.value += local("round:viva:st-barra", 5_000); runCurrent()
+            assertEquals(2, sonidos())
+            // Se perdió el acuse y la caja la manda otra vez: es la misma tarjeta.
+            locales.value = locales.value.map { it.copy(recibidaEnMillis = it.recibidaEnMillis - 1) }; runCurrent()
+            assertEquals(2, sonidos())
+        }
+    }
+
+    /** Con el SERVIDOR mudo la primera lectura tarda hasta 30 s en fallar, y las atrasadas llegan antes: se oían hasta la siguiente. */
+    @Test
+    fun `P1 con el SERVIDOR mudo desde que se abrio, lo que llega por el WiFi suena y lo guardado no`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        val muda = CompletableDeferred<Unit>()
+        coEvery { repo.fetchOrders(any()) } coAnswers { muda.await(); Result.failure(IOException("sin respuesta")) }
+        every { prefs.foto("v1", "st-barra", any()) } returns listOf(comanda("k9", 500))
+        vm.elegirEstacion("st-barra")
+        locales.value = listOf(tarde("round:guardada:st-barra", 1_000))
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value += tarde("round:nueva:st-barra", 2_000); runCurrent()
+            assertEquals(1, sonidos())
+            muda.complete(Unit); runCurrent()
+            assertEquals(listOf("k9", "lan:round:guardada:st-barra", "lan:round:nueva:st-barra"), vm.comandas.value.map { it.id })
+            assertEquals("la foto del aparato no es comanda nueva", 1, sonidos())
+        }
+    }
+
+    @Test
+    fun `P1 al volver internet la atrasada conserva su hora y su letrero, y la foto se guarda sin marcas`() = runTest {
+        val vm = armar(lectura = sinInternet)
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("sale:k3:st-barra", 3_000)); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k3", 90_000)))
+            repeat(2) { // la segunda lectura ya no tiene la copia del WiFi en el disco
+                vm.refrescar(); runCurrent()
+                val tarjeta = vm.comandas.value.single()
+                assertEquals("k3", tarjeta.id)
+                assertEquals(3_000L, tarjeta.createdAt)
+                assertTrue(com.avoqado.pos.kds.domain.llegoTarde(tarjeta))
+            }
+            assertEquals(1, sonidos())
+            verify { prefs.guardarFoto("v1", "st-barra", listOf(comanda("k3", 90_000)), any()) }
+        }
+    }
+
+    /** Le llegó por internet y el WiFi falló: para esta pantalla no llegó tarde. */
+    @Test
+    fun `P1 la que ya estaba en el tablero por internet no suena ni pinta el letrero`() = runTest {
+        val vm = armar()
+        conLaPantallaAbierta(vm) { sonidos ->
+            locales.value = listOf(tarde("sale:k1:st-barra", 900)); runCurrent()
+            vm.refrescar(); runCurrent()
+            assertEquals(0, sonidos())
+            val k1 = vm.comandas.value.first { it.id == "k1" }
+            assertEquals(1_000L, k1.createdAt)
+            assertFalse(com.avoqado.pos.kds.domain.llegoTarde(k1))
+        }
+    }
+
+    @Test
+    fun `P1 una venta de un solo Listo ya terminada con internet no revive por el WiFi, y Deshacer la deja volver`() = runTest {
+        coEvery { repo.bumpOrder("k1") } returns Result.success(Unit)
+        coEvery { repo.bumpBatch(any()) } returns Result.success(1)
+        coEvery { repo.fetchRecientes("st-barra") } returns Result.success(listOf(comanda("k1", 1_000)))
+        coEvery { repo.recall("k1", any()) } returns Result.success(Unit)
+        val vm = armar()
+        conLaPantallaAbierta(vm) { sonidos ->
+            coEvery { repo.fetchOrders(any()) } returns Result.success(listOf(comanda("k2", 2_000)))
+            vm.listo("k1"); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns Result.success(emptyList())
+            vm.marcarTodasListas(); runCurrent()
+            coEvery { repo.fetchOrders(any()) } returns sinInternet
+
+            locales.value = listOf(tarde("sale:k1:st-barra", 900), tarde("sale:k2:st-barra", 1_900)); runCurrent()
+            assertEquals(emptyList<String>(), vm.comandas.value.map { it.id })
+            assertEquals(0, sonidos())
+
+            vm.abrirRecientes(); runCurrent()
+            vm.deshacer("k1"); runCurrent()
+            assertEquals(listOf("lan:sale:k1:st-barra"), vm.comandas.value.map { it.id })
+        }
+    }
+
+    @Test
+    fun `la cantidad de la tarjeta es la de su linea`() = runTest {
+        val tres = conTiempos(filas = 1).let { it.copy(items = it.items.map { i -> i.copy(quantity = 3) }) }
+        coEvery { preparacion.merge(any(), any(), any()) } answers {
+            secondArg<List<com.avoqado.pos.kds.domain.PreparationLine>>().map { it.copy(quantity = 2, preparation = com.avoqado.pos.kds.domain.PreparationCounts(PENDING = 2)) }
+        }
+        val vm = armar(comandas = listOf(tres), preparacion = preparacion)
+        advanceUntilIdle()
+        assertEquals(2, vm.comandas.value.single().items.single().quantity)
+    }
+
     // MARK: - Revisión final de la rama (3.5): M1, M3 y M4
 
     /**
