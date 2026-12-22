@@ -109,6 +109,17 @@ class DescuentoEnLaColaDeLaMesaTest {
         assertEquals(listOf("casa"), s.enCola())
     }
 
+    @Test fun `P1 con el disco lento - Aplicando no se suelta antes de que su renglon ya diga que espera`() = prueba(::vm) { s ->
+        sinInternet(); s.loadCheck(); advanceUntilIdle()
+        val disco = CompletableDeferred<Unit>()
+        coEvery { outbox.descuentosEnLaCola("v1", any()) } coAnswers { disco.await(); cola.mapValues { it.value.second } }
+        s.applyDiscount("casa"); runCurrent()
+        assertEquals("soltarlo aquí deja «Aplicar» prendido y otro toque", "casa", s.botonEnCurso.value)
+        disco.complete(Unit); advanceUntilIdle()
+        assertEquals(null, s.botonEnCurso.value)
+        assertEquals(listOf("casa"), s.enCola())
+    }
+
     @Test fun `P1 se cerro la app con la cortesia en la cola - al reabrir la mesa sigue ahi, con y sin internet`() {
         for (hayRed in listOf(true, false)) {
             cola.clear(); cola["i1"] = "o1" to "casa"; cola["i2"] = "otra" to "d-de-otra-mesa"
