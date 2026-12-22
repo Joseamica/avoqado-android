@@ -15,6 +15,8 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.hasSetTextAction
 import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.model.VenueData
+import com.avoqado.pos.pos.presentation.cart.CartPanelView
+import com.avoqado.pos.pos.presentation.cart.CartState
 import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
@@ -65,5 +67,29 @@ class ElegirSucursalPantallaTest {
         rule.onNodeWithText("Sucursal 01").assertDoesNotExist()
         rule.onNode(hasSetTextAction()).performTextInput("xx")
         rule.onNodeWithText("Ninguna sucursal tiene ese nombre.").assertIsDisplayed()
+    }
+
+    @Test
+    fun `el carrito vacio dice la sucursal a quien tiene varias, y nada a quien tiene una`() {
+        var sucursal by mutableStateOf<String?>("Norte")
+        rule.setContent {
+            CartPanelView(
+                cartState = CartState(selectedStaffName = "Ana"),
+                onCharge = {},
+                onDiscountTap = {},
+                onCustomerRemove = {},
+                sucursal = sucursal,
+                onSplitPayment = {},
+                onRemoveStampReward = {},
+                avisoDescuentoDelCliente = null,
+                onQuitarDescuentoDelCliente = {},
+                onAccionDescuentoDelCliente = {},
+                premioPorVer = null,
+            )
+        }
+        rule.onNodeWithText("Vendiendo: Ana").assertIsDisplayed()
+        rule.onNodeWithText("Sucursal: Norte").assertIsDisplayed()
+        sucursal = null
+        rule.onNodeWithText("Sucursal:", substring = true).assertDoesNotExist()
     }
 }

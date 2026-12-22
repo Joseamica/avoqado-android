@@ -151,6 +151,7 @@ fun CheckoutScreen(
     val membresiasSinEntregar by creditsViewModel.undeliveredGrants.collectAsState()
     val entregaSoloEsperaRed by creditsViewModel.entregaSoloEsperaRed.collectAsState()
     val cartState by cartViewModel.cartState.collectAsState()
+    val sucursal by cartViewModel.sucursal.collectAsState(initial = null)
     val tarjetasViewModel: com.avoqado.pos.giftcards.presentation.TarjetasDeRegaloViewModel = hiltViewModel()
     val hojaDeTarjetas by tarjetasViewModel.hoja.collectAsState()
     val prendiendoTarjetas by tarjetasViewModel.prendiendo.collectAsState()
@@ -1105,6 +1106,7 @@ fun CheckoutScreen(
                         sellosDelCliente = sellosDelCliente,
                         premioPorVer = premioPorVer,
                         staffName = cartState.selectedStaffName,
+                        sucursal = sucursal,
                         onStaffTap = {
                             cartViewModel.fetchStaff()
                             showStaffSelector = true
@@ -1701,6 +1703,7 @@ fun CheckoutScreen(
                 showOrderDiscountSheet = true
             },
             staffName = cartState.selectedStaffName,
+            sucursal = sucursal,
             onStaffTap = {
                 cartViewModel.fetchStaff()
                 showStaffSelector = true
@@ -3147,6 +3150,7 @@ private fun IPhoneCartSheet(
     onDiscountTap: () -> Unit,
     staffName: String,
     onStaffTap: () -> Unit,
+    sucursal: String?,
     /**
      * "Dividir cuenta" del menú de sección. 🔴 SIN default a propósito: cuando lo
      * tenía, esta hoja simplemente no lo pasaba y el renglón se veía en el menú
@@ -3248,6 +3252,7 @@ private fun IPhoneCartSheet(
                 premioPorVer = premioPorVer,
                 staffName = staffName,
                 onStaffTap = onStaffTap,
+                sucursal = sucursal,
                 onSplitPayment = onSplitPayment,
                 onRemoveStampReward = onRemoveStampReward,
                 premioEditable = premioEditable,
