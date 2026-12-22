@@ -7,6 +7,7 @@ import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.data.ImpresionDePedidoEnLinea
 import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.data.VigilanteDePedidosEnLinea
+import com.avoqado.pos.onlineorders.domain.ComandaPorImprimir
 import com.avoqado.pos.onlineorders.domain.ConteosPorPagar
 import com.avoqado.pos.onlineorders.domain.CursoresPorPagar
 import com.avoqado.pos.onlineorders.domain.Inbox
@@ -35,9 +36,9 @@ import org.junit.Before
 import org.junit.Test
 
 /**
- * hz:a5bfc2b4:D1 · El aparato que imprime no se duerme mientras un pedido para la salida de una clase espera su hora HOY: con la pantalla apagada
- * el vigilante se detiene y la comanda no sale. Con el vigilante de verdad y un SERVIDOR falso. «Hoy» es la fecha del NEGOCIO (Ciudad de
- * México, UTC-6) con la hora del SERVIDOR: el aparato está en Tokio (UTC+9) y su reloj va dos días atrás.
+ * hz:a5bfc2b4:D1 · El aparato que imprime no se duerme mientras un pedido para la salida de una clase espera su hora HOY, ni hasta que sale su
+ * comanda: con la pantalla apagada el vigilante se detiene y no imprime. Con el vigilante de verdad y un SERVIDOR falso. «Hoy» es la fecha del
+ * NEGOCIO (Ciudad de México, UTC-6) con la hora del SERVIDOR: el aparato está en Tokio (UTC+9) y su reloj va dos días atrás.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 class NoSeDuermeTest {
@@ -59,8 +60,10 @@ class NoSeDuermeTest {
     // Lo que contesta el SERVIDOR: qué hora es y a qué hora se prepara solo lo más próximo que espera (null = nada, o un servidor viejo).
     private var ahora = Instant.parse("2026-12-24T14:10:00Z") // 08:10 del 24 en el negocio
     private var proxima: String? = null
+    private var comandas = emptyList<String>() // las que faltan por imprimir y ninguna caja tiene reclamadas
     private var conRed = true
     private var alContestar: () -> Unit = {}
+    private var alAplicar: () -> Unit = {}
 
     // Lo de este aparato.
     private var atrasoDelReloj = Duration.ofDays(2)
@@ -75,6 +78,7 @@ class NoSeDuermeTest {
 
     private fun lista(proxima: String?) = ListaPorPagar(
         true, true, 30, ConteosPorPagar(0, 0), emptyList(), emptyList(), CursoresPorPagar(null, null), proximaSalida = proxima?.let(Instant::parse),
+        comandasPorImprimir = comandas.map { ComandaPorImprimir(it, "T-$it") },
     )
 
     private fun bandeja(hora: Instant) = Inbox(hora, 0, 0, 0, emptyList(), storeOff = false, truncated = false, nextCursor = null)
@@ -86,6 +90,7 @@ class NoSeDuermeTest {
             consultar = { _, _ -> contesta(bandeja(ahora)) },
             puedeLeer = { conSesion }, tienePlan = { true }, sonar = {}, scope = backgroundScope, venueActual = { venue },
             consultarPorPagar = { _, _ -> contesta(lista(proxima)).also { alContestar() } }, foliosGuardados = { guardada },
+            efectivoEnCola = { alAplicar(); emptyMap() },
             hayCocina = { preguntasPorLaImpresora++; impresoraDeCocina() }, ahoraMs = { ahora.minus(atrasoDelReloj).toEpochMilli() },
         )
         vigilante.onStart(owner)
@@ -96,6 +101,9 @@ class NoSeDuermeTest {
 
     /** Pasa una vuelta de folios (30 s; sin red, tres de 10 s). */
     private fun TestScope.vuelta() { advanceTimeBy(30_000); runCurrent() }
+
+    /** Pasa el tiempo vuelta por vuelta, también en el SERVIDOR. */
+    private fun TestScope.pasan(segundos: Int) = repeat(segundos / 30) { ahora = ahora.plusSeconds(30); vuelta() }
 
     @Test
     fun `P1 con una de hoy y con impresora de cocina no se duerme`() {
@@ -220,6 +228,96 @@ class NoSeDuermeTest {
             assertEquals(2, preguntasPorLaImpresora)
             vigilante.onStop(owner); runCurrent()
             assertTrue("si no, al volver la pantalla puede apagarse antes de la primera lectura", vigilante.noSeDuerme.value)
+        }
+    }
+
+    // Cuando el SERVIDOR la suelta, su hora ya no viene y llega su comanda. La caja que la va a imprimir la reclama: 90 s no viene, y si su papel no
+    // salió, vuelve.
+
+    @Test
+    fun `P1 se solto y su comanda no ha salido, sigue prendida`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = null; comandas = listOf("c1"); pasan(30)
+            assertTrue("apenas se va a imprimir", vigilante.noSeDuerme.value)
+            comandas = emptyList()
+            repeat(4) { pasan(30); assertTrue("reclamada: no se sabe si salió", vigilante.noSeDuerme.value) }
+            comandas = listOf("c1"); pasan(600)
+            assertTrue("no salió: espera otro intento", vigilante.noSeDuerme.value)
+        }
+    }
+
+    @Test
+    fun `P1 ya salio su comanda, se apaga`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = null; comandas = listOf("c1"); pasan(30)
+            comandas = emptyList(); pasan(300)
+            assertFalse("ningún reclamo dura 5 min", vigilante.noSeDuerme.value)
+        }
+    }
+
+    @Test
+    fun `P1 a la medianoche se apaga aunque la comanda siga atorada`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = null; comandas = listOf("c1"); pasan(30)
+            ahora = Instant.parse("2026-12-25T05:59:00Z"); vuelta()
+            assertTrue("23:59 del mismo día", vigilante.noSeDuerme.value)
+            ahora = Instant.parse("2026-12-25T06:00:00Z"); vuelta()
+            assertFalse("00:00 del siguiente", vigilante.noSeDuerme.value)
+        }
+    }
+
+    @Test
+    fun `P1 al cambiar de sucursal o cerrar la sesion con una comanda atorada se apaga`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = null; comandas = listOf("c1"); pasan(30)
+            assertTrue(vigilante.noSeDuerme.value)
+            venue = "v2"; pasan(30)
+            assertFalse("la otra trae su propia comanda y ninguna salida", vigilante.noSeDuerme.value)
+
+            proxima = deHoy; pasan(30)
+            assertTrue(vigilante.noSeDuerme.value)
+            proxima = null; alAplicar = { venue = null }
+            vigilante.sondearFoliosYa(); runCurrent()
+            assertFalse("se cerró la sesión mientras se aplicaba la lista", vigilante.noSeDuerme.value)
+        }
+    }
+
+    @Test
+    fun `P1 una comanda por imprimir sin que hubiera una salida no la prende`() {
+        comandas = listOf("c1") // un pagado en línea que no espera a nadie
+        prueba { vigilante ->
+            repeat(3) { pasan(30); assertFalse("como hoy", vigilante.noSeDuerme.value) }
+            conRed = false; pasan(30)
+            assertFalse("sin red, igual", vigilante.noSeDuerme.value)
+            assertEquals(0, preguntasPorLaImpresora)
+        }
+    }
+
+    @Test
+    fun `P1 con otra esperando para manana, la de hoy cuenta hasta que sale su comanda`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = "2026-12-25T14:45:00Z"; comandas = listOf("c1"); pasan(30)
+            assertTrue("la lista ya sólo dice la hora de mañana", vigilante.noSeDuerme.value)
+            comandas = emptyList(); pasan(300)
+            assertFalse("ya salió, y la de mañana no cuenta", vigilante.noSeDuerme.value)
+        }
+    }
+
+    @Test
+    fun `P1 sin red no se da por impresa`() {
+        proxima = deHoy
+        prueba { vigilante ->
+            proxima = null; comandas = listOf("c1"); pasan(30)
+            comandas = emptyList(); pasan(30)
+            conRed = false; pasan(600)
+            assertTrue("sin una lectura buena no se sabe si salió", vigilante.noSeDuerme.value)
+            conRed = true; pasan(30)
+            assertFalse("ya no falta", vigilante.noSeDuerme.value)
         }
     }
 
