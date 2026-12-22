@@ -90,7 +90,6 @@ class CuentaDeTarjetasViewModelTest {
     }
     @Test fun cancelarCargaSoloCompletedYDiceDevolverCompleto() = runBlocking {
         vm.abrir(order).join();vm.abrirDialogo();vm.confirmarCancelacion()?.join()
-        assertEquals("DEVUELVE_COMPLETO",vm.paso.value)
         assertEquals("Ahora reembolsa completo cada cobro de esta venta.",vm.aviso.value)
         assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id})
         coVerify(exactly=0){txs.fetchTransactionDetail("p2")}
@@ -148,7 +147,7 @@ class CuentaDeTarjetasViewModelTest {
         vm.abrir(order).join();vm.abrirDialogo();val uno=vm.confirmarCancelacion()
         try { assertTrue("La operacion debe empezar antes de probar su suspension",entra.isCompleted);
             vm.abrir("c523456789012345678901234").join();fin.complete(Unit);uno?.join()
-            assertEquals("c523456789012345678901234",vm.cuenta.value?.orderId);assertTrue(vm.pagosPorDevolver.value.isEmpty());assertNull(vm.paso.value)
+            assertEquals("c523456789012345678901234",vm.cuenta.value?.orderId);assertTrue(vm.pagosPorDevolver.value.isEmpty());assertNull(vm.aviso.value)
         } finally {fin.complete(Unit);uno?.join()}
     }
     @Test fun cambiarUsuarioDuranteLecturaNoPublicaCuentaAjena() = runBlocking {
@@ -192,7 +191,7 @@ class CuentaDeTarjetasViewModelTest {
     }
     @Test fun cancelacionYaEnCursoSeRetomaDesdeSusPagosSinOtroCancelSale() = runBlocking {
         cancellation=enCurso;vm.abrir(order).join()
-        assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id});assertEquals("DEVUELVE_COMPLETO",vm.paso.value)
+        assertEquals(listOf("p1","p3"),vm.pagosPorDevolver.value.map{it.id});assertEquals(TextosDeTarjetas.DEVUELVE_COMPLETO,vm.aviso.value)
         coVerify(exactly=0){repo.cancelarVenta(any(),any(),any())}
     }
     @Test fun sinPermisoDeLeerNoConsultaCuentaNiPermiteDinero() = runBlocking {
@@ -203,7 +202,7 @@ class CuentaDeTarjetasViewModelTest {
     @Test fun permisoDenegadoPorRutaDeGerenteNoDuplicaElAvisoGlobal() = runBlocking {
         coEvery { repo.cancelarVenta(any(),any(),any()) } returns Respuesta.Rechazo(FalloDeTarjeta(403,null,"Permission giftCards:manage required",null,null))
         vm.abrir(order).join();vm.abrirDialogo();vm.confirmarCancelacion()?.join()
-        assertNull(vm.aviso.value);assertNull(vm.paso.value);assertTrue(vm.pagosPorDevolver.value.isEmpty())
+        assertNull(vm.aviso.value);assertFalse(vm.ventanaTerminada);assertTrue(vm.pagosPorDevolver.value.isEmpty())
     }
 
     @Test fun cancelacionConfirmadaTrasCaerLaRedNoConsultaCobros() = runBlocking {
@@ -217,7 +216,7 @@ class CuentaDeTarjetasViewModelTest {
             respuesta.complete(Respuesta.Ok(listOf("tarjeta")));operacion?.join()
             coVerify(exactly=0){orders.fetchOrderDetail(any())}
             coVerify(exactly=0){txs.fetchTransactionDetail(any())}
-            assertEquals("DEVUELVE_COMPLETO",vm.paso.value)
+            assertTrue(vm.ventanaTerminada);assertTrue(vm.muestraLiberar)
             assertEquals(TextosDeTarjetas.SIN_RED,vm.aviso.value)
             assertTrue(vm.pagosPorDevolver.value.isEmpty())
         } finally { respuesta.complete(Respuesta.SinRespuesta);operacion?.join() }
@@ -233,7 +232,7 @@ class CuentaDeTarjetasViewModelTest {
             respuesta.complete(Respuesta.Ok(cuenta()));lectura.join()
             coVerify(exactly=0){orders.fetchOrderDetail(any())}
             coVerify(exactly=0){txs.fetchTransactionDetail(any())}
-            assertEquals("DEVUELVE_COMPLETO",vm.paso.value)
+            assertTrue(vm.muestraLiberar)
             assertEquals(TextosDeTarjetas.SIN_RED,vm.aviso.value)
             assertTrue(vm.pagosPorDevolver.value.isEmpty())
         } finally { respuesta.complete(Respuesta.SinRespuesta);lectura.join() }
@@ -254,7 +253,8 @@ class CuentaDeTarjetasViewModelTest {
         assertEquals(TextosDeTarjetas.DEVUELVE_COMPLETO,vm.aviso.value)
     }
 
-    private fun liberacionConCaidaDeRed(sinServidor: Boolean) = runBlocking {
+    /** [conflicto]: en vez de liberarse, el SERVIDOR contesta que otra caja ya la resolvió y empezó otra. */
+    private fun liberacionConCaidaDeRed(sinServidor: Boolean, conflicto: Boolean = false) = runBlocking {
         cancellation=enCurso;vm.abrir(order).join();vm.abrirDialogo(liberar=true)
         clearMocks(repo,orders,txs,answers=false)
         val respuesta=CompletableDeferred<Respuesta<Unit>>()
@@ -266,20 +266,25 @@ class CuentaDeTarjetasViewModelTest {
             vm.liberar(true)?.join()
             coVerify(exactly=1){repo.liberarCancelacion(any(),any(),any(),any())}
             if(sinServidor) reach.value=false else online.value=false
-            respuesta.complete(Respuesta.Ok(Unit));operacion?.join()
+            respuesta.complete(if (conflicto) rechazo(409,"GIFT_CARD_CANCEL_CHANGED",cambio) else Respuesta.Ok(Unit));operacion?.join()
             coVerify(exactly=0){repo.cuenta(any(),any())}
             coVerify(exactly=0){orders.fetchOrderDetail(any())}
             coVerify(exactly=0){txs.fetchTransactionDetail(any())}
-            assertEquals(TextosDeTarjetas.SIN_RED,vm.aviso.value)
+            cancellation=if (conflicto) enCurso.copy(desde=otraFecha) else Cancelacion(true);online.value=true;reach.value=true
+            // Volvió la conexión y nadie ha releído: no se ofrece devolver nada.
+            assertEquals(if (conflicto) cambio else TextosDeTarjetas.SIN_RED,vm.aviso.value)
             assertTrue(vm.pagosPorDevolver.value.isEmpty());assertFalse(vm.ocupado.value)
-            cancellation=Cancelacion(true);online.value=true;reach.value=true
+            if (conflicto) assertNull(vm.cuenta.value?.cancel?.desde)
             vm.refrescar().join()
             coVerify(exactly=1){repo.cuenta(venue,order)}
-            assertNull(vm.aviso.value);assertTrue(vm.puedeCancelar)
+            if (conflicto) { assertEquals(otraFecha,vm.cuenta.value?.cancel?.desde);assertEquals(listOf("p1","p3"),porDevolver()) }
+            else { assertNull(vm.aviso.value);assertTrue(vm.puedeCancelar) }
         } finally {respuesta.complete(Respuesta.SinRespuesta);operacion?.join()}
     }
     @Test fun liberarConfirmadoSinRedNoIniciaOtraCuentaYRecuperaUnaVez() = liberacionConCaidaDeRed(false)
     @Test fun liberarConfirmadoSinServidorNoIniciaOtraCuentaYRecuperaUnaVez() = liberacionConCaidaDeRed(true)
+    @Test fun cancelacionQueCambioSinRedNoOfreceDevolverHastaReleer() = liberacionConCaidaDeRed(false,conflicto=true)
+    @Test fun cancelacionQueCambioSinServidorNoOfreceDevolverHastaReleer() = liberacionConCaidaDeRed(true,conflicto=true)
 
     @Test fun caerLaRedDuranteDetalleNoIniciaTransacciones() = runBlocking {
         cancellation=enCurso
@@ -470,7 +475,7 @@ class CuentaDeTarjetasViewModelTest {
         conPin();contesta(Respuesta.SinRespuesta);abrirVentana(liberar=false);tocar(liberar=false)
         alCancelar={cancellation=Cancelacion(false,"ALREADY_CANCELLED","Esta venta de tarjetas ya se canceló.");Respuesta.Ok(listOf("tarjeta"))}
         tocar(liberar=false)
-        assertTrue(vm.ventanaTerminada);assertEquals("Esta venta de tarjetas ya se canceló.",vm.aviso.value);assertNull(vm.paso.value)
+        assertTrue(vm.ventanaTerminada);assertEquals("Esta venta de tarjetas ya se canceló.",vm.aviso.value)
         assertTrue(porDevolver().isEmpty());coVerify(exactly=0){orders.fetchOrderDetail(any())}
         assertFalse(vm.muestraCancelar);assertFalse(vm.muestraLiberar)
     }
@@ -514,10 +519,25 @@ class CuentaDeTarjetasViewModelTest {
         }
     }
 
-    @Test fun `GIFT_CARD_BLOCKED al cancelar sigue como hoy - se dice y la ventana se queda`() = runBlocking {
+    @Test fun `409 GIFT_CARD_SALE_ALREADY_CANCELLED al liberar (un gerente ya reembolsó en otra caja) - ventana cerrada sin éxito, cuenta releída, sin devoluciones y el aviso del SERVIDOR se queda`() = runBlocking {
+        val yaDevuelta="Esta venta ya se canceló y su dinero ya se devolvió: no hay nada que liberar."
         for (pin in ambas) {
             if (pin) conPin() else conPermiso()
-            contesta(rechazo(409,"GIFT_CARD_BLOCKED","Bloqueada por otro motivo"));abrirVentana(liberar=false);tocar(liberar=false)
+            abrirVentana(liberar=true)
+            alLiberar={cancellation=Cancelacion(false,"ALREADY_CANCELLED","Esta venta de tarjetas ya se canceló.");rechazo(409,"GIFT_CARD_SALE_ALREADY_CANCELLED",yaDevuelta)}
+            var fechaAlReleer: String? = "no se releyó";alLeer={fechaAlReleer=vm.cuenta.value?.cancel?.desde;null}
+            tocar(liberar=true)
+            assertNull("La fecha se olvida antes de releer",fechaAlReleer)
+            assertTrue(vm.ventanaTerminada);assertNull(vm.exito.value);assertEquals("La relectura no lo pisa",yaDevuelta,vm.aviso.value)
+            assertTrue(porDevolver().isEmpty());assertFalse(vm.muestraLiberar);assertFalse(vm.muestraCancelar)
+            tocar(liberar=true);assertEquals("Otro toque no manda ni pide otro PIN",1 to (if (pin) 1 else 0),envios.size to teclados.size)
+        }
+    }
+
+    @Test fun `GIFT_CARD_BLOCKED y GIFT_CARD_SALE_ALREADY_CANCELLED al cancelar siguen como hoy - se dicen y la ventana se queda`() = runBlocking {
+        for (pin in ambas) for (code in listOf("GIFT_CARD_BLOCKED","GIFT_CARD_SALE_ALREADY_CANCELLED")) {
+            if (pin) conPin() else conPermiso()
+            contesta(rechazo(409,code,"Bloqueada por otro motivo"));abrirVentana(liberar=false);tocar(liberar=false)
             assertEquals("Bloqueada por otro motivo",vm.aviso.value);assertFalse(vm.ventanaTerminada);assertTrue(vm.muestraCancelar)
             assertEquals("No se relee",1,lecturas)
         }

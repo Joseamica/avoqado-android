@@ -37,8 +37,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Permisos 4e-3 (hz:1c2e2347:D7): la CAJERA sin `giftCards:manage` ni `payments:refund`, con «PIN de gerente» prendido. La ventana de
- * «Cancelar venta» y de «Liberar» es de UNA operación: se cierra cuando ésa terminó, con éxito o porque la cancelación cambió.
+ * Permisos 4e-3 (hz:1c2e2347:D7): la CAJERA sin `giftCards:manage`, con «PIN de gerente» prendido. La ventana de «Cancelar venta» y de
+ * «Liberar» es de UNA operación: se cierra cuando ésa terminó, con éxito o porque la cancelación cambió.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
@@ -51,6 +51,7 @@ class CuentaDeTarjetasConPinPantallaTest {
     private var cancelacion = Cancelacion(true)
     private var alLeer: suspend () -> Respuesta<CuentaDeTarjetas>? = { null }
     private var actualizadas = 0
+    private var puedeReembolsar = false
     private val cambio = "Esta cancelación cambió mientras la revisabas. Vuelve a abrir la venta para ver su estado."
     private val vm = CuentaDeTarjetasViewModel(
         repo = mockk {
@@ -70,7 +71,10 @@ class CuentaDeTarjetasConPinPantallaTest {
             coEvery { fetchTransactionDetail(any()) } returns Transaction("p1", method = "CASH", remainingRefundable = 500.0)
         },
         almacen = mockk(relaxed = true) { every { venueId } returns "v"; every { userId } returns "u" },
-        roles = mockk<RoleManager>(relaxed = true) { every { canReadGiftCards } returns true },
+        roles = mockk<RoleManager>(relaxed = true) {
+            every { canReadGiftCards } returns true
+            every { canIssueRefund } answers { puedeReembolsar }
+        },
         red = mockk { every { isConnected } returns MutableStateFlow(true); every { isServerReachable } returns MutableStateFlow(true) },
         refundRepository = mockk(),
         terminalPaymentService = mockk(),
@@ -132,6 +136,24 @@ class CuentaDeTarjetasConPinPantallaTest {
         rule.waitForIdle()
         enPantalla(LIBERAR).assertIsEnabled()
     }
+
+    /** La CAJERA de fábrica sí puede reembolsar: tras cancelar, la hoja se le abre sola, pero sólo si la relectura dice que sigue en curso. */
+    private fun cancelaYNoSeAbreElReembolso(relectura: suspend () -> Respuesta<CuentaDeTarjetas>?) {
+        puedeReembolsar = true
+        pintar()
+        enPantalla(CANCELAR_VENTA).performClick()
+        alLeer = relectura
+        tocarEnVentana(CANCELAR_VENTA)
+        assertEquals("La cancelación sí terminó", 1, actualizadas)
+        rule.onNode(isDialog()).assertDoesNotExist()
+        rule.onNode(hasText("Reembolsar completo", substring = true)).assertDoesNotExist()
+    }
+
+    @Test fun `puede reembolsar y la relectura falla tras cancelar - la hoja de reembolso no se abre`() =
+        cancelaYNoSeAbreElReembolso { Respuesta.Rechazo(FalloDeTarjeta(500, null, null, null, null)) }
+
+    @Test fun `puede reembolsar y otra caja ya devolvió - la hoja de reembolso no se abre`() =
+        cancelaYNoSeAbreElReembolso { cancelacion = Cancelacion(false, "ALREADY_CANCELLED", "Esta venta de tarjetas ya se canceló."); null }
 
     // Como «Regresar el saldo» (4e-2): un botón prendido que no hace nada no se queda en la pantalla.
     @Test fun `apagan el PIN con la ventana abierta - su botón se apaga y «Cancelar venta» se va`() {

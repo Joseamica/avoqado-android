@@ -54,8 +54,6 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     val aviso = avisoValor.asStateFlow()
     private val ocupacion = MutableStateFlow(false)
     val ocupado = ocupacion.asStateFlow()
-    private val pasoValor = MutableStateFlow<String?>(null)
-    val paso = pasoValor.asStateFlow()
     private val exitoValor = MutableStateFlow<String?>(null)
     val exito = exitoValor.asStateFlow()
     val conectado = red.isConnected
@@ -99,7 +97,7 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         val c = contexto ?: return terminado()
         if (!vigente(c) || ocupacion.value) return terminado()
         if (!roles.canReadGiftCards) {
-            valor.value=null;pagos.value=emptyList();pasoValor.value=null
+            valor.value=null;pagos.value=emptyList()
             avisoValor.value=TextosDeTarjetas.SIN_PERMISO_CONSULTAR
             return terminado()
         }
@@ -117,14 +115,15 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         }
     }
     private suspend fun leerCuenta(c: Contexto) {
-        if (!enLinea()) return
+        // Permisos 4e-3 (hz:1c2e2347:D7): sin releer nadie confirma que la cancelación siga en curso: no se ofrece devolver nada.
+        if (!enLinea()) { pagos.value=emptyList();return }
         val r = repo.cuenta(c.venue,c.orden)
         if (!vigente(c)) return
         when (r) {
             is Respuesta.Ok -> {
                 if (r.valor.orderId != c.orden) { valor.value=null;pagos.value=emptyList();avisoValor.value=TextosDeTarjetas.CUENTA_NO_ENCONTRADA;return }
                 valor.value=r.valor
-                pagos.value=emptyList();pasoValor.value=null
+                pagos.value=emptyList()
                 avisoValor.value=r.valor.cancel.message
                 if (muestraLiberar) prepararDevoluciones(c)
             }
@@ -133,7 +132,6 @@ class CuentaDeTarjetasViewModel @Inject constructor(
         }
     }
     private suspend fun prepararDevoluciones(c: Contexto) {
-        pasoValor.value="DEVUELVE_COMPLETO"
         avisoValor.value=TextosDeTarjetas.DEVUELVE_COMPLETO
         pagos.value=emptyList()
         if (!enLinea()) return
@@ -203,7 +201,6 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             when (autorizarYEnviar(c,d) { token,sello -> repo.cancelarVenta(c.venue,c.orden,d.operationKey,token,sello) }) {
                 is Respuesta.Ok -> {
                     dialogoTerminado=true
-                    pasoValor.value="DEVUELVE_COMPLETO"
                     // Permisos 4e-3 (hz:1c2e2347:D7): la cuenta se relee: trae la fecha que pide «Liberar», o dice que otra caja ya devolvió.
                     // Si no se puede, queda en curso y sin fecha: «Liberar» espera a «Volver a consultar la cuenta».
                     valor.value=valor.value?.copy(cancel=Cancelacion(false,"IN_PROGRESS"))
@@ -224,13 +221,13 @@ class CuentaDeTarjetasViewModel @Inject constructor(
             when (val r=autorizarYEnviar(c,d) { token,sello -> repo.liberarCancelacion(c.venue,c.orden,d.operationKey,d.desde,token,sello) }) {
                 is Respuesta.Ok -> {
                     dialogoTerminado=true
-                    pagos.value=emptyList();pasoValor.value=null
+                    pagos.value=emptyList()
                     leerCuenta(c)
                     if (vigente(c) && dialogo == d) exitoValor.value="Cancelación liberada"
                 }
-                // Permisos 4e-3 (hz:1c2e2347:D7): otra caja resolvió la cancelación que se revisaba (y empezó otra): esta ventana ya no sirve.
-                // Su fecha se olvida antes de releer, y el aviso va al final porque releer lo pisa.
-                is Respuesta.Rechazo -> if (r.fallo.code == "GIFT_CARD_CANCEL_CHANGED" || r.fallo.code == "GIFT_CARD_BLOCKED") {
+                // Permisos 4e-3 (hz:1c2e2347:D7): otra caja ya resolvió la cancelación que se revisaba (la devolvió, o la liberó y empezó
+                // otra): esta ventana ya no sirve. Su fecha se olvida antes de releer, y el aviso va al final porque releer lo pisa.
+                is Respuesta.Rechazo -> if (r.fallo.code in setOf("GIFT_CARD_CANCEL_CHANGED","GIFT_CARD_BLOCKED","GIFT_CARD_SALE_ALREADY_CANCELLED")) {
                     dialogoTerminado=true
                     valor.value=valor.value?.let { it.copy(cancel=it.cancel.copy(desde=null)) }
                     leerCuenta(c)
@@ -245,6 +242,6 @@ class CuentaDeTarjetasViewModel @Inject constructor(
     fun cerrar() {
         generacion++;contexto=null;cerrarDialogo()
         valor.value=null;pagos.value=emptyList();avisoValor.value=null
-        pasoValor.value=null;exitoValor.value=null;ocupacion.value=false
+        exitoValor.value=null;ocupacion.value=false
     }
 }
