@@ -207,6 +207,18 @@ class CancelarProductoDeLaCuentaTest {
         assertEquals("la de antes sí pudo llegar", TextosDeCancelarProducto.EN_DUDA, m.estado.value!!.aviso)
     }
 
+    @Test fun `en duda, un no al segundo toque solo cuenta si se pudo leer la cuenta`() = runTest(reloj) {
+        var veces = 0
+        contesta { Result.failure(if (veces++ == 0) IOException("se cortó") else http(403, "{}")) }
+        alReleer(null)
+        val m = vm().mandar(); advanceUntilIdle()
+        m.cancelar("Error de entrada"); advanceUntilIdle()
+        assertEquals("el primero pudo entrar", TextosDeCancelarProducto.EN_DUDA, m.estado.value!!.aviso)
+        alReleer(leida())
+        m.cancelar("Error de entrada"); advanceUntilIdle()
+        assertTrue("sigue en la cuenta: ya consta que no", m.estado.value!!.aviso != TextosDeCancelarProducto.EN_DUDA)
+    }
+
     @Test fun `P1 el SERVIDOR colgado - a los 15 s se deja de esperar, y sin poder releer sigue en duda`() = runTest(reloj) {
         contesta { awaitCancellation() }
         coEvery { repo.cuentaEnSegundoPlano("v1", "o1") } coAnswers { awaitCancellation() }

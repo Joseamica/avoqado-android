@@ -277,6 +277,8 @@ class AgregarProductosViewModel @Inject constructor(
                 enDuda = desenlace == DesenlaceDelEnvio.EnDuda,
                 // Lo que se vuelve a leer es lo que la CAJERA tiene a la vista: su siguiente toque ya va con esa versión.
                 cuenta = leida ?: vista,
+                // Lo de antes ya no puede entrar (lleva la versión vieja). Con su llave, si otra caja lo canceló, el SERVIDOR diría «sí» sin agregarlo.
+                llave = if (desenlace == DesenlaceDelEnvio.Cambio) UUID.randomUUID().toString() else llave,
                 aviso = when (desenlace) {
                     is DesenlaceDelEnvio.No -> desenlace.motivo
                     DesenlaceDelEnvio.Cambio -> TextosDeAgregar.cambio(leida ?: vista)

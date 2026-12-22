@@ -78,9 +78,8 @@ internal fun porQueNoSeCancela(enLinea: Boolean, conAbono: Boolean, faltaPlan: S
 }
 
 /** El «no» del SERVIDOR en llano, o null si no se sabe si se aplicó (sin respuesta, 5xx) o si la cuenta cambió: eso se decide leyéndola. */
-private fun motivoDeNoCancelar(error: Throwable, enDuda: Boolean): String? {
-    // Ésta no salió del aparato; si ya había otra en duda, la duda sigue.
-    if (nuncaSalio(error)) return TextosDeCancelarProducto.SIN_RED.takeUnless { enDuda }
+private fun motivoDeNoCancelar(error: Throwable): String? {
+    if (nuncaSalio(error)) return TextosDeCancelarProducto.SIN_RED
     val http = error as? HttpException ?: return null
     if (http.code() !in 400..499 || http.code() in setOf(408, 425, 429)) return null
     val cuerpo = try { http.response()?.errorBody()?.string() } catch (_: Exception) { null }
@@ -152,7 +151,7 @@ class CancelarProductoViewModel @Inject constructor(
             val error = respuesta.exceptionOrNull()
             val leida = if (error == null) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, antes.orderId) }
             // Si cambió la persona, la ventana ya se cerró y a ella no se le dice nada.
-            val sigue = _estado.compareAndSet(enviando, if (error == null) enviando.copy(hecho = true) else sinConfirmar(antes, motivoDeNoCancelar(error, enDuda = antes.aviso == TextosDeCancelarProducto.EN_DUDA), leida))
+            val sigue = _estado.compareAndSet(enviando, if (error == null) enviando.copy(hecho = true) else sinConfirmar(antes, motivoDeNoCancelar(error), leida))
             if (sigue && error == null) {
                 delay(TOPE_DE_LA_RELECTURA_MS)
                 cuentaAlDia()
@@ -173,7 +172,8 @@ class CancelarProductoViewModel @Inject constructor(
             leida != null && leida.items.none { it.id == antes.itemId } -> termina(TextosDeCancelarProducto.YA_NO_ESTA)
             leida?.paymentStatus == "PAID" -> termina(TextosDeCancelarProducto.YA_SE_COBRO)
             leida?.status == "CANCELLED" || leida?.status == "DELETED" -> termina(TextosDeCancelarProducto.SE_CANCELO)
-            motivo != null -> antes.copy(aviso = motivo)
+            // Con otro toque en duda, este «no» no dice nada del primero si no se pudo leer la cuenta.
+            motivo != null && (leida != null || antes.aviso != TextosDeCancelarProducto.EN_DUDA) -> antes.copy(aviso = motivo)
             leida != null && leida.version != antes.version -> termina(TextosDeCancelarProducto.cambio(leida))
             else -> antes.copy(aviso = TextosDeCancelarProducto.EN_DUDA)
         }
