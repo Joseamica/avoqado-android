@@ -227,6 +227,9 @@ class CobroDeCuentaViewModel @Inject constructor(
     var dineroConocido: com.avoqado.pos.payment.domain.DineroConocido = com.avoqado.pos.payment.domain.DineroConocido.NADA
         private set
 
+    /** La cuenta del «Cobrar $X» que abrió el cobro. Aquí y no en la pantalla: sobrevive a girar la tablet, no a que maten la app. */
+    internal var cobroTocado: Pair<com.avoqado.pos.tables.data.OrderDetail, com.avoqado.pos.payment.domain.DineroConocido>? = null
+
     /** La cuenta recién leída con la foto de su dinero (D13), juntas: lo que se cobra. null = no hay lectura de [orderId]. */
     internal fun cuentaParaCobrar(orderId: String): Pair<com.avoqado.pos.tables.data.OrderDetail, com.avoqado.pos.payment.domain.DineroConocido>? =
         detalle.value?.takeIf { it.id == orderId }?.let { it to dineroConocido }
@@ -909,12 +912,12 @@ fun CobroDeCuentaScreen(
     val canjeEnDuda by viewModel.canjeEnDuda.collectAsState()
     val scope = rememberCoroutineScope()
     // Sólo al abrir: el toque de «Cobrar $X» acaba de leer la cuenta y de pedir la oferta. Tras un abono se ve lo que falta y se vuelve a tocar.
-    var cobrar by rememberSaveable(orderId) { mutableStateOf(abreDirectoElCobro(viewModel, orderId, saldoYaTocado)) }
+    var cobrar by rememberSaveable(orderId) { mutableStateOf(abreDirectoElCobro(viewModel, orderId, saldoYaTocado).also { if (it) viewModel.cobroTocado = viewModel.cuentaParaCobrar(orderId) }) }
     // El cobro abierto se queda con la cuenta (y la foto de su dinero, D13) del toque que lo abrió: una consulta que venía en camino
     // vacía y cambia `detalle`, y lo quitaba de la pantalla o lo reabría por otro importe (Codex botones r1 #1, r2 #1 #2).
-    var tocada by remember(orderId) { mutableStateOf(viewModel.cuentaParaCobrar(orderId).takeIf { cobrar }) }
-    // Tras reconstruir la app no hay foto: la primera lectura es la que se cobra.
-    LaunchedEffect(cobrar, detalle) { tocada = if (cobrar) tocada ?: viewModel.cuentaParaCobrar(orderId) else null }
+    val tocada = viewModel.cobroTocado?.takeIf { cobrar && it.first.id == orderId }
+    // Si el sistema mató la app, ya no se sabe qué se tocó: se vuelve a la ventana con lo que falta hoy (Codex botones r3 #1).
+    LaunchedEffect(orderId) { if (cobrar && tocada == null) cobrar = false }
     // Lo que se tocó ya no es lo que se debe (otra caja abonó o agregó): no se abre el cobro, se dice cuánto falta ahora.
     var avisoLocal by rememberSaveable(orderId) { mutableStateOf(saldoYaTocado?.let { avisoDeSaldoDistinto(it, viewModel.detalle.value?.takeIf { d -> d.id == orderId }?.let(::restanteCents)) }) }
     var restanteTrasCobrar by rememberSaveable(orderId) { mutableStateOf<Int?>(null) }
@@ -922,13 +925,14 @@ fun CobroDeCuentaScreen(
     var soloConConexion by rememberSaveable(orderId) { mutableStateOf(!cobrar || conCanjeAqui) }
     // Codex r4 #3: al girar la tablet con el cobro abierto no se relee (leer vacía la foto y desmontaría el cobro en curso).
     LaunchedEffect(orderId) { if (leeAlAbrir(enLinea, cobrar, detalle?.id == orderId)) viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) }
+    var abriendo by remember(orderId) { mutableStateOf(false) } // Un toque de «Cobrar» a la vez.
     // Codex r3 #9 y r4 #2: una lectura que quedó pendiente (la de abrir falló, o un cobro terminó sin red) se hace sola al volver la
     // red. Codex r4 #4: UNA vez; si esa lectura también falla (p. ej. un 500, que baja y sube la conexión), sigue «Volver a consultar».
     val lecturaPendiente = remember(orderId) { booleanArrayOf(true) }
     val alAbrir = remember(orderId) { booleanArrayOf(true) } // La lectura de abrir la ventana es la de arriba; ésta sólo las reconexiones.
     LaunchedEffect(enLinea) {
         if (alAbrir[0]) { alAbrir[0] = false; return@LaunchedEffect }
-        if (releeAlVolverLaRed(enLinea, cobrar, lecturaPendiente[0])) {
+        if (releeAlVolverLaRed(enLinea, cobrar || abriendo, lecturaPendiente[0])) {
             lecturaPendiente[0] = false
             viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
         }
@@ -942,12 +946,13 @@ fun CobroDeCuentaScreen(
             viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
             if (!viewModel.lecturaFallida) return@launch
             kotlinx.coroutines.delay(2_000)
+            // Ya se leyó bien con «Volver a consultar», o hay un toque de «Cobrar» leyéndola: ésta le quitaría su turno (Codex botones r3 #2).
+            if (abriendo || cobrar || !viewModel.lecturaFallida) return@launch
             viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId)
             if (viewModel.lecturaFallida) lecturaPendiente[0] = true
         }
     }
     // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro, y sólo por ese $X.
-    var abriendo by remember(orderId) { mutableStateOf(false) }
     fun intentarCobrar(tocado: Int) {
         if (abriendo) return
         abriendo = true
@@ -959,7 +964,7 @@ fun CobroDeCuentaScreen(
                     avisoLocal = avisoDeSaldoDistinto(tocado, restanteCents(leida.first))
                     if (avisoLocal != null) return@launch
                     soloConConexion = viewModel.tieneCanjeAqui(orderId)
-                    tocada = leida
+                    viewModel.cobroTocado = leida
                     cobrar = true
                 }
             } finally { abriendo = false }
@@ -973,7 +978,7 @@ fun CobroDeCuentaScreen(
             com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(true)
             onDispose { com.avoqado.pos.payment.domain.PaymentOverlayState.setPaying(false) }
         }
-        val cuenta = if (cobrar) tocada?.first ?: detalle else detalle
+        val cuenta = if (cobrar) tocada?.first else detalle
         val cents = cuenta?.let(::restanteCents)
         // Permisos 4e-2 (hz:1c2e2347:D7): mientras la cuenta se vuelve a leer (la foto queda vacía), «Regresar el saldo» sigue con la
         // última lectura para que su ventana no se cierre a media relectura; su botón no se toca hasta que llegue la nueva.

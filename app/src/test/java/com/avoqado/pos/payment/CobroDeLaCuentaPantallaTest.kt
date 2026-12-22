@@ -119,7 +119,7 @@ class CobroDeLaCuentaPantallaTest {
             every { estado } returns MutableStateFlow(AgregarProductosViewModel.Estado())
             every { agregado } returns MutableStateFlow(null)
         }
-        rule.setContent { AccionesDeCuentaAbierta(order, {}, {}, {}, viewModel = vm, agregar = agregar) }
+        rule.setContent { androidx.compose.foundation.layout.Column { AccionesDeCuentaAbierta(order, {}, {}, {}, viewModel = vm, agregar = agregar) } }
         rule.waitForIdle()
         clearMocks(vm, answers = false, recordedCalls = true)
         coEvery { vm.ofertaParaCobrar(any(), any()) } coAnswers { respuesta.await() }
@@ -148,6 +148,16 @@ class CobroDeLaCuentaPantallaTest {
         rule.waitForIdle()
         rule.onNodeWithText("La cuenta cambió: antes faltaban $1,300.00.").assertExists()
         rule.onNodeWithText(SIN_SALDO_PENDIENTE).assertExists()
+    }
+
+    // Codex botones r3 #1: la pantalla se restaura con el cobro abierto, pero la app es otra y no sabe qué se tocó.
+    @Test fun `si el sistema mato la app a medio cobro se vuelve a lo que falta hoy`() {
+        every { vm.cobroTocado } returns null
+        every { vm.cobroTocado = any() } returns Unit
+        detalle.value = cuenta.copy(preBillBalance = PreBillBalance(129_500, 4_500, 125_000))
+        rule.setContent { CobroDeCuentaScreen("o1", onSalir = {}, viewModel = vm, saldoYaTocado = 125_000) }
+        rule.waitForIdle()
+        rule.onNode(hasText("Cobrar $1,250.00") and hasClickAction()).assertIsEnabled()
     }
 
     @Test fun `en la tablet las acciones van de dos en dos, del alto y la letra de Cobrar, y la que sobra ocupa el renglon`() {
