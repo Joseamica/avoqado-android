@@ -132,6 +132,24 @@ class CancelarProductoDeLaCuentaTest {
         coVerify(exactly = 0) { repo.cuentaEnSegundoPlano(any(), any()) }
     }
 
+    @Test fun `ya cancelado, la ventana espera a que la cuenta se vea al dia antes de decirlo - a lo mas 5 s`() = runTest(reloj) {
+        contesta { Result.success(5) }
+        val m = vm().mandar(); runCurrent()
+        assertTrue("sigue en «Cancelando…»", m.estado.value!!.run { enviando && hecho })
+        assertNull("con la cuenta vieja a la vista no se dice nada", m.cancelado.value)
+        m.cerrar(); m.abrir(pedido, shampoo)
+        assertTrue(m.estado.value!!.hecho)
+        m.cuentaAlDia()
+        assertNull(m.estado.value)
+        assertEquals("o1", m.cancelado.value)
+
+        val sinReleer = vm().mandar(); advanceTimeBy(4_999); runCurrent()
+        assertNull(sinReleer.cancelado.value)
+        advanceUntilIdle()
+        assertEquals("sin poder releer, se dice de todos modos", "o1", sinReleer.cancelado.value)
+        assertNull(sinReleer.estado.value)
+    }
+
     @Test fun `P1 un segundo toque no manda otro, y mientras viaja no se cierra`() = runTest(reloj) {
         val respuesta = CompletableDeferred<Result<Int?>>()
         contesta { respuesta.await() }

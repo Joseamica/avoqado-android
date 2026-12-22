@@ -1,6 +1,9 @@
 package com.avoqado.pos.payment
 
 import androidx.compose.foundation.layout.Column
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -111,6 +114,22 @@ class CancelarProductoPantallaTest {
         estado.value = null
         rule.waitForIdle()
         assertEquals(1, vueltas)
+    }
+
+    @Test fun `ya cancelado, vuelve a leer la cuenta una vez y avisa cuando ya se ve al dia`() {
+        var aLaVista by mutableStateOf(cuenta)
+        every { vm.cuentaAlDia() } answers { estado.value = null }
+        estado.value = abierta.copy(enviando = true)
+        rule.setContent { CancelarProductoEncima(aLaVista, alCerrar = { vueltas++ }, viewModel = vm) }
+        estado.value = abierta.copy(enviando = true, hecho = true)
+        rule.waitForIdle()
+        assertEquals(1, vueltas)
+        rule.onNodeWithText("Cancelando…").assertIsNotEnabled()
+        verify(exactly = 0) { vm.cuentaAlDia() }
+        aLaVista = cuenta.copy(version = 5, items = listOf(corte))
+        rule.waitForIdle()
+        verify(exactly = 1) { vm.cuentaAlDia() }
+        assertEquals("no se lee otra vez al cerrar", 1, vueltas)
     }
 
     @Test fun `al confirmarse lo dice`() {

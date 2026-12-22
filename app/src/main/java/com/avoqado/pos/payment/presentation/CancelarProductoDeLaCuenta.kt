@@ -32,6 +32,7 @@ import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.restanteCents
 import com.avoqado.pos.tables.presentation.RenglonEnviadoDialog
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -91,7 +92,11 @@ class CancelarProductoViewModel @Inject constructor(
     private val planes: PlanManager,
     private val red: ConnectivityMonitor,
 ) : ViewModel() {
-    /** La ventana abierta. [version]: la de la cuenta que se tenía a la vista. [terminado]: ya no hay nada que repetir, sólo cerrar y ver la cuenta. */
+    /**
+     * La ventana abierta. [version]: la de la cuenta que se tenía a la vista. [terminado]: ya no hay nada que repetir, sólo cerrar y ver la cuenta.
+     * [hecho]: ya se canceló; sigue en «Cancelando…» hasta que atrás se vea la cuenta al día (con red lenta quedaba «Producto cancelado» y el
+     * producto todavía ahí).
+     */
     data class Estado(
         val orderId: String,
         val version: Int?,
@@ -100,6 +105,7 @@ class CancelarProductoViewModel @Inject constructor(
         val enviando: Boolean = false,
         val aviso: String? = null,
         val terminado: Boolean = false,
+        val hecho: Boolean = false,
     )
 
     private val _estado = MutableStateFlow<Estado?>(null)
@@ -143,8 +149,18 @@ class CancelarProductoViewModel @Inject constructor(
             val error = respuesta.exceptionOrNull()
             val leida = if (error == null) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, antes.orderId) }
             // Si cambió la persona, la ventana ya se cerró y a ella no se le dice nada.
-            if (_estado.compareAndSet(enviando, error?.let { sinConfirmar(antes, motivoDeNoCancelar(it), leida) }) && error == null) _cancelado.value = antes.orderId
+            val sigue = _estado.compareAndSet(enviando, if (error == null) enviando.copy(hecho = true) else sinConfirmar(antes, motivoDeNoCancelar(error), leida))
+            if (sigue && error == null) {
+                delay(TOPE_DE_LA_RELECTURA_MS)
+                cuentaAlDia()
+            }
         }
+    }
+
+    /** La cuenta de atrás ya se volvió a leer (o no se pudo en 5 s): se cierra y se dice. */
+    fun cuentaAlDia() {
+        val hecha = _estado.value?.takeIf { it.hecho } ?: return
+        if (_estado.compareAndSet(hecha, null)) _cancelado.value = hecha.orderId
     }
 
     /** Qué se le dice tras una petición que no contestó «sí»: primero lo que consta en la cuenta, luego el «no» del SERVIDOR, y si no, la duda. */
@@ -196,13 +212,17 @@ internal fun CancelarProductoEncima(order: OrderDetail, alCerrar: () -> Unit, vi
     val abierta = estado?.takeIf { it.orderId == order.id }
     var estuvoAbierta by rememberSaveable(order.id) { mutableStateOf(false) }
     val volverALeer by rememberUpdatedState(alCerrar)
-    LaunchedEffect(abierta != null) {
-        if (abierta != null) estuvoAbierta = true
+    LaunchedEffect(abierta != null, abierta?.hecho == true) {
+        if (abierta?.hecho == true) {
+            estuvoAbierta = false
+            volverALeer()
+        } else if (abierta != null) estuvoAbierta = true
         else if (estuvoAbierta) {
             estuvoAbierta = false
             volverALeer()
         }
     }
+    LaunchedEffect(abierta?.hecho == true, order.version) { if (abierta?.hecho == true && order.version != abierta.version) viewModel.cuentaAlDia() }
     if (order.items.orEmpty().any { it.sePuedeCancelar == true }) viewModel.porQueNo(order)?.let {
         Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
