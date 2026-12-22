@@ -25,7 +25,8 @@ import javax.net.ssl.SSLPeerUnverifiedException
  * Si la respuesta se pierde, la pregunta la contesta el SERVIDOR, nunca la tablet comparando datos (podría tomar a otra persona, o
  * la venta de otra caja). Se repite sola una vez, salvo que ya se haya esperado el plazo completo, y esa repetición nunca abre el
  * teclado del gerente: nadie la tocó, y su formulario pudo cerrarse. Si sigue en duda, [Desenlace.SinConfirmar] y la llave se queda
- * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también.
+ * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también. Lo que deba aguantar eso se
+ * guarda con `antesDeMandar` y se regresa con [recordar] (hz:16b4e757:D3).
  */
 class EnvioConLlave(
     private val client: OkHttpClient,
@@ -56,19 +57,33 @@ class EnvioConLlave(
 
     private fun vencio(intento: Intento) = reloj() - intento.desdeNanos >= vigenciaNanos
 
-    /** ¿Lo mismo ya se mandó y sigue sin una respuesta cierta? Mandarlo ahora termina ESE envío, no empieza otro. */
-    fun enDuda(url: String, json: String): Boolean = abiertos["$url\n$json"]?.let { !vencio(it) } ?: false
+    /** El cuerpo que se mandó a [url] y sigue sin una respuesta cierta, o null. Mandar ESE lo termina; otro cuerpo es otro envío. */
+    fun enDuda(url: String): String? =
+        abiertos.entries.firstOrNull { it.key.startsWith("$url\n") && !vencio(it.value) }?.key?.substringAfter('\n')
+
+    /** Un envío que quedó en duda antes de que se cerrara la app, hace [edadMs]. */
+    fun recordar(url: String, json: String, llave: String, edadMs: Long) {
+        abiertos.putIfAbsent("$url\n$json", Intento(llave, reloj() - TimeUnit.MILLISECONDS.toNanos(edadMs)))
+    }
 
     /**
      * @param confirma ¿este cuerpo de un 2xx es el de NUESTRA ruta? Uno cortado o ajeno (la página de un WiFi con portal) no es un «sí».
+     * @param antesDeMandar recibe la llave de un envío nuevo antes de tocar la red, para guardarla en disco.
      * @param cabeceras las de la petición (sello, PIN del gerente…). Un [SesionCambiada] se relanza: entró otra persona.
      */
-    suspend fun post(url: String, json: String, confirma: (String) -> Boolean, cabeceras: Request.Builder.() -> Unit = {}): Desenlace {
+    suspend fun post(
+        url: String,
+        json: String,
+        confirma: (String) -> Boolean,
+        antesDeMandar: suspend (String) -> Unit = {},
+        cabeceras: Request.Builder.() -> Unit = {},
+    ): Desenlace {
         val firma = "$url\n$json"
         val nuevo = Intento(UUID.randomUUID().toString(), reloj())
         // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
         abiertos.entries.removeAll { vencio(it.value) }
         val intento = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
+        if (intento === nuevo) antesDeMandar(nuevo.llave)
         val peticion = Request.Builder().url(url).apply(cabeceras)
             .header("Idempotency-Key", intento.llave)
             .post(json.toRequestBody("application/json".toMediaType()))
@@ -120,9 +135,6 @@ class EnvioConLlave(
     companion object {
         private const val ESPERA_MS = 1_000L
         private const val VIGENCIA_NANOS = 10 * 60_000_000_000L
-
-        /** Sólo si el SERVIDOR guarda la llave para siempre y la pantalla dice que hay una duda. */
-        const val SIN_CADUCIDAD = Long.MAX_VALUE
     }
 }
 

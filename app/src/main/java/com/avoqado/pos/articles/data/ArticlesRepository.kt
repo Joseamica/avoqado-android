@@ -23,6 +23,7 @@ import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.pos.data.model.Product
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -32,16 +33,20 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -75,6 +80,10 @@ data class SaldoDelCliente(
     val paquetesEnSuMaximo: Set<String>?,
 )
 
+/** hz:16b4e757:D3: con esto se repite un canje en duda tal como se mandó, aunque se haya cerrado la app. */
+@Serializable
+private data class CanjeGuardado(val cuerpo: String, val llave: String)
+
 private val jsonDelSaldo = Json { ignoreUnknownKeys = true }
 
 internal fun saldoDeRespuesta(body: String): SaldoDelCliente {
@@ -90,7 +99,9 @@ sealed interface ResultadoDeCanje {
     /** Se mandó y no sabemos si quedó. Nunca es «falló»: volver a tocar lo confirma, sin descontar otro. */
     data object SinConfirmar : ResultadoDeCanje
     data object SinRed : ResultadoDeCanje
-    data class Error(val mensaje: String) : ResultadoDeCanje
+
+    /** [quedan]: el saldo ya no era el que enseñaba la ventana. No se descontó nada, y ahora son éstos. */
+    data class Error(val mensaje: String, val quedan: Int? = null) : ResultadoDeCanje
 }
 
 /** Lo que contestó el servidor al entregar un paquete. `code` null = no hubo respuesta. */
@@ -1145,7 +1156,7 @@ class ArticlesRepository @Inject constructor(
                 .build()
             val (code, body) = executeRequest(request)
             if (code in 200..299 && body.isNotEmpty()) {
-                saldoDeRespuesta(body)
+                saldoDeRespuesta(body).also { saldo -> saldo.compras.forEach { compra -> compra.itemBalances.forEach { recordarCanje(it.id) } } }
             } else {
                 Log.e(TAG, "❌ fetchCustomerCredits error: HTTP $code")
                 null
@@ -1247,25 +1258,61 @@ class ArticlesRepository @Inject constructor(
         null
     }
 
-    /** hz:16b4e757:D3: el SERVIDOR guarda la llave en la fila del canje, así que una duda se puede terminar cuando sea. */
-    internal val canjes = EnvioConLlave(client, EnvioConLlave.SIN_CADUCIDAD)
+    /** hz:16b4e757:D3: una duda vale 24 h, como en el panel; después, el siguiente toque ya es otra visita. */
+    internal val canjes = EnvioConLlave(client, TimeUnit.DAYS.toNanos(1))
+
+    /** Los saldos cuya duda ya se leyó del disco: de ahí en adelante manda la memoria. */
+    private val canjesLeidos = ConcurrentHashMap.newKeySet<String>()
 
     private fun urlDeCanje(balanceId: String): String? = baseUrl()?.let { "$it/credit-balances/$balanceId/redeem" }
 
-    /** ¿Un canje de este saldo se mandó y sigue sin saberse si quedó? El siguiente toque lo termina: no descuenta otro. */
-    fun canjeEnDuda(balanceId: String): Boolean = urlDeCanje(balanceId)?.let { canjes.enDuda(it, "{}") } ?: false
+    private fun tipoDeCanje(balanceId: String) = "${PayloadCache.TYPE_CANJE_EN_DUDA}:$balanceId"
 
-    /** Canjear un crédito de un saldo. Online-only a propósito: otra caja o la clienta pueden estar usando el mismo saldo. */
-    suspend fun redeemCredit(balanceId: String): ResultadoDeCanje {
+    /** Lo que quedó en duda antes de que se cerrara la app. Se lee con el saldo, antes de que se pueda tocar «Canjear». */
+    private suspend fun recordarCanje(balanceId: String) {
+        val venueId = secureStorage.venueId ?: return
+        val url = urlDeCanje(balanceId) ?: return
+        if (url in canjesLeidos) return
+        val fila = try {
+            payloadCache.loadDurable(tipoDeCanje(balanceId), venueId)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // se abrió otra clienta a media lectura: la siguiente lo vuelve a leer
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ recordarCanje: ${e.message}")
+            return
+        }
+        canjesLeidos += url
+        if (fila == null) return
+        val canje = runCatching { json.decodeFromString<CanjeGuardado>(fila.json) }.getOrNull() ?: return
+        canjes.recordar(url, canje.cuerpo, canje.llave, edadMs = System.currentTimeMillis() - fila.updatedAt)
+    }
+
+    /** ¿Un canje de este saldo se mandó y sigue sin saberse si quedó? El siguiente toque lo termina: no descuenta otro. */
+    fun canjeEnDuda(balanceId: String): Boolean = urlDeCanje(balanceId)?.let(canjes::enDuda) != null
+
+    /**
+     * Canjear un crédito de un saldo. [visto]: cuántos enseña la ventana; si otra caja o la clienta ya movieron el saldo, el SERVIDOR
+     * no descuenta nada y dice cuántos quedan. Online-only a propósito.
+     */
+    suspend fun redeemCredit(balanceId: String, visto: Int): ResultadoDeCanje {
+        val venueId = secureStorage.venueId ?: return ResultadoDeCanje.Error("Sin negocio activo")
         val url = urlDeCanje(balanceId) ?: return ResultadoDeCanje.Error("Sin negocio activo")
+        // Todo sale sólo con la sesión de quien tocó «Canjear», también la repetición.
+        val sello = secureStorage.generacion
+        // Lo que quedó en duda sale igual que la primera vez, aunque la lista ya diga otro número: es ESE canje, no otro.
+        val cuerpo = canjes.enDuda(url) ?: """{"expectedRemaining":$visto}"""
         return try {
-            // La repetición también sale sólo con la sesión de quien tocó «Canjear».
-            when (val r = canjes.post(url, "{}", confirma = ::esCanje) { conSello(secureStorage.generacion) }) {
+            val r = canjes.post(
+                url, cuerpo, confirma = ::esCanje,
+                // En disco antes de salir: si la app se cierra a media petición, al volver todavía sabe que quedó en duda.
+                antesDeMandar = { llave -> payloadCache.save(tipoDeCanje(balanceId), venueId, json.encodeToString(CanjeGuardado(cuerpo, llave))) },
+            ) { conSello(sello) }
+            when (r) {
                 EnvioConLlave.Desenlace.SinConfirmar -> ResultadoDeCanje.SinConfirmar
                 EnvioConLlave.Desenlace.NuncaSalio -> ResultadoDeCanje.SinRed
                 is EnvioConLlave.Desenlace.Respondio ->
                     if (r.codigo in 200..299) ResultadoDeCanje.Hecho
-                    else ResultadoDeCanje.Error(ServerErrorText.fromResponseBody(r.cuerpo, "No se pudo canjear el crédito"))
+                    else ResultadoDeCanje.Error(ServerErrorText.fromResponseBody(r.cuerpo, "No se pudo canjear el crédito"), cuantosQuedan(r.cuerpo))
             }
         } catch (e: SesionCambiada) {
             ResultadoDeCanje.SinConfirmar // entró otra persona: la llave se queda, y quien vuelva a abrir el canje lo termina
@@ -1274,6 +1321,9 @@ class ArticlesRepository @Inject constructor(
         } catch (e: Exception) {
             Log.e(TAG, "❌ redeemCredit: ${e.message}", e)
             ResultadoDeCanje.SinConfirmar // no se sabe hasta dónde llegó, y la llave sigue guardada
+        } finally {
+            // Ya se sabe cómo quedó: no hay nada que recordar.
+            if (canjes.enDuda(url) == null) withContext(NonCancellable) { payloadCache.clear(tipoDeCanje(balanceId), venueId) }
         }
     }
 
@@ -1282,6 +1332,11 @@ class ArticlesRepository @Inject constructor(
         val movimiento = json.parseToJsonElement(cuerpo).jsonObject["transaction"]?.jsonObject
         !movimiento?.get("id")?.jsonPrimitive?.contentOrNull.isNullOrBlank()
     }.getOrDefault(false)
+
+    /** El «este saldo cambió» trae `details.remaining`; los demás «no», nada. */
+    private fun cuantosQuedan(cuerpo: String): Int? = runCatching {
+        json.parseToJsonElement(cuerpo).jsonObject["details"]?.jsonObject?.get("remaining")?.jsonPrimitive?.intOrNull
+    }.getOrNull()
 
     // MARK: - Product Options
 

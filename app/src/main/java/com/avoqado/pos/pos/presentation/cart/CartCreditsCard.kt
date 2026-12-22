@@ -142,7 +142,7 @@ fun CartCreditsCard(
                                 else MaterialTheme.colorScheme.surfaceVariant,
                             )
                             .clickable(enabled = enabled) {
-                                viewModel.abrirCanje(item.id)
+                                viewModel.abrirCanje(item)
                                 porCanjear = item
                             }
                             .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.xs),

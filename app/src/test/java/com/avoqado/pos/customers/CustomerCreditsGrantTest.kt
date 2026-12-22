@@ -2,6 +2,8 @@ package com.avoqado.pos.customers
 
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.ResultadoDeCanje
+import com.avoqado.pos.articles.data.SaldoDelCliente
+import com.avoqado.pos.articles.data.model.CreditBalanceItem
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.customers.data.DesenlaceDeEntrega
@@ -19,10 +21,13 @@ import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -217,7 +222,7 @@ class CustomerCreditsGrantTest {
         val repo: ArticlesRepository = mockk(relaxed = true)
         val queue: PendingGrantQueue = mockk(relaxed = true)
         val enVuelo = CompletableDeferred<ResultadoDeCanje>()
-        coEvery { repo.redeemCredit("saldo-1") } coAnswers { enVuelo.await() }
+        coEvery { repo.redeemCredit("saldo-1", any()) } coAnswers { enVuelo.await() }
 
         val vm = buildViewModel(repo, queue)
         vm.redeem("saldo-1", "cli-1") {}
@@ -228,27 +233,31 @@ class CustomerCreditsGrantTest {
         enVuelo.complete(ResultadoDeCanje.Hecho)
         advanceUntilIdle()
 
-        coVerify(exactly = 1) { repo.redeemCredit(any()) }
+        coVerify(exactly = 1) { repo.redeemCredit(any(), any()) }
         assertNull(vm.busyBalanceId.value)
 
         // Terminado el primero, otro canje sí sale.
         vm.redeem("saldo-1", "cli-1") {}
         advanceUntilIdle()
-        coVerify(exactly = 2) { repo.redeemCredit(any()) }
+        coVerify(exactly = 2) { repo.redeemCredit(any(), any()) }
     }
 
     // hz:16b4e757:D3: la ventana «Canjear crédito» dice cómo terminó. Antes se cerraba al tocar y una respuesta perdida no se veía.
 
+    private fun saldo(id: String, quedan: Int) = CreditBalanceItem(id, "p1", 10, quedan)
+
+    /** La ventana se abrió enseñando 5. */
     private suspend fun kotlinx.coroutines.test.TestScope.alCanjear(
         r: ResultadoDeCanje, sigueEnDuda: Boolean = r == ResultadoDeCanje.SinConfirmar,
     ): Triple<CustomerCreditsViewModel, ArticlesRepository, Int> {
         val repo: ArticlesRepository = mockk(relaxed = true)
-        coEvery { repo.redeemCredit("saldo-1") } returns r
+        coEvery { repo.redeemCredit("saldo-1", 5) } returns r
         every { repo.canjeEnDuda("saldo-1") } returns sigueEnDuda
         var cerradas = 0
         val vm = buildViewModel(repo, mockk(relaxed = true))
         vm.load("cli-1")
         advanceUntilIdle()
+        vm.abrirCanje(saldo("saldo-1", 5))
         vm.redeem("saldo-1", "cli-1") { cerradas++ }
         advanceUntilIdle()
         assertNull("el botón vuelve a servir", vm.busyBalanceId.value)
@@ -259,7 +268,7 @@ class CustomerCreditsGrantTest {
     fun `P1 canje hecho cierra la ventana y relee el saldo`() = runTest {
         val (vm, repo, cerradas) = alCanjear(ResultadoDeCanje.Hecho)
         assertEquals(1, cerradas)
-        assertEquals(AvisoDeCanje(), vm.avisoDeCanje.value)
+        assertEquals(AvisoDeCanje(quedan = 5), vm.avisoDeCanje.value)
         coVerify(exactly = 2) { repo.fetchCustomerCredits("cli-1", any()) }
     }
 
@@ -267,7 +276,7 @@ class CustomerCreditsGrantTest {
     fun `P1 canje en duda no cierra la ventana, lo dice en gris y relee el saldo`() = runTest {
         val (vm, repo, cerradas) = alCanjear(ResultadoDeCanje.SinConfirmar)
         assertEquals(0, cerradas)
-        assertEquals(AvisoDeCanje(enDuda = true), vm.avisoDeCanje.value)
+        assertEquals(AvisoDeCanje(quedan = 5, enDuda = true), vm.avisoDeCanje.value)
         coVerify(exactly = 2) { repo.fetchCustomerCredits("cli-1", any()) }
     }
 
@@ -275,19 +284,65 @@ class CustomerCreditsGrantTest {
     fun `P1 sin red lo dice en gris, y un no del SERVIDOR en rojo - ninguno cierra la ventana`() = runTest {
         val (sinRed, repo, cerradas) = alCanjear(ResultadoDeCanje.SinRed)
         assertEquals(0, cerradas)
-        assertEquals(AvisoDeCanje(texto = CANJE_SIN_RED), sinRed.avisoDeCanje.value)
+        assertEquals(AvisoDeCanje(quedan = 5, texto = CANJE_SIN_RED), sinRed.avisoDeCanje.value)
         coVerify(exactly = 1) { repo.fetchCustomerCredits("cli-1", any()) }
 
         val (rechazado, _, cerradasPorError) = alCanjear(ResultadoDeCanje.Error("Los créditos han expirado"))
         assertEquals(0, cerradasPorError)
-        assertEquals(AvisoDeCanje(texto = "Los créditos han expirado", esError = true), rechazado.avisoDeCanje.value)
+        assertEquals(AvisoDeCanje(quedan = 5, texto = "Los créditos han expirado", esError = true), rechazado.avisoDeCanje.value)
+    }
+
+    @Test
+    fun `P1 el saldo ya era otro - la ventana sigue abierta con los que quedan, el siguiente toque manda ese numero y la lista se relee`() = runTest {
+        val (vm, repo, cerradas) = alCanjear(ResultadoDeCanje.Error("ahora quedan 4", quedan = 4))
+        assertEquals(0, cerradas)
+        assertEquals(AvisoDeCanje(quedan = 4, texto = "ahora quedan 4", esError = true), vm.avisoDeCanje.value)
+        coVerify(exactly = 2) { repo.fetchCustomerCredits("cli-1", any()) }
+
+        coEvery { repo.redeemCredit("saldo-1", 4) } returns ResultadoDeCanje.Hecho
+        var cerrada = false
+        vm.redeem("saldo-1", "cli-1") { cerrada = true }
+        advanceUntilIdle()
+        assertTrue(cerrada)
+    }
+
+    @Test
+    fun `P1 hecho - el siguiente espera a que el saldo se relea (en el carrito el renglon sigue a la vista), y a los 10 s ya no`() = runTest {
+        val repo: ArticlesRepository = mockk(relaxed = true)
+        coEvery { repo.redeemCredit("saldo-1", 5) } returns ResultadoDeCanje.Hecho
+        val relectura = CompletableDeferred<SaldoDelCliente?>()
+        val vm = buildViewModel(repo, mockk(relaxed = true))
+        vm.load("cli-1")
+        advanceUntilIdle()
+        coEvery { repo.fetchCustomerCredits("cli-1", any()) } coAnswers { relectura.await() }
+
+        fun canjear(): Boolean {
+            var cerrada = false
+            vm.abrirCanje(saldo("saldo-1", 5))
+            vm.redeem("saldo-1", "cli-1") { cerrada = true }
+            runCurrent()
+            return cerrada
+        }
+        // Si no, el segundo canje saldría con el 5 de antes, y el SERVIDOR lo rechazaría por el propio.
+        assertTrue("la ventana se cierra al momento", canjear())
+        assertEquals("saldo-1", vm.busyBalanceId.value)
+        relectura.complete(null)
+        runCurrent()
+        assertNull(vm.busyBalanceId.value)
+
+        coEvery { repo.fetchCustomerCredits("cli-1", any()) } coAnswers { awaitCancellation() }
+        assertTrue(canjear())
+        advanceTimeBy(9_999)
+        assertEquals("saldo-1", vm.busyBalanceId.value)
+        advanceTimeBy(2)
+        assertNull("con la red mala nadie se queda sin poder canjear", vm.busyBalanceId.value)
     }
 
     @Test
     fun `P1 cancelar el PIN al terminar un canje en duda dice las dos cosas`() = runTest {
         val (vm, _, cerradas) = alCanjear(ResultadoDeCanje.Error("No tienes permiso"), sigueEnDuda = true)
         assertEquals(0, cerradas)
-        assertEquals(AvisoDeCanje(enDuda = true, texto = "No tienes permiso", esError = true), vm.avisoDeCanje.value)
+        assertEquals(AvisoDeCanje(quedan = 5, enDuda = true, texto = "No tienes permiso", esError = true), vm.avisoDeCanje.value)
     }
 
     @Test
@@ -296,10 +351,10 @@ class CustomerCreditsGrantTest {
         every { repo.canjeEnDuda("saldo-1") } returns true
         every { repo.canjeEnDuda("saldo-2") } returns false
         val vm = buildViewModel(repo, mockk(relaxed = true))
-        vm.abrirCanje("saldo-1")
+        vm.abrirCanje(saldo("saldo-1", 5))
         assertTrue(vm.avisoDeCanje.value.enDuda)
-        vm.abrirCanje("saldo-2")
-        assertEquals(AvisoDeCanje(), vm.avisoDeCanje.value)
+        vm.abrirCanje(saldo("saldo-2", 3))
+        assertEquals(AvisoDeCanje(quedan = 3), vm.avisoDeCanje.value)
     }
 
     @Test
