@@ -1068,7 +1068,7 @@ fun TableOrderScreen(
     courseMenuTarget?.let { (course, label) ->
         val count = (check?.items?.filter { it.course == course }?.sumOf { it.quantity } ?: 0) +
             viewModel.porSincronizarDelTiempo(course).sumOf { it.item.quantity }
-        val perProduct = check?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true
+        val perProduct = viewModel.seLiberaPorProducto(course)
         AvoqadoDialog(
             title = label,
             description = "${com.avoqado.pos.core.util.Plurales.articulos(count)} en este tiempo.",
@@ -2505,14 +2505,13 @@ internal fun QueuedRoundsCard(queuedLines: List<TableOrderViewModel.PendingLine>
                 color = if (rechazada) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
-        // hz:ffa5d034:D4: cada tiempo trae el mismo «…» que lo ya enviado. Sin él, lo rechazado y lo que se libera por producto.
-        val (conMenu, sinMenu) = queuedLines.partition { !rechazada && it.item.serviceCourse?.preparationVersion != 1 }
-        conMenu.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
+        // hz:ffa5d034:D4 y hz:f9598584:D1: cada tiempo trae el mismo «…» que lo ya enviado, también el que se libera por producto. Sin él, lo rechazado.
+        if (rechazada) queuedLines.forEach { QueuedLineRow(it) }
+        else queuedLines.groupBy { it.tiempoEnLaCuenta }.forEach { (course, lines) ->
             val label = lines.first().item.serviceCourse?.label ?: course ?: "Inmediato"
             EncabezadoDelTiempo(label) { onCourseMenu(course, label) }
             lines.forEach { QueuedLineRow(it, conTiempo = false) }
         }
-        sinMenu.forEach { QueuedLineRow(it) }
     }
 }
 

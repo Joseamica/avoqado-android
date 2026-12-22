@@ -174,6 +174,27 @@ class KitchenPreparationRepositoryTest {
         coVerify { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match { it["localOrderId"]?.toString() == "\"local-order\"" }, any(), false, null, any(), "staff-a") }
     }
 
+    /** hz:f9598584:D1: lo que hace la hoja de la mesa con una ronda que sigue por sincronizar. */
+    @Test fun `una ronda provisional en espera se libera desde lo guardado en el aparato`() = runTest {
+        val root = java.nio.file.Files.createTempDirectory("preparation-release-offline").toFile()
+        try {
+            val drafts = com.avoqado.pos.tables.data.TableRoundDraftStore(root)
+            val item = com.avoqado.pos.pos.data.model.CartItem(id = "product", type = com.avoqado.pos.pos.data.model.CartItemType.ProductItem("coffee"), name = "Café", unitPrice = 8000,
+                serviceCourse = com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("dessert", "Postre", "STANDARD", preparationVersion = 1))
+            drafts.save("v1", "local-order", emptyList(), mapOf("round" to listOf(com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine(item, null))),
+                preparationRouting = mapOf("round" to com.avoqado.pos.printing.routing.PrintConfig()))
+            coEvery { intents.preparationStatuses("v1", listOf("round")) } returns listOf(
+                com.avoqado.pos.core.data.local.database.SyncIntentEntity("round", "v1", "staff-a", 1, "ADD_ITEMS", """{"localOrderId":"local-order"}"""))
+            val repo = repository(drafts)
+            val retenido = repo.localPage("v1", "local-order")!!.items.single()
+            assertEquals(1, retenido.preparation.HELD)
+            val liberado = repo.act("v1", listOf(retenido), PreparationAction.RELEASE, 1).single()
+            assertEquals(PreparationCounts(PENDING = 1), liberado.preparation)
+            coVerify(exactly = 1) { outbox.enqueue("v1", "KDS_ITEM_PROGRESS", match {
+                it["action"]?.toString() == "\"RELEASE\"" && it["localOrderId"]?.toString() == "\"local-order\"" }, any(), false, null, any(), "staff-a") }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun `promoted local round preserves reducer reference while uncommitted or foreign proof stays blocked`() = runTest {
         val root = java.nio.file.Files.createTempDirectory("preparation-round-proof").toFile()
         try {

@@ -3304,7 +3304,8 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         val deLaCuenta = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
-        val enCola = porSincronizarDelTiempo(course)
+        // Lo que se libera por producto en «Ver preparación y liberar» ([seLiberaPorProducto]) nunca se marcha.
+        val enCola = porSincronizarDelTiempo(course).filter { it.item.serviceCourse?.preparationVersion != 1 }
         if (deLaCuenta.isEmpty() && enCola.isEmpty()) {
             showMessage("No hay productos en ese tiempo")
             return
@@ -3401,7 +3402,6 @@ class TableOrderViewModel @Inject constructor(
      * hz:ffa5d034:D4: los platillos de ese tiempo que ya se mandaron a cocina y siguen «Por sincronizar» en ESTA cuenta. Fuera:
      * - lo de una ronda que el SERVIDOR rechazó;
      * - lo que la cuenta ya trae, o que ya no trae recién leída aunque su ronda se confirmó (otra caja lo anuló);
-     * - lo que se libera por producto en «Ver preparación y liberar» ([PreparationServiceScreen]);
      * - lo de otra cuenta, si el borrador de ésta no se pudo leer y en memoria sigue el de la anterior.
      */
     internal fun porSincronizarDelTiempo(course: String?): List<PendingLine> {
@@ -3410,10 +3410,15 @@ class TableOrderViewModel @Inject constructor(
         return _queued.value.filter { line ->
             val ronda = rondaDe(line.externalId)
             line.tiempoEnLaCuenta == course && line.item.type is CartItemType.ProductItem && line.item.quantity > 0 &&
-                line.item.serviceCourse?.preparationVersion != 1 && line.externalId !in enLaCuenta &&
+                line.externalId !in enLaCuenta &&
                 ronda !in _rondasRechazadas.value && ronda !in tableSession.rondasYaLeidas && !(cuentaAlDiaAqui && ronda in rondasConfirmadas)
         }
     }
+
+    /** ¿Ese tiempo se libera por producto ([PreparationServiceScreen]) y no con «¡MARCHAR!»? También el que sigue por sincronizar (hz:f9598584:D1). */
+    internal fun seLiberaPorProducto(course: String?): Boolean =
+        _check.value?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true ||
+            porSincronizarDelTiempo(course).any { it.item.serviceCourse?.preparationVersion == 1 }
 
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
      *  enviados de ese curso como líneas PENDIENTES (nueva ronda). */

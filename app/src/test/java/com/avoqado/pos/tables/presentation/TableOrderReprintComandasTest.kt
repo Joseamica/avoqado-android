@@ -1217,6 +1217,27 @@ class TableOrderReprintComandasTest {
         noSeMarcha(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", postres.copy(preparationVersion = 1)))), provisional = true))
     }
 
+    /** hz:f9598584:D1: mandado sin internet, ese tiempo se libera por producto igual que si ya hubiera sincronizado. */
+    @Test
+    fun `un tiempo por sincronizar con preparacion por producto se libera por producto, se cuenta y se repite`() = runTest {
+        val porProducto = postres.copy(preparationVersion = 1)
+        val vm = buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", porProducto))), provisional = true)
+
+        assertTrue(vm.seLiberaPorProducto("Postres"))
+        assertFalse("otro tiempo", vm.seLiberaPorProducto(null))
+        assertEquals(1, vm.porSincronizarDelTiempo("Postres").size)
+        vm.repeatCourse("Postres")
+        assertEquals("1 producto repetido en Postres", vm.actionMessage.value)
+        assertEquals(porProducto, vm.pending.value.single().item.serviceCourse)
+    }
+
+    @Test
+    fun `un tiempo sin preparacion por producto o de una ronda rechazada no se libera por producto`() = runTest {
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan"))), provisional = true).seLiberaPorProducto("Postres"))
+        assertFalse(buildVm(rondas = mapOf("r1" to listOf(enCola("c1", "Flan", postres.copy(preparationVersion = 1)))),
+            estadoDeRondas = "REJECTED", provisional = true).seLiberaPorProducto("Postres"))
+    }
+
     /** El borrador de la otra cuenta no se pudo leer: en memoria siguen los platillos de la anterior. */
     @Test
     fun `lo por sincronizar de una cuenta no se marcha con el folio de otra`() = runTest {
