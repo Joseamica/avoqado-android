@@ -218,15 +218,33 @@ class SignInViewModelTest {
     }
 
     @Test
-    fun `Atras con la eleccion en camino la corta y lo que conteste despues no mete a nadie`() {
+    fun `Atras con la eleccion en camino la corta y regresa a la pregunta, para tocar la buena`() {
         val vm = conLaPregunta()
         val respuesta = kotlinx.coroutines.CompletableDeferred<LoginResult>()
-        coEvery { authRepository.entrarALaSucursal(any(), any()) } coAnswers { respuesta.await() }
-        vm.elegirSucursal("norte") { throw AssertionError("ya se había salido") }
-        vm.atras {}
+        coEvery { authRepository.entrarALaSucursal(any(), "centro") } coAnswers { respuesta.await() }
+        coEvery { authRepository.entrarALaSucursal(aMedias, "norte") } returns exito
+        vm.elegirSucursal("centro") { throw AssertionError("la tocó por error y se arrepintió") }
+
+        vm.atras { throw AssertionError("primero vuelve a la pregunta") }
         respuesta.complete(exito)
+        assertEquals("el SERVIDOR ya pudo anotar «centro»: volver al correo entraría directo ahí", SignInStep.SUCURSAL, vm.uiState.value.step)
+        assertNull(vm.uiState.value.entrandoA)
+        assertFalse("los renglones responden otra vez", vm.uiState.value.isLoading)
+
+        var entro = 0
+        vm.elegirSucursal("norte") { entro++ }
+        assertEquals(1, entro)
+    }
+
+    @Test
+    fun `dos Atras con la eleccion en camino salen al correo, sin ruedita`() {
+        val vm = conLaPregunta()
+        coEvery { authRepository.entrarALaSucursal(any(), any()) } coAnswers { kotlinx.coroutines.awaitCancellation() }
+        vm.elegirSucursal("norte") {}
+        repeat(2) { vm.atras { throw AssertionError("primero vuelve al correo") } }
         assertEquals(SignInStep.EMAIL, vm.uiState.value.step)
         assertFalse("«Siguiente» no se queda con la ruedita", vm.uiState.value.isLoading)
+        coVerify(exactly = 1) { authRepository.avisarCierreAlServidor("llave-0") }
     }
 
     @Test

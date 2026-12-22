@@ -341,7 +341,16 @@ class SignInViewModel @Inject constructor(
     fun atras(onBack: () -> Unit) {
         if (_uiState.value.enviandoGoogle) return
         cancelarGoogle()
-        if (_uiState.value.step != SignInStep.EMAIL) goBackToEmail() else onBack()
+        when {
+            // hz:23ae0a89:D3: regresa a la pregunta y no al correo. El SERVIDOR pudo anotar ya la que tocó por error, y al volver a poner su
+            // contraseña entraría directo a ésa; desde la pregunta toca la buena, que queda anotada al final.
+            _uiState.value.entrandoA != null -> {
+                enCamino?.cancel()
+                _uiState.update { it.copy(isLoading = false, entrandoA = null) }
+            }
+            _uiState.value.step != SignInStep.EMAIL -> goBackToEmail()
+            else -> onBack()
+        }
     }
 
     /** «Cancelar» y Atrás: el intento de Google se descarta y no se instala nada. */

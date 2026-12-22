@@ -1,12 +1,13 @@
 package com.avoqado.pos.auth.presentation
 
+import androidx.activity.ComponentActivity
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -17,7 +18,12 @@ import com.avoqado.pos.auth.data.AuthRepository
 import com.avoqado.pos.auth.data.model.VenueData
 import com.avoqado.pos.pos.presentation.cart.CartPanelView
 import com.avoqado.pos.pos.presentation.cart.CartState
+import io.mockk.coEvery
+import io.mockk.mockk
+import kotlinx.coroutines.awaitCancellation
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -29,7 +35,7 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34], application = android.app.Application::class)
 class ElegirSucursalPantallaTest {
 
-    @get:Rule val rule = createComposeRule()
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
 
     private fun sucursal(id: String, nombre: String) = VenueData(id = id, name = nombre, role = "OWNER")
 
@@ -48,6 +54,25 @@ class ElegirSucursalPantallaTest {
         rule.onNodeWithText("Centro").performClick()
         rule.onNodeWithText("Norte").performClick()
         assertEquals(listOf("n"), tocadas)
+    }
+
+    /** Sin esto la app se iba al fondo con la contraseña en camino, y a la siguiente persona le salía la pregunta de la anterior. */
+    @Test
+    fun `Atras del sistema hace lo mismo que la flecha, tambien con la contraseña en camino`() {
+        val repo = mockk<AuthRepository>(relaxed = true) { coEvery { loginWithEmail(any(), any(), any()) } coAnswers { awaitCancellation() } }
+        val vm = SignInViewModel(repo, mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true), mockk(relaxed = true))
+        var aLaPortada = 0
+        rule.setContent { SignInFlowScreen(onLoginSuccess = {}, onBack = { aLaPortada++ }, viewModel = vm) }
+        rule.runOnIdle { vm.onEmailChange("a@b.com"); vm.goToPassword(); vm.onPasswordChange("clave-1"); vm.loginWithPassword {} }
+        rule.runOnIdle { assertTrue(vm.uiState.value.isLoading) }
+
+        rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        rule.runOnIdle {
+            assertEquals(SignInStep.EMAIL, vm.uiState.value.step)
+            assertFalse(vm.uiState.value.isLoading)
+            rule.activity.onBackPressedDispatcher.onBackPressed()
+        }
+        assertEquals(1, aLaPortada)
     }
 
     /** El aviso pide volver a tocar: si la lista se moviera al salir, el mismo punto caería en la sucursal de al lado. */

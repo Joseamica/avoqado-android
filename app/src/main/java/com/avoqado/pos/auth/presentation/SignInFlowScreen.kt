@@ -85,6 +85,10 @@ fun SignInFlowScreen(
     val activity = LocalContext.current.findFragmentActivity()
     val keyboardController = LocalSoftwareKeyboardController.current
 
+    // «Atrás» del sistema, igual que la flecha: sin esto la app se iba al fondo sin cortar la entrada, y a quien la abriera después le
+    // salía la pregunta de la persona anterior.
+    BackHandler { viewModel.atras(onBack) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -103,8 +107,6 @@ fun SignInFlowScreen(
 
         // hz:23ae0a89:D3: fuera del `verticalScroll` de abajo, porque la lista trae su propio desplazamiento (hay quien tiene 60 sucursales).
         if (uiState.step == SignInStep.SUCURSAL) {
-            // «Atrás» del sistema: sin esto la app se iba al fondo con la pregunta de esta persona abierta para la siguiente.
-            BackHandler { viewModel.atras(onBack) }
             ElegirSucursal(
                 sucursales = uiState.sucursales,
                 entrandoA = uiState.entrandoA,

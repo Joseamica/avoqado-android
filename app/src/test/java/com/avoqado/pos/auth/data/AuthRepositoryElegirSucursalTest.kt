@@ -184,6 +184,15 @@ class AuthRepositoryElegirSucursalTest {
     }
 
     @Test
+    fun `si otra persona entro mientras la pregunta estaba abierta, no la saca`() = runTest {
+        val p = aMedias()
+        contesta("llave-0", "norte", "llave-1")
+        every { secureStorage.instalarSiSigue(7L, any()) } returns null
+        assertEquals(LoginResult.Error(AuthRepository.OTRA_PERSONA_ENTRO, volverAEntrar = true), repository.entrarALaSucursal(p, "norte"))
+        verify(exactly = 0) { secureStorage.saveLogin(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+    }
+
+    @Test
     fun `si no se pudo guardar en el aparato, tambien vuelve a iniciar sesion`() = runTest {
         val p = aMedias()
         contesta("llave-0", "norte", "llave-1")
