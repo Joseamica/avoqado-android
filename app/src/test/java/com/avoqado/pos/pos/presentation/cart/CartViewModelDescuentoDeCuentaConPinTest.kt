@@ -572,6 +572,22 @@ class CartViewModelDescuentoDeCuentaConPinTest {
         }
     }
 
+    @Test
+    fun `D14 - una cortesia con maximo rebaja y le ensena al gerente solo ese maximo`() {
+        pinDelGerente(prefijoCatalogo)
+        val vm = carrito().apply { addProduct(playera) }
+
+        vm.applyOrderDiscount(diezPorCiento.copy(name = "Cortesía", value = 0.0, type = "COMP", maxDiscountAmount = 40.0))
+
+        val estado = vm.cartState.value
+        assertEquals(4000, estado.orderDiscountCents)
+        coVerify {
+            coordinador.preauthorize(
+                "discounts:apply", "descuento-venta:$ID_CATALOGO:${estado.identidadDeVenta}:p1000000", "Descuento: Cortesía · 100 % (ahora −\$40.00)",
+            )
+        }
+    }
+
     // MARK: - D9 (hz:cf6cbc51:D9): el PIN que gastó una venta anulada
 
     @Test

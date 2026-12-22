@@ -232,11 +232,11 @@ internal const val DESCUENTO_MANUAL_GUARDADO_SIN_RED =
 
 /**
  * 7133e3: con PIN y la red cayó a media llamada: no se sabe si llegó. La cuenta se relee; antes de darlo otra vez, que se revise.
- * D13-B del SERVIDOR (Codex r7 #2): una cortesía sin tope no sale en «Aplicados»: deja los productos en $0.00 «Cortesía · <nombre>».
+ * D13-B del SERVIDOR (Codex r7 #2): una cortesía sin tope no sale en «Aplicados»: deja los productos en $0.00 «Cortesía · <nombre>»; con tope sí sale.
  */
 internal const val DESCUENTO_MANUAL_SIN_RESPUESTA =
     "Sin conexión: no supimos si el descuento se aplicó. Al volver la red revisa «Aplicados» y los productos " +
-        "(una cortesía los deja en $0.00) antes de darlo otra vez."
+        "(una cortesía de toda la cuenta los deja en $0.00) antes de darlo otra vez."
 
 /** «Anular producto» (Codex r1 #9): la red cayó a media llamada; no se sabe si se anuló. La cuenta se relee al volver la señal. */
 internal const val ANULAR_SIN_CONFIRMAR =

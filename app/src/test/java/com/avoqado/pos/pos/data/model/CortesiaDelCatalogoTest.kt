@@ -1,5 +1,7 @@
 package com.avoqado.pos.pos.data.model
 
+import com.avoqado.pos.pos.presentation.cart.DESCUENTO_DEL_CLIENTE_SOURCE
+import com.avoqado.pos.pos.presentation.cart.descuentoDeCuentaRestaurado
 import org.junit.Assert.assertEquals
 import org.junit.Test
 
@@ -37,4 +39,20 @@ class CortesiaDelCatalogoTest {
 
     @Test fun `el valor que se ve de una cortesia es 100 por ciento aunque se haya guardado 0`() =
         assertEquals("100%", cortesia(0.0).displayValue)
+
+    // Codex r1 #1: el DUEÑO convierte el descuento en cortesía mientras un carrito guardado lo trae puesto (mismo id, tipo nuevo).
+
+    private val fijoDe50 = Discount(id = "c", name = "Vecina", value = 50.0, type = "FIXED_AMOUNT")
+
+    private fun rebajaAlRestaurar(guardado: Discount, vivo: Discount) =
+        descuentoDeCuentaRestaurado(guardado, mapOf("c" to vivo))?.calculateDiscount(30000)
+
+    @Test fun `al restaurar un carrito, el descuento de la ficha del cliente no se vuelve una cortesia`() =
+        assertEquals(5000, rebajaAlRestaurar(fijoDe50.copy(source = DESCUENTO_DEL_CLIENTE_SOURCE), vivo = cortesia(50.0, tope = 200.0)))
+
+    @Test fun `al restaurar un carrito, una cortesia de una sola categoria no regala toda la cuenta`() =
+        assertEquals(5000, rebajaAlRestaurar(fijoDe50, vivo = cortesia(50.0).copy(scope = "CATEGORY")))
+
+    @Test fun `al restaurar un carrito, el del catalogo que ya es cortesia de toda la cuenta si la toma (D13)`() =
+        assertEquals(30000, rebajaAlRestaurar(fijoDe50, vivo = cortesia(50.0)))
 }
