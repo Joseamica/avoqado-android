@@ -709,6 +709,17 @@ class ComandasPendientesStoreTest {
         assertEquals("se perdió el aviso de la otra sucursal", 1, store.pendientes.value.size)
     }
 
+    /** hz:74e85c6b:D2: sin en qué imprimirla no hay hoja que reenviar (su copia busca a su pantalla en la tabla de entregas): la apartada se suelta. */
+    @Test
+    fun `con la causa de su pantalla la libreta no guarda una hoja que reenviar`() {
+        val store = ComandasPendientesStore(AlmacenFalso()).apply { cargar("venue-1") }
+        val hoja = store.hoja().apply { falta(venta(1).trabajo!!) }
+        val aviso = EstadoDeComanda.NoSalio(listOf("Barra"), ReintentoDeComanda.CAUSA_SU_PANTALLA, "ORD-1", trabajo = null)
+
+        assertEquals(aviso, hoja.cerrar(aviso))
+        assertTrue(store.pendientes.value.isEmpty())
+    }
+
     /** `sigueVigente`: presente, no vencida y de la sucursal cargada; una vencida se suelta. */
     @Test
     fun `sigue vigente dice si se puede mandar ya`() {

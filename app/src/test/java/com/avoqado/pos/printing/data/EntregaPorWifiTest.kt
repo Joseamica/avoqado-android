@@ -366,6 +366,24 @@ class EntregaPorWifiTest {
         coVerify(exactly = 0) { dao.soltarConTrabajo(any(), any(), any()) }
     }
 
+    /** hz:74e85c6b:D2: como las nombra el aviso, por folio y estación; deban papel o no, y sin las que su pantalla ya tiene. */
+    @Test
+    fun `P1 esperanSuPantalla dice folio y estacion de lo que su pantalla no ha recibido`() = runTest {
+        val config = PrintConfig(stations = listOf(StationInfo(id = "st_barra", name = "Barra", hasKitchenDisplay = true), StationInfo(id = "st_postres", name = "Postres", hasKitchenDisplay = true)))
+        fun fila(plan: TicketPlan, mensajeJson: String, orden: String, conPapel: Boolean) = filaDe(plan, mensajeJson).copy(
+            trabajoJson = Json.encodeToString(TrabajoPendiente.serializer(), trabajo.copy(orderNumber = orden, planes = if (conPapel) listOf(plan) else emptyList(), config = config)),
+        )
+        coEvery { dao.delVenue("venue-1") } returns listOf(
+            fila(hoja("st_barra", "oi_1"), "{}", "1234", conPapel = false),
+            fila(hoja("st_postres", "oi_2"), "{}", "1234", conPapel = true),
+            fila(hoja("st_barra", "oi_3"), "", "77", conPapel = true),
+            fila(hoja("st_barra", "oi_4"), "{}", "88", conPapel = false).copy(trabajoJson = "{roto"),
+        )
+        assertEquals(setOf("1234" to "Barra", "1234" to "Postres"), entrega.esperanSuPantalla("venue-1"))
+        coEvery { dao.delVenue("venue-1") } throws IllegalStateException("disco ocupado")
+        assertEquals("sin poder leer no se sabe", null, entrega.esperanSuPantalla("venue-1"))
+    }
+
     /** D28 (Codex código r1 #1): si la base no deja escribir (o leer), lo que salió queda en memoria para el replay. */
     @Test
     fun `P1 D28 si la base tropieza al quitar el papel lo cubre la memoria y dice que tropezo`() = runTest {

@@ -21,6 +21,11 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "EntregaPorWifi"
+private val json = Json { ignoreUnknownKeys = true }
+
+/** El papel que guarda esta fila (`planes` vacíos: ya no lo debe), o `null` si es ilegible. */
+internal fun EntregaKdsPendienteEntity.trabajo(): TrabajoPendiente? =
+    runCatching { json.decodeFromString(TrabajoPendiente.serializer(), trabajoJson) }.getOrNull()
 
 /** Una entrega por WiFi: el mensaje y, si la estación es «sólo pantalla», el trabajo de papel que sale si nadie acusa. */
 data class EntregaKds(val mensaje: KdsComanda, val trabajoDeRespaldo: TrabajoPendiente?) {
@@ -65,8 +70,6 @@ class EntregaPorWifi @Inject constructor(
     private val dao: EntregasKdsPendientesDao,
     private val cliente: ClienteDeComandas,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     val deviceId: String get() = transporte.deviceId
 
     suspend fun entregar(
@@ -169,7 +172,7 @@ class EntregaPorWifi @Inject constructor(
         var cerrado = false
         sinTumbar("No se pudieron cerrar las entregas del papel de $orderNumber") {
             for (fila in dao.delVenue(venueId)) {
-                val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() ?: continue
+                val trabajo = fila.trabajo() ?: continue
                 if (trabajo.orderNumber == orderNumber && trabajo.planes.isNotEmpty() && trabajo.planes.all { it in planes }) {
                     dao.papelDecidido(fila, trabajo, salio = true)
                 }
@@ -202,7 +205,7 @@ class EntregaPorWifi @Inject constructor(
         var hecho = false
         sinTumbar("No se pudo quitar el papel de las entregas de $orderNumber") {
             for (fila in dao.delVenue(venueId)) {
-                val trabajo = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() ?: continue
+                val trabajo = fila.trabajo() ?: continue
                 if (!papel.cubre(trabajo)) continue
                 anotar(papel)
                 dao.papelDecidido(fila, trabajo, salio = false)
@@ -218,7 +221,7 @@ class EntregaPorWifi @Inject constructor(
         var hay = false
         sinTumbar("No se pudieron leer las entregas de $orderNumber") {
             hay = dao.delVenue(venueId).any { fila ->
-                val trabajo = if (fila.enSuPantalla) null else runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull()
+                val trabajo = if (fila.enSuPantalla) null else fila.trabajo()
                 trabajo?.orderNumber == orderNumber && plan in trabajo.planes
             }
         }
@@ -236,11 +239,25 @@ class EntregaPorWifi @Inject constructor(
         if (trabajo.marcha != null || deRespaldo.isEmpty()) return emptySet()
         var recibidos = emptySet<Pair<String?, String>>()
         sinTumbar("No se pudo leer qué tiene ya la pantalla de ${trabajo.orderNumber}") {
-            recibidos = dao.delVenue(venueId).filter { it.enSuPantalla }
-                .mapNotNull { fila -> runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull() }
-                .flatMap { it.planes }.flatMap { p -> p.lines.flatMap { it.orderItemIds }.map { p.stationId to it } }.toSet()
+            recibidos = dao.delVenue(venueId).filter { it.enSuPantalla }.mapNotNull { it.trabajo() }.flatMap { it.planes }
+                .flatMap { p -> p.lines.flatMap { it.orderItemIds }.map { p.stationId to it } }.toSet()
         }
         return deRespaldo.filter { p -> p.lines.flatMap { it.orderItemIds }.let { ids -> ids.isNotEmpty() && ids.all { (p.stationId to it) in recibidos } } }.toSet()
+    }
+
+    /**
+     * hz:74e85c6b:D2: lo que su pantalla todavía no recibe, como lo nombra el aviso (folio y estación), deba papel o no. `null` = la base no
+     * dejó leer: no se sabe.
+     */
+    suspend fun esperanSuPantalla(venueId: String): Set<Pair<String, String>>? {
+        var esperan: Set<Pair<String, String>>? = null
+        sinTumbar("No se pudo leer qué espera a su pantalla") {
+            esperan = dao.delVenue(venueId).filterNot { it.enSuPantalla }.mapNotNull { fila ->
+                val trabajo = fila.trabajo()
+                trabajo?.config?.stations?.firstOrNull { it.id == fila.stationId }?.let { trabajo.orderNumber to it.name }
+            }.toSet()
+        }
+        return esperan
     }
 
     /** D28: ¿la hoja de este trabajo ya salió (o se cantó) en este proceso? El replay lo trata como fila sin papel. */

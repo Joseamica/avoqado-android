@@ -558,6 +558,52 @@ class ReintentoDeComandaTest {
             seDebia = true, suPantallaNoLaTiene = { true },
         ) as EstadoDeComanda.NoSalio
         assertEquals(null, estado.trabajo)
+        assertEquals("y eso es lo que se dice", ReintentoDeComanda.CAUSA_SU_PANTALLA, estado.causa)
+    }
+
+    // MARK: - hz:74e85c6b:D2: sin en qué imprimirla, su copia sigue buscando a su pantalla
+
+    @Test
+    fun `solo pantalla sin impresora dice que le llega sola, y no lo promete si su copia no esta guardada`() = runTest {
+        for ((guardada, causa) in listOf(true to ReintentoDeComanda.CAUSA_SU_PANTALLA, false to ReintentoDeComanda.CAUSA_SIN_IMPRESORA)) {
+            val estado = queContesta(sinImpresora(planBarra to "Barra")).insistir(
+                listOf(planBarra), config, "ORD-1", "Mesa 5", null, emptyMap(), leLlegaSola = { guardada && it == planBarra },
+            ) as EstadoDeComanda.NoSalio
+            assertEquals(causa, estado.causa)
+            assertEquals(listOf("Barra"), estado.estaciones)
+            assertEquals("no hay hoja que volver a mandar", null, estado.trabajo)
+        }
+    }
+
+    @Test
+    fun `si ademas falta una estacion de impresora la causa es la de siempre`() = runTest {
+        val estado = queContesta(sinImpresora(planCocina to "Cocina", planBarra to "Barra"))
+            .insistir(planes, config, "ORD-1", "Mesa 5", null, emptyMap(), leLlegaSola = { it == planBarra }) as EstadoDeComanda.NoSalio
+        assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, estado.causa)
+    }
+
+    /** Se cae el WiFi: Cocina truena y Barra no tiene en qué. Cuando la hoja de Cocina por fin sale, lo único que falta le llega solo a Barra. */
+    @Test
+    fun `si la otra estacion por fin imprime, lo que queda conserva su causa`() = runTest {
+        val sut = queContesta(fallo("Cocina", causa = "timeout") + sinImpresora(planBarra to "Barra"), fallo("Cocina", causa = "timeout"), exito())
+        val primera = sut.insistir(planes, config, "ORD-1", "Mesa 5", null, emptyMap(), maxIntentos = 1, leLlegaSola = { it == planBarra }) as EstadoDeComanda.NoSalio
+        assertEquals("timeout", primera.causa)
+
+        val sigueCaida = sut.reintentar(primera.trabajo!!) as EstadoDeComanda.NoSalio
+        assertEquals("la misma hoja: la libreta no crece en cada intento", primera.trabajo, sigueCaida.trabajo)
+
+        val alSalir = sut.reintentar(sigueCaida.trabajo!!) as EstadoDeComanda.NoSalio
+        assertEquals(listOf("Barra"), alSalir.estaciones)
+        assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, alSalir.causa)
+        assertEquals(null, alSalir.trabajo)
+    }
+
+    /** Sin la promesa del principio (su copia no se guardó), tampoco se inventa después. */
+    @Test
+    fun `lo que se salto sin copia guardada no la promete al salir la otra estacion`() = runTest {
+        val sut = queContesta(fallo("Cocina") + sinImpresora(planBarra to "Barra"), exito())
+        val primera = sut.insistir(planes, config, "ORD-1", "Mesa 5", null, emptyMap(), maxIntentos = 1) as EstadoDeComanda.NoSalio
+        assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, (sut.reintentar(primera.trabajo!!) as EstadoDeComanda.NoSalio).causa)
     }
 }
 

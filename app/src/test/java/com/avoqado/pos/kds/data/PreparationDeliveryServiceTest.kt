@@ -331,7 +331,28 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+    @Test fun `D2 sin en que imprimir la liberacion queda por revisar hasta que su pantalla la ensena`() = runTest {
+        val f = fixture(backgroundScope, screensFromServer = setOf("s"), connected = false); withoutPrinter(f)
+        fun contesta(ack: (PreparationPeerProgress) -> PreparationPeerAck?) = coEvery { f.client.enviar(any(), any(), any()) } coAnswers {
+            ack(json.decodeFromString<PreparationPeerProgress>(secondArg()))?.let { json.encodeToString(PreparationPeerAck.serializer(), it) }
+        }
+        try {
+            contesta { null } // apagada
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.paperPage("v1").items.single().message)
+            // Se prendió y la recibió, pero la comanda de ese producto todavía va en camino (o su versión de la app la tiró): no la enseña.
+            contesta { PreparationPeerAck(status = "ok", deliveryId = it.deliveryId, phase = it.phase) }
+            f.service.pass("v1")
+            assertEquals("FAILED", f.job().paperState)
+            contesta { PreparationPeerAck(status = "ok", deliveryId = it.deliveryId, phase = it.phase, displayStations = listOf("s")) }
+            f.service.pass("v1")
+            assertEquals("DONE", f.job().paperState); assertNull(f.job().message)
+            assertNull(f.service.notice.value); assertTrue(f.service.paperPage("v1").items.isEmpty())
+            coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
         } finally { f.service.stop() }
     }
     @Test fun `D16 si el envio falla a media espera decide en la siguiente pasada`() = runTest {
@@ -341,7 +362,7 @@ class PreparationDeliveryServiceTest {
             assertEquals("QUEUED", f.job().paperState)
             f.setConnected(false); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 pasado el tope avisa aunque el servidor no haya contestado`() = runTest {
@@ -350,7 +371,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 el tope tambien se cuenta con el reloj monotonico`() = runTest {
@@ -363,7 +384,7 @@ class PreparationDeliveryServiceTest {
             now = (PreparationDeliveryService.TOPE_DE_LA_ESPERA_MS + 1_000) * 1_000_000
             f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 un rechazo a media espera sale como rechazo y no imprime`() = runTest {
@@ -402,7 +423,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 reimprimir no espera ni calla`() = runTest {
@@ -431,7 +452,7 @@ class PreparationDeliveryServiceTest {
         try {
             again.start("v1"); again.pass("v1")
             assertEquals("nunca se queda callada para siempre", "FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, again.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, again.notice.value)
         } finally { again.stop() }
     }
     @Test fun `D16 tras el si la copia local refrescada del servidor no manda la liberacion a revisar`() = runTest {

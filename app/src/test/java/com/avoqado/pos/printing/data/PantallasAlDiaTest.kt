@@ -95,7 +95,7 @@ class PantallasAlDiaTest {
             creadaEnMillis = creada, soltadaEnMillis = creada.takeIf { soltada },
         )
     }
-    private suspend fun pasa(esperarMs: Long = 0L, arranque: Long = 0L) = alDia.pasada("venue-1", arranque, esperarMs, AHORA)
+    private suspend fun pasa(arranque: Long = 0L) = alDia.pasada("venue-1", arranque, ahora = AHORA)
 
     @Test
     fun `P1 la pantalla que aparece recibe lo que le falta, de lo mas viejo a lo mas nuevo, con cuanto hace que se mando`() = runTest {
@@ -255,23 +255,25 @@ class PantallasAlDiaTest {
         verify(exactly = 0) { transporte.refrescarPeers() }
 
         guarda("c", haceMin = 1, estacion = "st_postres"); guarda("d", haceMin = 1, estacion = "st_hornos")
-        pasa(esperarMs = 0L)
+        pasa()
         verify(exactly = 1) { transporte.refrescarPeers() }
-        assertEquals("no se espera a la que falta", 0L, currentTime)
     }
 
-    /** Android no avisa que una pantalla ya conocida abrió su Tablero: hay que volver a preguntarle, y contesta en un par de segundos. */
+    /**
+     * Android no avisa que una pantalla ya conocida abrió su Tablero: hay que volver a preguntarle, y contesta en un par de segundos. Se le
+     * manda en ESA pasada: esperando a la siguiente, la cocina veía su Tablero vacío hasta 22 s (medido en Windows, 22-dic).
+     */
     @Test
-    fun `P1 al abrir la caja espera un momento a que aparezca la pantalla`() = runTest {
+    fun `P1 se espera un momento a que aparezca la pantalla y se le manda en la misma pasada`() = runTest {
         guarda("a", haceMin = 1)
         conectadas.value = emptyList()
-        pasa(esperarMs = 3_000L)
+        pasa()
         assertEquals("no apareció: se rinde a los 3 s", 3_000L, currentTime)
         assertEquals(emptyList<String>(), llegadas)
         verify(exactly = 0) { avances.wake(any()) }
 
         every { transporte.refrescarPeers() } answers { launch { delay(2_000); conectadas.value = listOf(barra) }; true }
-        pasa(esperarMs = 3_000L)
+        pasa()
         assertEquals(5_000L, currentTime)
         assertEquals(listOf("barra a"), llegadas)
     }

@@ -564,6 +564,7 @@ class ComandaDispatcher @Inject constructor(
                 // negocio sin cocina de D2: ni aviso al cajero ni FAILED al gerente. Con una estación con comanda, sí.
                 negocioSinCocina = { (callarSinCocina ?: omitirSinComanda) && sinImpresoraDeCocina(printerService.savedPrinters.value, config) },
                 pantallaLaRecibe = { saltados -> pantallaLaTomaDelServidor(servidorLaTiene, decidido.respaldo, saltados) },
+                leLlegaSola = { plan -> venueId != null && plan.stationId in decidido.respaldo && entregaPorWifi?.tieneFila(venueId, orderNumber, plan) == true },
                 alCambiarEstado = alCambiarEstado,
                 encabezado = encabezado,
                 alFaltar = apuntar,

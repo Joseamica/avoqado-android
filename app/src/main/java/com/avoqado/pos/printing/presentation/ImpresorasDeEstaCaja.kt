@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.presentation
 
+import com.avoqado.pos.printing.data.impresoraDeLaDefault
 import com.avoqado.pos.printing.data.model.PrinterRole
 import com.avoqado.pos.printing.data.model.SavedPrinter
 import java.net.URLEncoder
@@ -22,6 +23,15 @@ internal fun impresorasDeRecibos(guardadas: List<SavedPrinter>): List<SavedPrint
 internal fun sinImpresoraDeCocina(guardadas: List<SavedPrinter>, config: com.avoqado.pos.printing.routing.PrintConfig): Boolean =
     // «No lleva comanda»: una estación sin comanda no es cocina.
     config.stations.none { it.active && it.sendsComanda } && guardadas.none { it.isEnabled && PrinterRole.KITCHEN in it.roleEnums }
+
+/**
+ * hz:74e85c6b:D2: ¿esta caja tiene en qué sacar el papel de RESPALDO de una estación «sólo pantalla»? El mismo orden que `ComandaPrinter`: la
+ * impresora de la estación default, una de cocina de la caja o la de recibos. Sin ninguna, la banda no puede decir que «salen en papel».
+ * ponytail: a la del panel se le cree; una integrada en un aparato sin cabezal se descubre al imprimir, y ahí el aviso ya dice la verdad.
+ */
+internal fun hayEnQueSacarRespaldo(guardadas: List<SavedPrinter>, config: com.avoqado.pos.printing.routing.PrintConfig): Boolean =
+    config.impresoraDeLaDefault() != null ||
+        guardadas.any { it.isEnabled && (PrinterRole.KITCHEN in it.roleEnums || PrinterRole.RECEIPT in it.roleEnums) }
 
 /**
  * Las del panel (las de las estaciones) que esta caja no tiene guardadas: la pantalla las enseña en «Comandas de la sucursal», de

@@ -18,6 +18,7 @@ import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk
 import io.mockk.Runs
+import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -266,26 +267,26 @@ class ReplayDeEntregasKdsTest {
 
     /**
      * hz:74e85c6b:D2: UN reloj, en serie. Cada 10 s se le ofrece a las pantallas (con la que se acaba de prender, la cocina no espera un
-     * minuto) y cada minuto, después de ofrecer, sale en papel lo que sigue sin salir. Sólo entonces se espera a que aparezca la pantalla.
+     * minuto) y cada minuto, después de ofrecer, sale en papel lo que sigue sin salir.
      */
     @Test
     fun `P1 el reloj ofrece a las pantallas cada 10 segundos y cada minuto, despues, saca el papel`() = runTest {
         val pasos = mutableListOf<String>()
-        coEvery { pantallas.pasada("venue-1", any(), any(), any()) } coAnswers { pasos += "pantallas ${thirdArg<Long>()}" }
+        coEvery { pantallas.pasada("venue-1", any(), any()) } coAnswers { pasos += "pantallas" }
         coEvery { dao.delVenue("venue-1") } coAnswers { pasos += "papel"; emptyList() }
 
         replay.iniciar(backgroundScope, "venue-1")
         runCurrent()
-        assertEquals(listOf("pantallas 3000", "papel"), pasos)
+        assertEquals(listOf("pantallas", "papel"), pasos)
         advanceTimeBy(50_001); runCurrent()
-        assertEquals(listOf("pantallas 3000", "papel") + List(5) { "pantallas 0" }, pasos)
+        assertEquals(listOf("pantallas", "papel") + List(5) { "pantallas" }, pasos)
         advanceTimeBy(10_000); runCurrent()
-        assertEquals(listOf("pantallas 3000", "papel"), pasos.drop(7))
+        assertEquals(listOf("pantallas", "papel"), pasos.drop(7))
     }
 
     @Test
     fun `P1 si ofrecer a las pantallas truena el papel sale igual`() = runTest {
-        coEvery { pantallas.pasada(any(), any(), any(), any()) } throws IllegalStateException("base ocupada")
+        coEvery { pantallas.pasada(any(), any(), any()) } throws IllegalStateException("base ocupada")
         coEvery { dao.delVenue("venue-1") } returns listOf(fila("sale:vieja:st_barra", System.currentTimeMillis() - 60_000))
         coEvery { despachador.reintentar(any(), any(), false, canceladas = any()) } returns EstadoDeComanda.Salio
 
@@ -293,6 +294,49 @@ class ReplayDeEntregasKdsTest {
         runCurrent()
 
         coVerify(exactly = 1) { dao.borrar("sale:vieja:st_barra|") }
+    }
+
+    private fun aviso(folio: String, vararg estaciones: String, causa: String = ReintentoDeComanda.CAUSA_SU_PANTALLA, conHoja: TrabajoPendiente? = null) =
+        EstadoDeComanda.NoSalio(estaciones.toList(), causa, folio, conHoja)
+
+    /**
+     * hz:74e85c6b:D2: «En cuanto la prendan, la comanda le llega sola». Ya le llegó: su aviso se quita sin que nadie la cante, en cada tic.
+     * Se quedan el que todavía espera a una de sus pantallas, el de otra causa y el que tiene hoja que imprimir.
+     */
+    @Test
+    fun `P1 el aviso de una comanda que ya llego a su pantalla se quita solo`() = runTest {
+        val yaLlego = aviso("1234", "Barra")
+        every { pendientes.pendientes } returns MutableStateFlow(listOf(
+            aviso("77", "Barra", "Postres"), yaLlego, aviso("88", "Barra", causa = ReintentoDeComanda.CAUSA_SIN_IMPRESORA), aviso("99", "Barra", conHoja = trabajo),
+        ))
+        coEvery { entregaPorWifi.esperanSuPantalla("venue-1") } returns setOf("77" to "Postres")
+
+        replay.iniciar(backgroundScope, "venue-1")
+        runCurrent()
+
+        coVerify(exactly = 1) { pantallas.pasada(any(), any(), any()) }
+        verify(exactly = 1) { pendientes.yaLaCante(yaLlego) }
+        verify(exactly = 1) { pendientes.yaLaCante(any()) }
+    }
+
+    /** El que se pone mientras se lee la base puede no estar en lo leído: espera al siguiente tic. Sin poder leer, o en otra sucursal, ninguno. */
+    @Test
+    fun `P1 solo se quita el aviso que ya estaba antes de leer, y ninguno si no se sabe`() = runTest {
+        val yaLlego = aviso("1234", "Barra")
+        val avisos = MutableStateFlow(listOf(yaLlego))
+        every { pendientes.pendientes } returns avisos
+
+        coEvery { entregaPorWifi.esperanSuPantalla("venue-1") } returns null
+        replay.quitarAvisosQueYaLlegaron("venue-1")
+        coEvery { entregaPorWifi.esperanSuPantalla("venue-1") } coAnswers { sucursalVigente = "venue-2"; emptySet() }
+        replay.quitarAvisosQueYaLlegaron("venue-1")
+        verify(exactly = 0) { pendientes.yaLaCante(any()) }
+
+        sucursalVigente = "venue-1"
+        coEvery { entregaPorWifi.esperanSuPantalla("venue-1") } coAnswers { avisos.value += aviso("77", "Barra"); emptySet() }
+        replay.quitarAvisosQueYaLlegaron("venue-1")
+        verify(exactly = 1) { pendientes.yaLaCante(yaLlego) }
+        verify(exactly = 1) { pendientes.yaLaCante(any()) }
     }
 
     @Test

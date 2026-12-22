@@ -39,6 +39,10 @@ fun esImpresoraDeLaCaja(stationId: String?): Boolean = stationId?.startsWith(IMP
 /** La misma regla que `sinImpresoraDeCocina`: una estación «Sin comanda» no es cocina. */
 fun PrintConfig.sinEstacionesDeCocina() = stations.none { it.active && it.sendsComanda }
 
+/** La impresora de la estación default (activa), o `null`. La usa sólo el papel de respaldo. */
+internal fun PrintConfig.impresoraDeLaDefault(): PrinterInfo? =
+    stations.firstOrNull { it.id == defaultStationId && it.active }?.printerId?.let { id -> printers.firstOrNull { it.id == id } }
+
 /**
  * hz:d97109a2:D3: en un negocio sin estaciones de cocina, lo que no lleva ruta va a TODAS las impresoras de cocina de la caja: la
  * primera, que es la que ya salía siempre, y las demás que tienen prendido «Imprimir comandas automáticamente». Cada una recibe su
@@ -107,8 +111,7 @@ class ComandaPrinter @Inject constructor(
         // Etapa 3 del KDS (3.4): una estación «sólo pantalla» que sale de RESPALDO no tiene impresora propia — usa la de
         // la estación default (spec §5); si tampoco hay, `printComandas` cae a la cocina local y luego a la caja.
         val deRespaldo = station?.respaldoLocal == true
-        val printerId = if (deRespaldo) impresoraDeLaDefault(config) else station?.printerId
-        val printerInfo = printerId?.let { pid -> config.printers.firstOrNull { it.id == pid } }
+        val printerInfo = if (deRespaldo) config.impresoraDeLaDefault() else station?.printerId?.let { pid -> config.printers.firstOrNull { it.id == pid } }
         // Si esa impresora ya se quitó de la caja, cae al respaldo de siempre (la primera de cocina).
         val deLaCaja = plan.stationId?.takeIf(::esImpresoraDeLaCaja)?.let { id ->
             printerService.getPrinters(PrinterRole.KITCHEN).firstOrNull { IMPRESORA_DE_LA_CAJA + it.id == id }
@@ -148,10 +151,6 @@ class ComandaPrinter @Inject constructor(
             deRespaldo = deRespaldo,
         )
     }
-
-    /** La impresora de la estación default (activa), o `null`. La usa sólo el papel de respaldo. */
-    private fun impresoraDeLaDefault(config: PrintConfig): String? =
-        config.defaultStationId?.let { d -> config.stations.firstOrNull { it.id == d && it.active } }?.printerId
 
     /**
      * Print one comanda per station. Each plan is wrapped independently — a failing

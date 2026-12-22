@@ -104,6 +104,10 @@ class AppState @Inject constructor(
     @Inject
     lateinit var transporteLan: com.avoqado.pos.core.data.lan.TransporteLan
 
+    /** hz:74e85c6b:D2: ¿hay en qué sacar el papel de respaldo? ([avisoDeCocinaSinRed]). Por miembro, como [transporteLan]. */
+    @Inject
+    lateinit var printerService: com.avoqado.pos.printing.data.PrinterService
+
     @Inject
     lateinit var lanHubService: com.avoqado.pos.core.data.lan.LanHubService
 
@@ -445,12 +449,13 @@ class AppState @Inject constructor(
     /**
      * Etapa 3 del KDS (3.5, D11): sin red, las estaciones «sólo pantalla» salen en papel si la pantalla no contesta; la
      * banda lo dice fijo — nunca en rojo, nunca un aviso por comanda — SALVO en la tablet que ES la pantalla (receptor
-     * vivo): ahí es cierto para las cajas y confuso para la cocina.
-     * `by lazy`: combina con [transporteLan], que Hilt inyecta por miembro DESPUÉS del constructor.
+     * vivo): ahí es cierto para las cajas y confuso para la cocina. Tampoco en la caja que no tiene en qué imprimirlo (hz:74e85c6b:D2).
+     * `by lazy`: combina con [transporteLan] y [printerService], que Hilt inyecta por miembro DESPUÉS del constructor.
      */
     val avisoDeCocinaSinRed: StateFlow<String?> by lazy {
-        combine(printConfigRepository.config, transporteLan.receptorActivo) { config, esPantalla ->
-            if (esPantalla) null else com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.avisoSinRed(config)
+        combine(printConfigRepository.config, transporteLan.receptorActivo, printerService.savedPrinters) { config, esPantalla, guardadas ->
+            if (esPantalla || !com.avoqado.pos.printing.presentation.hayEnQueSacarRespaldo(guardadas, config)) null
+            else com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.avisoSinRed(config)
         }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(5_000), initialValue = null)
     }
 

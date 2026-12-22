@@ -291,8 +291,8 @@ class PreparationDeliveryService @Inject constructor(
                 if (!current(job.venueId)) return@withTimeoutOrNull
                 val key = "${peer.deviceId}|${command.deliveryId}"
                 job = job.copy(sendCursor = (index + 1).mod(sends.size))
-                if (job.receipts[key] == job.phase &&
-                    (job.urgencyNeedsScreen != true || command.deliveryId in job.screenReceipts)) continue
+                if (job.receipts[key] == job.phase && (job.urgencyNeedsScreen != true && job.message != ReintentoDeComanda.CAUSA_SU_PANTALLA ||
+                        command.deliveryId in job.screenReceipts)) continue
                 val wire = command.copy(phase = job.phase)
                 val ack = client.enviar(peer, json.encodeToString(PreparationPeerProgress.serializer(), wire))
                 if (PreparationPeerProtocol.acknowledged(ack, wire)) {
@@ -303,6 +303,9 @@ class PreparationDeliveryService @Inject constructor(
             }
         }
         if (!current(job.venueId)) return
+        // hz:74e85c6b:D2: no había en qué imprimirla y su pantalla ya la enseña: no queda nada por revisar.
+        if (job.message == ReintentoDeComanda.CAUSA_SU_PANTALLA && job.commands.all { it.deliveryId in job.screenReceipts })
+            job = job.copy(paperState = "DONE", message = null)
         if (job.phase != "REJECTED" && job.paperState == "QUEUED" && job.paper != null) {
             // D16 (Codex r3 #3): se inscribe ANTES de releer el estado. Un ACK/REJECT que cae después de la relectura encuentra
             // la tarea inscrita y la despierta; uno que cae antes se ve en la relectura. Si al final no espera, se borra.
@@ -353,8 +356,12 @@ class PreparationDeliveryService @Inject constructor(
                         // respaldo que el servidor confirma como pantalla ⇒ no hay nada que avisar ni que revisar.
                         is EstadoDeComanda.NoSalio -> if (soloPantallas && acked && result.trabajo == null &&
                             pantallasDelServidor(result.saltados, decision.respaldo)) job.copy(paperState = "DONE", message = null)
-                            else job.copy(paper = result.trabajo ?: pending, paperState = "FAILED",
-                            message = result.causa ?: "No salió el ticket de liberación. Avisa a cocina.")
+                            else job.copy(paper = result.trabajo ?: pending, paperState = "FAILED", message = when {
+                                // hz:74e85c6b:D2: su estación no usa impresora: esta tarea se la sigue mandando a su pantalla hasta que la enseñe.
+                                !job.manualPaper && job.urgencyNeedsScreen != true && result.trabajo == null && result.saltados.isNotEmpty() &&
+                                    result.saltados.all { it.stationId in decision.respaldo } -> ReintentoDeComanda.CAUSA_SU_PANTALLA
+                                else -> result.causa ?: "No salió el ticket de liberación. Avisa a cocina."
+                            })
                         else -> job.copy(paperState = "UNCERTAIN", message = "Revisa si salió el ticket de liberación.")
                     }
                     save(row, job)

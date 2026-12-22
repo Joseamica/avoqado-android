@@ -126,6 +126,8 @@ data class TrabajoPendiente(
     val encabezado: List<String>? = null,
     /** hz:d97109a2:D4: el tiempo que se marchó («Plato fuerte»); `null` = no es un «¡MARCHAR!». */
     val marcha: String? = null,
+    /** hz:74e85c6b:D2: las [saltadas] le llegan solas a su pantalla. Cuando por fin salga la hoja de las demás, el aviso lo sigue diciendo. */
+    val leLlegaSola: Boolean = false,
 ) {
     /** Cómo se reconoce una marcha: por sus renglones y su tiempo (el id de la cuenta cambia al sincronizar). Vacío si no lo es. */
     val llavesDeMarcha: Set<String>
@@ -200,6 +202,15 @@ class ReintentoDeComanda @Inject constructor(
     companion object {
         /** La causa cuando lo que no salió fue SALTADO (la estación no tiene impresora). Mismo texto que iOS. */
         const val CAUSA_SIN_IMPRESORA = "Esa estación no tiene impresora: revisa la configuración de impresoras."
+
+        /**
+         * hz:74e85c6b:D2: tampoco hay en qué imprimirla, pero TODO lo que falta es de estaciones «sólo pantalla» con su copia guardada: la caja
+         * se la sigue ofreciendo a su pantalla ([PantallasAlDia]). Mandar a revisar impresoras a quien no tiene ninguna no arregla nada.
+         */
+        const val CAUSA_SU_PANTALLA = "Su pantalla no contesta. En cuanto la prendan, la comanda le llega sola."
+
+        /** Ninguna impresora TRONÓ: no hay una hoja que valga la pena volver a mandar. */
+        fun faltaImpresora(causa: String?): Boolean = causa == CAUSA_SIN_IMPRESORA || causa == CAUSA_SU_PANTALLA
     }
 
     /**
@@ -269,6 +280,13 @@ class ReintentoDeComanda @Inject constructor(
          * Excepción, como siempre: la «sólo pantalla» sin ninguna impresora es de su fila, que se la sigue ofreciendo a la pantalla.
          */
         suPantallaNoLaTiene: (suspend (TicketPlan) -> Boolean)? = null,
+        /**
+         * hz:74e85c6b:D2: ¿este plan SALTADO le llega solo a su pantalla (era de RESPALDO y su copia quedó guardada)? Si es así con todo lo que
+         * falta, la causa es [CAUSA_SU_PANTALLA]. Aparte de [suPantallaNoLaTiene], que además cambia en qué impresora sale lo que ya se debía.
+         */
+        leLlegaSola: suspend (TicketPlan) -> Boolean = { false },
+        /** Lo mismo, de las [saltadasPrevias]: ver [TrabajoPendiente.leLlegaSola]. */
+        previasLleganSolas: Boolean = false,
         alCambiarEstado: (EstadoDeComanda) -> Unit = {},
     ): EstadoDeComanda {
         fun trabajo(planes: List<TicketPlan>, copias: Map<String?, Int>, saltadas: List<String>) = TrabajoPendiente(
@@ -377,6 +395,9 @@ class ReintentoDeComanda @Inject constructor(
 
         // NO se usa `ultimo.stationsSinComanda`: ése sólo ve el último intento. Ver `saltadas`.
         val sinComanda = (ultimo.failedStations + saltadas).distinct()
+        // Todo o nada: el aviso habla de todas las estaciones a la vez.
+        val lleganSolas = (if (saltadasPrevias.isEmpty()) saltados.isNotEmpty() else previasLleganSolas) &&
+            saltados.all { leLlegaSola(it) || it.stationId in soloPantalla && esperaSuPantalla(it) }
         val estado = if (sinComanda.isEmpty()) {
             EstadoDeComanda.Salio
         } else {
@@ -384,12 +405,13 @@ class ReintentoDeComanda @Inject constructor(
                 estaciones = sinComanda,
                 // QA 3.4: si en el último intento no TRONÓ nada, lo que falta son estaciones SALTADAS (sin impresora):
                 // «La impresora no respondió» sería mentira. Con una falla real, la causa real.
-                causa = if (ultimo.failedPlans.isEmpty()) CAUSA_SIN_IMPRESORA else ultimo.lastError,
+                causa = if (ultimo.failedPlans.isNotEmpty()) ultimo.lastError else if (lleganSolas) CAUSA_SU_PANTALLA else CAUSA_SIN_IMPRESORA,
                 orderNumber = orderNumber,
                 algoSalio = hojas > 0,
                 // 🔴 SÓLO lo que TRONÓ o ya se debía. Un plan que nunca tuvo impresora no: reenviarlo no le
                 // inventa una, y meterlo aquí haría que el botón prometa algo imposible.
-                trabajo = if (ultimo.failedPlans.isEmpty() && debidas.isEmpty()) null else loQueFalta(ultimo.failedPlans, ultimo.copiasPendientes),
+                trabajo = if (ultimo.failedPlans.isEmpty() && debidas.isEmpty()) null
+                else loQueFalta(ultimo.failedPlans, ultimo.copiasPendientes).copy(leLlegaSola = lleganSolas),
             ).let { if (it.trabajo == null && negocioSinCocina()) it.copy(sinImpresoraDeCocina = true) else it }
                 .let { if (it.trabajo == null && saltadasPrevias.isEmpty() && pantallaLaRecibe(saltados)) it.copy(pantallaLaRecibe = true) else it }
                 .also { it.saltados = saltados.toList() } // después del `copy`: el cuerpo no viaja en él
@@ -463,6 +485,7 @@ class ReintentoDeComanda @Inject constructor(
         orderId = trabajo.orderId,
         copiasPendientesIniciales = trabajo.copiasPendientes,
         saltadasPrevias = trabajo.saltadas,
+        previasLleganSolas = trabajo.leLlegaSola,
         alCambiarEstado = alCambiarEstado,
         encabezado = trabajo.encabezado,
         marcha = trabajo.marcha,

@@ -18,7 +18,6 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import javax.inject.Inject
@@ -56,7 +55,6 @@ class ReplayDeEntregasKds @Inject constructor(
     /** nab17320 (Codex r4): revisar, imprimir y borrar una fila se hace con el turno que también toma «Ya la canté». */
     private val candadoDeCierres: CandadoDeCierres = CandadoDeCierres(),
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
     private val candado = Mutex()
     private var reloj: Job? = null
     @Volatile private var venueDelReloj: String? = null
@@ -93,7 +91,8 @@ class ReplayDeEntregasKds @Inject constructor(
             while (isActive) {
                 val tocaPapel = tic++ % TICS_POR_PAPEL == 0
                 venueDelReloj?.let { v ->
-                    sinTumbar("La pasada de las pantallas") { pantallas.pasada(v, arranqueDelProcesoMillis, if (tocaPapel) ESPERA_PANTALLAS_MS else 0L) }
+                    sinTumbar("La pasada de las pantallas") { pantallas.pasada(v, arranqueDelProcesoMillis) }
+                    sinTumbar("La revisión de los avisos") { quitarAvisosQueYaLlegaron(v) }
                     if (tocaPapel) sinTumbar("La pasada del papel") { reproducirAlAbrir(v) }
                 }
                 delay(INTERVALO_MS)
@@ -109,6 +108,18 @@ class ReplayDeEntregasKds @Inject constructor(
         } catch (e: Exception) {
             Log.w(TAG, "$que tropezó: ${e.message}")
         }
+    }
+
+    /**
+     * hz:74e85c6b:D2: «En cuanto la prendan, la comanda le llega sola». Lo que su pantalla ya no espera, no necesita que nadie lo cante: su
+     * aviso se quita. Los avisos se toman ANTES de leer la base: uno que se ponga mientras tanto puede no venir en lo leído.
+     */
+    internal suspend fun quitarAvisosQueYaLlegaron(venueId: String) {
+        val avisos = comandasPendientesStore.pendientes.value.filter { it.trabajo == null && it.causa == ReintentoDeComanda.CAUSA_SU_PANTALLA }
+        if (avisos.isEmpty()) return
+        val esperan = entregaPorWifi.esperanSuPantalla(venueId) ?: return
+        if (!sigueVigente(venueId)) return
+        avisos.filter { a -> a.estaciones.none { (a.orderNumber to it) in esperan } }.forEach { comandasPendientesStore.yaLaCante(it) }
     }
 
     /** Al cerrar sesión: sin sesión no se imprime nada de la sucursal anterior. */
@@ -168,7 +179,7 @@ class ReplayDeEntregasKds @Inject constructor(
             dao.borrar(fila.entregaId)
             return
         }
-        val guardado = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull()
+        val guardado = fila.trabajo()
         if (guardado == null || !fila.enSuPantalla && KdsLanProtocol.decodeComanda(fila.mensajeJson) == null) {
             Log.w(TAG, "Entrega ilegible ${fila.entregaId}: se descarta")
             dao.borrar(fila.entregaId)
@@ -261,8 +272,7 @@ class ReplayDeEntregasKds @Inject constructor(
     private suspend fun releer(fila: EntregaKdsPendienteEntity): TrabajoPendiente? = try {
         val actual = dao.porId(fila.entregaId)
         if (actual == null) Log.i(TAG, "✋ ${fila.entregaId} ya se resolvió por otro camino: no se imprime")
-        actual?.let { runCatching { json.decodeFromString(TrabajoPendiente.serializer(), it.trabajoJson) }.getOrNull() }
-            ?.takeUnless { actual.enSuPantalla && !it.tieneImpresoraPropia(fila) }
+        actual?.trabajo()?.takeUnless { actual.enSuPantalla && !it.tieneImpresoraPropia(fila) }
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
@@ -315,8 +325,6 @@ class ReplayDeEntregasKds @Inject constructor(
         const val INTERVALO_MS = 10_000L
         /** N2: el papel, cada minuto, como `ReplayDeComandasPendientes` — un intento TCP contra la impresora de la LAN es barato. */
         const val TICS_POR_PAPEL = 6
-        /** El descubrimiento mDNS tarda unos segundos al abrir la app: antes del papel se espera a lo más esto a que aparezca la pantalla. */
-        const val ESPERA_PANTALLAS_MS = 3_000L
         /**
          * I4 (decisión del controlador): la MISMA vigencia que la libreta — espejo de `ComandasPendientesStore.VIGENCIA_MS`,
          * que es privada. 8 h cubren un turno de mostrador y nunca llegan al día siguiente.

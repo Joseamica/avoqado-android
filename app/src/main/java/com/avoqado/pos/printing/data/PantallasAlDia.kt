@@ -24,7 +24,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -49,24 +48,19 @@ class PantallasAlDia @Inject constructor(
     private val syncOutbox: SyncOutbox,
     private val secureStorage: SecureStorage,
 ) {
-    private val json = Json { ignoreUnknownKeys = true }
-
     /** Reloj monotónico de [TOPE_MS]; las pruebas lo adelantan. */
     internal var nanoTime: () -> Long = System::nanoTime
 
     /** Por estación, la última que se ofreció: la siguiente pasada empieza en la que sigue y ninguna estorba a las demás. */
     private val ultima = ConcurrentHashMap<String, String>()
 
-    /**
-     * UNA pasada. [arranqueDelProceso]: la fila de este proceso que nadie ha soltado es de un despacho en curso y la manda él.
-     * [esperarMs]: lo que se espera a que aparezca la pantalla de una estación que no la tiene (el papel va después).
-     */
-    suspend fun pasada(venueId: String, arranqueDelProceso: Long, esperarMs: Long = 0L, ahora: Long = System.currentTimeMillis()) {
+    /** UNA pasada. [arranqueDelProceso]: la fila de este proceso que nadie ha soltado es de un despacho en curso y la manda él. */
+    suspend fun pasada(venueId: String, arranqueDelProceso: Long, ahora: Long = System.currentTimeMillis()) {
         val porEstacion = dao.porEntregar(venueId)
             .filter { ahora - it.creadaEnMillis <= ReplayDeEntregasKds.VIGENCIA_MS && (it.creadaEnMillis < arranqueDelProceso || it.soltadaEnMillis != null) }
             .groupBy { it.stationId }
         if (porEstacion.isEmpty()) return
-        buscarPantallas(porEstacion.keys, esperarMs)
+        buscarPantallas(porEstacion.keys)
         val conPantalla = porEstacion.filterKeys { transporte.pantallasDe(it).isNotEmpty() }
         if (conPantalla.isEmpty()) return
         avances.wake(venueId) // lo que ESTA caja liberó mientras la pantalla no estaba, sin esperar su reloj de 30 s
@@ -74,12 +68,15 @@ class PantallasAlDia @Inject constructor(
         coroutineScope { conPantalla.forEach { (estacion, filas) -> launch { ofrecerLasDe(estacion, filas, venueId, ahora, fin) } } }
     }
 
-    /** QA D1: NSD no avisa que una pantalla ya conocida abrió su Tablero. Si a una estación le falta la suya se vuelve a preguntar, una vez. */
-    private suspend fun buscarPantallas(estaciones: Set<String>, esperarMs: Long) {
+    /**
+     * QA D1: NSD no avisa que una pantalla ya conocida abrió su Tablero. Si a una estación le falta la suya se vuelve a preguntar, una vez,
+     * y se espera a que conteste: lo suyo sale en esta pasada y no en la que sigue (medido: 22 s con la cocina viendo su Tablero vacío).
+     */
+    private suspend fun buscarPantallas(estaciones: Set<String>) {
         fun falta() = estaciones.any { transporte.pantallasDe(it).isEmpty() }
         if (!falta()) return
         transporte.refrescarPeers()
-        if (esperarMs > 0) withTimeoutOrNull(esperarMs) { transporte.peers.first { !falta() } }
+        withTimeoutOrNull(ESPERA_MS) { transporte.peers.first { !falta() } }
     }
 
     /** Un silencio termina con la estación (apagada, o se cayó el WiFi): las demás esperarían lo mismo una por una. Un «no» es sólo de ésa. */
@@ -109,7 +106,7 @@ class PantallasAlDia @Inject constructor(
         val fila = porEntregar(entregaId, venueId) ?: return null
         val partes = KdsLanProtocol.partesQueCaben(tardia.comanda.copy(haceMillis = (ahora - fila.creadaEnMillis).coerceAtLeast(0)))
         val respuestas = coroutineScope {
-            transporte.pantallasDe(fila.stationId).map { peer -> async { mandar(peer, tardia.avancesDeOtros, partes) } }.awaitAll()
+            transporte.pantallasDe(fila.stationId).map { peer -> async { entregar(peer, tardia.avancesDeOtros, partes) } }.awaitAll()
         }
         return when {
             RespuestaDePantalla.ACUSE in respuestas -> RespuestaDePantalla.ACUSE.also { recibida(fila) }
@@ -122,7 +119,7 @@ class PantallasAlDia @Inject constructor(
         if (secureStorage.venueId != venueId) null else dao.porId(entregaId)?.takeUnless { it.enSuPantalla }
 
     /** Primero los avances de otros aparatos y después su comanda, por partes si no cabe: la siguiente sólo con el sí de la anterior. */
-    private suspend fun mandar(peer: LanPeer, avancesDeOtros: List<PreparationPeerProgress>, partes: List<KdsComanda>): RespuestaDePantalla {
+    private suspend fun entregar(peer: LanPeer, avancesDeOtros: List<PreparationPeerProgress>, partes: List<KdsComanda>): RespuestaDePantalla {
         for (avance in avancesDeOtros) {
             // Un «no» a un avance no la detiene (el SERVIDOR lo concilia al volver la red); el silencio sí.
             cliente.enviar(peer, PreparationPeerProtocol.json.encodeToString(PreparationPeerProgress.serializer(), avance)) ?: return RespuestaDePantalla.SILENCIO
@@ -139,7 +136,7 @@ class PantallasAlDia @Inject constructor(
      * ([EntregaPorWifi.planesEnSuPantalla]). Si la app muere antes, se vuelve a ofrecer y la pantalla la une por folio: inofensivo.
      */
     private suspend fun recibida(fila: EntregaKdsPendienteEntity) {
-        val debeHoja = runCatching { json.decodeFromString(TrabajoPendiente.serializer(), fila.trabajoJson) }.getOrNull()?.planes?.isNotEmpty() == true
+        val debeHoja = fila.trabajo()?.planes?.isNotEmpty() == true
         if (debeHoja) dao.yaEnSuPantalla(fila.entregaId) else dao.borrar(fila.entregaId)
         Log.i(TAG, "📡 ${fila.entregaId} llegó tarde a su pantalla")
         transporte.racha.registrar(setOf(fila.stationId), setOf(fila.stationId)) // sólo el acuse: un silencio de aquí no cuenta como falla
@@ -148,5 +145,7 @@ class PantallasAlDia @Inject constructor(
     private companion object {
         /** El papel va después, en el mismo tic: pasado esto no se empieza otra. */
         const val TOPE_MS = 8_000L
+        /** El descubrimiento mDNS contesta en un par de segundos. */
+        const val ESPERA_MS = 3_000L
     }
 }

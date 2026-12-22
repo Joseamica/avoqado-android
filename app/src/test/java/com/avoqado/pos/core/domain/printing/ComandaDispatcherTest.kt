@@ -1809,6 +1809,9 @@ class ComandaDispatcherTest {
             }
         }
 
+        /** La caja no tiene en qué imprimir: ni la de Barra ni una donde saque el RESPALDO. */
+        fun sinUnaImpresora() = apply { impresoraPrendida = true; sinImpresora = setOf("st_barra"); sinCaja = true }
+
         /** Un tic del reloj de la libreta: reimprime lo vigente y, si salió, lo suelta. `null` = no tenía nada que mandar. */
         suspend fun laLibretaImprime(): EstadoDeComanda? = relojDeLaLibreta.intentarAhora()
 
@@ -1818,6 +1821,7 @@ class ComandaDispatcherTest {
         /** Un tic del reloj de las entregas que toca papel (cada minuto): primero la pantalla y después la hoja. */
         suspend fun tic(arranqueDelProceso: Long = 0L) {
             pantallas.pasada("venue-1", arranqueDelProceso)
+            replay.quitarAvisosQueYaLlegaron("venue-1")
             replay.reproducirAlAbrir("venue-1", arranqueDelProceso = arranqueDelProceso)
         }
 
@@ -1916,6 +1920,37 @@ class ComandaDispatcherTest {
             assertEquals("reinicia=$reinicia", emptyList<Pair<String?, Boolean>>(), despues.hojas)
             assertEquals("reinicia=$reinicia: el aviso se quita", emptyList<EstadoDeComanda.NoSalio>(), despues.libreta.pendientes.value)
         }
+    }
+
+    /**
+     * hz:74e85c6b:D2: Barra «sólo pantalla», apagada, y la caja sin una sola impresora. Antes decía «revisa la configuración de impresoras»
+     * y el aviso se quedaba aunque la comanda ya estuviera en la pantalla.
+     */
+    @Test
+    fun `P1 sin en que imprimirla dice que le llega sola a su pantalla, y al llegar se quita el aviso`() = runTest {
+        for (producto in listOf(cafe, cafePorProducto)) {
+            val cocina = CocinaDelEnsayo(conBarraSoloPantalla).sinUnaImpresora()
+            val noSalio = cocina.despachar(listOf(producto))
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, noSalio.causa)
+            assertNull("no hay hoja que reenviar", noSalio.trabajo)
+            cocina.libreta.avisarSinTrabajo(noSalio, "venue-1") // como Cobrar
+            cocina.tic()
+            assertEquals("su pantalla sigue apagada", 1, cocina.libreta.pendientes.value.size)
+
+            cocina.pantallaContesta = true
+            cocina.tic()
+            assertEquals("ya le llegó: nadie tiene que cantarla", emptyList<EstadoDeComanda.NoSalio>(), cocina.libreta.pendientes.value)
+            assertTrue(cocina.tabla.filas.isEmpty())
+            assertEquals(emptyList<Pair<String?, Boolean>>(), cocina.hojas)
+        }
+    }
+
+    /** Con el disco lleno nadie se la va a ofrecer después: no se promete. */
+    @Test
+    fun `P1 si su copia no se pudo guardar no se promete que llega`() = runTest {
+        val cocina = CocinaDelEnsayo(conBarraSoloPantalla).sinUnaImpresora()
+        cocina.tabla.fallanLosProximos = 1
+        assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, cocina.despachar().causa)
     }
 
     /** Codex r8 #3 y r9: quitan la única impresora para cambiarla. Conteste o no su pantalla, la libreta nunca suelta la hoja. */
