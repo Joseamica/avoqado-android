@@ -91,6 +91,9 @@ class PreparationDeliveryService @Inject constructor(
         if (venue != venueId) { stop(); venue = venueId; cursor = "" }
         if (clock?.isActive == true) return
         clock = scope.launch {
+            // hz:74e85c6b:D2: los recibos de otros aparatos nunca se limpiaban. Lo peor de no poder es que sigan ahí.
+            try { cache.purgarRecibos(venueId, prefijoDeRecibos(venueId), System.currentTimeMillis() - RECIBOS_VIEJOS_MS) }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { }
             // D16: hijo del reloj, así `stop()` lo apaga con él (nada de la sucursal anterior despierta a la nueva). Se suscribe
             // ANTES de la primera pasada (UNDISPATCHED): un ACK de esa pasada no se pierde.
             outbox?.let { cola -> launch(start = CoroutineStart.UNDISPATCHED) { cola.acks.collect { ack ->
@@ -173,16 +176,15 @@ class PreparationDeliveryService @Inject constructor(
                 // anuncia también a sí mismo). Ya está aplicado aquí: se toma como recibido, sin tocar nada y sin aviso.
                 if (command.deviceId == transport.deviceId) true
                 else if (!current(v) || command.venueId != v || command.version == 2 && cap.urgencyVersion != 1) false else try {
-                    val accepted = persistence.receive(command)
-                    if (accepted && command.phase == "REJECTED") {
-                        avisar("recibo:${command.deliveryId}", "Una acción de otro aparato no fue aceptada. Revisa el producto con cocina antes de continuar.")
+                    // D16 (3.ª pasada) y hz:74e85c6b:D2: un producto que este aparato no tiene cargado no es un desacuerdo: queda recibido
+                    // y guardado, sin aviso, y se aplica cuando llegue su comanda. Sólo se avisa y se repinta si algo de AQUÍ cambió.
+                    if (persistence.receive(command) > 0) {
+                        if (command.phase == "REJECTED") avisar("recibo:${command.deliveryId}",
+                            "Una acción de otro aparato no fue aceptada. Revisa el producto con cocina antes de continuar.")
+                        _changes.tryEmit(v)
                     }
-                    if (accepted) _changes.tryEmit(v)
-                    accepted && current(v)
+                    current(v)
                 } catch (e: CancellationException) { throw e }
-                // D16 (3.ª pasada): un producto que este aparato no tiene cargado no es un desacuerdo: recibido, sin aviso, y el
-                // emisor deja de reenviarlo; se verá con la siguiente lectura del servidor.
-                catch (_: ProductoNoCargadoAqui) { true }
                 catch (e: Exception) {
                     // D16 (conjunto, punto 3): la causa no se veía en ningún lado; queda en el log del aparato.
                     android.util.Log.w("PreparacionPorWifi", "No se aplicó ${command.action} ${command.phase} ${command.deliveryId} " +
@@ -420,6 +422,8 @@ class PreparationDeliveryService @Inject constructor(
         const val TOPE_DE_LA_ESPERA_MS = com.avoqado.pos.tables.presentation.TableOrderViewModel.PRESUPUESTO_RONDA_MS
         /** D16 (Codex r3 #1): la liberación en cola cuyo intent desapareció sin haberse confirmado. Texto fijo. */
         const val AVISO_LIBERACION_SIN_CONFIRMAR = "No se pudo confirmar la liberación: avisa a cocina"
+        /** hz:74e85c6b:D2: 7 días, lo mismo que dura un intent ya confirmado en la cola. */
+        private const val RECIBOS_VIEJOS_MS = 7L * 24 * 60 * 60 * 1_000
         /** Conjunto, punto 2: cuánto se queda un aviso publicado antes de quitarse solo (si nadie lo cambió). */
         const val VIGENCIA_DEL_AVISO_MS = 60_000L
     }

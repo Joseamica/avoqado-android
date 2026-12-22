@@ -299,12 +299,16 @@ class KitchenPreparationRepository @Inject constructor(
         require(rows.size <= 100)
         if (rows.isEmpty()) return@atomic emptyList()
         val stored = cache.preparationSnapshots(venueId, rows.map { rowKey(venueId, it) }).associateBy { it.cacheKey }
+        // hz:74e85c6b:D2: productos que nacen aquí o cuyo estado confirmado cambió: un avance de otro aparato pudo llegar antes que ellos.
+        val porConciliar = mutableSetOf<String>()
         val local = rows.map { row ->
             val previous = stored[rowKey(venueId, row)]?.let { runCatching { json.decodeFromString<PreparationLocalLine>(it.json) }.getOrNull() }
             var baseline = if (previous == null || acceptBaseline && row.preparationRevision >= previous.base.preparationRevision) row else previous.base
             if (!acceptBaseline && baseline.id.startsWith("local:") && row.id.startsWith("local:"))
                 baseline = baseline.copy(orderId = row.orderId, localOrderId = row.localOrderId,
                     unavailableReason = row.unavailableReason, draftRoundKey = row.draftRoundKey)
+            if (previous == null || previous.base.preparationRevision != baseline.preparationRevision || previous.base.preparation != baseline.preparation)
+                porConciliar.add(baseline.stableKey)
             PreparationLocalLine(baseline, previous?.effects.orEmpty().filter { it.expectedRevision >= baseline.preparationRevision })
         }
         val ids = local.flatMap { it.effects.map(PreparationEffect::intentId) }.distinct()
@@ -319,8 +323,16 @@ class KitchenPreparationRepository @Inject constructor(
         val corrected = local.map { saved -> saved.copy(effects = saved.effects.filterNot {
             it.intentId in rejected || (confirmadas[it.intentId]?.get(saved.base.id) ?: Int.MAX_VALUE) <= saved.base.preparationRevision
         }) }
-        cache.upsertAll(corrected.map { cached(venueId, it) })
-        corrected.map { it.projected() }
+        val recibos = if (porConciliar.isEmpty()) emptyMap() else cache.recibosPorProducto(venueId)
+        val conciliadas = corrected.map { if (it.base.stableKey in porConciliar) conciliar(it, recibos[it.base.stableKey].orEmpty()) else it }
+        cache.upsertAll(conciliadas.map { cached(venueId, it) })
+        // hz:74e85c6b:D2: por fila. Una cuya cadena se rompió (rechazaron el avance anterior a los suyos) tumbaba el tablero entero.
+        conciliadas.map { linea ->
+            runCatching { linea.projected() }.getOrElse { e ->
+                if (rejected.isEmpty()) _notice.value = e.message
+                linea.hastaDondeEncadena()
+            }
+        }
         }
     }
 

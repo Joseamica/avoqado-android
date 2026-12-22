@@ -727,12 +727,24 @@ class PreparationDeliveryServiceTest {
     }
     @Test fun `D16 un avance por WiFi de un producto que este aparato no tiene cargado se toma como recibido sin aviso`() = runTest {
         val f = fixture(backgroundScope); val receptor = receptorDe(f)
-        f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.receive(any()) } throws ProductoNoCargadoAqui() }
+        f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.receive(any()) } returns 0 }
         try {
             f.service.start("v1"); f.service.pass("v1")
             val deLaPantalla = f.job().commands.first().copy(deviceId = "pantalla")
             assertTrue("recibido: el emisor deja de reenviarlo", receptor.captured(deLaPantalla))
             assertNull(f.service.notice.value)
+            // hz:74e85c6b:D2: tampoco el rechazo de algo que aquí nunca se vio.
+            assertTrue(receptor.captured(deLaPantalla.copy(phase = "REJECTED")))
+            assertNull(f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+    @Test fun `un REJECTED por WiFi que si cambio un producto de aqui avisa`() = runTest {
+        val f = fixture(backgroundScope); val receptor = receptorDe(f)
+        f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.receive(any()) } returns 1 }
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertTrue(receptor.captured(f.job().commands.first().copy(deviceId = "pantalla", phase = "REJECTED")))
+            assertEquals("Una acción de otro aparato no fue aceptada. Revisa el producto con cocina antes de continuar.", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 un avance por WiFi que choca de verdad sigue avisando`() = runTest {

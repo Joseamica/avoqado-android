@@ -12,6 +12,9 @@ object PreparationCacheSql {
     const val DELIVERIES = "SELECT * FROM cached_payloads WHERE $SCOPE AND cache_key > :after AND instr(json, '\"done\":true') = 0 ORDER BY cache_key ASC LIMIT 50"
     const val PAPER_COUNT = "SELECT COUNT(*) FROM cached_payloads WHERE $SCOPE AND $PAPER"
     const val PAPER_PAGE = "SELECT * FROM cached_payloads WHERE $SCOPE AND cache_key > :after AND $PAPER ORDER BY cache_key ASC LIMIT 21"
+    /** hz:74e85c6b:D2: los avances recibidos de otros aparatos ([prefix] = `preparation:<sucursal>:receipt:`), por su hora de llegada. */
+    const val RECEIPTS_SINCE = "SELECT * FROM cached_payloads WHERE $SCOPE AND updated_at >= :desde"
+    const val PURGE_RECEIPTS = "DELETE FROM cached_payloads WHERE $SCOPE AND updated_at < :antesDe"
     private const val LINES = "$SCOPE AND instr(json, '\"base\":{') > 0 AND instr(json, :orderToken) > 0 AND (instr(json, '\"draftRoundKey\":') = 0 OR instr(json, '\"draftRoundKey\":null') > 0)"
     const val LINE_COUNT = "SELECT COUNT(*) FROM cached_payloads WHERE $LINES"
     const val LINE_PAGE = "SELECT * FROM cached_payloads WHERE $LINES AND cache_key > :after ORDER BY cache_key ASC LIMIT 51"
