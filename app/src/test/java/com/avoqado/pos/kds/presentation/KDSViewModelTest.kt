@@ -125,6 +125,7 @@ class KDSViewModelTest {
         kdsPrefs: KdsPrefs = prefs,
         lectura: Result<List<KDSOrder>> = Result.success(comandas),
         preparacion: com.avoqado.pos.kds.data.KitchenPreparationRepository? = null,
+        entrega: com.avoqado.pos.kds.data.PreparationDeliveryService? = null,
     ): KDSViewModel {
         every { repo.venueIdActual() } returns "v1"
         every { printConfig.getCurrentConfig() } answers { config }
@@ -144,7 +145,7 @@ class KDSViewModelTest {
         return KDSViewModel(
             repo, mockk(relaxed = true), mockk(relaxed = true), printConfig, Provider { cola },
             kdsPrefs, roleManager, planManager, mockk(relaxed = true),
-            receptor, ticketsLocales, preparationRepository = preparacion,
+            receptor, ticketsLocales, preparationRepository = preparacion, preparationDelivery = entrega,
         ).also { it.refrescar() }
     }
 
@@ -2095,7 +2096,7 @@ class KDSViewModelTest {
     private val avances = mutableListOf<String>()
 
     /** Sin internet, con una comanda que llegó tarde por el WiFi; los avances mueven de verdad los conteos de cada producto. */
-    private suspend fun conUnaTardia(vararg conteos: Conteos): KDSViewModel {
+    private suspend fun conUnaTardia(vararg conteos: Conteos, entrega: com.avoqado.pos.kds.data.PreparationDeliveryService? = null): KDSViewModel {
         val lineas = mutableMapOf<String, PreparationLine>()
         coEvery { preparacion.merge(any(), any(), any()) } answers {
             secondArg<List<PreparationLine>>().map { lineas.getOrPut(it.stableKey) { it } }
@@ -2104,7 +2105,7 @@ class KDSViewModelTest {
         val renglones = conteos.mapIndexed { i, c -> KDSOrderItem("r$i", "Plato $i", listOf(c.HELD, c.PENDING, c.PREPARING, c.READY).sum(),
             externalId = "sync:t:$i", preparation = c, tardia = true,
             serviceCourse = com.avoqado.pos.pos.data.model.ServiceCourseSnapshot("immediate", "Inmediato", "IMMEDIATE", 1)) }
-        val vm = armar(lectura = sinInternet, preparacion = preparacion)
+        val vm = armar(lectura = sinInternet, preparacion = preparacion, entrega = entrega)
         locales.value = listOf(local(folioTarde, 1_000).copy(items = renglones))
         return vm
     }
@@ -2139,6 +2140,50 @@ class KDSViewModelTest {
             assertEquals("la misma no suena otra vez", 1, sonidos())
         }
         mira.cancelAndJoin()
+    }
+
+    /** Codex código r2 #9: aquí ya se sabe que uno se canceló. Cada vez que algo se mueve se vuelve a leer, y mientras la tarjeta no regresa a dos. */
+    @Test fun `P1 la que ya se ve no regresa a lo que dice la caja mientras se vuelve a leer`() = runTest {
+        val vm = conUnaTardia(Conteos(PENDING = 2))
+        val llega = locales.value.single()
+        locales.value = emptyList()
+        val conUnoCancelado = Conteos(PENDING = 1, CANCELLED = 1)
+        var lee = CompletableDeferred(Unit)
+        coEvery { preparacion.merge(any(), any(), any()) } coAnswers {
+            lee.await(); secondArg<List<PreparationLine>>().map { it.copy(preparation = conUnoCancelado, preparationRevision = 1) }
+        }
+        val vistos = mutableListOf<Conteos?>()
+        val mira = launch { vm.comandas.collect { v -> vistos += v.flatMap { it.items }.map { it.preparation } } }
+        conLaPantallaAbierta(vm) {
+            locales.value = listOf(llega); runCurrent()
+            lee = CompletableDeferred()
+            // Le llega otro tiempo a la misma comanda.
+            locales.value = listOf(llega.copy(items = llega.items + llega.items.single().copy(id = "r9", externalId = "sync:t:9"))); runCurrent()
+            lee.complete(Unit); runCurrent()
+            assertEquals(2, vm.comandas.value.single().items.size)
+            assertEquals("ni un instante", setOf<Conteos?>(conUnoCancelado), vistos.toSet())
+        }
+        mira.cancelAndJoin()
+    }
+
+    /** Codex código r2 #1: a la caja se le contesta «ya lo enseño» cuando lo de aquí ya está pintado, no al empezar a leerlo. */
+    @Test fun `P1 no dice que ensena un producto hasta pintarlo con lo que se sabe de el`() = runTest {
+        val ensena = mutableListOf<Set<String>>()
+        val entrega = mockk<com.avoqado.pos.kds.data.PreparationDeliveryService>(relaxed = true) {
+            every { changes } returns MutableSharedFlow(); every { notice } returns MutableStateFlow(null)
+            every { setDisplayedKeys(any(), any()) } answers { ensena += secondArg<Set<String>>() }
+        }
+        val vm = conUnaTardia(Conteos(PENDING = 1), entrega = entrega)
+        val llega = locales.value
+        locales.value = emptyList()
+        conLaPantallaAbierta(vm) {
+            val lee = CompletableDeferred<Unit>()
+            coEvery { preparacion.merge(any(), any(), any()) } coAnswers { lee.await(); secondArg() }
+            locales.value = llega; runCurrent()
+            assertTrue(ensena.toString(), ensena.all { it.isEmpty() })
+            lee.complete(Unit); runCurrent()
+            assertEquals(1, ensena.last().size)
+        }
     }
 
     /** Mientras se lee lo guardado, otra actualización la vuelve a pintar en silencio: no se come el sonido de la que acaba de llegar. */

@@ -495,6 +495,10 @@ class KDSViewModel @Inject constructor(
         val servidor = delServidor.map { c -> tardias[c.sourceKey]?.let(c::comoLlegoTarde) ?: c }
         val todas = juntarPorFolio(servidor, locales.filterNot { it.sourceKey in terminadasEnLinea }).filterNot { it.id in bumpsVigentes() }
         todas.filter { esLocal(it.id) && it.conTardias() }.forEach { tardias[it.sourceKey!!] = it }
+        // hz:74e85c6b:D2 (Codex código r2 #9): qué le falta a cada producto lo dice lo guardado aquí. Mientras se lee, la que ya se ve se queda como
+        // está: con lo que dicen el SERVIDOR o la caja, uno ya cancelado reaparecía un instante.
+        fun seLee(c: KDSOrder) = preparationRepository != null && c.preparationVersion == 1 && c.items.any { it.preparation != null }
+        val aLaVista = _comandas.value.associateBy { it.sourceKey ?: it.id }
         val juntas = sinTerminadasEnCocina(todas, capacidadesDePreparacion()).filterNot {
             // Codex r6 #3: antes de la primera proyección de ESTA estación no se sabe cuáles terminó la cocina, sin depender de que ya
             // se hayan leído las capacidades guardadas.
@@ -505,15 +509,13 @@ class KDSViewModel @Inject constructor(
         // Excepto las que llegaron tarde: ésas las decide lo guardado aquí ([porLeer]), también si venían terminadas y aquí las reabrieron.
         val porSonar = (sinTerminadasEnCocina(todas, capacidadesDePreparacion()) + todas.filter { it.conTardias() }).distinctBy { it.id }
             .filterNot { it.id in ocultasPorTerminadas }
-        val (sinLeer, listas) = porSonar.filterNot { (it.sourceKey ?: it.id) in previousOrderIds }.partition { c ->
-            preparationRepository != null && c.preparationVersion == 1 && c.conTardias() && c.items.any { it.preparation != null } &&
-                _comandas.value.none { it.sourceKey == c.sourceKey }
-        }
+        val (sinLeer, listas) = porSonar.filterNot { (it.sourceKey ?: it.id) in previousOrderIds }
+            .partition { c -> seLee(c) && c.conTardias() && c.sourceKey !in aLaVista }
         sinLeer.forEach { porLeer.putIfAbsent(it.sourceKey ?: it.id, sonar) }
         if (sonar) suenan(listas)
         previousOrderIds = porSonar.map { it.sourceKey ?: it.id }.toSet()
         if (desdeServidor) hasLoadedFromAPI = true
-        _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }
+        _comandas.value = juntas.filterNot { (it.sourceKey ?: it.id) in porLeer }.map { c -> aLaVista[c.sourceKey ?: c.id]?.takeIf { seLee(c) } ?: c }
         val epoch = ++preparationEpoch
         val venueId = kdsRepository.venueIdActual() ?: return
         val repository = preparationRepository ?: return
@@ -522,8 +524,9 @@ class KDSViewModel @Inject constructor(
             if (epoch != preparationEpoch || kdsRepository.venueIdActual() != venueId) return@launch
             val raw = todas.flatMap { order -> if (order.preparationVersion == 1)
                 order.items.mapNotNull { item -> preparationLine(order, item) } else emptyList() }
-            preparationDelivery?.setDisplayedKeys(venueId, if (pantallaVisible) raw.map { it.stableKey }.toSet() else emptySet())
-            if (raw.isEmpty()) return@launch
+            // Lo que se le contesta a la caja («ya lo enseño»): hasta que lo guardado aquí está pintado, también lo que la cocina ya terminó.
+            fun seEnsenan() = preparationDelivery?.setDisplayedKeys(venueId, if (pantallaVisible) raw.map { it.stableKey }.toSet() else emptySet())
+            if (raw.isEmpty()) { seEnsenan(); return@launch }
             val projected = raw.chunked(100).flatMap { repository.merge(venueId, it, acceptBaseline = desdeServidor) }.associateBy { it.stableKey }
             val pending = repository.pendingKeys(venueId, projected.values.toList())
             if (epoch != preparationEpoch || kdsRepository.venueIdActual() != venueId) return@launch
@@ -538,6 +541,7 @@ class KDSViewModel @Inject constructor(
             ocultasPorTerminadas = (proyectadas.map { it.id }.toSet() - visibles.map { it.id }.toSet())
             proyeccionLeida = true
             aparecen(visibles)
+            seEnsenan()
             // QA del conjunto (20-nov): con el tablero leyéndose bien, un «Sin conexión» viejo del repositorio no se vuelve a pintar.
             repository.notice.value?.takeUnless { it.esSinConexion() && !_sinConexion.value }
                 ?.let { _aviso.value = AvisoDeCocina(it, esError = false) }
