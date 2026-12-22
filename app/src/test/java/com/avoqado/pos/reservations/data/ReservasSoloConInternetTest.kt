@@ -23,6 +23,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -380,6 +381,28 @@ class ReservasSoloConInternetTest {
 
         assertEquals("Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala.", e.message)
         assertEquals("T2", e.current?.checkedInAt)
+    }
+
+    /** Codex r3 #1: sin respuesta y sin relectura, la ficha volvía a abrirse con la llegada nueva como si fuera la de siempre. */
+    @Test
+    fun `P1 se pierde la respuesta y tampoco se pudo releer - la primera lectura buena dice si ya es otra llegada`() = runTest {
+        conRed()
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.failure(SocketTimeoutException("timeout"))
+        suspend fun alAbrirla(llegada: String?, status: ReservationStatus = ReservationStatus.CHECKED_IN): ReservationRepository.Aviso? {
+            repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1"))
+            coEvery { api.get("r1", any(), any()) } returns Result.success(reserva(status).copy(checkedInAt = llegada))
+            repo.fetchOne("r1")
+            return repo.tomarAviso("r1")
+        }
+
+        val aviso = alAbrirla("T2")
+        assertEquals("Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala.", aviso?.texto)
+        assertEquals("T2", aviso?.reserva?.checkedInAt)
+        repo.fetchOne("r1")
+        assertNull("sólo la primera vez", repo.tomarAviso("r1"))
+        assertNull("no se deshizo: sigue siendo la misma", alAbrirla("T1"))
+        assertNull("sí se deshizo", alAbrirla(null, ReservationStatus.CONFIRMED))
     }
 
     @Test

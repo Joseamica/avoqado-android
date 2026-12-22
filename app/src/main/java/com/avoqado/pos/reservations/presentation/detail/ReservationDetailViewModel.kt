@@ -61,8 +61,8 @@ class ReservationDetailViewModel @Inject constructor(
     /** D4 · «Sí llegó». Al corregirse, la reserva queda «Llegó» con su pendiente a la vista (la recarga trae el resto). */
     val undo = UndoNoShowFlow(repository, viewModelScope, { secureStorage.venueTimezone }) { result ->
         _state.update {
-            it.copy(
-                reservation = result.reservation.copy(
+            it.conLaMasNueva(
+                result.reservation.copy(
                     noShowCorrection = result.reservation.noShowCorrection
                         ?: NoShowCorrection(pending = result.correction.pending, resolvedAt = result.correction.resolvedAt),
                 ),
@@ -80,9 +80,8 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.avisosDeHojas.collect { id ->
                 if (id != reservationId) return@collect
-                repository.tomarAviso(id)?.let { a ->
-                    _state.update { it.conLaMasNueva(a.reserva).copy(error = a.texto, errorSinRed = a.sinRed) }
-                }
+                val aviso = repository.tomarAviso(id)
+                _state.update { it.conAviso(aviso) }
             }
         }
     }
@@ -94,6 +93,10 @@ class ReservationDetailViewModel @Inject constructor(
     private fun ReservationDetailUiState.conLaMasNueva(nueva: Reservation?) =
         if (nueva != null && nueva.updatedAt >= reservation?.updatedAt.orEmpty()) copy(reservation = nueva) else this
 
+    /** Sin uno nuevo se queda el que ya estaba: pudo llegar antes que la consulta que abre la ficha (Codex r3 #1). */
+    private fun ReservationDetailUiState.conAviso(a: ReservationRepository.Aviso?) =
+        if (a == null) this else conLaMasNueva(a.reserva).copy(error = a.texto, errorSinRed = a.sinRed)
+
     fun reload() {
         _state.update { it.copy(isLoading = true, error = null, errorSinRed = false) }
         viewModelScope.launch {
@@ -102,7 +105,7 @@ class ReservationDetailViewModel @Inject constructor(
             val aviso = if (r.isSuccess) repository.tomarAviso(reservationId) else null
             _state.update {
                 if (r.isSuccess) {
-                    it.conLaMasNueva(r.getOrNull()).copy(isLoading = false, error = aviso?.texto, errorSinRed = aviso?.sinRed == true)
+                    it.conLaMasNueva(r.getOrNull()).conAviso(aviso).copy(isLoading = false)
                 } else {
                     // na15bdb8: nunca el texto crudo del sistema («Failed to connect to /192.168…», en inglés).
                     val e = r.exceptionOrNull()
@@ -124,7 +127,8 @@ class ReservationDetailViewModel @Inject constructor(
     private fun silentRefresh() {
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
-            repository.tomarAviso(reservationId)?.let { a -> _state.update { it.copy(error = a.texto, errorSinRed = a.sinRed) } }
+            val aviso = repository.tomarAviso(reservationId)
+            _state.update { it.conAviso(aviso) }
             repository.fetchOne(reservationId).onSuccess { nueva -> _state.update { it.conLaMasNueva(nueva) } }
         }
     }
@@ -327,7 +331,9 @@ class ReservationDetailViewModel @Inject constructor(
 
             // «No lleva comanda»: el check-in es una venta del POS.
             val plans = PrintRoutingMapper.rutear(items, cfg, omitirSinComanda = true).plans
-            if (plans.isNotEmpty()) comandaPrinter.printComandas(
+            // Mientras se preparaba pudieron deshacer esa llegada, aquí o en otra caja: ya no hay a quién atender (Codex r3 #2).
+            val sigueAhi = _state.value.reservation?.checkedInAt == reservation.checkedInAt
+            if (plans.isNotEmpty() && sigueAhi) comandaPrinter.printComandas(
                 plans = plans,
                 config = cfg,
                 orderNumber = reservation.confirmationCode.takeLast(4).ifBlank { "RES" },

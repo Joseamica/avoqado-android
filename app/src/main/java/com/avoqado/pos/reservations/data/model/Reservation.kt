@@ -68,7 +68,7 @@ data class Reservation(
     @kotlinx.serialization.Transient
     val cuentaCancelada: String? = null,
 ) {
-    val displayName: String get() = customer?.fullName ?: guestName ?: "Sin nombre"
+    val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone
     val displayServiceName: String? get() = product?.name ?: classSession?.productName
 }
@@ -81,8 +81,14 @@ data class CustomerLite(
     val phone: String? = null,
     val email: String? = null,
 ) {
-    val fullName: String get() = listOfNotNull(firstName, lastName).joinToString(" ").ifBlank { phone ?: email ?: id }
+    /** Sólo su nombre: null si su ficha no lo trae. */
+    val nombre: String? get() = listOfNotNull(firstName, lastName).joinToString(" ").ifBlank { null }
+    val fullName: String get() = nombre ?: phone ?: email ?: id
 }
+
+/** El nombre de su ficha; si no lo trae, el que dio al reservar, y sólo sin ninguno su teléfono o su correo (Codex r3 #3). */
+internal fun nombreDeQuienReserva(customer: CustomerLite?, guestName: String?): String? =
+    customer?.nombre ?: guestName?.ifBlank { null } ?: customer?.fullName
 
 @Serializable
 data class TableLite(

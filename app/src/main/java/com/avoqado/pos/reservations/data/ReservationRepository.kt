@@ -97,7 +97,15 @@ class ReservationRepository @Inject constructor(
     /** [venueId]: la sucursal de un aviso de la franja (null = la de la sesión). */
     /** [background]: sin el aviso de permisos ni el PIN de gerente en un 403 (D13: la consulta de la clase pendiente es opcional). */
     suspend fun fetchOne(id: String, venueId: String? = null, background: Boolean = false): Result<Reservation> =
-        api.get(id, venueId, background)
+        api.get(id, venueId, background).onSuccess { r ->
+            val pedida = llegadasEnDuda.remove(id)
+            if (pedida != null && r.esOtraLlegadaQue(pedida)) dejarAviso(id, Aviso(ES_OTRA_LLEGADA, sinRed = true, reserva = r))
+        }
+
+    /** Reserva → la llegada que se pidió deshacer, sin respuesta ni relectura. La primera lectura buena dice si ya es otra (Codex r3 #1). */
+    private val llegadasEnDuda = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    private fun Reservation.esOtraLlegadaQue(pedida: String?) = status == ReservationStatus.CHECKED_IN && checkedInAt != pedida
 
     /**
      * D6 · B simplificada (coordinadora, 7-dic; dentro de la «A» del founder: sólo con internet, como Square). Sin red no se manda
@@ -115,7 +123,7 @@ class ReservationRepository @Inject constructor(
         val toque = Toque(reservationId, action, payload)
         val deshace = action == ReservationAction.UNDO_CHECK_IN
         // Una llegada sin respuesta guardó su llave. Si ahora se deshace, la SIGUIENTE llegada es otro toque: con aquella llave el
-        // SERVIDOR repetiría su respuesta vieja y diría «registrado» sin registrarla.
+        // SERVIDOR contestaría que ésa ya se deshizo, y habría que tocar dos veces.
         if (deshace) llaves.remove(Toque(reservationId, ReservationAction.CHECK_IN, null))
         val plazo = if (deshace) PLAZO_CON_GERENTE_MS else PLAZO_DE_ESCRITURA_MS
         val r = conLlave(toque, action, reservationId, sinSaberSiSeGuardo(action), llaveDe(toque), plazo) { llave ->
@@ -142,14 +150,15 @@ class ReservationRepository @Inject constructor(
                 ReservationAction.UPDATE -> error("UPDATE is not a runAction transition; call updateReservation()")
             }
         }
-        val releida = (r.exceptionOrNull() as? UnknownOutcomeException)?.current
+        val dudosa = r.exceptionOrNull() as? UnknownOutcomeException
+        val pedida = (payload as? ActionPayload.UndoCheckIn)?.expectedCheckedInAt
+        if (dudosa != null && dudosa.current == null && pedida != null) llegadasEnDuda[reservationId] = pedida
         return when {
             action == ReservationAction.RESCHEDULE && r.isSuccess && payload is ActionPayload.Reschedule ->
                 comoQuedoAlReagendar(reservationId, payload, r)
             // Sin respuesta, pero al releer ya hay OTRA llegada: la que se pidió deshacer ya no está. Con «no sabemos si se guardó» se
             // volvería a tocar y se borraría la verdadera (Codex r2 #1).
-            payload is ActionPayload.UndoCheckIn && releida?.status == ReservationStatus.CHECKED_IN &&
-                releida.checkedInAt != payload.expectedCheckedInAt -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, releida))
+            deshace && dudosa?.current?.esOtraLlegadaQue(pedida) == true -> Result.failure(AvisoConReserva(ES_OTRA_LLEGADA, dudosa.current))
             else -> r
         }
     }

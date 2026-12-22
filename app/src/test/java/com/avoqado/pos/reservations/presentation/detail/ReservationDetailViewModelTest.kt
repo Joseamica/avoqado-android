@@ -656,6 +656,62 @@ class ReservationDetailViewModelTest {
         assertFalse(vm.state.value.isLoading)
     }
 
+    /** Codex r3 #1: cerró la ficha sin respuesta y la volvió a abrir; el aviso llega antes que su primera consulta. */
+    @Test
+    fun `el aviso de que ya es otra llegada no se borra cuando termina de cargar la ficha`() = runTest(dispatcher) {
+        val avisos = kotlinx.coroutines.flow.MutableSharedFlow<String>(extraBufferCapacity = 8)
+        val otra = yaLlego.copy(checkedInAt = "2026-04-29T10:02:41.000Z", updatedAt = "2026-04-29T10:02:41.000Z")
+        val repo = repoCon(yaLlego)
+        coEvery { repo.fetchOne("r1") } coAnswers { kotlinx.coroutines.delay(3_000); Result.success(otra) }
+        val vm = buildVm(repo, avisosDeHojas = avisos)
+        testScheduler.runCurrent()
+        every { repo.tomarAviso("r1") } returnsMany
+            listOf(ReservationRepository.Aviso(ReservationRepository.ES_OTRA_LLEGADA, sinRed = true, reserva = otra), null)
+
+        avisos.tryEmit("r1")
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.isLoading)
+        assertEquals(ReservationRepository.ES_OTRA_LLEGADA, vm.state.value.error)
+        assertTrue(vm.state.value.errorSinRed)
+        assertEquals(otra.checkedInAt, vm.state.value.reservation?.checkedInAt)
+    }
+
+    /** Codex r3 #2: la comanda tarda en prepararse (baja las estaciones y los productos) y en la misma ficha la deshacen. */
+    @Test
+    fun `se deshizo la llegada mientras se preparaba su comanda - no sale, y si el SERVIDOR no la deshizo si sale`() = runTest(dispatcher) {
+        suspend fun comandas(alDeshacer: Result<Reservation?>): Int {
+            val llego = yaLlego.copy(productId = "prod-1", product = ProductLite(id = "prod-1", name = "Corte"), updatedAt = "2026-04-29T10:02:00.000Z")
+            val repo = repoCon(stub(ReservationStatus.CONFIRMED))
+            coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego)
+            coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, any()) } returns alDeshacer
+            val productos = mockk<ProductsRepository>(relaxed = true)
+            coEvery { productos.fetchProducts(any()) } coAnswers { kotlinx.coroutines.delay(3_000) }
+            val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
+            var salieron = 0
+            val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
+            coEvery { comandaPrinter.printComandas(any(), any(), any(), any(), any()) } answers {
+                salieron++
+                ComandaPrinter.Result(attempted = 1, printed = 1, skippedNoPrinter = 0, lastError = null)
+            }
+            val vm = buildVm(
+                repo,
+                printConfigRepository = defaultPrintConfigRepository(PrintConfig(stations = listOf(station), defaultStationId = "st1")),
+                comandaPrinter = comandaPrinter,
+                productsRepository = productos,
+            )
+            testScheduler.advanceUntilIdle()
+            vm.runAction(ReservationAction.CHECK_IN)
+            testScheduler.runCurrent()
+            vm.undoCheckIn(llego)
+            testScheduler.advanceUntilIdle()
+            return salieron
+        }
+
+        assertEquals(0, comandas(Result.success(stub(ReservationStatus.CONFIRMED).copy(outcome = "applied", updatedAt = "2026-04-29T10:03:00.000Z"))))
+        assertEquals(1, comandas(Result.failure(ReservationApiException(409, "Esta reserva ya tiene un cobro.", code = "CHECK_IN_UNDO_HAS_PAYMENT"))))
+    }
+
     @Test
     fun `si no se pudo deshacer, la ficha se queda con lo mas nuevo, no con lo de antes de tocar`() = runTest(dispatcher) {
         val cambios = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
@@ -683,7 +739,7 @@ class ReservationDetailViewModelTest {
     @Test
     fun `no se deshizo porque su cuenta ya tiene un cobro - lo dice el SERVIDOR y la reserva sigue igual`() = runTest(dispatcher) {
         val repo = repoCon(yaLlego)
-        val porque = "Esta reserva ya tiene un cobro: para deshacer la llegada, primero reembólsalo."
+        val porque = "Esta reserva ya tiene un cobro: mientras lo tenga, la llegada no se puede deshacer."
         coEvery { repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer) } returns
             Result.failure(ReservationApiException(409, porque, code = "CHECK_IN_UNDO_HAS_PAYMENT"))
         val vm = buildVm(repo)
@@ -815,6 +871,29 @@ class ReservationDetailViewModelTest {
         assertNull(vm.undo.ui.value.prompt)
         assertEquals(ReservationStatus.CHECKED_IN, vm.state.value.reservation?.status)
         assertEquals(listOf("No había clase que descontar: cóbrala o regálala"), vm.state.value.openPendingTexts)
+    }
+
+    /** Codex r3 #4: «Sí llegó» tarda; mientras, otra persona la completó y la ficha ya lo leyó. */
+    @Test
+    fun `la respuesta atrasada de Si llego no regresa la ficha a En curso`() = runTest(dispatcher) {
+        val cambios = kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        val repo = repoCon(karla())
+        every { repo.changes } returns cambios
+        coEvery { repo.previewUndoNoShow("r1") } returns Result.success(UndoNoShowPlan())
+        coEvery { repo.undoNoShow("r1", null) } coAnswers {
+            kotlinx.coroutines.delay(3_000)
+            resultado().let { Result.success(it.copy(reservation = it.reservation.copy(updatedAt = "2026-04-29T10:02:00.000Z"))) }
+        }
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+        vm.undoNoShow(); advanceUntilIdle()
+        vm.undo.confirm(); testScheduler.runCurrent()
+
+        coEvery { repo.fetchOne("r1") } returns Result.success(karla(ReservationStatus.COMPLETED).copy(updatedAt = "2026-04-29T10:03:00.000Z"))
+        cambios.emit(Unit)
+        advanceUntilIdle()
+
+        assertEquals(ReservationStatus.COMPLETED, vm.state.value.reservation?.status)
     }
 
     @Test
