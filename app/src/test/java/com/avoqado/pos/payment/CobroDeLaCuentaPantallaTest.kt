@@ -13,11 +13,13 @@ import androidx.compose.ui.unit.width
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SecondaryButton
 import com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta
+import com.avoqado.pos.payment.domain.DineroConocido
 import com.avoqado.pos.payment.presentation.AccionesDeCuentaAbierta
 import com.avoqado.pos.payment.presentation.AccionesDeDosEnDos
 import com.avoqado.pos.payment.presentation.AgregarProductosViewModel
 import com.avoqado.pos.payment.presentation.CobroDeCuentaScreen
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
+import com.avoqado.pos.payment.presentation.SIN_SALDO_PENDIENTE
 import com.avoqado.pos.payment.presentation.abreDirectoElCobro
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.PreBillBalance
@@ -60,6 +62,7 @@ class CobroDeLaCuentaPantallaTest {
         every { puedeCobrar } returns true
         every { muestraCancelar } returns true
         every { cobroBloqueadoPorCanje(any()) } returns false
+        every { cuentaParaCobrar(any()) } answers { this@CobroDeLaCuentaPantallaTest.detalle.value?.let { it to DineroConocido.NADA } }
     }
 
     private fun caja(texto: String) = rule.onNode(hasText(texto) and hasClickAction()).getUnclippedBoundsInRoot()
@@ -108,8 +111,8 @@ class CobroDeLaCuentaPantallaTest {
     // Codex botones r1 #1: la relectura del segundo toque vaciaba la foto del cobro que abrió el primero.
     @Test fun `dos toques en Cobrar mientras consulta son uno solo`() {
         val respuesta = CompletableDeferred<OfertaDeLaCuenta>()
-        val order = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esDeMesa = false, status = "PENDING", paymentStatus = "PENDING", total = 1295.0)
-        detalle.value = cuenta.copy(esCuentaDeTarjetas = false, esDeMesa = false)
+        // De tarjetas de regalo: la ordinaria monta «Regresar el saldo», que pide otro ViewModel a Hilt.
+        val order = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esCuentaDeTarjetas = true, status = "PENDING", paymentStatus = "PENDING", total = 1295.0)
         every { vm.solicitudes } returns MutableStateFlow(emptyList())
         coEvery { vm.noConfirmoEnLinea(any()) } returns null
         val agregar = mockk<AgregarProductosViewModel>(relaxed = true) {
@@ -124,6 +127,27 @@ class CobroDeLaCuentaPantallaTest {
         rule.onNode(hasText("Cobrar $1,295.00") and hasClickAction()).performClick()
         rule.waitForIdle()
         coVerify(exactly = 1) { vm.ofertaParaCobrar(any(), any()) }
+    }
+
+    @Test fun `en la ventana chica dos toques tambien son uno`() {
+        rule.setContent { CobroDeCuentaScreen("o1", onSalir = {}, viewModel = vm) }
+        rule.waitForIdle()
+        clearMocks(vm, answers = false, recordedCalls = true)
+        val respuesta = CompletableDeferred<OfertaDeLaCuenta>()
+        coEvery { vm.ofertaParaCobrar(any(), any()) } coAnswers { respuesta.await() }
+        rule.onNode(hasText("Cobrar $1,295.00") and hasClickAction()).performClick()
+        rule.onNode(hasText("Cobrar $1,295.00") and hasClickAction()).performClick()
+        rule.waitForIdle()
+        coVerify(exactly = 1) { vm.ofertaParaCobrar(any(), any()) }
+    }
+
+    // Codex botones r2 #3: otra caja la terminó de pagar mientras se leía «La cuenta cambió…».
+    @Test fun `el aviso del importe viejo no tapa que ya no se debe nada`() {
+        coEvery { vm.ofertaParaCobrar(any(), any()) } coAnswers { detalle.value = null; mensaje.value = SIN_SALDO_PENDIENTE; OfertaDeLaCuenta.NADA }
+        rule.setContent { CobroDeCuentaScreen("o1", onSalir = {}, viewModel = vm, saldoYaTocado = 130_000) }
+        rule.waitForIdle()
+        rule.onNodeWithText("La cuenta cambió: antes faltaban $1,300.00.").assertExists()
+        rule.onNodeWithText(SIN_SALDO_PENDIENTE).assertExists()
     }
 
     @Test fun `en la tablet las acciones van de dos en dos, del alto y la letra de Cobrar, y la que sobra ocupa el renglon`() {
