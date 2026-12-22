@@ -70,7 +70,7 @@ class CanjeDeCreditoUnaVezTest {
         assertEquals(llave(), llave())
     }
 
-    @Test fun `P1 perdida dos veces queda en duda, y el siguiente toque termina ESE canje aunque pasen horas`() = runTest {
+    @Test fun `P1 perdida dos veces queda en duda, y el siguiente toque termina ESE canje aunque pasen dias`() = runTest {
         var ahora = 0L
         repo.canjes.reloj = { ahora }
         repeat(2) { server.enqueue(corte) }
@@ -78,7 +78,7 @@ class CanjeDeCreditoUnaVezTest {
         assertTrue(repo.canjeEnDuda("saldo-1"))
         assertFalse("la duda es de ese saldo", repo.canjeEnDuda("saldo-2"))
 
-        ahora = TimeUnit.HOURS.toNanos(3)
+        ahora = TimeUnit.DAYS.toNanos(3)
         assertTrue(repo.canjeEnDuda("saldo-1"))
         responde(200, hecho)
         assertEquals(ResultadoDeCanje.Hecho, repo.redeemCredit("saldo-1"))

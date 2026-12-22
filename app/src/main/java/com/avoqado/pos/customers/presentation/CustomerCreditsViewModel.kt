@@ -219,13 +219,13 @@ class CustomerCreditsViewModel @Inject constructor(
         }
     }
 
-    /** hz:16b4e757:D3: lo que la ventana «Canjear crédito» dice del último intento. Null = nada que decir. */
-    private val _avisoDeCanje = MutableStateFlow<AvisoDeCanje?>(null)
-    val avisoDeCanje: StateFlow<AvisoDeCanje?> = _avisoDeCanje.asStateFlow()
+    /** hz:16b4e757:D3: lo que la ventana «Canjear crédito» dice del último intento. */
+    private val _avisoDeCanje = MutableStateFlow(AvisoDeCanje())
+    val avisoDeCanje: StateFlow<AvisoDeCanje> = _avisoDeCanje.asStateFlow()
 
     /** Se abrió «Canjear crédito»: si el último canje de ese saldo sigue sin saberse, lo dice ANTES de tocar. */
     fun abrirCanje(balanceId: String) {
-        _avisoDeCanje.value = CANJE_SIN_CONFIRMAR.takeIf { articlesRepository.canjeEnDuda(balanceId) }?.let { AvisoDeCanje(it) }
+        _avisoDeCanje.value = AvisoDeCanje(enDuda = articlesRepository.canjeEnDuda(balanceId))
     }
 
     fun redeem(balanceId: String, customerId: String, onHecho: () -> Unit) {
@@ -236,12 +236,16 @@ class CustomerCreditsViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val r = articlesRepository.redeemCredit(balanceId)
-                _avisoDeCanje.value = when (r) {
-                    ResultadoDeCanje.Hecho -> null
-                    ResultadoDeCanje.SinConfirmar -> AvisoDeCanje(CANJE_SIN_CONFIRMAR)
-                    ResultadoDeCanje.SinRed -> AvisoDeCanje(CANJE_SIN_RED)
-                    is ResultadoDeCanje.Error -> AvisoDeCanje(r.mensaje, esError = true)
-                }
+                _avisoDeCanje.value = AvisoDeCanje(
+                    // Un «no tienes permiso» al terminar uno en duda no la resuelve: se dicen las dos cosas.
+                    enDuda = r == ResultadoDeCanje.SinConfirmar || articlesRepository.canjeEnDuda(balanceId),
+                    texto = when (r) {
+                        ResultadoDeCanje.SinRed -> CANJE_SIN_RED
+                        is ResultadoDeCanje.Error -> r.mensaje
+                        else -> null
+                    },
+                    esError = r is ResultadoDeCanje.Error,
+                )
                 // En la duda también se relee: si sí quedó, el saldo ya lo dice.
                 val pudoMoverse = r == ResultadoDeCanje.Hecho || r == ResultadoDeCanje.SinConfirmar
                 if (pudoMoverse && customerId == clienteActual) load(customerId)
@@ -253,8 +257,11 @@ class CustomerCreditsViewModel @Inject constructor(
     }
 }
 
-/** hz:16b4e757:D3: [esError] sólo para un «no» del SERVIDOR; la falta de red y la duda van en gris. */
-data class AvisoDeCanje(val texto: String, val esError: Boolean = false)
+/**
+ * hz:16b4e757:D3: [enDuda] = el siguiente toque termina un canje que ya se mandó ([CANJE_SIN_CONFIRMAR]), no descuenta otro.
+ * [texto] = cómo terminó el último toque; [esError] sólo para un «no» del SERVIDOR (la falta de red va en gris).
+ */
+data class AvisoDeCanje(val enDuda: Boolean = false, val texto: String? = null, val esError: Boolean = false)
 
 /** Vale al momento y al reabrir horas después: el toque TERMINA ese canje; el de hoy es otro y va aparte. */
 internal const val CANJE_SIN_CONFIRMAR =

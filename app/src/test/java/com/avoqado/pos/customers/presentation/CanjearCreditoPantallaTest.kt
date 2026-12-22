@@ -34,7 +34,7 @@ class CanjearCreditoPantallaTest {
         listOf(CreditPurchaseBalance(id = "compra-1", itemBalances = listOf(CreditBalanceItem("saldo-1", "p1", 5, 1, CreditBalanceProduct(name = "Yoga"))))),
     )
     private val enviando = MutableStateFlow<String?>(null)
-    private val aviso = MutableStateFlow<AvisoDeCanje?>(null)
+    private val aviso = MutableStateFlow(AvisoDeCanje())
     private val fallo = MutableStateFlow(false)
     private val vm = mockk<CustomerCreditsViewModel>(relaxed = true) {
         every { balances } returns saldo
@@ -60,14 +60,20 @@ class CanjearCreditoPantallaTest {
         rule.onAllNodesWithText("Canjear").onLast().performClick()
         verify(exactly = 1) { vm.redeem("saldo-1", "ana", any()) }
 
-        // Mientras envía no se cierra, y no enseña lo del intento anterior.
+        // Mientras envía no se cierra, y no enseña el «no» del intento anterior.
         enviando.value = "saldo-1"
-        aviso.value = AvisoDeCanje(CANJE_SIN_CONFIRMAR)
+        aviso.value = AvisoDeCanje(texto = "No tienes permiso", esError = true)
         rule.onNodeWithText("Canjear crédito").assertIsDisplayed()
-        rule.onNodeWithText(CANJE_SIN_CONFIRMAR).assertDoesNotExist()
+        rule.onNodeWithText("No tienes permiso").assertDoesNotExist()
+
+        // Terminando uno en duda, tampoco mientras envía dice que va a descontar otro (Codex r1 #7).
+        aviso.value = AvisoDeCanje(enDuda = true, texto = "No tienes permiso", esError = true)
+        rule.onNodeWithText(CANJE_SIN_CONFIRMAR).assertIsDisplayed()
+        rule.onNodeWithText(SE_DESCUENTA).assertDoesNotExist()
+        enviando.value = null
+        rule.onNodeWithText("No tienes permiso").assertIsDisplayed()
 
         // En la duda sigue abierta y lo dice, aunque al releer la lista haya quedado vacía o no se haya podido leer.
-        enviando.value = null
         saldo.value = emptyList()
         rule.onNodeWithText(CANJE_SIN_CONFIRMAR).assertIsDisplayed()
         rule.onNodeWithText(SE_DESCUENTA).assertDoesNotExist()   // ese toque no descuenta otro

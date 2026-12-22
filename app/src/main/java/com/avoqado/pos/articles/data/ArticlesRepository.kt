@@ -1247,8 +1247,8 @@ class ArticlesRepository @Inject constructor(
         null
     }
 
-    /** hz:16b4e757:D3: el SERVIDOR guarda la llave en la fila del canje, así que una duda se puede terminar todo el día. */
-    internal val canjes = EnvioConLlave(client, EnvioConLlave.UN_DIA_NANOS)
+    /** hz:16b4e757:D3: el SERVIDOR guarda la llave en la fila del canje, así que una duda se puede terminar cuando sea. */
+    internal val canjes = EnvioConLlave(client, EnvioConLlave.SIN_CADUCIDAD)
 
     private fun urlDeCanje(balanceId: String): String? = baseUrl()?.let { "$it/credit-balances/$balanceId/redeem" }
 

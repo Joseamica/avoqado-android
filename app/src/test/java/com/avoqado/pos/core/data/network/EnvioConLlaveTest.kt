@@ -82,11 +82,32 @@ class EnvioConLlaveTest {
         assertFalse(envio.enDuda(url, "{}"))
     }
 
-    @Test fun `con vigencia de un dia la llave sigue siendo la misma horas despues`() = runTest {
-        val largo = EnvioConLlave(cliente, EnvioConLlave.UN_DIA_NANOS).also { it.reloj = { ahora } }
+    @Test fun `P1 cancelar el PIN del gerente no suelta la llave de lo que quedo en duda`() = runTest {
+        val sinPermiso = """{"error":"Forbidden","message":"No tienes permiso","required":"creditPacks:redeem"}"""
+        repeat(2) { server.enqueue(corte) }
+        post()
+        // Quien repite no tiene permiso y cancela el teclado: el «no» es de ESE toque, no del envío que se perdió.
+        server.enqueue(MockResponse().setResponseCode(403).setBody(sinPermiso))
+        assertEquals(EnvioConLlave.Desenlace.Respondio(403, sinPermiso), post())
+        assertTrue(envio.enDuda(url, "{}"))
+        server.enqueue(MockResponse().setBody("ok"))
+        post()
+        assertEquals(1, List(4) { llave() }.toSet().size)
+    }
+
+    @Test fun `un 403 sin nada en duda si es un no, y el siguiente es otro envio`() = runTest {
+        repeat(2) { server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}""")) }
+        post()
+        assertFalse(envio.enDuda(url, "{}"))
+        post()
+        assertNotEquals(llave(), llave())
+    }
+
+    @Test fun `sin caducidad la llave sigue siendo la misma dias despues`() = runTest {
+        val largo = EnvioConLlave(cliente, EnvioConLlave.SIN_CADUCIDAD).also { it.reloj = { ahora } }
         repeat(4) { server.enqueue(corte) }
         largo.post(url, "{}", confirma = { true })
-        ahora = TimeUnit.HOURS.toNanos(23)
+        ahora = TimeUnit.DAYS.toNanos(30)
         assertTrue(largo.enDuda(url, "{}"))
         largo.post(url, "{}", confirma = { true })
         assertEquals(1, List(4) { llave() }.toSet().size)

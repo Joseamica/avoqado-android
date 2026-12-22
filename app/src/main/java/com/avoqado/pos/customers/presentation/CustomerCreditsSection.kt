@@ -184,12 +184,11 @@ internal fun ConfirmarCanjeDialog(
     onDismiss: () -> Unit,
 ) {
     val enviando by viewModel.busyBalanceId.collectAsStateWithLifecycle()
-    // Mientras envía, el aviso anterior ya se leyó: el botón gira.
-    val aviso = viewModel.avisoDeCanje.collectAsStateWithLifecycle().value?.takeIf { enviando == null }
+    val aviso by viewModel.avisoDeCanje.collectAsStateWithLifecycle()
     AvoqadoDialog(
         title = "Canjear crédito",
         // En la duda, «Se descontará 1» contradice al aviso: ese toque no descuenta otro (visto en la D3).
-        description = if (aviso?.texto == CANJE_SIN_CONFIRMAR) item.productName
+        description = if (aviso.enDuda) item.productName
         else if (item.unlimited) "Se registrará 1 uso del Ilimitado de ${item.productName}. Esta acción no se puede deshacer."
         else "Se descontará 1 de ${item.productName}. Esta acción no se puede deshacer.",
         onDismiss = { if (enviando == null) onDismiss() },
@@ -201,11 +200,19 @@ internal fun ConfirmarCanjeDialog(
             )
         },
         content = {
-            aviso?.let {
+            // Mientras envía, cómo terminó el toque anterior ya se leyó: el botón gira.
+            aviso.texto?.takeIf { enviando == null }?.let {
                 Text(
-                    text = it.texto,
+                    text = it,
                     style = MaterialTheme.typography.bodyMedium,
-                    color = if (it.esError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (aviso.esError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (aviso.enDuda) {
+                Text(
+                    text = CANJE_SIN_CONFIRMAR,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },

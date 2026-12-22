@@ -29,7 +29,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
  */
 class EnvioConLlave(
     private val client: OkHttpClient,
-    /** Cuánto vale una llave en duda. Más de 10 min sólo si el SERVIDOR la guarda para siempre y la pantalla dice que hay una duda. */
+    /** Cuánto vale una llave en duda. */
     private val vigenciaNanos: Long = VIGENCIA_NANOS,
 ) {
     sealed interface Desenlace {
@@ -98,7 +98,9 @@ class EnvioConLlave(
                     else -> false
                 }
                 if (!duda) {
-                    abiertos.remove(firma, intento)
+                    // Nuestro 403 también se contesta antes de mirar la llave: dice que falta permiso, no qué pasó con lo que quedó
+                    // en duda. Cancelar el PIN del gerente no la suelta (hz:16b4e757:D3).
+                    if (codigo != 403 || !pudoLlegar) abiertos.remove(firma, intento)
                     return Desenlace.Respondio(codigo, cuerpo)
                 }
                 pudoLlegar = true
@@ -118,7 +120,9 @@ class EnvioConLlave(
     companion object {
         private const val ESPERA_MS = 1_000L
         private const val VIGENCIA_NANOS = 10 * 60_000_000_000L
-        const val UN_DIA_NANOS = 24 * 60 * 60_000_000_000L
+
+        /** Sólo si el SERVIDOR guarda la llave para siempre y la pantalla dice que hay una duda. */
+        const val SIN_CADUCIDAD = Long.MAX_VALUE
     }
 }
 
