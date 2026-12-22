@@ -6,20 +6,27 @@ import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.height
 import androidx.compose.ui.unit.width
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.SecondaryButton
 import com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta
+import com.avoqado.pos.payment.presentation.AccionesDeCuentaAbierta
 import com.avoqado.pos.payment.presentation.AccionesDeDosEnDos
+import com.avoqado.pos.payment.presentation.AgregarProductosViewModel
 import com.avoqado.pos.payment.presentation.CobroDeCuentaScreen
 import com.avoqado.pos.payment.presentation.CobroDeCuentaViewModel
 import com.avoqado.pos.payment.presentation.abreDirectoElCobro
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.PreBillBalance
+import io.mockk.clearMocks
+import io.mockk.coEvery
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -83,6 +90,40 @@ class CobroDeLaCuentaPantallaTest {
         rule.onNodeWithText("Volver a consultar").assertDoesNotExist()
         mensaje.value = "No se pudo consultar la cuenta."
         rule.onNodeWithText("Volver a consultar").assertExists()
+    }
+
+    // Codex botones r1 #2: «Cobrar $1,295.00» no puede abrir un cobro de $1,250.00.
+    @Test fun `si la cuenta cambio entre ver el boton y tocarlo no se abre el cobro y se dice`() {
+        coEvery { vm.ofertaParaCobrar(any(), any()) } coAnswers {
+            detalle.value = cuenta.copy(preBillBalance = PreBillBalance(129_500, 4_500, 125_000)); OfertaDeLaCuenta.OFRECER
+        }
+        rule.setContent { CobroDeCuentaScreen("o1", onSalir = {}, viewModel = vm) }
+        detalle.value = cuenta
+        rule.onNode(hasText("Cobrar $1,295.00") and hasClickAction()).performClick()
+        rule.waitForIdle()
+        rule.onNodeWithText("La cuenta cambió: antes faltaban $1,295.00.").assertExists()
+        rule.onNode(hasText("Cobrar $1,250.00") and hasClickAction()).assertIsEnabled()
+    }
+
+    // Codex botones r1 #1: la relectura del segundo toque vaciaba la foto del cobro que abrió el primero.
+    @Test fun `dos toques en Cobrar mientras consulta son uno solo`() {
+        val respuesta = CompletableDeferred<OfertaDeLaCuenta>()
+        val order = com.avoqado.pos.orders.data.model.OrderDetail(id = "o1", esDeMesa = false, status = "PENDING", paymentStatus = "PENDING", total = 1295.0)
+        detalle.value = cuenta.copy(esCuentaDeTarjetas = false, esDeMesa = false)
+        every { vm.solicitudes } returns MutableStateFlow(emptyList())
+        coEvery { vm.noConfirmoEnLinea(any()) } returns null
+        val agregar = mockk<AgregarProductosViewModel>(relaxed = true) {
+            every { estado } returns MutableStateFlow(AgregarProductosViewModel.Estado())
+            every { agregado } returns MutableStateFlow(null)
+        }
+        rule.setContent { AccionesDeCuentaAbierta(order, {}, {}, {}, viewModel = vm, agregar = agregar) }
+        rule.waitForIdle()
+        clearMocks(vm, answers = false, recordedCalls = true)
+        coEvery { vm.ofertaParaCobrar(any(), any()) } coAnswers { respuesta.await() }
+        rule.onNode(hasText("Cobrar $1,295.00") and hasClickAction()).performClick()
+        rule.onNode(hasText("Cobrar $1,295.00") and hasClickAction()).performClick()
+        rule.waitForIdle()
+        coVerify(exactly = 1) { vm.ofertaParaCobrar(any(), any()) }
     }
 
     @Test fun `en la tablet las acciones van de dos en dos, del alto y la letra de Cobrar, y la que sobra ocupa el renglon`() {

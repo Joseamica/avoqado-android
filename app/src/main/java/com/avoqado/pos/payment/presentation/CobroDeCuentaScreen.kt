@@ -906,7 +906,8 @@ fun CobroDeCuentaScreen(
     val scope = rememberCoroutineScope()
     // Sólo al abrir: el toque de «Cobrar $X» acaba de leer la cuenta y de pedir la oferta. Tras un abono se ve lo que falta y se vuelve a tocar.
     var cobrar by rememberSaveable(orderId) { mutableStateOf(abreDirectoElCobro(viewModel, orderId, saldoYaTocado)) }
-    var avisoLocal by rememberSaveable(orderId) { mutableStateOf<String?>(null) }
+    // Lo que se tocó ya no es lo que se debe (otra caja abonó o agregó): no se abre el cobro, se dice cuánto falta ahora.
+    var avisoLocal by rememberSaveable(orderId) { mutableStateOf(saldoYaTocado?.let { avisoDeSaldoDistinto(it, viewModel.detalle.value?.takeIf { d -> d.id == orderId }?.let(::restanteCents)) }) }
     var restanteTrasCobrar by rememberSaveable(orderId) { mutableStateOf<Int?>(null) }
     // D39 r10: se decide al tocar «Cobrar»; mientras, lo estricto.
     var soloConConexion by rememberSaveable(orderId) { mutableStateOf(!cobrar || conCanjeAqui) }
@@ -936,10 +937,11 @@ fun CobroDeCuentaScreen(
             if (viewModel.lecturaFallida) lecturaPendiente[0] = true
         }
     }
-    // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro.
-    fun intentarCobrar() { scope.launch { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) && viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(orderId)) {
+    // El toque en «Cobrar $X»: vuelve a preguntar la oferta justo antes y sólo entonces abre el cobro, y sólo por ese $X.
+    fun intentarCobrar(tocado: Int) { scope.launch { avisoLocal = null; if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(orderId) && viewModel.ofertaParaCobrar(orderId, cuentaDelCarrito() == orderId) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(orderId)) {
         soloConConexion = viewModel.tieneCanjeAqui(orderId)
-        cobrar = true
+        avisoLocal = avisoDeSaldoDistinto(tocado, viewModel.detalle.value?.let(::restanteCents))
+        cobrar = avisoLocal == null
     } } }
     var avisoDelSaldo by rememberSaveable(orderId) { mutableStateOf(avisoAlAbrir) }
     Dialog(onDismissRequest = { salirAbierta() }, properties = DialogProperties(
@@ -1007,7 +1009,7 @@ fun CobroDeCuentaScreen(
                             if (cuenta != null && cents > 0) avisoDelSaldo?.let { Text(it) }
                             if (cuenta != null && cents > 0) Text(textoFaltaDe(cents, cuenta.preBillBalance?.orderTotalCents ?: cuenta.total.aCentavos()), style = MaterialTheme.typography.headlineMedium)
                             PrimaryButton(text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != orderId),
-                                onClick = { intentarCobrar() }, fullWidth = true)
+                                onClick = { intentarCobrar(cents) }, fullWidth = true)
                         }
                     }
                     if (oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.COBRO_SIN_SINCRONIZAR) Text(TextosDeTarjetas.COBRO_SIN_SINCRONIZAR)
@@ -1127,9 +1129,9 @@ private fun NoConfirmoEnLinea(orderId: String, viewModel: CobroDeCuentaViewModel
     }
     texto?.let { t ->
         Text(t)
-        PrimaryButton(text = TextosDeCuentaSinRed.NO_SE_COBRO_COBRAR_AQUI, fullWidth = true, enabled = !declarando && !canjeEnVuelo && canjeEnDuda != orderId, onClick = {
+        SecondaryButton(TextosDeCuentaSinRed.NO_SE_COBRO_COBRAR_AQUI, modifier = Modifier.fillMaxWidth(), enabled = !declarando && !canjeEnVuelo && canjeEnDuda != orderId, onClick = {
             // D39 (Codex r4 #1): mientras hay un canje no se declara nada: la declaración va antes de abrir el cobro.
-            if (viewModel.cobroBloqueadoPorCanje(orderId)) return@PrimaryButton
+            if (viewModel.cobroBloqueadoPorCanje(orderId)) return@SecondaryButton
             declarando = true
             scope.launch {
                 try {
@@ -1258,6 +1260,8 @@ fun AccionesDeCuentaAbierta(
     var abierta by rememberSaveable(order.id) { mutableStateOf(false) }
     var saldoTocado by rememberSaveable(order.id) { mutableStateOf<Int?>(null) }
     var conCanjeAqui by rememberSaveable(order.id) { mutableStateOf(true) }
+    // Un toque a la vez: la relectura de un segundo toque vaciaría la foto del cobro que abrió el primero.
+    var abriendo by remember(order.id) { mutableStateOf(false) }
     var aviso by rememberSaveable(order.id) { mutableStateOf<String?>(null) }
     // D12: el saldo YA decidido del cobro sin red abierto con la copia (null = ninguno). No depende de `conCopia`: sigue abierto
     // aunque vuelva la red a medio cobro. T12b (O2): sobrevive a reconstruir la Activity, como `abierta`.
@@ -1324,8 +1328,8 @@ fun AccionesDeCuentaAbierta(
         else if (cents == null && detalle != null) Text("No se pudo consultar lo que falta. Vuelve a abrir la cuenta.")
         // D39 (Codex r2 #2): mientras viaja un canje no se abre el cobro: su relectura vaciaría la foto y reiniciaría el cobro abierto.
         // D39 r10: la que quedó en $0.00 (los puntos la cubren) se cierra con el mismo cobro, en $0.00.
-        else if (cents != null && (cents > 0 || detalle?.let(::cierraEnCero) == true)) PrimaryButton(fullWidth = true, text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != order.id),
-            onClick = { scope.launch { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(order.id) && viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(order.id)) { conCanjeAqui = viewModel.tieneCanjeAqui(order.id); saldoTocado = cents; abierta = true } } })
+        else if (cents != null && (cents > 0 || detalle?.let(::cierraEnCero) == true)) PrimaryButton(fullWidth = true, text = if (cents == 0) TEXTO_CERRAR_EN_CERO else TextosDeTarjetas.cobrar(cents), enabled = controlDeRedDeCuenta(conectado, servidor, viewModel.puedeCobrar && oferta == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !canjeEnVuelo && canjeEnDuda != order.id && !abriendo),
+            onClick = { if (!abriendo) { abriendo = true; scope.launch { try { if (enLinea && viewModel.puedeCobrar && !viewModel.cobroBloqueadoPorCanje(order.id) && viewModel.ofertaParaCobrar(order.id, cuentaDelCarrito() == order.id) == com.avoqado.pos.giftcards.domain.OfertaDeLaCuenta.OFRECER && !viewModel.cobroBloqueadoPorCanje(order.id)) { conCanjeAqui = viewModel.tieneCanjeAqui(order.id); saldoTocado = cents; abierta = true } } finally { abriendo = false } } } })
         if (!viewModel.puedeCobrar) Text("No tienes permiso para cobrar. Pídeselo a tu gerente.")
     } else if (ofreceReintentarDetalle(order, enLinea)) TextButton(onClick = onReintentar) { Text(TextosDeTarjetas.REINTENTAR) }
     // Lo que pasó con el cobro se dice pegado a su botón, antes de las demás acciones.
@@ -1537,6 +1541,10 @@ internal fun controlDeRedDeCuenta(conectado: Boolean, servidor: Boolean, disponi
  */
 internal fun lecturaDelRegresoAlDia(consultasEnCurso: Int, detalleId: String?, orderId: String): Boolean =
     consultasEnCurso == 0 && detalleId == orderId
+
+/** null = se debe lo mismo que decía el botón (o no se pudo leer, que ya lo dice su propio aviso). */
+internal fun avisoDeSaldoDistinto(tocado: Int, leido: Int?): String? =
+    if (leido == null || leido == tocado) null else "La cuenta cambió: antes faltaban ${com.avoqado.pos.core.util.formatMoneyFromCents(tocado)}."
 
 /** ¿El toque de «Cobrar $X» vale también aquí? Sólo si la cuenta recién leída sigue debiendo eso; lo que cierra en $0 se confirma aparte. */
 internal fun abreDirectoElCobro(viewModel: CobroDeCuentaViewModel, orderId: String, tocado: Int?): Boolean =
