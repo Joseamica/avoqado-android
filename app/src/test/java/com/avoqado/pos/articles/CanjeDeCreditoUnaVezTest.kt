@@ -113,7 +113,7 @@ class CanjeDeCreditoUnaVezTest {
         assertEquals("""{"lastSeenTransactionId":"mov-1"}""", mandado().second)
     }
 
-    // La tabla completa (Codex código r9): con el primero en duda, qué deja cada respuesta del siguiente toque. Sólo la resuelve lo que el
+    // La tabla completa (Codex código r9 y r10): con el primero en duda, qué deja cada respuesta del siguiente toque. Sólo la resuelve lo que el
     // SERVIDOR contesta después de mirar la llave; el permiso va después de ella, así que un 403 nuestro sí dice que no quedó.
     @Test fun `P1 en la duda - que deja cada respuesta del siguiente toque`() = runTest {
         suspend fun enDuda(): String {
@@ -126,6 +126,8 @@ class CanjeDeCreditoUnaVezTest {
         for ((codigo, cuerpo) in listOf(
             200 to "<html>WiFi</html>", 401 to "{}", 403 to "<html>Access denied</html>", 408 to "{}", 429 to "{}", 503 to "{}",
             409 to """{"error":"IDEMPOTENCY_IN_FLIGHT"}""",
+            // El «no» de un intermediario: el SERVIDOR ni se enteró de este toque.
+            400 to "<html>Bad Request</html>", 404 to """{"title":"Not Found"}""",
         )) {
             val llave = enDuda()
             repeat(2) { responde(codigo, cuerpo) } // la suya y la de la repetición sola

@@ -83,12 +83,13 @@ class EnvioConLlave(private val client: OkHttpClient, private val vigenciaNanos:
                     codigo == 408 || codigo >= 500 -> true
                     codigo in 200..299 -> !confirma(cuerpo)
                     // La primera con esta llave sigue en el SERVIDOR.
-                    codigo == 409 -> "IDEMPOTENCY_IN_FLIGHT" in cuerpo
+                    "IDEMPOTENCY_IN_FLIGHT" in cuerpo -> true
                     // Se contestan antes de mirar la llave: no dicen nada del envío anterior.
                     codigo == 401 || codigo == 429 -> pudoLlegar
-                    // El de un intermediario tampoco. Y el nuestro a la repetición sola: el siguiente «Guardar» sí pide el PIN.
-                    codigo == 403 -> pudoLlegar && (sola || !RespuestaProhibida.esDenegacionPropia(cuerpo))
-                    else -> false
+                    // Nuestro 403 a la repetición sola: el siguiente «Guardar» sí pide el PIN.
+                    codigo == 403 && sola -> pudoLlegar
+                    // El «no» de un intermediario, con el código que sea, tampoco dice nada.
+                    else -> pudoLlegar && !RespuestaProhibida.esDenegacionPropia(cuerpo)
                 }
                 if (!duda) {
                     abiertos.remove(firma, intento)
