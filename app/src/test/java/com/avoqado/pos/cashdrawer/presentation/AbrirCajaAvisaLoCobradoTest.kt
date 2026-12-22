@@ -14,6 +14,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.VENUE_ID
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
@@ -71,6 +72,9 @@ class AbrirCajaAvisaLoCobradoTest {
     @Volatile private var discoAtorado = false
     private val almacenDeLaCaja = CajaDelAparatoStore(leer = { null }, escribir = { _, _ -> if (discoAtorado) awaitCancellation() })
 
+    /** La cola de la caja en el aparato: lo que todavía no le llega al SERVIDOR. */
+    private val almacen = cashDrawerSecureStorageConCola()
+
     @After fun soltar() = contesta.countDown()
 
     private val aLas911 = ZonedDateTime.of(2026, 12, 5, 9, 11, 0, 0, VenueTimeZone.zoneId()).toInstant()
@@ -101,11 +105,16 @@ class AbrirCajaAvisaLoCobradoTest {
     private fun hay(texto: String, enParte: Boolean = false) =
         rule.onAllNodesWithText(texto, substring = enParte).fetchSemanticsNodes().isNotEmpty()
 
+    /** La apertura corre en el hilo principal, y `waitUntil` solo no lo hace avanzar: sin `waitForIdle` esperaba 5 s algo que nadie ejecutaba. */
+    private fun esperarAQueAbra() = rule.waitUntil(5_000) {
+        rule.waitForIdle()
+        dao.sessions.isNotEmpty()
+    }
+
     /** Entra a «Caja» y toca «Abrir caja», como la cajera. */
     private fun tocarAbrirCaja(tableta: Boolean, antes: String?, conElDiscoAtorado: Boolean = false) {
         responde = antes
         runBlocking { almacenDeLaCaja.aplicarFoto(VENUE_ID, CajaDelAparato(id = null, nombre = "Caja", ninguna = false)) }
-        val almacen = cashDrawerSecureStorageConCola()
         val viewModel = CashDrawerViewModel(
             repository = cashDrawerRepo(dao = dao, client = cliente(), secureStorage = almacen, cajaDelAparatoStore = almacenDeLaCaja),
             printerService = mockk(relaxed = true),
@@ -136,7 +145,7 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.onNodeWithText("Con esos \$461.00, la caja empieza con \$1,461.00.").assertExists()
 
         boton("Abrir caja").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(5_000) { dao.sessions.isNotEmpty() }
+        esperarAQueAbra()
         assertEquals("el fondo es lo que tecleó, sin lo cobrado antes", 100_000, dao.sessions.values.single().startingAmountCents)
     }
 
@@ -168,7 +177,7 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.waitUntil(5_000) { rule.onAllNodes(hasText("Revisando…")).fetchSemanticsNodes().isEmpty() }
         assertTrue("sin nada que avisar, sin línea", !hay("antes de abrir", enParte = true) && !hay("la caja empieza con", enParte = true))
         boton("Abrir caja").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(5_000) { dao.sessions.isNotEmpty() }
+        esperarAQueAbra()
         assertEquals(50_000, dao.sessions.values.single().startingAmountCents)
     }
 
@@ -200,31 +209,97 @@ class AbrirCajaAvisaLoCobradoTest {
         boton("Abrir caja").assertIsEnabled()
     }
 
+    /** Toca «Abrir caja» y espera la respuesta: abrió, o la hoja sigue ahí diciendo por qué no. */
+    private fun tocarAbrir() {
+        val antes = vueltas.get()
+        boton("Abrir caja").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(5_000) { vueltas.get() > antes }
+        rule.waitUntil(5_000) { dao.sessions.isNotEmpty() || !hay("Revisando…") }
+        rule.waitForIdle()
+    }
+
     /**
-     * Codex r1 #1: contar el cajón tarda. Si otro aparato cobra en efectivo mientras tanto, el importe viejo haría restar de menos y el
-     * corte volvería a firmar un faltante falso.
+     * Codex r1 #1, r2 #2, r3 #1 y r4 #4 (contar el cajón tarda, la red lenta, la tableta que se durmió): otro aparato cobró después de que
+     * la hoja preguntó. Abrir con el importe viejo firmaba un faltante falso: al tocar «Abrir caja» se pregunta otra vez y, si cambió, lo dice.
      */
     @Test
-    fun `mientras la hoja esta abierta el importe se pone al dia solo`() {
+    fun `si otro aparato cobro mientras contaba lo dice antes de abrir`() {
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+        rule.onNodeWithText("Fondo (sin los \$461.00)").performTextInput("1050")
+        responde = """{"cents":51100,"desde":"$aLas911"}"""
+
+        tocarAbrir()
+        assertTrue("no abrió con el importe viejo", dao.sessions.isEmpty())
+        rule.onNodeWithText(cambio).assertExists()
+        rule.onNodeWithText("Con esos \$511.00, la caja empieza con \$1,561.00.").assertExists()
+
+        rule.onNodeWithText("1050").performTextReplacement("1000")
+        tocarAbrir()
+        assertEquals(100_000, dao.sessions.values.single().startingAmountCents)
+    }
+
+    /** Si se devolvió, el SERVIDOR contesta que ya no hay nada que restar: también se dice antes de abrir. */
+    @Test
+    fun `si se devolvio lo cobrado antes tambien lo dice`() {
         tocarAbrirCaja(tableta = true, antes = deAntes461)
         rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
         rule.onNodeWithText("Fondo (sin los \$461.00)").performTextInput("1000")
+        responde = "null"
 
-        otraVueltaCon(null)
-        assertTrue("una vuelta sin respuesta no borra lo que ya se dijo", hay("Fondo (sin los \$461.00)"))
-        assertTrue("ni avisa por una sola: con la red lenta saldría y se quitaría a cada rato", !hay(sinConexion, enParte = true))
-        otraVueltaCon(null)
-        rule.waitUntil(5_000) { hay(sinConexion, enParte = true) } // ~10 s seguidos: el importe puede estar viejo (Codex r3 #1)
-        assertTrue("y lo último que dijo el SERVIDOR se queda", hay("Fondo (sin los \$461.00)"))
+        tocarAbrir()
+        assertTrue(dao.sessions.isEmpty())
+        rule.onNodeWithText(cambio).assertExists()
+        assertTrue(hay("Monto inicial (\$)") && !hay("en efectivo en esta caja", enParte = true))
+        tocarAbrir()
+        assertEquals(100_000, dao.sessions.values.single().startingAmountCents)
+    }
 
-        otraVueltaCon("""{"cents":51100,"desde":"$aLas911"}""")
-        rule.waitUntil(5_000) { hay("Fondo (sin los \$511.00)") }
-        assertTrue("al volver la respuesta, la aclaración se quita", !hay(sinConexion, enParte = true))
-        rule.onNodeWithText("Con esos \$511.00, la caja empieza con \$1,511.00.").assertExists()
+    /** Codex r3 #1, r4 #2 y #3: el SERVIDOR ya no contesta. Lo aclara una vez, sin decir por qué (pudo ser la red o un error), y deja abrir. */
+    @Test
+    fun `sin respuesta al abrir aclara una vez que pudo cambiar y al segundo toque abre`() {
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+        rule.onNodeWithText("Fondo (sin los \$461.00)").performTextInput("1000")
+        responde = null
 
-        otraVueltaCon("null") // se devolvió: el SERVIDOR contesta que ya no hay nada que restar
-        rule.waitUntil(5_000) { hay("Monto inicial (\$)") }
-        rule.onNodeWithText("1000").assertExists()
+        tocarAbrir()
+        assertTrue(dao.sessions.isEmpty())
+        assertTrue("lo último que dijo el SERVIDOR se queda, con su aclaración", hay("Fondo (sin los \$461.00)") && hay(viejo, enParte = true))
+        tocarAbrir()
+        assertEquals(100_000, dao.sessions.values.single().startingAmountCents)
+    }
+
+    /** La red lenta: mientras vuelve a preguntar dice «Revisando…», no se puede tocar otra vez ni cambiar el fondo que ya se confirmó. */
+    @Test
+    fun `mientras vuelve a preguntar no abre dos veces ni con otro fondo`() {
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+        rule.onNodeWithText("Fondo (sin los \$461.00)").performTextInput("1000")
+        retener = true
+        boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(5_000) { hay("Revisando…") }
+        boton("Revisando…").assertIsNotEnabled()
+        assertTrue("el fondo ya no se edita", !rule.onNodeWithText("1000").fetchSemanticsNode().config.contains(SemanticsActions.SetText))
+        assertTrue(dao.sessions.isEmpty())
+
+        contesta.countDown()
+        esperarAQueAbra()
+        assertEquals(100_000, dao.sessions.values.single().startingAmountCents)
+    }
+
+    /** Aunque esa segunda pregunta nunca termine, a los 4 s la hoja deja seguir. */
+    @Test
+    fun `si al abrir la consulta no termina a los 4 segundos deja seguir`() {
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+        rule.onNodeWithText("Fondo (sin los \$461.00)").performTextInput("1000")
+        retener = true
+        boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitUntil(5_000) { hay("Revisando…") }
+        rule.mainClock.advanceTimeBy(4_000)
+        rule.waitUntil(1_000) { hay(viejo, enParte = true) }
+        boton("Abrir caja").assertIsEnabled()
     }
 
     /** Codex r2 #1: el importe llegó a tiempo pero esperaba a que el aparato guardara la caja: a los 4 s se podía abrir sin el aviso. */
@@ -234,29 +309,33 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.waitUntil(3_000) { hay("Fondo (sin los \$461.00)") }
     }
 
-    /** Codex r2 #2: las vueltas son cada 5 s desde que EMPIEZA la consulta; con la red lenta se iban a 8 s y el importe envejecía de más. */
+    /**
+     * Codex r4 #1: la apertura y el cierre de antes siguen en la cola de ESTA tableta. El SERVIDOR no los conoce y contesta con el efectivo de
+     * esa caja como si nadie la hubiera abierto: restarlo dejaba un sobrante falso. Sin la línea hasta que suban; luego sale sola.
+     */
     @Test
-    fun `con la red lenta tambien vuelve a preguntar a los 5 segundos`() {
-        tocarAbrirCajaRetenida()
-        rule.mainClock.advanceTimeBy(3_000) // la respuesta tarda 3 s
-        contesta.countDown()
-        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
+    fun `con la caja anterior sin subir no pide restar su efectivo`() {
+        val hace2h = aLas911.toEpochMilli()
+        almacen.setPendingDrawerOpsJson(
+            VENUE_ID,
+            """[{"kind":"OPEN","sessionId":"anterior","amountCents":100000,"localId":"abre","at":$hace2h},""" +
+                """{"kind":"CLOSE","sessionId":"anterior","amountCents":146100,"localId":"cierra","at":${hace2h + 60_000}}]""",
+        )
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.waitUntil(5_000) { !hay("Revisando…") }
+        assertTrue("ese efectivo es de la caja anterior", !hay("antes de abrir", enParte = true) && hay("Monto inicial (\$)"))
 
-        responde = """{"cents":51100,"desde":"$aLas911"}""" // otro aparato cobró $50
-        rule.mainClock.advanceTimeBy(2_000)
-        rule.waitUntil(1_000) { hay("Fondo (sin los \$511.00)") }
+        almacen.setPendingDrawerOpsJson(VENUE_ID, null) // subieron mientras contaba: eso sí es de la caja que se va a abrir
+        rule.onNodeWithText("Monto inicial (\$)").performTextInput("1000")
+        tocarAbrir()
+        assertTrue(dao.sessions.isEmpty())
+        rule.onNodeWithText(cambio).assertExists()
+        assertTrue(hay("Fondo (sin los \$461.00)"))
     }
 
-    private val sinConexion = "Sin conexión: lo que cobre otro aparato todavía no sale aquí; réstalo también."
-
-    /** Pasan 5 s con la hoja abierta: vuelve a preguntar y le contestan [respuesta]. */
-    private fun otraVueltaCon(respuesta: String?) {
-        responde = respuesta
-        val antes = vueltas.get()
-        rule.mainClock.advanceTimeBy(5_000)
-        rule.waitUntil(5_000) { vueltas.get() > antes }
-        rule.waitForIdle()
-    }
+    private val cambio = "Lo cobrado antes de abrir cambió. Revisa el fondo y toca «Abrir caja» otra vez."
+    private val viejo = "No se pudo volver a revisar. Si otro aparato acaba de cobrar o devolver en efectivo, este importe pudo cambiar; " +
+        "si está bien, toca «Abrir caja» otra vez."
 
     /** Codex r1 #6: un punto solo no es un importe: antes abría la caja con fondo de cero. */
     @Test
@@ -279,7 +358,7 @@ class AbrirCajaAvisaLoCobradoTest {
         "00001000.50".forEach { campo.performTextInput(it.toString()) }
         rule.onNodeWithText("00001000.50").assertExists()
         boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
-        rule.waitUntil(5_000) { dao.sessions.isNotEmpty() }
+        esperarAQueAbra()
         assertEquals(100_050, dao.sessions.values.single().startingAmountCents)
     }
 

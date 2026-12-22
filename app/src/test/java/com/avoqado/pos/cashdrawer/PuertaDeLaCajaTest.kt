@@ -97,9 +97,10 @@ class PuertaDeLaCajaTest {
             PuertaDeLaCaja.lineaAntesDeAbrir(delServidor, zona),
         )
         assertEquals(
-            "si el SERVIDOR dejó de contestar con la hoja abierta, lo aclara (Codex r3 #1)",
+            "si al tocar «Abrir caja» el SERVIDOR ya no contesta, lo aclara (Codex r3 #1, r4 #2 y #3)",
             "Hoy ya se cobraron \$326.00 en efectivo en esta caja antes de abrir (desde las 9:11). Se suman solos: cuenta el fondo sin esos \$326.00. " +
-                "Sin conexión: lo que cobre otro aparato todavía no sale aquí; réstalo también.",
+                "No se pudo volver a revisar. Si otro aparato acaba de cobrar o devolver en efectivo, este importe pudo cambiar; " +
+                "si está bien, toca «Abrir caja» otra vez.",
             PuertaDeLaCaja.lineaAntesDeAbrir(delServidor.copy(alDia = false), zona),
         )
         assertEquals("Fondo (sin los \$326.00)", PuertaDeLaCaja.etiquetaDelFondo(delServidor))

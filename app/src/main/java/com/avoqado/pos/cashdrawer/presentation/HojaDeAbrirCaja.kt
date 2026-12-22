@@ -163,6 +163,14 @@ class HojaDeAbrirCaja(
         if (pidiendo.abriendo || pidiendo.revisando) return
         _estado.value = pidiendo.copy(abriendo = true, error = null)
         scope.launch {
+            // Contar el cajón tarda: si lo cobrado antes de abrir cambió, se dice antes de abrir (hz:nube0000:nadb8e1e).
+            val ahora = withTimeoutOrNull(TOPE_DE_LA_REVISION_MS) { puerta.efectivoAntesDeAbrir() }
+            val cambio = PuertaDeLaCaja.revisarAlAbrir(pidiendo.antes, ahora)
+            if (cambio != null) {
+                val hoja = _estado.value as? Estado.Pidiendo
+                if (hoja?.llave == pidiendo.llave) _estado.value = pidiendo.copy(antes = cambio.first, error = cambio.second)
+                return@launch
+            }
             val error = try {
                 puerta.abrir(fondoCents)
                 null

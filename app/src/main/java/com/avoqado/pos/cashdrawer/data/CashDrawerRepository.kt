@@ -1328,13 +1328,17 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: SÓLO lo que diga el SERVIDOR
      * (`/current.efectivoAntesDeAbrir`, con un tope corto). La app no suma lo de su cola (vc-r4 #4, founder: opción C): eso lo suma el
-     * SERVIDOR cuando le llega. null = no contestó; con `cents` 0, contestó que nada. En los dos la hoja va sin línea. Nunca lanza.
+     * SERVIDOR cuando le llega. null = no contestó, o la caja anterior de este aparato sigue sin subir; con `cents` 0, contestó
+     * que nada. En los dos la hoja va sin línea. Nunca lanza.
      * [guardarFoto] = la hoja del cobro, que con esa foto vuelve a preguntarle a la puerta; la de «Caja» no la usa y no espera al disco.
      */
     suspend fun efectivoAntesDeAbrir(guardarFoto: Boolean = true): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? = runCatching {
         val sucursal = venueId
         if (sucursal.isBlank() || enNinguna()) return@runCatching null
-        leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto)
+        // Se mira ANTES de preguntar: si la apertura o el cierre anterior de este aparato sigue en la cola, el SERVIDOR contesta con el efectivo
+        // de ESA caja como si nadie la hubiera abierto, y restarlo deja un sobrante falso (hz:nube0000:nadb8e1e, r4 #1).
+        val cajaSinSubir = pendientesDe(sucursal).any { (it.kind == "OPEN" || it.kind == "CLOSE") && it.rechazadaEn == null }
+        leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto).takeUnless { cajaSinSubir }
     }.getOrNull()
 
     /** La respuesta del SERVIDOR a «¿qué se cobró antes de abrir?». null = no contestó a tiempo; `cents` 0 = nada. */
