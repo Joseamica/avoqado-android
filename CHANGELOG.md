@@ -81,6 +81,9 @@
 - **Nota por artículo en Mesas («sin aceite»).** En la ronda que todavía no se manda, tocar el nombre de un artículo abre «Nota del artículo»; la nota se ve en naranja bajo el artículo, viaja a cocina con la ronda (`ADD_ITEMS.items[].notes`) y se guarda en el aparato antes de tocar la red, así que sobrevive a cerrar la app y a no tener internet. Un mismo producto con nota y sin nota quedan en líneas separadas. No aplica a líneas de combo/promoción ni mientras la ronda se está enviando. iOS: pendiente (fase iOS de Mesas).
 
 ### Fixed
+- **La ruedita de los botones que están trabajando ya se ve (ANDROID y WINDOWS, hz:23ae0a89:D4).** «Iniciar sesión» y los botones
+  principales, «Validar» un referido, «Guardar» un producto y «Procesar reembolso» se quedaban grises y aparentemente vacíos: la
+  ruedita iba del color del botón prendido. Ahora va del color del texto apagado. iOS: no aplica (es un color de Compose).
 - **Caja · «Abrir caja» avisa lo que ya se cobró en efectivo antes de abrir (ANDROID y WINDOWS, tarjeta hz:nube0000:nadb8e1e).** Si hoy ya se
   cobró con la caja cerrada, la hoja dice cuánto y pide el fondo sin ese dinero, porque al abrir se suma solo: «Fondo (sin los $461.00)» y
   «Con esos $461.00, la caja empieza con $1,461.00.». Antes, quien contaba todo el cajón lo tecleaba otra vez y el corte firmaba un
