@@ -50,12 +50,34 @@ internal class CobroDeLaMesa {
     fun anotarPago(completion: PaymentCompletion) {
         ultimoPago = completion
         // Salir con una tarjeta sin confirmar entrega un saldo, no un cobro (Codex r1 #3).
-        if (completion.saldoConfirmado != false) ultimoCobrado = completion
+        if (completion.saldoConfirmado != false) {
+            ultimoCobrado = completion
+            cobradoTrasDecidir = true
+        }
     }
 
     /** Sólo de la cuenta abierta ([idsDeLaOrden]) y si se debe exactamente lo que quedó: si cambió, se vuelve a preguntar (founder, 16-dic). */
     fun personasQueFaltan(idsDeLaOrden: Set<String>, saldoCents: Int): Int? = ultimoCobrado
         ?.takeIf { it.orderId in idsDeLaOrden && saldoCents == it.remainingBalanceCents }?.personasQueFaltan
+
+    /** hz:fa553db3:D1: el aviso de lo que falta liberar, abierto antes de cobrar. Vive aquí para sobrevivir a girar el aparato. */
+    var avisoSinLiberar by mutableStateOf<AvisoSinLiberar?>(null)
+
+    /** Lo que la cajera ya decidió en este cobro: no se repite en cada parte, sí si aparece otro producto retenido. */
+    private var decididos = emptySet<String>()
+    private var cobradoTrasDecidir = false
+
+    fun yaDecidio(productos: Set<String>) = decididos.containsAll(productos)
+
+    fun decidir(productos: Set<String>) {
+        decididos = decididos + productos
+        cobradoTrasDecidir = false
+    }
+
+    /** Salió del cobro sin cobrar nada: el siguiente «Pagar» es otro intento y vuelve a avisar. */
+    fun olvidarDecisionSinCobro() {
+        if (!cobradoTrasDecidir) decididos = emptySet()
+    }
 
     /** «Cobro anterior resuelto»: el dinero de un cobro que el cajero creía sin confirmar, hasta que lo reconoce. */
     var avisoCobroAnterior by mutableStateOf<String?>(null)
