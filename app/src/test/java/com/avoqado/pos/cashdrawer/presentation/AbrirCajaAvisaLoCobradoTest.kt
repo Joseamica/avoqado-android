@@ -63,6 +63,9 @@ class AbrirCajaAvisaLoCobradoTest {
     private val contesta = CountDownLatch(1)
     @Volatile private var retener = false
 
+    /** Lo demás (subir la cola de la caja) se queda colgado hasta soltar [contesta]: otra subida en curso. */
+    @Volatile private var atorarEnvios = false
+
     /** Lo que contesta `/current` en este momento (`efectivoAntesDeAbrir`); `null` = sin red. Y cuántas veces se le ha preguntado. */
     @Volatile private var responde: String? = null
     private val vueltas = AtomicInteger()
@@ -89,7 +92,10 @@ class AbrirCajaAvisaLoCobradoTest {
             val request = firstArg<Request>()
             llamadaFalsa().also { call ->
                 every { call.execute() } answers {
-                    if (!request.url.encodedPath.endsWith("/cash-drawer/current")) throw IOException("sin red")
+                    if (!request.url.encodedPath.endsWith("/cash-drawer/current")) {
+                        if (atorarEnvios) contesta.await(10, TimeUnit.SECONDS)
+                        throw IOException("sin red")
+                    }
                     val antes = responde
                     vueltas.incrementAndGet()
                     if (antes == null) throw IOException("sin red")
@@ -348,6 +354,46 @@ class AbrirCajaAvisaLoCobradoTest {
         tocarAbrirCaja(tableta = true, antes = deAntes461)
         rule.waitUntil(6_000) { !hay("Revisando…") }
         assertTrue("ese efectivo es de la caja anterior", !hay("antes de abrir", enParte = true) && hay("Monto inicial (\$)"))
+    }
+
+    /** Codex r7 #2: sube justo al vencer los 4 s. Se pregunta en ese momento, sin esperar a otra vuelta (esas van con el reloj de la prueba). */
+    @Test
+    fun `la apertura anterior que sube tarde se pregunta en cuanto sube`() {
+        enLaCola("OPEN", "CLOSE")
+        tocarAbrirCaja(tableta = true, antes = deAntes461)
+        rule.mainClock.autoAdvance = false
+        Thread.sleep(4_500)
+        assertTrue("todavía es de la caja anterior", !hay("antes de abrir", enParte = true))
+
+        almacen.setPendingDrawerOpsJson(VENUE_ID, null)
+        Thread.sleep(1_000)
+        rule.mainClock.advanceTimeBy(500)
+        assertTrue(hay("Fondo (sin los \$461.00)"))
+    }
+
+    /**
+     * Codex r7 #1: la cajera tocó «Reintentar» en la apertura rechazada y ésta espera a que acabe otra subida. En el disco todavía dice
+     * «rechazada», pero ya va a subir y se queda con ese efectivo: la hoja no puede pedir que lo resten.
+     */
+    @Test
+    fun `una apertura rechazada que ya se esta reintentando cuenta como por subir`() {
+        enLaCola("OPEN", "CLOSE", rechazada = "OPEN")
+        val retiroDeOtraCaja = """{"kind":"PAY_OUT","sessionId":"otra","amountCents":5000,"localId":"otro","at":${ahora - 9_000_000}}"""
+        almacen.setPendingDrawerOpsJson(VENUE_ID, almacen.pendingDrawerOpsJson(VENUE_ID)!!.replaceFirst("[", "[$retiroDeOtraCaja,"))
+        atorarEnvios = true
+        tocarAbrirCaja(tableta = true, antes = deAntes461) {
+            rule.waitUntil(5_000) { hay("Reintentar") }
+            boton("Reintentar").performSemanticsAction(SemanticsActions.OnClick)
+        }
+        rule.waitUntil(6_000) { !hay("Revisando…") }
+        assertTrue("ese efectivo es de la caja anterior", !hay("antes de abrir", enParte = true) && hay("Monto inicial (\$)"))
+
+        contesta.countDown() // terminó la otra subida: la apertura ya no está rechazada y sigue por subir
+        Thread.sleep(1_000)
+        rule.waitForIdle()
+        assertTrue("sigue por subir", !hay("antes de abrir", enParte = true))
+        almacen.setPendingDrawerOpsJson(VENUE_ID, null)
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
     }
 
     private fun siAvisaCon(vararg operaciones: String, rechazada: String? = null) {

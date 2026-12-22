@@ -1329,8 +1329,8 @@ class CashDrawerRepository @Inject constructor(
     /**
      * Lo cobrado en efectivo en la caja del aparato antes de abrirla hoy, para la hoja «Abrir caja «X»»: SÓLO lo que diga el SERVIDOR
      * (`/current.efectivoAntesDeAbrir`, con un tope corto). La app no suma lo de su cola (vc-r4 #4, founder: opción C): eso lo suma el
-     * SERVIDOR cuando le llega. null = no contestó, o la apertura anterior de este aparato no subió a tiempo; con `cents` 0, contestó
-     * que nada. Nunca lanza, y corre en IO: ni la red ni el candado de la cola detienen la pantalla.
+     * SERVIDOR cuando le llega. null = no contestó; con `cents` 0, contestó que nada. Con una apertura de este aparato por subir espera a
+     * que suba, sin tope propio: lo pone la hoja. Nunca lanza, y corre en IO: ni la red ni el candado de la cola detienen la pantalla.
      * [guardarFoto] = la hoja del cobro, que con esa foto vuelve a preguntarle a la puerta; la de «Caja» no la usa y no espera al disco.
      */
     suspend fun efectivoAntesDeAbrir(guardarFoto: Boolean = true): com.avoqado.pos.cashdrawer.domain.EfectivoAntesDeAbrir? =
@@ -1341,10 +1341,9 @@ class CashDrawerRepository @Inject constructor(
                 // Con una apertura de este aparato por subir, el SERVIDOR contesta con el efectivo de ESA caja como si nadie la hubiera abierto, y
                 // restarlo deja un sobrante falso (hz:nube0000:nadb8e1e, r4 #1): primero sube, luego se pregunta. Sólo la apertura: con la caja
                 // abierta allá el SERVIDOR contesta que nada y, cerrada, lo que la siguiente va a sumar. Un cierre o un retiro en la cola no lo
-                // cambian, y esconder por ellos lo de hoy es un faltante falso (r5 #1, r6 #1 y #2). La rechazada no va a subir.
-                withTimeoutOrNull(TimeUnit.SECONDS.toMillis(TOPE_ANTES_DE_ABRIR_S)) {
-                    while (pendientesDe(sucursal).any { it.kind == "OPEN" && it.rechazadaEn == null }) delay(250)
-                } ?: return@runCatching null
+                // cambian, y esconder por ellos lo de hoy es un faltante falso (r5 #1, r6 #1 y #2). La rechazada no va a subir, salvo que ya
+                // hayan tocado «Reintentar» (r7 #1).
+                while (pendientesDe(sucursal).any { it.kind == "OPEN" && (it.rechazadaEn == null || llaveDe(it) in reintentando) }) delay(250)
                 leerAntesDeAbrir(sucursal, cajaActual() ?: CAJA_PRINCIPAL, guardarFoto)
             }.getOrNull()
         }
@@ -3715,15 +3714,25 @@ class CashDrawerRepository @Inject constructor(
      * cola y mandaría lo de detrás (el cierre de otra caja, con su último pase) antes que esta apertura, rompiendo el FIFO. Sólo cambia
      * la cola bajo el candado; el replay que sigue lo dispara quien llama (no se anidan).
      */
-    suspend fun reintentarApertura(localKey: String) = candadoDelReplay.withLock {
-        synchronized(candadoDeLaCola) {
-            guardarPendientes(
-                pendientes().map {
-                    if (it.kind == "OPEN" && llaveDe(it) == localKey) it.copy(rechazadaEn = null, motivoDelRechazo = null) else it
-                },
-            )
+    suspend fun reintentarApertura(localKey: String) {
+        reintentando += localKey
+        try {
+            candadoDelReplay.withLock {
+                synchronized(candadoDeLaCola) {
+                    guardarPendientes(
+                        pendientes().map {
+                            if (it.kind == "OPEN" && llaveDe(it) == localKey) it.copy(rechazadaEn = null, motivoDelRechazo = null) else it
+                        },
+                    )
+                }
+            }
+        } finally {
+            reintentando -= localKey
         }
     }
+
+    /** Aperturas cuyo «Reintentar» espera su turno: el disco todavía las dice rechazadas, pero ya van a subir ([efectivoAntesDeAbrir]). */
+    private val reintentando = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
     // MARK: - Avisos de adopción (hallazgo I1)
 

@@ -224,7 +224,7 @@ class HojaDeAbrirCaja(
     }
 
     companion object {
-        /** El tope de la consulta del repositorio (4 s) más un margen: después de esto la hoja abre sin la línea. */
+        /** El tope de la consulta del repositorio (4 s) más un margen, y el único si espera a que suba la apertura anterior: vencido, sin línea. */
         internal const val TOPE_DE_LA_REVISION_MS = 6_000L
 
         /** vc-r4 #2: lo más que la hoja espera a que el SERVIDOR confirme la apertura de un cobro directo. */
