@@ -137,7 +137,7 @@ class CajaSeQuedaAlDiaTest {
         rule.waitUntil(5_000) { preguntas.get() == antes + 1 }
     }
 
-    /** «Ninguna»: la caja que quedó abierta no sale por `getOpenSession`; la hoja de cierre no puede depender de eso. */
+    /** La hoja de cierre abierta sobrevive al giro y la caja no cambia debajo. */
     @Test
     fun `girar con la hoja de cierre abierta no la borra ni vuelve a preguntar`() {
         val dao = FakeCashDrawerDao()
@@ -157,6 +157,24 @@ class CajaSeQuedaAlDiaTest {
         Thread.sleep(1_000)
         // Una sola: la hoja de cierre vuelve a leer la actividad de las otras cajas (sólo lectura). La sincronización, no.
         assertEquals(antes + 1, preguntas.get())
+    }
+
+    /** Tras morir el proceso hay otro ViewModel: la «Entrada» restaurada no sabe de qué caja era y no vuelve. */
+    @Test
+    fun `una entrada capturada no revive con otro ViewModel`() {
+        var vm = pantalla()
+        val tablet = StateRestorationTester(rule)
+        tablet.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = true, onDismiss = {}, viewModel = vm) } }
+        val dao = FakeCashDrawerDao()
+        kotlinx.coroutines.runBlocking { dao.insertSession(sesionLocal("srv-1", System.currentTimeMillis())) }
+        vm = pantalla(dao)
+        tablet.emulateSavedInstanceStateRestore()
+        rule.waitUntil(5_000) { rule.onAllNodes(hasText("Entrada") and hasClickAction()).fetchSemanticsNodes().isNotEmpty() }
+        rule.onAllNodes(hasText("Entrada") and hasClickAction()).onLast().performClick()
+        rule.onNodeWithText("Nota (opcional)").performTextInput("cambio")
+        vm = pantalla(dao)
+        tablet.emulateSavedInstanceStateRestore()
+        rule.onNodeWithText("cambio").assertDoesNotExist()
     }
 
     /** Girar la tableta recrea la pantalla: es lo que hace [StateRestorationTester]. */

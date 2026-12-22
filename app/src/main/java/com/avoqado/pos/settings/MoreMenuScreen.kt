@@ -1072,7 +1072,9 @@ fun MoreMenuScreen(
     }
 
     // Cash Drawer Fullscreen Overlay. El permiso también aquí: al restaurar la pestaña o girar no hay toque que lo revise.
-    if (showCashDrawer && viewModel.puedeOperarCajon) {
+    // Se apaga la bandera (no sólo se esconde): con ella prendida el menú se queda sin teclado.
+    if (showCashDrawer && !viewModel.puedeOperarCajon) showCashDrawer = false
+    if (showCashDrawer) {
         val overlayInteraction = remember { MutableInteractionSource() }
         BoxWithConstraints(
             modifier = Modifier

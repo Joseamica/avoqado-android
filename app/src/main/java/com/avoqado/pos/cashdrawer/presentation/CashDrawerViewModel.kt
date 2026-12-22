@@ -422,13 +422,11 @@ class CashDrawerViewModel @Inject constructor(
     fun seguirDespuesDeLaPausa() { pausas-- }
 
     /** Hay una hoja o un corte en pantalla. */
-    val hayAlgoAbierto: Boolean get() = pausas > 0 || _retiro.value != RetiroUi.Cerrado
+    val hayAlgoAbierto: Boolean get() = pausas > 0 || _retiro.value != RetiroUi.Cerrado || errorMessage.value != null ||
+        _avisoDelRetiro.value != null || printCorteResult.value != null
 
-    /**
-     * La hoja de cierre sobrevive al giro porque este ViewModel también: sabe qué caja se contaba. Tras la muerte del proceso
-     * ya no lo sabe y la hoja no se restaura (adivinarla sería cerrar otra).
-     */
-    val hayCajaContada: Boolean get() = cajaContada != null
+    /** Cambia cuando muere el proceso: una captura restaurada de OTRO ViewModel no sabe de qué caja era. */
+    val instancia: String = java.util.UUID.randomUUID().toString()
 
     /**
      * hz:fb02e3e1:D1: con «Caja» a la vista, lo que cobra otro aparato no se veía hasta salir y entrar. Pregunta cada 30 s y al
