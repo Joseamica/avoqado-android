@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.articles.data.ResultadoDeCanje
 import com.avoqado.pos.articles.data.model.CreditBalanceItem
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.textoDelSaldo
@@ -140,7 +141,7 @@ fun CustomerCreditsSection(
                                     enabled = canRedeem && item.remainingQuantity > 0 && busyId == null,
                                     busy = busyId == item.id,
                                     onClick = {
-                                        viewModel.abrirCanje(item)
+                                        viewModel.abrirCanje()
                                         showRedeemConfirm = item
                                     },
                                 )
@@ -153,12 +154,7 @@ fun CustomerCreditsSection(
     }
 
     showRedeemConfirm?.let { item ->
-        ConfirmarCanjeDialog(
-            item = item,
-            viewModel = viewModel,
-            customerId = customer.id,
-            onDismiss = { showRedeemConfirm = null },
-        )
+        ConfirmarCanjeDialog(item, viewModel, customer.id, onDismiss = { showRedeemConfirm = null })
     }
 
     if (showSell) {
@@ -171,32 +167,42 @@ fun CustomerCreditsSection(
 }
 
 /**
- * La confirmación antes de registrar un uso. La usan la ficha del cliente y la tarjeta «Membresías» del carrito (D687).
+ * La confirmación antes de registrar un uso. La usan la ficha del cliente y la tarjeta «Membresías» del carrito (D687); antes de abrirla,
+ * `viewModel.abrirCanje()`.
  *
- * hz:16b4e757:D3: se queda abierta hasta que el SERVIDOR contesta. Antes se cerraba al tocar, y si la respuesta se perdía nadie se
- * enteraba: el saldo se veía igual y se volvía a canjear.
+ * hz:16b4e757:D3: se queda abierta hasta saber cómo terminó. Antes se cerraba al tocar, y si la respuesta se perdía nadie se enteraba: el
+ * saldo se veía igual y se volvía a canjear.
  */
 @Composable
-internal fun ConfirmarCanjeDialog(
-    item: CreditBalanceItem,
-    viewModel: CustomerCreditsViewModel,
-    customerId: String,
-    onDismiss: () -> Unit,
-) {
+internal fun ConfirmarCanjeDialog(item: CreditBalanceItem, viewModel: CustomerCreditsViewModel, customerId: String, onDismiss: () -> Unit) {
     val enviando by viewModel.busyBalanceId.collectAsStateWithLifecycle()
-    val aviso by viewModel.avisoDeCanje.collectAsStateWithLifecycle()
-    // El número que se ve es el que viaja. Un Ilimitado anulado queda en 0: su cuenta sería el 99,999 que nunca se enseña (D679).
-    val cuenta = when {
-        !item.unlimited -> if (aviso.quedan == 1) " (queda 1)" else " (quedan ${aviso.quedan})"
-        aviso.quedan > 0 -> " (lleva ${item.originalQuantity - aviso.quedan})"
-        else -> ""
+    val resultado by viewModel.ultimoCanje.collectAsStateWithLifecycle()
+
+    (resultado as? ResultadoDeCanje.Repetido)?.let { ya ->
+        val contestar = { hacer: () -> Unit -> if (!viewModel.acabaDePreguntar()) hacer() }
+        AvoqadoDialog(
+            title = "¿Es otro?",
+            description = ya.texto,
+            onDismiss = { contestar(onDismiss) },
+            actionButton = {
+                Column {
+                    PrimaryButton(
+                        text = "Sí, canjear otro",
+                        onClick = { contestar { viewModel.siEsOtro(item.id, customerId, onHecho = onDismiss) } },
+                        fullWidth = true,
+                    )
+                    TextButton(onClick = { contestar(onDismiss) }, modifier = Modifier.fillMaxWidth()) { Text("No, ya quedó") }
+                }
+            },
+            content = {},
+        )
+        return
     }
+
     AvoqadoDialog(
         title = "Canjear crédito",
-        // En la duda, «Se descontará 1» contradice al aviso: ese toque no descuenta otro (visto en la D3).
-        description = if (aviso.enDuda) item.productName
-        else if (item.unlimited) "Se registrará 1 uso del Ilimitado de ${item.productName}$cuenta. Esta acción no se puede deshacer."
-        else "Se descontará 1 de ${item.productName}$cuenta. Esta acción no se puede deshacer.",
+        description = if (item.unlimited) "Se registrará 1 uso del Ilimitado de ${item.productName}. Esta acción no se puede deshacer."
+        else "Se descontará 1 de ${item.productName}. Esta acción no se puede deshacer.",
         onDismiss = { if (enviando == null) onDismiss() },
         actionButton = {
             PrimaryButton(
@@ -206,22 +212,18 @@ internal fun ConfirmarCanjeDialog(
             )
         },
         content = {
-            Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                // Mientras envía, cómo terminó el toque anterior ya se leyó: el botón gira.
-                aviso.texto?.takeIf { enviando == null }?.let {
-                    Text(
-                        text = it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (aviso.esError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                if (aviso.enDuda) {
-                    Text(
-                        text = CANJE_SIN_CONFIRMAR,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            val rechazo = (resultado as? ResultadoDeCanje.Error)?.mensaje
+            val aviso = when (resultado) {
+                ResultadoDeCanje.SinConfirmar -> CANJE_SIN_CONFIRMAR
+                ResultadoDeCanje.SinRed -> CANJE_SIN_RED
+                else -> rechazo
+            }
+            if (aviso != null) {
+                Text(
+                    text = aviso,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (rechazo != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                )
             }
         },
     )

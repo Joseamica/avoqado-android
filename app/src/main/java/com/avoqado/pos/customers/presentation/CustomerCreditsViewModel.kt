@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.ResultadoDeCanje
-import com.avoqado.pos.articles.data.model.CreditBalanceItem
 import com.avoqado.pos.articles.data.model.CreditPack
 import com.avoqado.pos.articles.data.model.CreditPurchaseBalance
 import com.avoqado.pos.customers.data.DesenlaceDeEntrega
@@ -18,7 +17,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
 
 /**
@@ -221,13 +219,29 @@ class CustomerCreditsViewModel @Inject constructor(
         }
     }
 
-    /** hz:16b4e757:D3: lo que la ventana «Canjear crédito» dice del último intento. */
-    private val _avisoDeCanje = MutableStateFlow(AvisoDeCanje())
-    val avisoDeCanje: StateFlow<AvisoDeCanje> = _avisoDeCanje.asStateFlow()
+    /** hz:16b4e757:D3: cómo terminó el último toque en la ventana «Canjear crédito». Null = recién abierta, o enviando. */
+    private val _ultimoCanje = MutableStateFlow<ResultadoDeCanje?>(null)
+    val ultimoCanje: StateFlow<ResultadoDeCanje?> = _ultimoCanje.asStateFlow()
 
-    /** Se abrió «Canjear crédito»: enseña los que quedan y, si el último canje de ese saldo sigue sin saberse, lo dice ANTES de tocar. */
-    fun abrirCanje(item: CreditBalanceItem) {
-        _avisoDeCanje.value = AvisoDeCanje(quedan = item.remainingQuantity, enDuda = articlesRepository.canjeEnDuda(item.id))
+    /** El último movimiento que la ventana ya enseñó: «Sí, canjear otro» vale para ése. */
+    private var visto: String? = null
+
+    /** 🔴 ANTES de abrir la ventana: cada una es UN canje. Sin esto, la segunda repetiría el de la primera y no descontaría nada. */
+    fun abrirCanje() {
+        articlesRepository.abrirCanje()
+        _ultimoCanje.value = null
+        visto = null
+    }
+
+    private var preguntoEn = 0L
+    internal var reloj: () -> Long = { System.nanoTime() / 1_000_000 }
+
+    /** «¿Es otro?» sale donde estaba «Canjear»: el segundo toque de un doble toque no la contesta. */
+    fun acabaDePreguntar(): Boolean = _ultimoCanje.value is ResultadoDeCanje.Repetido && reloj() - preguntoEn < DOBLE_TOQUE_MS
+
+    fun siEsOtro(balanceId: String, customerId: String, onHecho: () -> Unit) {
+        visto = (_ultimoCanje.value as? ResultadoDeCanje.Repetido)?.ultimo
+        redeem(balanceId, customerId, onHecho)
     }
 
     fun redeem(balanceId: String, customerId: String, onHecho: () -> Unit) {
@@ -235,32 +249,15 @@ class CustomerCreditsViewModel @Inject constructor(
         // registra otro uso (con un Ilimitado no se nota en la pantalla). Se marca ANTES de lanzar, como `sell`.
         if (_busyBalanceId.value != null) return
         _busyBalanceId.value = balanceId
+        _ultimoCanje.value = null
         viewModelScope.launch {
             try {
-                val visto = _avisoDeCanje.value.quedan
                 val r = articlesRepository.redeemCredit(balanceId, visto)
-                // El número nuevo viene en el rechazo: la ventana lo enseña aunque la lista no se pueda releer.
-                val cambio = (r as? ResultadoDeCanje.Error)?.quedan
-                _avisoDeCanje.value = AvisoDeCanje(
-                    quedan = cambio ?: visto,
-                    // Un «no tienes permiso» al terminar uno en duda no la resuelve: se dicen las dos cosas.
-                    enDuda = r == ResultadoDeCanje.SinConfirmar || articlesRepository.canjeEnDuda(balanceId),
-                    texto = when (r) {
-                        ResultadoDeCanje.SinRed -> CANJE_SIN_RED
-                        is ResultadoDeCanje.Error -> r.mensaje
-                        else -> null
-                    },
-                    esError = r is ResultadoDeCanje.Error,
-                )
-                // En la duda también se relee: si sí quedó, el saldo ya lo dice.
-                val pudoMoverse = r == ResultadoDeCanje.Hecho || r == ResultadoDeCanje.SinConfirmar || cambio != null
-                if (pudoMoverse && customerId == clienteActual) load(customerId)
-                if (r == ResultadoDeCanje.Hecho) {
-                    onHecho()
-                    // En el carrito el renglón sigue a la vista con el número de antes: el siguiente canje (mamá e hija) espera la
-                    // relectura, a lo más 10 s. Si no, chocaría contra el propio.
-                    withTimeoutOrNull(10_000) { cargaDelSaldo?.join() }
-                }
+                preguntoEn = reloj()
+                _ultimoCanje.value = r
+                // También en la duda y con un «no»: si se movió desde otro lado, la lista ya lo dice.
+                if (r != ResultadoDeCanje.SinRed && customerId == clienteActual) load(customerId)
+                if (r == ResultadoDeCanje.Hecho) onHecho()
             } finally {
                 _busyBalanceId.value = null
             }
@@ -268,16 +265,8 @@ class CustomerCreditsViewModel @Inject constructor(
     }
 }
 
-/**
- * hz:16b4e757:D3: lo que enseña la ventana. [quedan] = los que quedan de ese saldo, y el número que viaja con el canje: si ya son
- * otros, el SERVIDOR no descuenta nada. [enDuda] = el siguiente toque termina un canje que ya se mandó ([CANJE_SIN_CONFIRMAR]), no
- * descuenta otro. [texto] = cómo terminó el último toque; [esError] sólo para un «no» del SERVIDOR (la falta de red va en gris).
- */
-data class AvisoDeCanje(val quedan: Int = 0, val enDuda: Boolean = false, val texto: String? = null, val esError: Boolean = false)
-
-/** Vale al momento y al reabrir horas después: el toque TERMINA ese canje; el de hoy es otro y va aparte. */
-internal const val CANJE_SIN_CONFIRMAR =
-    "El último canje quedó sin confirmar. Toca «Canjear» para terminarlo: no se descuenta dos veces. Si va a usar otro, canjéalo después."
+private const val DOBLE_TOQUE_MS = 500L
+internal const val CANJE_SIN_CONFIRMAR = "No supimos si quedó. Toca «Canjear» otra vez: si ya se descontó, no se descuenta otra vez."
 internal const val CANJE_SIN_RED = "Sin conexión: para canjear necesitas internet."
 
 /**

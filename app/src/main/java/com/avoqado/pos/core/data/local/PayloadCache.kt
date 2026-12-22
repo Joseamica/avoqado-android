@@ -98,8 +98,5 @@ class PayloadCache @Inject constructor(
 
         /** D12 · tubería, ronda 1: el último puerto propio en la sucursal, para que las otras cajas lo sigan encontrando tras reiniciar la app. */
         const val TYPE_PUERTO_PROPIO = "puerto_propio"
-
-        /** hz:16b4e757:D3: un canje de crédito que se mandó y sigue sin saberse si quedó; uno por saldo (`ArticlesRepository.redeemCredit`). */
-        const val TYPE_CANJE_EN_DUDA = "canje_en_duda"
     }
 }

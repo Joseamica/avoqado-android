@@ -58,10 +58,8 @@ fun CartCreditsCard(
 
     // hz:73e6a32c:D687: la misma confirmación de la ficha. Con un Ilimitado el saldo no cambia al canjear, y un toque suelto
     // registraba usos sin que nadie lo notara. Atada al cliente: si lo cambian, la confirmación del anterior se cierra.
-    // hz:16b4e757:D3: va ANTES de los `return`: la lista puede quedar vacía al releer (último crédito, sin red) y la duda se iba con ella.
-    porCanjear?.let { item ->
-        ConfirmarCanjeDialog(item = item, viewModel = viewModel, customerId = customerId, onDismiss = { porCanjear = null })
-    }
+    // hz:16b4e757:D3: va ANTES de los `return`: al releer, la lista puede quedar vacía (último crédito, sin red) y se llevaba la ventana.
+    porCanjear?.let { item -> ConfirmarCanjeDialog(item, viewModel, customerId, onDismiss = { porCanjear = null }) }
 
     val items = balances.flatMap { compra -> compra.itemBalances.map { compra to it } }
     if (!viewModel.puedeVerSaldo) {
@@ -142,7 +140,7 @@ fun CartCreditsCard(
                                 else MaterialTheme.colorScheme.surfaceVariant,
                             )
                             .clickable(enabled = enabled) {
-                                viewModel.abrirCanje(item)
+                                viewModel.abrirCanje()
                                 porCanjear = item
                             }
                             .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.xs),

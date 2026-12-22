@@ -9,7 +9,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -71,60 +70,6 @@ class EnvioConLlaveTest {
         ahora = 11 * 60_000_000_000L
         post()
         assertNotEquals(primera, llave())
-    }
-
-    @Test fun `la duda se puede preguntar - trae el cuerpo que se mando, y vence con su llave`() = runTest {
-        assertNull(envio.enDuda(url))
-        repeat(2) { server.enqueue(corte) }
-        envio.post(url, """{"a":1}""", confirma = { true })
-        assertEquals("""{"a":1}""", envio.enDuda(url))
-        assertNull("otra dirección es otro envío", envio.enDuda("$url/y"))
-        assertNull(envio.enDuda(url.dropLast(1)))
-        ahora = 11 * 60_000_000_000L
-        assertNull(envio.enDuda(url))
-    }
-
-    @Test fun `P1 cancelar el PIN del gerente no suelta la llave de lo que quedo en duda`() = runTest {
-        val sinPermiso = """{"error":"Forbidden","message":"No tienes permiso","required":"creditPacks:redeem"}"""
-        repeat(2) { server.enqueue(corte) }
-        post()
-        // Quien repite no tiene permiso y cancela el teclado: el «no» es de ESE toque, no del envío que se perdió.
-        server.enqueue(MockResponse().setResponseCode(403).setBody(sinPermiso))
-        assertEquals(EnvioConLlave.Desenlace.Respondio(403, sinPermiso), post())
-        assertEquals("{}", envio.enDuda(url))
-        server.enqueue(MockResponse().setBody("ok"))
-        post()
-        assertEquals(1, List(4) { llave() }.toSet().size)
-    }
-
-    @Test fun `un 403 sin nada en duda si es un no, y el siguiente es otro envio`() = runTest {
-        repeat(2) { server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":"Forbidden"}""")) }
-        post()
-        assertNull(envio.enDuda(url))
-        post()
-        assertNotEquals(llave(), llave())
-    }
-
-    @Test fun `lo que quedo en duda antes de cerrar la app sale con su llave, y su edad cuenta`() = runTest {
-        envio.recordar(url, "{}", "la-de-antes", edadMs = 9 * 60_000L)
-        assertEquals("{}", envio.enDuda(url))
-        server.enqueue(MockResponse().setBody("ok"))
-        post()
-        assertEquals("la-de-antes", llave())
-
-        envio.recordar(url, "{}", "ya-vencida", edadMs = 10 * 60_000L)
-        assertNull(envio.enDuda(url))
-    }
-
-    @Test fun `la llave se da a guardar antes de tocar la red, y solo la de un envio nuevo`() = runTest {
-        val guardadas = mutableListOf<Pair<String, Int>>()
-        repeat(2) { server.enqueue(corte) }
-        repeat(2) { server.enqueue(MockResponse().setBody("ok")) }
-        // Perdida dos veces, terminada con la misma, y luego otra.
-        repeat(3) { envio.post(url, "{}", confirma = { true }, antesDeMandar = { guardadas += it to server.requestCount }) }
-        val enviadas = List(4) { llave() }
-        assertEquals(listOf(enviadas[0] to 0, enviadas[3] to 3), guardadas)
-        assertEquals(1, enviadas.take(3).toSet().size)
     }
 
     @Test fun `no conectar es que no salio, salvo que otro intento pudiera llegar`() {

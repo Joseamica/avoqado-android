@@ -25,14 +25,9 @@ import javax.net.ssl.SSLPeerUnverifiedException
  * Si la respuesta se pierde, la pregunta la contesta el SERVIDOR, nunca la tablet comparando datos (podría tomar a otra persona, o
  * la venta de otra caja). Se repite sola una vez, salvo que ya se haya esperado el plazo completo, y esa repetición nunca abre el
  * teclado del gerente: nadie la tocó, y su formulario pudo cerrarse. Si sigue en duda, [Desenlace.SinConfirmar] y la llave se queda
- * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también. Lo que deba aguantar eso se
- * guarda con `antesDeMandar` y se regresa con [recordar] (hz:16b4e757:D3).
+ * para el siguiente «Guardar» con lo mismo. Sólo en memoria: si la app muere, el formulario también.
  */
-class EnvioConLlave(
-    private val client: OkHttpClient,
-    /** Cuánto vale una llave en duda. */
-    private val vigenciaNanos: Long = VIGENCIA_NANOS,
-) {
+class EnvioConLlave(private val client: OkHttpClient) {
     sealed interface Desenlace {
         /** El SERVIDOR contestó, y eso es lo que pasó. */
         data class Respondio(val codigo: Int, val cuerpo: String) : Desenlace
@@ -55,35 +50,16 @@ class EnvioConLlave(
     /** Tope de la repetición sola: quien espera ya esperó una vez, no le cuesta otro plazo entero. */
     internal var plazoDeLaRepeticionMs = 10_000L
 
-    private fun vencio(intento: Intento) = reloj() - intento.desdeNanos >= vigenciaNanos
-
-    /** El cuerpo que se mandó a [url] y sigue sin una respuesta cierta, o null. Mandar ESE lo termina; otro cuerpo es otro envío. */
-    fun enDuda(url: String): String? =
-        abiertos.entries.firstOrNull { it.key.startsWith("$url\n") && !vencio(it.value) }?.key?.substringAfter('\n')
-
-    /** Un envío que quedó en duda antes de que se cerrara la app, hace [edadMs]. */
-    fun recordar(url: String, json: String, llave: String, edadMs: Long) {
-        abiertos.putIfAbsent("$url\n$json", Intento(llave, reloj() - TimeUnit.MILLISECONDS.toNanos(edadMs)))
-    }
-
     /**
      * @param confirma ¿este cuerpo de un 2xx es el de NUESTRA ruta? Uno cortado o ajeno (la página de un WiFi con portal) no es un «sí».
-     * @param antesDeMandar recibe la llave de un envío nuevo antes de tocar la red, para guardarla en disco.
      * @param cabeceras las de la petición (sello, PIN del gerente…). Un [SesionCambiada] se relanza: entró otra persona.
      */
-    suspend fun post(
-        url: String,
-        json: String,
-        confirma: (String) -> Boolean,
-        antesDeMandar: suspend (String) -> Unit = {},
-        cabeceras: Request.Builder.() -> Unit = {},
-    ): Desenlace {
+    suspend fun post(url: String, json: String, confirma: (String) -> Boolean, cabeceras: Request.Builder.() -> Unit = {}): Desenlace {
         val firma = "$url\n$json"
         val nuevo = Intento(UUID.randomUUID().toString(), reloj())
         // ponytail: una llave en duda vale 10 min; después, el único del SERVIDOR (teléfono, versión de la tarjeta) dice la verdad.
-        abiertos.entries.removeAll { vencio(it.value) }
+        abiertos.entries.removeAll { nuevo.desdeNanos - it.value.desdeNanos >= VIGENCIA_NANOS }
         val intento = abiertos.putIfAbsent(firma, nuevo) ?: nuevo
-        if (intento === nuevo) antesDeMandar(nuevo.llave)
         val peticion = Request.Builder().url(url).apply(cabeceras)
             .header("Idempotency-Key", intento.llave)
             .post(json.toRequestBody("application/json".toMediaType()))
@@ -113,9 +89,7 @@ class EnvioConLlave(
                     else -> false
                 }
                 if (!duda) {
-                    // Nuestro 403 también se contesta antes de mirar la llave: dice que falta permiso, no qué pasó con lo que quedó
-                    // en duda. Cancelar el PIN del gerente no la suelta (hz:16b4e757:D3).
-                    if (codigo != 403 || !pudoLlegar) abiertos.remove(firma, intento)
+                    abiertos.remove(firma, intento)
                     return Desenlace.Respondio(codigo, cuerpo)
                 }
                 pudoLlegar = true
@@ -132,9 +106,9 @@ class EnvioConLlave(
         return Desenlace.NuncaSalio
     }
 
-    companion object {
-        private const val ESPERA_MS = 1_000L
-        private const val VIGENCIA_NANOS = 10 * 60_000_000_000L
+    private companion object {
+        const val ESPERA_MS = 1_000L
+        const val VIGENCIA_NANOS = 10 * 60_000_000_000L
     }
 }
 

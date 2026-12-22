@@ -295,7 +295,6 @@ class PaqueteEnSuMaximoTest {
         val canje = CompletableDeferred<ResultadoDeCanje>()
         val repo: ArticlesRepository = mockk()
         coEvery { repo.redeemCredit("saldo-ana", any()) } coAnswers { canje.await() }
-        every { repo.canjeEnDuda("saldo-ana") } returns false
         coEvery { repo.fetchCustomerCredits("ana", false) } returns SaldoDelCliente(emptyList(), setOf("bienvenida"))
         coEvery { repo.fetchCustomerCredits("beatriz", false) } returns SaldoDelCliente(emptyList(), emptySet())
 
