@@ -29,21 +29,29 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.core.util.formatMoneyFromCents
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
+import com.avoqado.pos.payment.presentation.CobrarCuentaPorId
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.DepositStatus
 import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.displayLabel
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
@@ -63,6 +71,8 @@ fun ReservationDetailScreen(
     onCancel: () -> Unit,
     formatter: VenueDateTimeFormatter,
     viewModel: ReservationDetailViewModel = hiltViewModel(),
+    /** El cobro de la cuenta de la reserva: el mismo de «Cuentas». */
+    cobroDeLaCuenta: @Composable (orderId: String, saldoTocado: Int, onSalir: () -> Unit) -> Unit = { id, saldo, salir -> CobrarCuentaPorId(id, saldo, salir) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
@@ -84,9 +94,18 @@ fun ReservationDetailScreen(
     LaunchedEffect(state.justCompletedAction) {
         // Sin acción no se toca: al consumirla, este efecto corre otra vez y borraba la palomita recién puesta.
         val hecho = state.justCompletedAction ?: return@LaunchedEffect
-        successLabel = successCopy(hecho) to state.cuentaCancelada?.let(::cuentaCancelada)
+        successLabel = successCopy(hecho) to
+            (state.cuentaCancelada?.let(::cuentaCancelada) ?: state.cuentaSinCobrar.takeIf { hecho == ReservationAction.COMPLETE }?.let(::faltaCobrar))
         viewModel.consumeJustCompleted()
     }
+
+    // hz:97e5caff:D1: al volver a la ficha, su cuenta pudo cobrarse en «Cuentas».
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refrescar()
+        onPauseOrDispose { }
+    }
+    /** La cuenta que se está cobrando: es la del toque, aunque la ficha se actualice con el cobro abierto. */
+    var cobrando by rememberSaveable { mutableStateOf<Pair<String, Int>?>(null) }
 
     // Con la pregunta abierta, otro aparato la completó o la deshizo: ya no aplica.
     LaunchedEffect(state.canUndoCheckIn) { if (!state.canUndoCheckIn) porDeshacer = null }
@@ -137,6 +156,26 @@ fun ReservationDetailScreen(
                         // D4: quedó «Llegó» por una corrección; lo que falte, en ámbar con «Marcar resuelto».
                         r.noShowCorrection?.let { c -> UndoNoShowTexts.correctedNote(c, c.createdAt?.let { formatter.formatTime(it) }) }?.let {
                             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        state.cuentaSinCobrar?.let { cuenta ->
+                            // Discreta mientras la atienden; en ámbar si ya se completó y nadie la cobró.
+                            PendingPanel(
+                                faltaCobrar(cuenta),
+                                lines = emptyList(),
+                                color = if (r.status == ReservationStatus.COMPLETED) Warning.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                when {
+                                    cuenta.isTableOrder -> Text("Está en una mesa: cóbrala en Mesas.", style = MaterialTheme.typography.bodySmall)
+                                    else -> OutlinedButton(
+                                        onClick = { cobrando = cuenta.id to cuenta.amountDueCents },
+                                        enabled = isOnline && state.pendingAction == null && cobrando == null,
+                                        shape = RoundedCornerShape(50),
+                                    ) { Text(if (cobrando == null) TextosDeTarjetas.cobrar(cuenta.amountDueCents) else TextosDeTarjetas.CONSULTANDO) }
+                                }
+                                if (!isOnline && !cuenta.isTableOrder) {
+                                    Text(TextosDeTarjetas.COBRAR_CUENTA_SIN_RED, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
                         }
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
@@ -212,6 +251,12 @@ fun ReservationDetailScreen(
             },
         ) {}
     }
+    cobrando?.let { (id, saldo) ->
+        cobroDeLaCuenta(id, saldo) {
+            cobrando = null
+            viewModel.refrescar()
+        }
+    }
     successLabel?.let { (label, detalle) ->
         AvoqadoSuccessToast(
             message = label,
@@ -239,6 +284,7 @@ private fun successCopy(action: ReservationAction): String = when (action) {
 
 private const val DESHACER_LLEGADA = "Deshacer llegada"
 private fun cuentaCancelada(folio: String) = "Se canceló su cuenta $folio."
+internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyFromCents(cuenta.amountDueCents)} de su cuenta ${cuenta.orderNumber}."
 
 @Composable
 private fun ActionBar(

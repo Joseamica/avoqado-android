@@ -121,6 +121,27 @@ class ReservationDetailViewModelTest {
     ) }
 
     @Test
+    fun `hz97e5caff D1 al marcar la llegada se relee la ficha y ya dice cuanto falta cobrar`() = runTest(dispatcher) {
+        val cuenta = com.avoqado.pos.reservations.data.model.CuentaSinCobrar("o1", "RES-77", 35000)
+        val llego = stub(ReservationStatus.CHECKED_IN).copy(updatedAt = "2026-04-29T10:01:00.000Z")
+        val repo: ReservationRepository = mockk()
+        every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
+        coEvery { repo.fetchOne("r1") } returnsMany listOf(
+            Result.success(stub(ReservationStatus.CONFIRMED).copy(updatedAt = "2026-04-29T10:00:00.000Z")),
+            Result.success(llego.copy(unpaidOrder = cuenta)),
+        )
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(llego)
+        val vm = buildVm(repo)
+        advanceUntilIdle()
+
+        vm.runAction(ReservationAction.CHECK_IN)
+        advanceUntilIdle()
+
+        assertEquals(ReservationAction.CHECK_IN, vm.state.value.justCompletedAction)
+        assertEquals(cuenta, vm.state.value.cuentaSinCobrar)
+    }
+
+    @Test
     fun `loads reservation on init`() = runTest(dispatcher) {
         val repo: ReservationRepository = mockk()
         every { repo.changes } returns kotlinx.coroutines.flow.MutableSharedFlow<Unit>()
@@ -226,7 +247,7 @@ class ReservationDetailViewModelTest {
                 ReservationServiceLite(id = "svc-2", name = "Manicure"),
             ),
         )
-        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn)
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn.copy(updatedAt = "...1")) // el SERVIDOR lo mueve al guardar
 
         val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
         val config = PrintConfig(stations = listOf(station), defaultStationId = "st1")
@@ -263,7 +284,7 @@ class ReservationDetailViewModelTest {
             status = ReservationStatus.CHECKED_IN,
             services = listOf(ReservationServiceLite(id = "svc-1", name = "Corte de cabello")),
         )
-        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn)
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn.copy(updatedAt = "...1")) // el SERVIDOR lo mueve al guardar
 
         // Default printConfigRepository() => PrintConfig() with no stations.
         val comandaPrinter = mockk<ComandaPrinter>(relaxed = true)
@@ -520,7 +541,7 @@ class ReservationDetailViewModelTest {
             status = ReservationStatus.CHECKED_IN,
             services = listOf(ReservationServiceLite(id = "svc-1", name = "Corte de cabello")),
         )
-        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn)
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn.copy(updatedAt = "...1")) // el SERVIDOR lo mueve al guardar
 
         val printConfigRepository = mockk<PrintConfigRepository>(relaxed = true)
         coEvery { printConfigRepository.refresh(any()) } throws RuntimeException("network down")
@@ -550,7 +571,7 @@ class ReservationDetailViewModelTest {
             product = ProductLite(id = "prod-1", name = "Corte de cabello"),
             services = null,
         )
-        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn)
+        coEvery { repo.runAction("r1", ReservationAction.CHECK_IN, null) } returns Result.success(checkedIn.copy(updatedAt = "...1")) // el SERVIDOR lo mueve al guardar
 
         val station = StationInfo(id = "st1", name = "Estación 1", printerId = "pr1", active = true)
         val config = PrintConfig(stations = listOf(station), defaultStationId = "st1")

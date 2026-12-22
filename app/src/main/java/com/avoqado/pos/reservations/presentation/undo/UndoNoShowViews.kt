@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
@@ -55,9 +56,15 @@ fun SiLlegoButton(
 
 /** Caja ámbar con un título y renglones: el pendiente (franja del detalle) y lo que quedará pendiente (confirmación). */
 @Composable
-fun PendingPanel(title: String, lines: List<String>, modifier: Modifier = Modifier, action: (@Composable () -> Unit)? = null) {
+fun PendingPanel(
+    title: String,
+    lines: List<String>,
+    modifier: Modifier = Modifier,
+    color: Color = Warning.copy(alpha = 0.15f),
+    action: (@Composable () -> Unit)? = null,
+) {
     Surface(
-        color = Warning.copy(alpha = 0.15f),
+        color = color,
         shape = RoundedCornerShape(AvoqadoTheme.cornerRadius.md),
         modifier = modifier.fillMaxWidth(),
     ) {

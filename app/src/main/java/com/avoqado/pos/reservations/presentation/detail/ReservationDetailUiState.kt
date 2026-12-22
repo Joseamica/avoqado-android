@@ -1,5 +1,6 @@
 package com.avoqado.pos.reservations.presentation.detail
 
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.domain.ReservationAction
@@ -35,6 +36,10 @@ data class ReservationDetailUiState(
     /** Sin botón donde el SERVIDOR siempre diría que no: la llegada que corrigió un «No se presentó» y la visita de un pase. */
     val canUndoCheckIn: Boolean
         get() = isAllowed(ReservationAction.UNDO_CHECK_IN) && reservation?.noShowCorrection == null && reservation?.checkInMethod != "PASS"
+
+    /** hz:97e5caff:D1: desde que llega y también ya completada, hasta que se cobre. */
+    val cuentaSinCobrar: CuentaSinCobrar?
+        get() = reservation?.takeIf { it.status == ReservationStatus.CHECKED_IN || it.status == ReservationStatus.COMPLETED }?.unpaidOrder
 
     /** La franja ámbar: lo que la corrección dejó pendiente y nadie ha marcado resuelto. */
     val openPendingTexts: List<String>

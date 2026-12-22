@@ -124,6 +124,11 @@ class ReservationDetailViewModel @Inject constructor(
         }
     }
 
+    /** La ficha vuelve a verse (se cobró su cuenta aquí o en «Cuentas»): trae cómo quedó, sin quitar lo que se ve. */
+    fun refrescar() {
+        if (!_state.value.isLoading && _state.value.pendingAction == null) silentRefresh()
+    }
+
     private fun silentRefresh() {
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
@@ -211,6 +216,8 @@ class ReservationDetailViewModel @Inject constructor(
                     repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed, releida))
                 }
             }
+            // hz:97e5caff:D1: la cuenta que abrió la llegada no viene en esta respuesta; se relee para decir cuánto falta cobrar.
+            if (action == ReservationAction.CHECK_IN && r.isSuccess && !sinCuenta && !cerrado) silentRefresh()
             // La comanda de la llegada sale UNA vez, como en producción (hz:ea4f509b:D6, opción A del 8-dic: sin «Reimprimir
             // comanda», que duplicaba la estación que sí salió). Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`):
             // «Ya estaba así» y la respuesta repetida de una llave que ya imprimió en este aparato (Codex A3 #2) no sacan otra.
