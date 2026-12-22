@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.domain.PinAtado
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
@@ -24,6 +25,10 @@ import javax.inject.Inject
      * arman el VM a mano); Hilt y Guice inyectan siempre el singleton.
      */
     private val puertaDeLaCaja: com.avoqado.pos.cashdrawer.data.PuertaDelCobro? = null,
+    /** Permisos 4e-3 (hz:1c2e2347:D7): quién vende, el interruptor «PIN de gerente» y su teclado. null (pruebas viejas) = como siempre. */
+    private val roles: com.avoqado.pos.core.domain.RoleManager? = null,
+    private val tpvSettings: com.avoqado.pos.tpvsettings.data.TpvSettingsRepository? = null,
+    private val coordinador: com.avoqado.pos.core.data.network.ManagerOverrideCoordinator? = null,
 ) : ViewModel() {
     private val hojaDeLaCaja = puertaDeLaCaja?.let { com.avoqado.pos.cashdrawer.presentation.HojaDeAbrirCaja(it, viewModelScope) }
 
@@ -35,6 +40,19 @@ import javax.inject.Inject
 
     /** Cerrar la hoja o el aviso: no se creó la orden y el formulario queda como estaba. */
     fun cerrarPuertaDeLaCaja() { hojaDeLaCaja?.descartar() }
+
+    private fun pinPrendido(): Boolean = tpvSettings?.managerPinOverrideEnabled?.value == true && coordinador != null
+    /** Permisos 4e-3 (hz:1c2e2347:D7): el PIN del gerente atado a ESTA venta (su llave y su total) y a quien lo pidió, como en 4e-2. */
+    private val pin = PinAtado(
+        pinPrendido = ::pinPrendido,
+        pedirPin = { permiso, llave, contexto ->
+            val c = coordinador
+            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
+        },
+        persona = { almacen.userId },
+        generacion = { almacen.generacion },
+        enLinea = { red.isConnected.value && red.isServerReachable.value },
+    )
 
     sealed interface Estado {
         data object Editando : Estado
@@ -122,18 +140,41 @@ import javax.inject.Inject
                 }
                 return
             }
+            // Permisos 4e-3 (hz:1c2e2347:D7): el formulario y el segundo toque esperan también mientras el gerente teclea su PIN.
+            valor.value = Estado.Enviando
+            val sello = pin.sello()
             val s = previa ?: run {
                 val autor = almacen.userId
                 if (autor.isNullOrBlank()) { valor.value = Estado.Error(TextosDeTarjetas.SIN_PERMISO_VENDER); return }
                 val nombre = listOfNotNull(almacen.userFirstName, almacen.userLastName).joinToString(" ").trim()
+                val total = campos.value.sobres.sumOf { (it.montoCents ?: 0).toLong() }
+                // Con el PIN apagado sale como siempre, y el SERVIDOR dice si falta el permiso.
+                val autorizacion = when (val envio = pin.autorizar(LlavesDeTarjetas.vender(llave, total), "giftCards:sell",
+                    (roles?.canSellGiftCards ?: true) || !pinPrendido(), LlavesDeTarjetas.textoDeVender(total))) {
+                    PinAtado.Envio.SinPin -> null
+                    is PinAtado.Envio.ConPin -> envio.token
+                    PinAtado.Envio.SinRed -> {
+                        valor.value = Estado.Error(com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea.PIN_SIN_RED); return
+                    }
+                    PinAtado.Envio.NoMandar -> { valor.value = Estado.Editando; return }
+                }
+                // Mientras el gerente tecleaba pudo cambiar la sucursal o la venta: lo autorizado era para la de antes.
+                if (almacen.venueId != v || llave != llaveEnVuelo) { valor.value = Estado.Editando; return }
                 SolicitudDeTarjeta(tipo = "GIFT_CARD_SALE", llave = llave, venueId = v,
-                    creadaEn = System.currentTimeMillis(), cuerpo = campos.value.cuerpo(llave, autor, nombre),
+                    creadaEn = System.currentTimeMillis(), cuerpo = campos.value.cuerpo(llave, autor, nombre, autorizacion),
                     iniciadoPor = autor, iniciadoPorNombre = nombre).also {
                     if (!store.guardar(it)) { valor.value = Estado.Error(TextosDeTarjetas.NO_SE_PUDO_GUARDAR); return }
                 }
             }
-            valor.value = Estado.Enviando
-            when (val r = repo.vender(v, s.cuerpo)) {
+            // Una venta con PIN, nueva o guardada, sale con la sesión de quien toca o no sale.
+            val conPin = autorizacionDelCuerpo(s.cuerpo) != null
+            val r = repo.vender(v, s.cuerpo, sello.takeIf { conPin })
+            // Entró o salió alguien con la petición en camino: su respuesta no se pinta, sus PIN se tiran y la venta guardada la resuelve
+            // el recuperador.
+            if (conPin && pin.sello() != sello) { pin.olvidarTodo(); valor.value = Estado.Editando; return }
+            // Una respuesta definitiva gasta el PIN; el 429 frena antes de gastarlo y sin respuesta se queda para el siguiente toque.
+            if (r is Respuesta.Ok || r is Respuesta.Rechazo && r.fallo.http != 429) pin.olvidarTodo()
+            when (r) {
                 is Respuesta.Ok -> {
                     if (!store.anotarOrden(llave, r.valor.orderId, r.valor.orderNumber)) {
                         valor.value = Estado.Error(TextosDeTarjetas.NO_SE_PUDO_GUARDAR); return
@@ -141,6 +182,10 @@ import javax.inject.Inject
                     mostrarCuenta(v, r.valor.orderId, r.valor.sobres.map { it.status })
                 }
                 is Respuesta.Rechazo -> {
+                    // Permisos 4e-3 (hz:1c2e2347:D7): el PIN es de quien empezó la venta. Si toca otra persona no se borra: ella la retoma.
+                    if (r.fallo.code == "AUTORIZACION_NO_SIRVE" && s.iniciadoPor != almacen.userId) {
+                        valor.value = Estado.Error(TextosDeTarjetas.ventaDeOtraPersona(s.iniciadoPorNombre)); return
+                    }
                     if (r.fallo.http != 401) store.quitar(llave)
                     val texto = when {
                         r.fallo.http == 401 -> TextosDeTarjetas.SIN_RED

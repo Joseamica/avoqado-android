@@ -53,6 +53,8 @@ data class SobreEnResultado(val sobre: SobreDeLaCuenta?, val activando: Boolean,
     private var venue: String? = null
     private var usuario: String? = null
     private var llave: String? = null
+    /** Permisos 4e-3 (hz:1c2e2347:D7): el PIN con que se vendió esta cuenta; el mismo día también muestra sus códigos sin otro teclado. */
+    private var tokenDeLaVenta: String? = null
     private var reclamada = false
     private var llaveImpresionEnVuelo: String? = null
     private var generacion = 0
@@ -75,6 +77,7 @@ data class SobreEnResultado(val sobre: SobreDeLaCuenta?, val activando: Boolean,
         orden = orderId; venue = almacen.venueId; usuario = almacen.userId
         val s = venue?.let { v -> store.delNegocio(v).firstOrNull { it.llave == llave && it.orderId == orderId && it.tipo == "GIFT_CARD_SALE" } }
         this.llave = s?.llave
+        tokenDeLaVenta = s?.cuerpo?.let(::autorizacionDelCuerpo)
         reclamada = s != null && store.enVueloDeEsteProceso.add(s.llave)
         impresas.addAll(s?.impresos.orEmpty())
     }
@@ -162,13 +165,16 @@ data class SobreEnResultado(val sobre: SobreDeLaCuenta?, val activando: Boolean,
     private suspend fun revelarCuenta(key: String, g: Int): List<CodigoRevelado>? {
         cuentaFueraDeDia = false; cuentaSinPermiso = false; primeraRevelacion = false
         val v = venue ?: return null; val o = orden ?: return null
-        val r = repo.revelarCuenta(v,o,key)
+        val r = repo.revelarCuenta(v,o,key,tokenDeLaVenta)
         if (!vigente(g)) return null
         return when (r) {
             is Respuesta.Ok -> r.valor
             is Respuesta.Rechazo -> {
                 cuentaFueraDeDia = r.fallo.code == "GIFT_CARD_REVEAL_NOT_ALLOWED"
-                cuentaSinPermiso = r.fallo.http == 403 && r.fallo.code == null
+                // Permisos 4e-3 (hz:1c2e2347:D7): si ese PIN ya no sirve, el camino de siempre, y ya no se intenta con él.
+                val pinNoSirve = r.fallo.code == "AUTORIZACION_NO_SIRVE"
+                if (pinNoSirve) tokenDeLaVenta = null
+                cuentaSinPermiso = r.fallo.http == 403 && (r.fallo.code == null || pinNoSirve)
                 if (!cuentaFueraDeDia && !cuentaSinPermiso) fallo(r.fallo)
                 null
             }
@@ -186,7 +192,7 @@ data class SobreEnResultado(val sobre: SobreDeLaCuenta?, val activando: Boolean,
         }
     }
     private suspend fun revelar(s: SobreDeLaCuenta, motivo: String, key: String, g: Int): CodigoRevelado? {
-        if (primeraRevelacion) {
+        if (primeraRevelacion || tokenDeLaVenta != null) {
             val todos = revelarCuenta(key,g)
             if (todos != null) return todos.firstOrNull { it.giftCardId == s.id }.also {
                 if (it == null) avisoValor.value = "No se pudo obtener el código vigente. Intenta de nuevo."
@@ -314,7 +320,7 @@ data class SobreEnResultado(val sobre: SobreDeLaCuenta?, val activando: Boolean,
     fun cerrar() {
         // Cerrar la pantalla no acredita que haya cesado un envío suspendido.
         if (reclamada && llave != llaveImpresionEnVuelo) llave?.let {store.enVueloDeEsteProceso.remove(it)}
-        generacion++;orden=null;venue=null;usuario=null;llave=null;reclamada=false;detalle=null
+        generacion++;orden=null;venue=null;usuario=null;llave=null;tokenDeLaVenta=null;reclamada=false;detalle=null
         intentadas.clear();impresas.clear();sinLigas.clear();primeraRevelacion=true;cuentaFueraDeDia=false;cuentaSinPermiso=false
         cerrarDialogo();valor.value=emptyList();avisoValor.value=null;avisoImpresion=null;exitoValor.value=null
     }

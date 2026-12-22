@@ -199,7 +199,8 @@ import javax.inject.Singleton
                         is Respuesta.Ok -> if (store.anotarOrden(s.llave, r.valor.orderId, r.valor.orderNumber)) {
                             estado(s.llave, t, r.valor.sobres.map { it.status })
                         }
-                        is Respuesta.Rechazo -> if (vigente(t) && r.fallo.code != null) store.quitar(s.llave)
+                        // Permisos 4e-3 (hz:1c2e2347:D7): el PIN del gerente sólo le sirve a quien empezó la venta: se queda hasta que vuelva.
+                        is Respuesta.Rechazo -> if (vigente(t) && r.fallo.code != null && r.fallo.code != "AUTORIZACION_NO_SIRVE") store.quitar(s.llave)
                         Respuesta.SinRespuesta -> Unit
                     }
                 }
