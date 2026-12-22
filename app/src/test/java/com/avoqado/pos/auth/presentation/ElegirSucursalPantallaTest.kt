@@ -76,6 +76,7 @@ class ElegirSucursalPantallaTest {
             CartPanelView(
                 cartState = CartState(selectedStaffName = "Ana"),
                 onCharge = {},
+                onClearCart = {},
                 onDiscountTap = {},
                 onCustomerRemove = {},
                 sucursal = sucursal,
