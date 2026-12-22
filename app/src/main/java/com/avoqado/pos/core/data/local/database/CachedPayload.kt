@@ -64,6 +64,12 @@ interface CachedPayloadDao {
     @Query("DELETE FROM cached_payloads WHERE venue_id != :venueId AND cache_key NOT GLOB 'preparation:*' AND cache_key NOT GLOB 'preparation_capabilities:*'")
     suspend fun deleteOtherVenues(venueId: String)
 
+    @Query(PreparationCacheSql.UNRESOLVED)
+    suspend fun avancesSinResolver(): List<String>
+
+    @Query(PreparationCacheSql.PURGE_OLD)
+    suspend fun purgarPreparacionVieja(antesDe: Long, sinResolver: List<String>): Int
+
     /**
      * Borrado de UN payload. Distinto de un fallo de red: se usa cuando el server
      * dice explícitamente que ese contenido ya no le corresponde al local (p. ej.

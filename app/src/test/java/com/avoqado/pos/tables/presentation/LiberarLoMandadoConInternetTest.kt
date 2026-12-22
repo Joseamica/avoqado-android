@@ -226,4 +226,40 @@ class LiberarLoMandadoConInternetTest {
             assertTrue(tabla.keys.none { it.startsWith("preparation_page:") || it.startsWith("preparation:") })
         }
     }
+
+    @Test fun `lo guardado hace mas de 7 dias se limpia una vez por arranque, y sin estorbar`() = runBlocking {
+        admite("venue-1")
+        val pasos = CopyOnWriteArrayList<String>()
+        coEvery { dao.avancesSinResolver() } returns listOf("""{"orderId":"o9","items":[{"id":"linea-9"},{"externalId":"sync:r:8"}]}""")
+        coEvery { dao.purgarPreparacionVieja(any(), any()) } answers {
+            assertEquals(listOf("linea-9", "sync:r:8"), secondArg<List<String>>())
+            pasos += if (guardada() == null) "antes de guardar" else "después de guardar"
+            assertEquals(7.0, (System.currentTimeMillis() - firstArg<Long>()) / 86_400_000.0, 0.01)
+            throw IllegalStateException("disco ocupado")
+        }
+        assertEquals("sin red no se guardó nada nuevo", false, preparacion.guardarParaSinRed("venue-1", "o1"))
+        assertEquals(emptyList<String>(), pasos)
+        contesta = { pagina(listOf(retenido(1))) }
+        repeat(3) { assertEquals(true, preparacion.guardarParaSinRed("venue-1", "o1")) }
+        assertEquals(listOf("después de guardar"), pasos)
+    }
+
+    @Test fun `una cuenta cuyo guardado se borro por viejo se vuelve a guardar al abrirla con internet`() = runBlocking {
+        admite("venue-1")
+        contesta = { pagina(listOf(retenido(1), retenido(2))) }
+        mesa().loadCheck()
+        espera("no se guardó") { guardada() != null }
+        tabla.keys.removeIf { it.startsWith("preparation:") || it.startsWith("preparation_page:") } // lo que hace la limpieza
+
+        contesta = { throw IOException("sin red") }
+        assertTrue("borrado y sin red: no hay qué enseñar", runCatching { preparacion.page("venue-1", "o1") }.isFailure)
+        mesa().loadCheck()
+        espera("no lo intentó") { pedidas.size == 3 }
+
+        contesta = { pagina(listOf(retenido(1), retenido(2))) }
+        mesa().loadCheck()
+        espera("no se volvió a guardar") { guardada() != null }
+        contesta = { throw IOException("sin red") }
+        assertEquals(listOf("Postre 1", "Postre 2"), preparacion.page("venue-1", "o1").items.map { it.productName })
+    }
 }

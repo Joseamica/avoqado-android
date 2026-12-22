@@ -315,10 +315,23 @@ class KitchenPreparationRepository @Inject constructor(
             if (!negotiated(venueId)) return false // sin plan o sin permiso: ninguna petición
             var cursor: String? = null
             // ponytail: hasta 4 páginas (200 productos por cuenta); lo que siga se baja al abrir la hoja, como antes.
-            repeat(4) { cursor = page(venueId, orderId, cursor, enFondo = true).takeIf { it.hasMore }?.nextCursor ?: return true }
+            for (pagina in 1..4) cursor = page(venueId, orderId, cursor, enFondo = true).takeIf { it.hasMore }?.nextCursor ?: break
+            limpiarLoViejo()
             true
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { e is PreparationRequestException && e.status in 400..499 && e.status != 401 }
+    }
+
+    private var limpio = false
+    /** Una vez por arranque y sólo tras guardar con internet: lo borrado se puede volver a bajar. Si falla, sigue ahí hasta el siguiente. */
+    private suspend fun limpiarLoViejo() {
+        if (limpio) return
+        limpio = true
+        try {
+            val sinResolver = productosDe(cache.avancesSinResolver())
+            // ponytail: un SQLite viejo admite 999 valores por consulta y la lista va dos veces; con más sin resolver, no se borra nada.
+            if (sinResolver.size <= 400) cache.purgarPreparacionVieja(System.currentTimeMillis() - GUARDADO_VIEJO_MS, sinResolver)
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { }
     }
 
     suspend fun merge(venueId: String, rows: List<PreparationLine>, acceptBaseline: Boolean = true): List<PreparationLine> = mutex.withLock {
@@ -473,5 +486,15 @@ class KitchenPreparationRepository @Inject constructor(
         return updated
     }
 }
+
+/** hz:9a3fa1e1:D1: 7 días, lo mismo que dura un intent ya confirmado en la cola. */
+private const val GUARDADO_VIEJO_MS = 7L * 24 * 60 * 60 * 1_000
+
+/** Ids y renglones de los productos de esos avances ([KitchenPreparationRepository.act]). Uno ilegible lanza: sin certeza no se borra nada. */
+internal fun productosDe(avances: List<String>): List<String> = avances.flatMap { avance ->
+    Json.parseToJsonElement(avance).jsonObject.getValue("items").jsonArray.flatMap { producto ->
+        listOf("id", "externalId").mapNotNull { producto.jsonObject[it]?.jsonPrimitive?.contentOrNull }
+    }
+}.distinct()
 
 private class PreparationRequestException(val status: Int, message: String) : RuntimeException(message)
