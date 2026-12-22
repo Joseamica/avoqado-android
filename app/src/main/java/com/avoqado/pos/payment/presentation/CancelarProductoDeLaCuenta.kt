@@ -20,6 +20,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.network.ServerErrorText
+import com.avoqado.pos.core.data.network.nuncaSalio
 import com.avoqado.pos.core.domain.PlanManager
 import com.avoqado.pos.core.domain.RoleManager
 import com.avoqado.pos.core.domain.textoDePlan
@@ -77,7 +78,9 @@ internal fun porQueNoSeCancela(enLinea: Boolean, conAbono: Boolean, faltaPlan: S
 }
 
 /** El «no» del SERVIDOR en llano, o null si no se sabe si se aplicó (sin respuesta, 5xx) o si la cuenta cambió: eso se decide leyéndola. */
-private fun motivoDeNoCancelar(error: Throwable): String? {
+private fun motivoDeNoCancelar(error: Throwable, enDuda: Boolean): String? {
+    // Ésta no salió del aparato; si ya había otra en duda, la duda sigue.
+    if (nuncaSalio(error)) return TextosDeCancelarProducto.SIN_RED.takeUnless { enDuda }
     val http = error as? HttpException ?: return null
     if (http.code() !in 400..499 || http.code() in setOf(408, 425, 429)) return null
     val cuerpo = try { http.response()?.errorBody()?.string() } catch (_: Exception) { null }
@@ -149,7 +152,7 @@ class CancelarProductoViewModel @Inject constructor(
             val error = respuesta.exceptionOrNull()
             val leida = if (error == null) null else withTimeoutOrNull(TOPE_DE_LA_RELECTURA_MS) { repository.cuentaEnSegundoPlano(venue, antes.orderId) }
             // Si cambió la persona, la ventana ya se cerró y a ella no se le dice nada.
-            val sigue = _estado.compareAndSet(enviando, if (error == null) enviando.copy(hecho = true) else sinConfirmar(antes, motivoDeNoCancelar(error), leida))
+            val sigue = _estado.compareAndSet(enviando, if (error == null) enviando.copy(hecho = true) else sinConfirmar(antes, motivoDeNoCancelar(error, enDuda = antes.aviso == TextosDeCancelarProducto.EN_DUDA), leida))
             if (sigue && error == null) {
                 delay(TOPE_DE_LA_RELECTURA_MS)
                 cuentaAlDia()

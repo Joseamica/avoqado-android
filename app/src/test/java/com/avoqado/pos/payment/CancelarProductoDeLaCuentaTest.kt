@@ -194,6 +194,19 @@ class CancelarProductoDeLaCuentaTest {
         assertEquals("o1", m.cancelado.value)
     }
 
+    @Test fun `sin WiFi la peticion no salio - dice Sin conexion, y si ya habia duda la conserva`() = runTest(reloj) {
+        var veces = 0
+        contesta { Result.failure(if (veces++ == 1) IOException("se cortó") else java.net.UnknownHostException("sin red")) }
+        alReleer(null)
+        val m = vm().mandar(); advanceUntilIdle()
+        assertEquals("Sin conexión: para cancelar un producto necesitas internet", m.estado.value!!.aviso)
+        assertFalse(m.estado.value!!.terminado)
+        m.cancelar("Error de entrada"); advanceUntilIdle()
+        assertEquals(TextosDeCancelarProducto.EN_DUDA, m.estado.value!!.aviso)
+        m.cancelar("Error de entrada"); advanceUntilIdle()
+        assertEquals("la de antes sí pudo llegar", TextosDeCancelarProducto.EN_DUDA, m.estado.value!!.aviso)
+    }
+
     @Test fun `P1 el SERVIDOR colgado - a los 15 s se deja de esperar, y sin poder releer sigue en duda`() = runTest(reloj) {
         contesta { awaitCancellation() }
         coEvery { repo.cuentaEnSegundoPlano("v1", "o1") } coAnswers { awaitCancellation() }
