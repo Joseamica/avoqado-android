@@ -192,7 +192,8 @@ class MesasEnPantallaAngostaTest {
 
     /** N86, 23-dic: al tocar el 5 salía «Recibí en efectivo», bajaba las teclas y el 0 de «50» caía en el 8: quedaba $0.58. */
     private fun lasTeclasNoSeMuevenAlCobrar(letra: Float = 1f) {
-        alCobrar(letra)
+        // Con la letra grande, el aviso de arriba también crece (auditoría r3 #2).
+        alCobrar(letra, aviso = if (letra > 1f) 51.dp else 42.dp)
         val teclas = listOf("1", "5", "9", "0")
         fun lugares() = teclas.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
         val antes = lugares()
