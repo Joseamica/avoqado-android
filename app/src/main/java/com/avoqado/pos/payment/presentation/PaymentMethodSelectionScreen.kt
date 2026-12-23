@@ -429,6 +429,8 @@ fun PaymentMethodSelectionScreen(
                             TextButton(
                                 onClick = { showItemsSheet = true },
                                 modifier = Modifier.weight(1f),
+                                // Con la forma de píldora y tan poco aire, en dos renglones la esquina se comía un pedazo de la «M».
+                                shape = MaterialTheme.shapes.small,
                                 contentPadding = if (angosta) PaddingValues(horizontal = AvoqadoTheme.spacing.xs) else ButtonDefaults.TextButtonContentPadding,
                             ) {
                                 Text(pagoMixto.titulo, Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleSmall)

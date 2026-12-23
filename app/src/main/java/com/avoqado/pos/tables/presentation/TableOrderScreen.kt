@@ -2706,7 +2706,7 @@ internal fun PanelTabsRow(selected: PanelTab, onSelect: (PanelTab) -> Unit) {
                     modifier = Modifier
                         .widthIn(min = AvoqadoTheme.dimensions.touchTarget * 2) // con la letra grande crece: decía «Accione» (hz:9a3fa1e1:D4)
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(50))
+                        .clip(MaterialTheme.shapes.small) // en píldora, las orillas se comían las puntas de la rayita
                         .clickable { onSelect(tab) },
                     contentAlignment = Alignment.Center,
                 ) {
