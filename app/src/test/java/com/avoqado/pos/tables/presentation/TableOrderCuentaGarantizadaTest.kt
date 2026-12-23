@@ -805,12 +805,15 @@ class TableOrderCuentaGarantizadaTest {
 
     private fun String.componentsCount(value: String): Int = split(value).size - 1
 
-    /** Ola 8 (Codex r12 #1): «Anular» ya no libera la mesa aparte, así que esta pantalla ya no llama `clearTable` (eran diecisiete). */
-    @Test fun `las dieciseis llamadas de escritura reales llevan la barrera de generacion`() {
+    /**
+     * Ola 8 (Codex r12 #1): «Anular» ya no libera la mesa aparte, así que esta pantalla ya no llama `clearTable`. Permisos 4e-5
+     * (hz:1c2e2347:D7): entran `cargoEnLinea` y `cortesiaEnLinea`, las dos con el PIN de un gerente.
+     */
+    @Test fun `las dieciocho llamadas de escritura reales llevan la barrera de generacion`() {
         val path = "src/main/java/com/avoqado/pos/tables/presentation/TableOrderViewModel.kt"
         val source = listOf(File(path), File("app/$path")).first { it.exists() }.readText()
         assertEquals("anular ya no libera la mesa aparte", 0, Regex("repository\\.clearTable\\(").findAll(source).count())
-        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "compItem", "compWholeOrder", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
+        val names = listOf("addRound", "applyManualOrderDiscount", "applyOrderDiscount", "applyServiceCharge", "assignOrder", "cancelOrder", "cargoEnLinea", "compItem", "compWholeOrder", "cortesiaEnLinea", "mergeOrders", "moveOrder", "redeemLoyaltyPoints", "removeOrderDiscount", "removeServiceCharge", "splitOrder", "splitOrderBySeat", "updateOrderDetails")
         for (name in names) {
             val real = Regex("repository\\.$name\\(").findAll(source).count()
             val wrapped = Regex("mutar\\s*\\{\\s*repository\\.$name\\(").findAll(source).count()

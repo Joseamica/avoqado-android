@@ -226,6 +226,15 @@ class CobroDeMesaAlGirarTest {
             Regex("""(?<!fun )SigueElCobro\(""").findAll(codigo).count())
     }
 
+    @Test
+    fun `la cortesía y los cobros por servicio de la pantalla llegan al ViewModel, que es quien pide el PIN`() {
+        val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
+        for ((llamada, veces) in listOf("onCompWhole = { showWholeCortesia = true }" to 2, "viewModel.compWholeCheck(reason)" to 1,
+            "onCobrosServicio = { viewModel.loadServiceCharges(); showServiceCharges = true }" to 2, "onApply = { id -> viewModel.applyServiceCharge(id);" to 1)) {
+            assertEquals(llamada, veces, Regex.fromLiteral(llamada).findAll(codigo).count())
+        }
+    }
+
     private companion object {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
         const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"

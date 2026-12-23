@@ -66,22 +66,33 @@ class CuponDeMesaTest {
         return listOf(File(path), File("app/$path")).first { it.exists() }.readText()
     }
 
+    private fun cupon() = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7): lo que el cupón revisa antes de salir vive en `cuentaSinPendientes`, que comparte con la cortesía y el
+     * cobro por servicio con el PIN de un gerente. El cupón la corre ANTES de tocar la red y le pasa sus propios textos.
+     */
+    private fun revisionDelCupon(): String {
+        val cupon = cupon().replace(Regex("""\s+"""), " ")
+        val revisa = cupon.indexOf("if (!cuentaSinPendientes(vId, session, AvisosDePendientes(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR, " +
+            "CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@launch")
+        assertTrue("el cupón sale sin revisar la cuenta", revisa in 0 until cupon.indexOf("repository.applyOrderCoupon("))
+        return fuente("TableOrderViewModel.kt").substringAfter("private suspend fun cuentaSinPendientes(").substringBefore("\n    }\n")
+    }
+
     @Test fun `sin red o en cuenta abierta sin red - avisa antes de tocar la red con el texto de Cupones de Cobrar`() {
-        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
-        val aviso = cuerpo.indexOf("showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)")
-        assertTrue(aviso >= 0)
-        assertTrue(cuerpo.contains("!connectivityMonitor.isConnected.value || session.isProvisional"))
-        assertTrue(aviso < cuerpo.indexOf("repository.applyOrderCoupon("))
+        val cuerpo = revisionDelCupon()
+        assertTrue(cuerpo.contains("if (!connectivityMonitor.isConnected.value || session.isProvisional) { showSinRed(avisos.sinRed); return false }"))
         assertTrue(cuerpo.contains("bloqueoDeSaldo("))
     }
 
     @Test fun `Codex r1 3 - con cambios o cobros de la cuenta por subir no se adelanta a la cola`() {
-        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        val cuerpo = revisionDelCupon()
         val cola = cuerpo.indexOf("syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(session))")
         val cobros = cuerpo.indexOf("cobrosEnColaDeCobros(session)")
-        val llamada = cuerpo.indexOf("repository.applyOrderCoupon(")
-        assertTrue(cola in 0 until llamada && cobros in 0 until llamada)
-        assertTrue(cuerpo.contains("showError(CUPON_CON_CAMBIOS_POR_SUBIR)"))
+        val sigue = cuerpo.indexOf("return true")
+        assertTrue(cola in 0 until sigue && cobros in 0 until sigue)
+        assertTrue(cuerpo.contains("showError(avisos.porSubir)"))
         // si no se pudo leer la cola, tampoco se adelanta
         assertTrue(cuerpo.contains("catch (_: Exception) { null }"))
         assertTrue(cuerpo.contains("val porSubir = filas == null ||"))
@@ -97,21 +108,24 @@ class CuponDeMesaTest {
     }
 
     @Test fun `Codex r2 1 2 5 - no se adelanta a un cambio en camino ni a otro cupon, y una fila rechazada no lo frena`() {
-        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
-        assertTrue(cuerpo.contains("if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }"))
+        val cuerpo = revisionDelCupon()
+        assertTrue(cuerpo.contains("if (hayMutacionEnVuelo) { showError(avisos.porSubir); return false }"))
         assertTrue(cuerpo.contains("filas.any { it.estado != SyncIntentEntity.STATUS_REJECTED"))
-        assertTrue(cuerpo.contains("_aplicandoCupon.value = false"))
+        val cupon = cupon()
+        assertTrue(cupon.indexOf("if (_aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }") in
+            0 until cupon.indexOf("_aplicandoCupon.value = true"))
+        assertTrue(cupon.contains("_aplicandoCupon.value = false"))
     }
 
     @Test fun `Codex r3 2 3 - un efectivo rechazado frena el cupon, y se revisa otra vez lo que esta en camino justo antes de enviar`() {
-        val cuerpo = fuente("TableOrderViewModel.kt").substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
+        val cuerpo = revisionDelCupon()
         assertTrue(cuerpo.contains("it.estado != SyncIntentEntity.STATUS_REJECTED || it.tipo == SyncIntentTypes.PAY_CASH || it.requiereRevision"))
         // Codex r4 #3: con un efectivo por revisar, el aviso dice que lo resuelve un gerente (esperar no lo arregla)
-        assertTrue(cuerpo.indexOf("showError(CUPON_CON_EFECTIVO_POR_REVISAR)") in 0 until cuerpo.indexOf("repository.applyOrderCoupon("))
+        assertTrue(cuerpo.indexOf("showError(avisos.porRevisar)") in 0 until cuerpo.indexOf("return true"))
         // la última revisión antes de `mutar` es la de lo que está en camino, después de toda lectura que suspende
         val ultima = cuerpo.indexOf("if (porSubir || cobrosPorSubir || hayMutacionEnVuelo)")
         assertTrue(ultima > cuerpo.indexOf("val cobros = cobrosEnColaDeCobros(session)"))
-        assertTrue(ultima < cuerpo.indexOf("repository.applyOrderCoupon("))
+        assertEquals("de ahí a mandarlo ya no hay nada que suspenda", "return true", cuerpo.substring(ultima).substringAfter("\n").trim())
     }
 
     @Test fun `Codex r4 1 - mientras un cupon se valida no sale otro descuento de la cuenta (ni del catalogo, ni manual, ni cortesia)`() {
@@ -150,8 +164,7 @@ class CuponDeMesaTest {
         val pagar = vm.substringAfter("suspend fun preparePagar(saldoConfirmadoCents: Int? = null): Boolean {").substringBefore("\n    }\n")
         assertTrue(pagar.trimStart().startsWith("if (_aplicandoCupon.value) { showBlockedReason(CUPON_VALIDANDOSE); return false }"))
         assertTrue(pagar.contains("preparandoCobro++") && pagar.contains("preparandoCobro--"))
-        val cupon = vm.substringAfter("fun applyCoupon(").substringBefore("\n    }\n")
-        assertTrue(cupon.contains("if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(CUPON_CON_COBRO_ABIERTO); return }"))
+        assertTrue(revisionDelCupon().contains("if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(avisos.conCobro); return false }"))
         // «Dividir la cuenta» pasa por el mismo preparePagar
         assertTrue(vm.substringAfter("suspend fun preparePagar(openSplit: Boolean): Boolean {").substringBefore("\n    }\n").contains("val ok = preparePagar()"))
     }

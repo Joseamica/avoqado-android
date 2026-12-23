@@ -28,6 +28,8 @@ class LlavesDeMesaTest {
             porcentaje(10.0).importeSobre(cuenta(450.0)) to 4_500,
             porcentaje(12.5).importeSobre(cuenta(450.0)) to 5_625,
             porcentaje(8.3333).importeSobre(cuenta(450.0)) to 3_750, // 37.49985
+            porcentaje(12.5).importeSobre(cuenta(100.20)) to 1_253, // 12.525: la mitad sube
+            porcentaje(8.3333).importeSobre(cuenta(100.20)) to 835, // 8.3499666
             fijo(12.345).importeSobre(cuenta(450.0)) to 1_235, // un fijo también a centavos…
             fijo(150.0).importeSobre(cuenta(0.0)) to 15_000, // …y no mira la cuenta
             // El ejemplo de `serviceCharges.ts`: con Double, 100 − 89.95 = 10.049999999999997 y su 10 % salía 100.

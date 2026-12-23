@@ -7,7 +7,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.avoqado.pos.cashdrawer.data.codigoDeNegocio
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.sinConfirmarTrasAutorizar
 import com.avoqado.pos.core.data.local.database.AvoqadoDatabase
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
@@ -15,8 +17,10 @@ import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.domain.PinAtado
 import com.avoqado.pos.core.domain.pinAtado
+import com.avoqado.pos.onlineorders.data.OnlineOrdersRepository
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.payment.data.EfectivoDelPedido
+import com.avoqado.pos.payment.data.OrderRepository
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
@@ -216,6 +220,9 @@ internal const val PRE_CUENTA_SIN_LEER = "La cuenta todavía no se puede leer de
 
 
 private const val IMPORTE_RONDA_FUERA_DE_LIMITE = "El importe de esta ronda excede el límite de la cuenta. Ajusta la ronda antes de enviarla."
+
+/** El botón «Cortesía en la cuenta» en `botonEnCurso` (los demás van con el id de su cobro o descuento). */
+private const val CORTESIA_DE_LA_CUENTA = "cortesia-de-la-cuenta"
 
 /** hz:9520ac8a:D2 (Codex r4 #1): mientras un cupón se valida, no sale otro descuento de la misma cuenta. */
 internal const val CUPON_VALIDANDOSE = "Espera a que termine de validarse el cupón."
@@ -2464,18 +2471,107 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        viewModelScope.launch {
-            mutarCuenta(vId, session) { mutar { repository.compWholeOrder(vId, session.orderId, reason)  }}.fold(
-                onSuccess = { aplicado ->
-                    // hz:95925cb6:D2: sólo un 2xx es «de cortesía»; sin red quedó en la cola (aviso gris).
-                    avisarAplicado(aplicado, "Cuenta de cortesía — $reason")
-                    repository.refresh(vId)
-                },
-                onFailure = { e ->
-                    showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar la cortesía"), causa = e)
-                },
-            )
+        // Con otro cambio de la cuenta en camino, [unSoloEnvio] lo ignoraría callado y el motivo ya elegido se perdería: se dice.
+        if (_botonEnCurso.value.let { it != null && it != CORTESIA_DE_LA_CUENTA }) { showBlockedReason(CUENTA_SE_ACTUALIZA); return }
+        unSoloEnvio(CORTESIA_DE_LA_CUENTA) {
+            conPermisoOPin(vId, session, "orders:comp", com.avoqado.pos.core.domain.RoleManager(secureStorage).canCompOrders,
+                hecho = "Cuenta de cortesía — $reason", siNo = "No se pudo dar la cortesía",
+                pedido = { cuenta -> cuenta.version?.let { version ->
+                    val centavos = round(cuenta.total * 100).toInt()
+                    PedidoConPin(LlavesDeMesa.cortesia(cuenta.id, version, centavos), TextosDeMesaConPin.darCortesia(centavos),
+                        yaNoHaceFalta = TextosDeMesaConPin.SIN_PRODUCTOS_POR_REGALAR.takeIf { cuenta.items.all { it.isCortesia } }) { token, sello ->
+                        mutarCuenta(vId, session) { mutar { repository.cortesiaEnLinea(vId, cuenta.id, reason, version, centavos, token, sello) } }
+                    }
+                } },
+            ) {
+                mutarCuenta(vId, session) { mutar { repository.compWholeOrder(vId, session.orderId, reason)  }}.fold(
+                    onSuccess = { aplicado ->
+                        // hz:95925cb6:D2: sólo un 2xx es «de cortesía»; sin red quedó en la cola (aviso gris).
+                        avisarAplicado(aplicado, "Cuenta de cortesía — $reason")
+                        viewModelScope.launch { repository.refresh(vId) } // el plano no detiene los demás botones de la cuenta
+                    },
+                    onFailure = { e ->
+                        showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo dar la cortesía"), causa = e)
+                    },
+                )
+            }
         }
+    }
+
+    // MARK: - Con el PIN de un gerente (permisos 4e-5, hz:1c2e2347:D7)
+
+    /**
+     * Lo que autoriza un gerente, armado con UNA lectura del SERVIDOR: la [llave] de su PIN, lo que lee en el teclado y la petición con
+     * esos mismos números. [yaNoHaceFalta] = la cuenta ya está así: se dice, sin teclado.
+     */
+    private class PedidoConPin(val llave: String, val contexto: String, val yaNoHaceFalta: String? = null,
+        val enviar: suspend (token: String, sello: Long) -> Result<Unit>)
+
+    /**
+     * «Cortesía en la cuenta» y el cobro por servicio. Con el permiso, o con «PIN de gerente» apagado, corre [sinPin]: lo de siempre, con su
+     * cola. Si no, un gerente autoriza lo que dice la última lectura ([pedido]; nunca lo que está sin mandar en la pantalla) y sale SÓLO en
+     * línea. El PIN se guarda hasta que el SERVIDOR contesta: con la respuesta perdida, el mismo toque repite con el mismo y no se hace dos
+     * veces. Va dentro de [unSoloEnvio].
+     */
+    private suspend fun conPermisoOPin(vId: String, session: TableSession.Active, permiso: String, tienePermiso: Boolean,
+        hecho: String, siNo: String, pedido: (OrderDetail) -> PedidoConPin?, sinPin: suspend () -> Unit) {
+        val libre = tienePermiso || !pin.prendido()
+        val sello = pin.sello()
+        fun sigueAqui() = pin.sello() == sello && bloqueoDeSaldo(vId, session, revisarSaldo = false) == null
+        fun leido() = _check.value?.takeIf { it.id == session.orderId }?.let(pedido)
+        suspend fun nadaPendiente(): Boolean {
+            if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return false }
+            // Con red, lo que falta por subir es la apertura de la cuenta.
+            val sinRed = if (connectivityMonitor.isConnected.value) TextosDeMesaConPin.CAMBIOS_SIN_SUBIR else TextosPedidosEnLinea.PIN_SIN_RED
+            return cuentaSinPendientes(vId, session, AvisosDePendientes(sinRed, TextosDeMesaConPin.CAMBIOS_SIN_SUBIR,
+                conCobro = CUENTA_SE_ACTUALIZA, TextosDeMesaConPin.EFECTIVO_POR_REVISAR))
+        }
+
+        if (!libre) {
+            if (!nadaPendiente()) return
+            if (leido() == null) { loadCheck(); esperarLaRelectura() }
+        }
+        val visto = leido()
+        if (visto == null) { if (libre) sinPin() else showError(TextosDeMesaConPin.CUENTA_CAMBIO); return }
+        if (!libre && visto.yaNoHaceFalta != null) { showError(visto.yaNoHaceFalta); return }
+        val token = when (val envio = pin.autorizar(visto.llave, permiso, libre, visto.contexto)) {
+            is PinAtado.Envio.ConPin -> envio.token
+            PinAtado.Envio.SinPin -> { sinPin(); return }
+            PinAtado.Envio.SinRed -> { showSinRed(TextosPedidosEnLinea.PIN_SIN_RED); return }
+            PinAtado.Envio.NoMandar -> return
+        }
+
+        // Con el teclado abierto todo pudo cambiar: se revisa otra vez y la llave se arma con la última lectura. De aquí a `mutar` ya no se
+        // suspende nada.
+        if (sigueAqui() && !nadaPendiente()) return
+        if (!sigueAqui()) { pin.olvidar(visto.llave); return }
+        val ahora = leido()
+        if (ahora == null || ahora.llave != visto.llave) { pin.olvidar(visto.llave); showError(TextosDeMesaConPin.CUENTA_CAMBIO); return }
+        val error = ahora.enviar(token, sello).exceptionOrNull()
+
+        // También un 200 puede volver ya con otra persona o con otra cuenta en la pantalla: a ella no se le dice nada.
+        if (error is SesionCambiada || pin.sello() != sello) { pin.olvidarTodo(); return }
+        val aqui = sigueAqui()
+        if (error == null) {
+            pin.olvidar(visto.llave)
+            if (!aqui) return
+            showMessage(hecho)
+            viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+            return
+        }
+        // Sólo un «no» del SERVIDOR es definitivo. La red, un 401, un 429, un 5xx o lo que contesta un intermediario no dicen si entró.
+        val http = error as? retrofit2.HttpException
+        val cuerpo = http?.response()?.errorBody()?.source()?.peek()?.readUtf8() // `peek`: abajo se vuelve a leer para sacar su texto
+        if (http == null || http.code() !in 400..499 || http.code() == 401 || OrderRepository.isTransient4xx(http.code(),
+                http.response()?.errorBody()?.contentType()?.toString(), http.response()?.headers()?.get("ngrok-error-code"), cuerpo)) {
+            if (aqui) showSinRed(com.avoqado.pos.tables.domain.NO_SE_PUDO_CONFIRMAR)
+            return
+        }
+        pin.olvidar(visto.llave)
+        if (!aqui) return
+        showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(http, siNo))
+        // Lo autorizado ya no es lo que hay: `mutar` ya relee la cuenta; falta el catálogo (el dueño pudo cambiar el cobro).
+        if (http.code() == 403 && cuerpo?.let(::codigoDeNegocio) == OnlineOrdersRepository.AUTORIZACION_NO_SIRVE) loadServiceCharges()?.join()
     }
 
     /** Detalles del cheque (nombre/notas/comensales/cliente/cumplimiento). null = sin cambio. */
@@ -2574,43 +2670,13 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         val limpio = codigo.trim()
         if (limpio.isEmpty()) { showError("Escribe el código del cupón"); return }
-        bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        if (!connectivityMonitor.isConnected.value || session.isProvisional) {
-            showSinRed(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR)
-            return
-        }
-        // Codex r2 #1 y #5: ni con otro cambio de la cuenta en camino (un descuento que todavía no llega ni a la cola) ni con otro
-        // cupón validándose: el segundo se adelantaría o se mediría contra una cuenta que ya no es.
-        if (hayMutacionEnVuelo || _aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }
-        // Codex r6 #2: ni con el cobro de esta cuenta preparándose o abierto (su importe ya está fijado).
-        if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(CUPON_CON_COBRO_ABIERTO); return }
+        // Codex r2 #5: ni con otro cupón validándose: el segundo se mediría contra una cuenta que ya no es.
+        if (_aplicandoCupon.value) { showError(CUPON_CON_CAMBIOS_POR_SUBIR); return }
         _aplicandoCupon.value = true
         viewModelScope.launch {
             try {
-                // Codex r1 #3: el cupón va directo al SERVIDOR; si este aparato todavía tiene cambios o cobros de esta cuenta por subir
-                // (una ronda, un descuento, un efectivo), se adelantaría a ellos y se mediría contra una cuenta que ya no es. Espera a que suban.
-                // Codex r2 #2: una fila ya RECHAZADA no va a subir ni cambia la cuenta: no frena el cupón (la cuarentena se atiende aparte).
-                // Codex r3 #2: salvo un EFECTIVO (rechazado o por revisar): ese dinero ya se recibió y el cupón no va encima de él.
-                val filas = try {
-                    syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(session))
-                } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
-                // Codex r4 #3: un efectivo rechazado o por revisar no se arregla esperando: lo resuelve un gerente.
-                val efectivoPorRevisar = filas?.any {
-                    it.tipo == SyncIntentTypes.PAY_CASH && (it.estado == SyncIntentEntity.STATUS_REJECTED || it.requiereRevision)
-                } == true
-                val porSubir = filas == null || filas.any { it.estado != SyncIntentEntity.STATUS_REJECTED || it.tipo == SyncIntentTypes.PAY_CASH || it.requiereRevision }
-                // Codex r3 #3: las lecturas de arriba suspenden; si mientras tanto salió otro cambio de la cuenta, se vuelve a revisar
-                // justo antes de enviar (de aquí a `mutar` no hay otra suspensión).
-                val cobros = cobrosEnColaDeCobros(session)?.first
-                if (efectivoPorRevisar || cobros == EfectivoDelPedido.POR_REVISAR) {
-                    showError(CUPON_CON_EFECTIVO_POR_REVISAR)
-                    return@launch
-                }
-                val cobrosPorSubir = cobros != EfectivoDelPedido.NINGUNO
-                if (porSubir || cobrosPorSubir || hayMutacionEnVuelo) {
-                    showError(CUPON_CON_CAMBIOS_POR_SUBIR)
-                    return@launch
-                }
+                if (!cuentaSinPendientes(vId, session, AvisosDePendientes(com.avoqado.pos.pos.data.CUPON_SIN_RED_AL_VALIDAR,
+                        CUPON_CON_CAMBIOS_POR_SUBIR, CUPON_CON_COBRO_ABIERTO, CUPON_CON_EFECTIVO_POR_REVISAR))) return@launch
                 val resultado = mutarCuenta(vId, session, pasaConCupon = true) {
                     mutar { repository.applyOrderCoupon(vId, session.orderId, limpio) }
                 }
@@ -2628,6 +2694,41 @@ class TableOrderViewModel @Inject constructor(
                 _aplicandoCupon.value = false
             }
         }
+    }
+
+    /** Los avisos de [cuentaSinPendientes], con las palabras de quien pregunta. [sinRed] sale en gris: esperar la red no es un fallo. */
+    private class AvisosDePendientes(val sinRed: String, val porSubir: String, val conCobro: String, val porRevisar: String)
+
+    /**
+     * ¿Se puede mandar algo directo al SERVIDOR sin adelantarse a nada de esta cuenta? Lo preguntan el cupón y, con el PIN de un gerente, la
+     * cortesía y el cobro por servicio ([conPermisoOPin]). `false` = no, y ya lo dijo con [avisos].
+     */
+    private suspend fun cuentaSinPendientes(vId: String, session: TableSession.Active, avisos: AvisosDePendientes): Boolean {
+        bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return false }
+        if (!connectivityMonitor.isConnected.value || session.isProvisional) { showSinRed(avisos.sinRed); return false }
+        // Codex r2 #1: ni con otro cambio de la cuenta en camino (un descuento que todavía no llega ni a la cola).
+        if (hayMutacionEnVuelo) { showError(avisos.porSubir); return false }
+        // Codex r6 #2: ni con el cobro de esta cuenta preparándose o abierto (su importe ya está fijado).
+        if (preparandoCobro > 0 || cobroDeLaMesa.abierto) { showError(avisos.conCobro); return false }
+        // Codex r1 #3: va directo al SERVIDOR; si este aparato todavía tiene cambios o cobros de esta cuenta por subir (una ronda, un
+        // descuento, un efectivo), se adelantaría a ellos y se mediría contra una cuenta que ya no es. Espera a que suban.
+        // Codex r2 #2: una fila ya RECHAZADA no va a subir ni cambia la cuenta: no lo frena (la cuarentena se atiende aparte).
+        // Codex r3 #2: salvo un EFECTIVO (rechazado o por revisar): ese dinero ya se recibió y no se le cambia la cuenta encima.
+        val filas = try {
+            syncOutbox.filasSinResolverDeLaOrden(vId, idsEnLaCola(session))
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { null }
+        // Codex r4 #3: un efectivo rechazado o por revisar no se arregla esperando: lo resuelve un gerente.
+        val efectivoPorRevisar = filas?.any {
+            it.tipo == SyncIntentTypes.PAY_CASH && (it.estado == SyncIntentEntity.STATUS_REJECTED || it.requiereRevision)
+        } == true
+        val porSubir = filas == null || filas.any { it.estado != SyncIntentEntity.STATUS_REJECTED || it.tipo == SyncIntentTypes.PAY_CASH || it.requiereRevision }
+        // Codex r3 #3: las lecturas de arriba suspenden; si mientras tanto salió otro cambio de la cuenta, se vuelve a revisar
+        // justo antes de enviar (de aquí a `mutar` no hay otra suspensión).
+        val cobros = cobrosEnColaDeCobros(session)?.first
+        if (efectivoPorRevisar || cobros == EfectivoDelPedido.POR_REVISAR) { showError(avisos.porRevisar); return false }
+        val cobrosPorSubir = cobros != EfectivoDelPedido.NINGUNO
+        if (porSubir || cobrosPorSubir || hayMutacionEnVuelo) { showError(avisos.porSubir); return false }
+        return true
     }
 
     /** Codex r2 #5: mientras el cupón se valida, «Descuentos» dice «Validando cupón…» y no deja mandar otro. */
@@ -2787,9 +2888,9 @@ class TableOrderViewModel @Inject constructor(
     private val _serviceCharges = MutableStateFlow<List<com.avoqado.pos.tables.data.ServiceChargeOption>>(emptyList())
     val serviceCharges: StateFlow<List<com.avoqado.pos.tables.data.ServiceChargeOption>> = _serviceCharges.asStateFlow()
 
-    fun loadServiceCharges() {
-        val vId = venueId ?: return
-        viewModelScope.launch {
+    fun loadServiceCharges(): Job? {
+        val vId = venueId ?: return null
+        return viewModelScope.launch {
             repository.getServiceCharges(vId).onSuccess { _serviceCharges.value = it }
         }
     }
@@ -2812,12 +2913,16 @@ class TableOrderViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 cambio()
-                kotlinx.coroutines.yield() // deja arrancar la relectura que pidió `mutar`
-                _isLoadingCheck.first { !it }
+                esperarLaRelectura()
             } finally {
                 _botonEnCurso.value = null
             }
         }
+    }
+
+    private suspend fun esperarLaRelectura() {
+        kotlinx.coroutines.yield() // deja arrancar la relectura que pidió `mutar`
+        _isLoadingCheck.first { !it }
     }
 
     /** Aplica un cobro por servicio: SUMA al total del cheque. */
@@ -2826,13 +2931,23 @@ class TableOrderViewModel @Inject constructor(
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
         unSoloEnvio(serviceChargeId) {
-            mutarCuenta(vId, session) { mutar { repository.applyServiceCharge(vId, session.orderId, serviceChargeId)  }}.fold(
-                onSuccess = { aplicado ->
-                    avisarAplicado(aplicado, "Cobro por servicio aplicado")
-                    viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
-                },
-                onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cobro"), causa = e) },
-            )
+            conPermisoOPin(vId, session, "orders:update", com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge,
+                hecho = "Cobro por servicio aplicado", siNo = "No se pudo aplicar el cobro",
+                pedido = { cuenta -> _serviceCharges.value.firstOrNull { it.id == serviceChargeId }?.let { cargo ->
+                    val centavos = cargo.importeSobre(cuenta)
+                    PedidoConPin(LlavesDeMesa.cargo(cuenta.id, serviceChargeId, centavos), TextosDeMesaConPin.ponerCargo(cargo, centavos)) { token, sello ->
+                        mutarCuenta(vId, session) { mutar { repository.cargoEnLinea(vId, cuenta.id, serviceChargeId, centavos, token, sello) } }
+                    }
+                } },
+            ) {
+                mutarCuenta(vId, session) { mutar { repository.applyServiceCharge(vId, session.orderId, serviceChargeId)  }}.fold(
+                    onSuccess = { aplicado ->
+                        avisarAplicado(aplicado, "Cobro por servicio aplicado")
+                        viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+                    },
+                    onFailure = { e -> showError(com.avoqado.pos.core.data.network.ServerErrorText.humanize(e, "No se pudo aplicar el cobro"), causa = e) },
+                )
+            }
         }
     }
 
