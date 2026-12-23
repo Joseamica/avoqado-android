@@ -12,7 +12,9 @@
   «+ Abrir cuenta» y «Acciones» bajan a otro renglón para que «Mesas» no salga cortado, y «Acciones» ya no dice «Accione». Al cobrar, la mesa
   («Mesa M10 · Cuenta») se lee en un renglón con su flecha: salía en tres, y con la letra grande, una letra por renglón; ahí «Volver a Mesas»
   es sólo la flecha. Al teclear cuánto paga cada quien, las teclas ya no se mueven: con la primera cifra salía «Recibí en efectivo», las
-  bajaba, y en un teléfono la segunda cifra caía en otra tecla ($0.58 en vez de $0.50); en la tableta cortaba la última fila. Dentro de la
+  bajaba, y en un teléfono la segunda cifra caía en otra tecla ($0.58 en vez de $0.50); en la tableta cortaba la última fila. En un
+  teléfono el importe ya no se parte junto a «Recibí en efectivo» («$1,240.0» y un «0» abajo), y mientras se ve esa casilla no sale
+  «Quedarían $X por pagar» (abajo sigue «Por pagar»). Al seleccionar mesas con la letra grande, «Cancelar» salía en cuatro renglones. Dentro de la
   mesa, «Productos», «Combos y paquetes»
   y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la cuenta, siempre con el elegido a la vista; un toque en un
   hueco de la cuenta ya no llega al menú que está debajo; y en «Acciones» los botones largos («Volver a imprimir comanda») se leen completos,
@@ -21,7 +23,9 @@
   barra del sistema, que ya va escondida), y en un celular la cámara ya no tapa lo de hasta arriba.
   La tableta y WINDOWS se quedan como estaban, menos esto: «Ver cheque», «Seleccionar cheques» y «Un cheque por asiento» dicen «cuenta»;
   «Servicio y entregas» dice cuántos productos hay (un platillo que va a dos estaciones es uno), con un párrafo menos; y «atrás» cierra
-  «Agregar cliente» y «Escanear» de una mesa en vez de sacarte de ella. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+  «Agregar cliente» y «Escanear» de una mesa en vez de sacarte de ella, y un toque en un hueco de esas dos ya no llega a lo que está debajo
+  (agregaba un producto sin verlo). En una tableta de unos 600 dp de alto las teclas de cobro miden unos 9 dp menos, para que quepan las
+  cuatro filas, y cada botón de «Acciones» unos 3 dp más. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Los botones de una cita ya no salen en blanco en un teléfono o una terminal (ANDROID y WINDOWS, tarjeta hz:b7281909:D1).** Abajo de la
   ficha había siete botones apretados en una sola fila: en una pantalla angosta quedaban como círculos sin texto. Ahora cada uno mide lo que
   su texto y, si no caben, bajan de renglón; y salen sólo los que se pueden usar en ese momento (una cita ya confirmada no enseña «Confirmar»

@@ -1204,7 +1204,8 @@ fun TableOrderScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black),
+                .background(Color.Black)
+                .pointerInput(Unit) { detectTapGestures { } }, // un toque en lo negro llegaba al producto o al botón de abajo
         ) {
             com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView(
                 // Si la pistola ya cerró el recuadro, lo que la cámara traía en camino no agrega (Codex d2 #3).
@@ -1642,7 +1643,8 @@ fun TableOrderScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.surface),
+                .background(MaterialTheme.colorScheme.surface)
+                .pointerInput(Unit) { detectTapGestures { } },
         ) {
             com.avoqado.pos.customers.presentation.CustomersView(
                 viewModel = customersViewModel,

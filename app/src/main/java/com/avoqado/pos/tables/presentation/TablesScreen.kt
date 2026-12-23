@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -828,7 +829,7 @@ private fun LoteEnCurso(texto: String) {
  * dos, y eso no se adivina viendo un botón apagado.
  */
 @Composable
-private fun BulkActionBar(
+internal fun BulkActionBar(
     selectedCount: Int,
     /** hz:95925cb6:D16: false mientras corre un lote. */
     enabled: Boolean,
@@ -870,11 +871,14 @@ private fun BulkAction(
         destructive -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurface
     }
+    // En 360 dp y con la letra grande, las cinco no caben con 12 dp a cada lado: a «Cancelar» le quedaban dos letras por renglón (hz:9a3fa1e1:D4).
+    val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+            .widthIn(min = AvoqadoTheme.dimensions.touchTarget)
+            .padding(horizontal = if (angosta) AvoqadoTheme.spacing.xxs else AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(AvoqadoTheme.dimensions.iconLarge))

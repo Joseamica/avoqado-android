@@ -20,13 +20,16 @@ import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.payment.data.model.PaymentContext
@@ -145,18 +148,23 @@ class MesasEnPantallaAngostaTest {
     }
 
     /** N86, 23-dic: al cobrar, «Mesa M10 · Cuenta» salía en tres renglones y sin su flecha; con la letra grande, una letra por renglón. */
-    private fun alCobrar(letra: Float = 1f) = compose.setContent {
+    private fun alCobrar(
+        letra: Float = 1f,
+        totalCents: Int = 94_000,
+        aviso: Dp = 42.dp, // el aviso de arriba, en dos renglones: lo más apretado que se vio
+        conTerminal: Boolean = false,
+    ) = compose.setContent {
         CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, letra)) {
             AvoqadoTheme {
-                Box(Modifier.padding(top = 42.dp)) { // el aviso de arriba, en dos renglones: lo más apretado que se vio
+                Box(Modifier.padding(top = aviso)) {
                     PaymentMethodSelectionScreen(
-                        paymentContext = PaymentContext(subtotalCents = 94_000),
+                        paymentContext = PaymentContext(subtotalCents = totalCents),
                         onMethodSelected = {},
                         onCancel = {},
                         onSplitImporte = {},
-                        terminalsUnavailable = true,
+                        terminalsUnavailable = !conTerminal,
                         pagoMixto = PagoMixtoVisible(
-                            EstadoDeLaCuenta(94_000, 0, 94_000, 0, false, emptyList()), "mesa", "Mesa M10 · Cuenta", null, emptyMap(), {},
+                            EstadoDeLaCuenta(totalCents, 0, totalCents, 0, false, emptyList()), "mesa", "Mesa M10 · Cuenta", null, emptyMap(), {},
                             {}, { _, _ -> }, { _, _ -> }, {}, false, null,
                             preparacion = PreparacionDeMesa(),
                         ),
@@ -201,7 +209,8 @@ class MesasEnPantallaAngostaTest {
     private fun laUltimaFilaSeVeEntera() {
         val entera = compose.onNodeWithText("0").getUnclippedBoundsInRoot()
         val visible = compose.onNodeWithText("0").getBoundsInRoot()
-        assertEquals((entera.bottom - entera.top).value, (visible.bottom - visible.top).value, 0.5f)
+        val medidas = listOf("Monto de este pago", "1", "4", "7", "0").map { t -> t to compose.onNodeWithText(t).getUnclippedBoundsInRoot() }
+        assertEquals("La última fila de teclas sale cortada: $visible $medidas", (entera.bottom - entera.top).value, (visible.bottom - visible.top).value, 0.5f)
     }
 
     @Test
@@ -211,7 +220,59 @@ class MesasEnPantallaAngostaTest {
     }
 
     @Test
-    fun `al cobrar en un telefono con la letra grande, la primera cifra no mueve las teclas`() = lasTeclasNoSeMuevenAlCobrar(letra = 1.3f)
+    fun `al cobrar en un telefono con la letra grande, la primera cifra no mueve las teclas y caben las cuatro filas`() {
+        lasTeclasNoSeMuevenAlCobrar(letra = 1.3f)
+        laUltimaFilaSeVeEntera()
+    }
+
+    /**
+     * Auditoría r2 #1: sin avisos arriba y con la terminal conectada sobra alto, y «Recibí en efectivo» se ponía junto al importe: le dejaba
+     * 136 dp a «$1,240.00», que se partía, y al escribir lo recibido las teclas bajaban.
+     */
+    private fun sinAvisosElImporteCabeYLasTeclasNoSeMueven(letra: Float) {
+        alCobrar(letra, totalCents = 124_000, aviso = 0.dp, conTerminal = true)
+        val teclas = listOf("1", "5", "9", "0")
+        fun lugares() = teclas.map { compose.onNodeWithText(it).getUnclippedBoundsInRoot() }
+        fun elImporteCabe() = compose.onAllNodesWithText("\$1,240.00", useUnmergedTree = true).fetchSemanticsNodes().forEach { nodo ->
+            val medidas = mutableListOf<TextLayoutResult>()
+            nodo.config[SemanticsActions.GetTextLayoutResult].action!!(medidas)
+            assertEquals("el importe se parte", 1, medidas.single().lineCount)
+        }
+        val antes = lugares()
+        compose.onNodeWithText("Todo lo que falta").performClick()
+        elImporteCabe()
+        assertEquals(antes, lugares())
+        compose.onNodeWithTag("CasillaRecibi").performClick()
+        listOf("1", "5", "0", "0", "0", "0").forEach { tecla ->
+            compose.onNodeWithText(tecla).performClick()
+            assertEquals("las teclas se movieron", antes, lugares())
+            elImporteCabe()
+        }
+        compose.onNodeWithText("\$260.00", useUnmergedTree = true).assertIsDisplayed()
+        laUltimaFilaSeVeEntera()
+    }
+
+    @Test
+    fun `al cobrar sin avisos arriba, un importe de mil o mas cabe y las teclas no se mueven`() = sinAvisosElImporteCabeYLasTeclasNoSeMueven(1f)
+
+    @Test
+    fun `al cobrar sin avisos arriba y con la letra grande, el importe cabe y las teclas no se mueven`() =
+        sinAvisosElImporteCabeYLasTeclasNoSeMueven(1.3f)
+
+    /** Auditoría r2 #3: a «Cancelar» le quedaban 23 dp y salía en cuatro renglones. */
+    @Test
+    fun `al seleccionar mesas con la letra grande, las cinco acciones se leen completas`() {
+        compose.setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, 1.3f)) {
+                AvoqadoTheme {
+                    Box(Modifier.padding(horizontal = AvoqadoTheme.spacing.lg)) {
+                        BulkActionBar(selectedCount = 2, enabled = true, onUnir = {}, onMover = {}, onAsignar = {}, onAnular = {}, onCortesia = {})
+                    }
+                }
+            }
+        }
+        listOf("Unir", "Mover", "Asignar", "Cortesía", "Cancelar").forEach(::enUnRenglonCompleto)
+    }
 
     /** En la tableta bajaban menos y se cortaba la última fila. */
     @Test

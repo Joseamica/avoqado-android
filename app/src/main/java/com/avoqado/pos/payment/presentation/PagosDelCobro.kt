@@ -52,6 +52,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -723,7 +724,9 @@ internal fun EditorDeMontoMixto(
 ) {
     val espacio = AvoqadoTheme.spacing
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val compacto = maxHeight < if (prepararEnLista) 360.dp else 340.dp
+        // En un teléfono también por ancho: junto al importe, «Recibí en efectivo» le dejaba 136 dp y «$1,240.00» se partía (hz:9a3fa1e1:D4).
+        // El editor mide 328 dp ahí y 398 o más en cualquier tableta.
+        val compacto = maxHeight < (if (prepararEnLista) 360.dp else 340.dp) || (prepararEnLista && maxWidth < 390.dp)
         // El hueco de «Recibí en efectivo» se aparta desde antes de que salga. Si entrara al poner la primera cifra, bajaría las teclas y la
         // segunda caería en otra: en un teléfono, teclear 50 escribía 58 (hz:9a3fa1e1:D4).
         val huecoDeRecibido = when {
@@ -732,9 +735,12 @@ internal fun EditorDeMontoMixto(
             else -> 76.dp
         }
         // Lo que no son teclas, con sus huecos de 4: el renglón de arriba, el monto o la instrucción, y lo apartado.
-        val altoDelMonto = if (compacto) 64.dp + maxOf(16.dp, huecoDeRecibido) else 91.dp + maxOf(41.dp, huecoDeRecibido)
+        // Con la letra grande, «Monto de este pago» pide dos renglones y ese renglón crece: a la última fila le faltaban 9 dp.
+        val dosRenglones = with(LocalDensity.current) { MaterialTheme.typography.titleSmall.lineHeight.toDp() } * 2
+        val altoDelMonto =
+            if (compacto) 20.dp + maxOf(44.dp, dosRenglones) + maxOf(16.dp, huecoDeRecibido) else 91.dp + maxOf(41.dp, huecoDeRecibido)
         // En dp enteros: con fracción, cada tecla se redondea para arriba y a la última fila le cortaba la orilla.
-        val altoTecla = ((maxHeight - altoDelMonto).value.toInt() / 4).dp.coerceIn(if (compacto) 44.dp else 48.dp, 112.dp)
+        val altoTecla = ((maxHeight - altoDelMonto).value.toInt() / 4).dp.coerceIn(if (compacto) 40.dp else 48.dp, 112.dp)
         val valor: @Composable () -> Unit = {
             Box(contentAlignment = Alignment.Center) {
                 val estiloMonto = if (compacto) MaterialTheme.typography.headlineMedium else MaterialTheme.typography.displayLarge

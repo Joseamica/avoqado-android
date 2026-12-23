@@ -407,7 +407,7 @@ fun PaymentMethodSelectionScreen(
                 cabeceraGlobal = { mostrarCuenta ->
                     // hz:9a3fa1e1:D4: en un teléfono, con el texto de los dos botones «Mesa M10 · Cuenta» salía en tres renglones y sin su flecha;
                     // con la letra grande, una letra por renglón. Ahí «Volver a Mesas» es sólo la flecha.
-                    val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
+                    val angosta = mostrarCuenta && AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
                     if (mostrarCuenta || !registrando) Row(
                         Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = AvoqadoTheme.spacing.lg),
                         verticalAlignment = Alignment.CenterVertically,
