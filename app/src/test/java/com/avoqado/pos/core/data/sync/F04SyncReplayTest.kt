@@ -136,8 +136,8 @@ class F04SyncReplayTest {
         coEvery { cached.get("preparation_capabilities:v1") } returns com.avoqado.pos.core.data.local.database.CachedPayloadEntity(
             "preparation_capabilities:v1", "v1", """{"version":1,"enabled":true,"replayLaneVersion":1}""", 1)
         val heldSale = row.copy(id = "held-sale", type = "PAY_CASH", status = "HELD", seq = 0)
-        coEvery { dao.pendingFifoLane("v1", false, any()) } returns listOf(heldSale)
-        coEvery { dao.pendingFifoLane("v1", true, any()) } answers { if (row.status == "PENDING") listOf(row) else emptyList() }
+        coEvery { dao.pendingFifoLane("v1", false, any(), any()) } returns listOf(heldSale)
+        coEvery { dao.pendingFifoLane("v1", true, any(), any()) } answers { if (row.status == "PENDING") listOf(row) else emptyList() }
         coEvery { dao.resolveStaleSequence("cash", "v1", 1, 99, any(), any(), any()) } answers {
             events += "commit"; row = row.copy(status = "REJECTED"); Unit
         }
