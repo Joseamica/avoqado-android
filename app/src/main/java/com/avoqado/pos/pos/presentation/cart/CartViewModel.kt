@@ -2645,6 +2645,8 @@ class CartViewModel @Inject constructor(
     /** El SERVIDOR está quitando (o regresando) algo de un vale: los botones de la ventana y «Cobrar» se apagan. */
     val cambiandoVales: StateFlow<Boolean> = _cambiandoVales.asStateFlow()
 
+    private var cambiosEnCurso: List<CambioDeVale> = emptyList()
+
     private val _deshacerVales = MutableStateFlow<DeshacerVales?>(null)
     /** La franja «Quitaste … · Deshacer»: se va con el siguiente cambio de la cuenta. */
     val deshacerVales: StateFlow<DeshacerVales?> by lazy {
@@ -2667,9 +2669,13 @@ class CartViewModel @Inject constructor(
      * [regresando]: es «Deshacer» de ese texto; no ofrece otro «Deshacer», y si no se pudo, la franja se queda con lo que falta.
      */
     fun cambiarVales(cambios: List<CambioDeVale>, regresando: String? = null, alTerminar: () -> Unit = {}) {
-        if (cambios.isEmpty() || cobroLoImpide() || detenerPorPagarDespues() ||
-            !_cambiandoVales.compareAndSet(expect = false, update = true)
-        ) return alTerminar()
+        if (cambios.isEmpty() || cobroLoImpide() || detenerPorPagarDespues()) return alTerminar()
+        if (!_cambiandoVales.compareAndSet(expect = false, update = true)) {
+            // El doble toque de lo mismo ya va en camino; otra cosa no se hizo y se dice (auditoría r1 N1).
+            if (cambios != cambiosEnCurso) _avisoDeVales.value = CAMBIO_DE_VALES_EN_CURSO
+            return alTerminar()
+        }
+        cambiosEnCurso = cambios
         val venta = _cartState.value.identidadDeVenta
         _deshacerVales.value = null
         // D9 (Codex r3 #6): mientras el servidor quita el vale, el cobro no se abre (la misma espera que la pistola).
@@ -2713,17 +2719,14 @@ class CartViewModel @Inject constructor(
     private suspend fun pedirCambioDeVale(cambio: CambioDeVale, venta: String): String? {
         val sesion = areaTicketRepository.session
         val apartado = sesion.current()
-        if (cambio is CambioDeVale.TraerVale) {
-            return when (val leido = resolveScannedBarcode(cambio.codigo)) {
+        val valeId = when (cambio) {
+            is CambioDeVale.Piezas -> cambio.valeId
+            is CambioDeVale.QuitarVale -> cambio.valeId
+            is CambioDeVale.TraerVale -> return when (val leido = resolveScannedBarcode(cambio.codigo)) {
                 is ScannedBarcodeResult.AreaTicketsAdded -> null
                 is ScannedBarcodeResult.Error -> leido.message
                 else -> VALE_SIN_REGRESAR
             }
-        }
-        val valeId = when (cambio) {
-            is CambioDeVale.Piezas -> cambio.valeId
-            is CambioDeVale.QuitarVale -> cambio.valeId
-            is CambioDeVale.TraerVale -> return VALE_SIN_REGRESAR
         }
         if (apartado == null) {
             quitarValeDelCarrito(valeId)
@@ -2738,10 +2741,12 @@ class CartViewModel @Inject constructor(
         Log.e("🎟️", "No se pudo cambiar el vale: ${error.message}")
         return when ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code) {
             com.avoqado.pos.areatickets.data.COBRO_YA_EMPEZO -> soltarCobroQueYaEmpezo(apartado.id)
-            // Lo quitaron por otro lado: se relee para que la cuenta diga lo mismo que el servidor.
-            com.avoqado.pos.areatickets.data.VALE_FUERA_DE_LA_VENTA -> {
-                runCatching { areaTicketRepository.refresh() }.getOrNull()?.let { replaceAreaTicketLines(it, venta) }
-                error.message
+            // Ya no está en esta venta, o ya lo tiene otra caja: se relee para que la cuenta diga lo mismo que el servidor. Se pinta la
+            // copia del aparato, que nunca retrocede: un latido pudo traer algo más nuevo que esta relectura (auditoría r1 N2 y N3).
+            com.avoqado.pos.areatickets.data.VALE_FUERA_DE_LA_VENTA, com.avoqado.pos.areatickets.data.VALE_EN_OTRA_VENTA -> {
+                runCatching { areaTicketRepository.refresh() }
+                sesion.current()?.let { replaceAreaTicketLines(it, venta) }
+                VALE_YA_NO_ESTA
             }
             else -> error.message
         } ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR

@@ -67,6 +67,7 @@ internal const val VALES_CAMBIARON = "CHECKOUT_TICKETS_CHANGED"
 internal const val SESION_VENCIDA = "CHECKOUT_SESSION_STALE"
 internal const val COBRO_YA_EMPEZO = "CHECKOUT_SESSION_FROZEN"
 internal const val VALE_FUERA_DE_LA_VENTA = "AREA_TICKET_NOT_IN_CHECKOUT"
+internal const val VALE_EN_OTRA_VENTA = "AREA_TICKET_ALREADY_CLAIMED"
 internal const val SIN_CONEXION = "AREA_TICKETS_REQUIRE_CONNECTION"
 
 /** hz:310453f8:D2: no afirma que siga ni que se haya quitado; si sí se quitó, la caja se pone al día sola antes de cobrar. */

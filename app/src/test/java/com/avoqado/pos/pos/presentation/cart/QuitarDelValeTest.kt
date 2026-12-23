@@ -132,6 +132,7 @@ class QuitarDelValeTest {
         quitar(); quitar()
         runCurrent()
 
+        assertNull("el doble toque no regaña", vm.avisoDeVales.value)
         assertTrue(vm.cambiandoVales.value)
         assertTrue("el cobro no se abre", vm.hayConsultasDeCodigo)
         assertEquals("el segundo toque no espera nada", 1, terminados)
@@ -140,6 +141,25 @@ class QuitarDelValeTest {
         advanceUntilIdle()
         assertFalse(vm.cambiandoVales.value)
         assertEquals(2, terminados)
+        coVerify(exactly = 1) { api.setAreaTicketLineQuantity(any(), any(), any(), any(), any()) }
+    }
+
+    /** Auditoría r1 N1: «Cancelar productos» se cerraba como si todo se hubiera quitado. */
+    @Test
+    fun `otro cambio mientras contesta el SERVIDOR no se hace y lo dice`() = runTest {
+        val vm = caja()
+        val respuesta = CompletableDeferred<Unit>()
+        coEvery { api.setAreaTicketLineQuantity(any(), any(), any(), any(), any()) } coAnswers {
+            respuesta.await(); servidor.piezas(arg(2), arg(3), 0)
+        }
+        vm.cambiarVales(listOf(vm.renglon("Jamón").quedarCon(0)))
+        runCurrent()
+        vm.quitarMarcados(setOf(vm.renglon("Queso").itemId))
+        assertEquals(CAMBIO_DE_VALES_EN_CURSO, vm.avisoDeVales.value)
+
+        respuesta.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("Bolillo" to 7_000, "Queso" to 5_000), vm.cuenta())
         coVerify(exactly = 1) { api.setAreaTicketLineQuantity(any(), any(), any(), any(), any()) }
     }
 
@@ -187,7 +207,8 @@ class QuitarDelValeTest {
         advanceUntilIdle()
 
         assertEquals(listOf("Bolillo" to 7_000, "Queso" to 5_000), vm.cuenta())
-        assertEquals("Quitaste 3 productos", vm.deshacerVales.value?.texto)
+        // Los suyos: «Bolsa» también se quitó, pero «Deshacer» sólo regresa lo de los vales.
+        assertEquals("Quitaste 3 productos de vales", vm.deshacerVales.value?.texto)
         // Los dos del segundo vale: una sola llamada, por el vale completo.
         coVerify(exactly = 1) { api.setAreaTicketLineQuantity(any(), any(), any(), any(), any()) }
         coVerify(exactly = 1) { api.removeAreaTicketFromCheckout(any(), any(), "v2", any()) }
@@ -306,6 +327,40 @@ class QuitarDelValeTest {
         advanceUntilIdle()
 
         assertEquals(VALE_YA_NO_ESTA, vm.avisoDeVales.value)
+        assertEquals(listOf("Concha" to 1_200), vm.cuenta())
+    }
+
+    /** Auditoría r1 N2: se soltó sin que llegara la respuesta y otra caja ya lo escaneó. */
+    @Test
+    fun `el vale ya lo tiene otra caja - se relee, sale de la cuenta y lo dice`() = runTest {
+        servidor.vales["v2"] = listOf(Renglon("concha", "Concha", 1, 1, 1_200))
+        val vm = caja()
+        coEvery { api.removeAreaTicketFromCheckout(any(), any(), any(), any()) } throws
+            rechazo("AREA_TICKET_ALREADY_CLAIMED", "Ese vale no pertenece a esta sesión.")
+        coEvery { api.getAreaTicketCheckout(VENUE, "S") } coAnswers { servidor.quitar("v1") }
+
+        vm.quitarPorElCajero(vm.renglon("Queso").itemId)
+        advanceUntilIdle()
+
+        assertEquals(VALE_YA_NO_ESTA, vm.avisoDeVales.value)
+        assertEquals(listOf("Concha" to 1_200), vm.cuenta())
+    }
+
+    /** Auditoría r1 N3: mientras se relee, un latido trae algo más nuevo; lo viejo no se pinta encima. */
+    @Test
+    fun `la relectura que llega tarde no pinta una copia mas vieja que la del aparato`() = runTest {
+        servidor.vales["v2"] = listOf(Renglon("concha", "Concha", 1, 1, 1_200))
+        val vm = caja()
+        val vieja = servidor.venta()
+        coEvery { api.setAreaTicketLineQuantity(any(), any(), any(), any(), any()) } throws rechazo("AREA_TICKET_NOT_IN_CHECKOUT")
+        coEvery { api.getAreaTicketCheckout(VENUE, "S") } coAnswers {
+            session.update(VENUE, servidor.quitar("v1").data!!.checkout)
+            ok(vieja)
+        }
+
+        vm.cambiarVales(listOf(vm.renglon("Bolillo").quedarCon(8)))
+        advanceUntilIdle()
+
         assertEquals(listOf("Concha" to 1_200), vm.cuenta())
     }
 

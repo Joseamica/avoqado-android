@@ -105,7 +105,8 @@ internal fun loQueSeHizo(hechos: List<CambioDeVale>): String {
         unico is CambioDeVale.Piezas && unico.quedan > 0 -> "Dejaste ${unico.quedan} de ${unico.producto}"
         productos.size == 1 -> "Quitaste ${productos.single()}"
         unico is CambioDeVale.QuitarVale && unico.codigo != null -> "Quitaste el vale ${unico.codigo} (${productos.size} productos)"
-        else -> "Quitaste ${productos.size} productos"
+        // «de vales»: «Cancelar productos» también quita lo suelto, y «Deshacer» sólo regresa lo de los vales.
+        else -> "Quitaste ${productos.size} productos de vales"
     }
 }
 
@@ -142,4 +143,5 @@ internal const val COBRO_DE_VALES_SOLTADO =
     "El cobro de esta venta ya había empezado y lo soltamos. Vuelve a escanear el vale."
 /** El mismo texto que el SERVIDOR (`AREA_TICKET_NOT_IN_CHECKOUT`). */
 internal const val VALE_YA_NO_ESTA = "Ese vale ya no está en esta venta. Vuelve a escanearlo."
+internal const val CAMBIO_DE_VALES_EN_CURSO = "Todavía se está quitando lo anterior de los vales. Inténtalo otra vez en un momento."
 internal const val VALE_SIN_REGRESAR = "No pudimos regresar el vale. Vuelve a escanearlo."
