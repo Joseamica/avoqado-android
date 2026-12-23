@@ -66,7 +66,12 @@ internal fun NotaDeLineaPendiente(
             ) { contenido() }
         }
     } else {
-        AvoqadoModalBottomSheet(onDismissRequest = onCerrar, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        AvoqadoModalBottomSheet(
+            onDismissRequest = onCerrar,
+            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            // Que «Atrás» lo decida la nota: con texto a medio escribir no la borra (hz:310453f8:D12). WINDOWS, como estaba.
+            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else onCerrar,
+        ) {
             ImmersiveWindow()
             contenido()
         }

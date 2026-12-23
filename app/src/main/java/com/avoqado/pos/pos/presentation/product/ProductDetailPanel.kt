@@ -190,6 +190,9 @@ fun ProductDetailPanel(
         AvoqadoModalBottomSheet(
             onDismissRequest = onDismiss,
             sheetState = sheetState,
+            // Sin esto Material atiende «Atrás» por su cuenta (en Android 16 le gana al de adentro) y cerraba la ficha entera desde
+            // una sub-vista (hz:310453f8:D12). En WINDOWS no hay «Atrás» y su Esc se queda como estaba.
+            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else onDismiss,
         ) {
             com.avoqado.pos.designsystem.components.ImmersiveWindow()
             // La hoja es otra ventana: sus teclas no pasan por MainActivity. Con la casilla de cantidad activa, una tecla
