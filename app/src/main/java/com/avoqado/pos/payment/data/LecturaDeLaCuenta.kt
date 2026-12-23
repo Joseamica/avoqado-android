@@ -5,6 +5,7 @@ import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.domain.CierreDeLaCuenta
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
+import com.avoqado.pos.payment.domain.ajustesDeLaCuenta
 import com.avoqado.pos.payment.domain.nombrePropioDelPago
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailPayment
@@ -78,5 +79,13 @@ internal fun OrderDetail.comoEstadoDeLaCuenta(): EstadoDeLaCuenta? {
                 weightSummary = renglon.weightSummary,
             )
         },
-    )
+    ).let { cuenta ->
+        cuenta.copy(ajustes = ajustesDeLaCuenta(
+            productosCents = cuenta.renglones.sumOf { it.lineTotal },
+            descuentoCents = discountAmount.aCentavos(),
+            cargoPorServicioCents = serviceChargeAmount.aCentavos(),
+            ivaAparteCents = addedTaxAmount.aCentavos(),
+            consumoCents = cuenta.baseDeLaCuentaCents,
+        ))
+    }
 }

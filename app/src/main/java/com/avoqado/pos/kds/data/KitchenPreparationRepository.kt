@@ -154,7 +154,7 @@ class KitchenPreparationRepository @Inject constructor(
 
     private data class RoundProof(val localOrderId: String? = null, val reason: String? = null)
     private fun roundProof(venueId: String, orderId: String, record: SyncIntentEntity?, acceptedInCheck: Boolean = false): RoundProof {
-        if (record == null) return RoundProof(reason = if (acceptedInCheck) null else "Ronda guardada. Confirma su envío antes de cambiar la preparación.")
+        if (record == null) return RoundProof(reason = if (acceptedInCheck) null else "La ronda se está confirmando. Espera un momento.")
         if (record.venueId != venueId || record.type != SyncIntentTypes.ADD_ITEMS) return RoundProof(reason = "Esta ronda no pertenece a la cuenta. Actualiza antes de continuar.")
         val payload = runCatching { json.parseToJsonElement(record.payloadJson).jsonObject }.getOrNull()
             ?: return RoundProof(reason = "La ronda guardada necesita revisarse. No se borró.")

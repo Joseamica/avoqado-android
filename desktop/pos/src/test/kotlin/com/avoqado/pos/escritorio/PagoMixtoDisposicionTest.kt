@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onAllNodesWithText
@@ -37,6 +38,8 @@ import com.avoqado.escritorio.configuracionDeAndroid
 import com.avoqado.pos.designsystem.components.LocalEsEscritorio
 import com.avoqado.pos.designsystem.theme.AvoqadoTypography
 import com.avoqado.pos.payment.data.model.PaymentContext
+import com.avoqado.pos.payment.data.model.PaymentItem
+import com.avoqado.pos.payment.domain.AjusteDeLaCuenta
 import com.avoqado.pos.payment.domain.EstadoDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.UltimoPagoDeMesa
@@ -109,6 +112,67 @@ class PagoMixtoDisposicionTest {
         onNodeWithText("Total").assertExists()
         onNodeWithText("Efectivo").assertExists()
         onNodeWithContentDescription("Pago registrado").assertExists()
+    }
+
+    // hz:c17d3715:D2
+    @Test fun `la tarjeta de la orden dice el descuento y el cargo entre los productos y Consumo`() = runComposeUiTest {
+        val items = listOf(PaymentItem("Agua", 1, 4_000, 4_000), PaymentItem("Tacos", 1, 21_000, 21_000))
+        val ajustes = mutableStateOf(listOf(AjusteDeLaCuenta("Descuentos", -4_000), AjusteDeLaCuenta("Cobros por servicio", 2_100)))
+        setContent {
+            MaterialTheme {
+                Box(Modifier.width(840.dp)) {
+                    PagosDelCobro(
+                        EstadoDeLaCuenta(23_100, 0, 23_100, 0, false, emptyList(), renglones = items, ajustes = ajustes.value),
+                        onPropina = {}, items = items,
+                    )
+                }
+            }
+        }
+        onNodeWithText("-$40.00").assertExists()
+        onNodeWithText("+$21.00").assertExists()
+        val tacos = onNodeWithText("1 × Tacos").getUnclippedBoundsInRoot()
+        val descuento = onNodeWithText("Descuentos").getUnclippedBoundsInRoot()
+        val cargo = onNodeWithText("Cobros por servicio").getUnclippedBoundsInRoot()
+        val consumo = onNodeWithText("Consumo").getUnclippedBoundsInRoot()
+        assertTrue(tacos.bottom <= descuento.top && descuento.bottom <= cargo.top && cargo.bottom <= consumo.top)
+        ajustes.value = emptyList()
+        waitForIdle()
+        onAllNodesWithText("Descuentos").assertCountEquals(0)
+        onAllNodesWithText("Cobros por servicio").assertCountEquals(0)
+    }
+
+    // hz:c17d3715:D2 (auditoría r1 #1): la columna de una tableta chica con abonos que llenan «Pagos». Los renglones nuevos los cede Pagos.
+    // Con 436 dp se ve el primer producto; con 400 dp la lista ya no cabía antes de ellos, y ahí manda el «Total».
+    @Test fun `el descuento y el cargo no recortan el Total ni la lista en una tableta chica`() = runComposeUiTest {
+        val pagos = (1..5).map { PagoDeLaCuenta("pago-$it", "Efectivo", 5_000, 500, recibidoCents = 10_000, cambioCents = 5_000, esEfectivo = true) }
+        val ajustes = mutableStateOf(emptyList<AjusteDeLaCuenta>())
+        val alto = mutableStateOf(436.dp)
+        setContent {
+            MaterialTheme {
+                Box(Modifier.size(350.dp, alto.value)) {
+                    PagosDelCobro(
+                        EstadoDeLaCuenta(27_500, 25_000, 2_500, 2_500, false, pagos, ajustes = ajustes.value),
+                        onPropina = {}, items = List(7) { PaymentItem("Taco $it", 1, 3_000, 3_000) }, acotada = true,
+                    )
+                }
+            }
+        }
+        fun mide(texto: String) = onNodeWithText(texto).getUnclippedBoundsInRoot().let { it.bottom - it.top }
+        fun seVe(texto: String) = onNodeWithText(texto).getBoundsInRoot().let { it.bottom - it.top }
+        for (dp in listOf(436.dp, 400.dp)) {
+            ajustes.value = emptyList()
+            alto.value = dp
+            waitForIdle()
+            val (total, producto) = mide("Total") to seVe("1 × Taco 0")
+            assertEquals(mide("Consumo"), total)
+            if (dp == 436.dp) onNodeWithText("1 × Taco 0").assertIsDisplayed()
+            ajustes.value = listOf(AjusteDeLaCuenta("Descuentos", -4_000), AjusteDeLaCuenta("Cobros por servicio", 2_100))
+            waitForIdle()
+            assertEquals(total, mide("Total"), "«Total» con $dp")
+            assertEquals(producto, seVe("1 × Taco 0"), "el primer producto con $dp")
+            onNodeWithText("Total").assertIsDisplayed()
+            onNodeWithText("Descuentos").assertIsDisplayed()
+        }
     }
 
     @Test fun `B dos efectivos enseñan un cambio por pago con a quién le toca`() = runComposeUiTest {

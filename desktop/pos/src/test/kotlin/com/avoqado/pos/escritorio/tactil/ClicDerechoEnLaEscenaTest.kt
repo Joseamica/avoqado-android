@@ -136,6 +136,8 @@ class ClicDerechoEnLaEscenaTest {
             AvoqadoTheme {
                 Box(Modifier.size(width = 480.dp, height = 700.dp)) {
                     CartPanelView(
+                        deshacerVales = null,
+                        onDeshacerVales = {},
                         cartState = CartState(
                             items = listOf(
                                 CartItem(id = "combo", type = CartItemType.CustomAmount, name = "Combo del día", unitPrice = 12_000,

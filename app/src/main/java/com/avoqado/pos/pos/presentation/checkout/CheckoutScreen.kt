@@ -98,6 +98,7 @@ import com.avoqado.pos.pos.presentation.cart.CartViewModel
 import com.avoqado.pos.pos.presentation.cart.ResultadoPagarDespues
 import com.avoqado.pos.pos.presentation.cart.ScannedBarcodeResult
 import com.avoqado.pos.pos.presentation.cart.StaffSelectorSheet
+import com.avoqado.pos.pos.presentation.cart.quedarCon
 import com.avoqado.pos.pos.presentation.product.CreateProductView
 import com.avoqado.pos.pos.presentation.product.NoteSubView
 import com.avoqado.pos.pos.presentation.product.ProductDetailPanel
@@ -335,14 +336,16 @@ fun CheckoutScreen(
     // El `CartViewModel` lo garantiza igual venga de donde venga el borrado;
     // esto es el aviso, no la regla.
     var promocionAQuitar by remember { mutableStateOf<CartItem?>(null) }
-    // Lo mismo con un vale: quitar uno de sus renglones quita el vale completo (hz:7c75e287:D2).
-    var valeAQuitar by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.ValeAQuitar?>(null) }
+    // Un producto de un vale abre su ventana: quitar sólo ése, dejar menos piezas o quitar el vale completo (hz:310453f8:D2).
+    var renglonDeValeAbierto by remember { mutableStateOf<String?>(null) }
+    val cambiandoVales by cartViewModel.cambiandoVales.collectAsState()
+    val deshacerVales by cartViewModel.deshacerVales.collectAsState()
     val quitarLineaDelCarrito: (String) -> Unit = { itemId ->
         val linea = cartState.items.firstOrNull { it.id == itemId }
-        val vale = com.avoqado.pos.pos.presentation.cart.valeAQuitar(cartState.items, itemId)
+        val deVale = com.avoqado.pos.pos.presentation.cart.renglonDeVale(cartState.items, itemId)
         when {
             linea?.promotionInstanceId != null -> promocionAQuitar = linea
-            vale != null -> valeAQuitar = vale
+            deVale != null && !deVale.nadaQueElegir -> renglonDeValeAbierto = itemId
             else -> cartViewModel.quitarPorElCajero(itemId)
         }
     }
@@ -436,6 +439,9 @@ fun CheckoutScreen(
     var currentNote by remember { mutableStateOf("") }
     var showIPhoneCart by remember { mutableStateOf(false) }
     var selectedCartItem by remember { mutableStateOf<CartItem?>(null) }
+    val abrirRenglon: (CartItem) -> Unit = { item ->
+        if (item.areaTicketId != null) renglonDeValeAbierto = item.id else selectedCartItem = item
+    }
     // 🔴 El cliente de la venta vive en el CARRITO, no en un `remember` de aquí:
     // girar la tablet (o el modo oscuro al anochecer, o un cambio de idioma o de
     // tamaño de fuente) recrea la Activity, el carrito sobrevive y un `remember`
@@ -872,7 +878,8 @@ fun CheckoutScreen(
     AtajoDeTeclado(
         Key.F12,
         // El botón Cobrar sólo existe con artículos en el carrito (CartPanelView): sin ellos, F12 tampoco.
-        activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && cuentaDelAtajo == null,
+        activo = !cartState.isEmpty && !showPaymentFlow && !showSearch && upsellMoment == null && !areaOperationsState.issuing && !cambiandoVales &&
+            cuentaDelAtajo == null,
     ) {
         runPrimaryAction(closePhoneCart = true)
     }
@@ -1079,7 +1086,7 @@ fun CheckoutScreen(
                         cartState = cartState,
                         onTarjetaDeRegalo = abrirTarjetas,
                         onUsarPuntos = abrirUsarPuntos,
-                        onItemTap = { item -> selectedCartItem = item },
+                        onItemTap = abrirRenglon,
                         onOrderTypeChange = { cartViewModel.setOrderType(it) },
                         onCharge = {
                             runPrimaryAction()
@@ -1100,6 +1107,8 @@ fun CheckoutScreen(
                         },
                         onAddCustomAmount = { selectedTab = InputTab.KEYPAD },
                         onRemoveItem = quitarLineaDelCarrito,
+                        deshacerVales = deshacerVales,
+                        onDeshacerVales = cartViewModel::deshacerCambioDeVales,
                         onDiscountTap = { showOrderDiscountSheet = true },
                         customerName = selectedCustomer?.name,
                         customerId = selectedCustomer?.id,
@@ -1146,8 +1155,8 @@ fun CheckoutScreen(
                         referralPlanAllowed = cartViewModel.referralPlanAllowed,
                         referralPlanLabel = cartViewModel.referralPlanLabel,
                         referralPlanTier = cartViewModel.referralPlanTier,
-                        primaryActionLabel = etiquetaDelVale,
-                        primaryActionEnabled = !areaOperationsState.issuing,
+                        primaryActionLabel = if (cambiandoVales) "Actualizando vale…" else etiquetaDelVale,
+                        primaryActionEnabled = !areaOperationsState.issuing && !cambiandoVales,
                         teclaCobrar = "F12",
                     )
                     }
@@ -1430,24 +1439,17 @@ fun CheckoutScreen(
         )
     }
 
-    valeAQuitar?.let { vale ->
-        AvoqadoDialog(
-            title = "Quitar el vale completo",
-            description = vale.aviso,
-            onDismiss = { valeAQuitar = null },
-            actionButton = {
-                PrimaryButton(
-                    text = "Quitar vale",
-                    destructive = true,
-                    fullWidth = true,
-                    onClick = {
-                        cartViewModel.quitarPorElCajero(vale.itemId)
-                        valeAQuitar = null
-                        selectedCartItem = null
-                    },
-                )
-            },
-            content = {},
+    // Sale de la cuenta de AHORA: si un latido ya se llevó el renglón, la ventana se cierra sola.
+    renglonDeValeAbierto?.let { com.avoqado.pos.pos.presentation.cart.renglonDeVale(cartState.items, it) }?.let { renglon ->
+        val pedir = { cambio: com.avoqado.pos.pos.presentation.cart.CambioDeVale ->
+            cartViewModel.cambiarVales(listOf(cambio), alTerminar = { if (renglonDeValeAbierto == renglon.itemId) renglonDeValeAbierto = null })
+        }
+        com.avoqado.pos.pos.presentation.cart.VentanaDelRenglonDeVale(
+            renglon = renglon,
+            cambiando = cambiandoVales,
+            onDejar = { piezas -> pedir(renglon.quedarCon(piezas)) },
+            onQuitarVale = { pedir(com.avoqado.pos.pos.presentation.cart.quitarElVale(cartState.items, renglon.valeId)) },
+            onCerrar = { renglonDeValeAbierto = null },
         )
     }
 
@@ -1674,7 +1676,7 @@ fun CheckoutScreen(
                 showIPhoneCart = false
                 abrir()
             } },
-            onItemTap = { item -> selectedCartItem = item },
+            onItemTap = abrirRenglon,
             onOrderTypeChange = { cartViewModel.setOrderType(it) },
             onCharge = {
                 runPrimaryAction(closePhoneCart = true)
@@ -1698,6 +1700,8 @@ fun CheckoutScreen(
                 selectedTab = InputTab.KEYPAD
             },
             onRemoveItem = quitarLineaDelCarrito,
+            deshacerVales = deshacerVales,
+            onDeshacerVales = cartViewModel::deshacerCambioDeVales,
             onDiscountTap = {
                 // Mismo patrón que dividir cuenta: el carrito de teléfono ocupa
                 // la pantalla completa, así que se cierra ANTES o la hoja del
@@ -1754,8 +1758,8 @@ fun CheckoutScreen(
             referralPlanLabel = cartViewModel.referralPlanLabel,
             referralPlanTier = cartViewModel.referralPlanTier,
             onDismiss = { showIPhoneCart = false },
-            primaryActionLabel = etiquetaDelVale,
-            primaryActionEnabled = !areaOperationsState.issuing,
+            primaryActionLabel = if (cambiandoVales) "Actualizando vale…" else etiquetaDelVale,
+            primaryActionEnabled = !areaOperationsState.issuing && !cambiandoVales,
         )
     }
 
@@ -3149,6 +3153,8 @@ private fun IPhoneCartSheet(
     onTarjetaDeRegalo: (() -> Unit)?,
     onUsarPuntos: (() -> Unit)?,
     onRemoveItem: (String) -> Unit,
+    deshacerVales: com.avoqado.pos.pos.presentation.cart.DeshacerVales?,
+    onDeshacerVales: () -> Unit,
     /** Descuento de la cuenta completa. 🔴 SIN default, misma lección que `onSplitPayment`. */
     onDiscountTap: () -> Unit,
     staffName: String,
@@ -3245,6 +3251,8 @@ private fun IPhoneCartSheet(
                 onTarjetaDeRegalo = onTarjetaDeRegalo,
                 onUsarPuntos = onUsarPuntos,
                 onRemoveItem = onRemoveItem,
+                deshacerVales = deshacerVales,
+                onDeshacerVales = onDeshacerVales,
                 onDiscountTap = onDiscountTap,
                 customerName = customerName,
                 customerId = customerId,

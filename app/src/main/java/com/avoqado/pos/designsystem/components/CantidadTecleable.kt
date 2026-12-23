@@ -72,7 +72,13 @@ internal fun cantidadTecleada(texto: String): Int? =
  *   escribiendo ese número; queda a la vista antes de «Agregar».
  */
 @Composable
-fun CantidadTecleable(cantidad: Int, onCantidad: (Int) -> Unit, modifier: Modifier = Modifier) {
+fun CantidadTecleable(
+    cantidad: Int,
+    onCantidad: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    /** Un número mayor se escribe como el máximo: la casilla nunca enseña una cantidad que no se va a aplicar. */
+    maximo: Int = Int.MAX_VALUE,
+) {
     var texto by remember { mutableStateOf(cantidad.toString()) }
     // Si la cantidad cambió por fuera (el «+», otro renglón, la vuelta tras un código) la casilla la enseña; si es la que
     // ya dice lo tecleado («02» = 2) no se toca: reescribirla perdía el 0 y «0234» de la pistola acababa en 234 (Codex r4 #1).
@@ -100,7 +106,10 @@ fun CantidadTecleable(cantidad: Int, onCantidad: (Int) -> Unit, modifier: Modifi
                 noEsCantidad(nuevo) -> ensordecer()
                 else -> {
                     texto = soloDigitosDeCantidad(nuevo)
-                    cantidadTecleada(texto)?.let(onCantidad)
+                    cantidadTecleada(texto)?.let {
+                        if (it > maximo) texto = maximo.toString()
+                        onCantidad(it.coerceAtMost(maximo))
+                    }
                 }
             }
         },

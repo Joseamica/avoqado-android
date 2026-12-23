@@ -1147,16 +1147,16 @@ private fun VoidItemsSubView(
     val cartState by cartViewModel.cartState.collectAsState()
     var selectedItemIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var voidReason by remember { mutableStateOf("") }
-    var valeAQuitar by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.ValeAQuitar?>(null) }
+    var valeAQuitar by remember { mutableStateOf<com.avoqado.pos.pos.presentation.cart.RenglonDeVale?>(null) }
     val anular = {
-        selectedItemIds.forEach { id -> cartViewModel.quitarPorElCajero(id) }
+        cartViewModel.quitarMarcados(selectedItemIds)
         onBack()
     }
 
     valeAQuitar?.let { vale ->
         com.avoqado.pos.designsystem.components.AvoqadoDialog(
             title = "Quitar el vale completo",
-            description = vale.aviso,
+            description = com.avoqado.pos.pos.presentation.cart.avisoDeValeCompleto(vale),
             onDismiss = { valeAQuitar = null },
             actionButton = {
                 PrimaryButton(
@@ -1224,7 +1224,7 @@ private fun VoidItemsSubView(
                     text = "Cancelar ${selectedItemIds.size} producto${if (selectedItemIds.size == 1) "" else "s"}",
                     onClick = {
                         if (voidReason.isNotBlank()) {
-                            // Un renglón de vale se lleva el vale completo: si quedan renglones suyos sin marcar, se avisa antes.
+                            // Sólo con un SERVIDOR de antes: se lleva el vale completo, y si quedan productos suyos sin marcar se avisa.
                             valeAQuitar = com.avoqado.pos.pos.presentation.cart.valeQueSeVaCompleto(cartState.items, selectedItemIds)
                             if (valeAQuitar == null) anular()
                         }
