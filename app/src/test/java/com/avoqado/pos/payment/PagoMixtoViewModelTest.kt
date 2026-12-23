@@ -459,6 +459,19 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
     }
 
+    // Auditoría r5: lo mismo si la cuenta ya trae el abono de alguien más.
+    @Test fun `D4 si el efectivo en vuelo no se registro y la cuenta trae un abono tambien se piden las estrellas`() = runTest {
+        simularDiscoDePreparacion()
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-perdida"), 0L))
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true,
+            detalle = cuenta(total = 130_000, pagado = 30_000, falta = 100_000, pagos = listOf(abono("p-otra-caja", 30_000))))
+        runCurrent()
+
+        assertNull(vm.preparacionDeMesa.value.intento)
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+    }
+
     // La relectura tras un «no se cobró» de la tarjeta no se salta por pedir las estrellas: se cobraría con un saldo viejo.
     @Test fun `D4 si la tarjeta en vuelo no se cobro se relee la cuenta y luego se piden las estrellas`() = runTest {
         simularDiscoDePreparacion()
