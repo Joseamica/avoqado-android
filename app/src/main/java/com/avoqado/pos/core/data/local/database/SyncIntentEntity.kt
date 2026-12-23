@@ -9,16 +9,17 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 
-internal const val INTENTS_SIN_RESOLVER_SQL = "SELECT type, status, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"
+internal const val INTENTS_SIN_RESOLVER_SQL = "SELECT type, status, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"
 
 data class IntentSinResolver(
     @ColumnInfo(name = "type") val type: String,
     @ColumnInfo(name = "status") val status: String,
     @ColumnInfo(name = "payload_json") val payloadJson: String,
+    @ColumnInfo(name = "created_at") val createdAt: Long = 0,
 )
 
 /** hz:74e85c6b:D2: lo que este aparato canceló o separó, en la cola o ya confirmado: decide si una comanda atrasada todavía se manda. */
-internal const val CANCELADAS_Y_SEPARADAS_SQL = "SELECT type, status, payload_json FROM pos_sync_intents WHERE venue_id = :venueId AND status != 'REJECTED' AND type IN ('CANCEL_ORDER','SPLIT_ORDER','SPLIT_BY_SEAT')"
+internal const val CANCELADAS_Y_SEPARADAS_SQL = "SELECT type, status, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status != 'REJECTED' AND type IN ('CANCEL_ORDER','SPLIT_ORDER','SPLIT_BY_SEAT')"
 
 /** D5 · B2a: las mismas filas, con su id (la llave de la ronda o del cobro). */
 internal const val FILAS_SIN_RESOLVER_SQL = "SELECT id, type, status, payload_json, q15Reason FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"

@@ -25,18 +25,18 @@ import java.util.concurrent.TimeUnit
 class RondaNoEsperaAUnaPersonaTest {
     private val venue = Q16PrecioCapturadoTest.VENUE
 
-    /** Un cobro de la mesa 1 guardado en el aparato, con la captura que deja `reservarCobro`. */
+    /** Un cobro de la mesa 1 guardado en el aparato antes que las rondas, con la captura que deja `reservarCobro`. */
     private fun cobro(estado: String, metodo: String = "BANK_TRANSFER", motivo: String? = null, seDaPorCobrado: Boolean? = true, ref: String = "mesa-1") =
         PendingPaymentEntity(
-            "cobro", venue, "mesero", 10_000, 0, metodo, "ORDER", orderId = ref, capturedOrderRef = ref, syncStatus = estado, q15Reason = motivo,
+            "cobro", venue, "mesero", 10_000, 0, metodo, "ORDER", orderId = ref, capturedOrderRef = ref, syncStatus = estado, q15Reason = motivo, createdAt = 1,
             q15CaptureJson = ConciliacionDelCobro.guardarCaptura(
                 CapturaDelCobro(venue, "cobro", ref, 10_000, 0, method = metodo, daPorCobradaAlAbandonar = seDaPorCobrado),
             ),
         )
 
-    private fun Q16OutboxPrecioTest.Fixture.dosRondas() {
-        add("ronda-1", 1, ref = "mesa-1", llave = "orderId")
-        add("ronda-2", 2, ref = "mesa-2", llave = "orderId")
+    private fun Q16OutboxPrecioTest.Fixture.dosRondas(en: Long = 2) {
+        add("ronda-1", 1, ref = "mesa-1", llave = "orderId", en = en)
+        add("ronda-2", 2, ref = "mesa-2", llave = "orderId", en = en)
     }
 
     /** Las rondas que le llegaron al SERVIDOR, en orden. */
@@ -66,6 +66,8 @@ class RondaNoEsperaAUnaPersonaTest {
         revisa("conservado para revisión", cobro("EN_VUELO", motivo = ConciliacionDelCobro.RESULTADO_NO_COMPROBADO), todas)
         revisa("rechazado de la cola de cobros", cobro("FAILED", "CASH"), todas)
         revisa("retenido con motivo en la cola de cobros", cobro("PENDING", "CASH", ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA), todas)
+        // La espera de precio sólo se suelta sola en una venta de mostrador, que no tiene rondas.
+        revisa("cobro de mesa en espera de precio", cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING), todas)
     }
 
     @Test fun `P1 las rondas de la mesa siguen esperando al cobro que sube solo`() = runTest {
@@ -73,7 +75,6 @@ class RondaNoEsperaAUnaPersonaTest {
         revisa("efectivo subiendo", cobro("SYNCING", "CASH"), emptyList())
         revisa("efectivo a medias: se da por cobrado y sube", cobro("EN_VUELO", "CASH"), emptyList())
         revisa("transferencia sin red, en la cola", cobro("PENDING"), emptyList())
-        revisa("espera de precio: se suelta sola", cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING), emptyList())
     }
 
     /** El cobro de otra mesa nunca detuvo; aquí se cuida que siga igual. */
@@ -102,7 +103,7 @@ class RondaNoEsperaAUnaPersonaTest {
                 CreateOrderRequest(emptyList(), subtotal = 10_000, total = 10_000, paymentMethod = "CASH"), "mesero", null, null, null,
                 orderId = "mesa-1", idempotencyKey = "cobro", manualMethod = ManualPaymentMethod.TRANSFER, venueId = venue,
             )
-            f.dosRondas()
+            f.dosRondas(en = System.currentTimeMillis() + 1)
             f.drain()
             assertEquals("el cobro va en camino", emptyList<String>(), f.subieron())
 

@@ -1153,7 +1153,8 @@ class PaymentSyncService @Inject constructor(
                     val trabajo = syncOutbox.trabajoSinResolverDeLaOrden(
                         payment.venueId, setOf(payment.orderId),
                     )
-                    if (trabajo.enCamino > 0) {
+                    // Sólo a lo que se guardó ANTES que este cobro: la ronda de después lo espera a él (`SyncOutbox.detieneA`, hz:d4a69b04:D1).
+                    if (trabajo.enCamino > 0 && trabajo.masViejoEnCamino < payment.createdAt) {
                         Log.d(TAG, "Stopping drain at ${payment.id} — order changes still queued")
                         return Drenado(resueltos, cortada = true)
                     }

@@ -40,6 +40,11 @@ class Q16OutboxPrecioTest {
             val cache=mockk<CachedPayloadDao>(relaxed=true)
             coEvery { dao.soltarRetenidos() } answers { booted.complete(Unit); 0 }
             coEvery { dao.pendingFifo(any(),any()) } answers { pending(firstArg(),secondArg()) }
+            coEvery { dao.sinResolver(any()) } answers {
+                disk.query(INTENTS_SIN_RESOLVER_SQL,mapOf("venueId" to firstArg<String>())).map {
+                    IntentSinResolver(it["type"] as String,it["status"] as String,it["payload_json"] as String,(it["created_at"] as Number).toLong())
+                }
+            }
             coEvery { dao.cobrosSinSubirQ16(any()) } answers { disk.query(Q16_COBROS_SIN_SUBIR_SQL,mapOf("venueId" to firstArg<String>())).map(disk::decode) }
             coEvery { dao.cobrosSinSubirQ16(any(),any()) } answers {
                 conRefs("$Q16_COBROS_SIN_SUBIR_SQL AND capturedOrderRef IN (:refs)",firstArg(),secondArg()).map(disk::decode)
@@ -82,12 +87,12 @@ class Q16OutboxPrecioTest {
         /** Los SQL de producción de los cobros de Mesas que detienen a su ronda. */
         fun deMesas(venue:String,refs:List<String>)=conRefs(Q16_COBROS_DE_MESAS_SQL,venue,refs).map { it["capturedOrderRef"] as String }
         fun hayDeMesas(venue:String)=(disk.query(Q16_HAY_COBRO_DE_MESAS_SQL,mapOf("venueId" to venue)).single().values.single() as Number).toInt()!=0
-        fun add(id:String,seq:Int,ref:String="L",type:String=SyncIntentTypes.ADD_ITEMS,llave:String="localOrderId") {
+        fun add(id:String,seq:Int,ref:String="L",type:String=SyncIntentTypes.ADD_ITEMS,llave:String="localOrderId",en:Long=1) {
             val payload=JSONObject().put(llave,ref).put("items",org.json.JSONArray("""[{"productId":"original-product","quantity":1}]""")).toString()
-            disk.sql("INSERT INTO pos_sync_intents(id,venue_id,status,created_at,type,seq,payload_json) VALUES(:id,:v,'PENDING',1,:t,:s,:p)",mapOf("id" to id,"v" to VENUE,"t" to type,"s" to seq,"p" to payload))
+            disk.sql("INSERT INTO pos_sync_intents(id,venue_id,status,created_at,type,seq,payload_json) VALUES(:id,:v,'PENDING',:en,:t,:s,:p)",mapOf("id" to id,"v" to VENUE,"en" to en,"t" to type,"s" to seq,"p" to payload))
         }
         fun pending(venue:String,limit:Int)=disk.query("SELECT * FROM pos_sync_intents WHERE venue_id=:v AND status IN ('PENDING','HELD') ORDER BY seq LIMIT :n",mapOf("v" to venue,"n" to limit)).map {
-            SyncIntentEntity(it["id"] as String,it["venue_id"] as String,seq=(it["seq"] as Number).toLong(),type=it["type"] as String,payloadJson=it["payload_json"] as String,status=it["status"] as String,q15CaptureJson=it["q15CaptureJson"] as String?,q15Reason=it["q15Reason"] as String?,capturedOrderRef=it["capturedOrderRef"] as String?)
+            SyncIntentEntity(it["id"] as String,it["venue_id"] as String,seq=(it["seq"] as Number).toLong(),type=it["type"] as String,payloadJson=it["payload_json"] as String,status=it["status"] as String,q15CaptureJson=it["q15CaptureJson"] as String?,q15Reason=it["q15Reason"] as String?,capturedOrderRef=it["capturedOrderRef"] as String?,createdAt=(it["created_at"] as Number).toLong())
         }
         suspend fun drain() {
             check(booted.isCompleted)
