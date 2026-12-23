@@ -10,11 +10,12 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.presentation.scanner.BarcodeScannerView
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.performSemanticsAction
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -54,7 +55,15 @@ class AtrasCierraFichaYEscanerTest {
         )
     }
 
+    /** Toca un botón de la ficha y comprueba que de verdad entró: en la hoja de teléfono un toque fuera de pantalla no hace nada. */
+    private fun entrarA(boton: String) {
+        rule.onNodeWithText(boton).performSemanticsAction(SemanticsActions.OnClick)
+        rule.waitForIdle()
+        rule.onNodeWithText("Agregar al carrito").assertDoesNotExist()
+    }
+
     private fun atras() {
+        rule.waitForIdle()   // el «atrás» de la sub-vista se prende al recomponer
         rule.runOnUiThread {   // en teléfono la ficha es una hoja: «atrás» llega a SU ventana
             val ventana = ShadowDialog.getShownDialogs().lastOrNull { it.isShowing } as ComponentDialog?
             (ventana?.onBackPressedDispatcher ?: rule.activity.onBackPressedDispatcher).onBackPressed()
@@ -71,7 +80,7 @@ class AtrasCierraFichaYEscanerTest {
 
     @Test fun `en Cortesia atras regresa a la ficha, como su flecha`() {
         ficha()
-        rule.onNodeWithText("Cortesía").performClick()
+        entrarA("Cortesía")
         atras()
         assertTrue("sigue la ficha", abierto)
         rule.onNodeWithText("Nota del producto").assertExists()
@@ -83,7 +92,7 @@ class AtrasCierraFichaYEscanerTest {
     /** Como Esc en WINDOWS (D10/D20): la nota sin guardar no se pierde por un «atrás». */
     @Test fun `con una nota a medio escribir atras no la borra ni saca a la cajera`() {
         ficha()
-        rule.onNodeWithText("Nota del producto").performClick()
+        entrarA("Nota del producto")
         rule.onNode(hasSetTextAction()).performTextInput("sin hielo")
         atras()
         assertTrue(abierto)
@@ -93,7 +102,7 @@ class AtrasCierraFichaYEscanerTest {
 
     @Test fun `en la nota sin cambios atras regresa a la ficha`() {
         ficha()
-        rule.onNodeWithText("Nota del producto").performClick()
+        entrarA("Nota del producto")
         atras()
         assertTrue(abierto)
         rule.onNodeWithText("Cortesía").assertExists()
@@ -101,7 +110,7 @@ class AtrasCierraFichaYEscanerTest {
 
     @Test fun `en telefono atras en Cortesia regresa a la ficha, no cierra la hoja`() {
         ficha(tableta = false)
-        rule.onNodeWithText("Cortesía").performClick()
+        entrarA("Cortesía")
         atras()
         assertTrue("sigue la ficha", abierto)
         rule.onNodeWithText("Nota del producto").assertExists()
