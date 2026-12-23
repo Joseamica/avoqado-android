@@ -457,14 +457,14 @@ class H2H3TenderCaptureTest {
     // MARK: - hz:14c40593:D4 (A12): vuelve la red con el cobro abierto
 
     /** Se abre el cobro de una cuenta que sólo existe aquí. Como en el SERVIDOR, un `/pay` con su llave contesta 404 y eso no se encola. */
-    private fun cobroConLlaveDeAqui(cobroSinRed: Boolean = true) {
+    private fun cobroConLlaveDeAqui(cobroSinRed: Boolean = true, rating: Int? = null) {
         coEvery { cashDrawerRepository.getOpenSession() } returns sesionLocal("drawer-A", openedAt = 1L)
         coEvery { orderRepository.recordCashPayment("k1", any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), lineasDelTicket = any()) } returns
             Result.failure(OrderRepository.ServerException(404, "Order not found"))
         colaQueConservaElMismoId()
         tableSession.start(TableSession.Active("table-A", "5", null, "k1", "LOCAL", 1, 4000, TableSession.Mode.PAYING,
             isProvisional = true, localOrderId = "k1", cobroSinRed = cobroSinRed))
-        open(orderId = "k1")
+        open(orderId = "k1", rating = rating)
     }
 
     /** Su apertura o su separación sube: la sesión ya trae el id del SERVIDOR y lo que se volvió a leer de ella. */
@@ -531,6 +531,21 @@ class H2H3TenderCaptureTest {
         assertNull(tableSession.current())
         viewModel.confirmCashPreset(4500); finishCash()
         cobradoConSuLlave()
+    }
+
+    /** Las estrellas (hz:e37ffebf:D4) y lo que se vio de la cuenta van en el mismo cobro, suba o no la separación mientras se cobra. */
+    @Test fun `el cobro de la cuenta separada sin internet lleva las estrellas de quien la paga`() = runTest {
+        cobroConLlaveDeAqui(rating = 4)
+        viewModel.confirmCashPreset(4500); finishCash()
+        cobradoConSuLlave()
+        assertEquals("4", Json.parseToJsonElement(intents.single().payloadJson).jsonObject["reviewRating"]?.jsonPrimitive?.content)
+    }
+
+    @Test fun `la separacion sube con el cobro abierto y las estrellas no se pierden`() = runTest {
+        cobroConLlaveDeAqui(rating = 4); sube()
+        viewModel.confirmCashPreset(4500); finishCash()
+        cobradoConSuLlave()
+        assertEquals("4", Json.parseToJsonElement(intents.single().payloadJson).jsonObject["reviewRating"]?.jsonPrimitive?.content)
     }
 
     /** Lo mismo le pasaba a la mesa abierta sin internet, sin separar nada. */

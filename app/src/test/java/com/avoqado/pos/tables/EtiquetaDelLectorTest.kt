@@ -36,11 +36,13 @@ class EtiquetaDelLectorTest {
     @Test fun con_varias_cuentas_la_tarjeta_dice_cuantas_hay_y_no_el_importe_de_una() {
         val dos = mesa.copy(openOrders = listOf(cuenta, OpenCheckSummary("k", total = 128.7, isProvisional = true, importeSabido = true)))
         assertEquals("2 cuentas · 0:50", textoDeTarjetaDeMesa(dos, ahora))
+        assertEquals("en un teléfono, el tiempo va abajo", "2 cuentas\n0:50", textoDeTarjetaDeMesa(dos, ahora, angosta = true))
         assertEquals("Mesa 7, ocupada, 2 cuentas", etiquetaDeTarjetaDeMesa(dos, ahora, null))
     }
 
     @Test fun con_una_cuenta_la_tarjeta_sigue_diciendo_su_importe() {
         assertEquals("$80.00 · 0:50", textoDeTarjetaDeMesa(mesa, ahora))
+        assertEquals("$80.00\n0:50", textoDeTarjetaDeMesa(mesa, ahora, angosta = true))
         assertEquals("$80.00", textoDeTarjetaDeMesa(mesa.copy(openOrders = listOf(cuenta.copy(createdAt = null))), ahora))
         assertEquals("Mesa 7, ocupada, 50 minutos, $80.00", etiquetaDeTarjetaDeMesa(mesa, ahora, null))
         assertEquals("Libre", textoDeTarjetaDeMesa(DiningTable("t2", "8"), ahora))

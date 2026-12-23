@@ -844,6 +844,27 @@ class PagoMixtoViewModelTest {
         assertEquals(1, reservas.size)
     }
 
+    /** hz:e37ffebf:D4: sin red primero califica el cliente; el aviso sale al elegir la forma de pago, y el efectivo se guarda con sus estrellas. */
+    @Test fun `PREPARAR un solo efectivo sin red despues de calificar tambien dice que falta el toque, y guarda las estrellas`() = runTest {
+        simularDiscoDePreparacion()
+        servidor.value = false
+        val vm = modelo(pideRevision = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+        assertNull(vm.avisoPagoMixto.value)
+        vm.submitRating(5)
+        vm.prepararPagoDeMesa(100_000, FormaPreparadaDeMesa.Efectivo(null))
+        runCurrent()
+        assertEquals(tocaFinalizar, vm.avisoPagoMixto.value)
+
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any(), rating = any()) } returns
+            Result.failure(IOException("sin respuesta"))
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        assertEquals(5, reservas.values.single { it.syncStatus == "PENDING" && it.amountCents == 100_000 }.rating)
+    }
+
     @Test fun `PREPARAR lo que sin red no se puede registrar sigue pidiendo una sola forma de pago`() = runTest {
         simularDiscoDePreparacion()
         val vm = modelo()
@@ -4246,6 +4267,26 @@ class PagoMixtoViewModelTest {
         val plan = storage.leerPreparacionDeMesa("venue-1", "orden-1")!!
         assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", plan.revision, plan.copy(propinaPendienteCents = 0), 0L))
         assertEquals("la original, ya separada", PaymentFlowState.CollectingTip(11_880, null), abre("orden-1", 11_880))
+    }
+
+    /** Con las estrellas prendidas (hz:e37ffebf:D4), cada cuenta se las pide a quien la paga, y después su propina. */
+    @Test fun `al separar, la nueva y la original piden cada una sus estrellas y su propina`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        fun califica(orden: String, cents: Int, estrellas: Int): PaymentFlowState {
+            abrir(vm, semilla = cents, detalle = cuenta(total = cents, falta = cents), orderId = orden, prepararMedios = true)
+            runCurrent()
+            assertEquals(orden, PaymentFlowState.CollectingRating(cents), vm.state.value)
+            vm.submitRating(estrellas)
+            return vm.state.value
+        }
+        assertEquals(PaymentFlowState.CollectingTip(24_750, 5), califica("orden-1", 24_750, 5))
+        vm.submitTip(3_700)
+        assertEquals("la nueva", PaymentFlowState.CollectingTip(12_870, 3), califica("orden-2", 12_870, 3))
+
+        val plan = storage.leerPreparacionDeMesa("venue-1", "orden-1")!!
+        assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", plan.revision, plan.copy(propinaPendienteCents = 0), 0L))
+        assertEquals("la original, ya separada", PaymentFlowState.CollectingTip(11_880, 4), califica("orden-1", 11_880, 4))
     }
 
     @Test fun `P1 quitar la propina de un monto sugerido deja justo el saldo que aceptan los vales`() = runTest {
