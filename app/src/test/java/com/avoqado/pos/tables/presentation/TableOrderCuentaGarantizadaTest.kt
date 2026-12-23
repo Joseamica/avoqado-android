@@ -819,9 +819,10 @@ class TableOrderCuentaGarantizadaTest {
     }
 
     private val ownedVenue = "v-cuenta-garantizada"
-    private fun floor(): TablesViewModel {
+    private fun floor(puedeMesas: Boolean = false): TablesViewModel {
         every { repository.isLoading } returns MutableStateFlow(false)
-        return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, outbox, mockk(relaxed = true), com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed = true), io.mockk.mockk(relaxed = true)), io.mockk.mockk(relaxed = true), io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed = true), io.mockk.mockk(relaxed = true))
+        return TablesViewModel(repository, mockk(relaxed = true), session, mockk(relaxed = true), storage, outbox, mockk(relaxed = true), com.avoqado.pos.tables.data.FloorPlanRepository(io.mockk.mockk(relaxed = true), io.mockk.mockk(relaxed = true)),
+            mockk(relaxed = true) { every { canUpdateTables } returns puedeMesas }, io.mockk.mockk<com.avoqado.pos.tables.data.ApiFuenteDeVersiones>(relaxed = true), io.mockk.mockk(relaxed = true))
             .also { it.discoParaFusionar = kotlin.coroutines.EmptyCoroutineContext }
     }
     private fun table(id: String = "o1", tableId: String = "t1", provisional: Boolean = true) =
@@ -1032,6 +1033,48 @@ class TableOrderCuentaGarantizadaTest {
             f.finishTableAfterPayment(cobroEnCola = true); advanceUntilIdle()
             coVerify(exactly = 0) { repository.cuentaCobradaEnServidor(any(), any()) }
             assertNull(session.current())
+        } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
+    }
+
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7, Codex r1 #8): la cuenta se abrió sin red, se pagó en efectivo y la red ya volvió. Ese efectivo va en la
+     * cola de mesas detrás de su apertura: el SERVIDOR todavía contesta que debe, y sin permiso para liberar la sesión se quedaba en PAYING.
+     */
+    private fun pagadaConElEfectivoEnLaCola() {
+        session.start(session.current()!!.copy(mode = TableSession.Mode.PAYING))
+        coEvery { outbox.trabajoEnCamino("v-cuenta-garantizada", setOf("o1", "local-origin")) } returns true
+        coEvery { repository.clearTable(any(), any(), any()) } returns Result.failure(IllegalStateException("La cuenta todavía debe"))
+        coEvery { repository.cuentaCobradaEnServidor(any(), any()) } returns false
+    }
+
+    @Test fun `liberar sin permiso - abierta sin red y pagada en efectivo con la red ya de vuelta, la sesión se cierra`() = runTest {
+        val a = vm(provisional = true); val f = floor(puedeMesas = false)
+        try {
+            pagadaConElEfectivoEnLaCola()
+            f.finishTableAfterPayment(); advanceUntilIdle()
+            assertNull(session.current())
+            coVerify(exactly = 0) { repository.clearTable(any(), any(), any()) }
+        } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
+    }
+
+    @Test fun `liberar con permiso - con el efectivo en la cola de mesas, se pide como hoy`() = runTest {
+        val a = vm(provisional = true); val f = floor(puedeMesas = true)
+        try {
+            pagadaConElEfectivoEnLaCola()
+            f.finishTableAfterPayment(); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.clearTable("v-cuenta-garantizada", "t1", "o1") }
+            assertEquals("el SERVIDOR dijo que no", TableSession.Mode.PAYING, session.current()?.mode)
+        } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
+    }
+
+    @Test fun `liberar sin permiso - si la cola no se puede leer, se pregunta por la cuenta`() = runTest {
+        val a = vm(); val f = floor(puedeMesas = false)
+        try {
+            pagadaConElEfectivoEnLaCola()
+            coEvery { outbox.trabajoEnCamino(any(), any()) } throws IllegalStateException("base ocupada")
+            f.finishTableAfterPayment(); advanceUntilIdle()
+            coVerify(exactly = 1) { repository.clearTable("v-cuenta-garantizada", "t1", "o1") }
+            assertEquals(TableSession.Mode.PAYING, session.current()?.mode)
         } finally { a.viewModelScope.cancel(); f.viewModelScope.cancel() }
     }
 

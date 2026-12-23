@@ -63,7 +63,8 @@ class AperturaRechazadaTest {
         coEvery { outbox.aperturasPendientes(venue) } returns emptyList()
         coEvery { outbox.aperturasConNombreConfirmadas(venue, any()) } returns emptyList()
         val session = TableSession()
-        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, session, mockk(relaxed = true), drafts, coloresDeMesaEnMemoria())
+        val repo = TableServiceRepository(api, PayloadCache(dao), outbox, session,
+            mockk(relaxed = true) { every { canUpdateTables } returns true }, drafts, coloresDeMesaEnMemoria())
         return Mundo(repo, api, session, drafts, filas, trabajo, outbox, estados, dao)
     }
 

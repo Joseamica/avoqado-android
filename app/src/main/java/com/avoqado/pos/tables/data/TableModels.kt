@@ -2,6 +2,8 @@ package com.avoqado.pos.tables.data
 
 import kotlinx.serialization.Serializable
 import com.avoqado.pos.core.util.aCentavos
+import java.math.BigDecimal
+import java.math.RoundingMode
 
 /**
  * TABLE_SERVICE (PRO) — floor-plan tables with live status, mirror of the
@@ -433,9 +435,24 @@ data class DescuentoManualDeMesa(val type: String, val value: Double, val name: 
 /** 7133e3: qué pasó con el descuento manual. [GUARDADO_SIN_RED] = quedó en la cola y se aplica al volver la conexión. */
 enum class DesenlaceDelManual { APLICADO, GUARDADO_SIN_RED }
 
-/** POST .../orders/:orderId/items/:itemId/comp body — "Dar de cortesía". */
+/** POST .../orders/:orderId/items/:itemId/comp y .../orders/:orderId/comp body — "Dar de cortesía" y "Cortesía en la cuenta". */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
-data class CompItemRequest(val reason: String)
+data class CompItemRequest(
+    val reason: String,
+    /** Permisos 4e-5 (hz:1c2e2347:D7), sólo en la cuenta: el token del PIN del gerente. Null = no viaja, igual que los de abajo. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autorizacion: String? = null,
+    /** La versión de la cuenta que vio el gerente y lo más que autorizó regalar: con otra versión o más dinero, el SERVIDOR rechaza. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val version: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val hastaCentavos: Int? = null,
+)
+
+/** POST .../tab-slots/ensure body, sólo con el PIN del gerente (permisos 4e-5, hz:1c2e2347:D7), atado a la cuenta que se va a abrir. */
+@Serializable
+data class EnsureTabSlotsRequest(val autorizacion: String, val localOrderId: String)
 
 /** POST .../orders/:orderId/items/:itemId/void — «Anular producto» (Flautas, 20-nov). La respuesta trae la versión nueva. */
 @Serializable
@@ -838,9 +855,23 @@ data class ServiceChargeOption(
     val taxable: Boolean = true,
     val autoApplyMinCovers: Int? = null,
 ) {
-    val valueDisplay: String
-        get() = if (type == "PERCENTAGE") "${value.toInt()}%"
+    val valueDisplay: String get() = valorExacto
+
+    /** Lo que se cobra, con los decimales que tenga: «10 %», «12.5 %» (salía «12%»), «$150.00». Es lo que lee el gerente. */
+    val valorExacto: String
+        get() = if (type == "PERCENTAGE") "${BigDecimal.valueOf(value).stripTrailingZeros().toPlainString()} %"
         else "$" + String.format(java.util.Locale.US, "%.2f", value)
+
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7): los centavos que pondría este cobro en [cuenta], con la cuenta del SERVIDOR (`serviceCharges.ts`:
+     * `baseDeCargos` e `importeDeCargo`). En `BigDecimal`: con `Double`, el 10 % de 100 − 89.95 da 100 y el SERVIDOR cobra 101.
+     */
+    fun importeSobre(cuenta: OrderDetail): Int {
+        fun centavos(pesos: Double) = BigDecimal.valueOf(pesos).movePointRight(2).setScale(0, RoundingMode.HALF_UP)
+        if (type != "PERCENTAGE") return centavos(value).toInt()
+        val base = (centavos(cuenta.subtotal) - centavos(cuenta.discountAmount)).max(BigDecimal.ZERO)
+        return (base * BigDecimal.valueOf(value)).movePointLeft(2).setScale(0, RoundingMode.HALF_UP).toInt()
+    }
 }
 
 @Serializable
@@ -881,6 +912,11 @@ data class ApplyServiceChargeRequest(
      */
     @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
     val httpOperation: HttpOperationToken? = null,
+    /** Permisos 4e-5 (hz:1c2e2347:D7): el token del PIN del gerente y lo más que autorizó cobrar. Con ellos no viaja [httpOperation]. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val autorizacion: String? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val hastaCentavos: Int? = null,
 )
 
 // MARK: - Menús por horario (Square: "Menús")

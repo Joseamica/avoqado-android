@@ -969,7 +969,7 @@ class TablesViewModel @Inject constructor(
             // ponytail: si el rechazo llega y esa lectura falla, la sesión sigue en PAYING hasta reabrir la mesa (como antes de D87).
             // D8 (hz:033d44ca:D8): sin red, la mesa se suelta en ESTE plano si todo su dinero va por la cola de mesas, detrás de su
             // «liberar» (nada en la cola de COBROS, D62): así se le puede abrir otra cuenta, que sale después por la misma cola.
-            val cleared = cobroEnCola || mutarCuenta(vId, session.idsDeLaOrden) {
+            val cleared = cobroEnCola || pagoEnCaminoSinPermiso(vId, session.idsDeLaOrden) || mutarCuenta(vId, session.idsDeLaOrden) {
                 repository.clearTable(vId, session.tableId, session.orderId).also { liberada ->
                     if (liberada.isSuccess) repository.soltarTrasCobroSinRed(vId, session.tableId, session.orderId, session.idsDeLaOrden) {
                         todoPorLaColaDeMesas(vId, session.orderId)
@@ -988,6 +988,15 @@ class TablesViewModel @Inject constructor(
             repository.refresh(vId)
         }
     }
+
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7, Codex r1 #8): sin permiso para liberar, `clearTable` pregunta si la cuenta ya se cobró. Si se abrió
+     * sin red y su efectivo sigue en la cola de mesas, el SERVIDOR (la red ya volvió) contesta que debe y la sesión se quedaba en PAYING:
+     * se cierra sin preguntar y él suelta la mesa al recibir el pago. Sin poder leer la cola, se pregunta.
+     */
+    private suspend fun pagoEnCaminoSinPermiso(vId: String, ids: Set<String>): Boolean = !roleManager.canUpdateTables &&
+        try { syncOutbox.trabajoEnCamino(vId, ids) }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
 
     /** D8: ¿ningún cobro de esta cuenta quedó en la cola de COBROS (D62)? Sin poder leerlo, no (la mesa se queda como hoy). */
     private suspend fun todoPorLaColaDeMesas(vId: String, orderId: String): Boolean =

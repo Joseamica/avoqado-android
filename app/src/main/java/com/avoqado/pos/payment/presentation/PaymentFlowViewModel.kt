@@ -6975,7 +6975,7 @@ class PaymentFlowViewModel @Inject constructor(
                             // pero su saldo, su recibo y su éxito no se escriben sobre la venta nueva.
                             if (generacion != paymentGeneration) {
                                 recordCashSale(total, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = false, cajaDelCobro = cajaDelAparato)
-                                liberarLaMesaDeOtraVenta(mesaCapturada, orderId) // como iOS: con SU contexto
+                                liberarLaMesaDeOtraVenta(mesaCapturada, orderId, result) // como iOS: con SU contexto
                                 return@fold
                             }
                             lastPaymentId = result.paymentId
@@ -8175,7 +8175,7 @@ class PaymentFlowViewModel @Inject constructor(
                 // también): se registra su cajón, pero su saldo, su recibo y su éxito no se escriben sobre la venta nueva.
                 if (generacion != paymentGeneration) {
                     recordCashSale(retenido, orderId, manualCapturado, tenderCapturado, venueCapturado, actorCapturado, nombreActorCapturado, llaveCapturada, conApartado = conApartado, roundingCents = redondeoRegistrado, cajaDelCobro = cajaDelAparato)
-                    if (intentoMixto == null) liberarLaMesaDeOtraVenta(mesaCapturada, orderId)
+                    if (intentoMixto == null) liberarLaMesaDeOtraVenta(mesaCapturada, orderId, result)
                     return@fold
                 }
                 lastPaymentId = result.paymentId
@@ -9509,9 +9509,12 @@ class PaymentFlowViewModel @Inject constructor(
      * se libera con el contexto y la época que se capturaron al abrir ESE cobro, revalidados antes y después de la red, sin leer la
      * venta nueva: `clearTable` sólo pasa si el servidor la tiene PAGADA (un abono no la libera) y `finalizar` sólo toca la sesión
      * de ESA orden. Antes la mesa vieja se quedaba sin liberar (la liberación la hacía la pantalla, que ya es de otra venta).
+     * Permisos 4e-5 (hz:1c2e2347:D7, Codex r2 #5): si [cobro] dice que la cuenta todavía debe, fue un abono: ni se pide liberar ni se
+     * cierra la sesión, con permiso o sin él (sin red, `clearTable` da éxito sin que el servidor opine).
      */
-    private fun liberarLaMesaDeOtraVenta(mesa: MesaCapturada?, orderId: String) {
+    private fun liberarLaMesaDeOtraVenta(mesa: MesaCapturada?, orderId: String, cobro: OrderRepository.CashPayResult) {
         if (mesa == null || orderId !in mesa.mesa.idsDeLaOrden) return
+        if ((saldoSegunElServer(cobro.remainingBalanceCents, cobro.orderPaymentStatus) ?: 0) > 0) return
         val repo = tableServiceRepository ?: return
         fun vigente() = secureStorage.venueId == mesa.venueId && tableSession.contextoActual() == mesa.contexto
         if (!vigente()) return
@@ -10472,6 +10475,13 @@ class PaymentFlowViewModel @Inject constructor(
      */
     private fun adoptarSaldoDelServer(remainingBalanceCents: Int?, orderPaymentStatus: String?) {
         saldoQueVioLaPantalla = null // hz:bdd815fd:D5: este cobro ya registró dinero; lo que falta cambió por él.
+        val saldo = saldoSegunElServer(remainingBalanceCents, orderPaymentStatus) ?: return
+        serverRemainingBalanceCents = saldo
+        Log.d("💵", "Saldo del server tras el cobro: $saldo centavos (estado: $orderPaymentStatus)")
+    }
+
+    /** 🔴 DINERO. Lo que le falta a la orden según la respuesta de un cobro; `null` si no lo dice. */
+    private fun saldoSegunElServer(remainingBalanceCents: Int?, orderPaymentStatus: String?): Int? {
         // La orden ya está cerrada: no queda nada por cobrar, diga lo que diga
         // el número. Cobrarle más la rechazaría y el cajero quedaría con una
         // venta que no cierra.
@@ -10481,11 +10491,8 @@ class PaymentFlowViewModel @Inject constructor(
         // otro camino (cola offline, un mock) haría fallar el guard EN SILENCIO.
         // Esta clase de bug ya se vio 3 veces en el workspace — ver la memoria
         // `serial-case-sensitivity-bug-class`.
-        if (orderPaymentStatus?.uppercase() == "PAID") {
-            serverRemainingBalanceCents = 0
-            return
-        }
-        val saldo = (remainingBalanceCents ?: return).coerceAtLeast(0)
+        if (orderPaymentStatus?.uppercase() == "PAID") return 0
+        val saldo = (remainingBalanceCents ?: return null).coerceAtLeast(0)
 
         // 🔴 EL MONTO NO DISTINGUE; SÓLO EL ESTADO. El mismo "1 centavo" son dos
         // cosas opuestas, y la aritmética del server lo demuestra:
@@ -10501,8 +10508,7 @@ class PaymentFlowViewModel @Inject constructor(
         // regresión: hoy la aritmética local deja "Saldo pendiente $0.01" y el
         // cajero lo cobra, que es justo lo que cierra la orden.
         val serverViejoSinEstado = orderPaymentStatus == null
-        serverRemainingBalanceCents = if (serverViejoSinEstado && saldo <= 1) 0 else saldo
-        Log.d("💵", "Saldo del server tras el cobro: $saldo centavos (estado: $orderPaymentStatus)")
+        return if (serverViejoSinEstado && saldo <= 1) 0 else saldo
     }
 
     fun buildCompletion(): PaymentCompletion =

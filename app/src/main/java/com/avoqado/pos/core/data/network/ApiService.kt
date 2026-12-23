@@ -386,6 +386,19 @@ interface ApiService {
     @POST("mobile/venues/{venueId}/tab-slots/ensure")
     suspend fun ensureTabSlots(@Path("venueId") venueId: String): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
+    /**
+     * Permisos 4e-5 (hz:1c2e2347:D7): las mismas fichas con el PIN del gerente. SIN la marca de rendirse rápido, como
+     * [cancelOrderEsperando]: no hay cola que la rescate y con el plazo corto diría «no se pudo» de una que sí entró. Su 403 vuelve como
+     * respuesta.
+     */
+    @Headers("${ForbiddenInterceptor.LOCAL_ERROR_HEADER}: 1")
+    @POST("mobile/venues/{venueId}/tab-slots/ensure")
+    suspend fun ensureTabSlotsEsperando(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.tables.data.EnsureTabSlotsRequest,
+        @retrofit2.http.Tag sello: SelloDePeticion,
+    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
     @POST("mobile/venues/{venueId}/tables/{tableId}/clear")
     suspend fun clearTable(
         @Path("venueId") venueId: String,
@@ -459,6 +472,9 @@ interface ApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.ApplyServiceChargeRequest,
+        /** Permisos 4e-5 (hz:1c2e2347:D7): con el PIN del gerente, como en [cancelOrderEsperando]. null = no viaja. */
+        @retrofit2.http.Header(ForbiddenInterceptor.LOCAL_ERROR_HEADER) errorLocal: String? = null,
+        @retrofit2.http.Tag sello: SelloDePeticion? = null,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // Quita un cobro por servicio aplicado.
@@ -546,6 +562,16 @@ interface ApiService {
         @Path("venueId") venueId: String,
         @Path("orderId") orderId: String,
         @Body request: com.avoqado.pos.tables.data.CompItemRequest,
+    ): com.avoqado.pos.tables.data.SimpleSuccessResponse
+
+    /** Permisos 4e-5 (hz:1c2e2347:D7): la misma cortesía con el PIN del gerente y SIN la marca (ver [ensureTabSlotsEsperando]). */
+    @Headers("${ForbiddenInterceptor.LOCAL_ERROR_HEADER}: 1")
+    @POST("mobile/venues/{venueId}/orders/{orderId}/comp")
+    suspend fun compWholeOrderEsperando(
+        @Path("venueId") venueId: String,
+        @Path("orderId") orderId: String,
+        @Body request: com.avoqado.pos.tables.data.CompItemRequest,
+        @retrofit2.http.Tag sello: SelloDePeticion,
     ): com.avoqado.pos.tables.data.SimpleSuccessResponse
 
     // Detalles del cheque (TABLE_SERVICE) — nombre/notas/comensales/cliente.

@@ -76,7 +76,8 @@ class NadaConPinALaColaTest {
     private val prohibido = """{"error":"Forbidden","message":"Permission 'discounts:apply' required","required":"discounts:apply","userRole":"WAITER","overridable":true}"""
 
     private fun repo(disco: Disco, api: ApiService): TableServiceRepository =
-        TableServiceRepository(api, PayloadCache(disco.cache), disco.cola(), TableSession(), mockk(relaxed = true),
+        TableServiceRepository(api, PayloadCache(disco.cache), disco.cola(), TableSession(),
+            mockk(relaxed = true) { every { canUpdateTables } returns true },
             TableRoundDraftStore(File(System.getProperty("java.io.tmpdir"), "nada-con-pin-${System.nanoTime()}")), coloresDeMesaEnMemoria())
 
     /** El ApiService de verdad (Retrofit + OkHttp) contra un servidor en 127.0.0.1, con el teclado del PIN en el camino. */

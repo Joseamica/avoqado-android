@@ -262,6 +262,13 @@ class RoleManager internal constructor(
         get() = hasVenuePermission("orders:update", fallbackRoles = KDS_RESPALDO)
 
     /**
+     * Poner un cobro por servicio en la cuenta — espejo EXACTO de `orders:update` (`POST …/orders/:orderId/service-charges`). Quien no
+     * lo trae lo pone con el PIN de un gerente (permisos 4e-5, hz:1c2e2347:D7). El respaldo son los puestos que lo traen de fábrica.
+     */
+    val canApplyServiceCharge: Boolean
+        get() = hasVenuePermission("orders:update", fallbackRoles = KDS_RESPALDO)
+
+    /**
      * Cancelar un pedido en línea que aún no tiene dinero — espejo EXACTO de `orders:cancel-unpaid`. Con la lista real: WAITER,
      * CASHIER, MANAGER (ADMIN y OWNER por `*:*`). Sin lista, el respaldo es el piso completo. Espejo de iOS.
      */

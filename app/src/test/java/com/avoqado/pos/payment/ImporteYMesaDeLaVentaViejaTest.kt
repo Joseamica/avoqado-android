@@ -5,10 +5,13 @@ import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.core.data.lan.LanHubService
+import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
 import com.avoqado.pos.core.data.local.database.filaAlReemplazar
+import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.customerdisplay.CustomerDisplayState
 import com.avoqado.pos.payment.data.CashPaymentRepository
 import com.avoqado.pos.payment.data.OnlineTerminal
@@ -25,8 +28,13 @@ import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.presentation.cart.CartState
 import com.avoqado.pos.printing.data.ComandasPendientesStore
+import com.avoqado.pos.tables.data.OrderDetail
+import com.avoqado.pos.tables.data.OrderDetailResponse
+import com.avoqado.pos.tables.data.SimpleSuccessResponse
+import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
+import com.avoqado.pos.tables.data.coloresDeMesaEnMemoria
 import com.avoqado.pos.tpvsettings.data.TpvSettings
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import io.mockk.coEvery
@@ -38,7 +46,9 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.job
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
@@ -101,19 +111,21 @@ class ImporteYMesaDeLaVentaViejaTest {
         every { areaTicketRepository.session.current() } returns null
         coEvery { mesas.clearTable(any(), any(), any()) } returns Result.success(Unit)
         customerDisplay = CustomerDisplayState()
-        vm = PaymentFlowViewModel(
-            tableSession = tableSession, syncOutbox = mockk(relaxed = true), orderRepository = orderRepository,
-            cashPaymentRepository = CashPaymentRepository(secureStorage, dao), tenderTypeRepository = mockk(relaxed = true),
-            terminalPaymentService = terminalPaymentService, tpvSettingsRepository = tpvSettingsRepository,
-            paymentSyncService = mockk(relaxed = true), cashDrawerRepository = mockk<CashDrawerRepository>(relaxed = true),
-            kdsRepository = mockk(relaxed = true), kdsOrderBus = mockk(relaxed = true), printerService = mockk(relaxed = true),
-            secureStorage = secureStorage, comandaDispatcher = mockk(relaxed = true),
-            comandasPendientesStore = ComandasPendientesStore(AlmacenEnMemoria()), replayDeComandas = mockk(relaxed = true),
-            customerDisplay = customerDisplay, areaTicketRepository = areaTicketRepository,
-            cancelacionDeCobro = mockk(relaxed = true), savedStateHandle = androidx.lifecycle.SavedStateHandle(),
-            tableServiceRepository = mesas, lanHub = lanHub,
-        )
+        vm = crearVm(tableSession, mesas)
     }
+
+    private fun crearVm(tableSession: TableSession, mesas: TableServiceRepository) = PaymentFlowViewModel(
+        tableSession = tableSession, syncOutbox = mockk(relaxed = true), orderRepository = orderRepository,
+        cashPaymentRepository = CashPaymentRepository(secureStorage, dao), tenderTypeRepository = mockk(relaxed = true),
+        terminalPaymentService = terminalPaymentService, tpvSettingsRepository = tpvSettingsRepository,
+        paymentSyncService = mockk(relaxed = true), cashDrawerRepository = mockk<CashDrawerRepository>(relaxed = true),
+        kdsRepository = mockk(relaxed = true), kdsOrderBus = mockk(relaxed = true), printerService = mockk(relaxed = true),
+        secureStorage = secureStorage, comandaDispatcher = mockk(relaxed = true),
+        comandasPendientesStore = ComandasPendientesStore(AlmacenEnMemoria()), replayDeComandas = mockk(relaxed = true),
+        customerDisplay = customerDisplay, areaTicketRepository = areaTicketRepository,
+        cancelacionDeCobro = mockk(relaxed = true), savedStateHandle = androidx.lifecycle.SavedStateHandle(),
+        tableServiceRepository = mesas, lanHub = lanHub,
+    )
 
     @After
     fun cerrarRecursos() = runBlocking {
@@ -306,6 +318,75 @@ class ImporteYMesaDeLaVentaViejaTest {
 
         assertEquals("orden-mesa-5", tableSession.current()?.orderId)
         coVerify(exactly = 0) { lanHub.release("mesa-5") }
+    }
+
+    // MARK: - Permisos 4e-5 (hz:1c2e2347:D7, Codex r2 #5): un abono nunca suelta la mesa
+
+    /** El cobro de la mesa 5 contestado con OTRA venta en pantalla: ¿sigue su sesión?, y lo que se pidió para liberarla (red y cola). */
+    private suspend fun TestScope.cobroDeLaMesa5(
+        permiso: Boolean, conRed: Boolean, porConfirmar: Boolean, debeCents: Int, estado: String,
+    ): Pair<Boolean, List<String>> {
+        val pedido = mutableListOf<String>()
+        val api = mockk<ApiService>()
+        coEvery { api.getTables(any()) } throws IOException("sin red")
+        coEvery { api.clearTable(VENUE, "mesa-5") } answers {
+            pedido += "/clear"
+            if (!conRed) throw IOException("sin red")
+            check(estado == "PAID") { "Cannot clear table with unpaid order" }
+            SimpleSuccessResponse()
+        }
+        coEvery { api.getOrderDetailEnSegundoPlano(VENUE, "orden-mesa-5") } answers {
+            if (!conRed) throw IOException("sin red")
+            OrderDetailResponse(order = OrderDetail("orden-mesa-5", status = if (estado == "PAID") "COMPLETED" else "PENDING"))
+        }
+        val cola = mockk<SyncOutbox>(relaxed = true)
+        coEvery { cola.enqueue(any(), any(), any(), any()) } answers { pedido += secondArg<String>(); "intent" }
+        val sesion = TableSession()
+        val carpeta = java.nio.file.Files.createTempDirectory("abono-de-mesa").toFile()
+        val repo = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, sesion,
+            mockk(relaxed = true) { every { canUpdateTables } returns permiso }, TableRoundDraftStore(carpeta), coloresDeMesaEnMemoria())
+        val respuesta = CompletableDeferred<Result<OrderRepository.CashPayResult>>().also { respuestaPendiente = it }
+        var salio = false
+        coEvery { orderRepository.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), capturedVenueId = any(), importeAceptadoCents = any(), lineasDelTicket = any()) } coAnswers { salio = true; respuesta.await() }
+        vm.viewModelScope.coroutineContext.job.cancelAndJoin()
+        filas.clear()
+        vm = crearVm(sesion, repo)
+        fun trabajos() = vm.viewModelScope.coroutineContext.job.children.toSet()
+        try {
+            sesion.start(TableSession.Active("mesa-5", "5", null, "orden-mesa-5", "M5", 1, 50_000, TableSession.Mode.PAYING), VENUE)
+            vm.startPaymentFlow(otroImporte(20_000)) // $200 de la mesa 5
+            vm.selectPaymentMethod(PaymentMethod.CASH)
+            val antesDeCobrar = trabajos()
+            if (porConfirmar) vm.confirmPayment() else vm.processCashPayment(20_000)
+            advanceUntilIdle()
+            assertTrue("el cobro de la mesa salió", salio)
+            val cobro = trabajos() - antesDeCobrar
+            vm.startPaymentFlow(otroImporte(5_000)) // otra venta en pantalla
+            val conLaOtra = trabajos()
+            respuesta.complete(Result.success(OrderRepository.CashPayResult("pago-5", null, remainingBalanceCents = debeCents, orderPaymentStatus = estado)))
+            // Liberar la mesa lee disco, fuera del reloj de la prueba: se espera al cobro y a lo que lanzó, para que «no pidió nada» sea cierto.
+            cobro.joinAll()
+            (trabajos() - conLaOtra).joinAll()
+            return (sesion.current()?.orderId == "orden-mesa-5") to pedido
+        } finally { carpeta.deleteRecursively() }
+    }
+
+    @Test
+    fun `un abono de $200 sobre $500 cuya respuesta llega con otra venta en pantalla - la sesión sigue y no se pide liberar`() = runTest {
+        for (permiso in listOf(true, false)) for (conRed in listOf(true, false)) for (porConfirmar in listOf(true, false)) {
+            // También con un solo centavo: si el SERVIDOR dice PARTIAL, es deuda (`adoptarSaldoDelServer`).
+            for (debe in listOf(30_000, 1)) assertEquals("permiso=$permiso conRed=$conRed porConfirmar=$porConfirmar debe=$debe",
+                true to emptyList<String>(), cobroDeLaMesa5(permiso, conRed, porConfirmar, debe, "PARTIAL"))
+        }
+    }
+
+    @Test
+    fun `si ese cobro dejó la cuenta en $0 se libera como hoy, y sin permiso sin pedirlo`() = runTest {
+        for (conRed in listOf(true, false)) for (debe in listOf(0, 1)) { // PAID manda aunque el saldo diga un centavo
+            val comoHoy = if (conRed) listOf("/clear") else listOf("/clear", "CLEAR_TABLE")
+            assertEquals("con permiso, conRed=$conRed", false to comoHoy, cobroDeLaMesa5(permiso = true, conRed, porConfirmar = false, debe, "PAID"))
+            assertEquals("sin permiso, conRed=$conRed", false to emptyList<String>(), cobroDeLaMesa5(permiso = false, conRed, porConfirmar = false, debe, "PAID"))
+        }
     }
 
     private companion object { const val VENUE = "venue-mesa" }
