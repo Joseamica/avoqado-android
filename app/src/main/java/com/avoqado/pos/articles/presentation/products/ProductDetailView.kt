@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation.products
 
+import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.designsystem.components.AvoqadoExposedDropdownMenu
 import androidx.compose.foundation.background
 import com.avoqado.pos.designsystem.components.PrimaryButton
@@ -119,6 +120,11 @@ fun ProductDetailView(
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
+        // hz:8241b8ca:D2: «1,250» no se puede leer; sin este aviso el costo no se mandaba y decía «¡Producto creado!».
+        if (cost.isNotBlank() && cost.toDoubleOrNull() == null) {
+            saveError = "El costo no es válido: escríbelo sin comas, por ejemplo 1250.50"
+            return
+        }
         if (product == null) {
             viewModel.createProduct(
                 name = name,
@@ -162,7 +168,7 @@ fun ProductDetailView(
 
     if (saveError != null) {
         AvoqadoDialog(
-            title = "No se pudo guardar",
+            title = if (saveError == ProductoSinConfirmar.message) "No se pudo confirmar" else "No se pudo guardar",
             description = saveError ?: "",
             onDismiss = { saveError = null },
             actionButton = {

@@ -12,11 +12,12 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.tables.data.DiningTable
 
 /**
- * Teléfono (y tablet sin plano): la cuadrícula de hoy —4 por renglón, las mismas tarjetas— pero de UNA pestaña de área
+ * Teléfono (3 por renglón: con 4 se partían «Mesa M6» y el importe) y tablet sin plano (4): las mismas tarjetas, de UNA pestaña de área
  * a la vez, en el orden del dueño (spec 2026-10-09 §4.3). Espejo: avoqado-ios Tables/TableAreaList.swift.
  */
 @Composable
@@ -40,7 +41,7 @@ internal fun TableAreaList(
         return
     }
     LazyVerticalGrid(
-        columns = GridCells.Fixed(4),
+        columns = GridCells.Fixed(if (AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact) 3 else 4),
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
         verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm),
