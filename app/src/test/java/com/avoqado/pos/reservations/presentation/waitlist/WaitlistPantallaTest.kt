@@ -1,6 +1,7 @@
 package com.avoqado.pos.reservations.presentation.waitlist
 
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasAnyAncestor
@@ -12,10 +13,13 @@ import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTextExactly
 import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextInput
+import com.avoqado.pos.customers.data.model.Customer
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
 import com.avoqado.pos.reservations.data.model.WaitlistStatus
 import io.mockk.coEvery
@@ -54,7 +58,7 @@ class WaitlistPantallaTest {
             coEvery { fetchEntries(any()) } coAnswers { lista }
             coEvery { addEntry(any()) } coAnswers { CompletableDeferred<Result<WaitlistEntry>>().also { altas += it }.await() }
         },
-        customersRepository = mockk(relaxed = true) { coEvery { fetchCustomers() } returns Result.success(emptyList()) },
+        customersRepository = mockk(relaxed = true) { coEvery { fetchCustomers() } returns Result.success(listOf(Customer("c1", "Beto"), Customer("c2", "Caro"))) },
         secureStorage = mockk(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" },
     )
 
@@ -65,6 +69,9 @@ class WaitlistPantallaTest {
 
     /** La X de la hoja, no la de la pantalla. */
     private fun cerrarLaHoja() = rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+
+    /** Todo lo que la hoja deja tocar o escribir. */
+    private fun vivos() = rule.onAllNodes(hasAnyAncestor(isDialog()) and isEnabled() and (hasClickAction() or hasSetTextAction()))
 
     private fun abrirLaPantalla() = rule.setContent { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) }
 
@@ -122,6 +129,32 @@ class WaitlistPantallaTest {
         rule.onNodeWithText("Entendido").performClick()
         cerrarLaHoja()
         rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    /** Escribir a la persona siguiente encima de la que va en camino la perdía sin aviso: el éxito de la primera cierra la hoja. */
+    private fun mandarYVerElFormularioApagado() {
+        val antes = vivos().fetchSemanticsNodes().size
+        agregar().performClick()
+        vivos().assertCountEquals(1) // la X
+
+        contestar(Result.failure(IllegalStateException("La lista de espera esta llena")))
+        rule.onNodeWithText("Entendido").performClick()
+        vivos().assertCountEquals(antes)
+    }
+
+    @Test
+    fun `D5 - mientras manda a un invitado, nada de lo escrito se puede cambiar`() {
+        abrirLaHojaYEscribir("Ana")
+        mandarYVerElFormularioApagado()
+    }
+
+    @Test
+    fun `D5 - mientras manda a un cliente guardado, no se puede elegir a otro`() {
+        abrirLaPantalla()
+        rule.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).performClick()
+        rule.onNode(isToggleable()).performClick()
+        rule.onNodeWithText("Beto").performClick()
+        mandarYVerElFormularioApagado()
     }
 
     @Test

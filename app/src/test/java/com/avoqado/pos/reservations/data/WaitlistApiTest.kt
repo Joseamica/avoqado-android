@@ -1,9 +1,12 @@
 package com.avoqado.pos.reservations.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.ConnectivityInterceptor
+import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.reservations.data.model.AddToWaitlistRequest
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -20,7 +23,12 @@ import java.io.IOException
 class WaitlistApiTest {
     @get:Rule val server = MockWebServer()
 
-    private val client = OkHttpClient()
+    private val bandera = mockk<ConnectivityMonitor>(relaxed = true)
+    private var plazos = 0 to 0
+    private val client = OkHttpClient.Builder()
+        .addInterceptor(ConnectivityInterceptor(bandera))
+        .addInterceptor { plazos = it.connectTimeoutMillis() to it.readTimeoutMillis(); it.proceed(it.request()) }
+        .build()
     private val api = WaitlistApi(mockk<SecureStorage> { every { venueId } returns "v1" }, client) { server.url("/api/v1").toString() }
 
     /** El SERVIDOR recibe la petición y la conexión se corta antes de la respuesta. */
@@ -44,6 +52,16 @@ class WaitlistApiTest {
         var r: Result<*>? = null
         assertEquals(1, postsTrasUnCorte { r = api.add(AddToWaitlistRequest(guestName = "Ana", desiredStartAt = "2026-12-23T18:00:00Z")) })
         assertTrue("${r?.exceptionOrNull()}", r?.exceptionOrNull() is IOException)
+    }
+
+    @Test
+    fun `D5 - con el SERVIDOR mudo se rinde a los 15 s como una reserva, sin poner la caja en Sin conexion`() = runBlocking {
+        postsTrasUnCorte { api.add(AddToWaitlistRequest(guestName = "Ana", desiredStartAt = "2026-12-23T18:00:00Z")) }
+        assertEquals(5_000 to 10_000, plazos)
+        verify(exactly = 0) { bandera.reportServerError() }
+        // Conexión nueva: sin reenvío, una guardada que el SERVIDOR ya cerró fallaría.
+        server.takeRequest()
+        assertEquals(0, server.takeRequest().sequenceNumber)
     }
 
     @Test

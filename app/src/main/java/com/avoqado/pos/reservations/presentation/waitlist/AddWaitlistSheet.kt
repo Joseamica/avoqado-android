@@ -140,8 +140,10 @@ fun AddWaitlistSheet(
             verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Mientras manda, todo va apagado (como Reservas): su éxito cierra la hoja, y lo que se escribiera encima se perdía sin aviso.
                 Switch(
                     checked = isGuest,
+                    enabled = !agregando,
                     onCheckedChange = { on ->
                         isGuest = on
                         if (on) {
@@ -165,18 +167,21 @@ fun AddWaitlistSheet(
                     value = name,
                     onValueChange = { name = it },
                     placeholder = "Nombre",
+                    enabled = !agregando,
                 )
                 AvoqadoPhoneInput(
                     country = country,
                     onCountryChange = { country = it },
                     digits = phone,
                     onDigitsChange = { phone = it },
+                    enabled = !agregando,
                 )
             } else {
                 SearchPillField(
                     query = query,
                     onQueryChange = { query = it },
                     placeholder = "Buscar cliente",
+                    enabled = !agregando,
                 )
                 val filtered = customers.filter {
                     query.isBlank() ||
@@ -192,7 +197,7 @@ fun AddWaitlistSheet(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable {
+                                .clickable(enabled = !agregando) {
                                     customerId = c.id
                                     customerName = c.fullName
                                 }
@@ -231,7 +236,7 @@ fun AddWaitlistSheet(
                     modifier = Modifier.weight(1f),
                     style = MaterialTheme.typography.bodyLarge,
                 )
-                IconButton(onClick = { partySize = (partySize - 1).coerceAtLeast(1) }) {
+                IconButton(onClick = { partySize = (partySize - 1).coerceAtLeast(1) }, enabled = !agregando) {
                     Icon(Icons.Filled.Remove, contentDescription = "Quitar")
                 }
                 Text(
@@ -239,7 +244,7 @@ fun AddWaitlistSheet(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
-                IconButton(onClick = { partySize = (partySize + 1).coerceAtMost(50) }) {
+                IconButton(onClick = { partySize = (partySize + 1).coerceAtMost(50) }, enabled = !agregando) {
                     Icon(Icons.Filled.Add, contentDescription = "Agregar")
                 }
             }
@@ -257,8 +262,8 @@ fun AddWaitlistSheet(
                         style = MaterialTheme.typography.bodyLarge,
                     )
                 }
-                TextButton(onClick = { showDatePicker = true }) { Text("Fecha") }
-                TextButton(onClick = { showTimePicker = true }) { Text("Hora") }
+                TextButton(onClick = { showDatePicker = true }, enabled = !agregando) { Text("Fecha") }
+                TextButton(onClick = { showTimePicker = true }, enabled = !agregando) { Text("Hora") }
             }
 
             if (showDatePicker) {
@@ -310,6 +315,7 @@ fun AddWaitlistSheet(
                 value = notes,
                 onValueChange = { notes = it },
                 placeholder = { Text("Notas (opcional)") },
+                enabled = !agregando,
                 modifier = Modifier.fillMaxWidth(),
                 minLines = 2,
                 maxLines = 3,

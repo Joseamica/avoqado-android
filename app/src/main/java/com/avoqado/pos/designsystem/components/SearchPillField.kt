@@ -51,6 +51,7 @@ fun SearchPillField(
     modifier: Modifier = Modifier,
     textFieldModifier: Modifier = Modifier,
     height: Dp = 44.dp,
+    enabled: Boolean = true,
 ) {
     Row(
         modifier = modifier
@@ -84,6 +85,7 @@ fun SearchPillField(
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
+                enabled = enabled,
                 singleLine = true,
                 textStyle = MaterialTheme.typography.bodyMedium.copy(
                     color = MaterialTheme.colorScheme.onSurface,
@@ -96,6 +98,7 @@ fun SearchPillField(
         if (query.isNotEmpty()) {
             IconButton(
                 onClick = { onQueryChange("") },
+                enabled = enabled,
                 modifier = Modifier
                     .padding(end = AvoqadoTheme.spacing.xs)
                     .size(32.dp),
