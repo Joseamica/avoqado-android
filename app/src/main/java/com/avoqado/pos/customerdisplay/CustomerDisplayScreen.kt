@@ -1506,28 +1506,20 @@ private fun PhoneEntryPad(
                 modifier = Modifier.weight(1f),
             )
         }
-        // Qué le falta al número, en su país («Falta 1 dígito: un número de México lleva 10»). Gris mientras falta, rojo
-        // si sobra o empieza mal: lo primero es teclear a medias, lo segundo hay que corregirlo.
-        if (aviso != null) {
-            Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
-            Text(
-                text = aviso,
-                fontSize = CdBody,
-                color = if (aviso.startsWith("Falta")) MaterialTheme.colorScheme.onSurfaceVariant
-                        else MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-        }
-        if (error) {
-            Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
-            Text(
-                text = "No se pudo enviar. Revisa e intenta de nuevo.",
-                fontSize = CdBody,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+        // Qué le falta al número, en su país («Falta 1 dígito: un número de México lleva 10»): gris mientras falta, rojo si
+        // sobra o empieza mal. Si ya está completo, que no se pudo enviar. La línea siempre ocupa su lugar: las teclas toman
+        // el alto que sobra (hz:7fab3d27:D2) y, si apareciera y se quitara, se moverían bajo el dedo del cliente.
+        Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+        Text(
+            text = aviso ?: if (error) "No se pudo enviar. Revisa e intenta de nuevo." else "",
+            fontSize = CdBody,
+            color = if (aviso?.startsWith("Falta") == true) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
         TeclasQueCaben(filas = 4, separacion = AvoqadoTheme.spacing.sm, altoDeSiempre = 96.dp) { NumericPad(onKey, onDelete, keyHeight = it) }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Row(
