@@ -378,7 +378,7 @@ fun TableOrderScreen(
     var showUrgentPreparation by remember { mutableStateOf(false) }
     var showMoveDialog by remember { mutableStateOf(false) }
     var showAssignSheet by remember { mutableStateOf(false) }
-    var showWholeCortesia by remember { mutableStateOf(false) }
+    var showWholeCortesia by remember { mutableStateOf<List<String>?>(null) } // abierta: los renglones que se veían al abrirla
     var showNameNotesDialog by remember { mutableStateOf(false) }
     var showCoversDialog by remember { mutableStateOf(false) }
     var showCustomerPicker by remember { mutableStateOf(false) }
@@ -736,7 +736,7 @@ fun TableOrderScreen(
                                     catalogViewModel.fetchStaff()
                                     showAssignSheet = true
                                 },
-                                onCompWhole = { showWholeCortesia = true },
+                                onCompWhole = { showWholeCortesia = viewModel.renglonesALaVista() },
                                 onDividir = {
                                     if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
                                         viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
@@ -940,7 +940,7 @@ fun TableOrderScreen(
                                     catalogViewModel.fetchStaff()
                                     showAssignSheet = true
                                 },
-                                onCompWhole = { showWholeCortesia = true },
+                                onCompWhole = { showWholeCortesia = viewModel.renglonesALaVista() },
                                 onDividir = {
                                     if (viewModel.cambiosPorEntregar.value.isNotEmpty()) {
                                         viewModel.showBlockedReason(PRIMERO_ENTREGA_EL_CAMBIO)
@@ -1610,12 +1610,12 @@ fun TableOrderScreen(
     // máximo de un método de la JVM al compilar WINDOWS («Method too large»).
     if (showDiscountsDialog) DescuentosDeLaCuenta(viewModel, catalogViewModel, check?.discounts ?: emptyList()) { showDiscountsDialog = false }
 
-    if (showWholeCortesia) {
+    showWholeCortesia?.let { vistos ->
         WholeCortesiaDialog(
-            onDismiss = { showWholeCortesia = false },
+            onDismiss = { showWholeCortesia = null },
             onConfirm = { reason ->
-                showWholeCortesia = false
-                viewModel.compWholeCheck(reason)
+                showWholeCortesia = null
+                viewModel.compWholeCheck(reason, vistos)
                 panelTab = PanelTab.CUENTA
             },
         )

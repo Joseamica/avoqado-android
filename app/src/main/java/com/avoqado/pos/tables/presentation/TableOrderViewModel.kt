@@ -2463,8 +2463,11 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
-    /** "Cortesía en la cuenta" — comps EVERY line with one reason. */
-    fun compWholeCheck(reason: String) {
+    /**
+     * "Cortesía en la cuenta" — comps EVERY line with one reason. [loQueVe]: los renglones que se veían al ABRIR la ventana del motivo; si
+     * queda en la cola, cubre ésos y no lo que otra caja agregue después (hz:1c2e2347:D7).
+     */
+    fun compWholeCheck(reason: String, loQueVe: List<String> = renglonesALaVista()) {
         // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
         // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.
         if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }
@@ -2486,7 +2489,7 @@ class TableOrderViewModel @Inject constructor(
                     }
                 } },
             ) {
-                mutarCuenta(vId, session) { mutar { repository.compWholeOrder(vId, session.orderId, reason)  }}.fold(
+                mutarCuenta(vId, session) { mutar { repository.compWholeOrder(vId, session.orderId, reason, loQueVe) } }.fold(
                     onSuccess = { aplicado ->
                         // hz:95925cb6:D2: sólo un 2xx es «de cortesía»; sin red quedó en la cola (aviso gris).
                         avisarAplicado(aplicado, "Cuenta de cortesía — $reason")

@@ -1360,14 +1360,25 @@ class TableServiceRepository @Inject constructor(
         Unit
     }.onFailure { Log.e(TAG, "❌ removeOrderDiscount failed: ${it.message}") }
 
-    /** "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola. */
-    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String): Result<Aplicado> = runCatching {
-        apiService.compWholeOrder(venueId, orderId, CompItemRequest(reason))
-        Aplicado.AHORA
-    }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR) {
-        putOrderRef(orderId)
-        put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
-    }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
+    /**
+     * "Cortesía en la cuenta": comps EVERY line of the open order with one reason. hz:95925cb6:D2: dice si se aplicó ya o quedó en la cola.
+     *
+     * [baseItemIds] (hz:1c2e2347:D7): los renglones que la caja VEÍA, con la forma de [applyOrderDiscount]. Sólo viaja en la cola: al subir,
+     * el SERVIDOR regala ésos y no lo que otra caja agregó mientras tanto. `null` (el lote del plano, que no los tiene a la vista): como antes.
+     */
+    suspend fun compWholeOrder(venueId: String, orderId: String, reason: String, baseItemIds: List<String>? = null): Result<Aplicado> {
+        val eraLocal = esIdLocal(orderId)
+        return runCatching {
+            apiService.compWholeOrder(venueId, orderId, CompItemRequest(reason))
+            Aplicado.AHORA
+        }.orQueueOffline(venueId, "COMP_ORDER", Aplicado.AL_SINCRONIZAR) {
+            putOrderRef(orderId, eraLocal)
+            put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
+            val base = baseItemIds?.filter { it.isNotBlank() }?.distinct()
+            if (base != null && base.size <= TOPE_BASE_DE_LA_COLA)
+                put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
+        }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
+    }
 
     /**
      * Permisos 4e-5 (hz:1c2e2347:D7): "Cortesía en la cuenta" con el PIN de un gerente, que vio esta [version] y hasta [hastaCentavos].
