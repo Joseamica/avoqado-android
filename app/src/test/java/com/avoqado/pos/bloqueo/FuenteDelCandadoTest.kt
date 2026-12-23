@@ -53,6 +53,14 @@ class FuenteDelCandadoTest {
         assertTrue("El aviso global de 403 espera a que se destape", aviso403.containsMatchIn(navegacion))
     }
 
+    /** hz:a5bfc2b4:D1: la franja del POS queda debajo del candado. Sólo lo de la sucursal de ahora, igual que ella. */
+    @Test fun `P1 la caja bloqueada recibe el aviso de la comanda que no salio`() {
+        val raizDelPos = fuente("com/avoqado/pos/navigation/AvoqadoNavGraph.kt")
+        assertTrue(Regex("""PantallaDelCandado\([\s\S]*?avisoDeComanda = \S*textoDeLasComandasIncompletas\(\s*comandasIncompletas\.filter\(impresionDePedidos::esDeAqui\)""")
+            .containsMatchIn(raizDelPos))
+        assertTrue("val comandasIncompletas by impresionDePedidos.incompletas.collectAsState()" in raizDelPos)
+    }
+
     @Test fun `P1 el cuerpo de screen-unlock learn y switch-user no va al registro`() {
         for (ruta in listOf(
             "/api/v1/mobile/venues/v1/auth/screen-unlock",

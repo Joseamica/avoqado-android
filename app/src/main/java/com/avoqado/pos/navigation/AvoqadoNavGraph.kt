@@ -187,6 +187,11 @@ fun AvoqadoNavGraph(
         EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).vigilanteDePedidosEnLinea()
     }
     val noSeDuerme by vigilanteDePedidos.noSeDuerme.collectAsState()
+    // La misma franja de «no salió», para la caja bloqueada.
+    val impresionDePedidos = remember {
+        EntryPointAccessors.fromApplication(contextoDelCandado.applicationContext, FormatterEntryPoint::class.java).impresionDePedidoEnLinea()
+    }
+    val comandasIncompletas by impresionDePedidos.incompletas.collectAsState()
 
     Box(
         modifier = Modifier
@@ -316,6 +321,9 @@ fun AvoqadoNavGraph(
                     onCerrarAviso = appState::clearSessionGuard,
                     // hz:45c542ef:D1: el dedo de la sucursal de la sesión (la de antes de un relevo).
                     venueId = secureStorageDelCandado.venueId,
+                    avisoDeComanda = com.avoqado.pos.onlineorders.presentation.textoDeLasComandasIncompletas(
+                        comandasIncompletas.filter(impresionDePedidos::esDeAqui),
+                    ),
                 )
             }
         }

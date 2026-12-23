@@ -13,15 +13,20 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import com.avoqado.pos.bloqueo.Armado
+import com.avoqado.pos.bloqueo.EstadoDelCandado
+import com.avoqado.pos.bloqueo.PantallaDelCandado
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.onlineorders.data.ComandaIncompleta
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.onlineorders.presentation.FranjaDeComandaIncompleta
+import com.avoqado.pos.onlineorders.presentation.textoDeLasComandasIncompletas
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,6 +126,29 @@ class FranjaDeComandaIncompletaTest {
             rule.onNodeWithText("$texto (1 de 2)").performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medido) }
             assertFalse("$cuantas con letra $tamano: ${medido.single().lineCount} renglones", medido.single().hasVisualOverflow)
         }
+    }
+
+    /** Con la caja bloqueada la franja queda tapada: el candado dice lo mismo, palabra por palabra, y nada si no hay avisos. */
+    @Test
+    fun `P1 la caja bloqueada dice lo mismo que la franja, sin sus botones`() {
+        assertNull(textoDeLasComandasIncompletas(emptyList()))
+        val ocho = (1..8).map { aviso("p$it", "WDY$it") } + aviso("b1", "WBARR", "Barra")
+        val texto = textoDeLasComandasIncompletas(ocho)!!
+        var conAviso by mutableStateOf(true)
+        rule.setContent {
+            AvoqadoTheme {
+                PantallaDelCandado(
+                    estado = EstadoDelCandado(armado = Armado.ARMADO, tapada = true, nombre = "Ana López"), encabezado = "Pantalla bloqueada · Local",
+                    avisoDeSesion = null, onEntrar = { _, _ -> }, onCerrarSesion = {}, onCerrarAviso = {}, avisoDeComanda = texto.takeIf { conAviso },
+                )
+            }
+        }
+        rule.onNodeWithText(texto).assertExists()
+        rule.onNodeWithText("Escribe tu PIN").assertExists()
+        for (boton in listOf("Entendido", "Reimprimir")) rule.onNodeWithText(boton).assertDoesNotExist()
+        rule.runOnIdle { conAviso = false }
+        rule.onNodeWithText(texto).assertDoesNotExist()
+        rule.onNodeWithText("Entra quien lo escriba, con su nombre y sus permisos.").assertExists()
     }
 
     @Test

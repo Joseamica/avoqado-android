@@ -9,13 +9,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.getBoundsInRoot
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runDesktopComposeUiTest
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.width
@@ -45,7 +48,7 @@ class PantallaDelCandadoChicaTest {
         ) { AvoqadoTheme(darkTheme = false, content = content) }
     }
 
-    private fun ComposeUiTest.candado(ancho: Dp, alto: Dp) = setContent {
+    private fun ComposeUiTest.candado(ancho: Dp, alto: Dp, avisoDeComanda: String? = null) = setContent {
         escena(ancho, alto) {
             Box(Modifier.requiredSize(ancho, alto)) {
                 PantallaDelCandado(
@@ -55,6 +58,7 @@ class PantallaDelCandadoChicaTest {
                     onEntrar = { _, _ -> },
                     onCerrarSesion = {},
                     onCerrarAviso = {},
+                    avisoDeComanda = avisoDeComanda,
                 )
             }
         }
@@ -85,6 +89,26 @@ class PantallaDelCandadoChicaTest {
     @Test fun `en 1280x800 cabe entero`() = enPantalla(1280, 800)
 
     @Test fun `en 800x1280 cabe entero`() = enPantalla(800, 1280)
+
+    /**
+     * hz:a5bfc2b4:D1: con la caja bloqueada se dice qué comanda no salió. El aviso más largo que puede salir (más de seis folios y otra franja) no
+     * empuja ni tapa el teclado, tampoco en un teléfono (360×668: uno de 740 de alto con sus barras), y se lee completo.
+     */
+    @Test fun `con una comanda que no salio el aviso y el teclado caben enteros`() {
+        val aviso = "Las comandas de los pedidos WMWM2, W8MMW, WMMW8, W4MWM, WWMM9 y 5 más no salieron en esta caja: prepáralas o avísale a quien " +
+            "las prepara (1 de 2)"
+        for ((ancho, alto) in listOf(360 to 668, 412 to 915, 1340 to 800, 853 to 533, 533 to 853, 1280 to 800)) runDesktopComposeUiTest(ancho, alto) {
+            candado(ancho.dp, alto.dp, aviso)
+            val franja = onNodeWithText(aviso).assertIsDisplayed()
+            val medido = mutableListOf<TextLayoutResult>()
+            franja.performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medido) }
+            assertTrue(!medido.single().hasVisualOverflow, "$ancho×$alto: los folios completos")
+            assertTrue(franja.getBoundsInRoot().bottom <= onNodeWithText("Escribe tu PIN").getBoundsInRoot().top, "$ancho×$alto: no tapa nada")
+            assertTrue(onNodeWithText("1").getBoundsInRoot().top >= franja.getBoundsInRoot().bottom, "$ancho×$alto: no tapa el teclado")
+            cabeEntero()
+            for (boton in listOf("Entendido", "Reimprimir")) onNodeWithText(boton).assertDoesNotExist()
+        }
+    }
 
     @Test fun `en una ventana apaisada baja y angosta las teclas caben completas`() = runDesktopComposeUiTest(400, 300) {
         // Codex bloqueo r4: con dos columnas el teclado recibía media ventana y la tercera tecla se encogía. Sin ancho para el teclado,

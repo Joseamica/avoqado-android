@@ -35,6 +35,22 @@ fun BannerDeComandaIncompleta(impresion: ImpresionDePedidoEnLinea, puedeReimprim
     FranjaDeComandaIncompleta(avisos.filter(impresion::esDeAqui), puedeReimprimir, { impresion.reimprimir(it) }, impresion::entendido, modifier)
 }
 
+/** Las que se dicen con la primera: una clase entera sale a la misma hora, y de una en una serían ocho franjas y ocho toques. */
+private fun juntas(avisos: List<ComandaIncompleta>): List<ComandaIncompleta> =
+    if (avisos.firstOrNull()?.faltan?.isEmpty() == true) avisos.filter { it.faltan.isEmpty() } else avisos.take(1)
+
+/** Lo que dice la franja, aquí y en la caja bloqueada (`PantallaDelCandado`, hz:a5bfc2b4:D1); null = nada que decir. PURA. */
+fun textoDeLasComandasIncompletas(avisos: List<ComandaIncompleta>): String? {
+    val aviso = avisos.firstOrNull() ?: return null
+    val folios = juntas(avisos).map { it.pedido.orderNumber }
+    val franjas = avisos.distinctBy { if (it.faltan.isEmpty()) "" else it.pedido.orderId }.size
+    return when {
+        aviso.faltan.isNotEmpty() -> TextosPedidosEnLinea.noSalioEn(folios.single(), aviso.faltan)
+        folios.size > 1 -> TextosPedidosEnLinea.comandasNoSalieron(folios)
+        else -> TextosPedidosEnLinea.comandaNoSalio(folios.single())
+    } + if (franjas > 1) " (1 de $franjas)" else ""
+}
+
 @Composable
 internal fun FranjaDeComandaIncompleta(
     avisos: List<ComandaIncompleta>,
@@ -46,11 +62,7 @@ internal fun FranjaDeComandaIncompleta(
     val aviso = avisos.firstOrNull() ?: return
     val alcance = rememberCoroutineScope()
     var enviando by remember { mutableStateOf(false) }
-    val folio = aviso.pedido.orderNumber
     val nadaSalio = aviso.faltan.isEmpty()
-    // Una clase entera sale a la misma hora: de una en una serían ocho franjas y ocho toques.
-    val juntas = if (nadaSalio) avisos.filter { it.faltan.isEmpty() } else listOf(aviso)
-    val franjas = avisos.distinctBy { if (it.faltan.isEmpty()) "" else it.pedido.orderId }.size
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -59,13 +71,7 @@ internal fun FranjaDeComandaIncompleta(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = (
-                when {
-                    !nadaSalio -> TextosPedidosEnLinea.noSalioEn(folio, aviso.faltan)
-                    juntas.size > 1 -> TextosPedidosEnLinea.comandasNoSalieron(juntas.map { it.pedido.orderNumber })
-                    else -> TextosPedidosEnLinea.comandaNoSalio(folio)
-                }
-                ) + if (franjas > 1) " (1 de $franjas)" else "",
+            text = textoDeLasComandasIncompletas(avisos).orEmpty(),
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
@@ -85,6 +91,6 @@ internal fun FranjaDeComandaIncompleta(
                 },
             ) { Text(if (enviando) TextosPedidosEnLinea.REIMPRIMIENDO else TextosPedidosEnLinea.REIMPRIMIR) }
         }
-        TextButton(enabled = !enviando, onClick = { juntas.forEach { entendido(it.pedido.orderId) } }) { Text("Entendido") }
+        TextButton(enabled = !enviando, onClick = { juntas(avisos).forEach { entendido(it.pedido.orderId) } }) { Text("Entendido") }
     }
 }
