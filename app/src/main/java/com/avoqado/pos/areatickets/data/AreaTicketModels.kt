@@ -145,6 +145,10 @@ data class AreaTicketLine(
     val total: String,
     val notes: String? = null,
     val modifiersSnapshot: List<AreaTicketModifierSnapshot> = emptyList(),
+    /** hz:310453f8:D2: lo que traía al emitirse. Que venga dice que este SERVIDOR sabe quitar un solo renglón; uno viejo no lo manda. */
+    val issuedQuantity: String? = null,
+    /** Lo que vale UNA pieza con sus extras. Null = sólo se quita entero (por peso o con descuento). */
+    val pieceTotal: String? = null,
 )
 
 @Serializable
@@ -244,13 +248,25 @@ data class NormalCheckoutItem(
     val discountReasonComment: String? = null,
 )
 
+/** hz:310453f8:D2: cuántas piezas QUEDAN en el renglón (0 = quitarlo). Es la cantidad final: repetirla deja lo mismo. */
 @Serializable
+data class PiezasDelRenglonRequest(val quantity: Int)
+
+/** Un renglón de vale como lo tiene la caja en pantalla, en centavos: bruto y su descuento. */
+@Serializable
+data class RenglonEnPantalla(val lineId: String, val totalCents: Int, val discountCents: Int)
+
+@Serializable
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 data class MaterializeCheckoutRequest(
     val idempotencyKey: String,
     val normalItems: List<NormalCheckoutItem>,
     val source: String = "AVOQADO_ANDROID",
     val customerName: String? = null,
     val note: String? = null,
+    /** 🔴 hz:310453f8:D2: si no son los renglones vivos de la sesión, el SERVIDOR no arma la venta (`CHECKOUT_TICKETS_CHANGED`). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val expectedAreaTicketLines: List<RenglonEnPantalla>? = null,
 )
 
 @Serializable

@@ -63,6 +63,11 @@ data class PendingWasteEntity(
     /** Quién la cerró y cuándo: spec §4.3, «marca durable de quién anuló». */
     val cerradaPorStaffId: String? = null,
     val cerradaEn: Long? = null,
+    /**
+     * Permisos 4e-4 (hz:1c2e2347:D7): el PIN del gerente atado a este folio. Se guarda con la fila, antes de la red, y se manda igual en
+     * cada reenvío. `null` = quien la capturó tiene el permiso: sube sin el campo, como siempre.
+     */
+    val autorizacion: String? = null,
 )
 
 /**
@@ -76,8 +81,8 @@ data class PendingWasteEntity(
  */
 internal object PendingWasteSql {
 
-    /** 🔴 En el formato EXACTO que Room genera para [PendingWasteEntity] (lo vigila `WasteMigracionTest`). */
-    const val CREAR_TABLA: String =
+    /** 🔴 La tabla como la creó la v12 (`MIGRATION_11_12`), congelada: la v28 le agrega `autorizacion` (`MIGRATION_27_28`). */
+    const val CREAR_TABLA_V12: String =
         "CREATE TABLE IF NOT EXISTS `pending_waste` (" +
             "`idempotencyKey` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, " +
             "`itemType` TEXT NOT NULL, `itemId` TEXT NOT NULL, `itemName` TEXT NOT NULL, " +
@@ -86,6 +91,17 @@ internal object PendingWasteSql {
             "`intentos` INTEGER NOT NULL, `ultimoCodigo` TEXT, `creadaEn` INTEGER NOT NULL, " +
             "`proximoIntentoEn` INTEGER NOT NULL, `cerradaPorStaffId` TEXT, `cerradaEn` INTEGER, " +
             "PRIMARY KEY(`idempotencyKey`))"
+
+    /** 🔴 En el formato EXACTO que Room genera HOY para [PendingWasteEntity] (lo vigila `WasteMigracionTest`). */
+    const val CREAR_TABLA: String =
+        "CREATE TABLE IF NOT EXISTS `pending_waste` (" +
+            "`idempotencyKey` TEXT NOT NULL, `venueId` TEXT NOT NULL, `staffId` TEXT NOT NULL, " +
+            "`itemType` TEXT NOT NULL, `itemId` TEXT NOT NULL, `itemName` TEXT NOT NULL, " +
+            "`unit` TEXT NOT NULL, `quantity` TEXT NOT NULL, `reasonCode` TEXT NOT NULL, " +
+            "`note` TEXT, `clientOccurredAt` TEXT NOT NULL, `estado` TEXT NOT NULL, " +
+            "`intentos` INTEGER NOT NULL, `ultimoCodigo` TEXT, `creadaEn` INTEGER NOT NULL, " +
+            "`proximoIntentoEn` INTEGER NOT NULL, `cerradaPorStaffId` TEXT, `cerradaEn` INTEGER, " +
+            "`autorizacion` TEXT, PRIMARY KEY(`idempotencyKey`))"
 
     /**
      * La más vieja de ESA persona lista para salir. El filtro por `staffId` va AQUÍ y no después:

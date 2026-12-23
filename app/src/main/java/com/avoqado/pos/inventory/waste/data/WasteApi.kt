@@ -40,9 +40,12 @@ object WasteApi {
     /** El tope del servidor: pedir más no trae más, sólo lo recorta. */
     const val TAMANO_DE_PAGINA = 200
 
-    /** @param venueBase `…/api/v1/mobile/venues/{venueId}`, la misma base del resto del inventario. */
-    fun urlDeArticulos(venueBase: String, page: Int, pageSize: Int = TAMANO_DE_PAGINA): String =
-        "$venueBase/inventory/waste-items?page=$page&pageSize=$pageSize"
+    /**
+     * @param venueBase `…/api/v1/mobile/venues/{venueId}`, la misma base del resto del inventario.
+     * @param folio permisos 4e-4 (hz:1c2e2347:D7): el de la merma que autorizó el gerente; sin PIN no va y la ruta es la de siempre.
+     */
+    fun urlDeArticulos(venueBase: String, page: Int, pageSize: Int = TAMANO_DE_PAGINA, folio: String? = null): String =
+        "$venueBase/inventory/waste-items?page=$page&pageSize=$pageSize" + (folio?.let { "&folio=$it" } ?: "")
 
     /**
      * `{ items: [{ itemType, itemId, name, sku, unit }], total, page, pageSize }` → la página, o
@@ -131,6 +134,8 @@ object WasteApi {
         fila.note?.let { put("note", it) }
         put("idempotencyKey", fila.idempotencyKey)
         put("clientOccurredAt", fila.clientOccurredAt)
+        // Permisos 4e-4 (hz:1c2e2347:D7): el PIN del gerente, sólo si la fila lo trae. Sin él, el cuerpo es el de siempre.
+        fila.autorizacion?.let { put("autorizacion", it) }
     }.toString()
 
     /**

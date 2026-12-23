@@ -33,6 +33,19 @@ const val CUENTA_CAMBIO_DE_LUGAR = "Esa cuenta cambió de lugar; vuelve a elegir
 /** Ola 8: un Anular / Unir que quedó en la cola (no hecho todavía): aviso neutral, ni éxito ni error. */
 const val SE_APLICARA_AL_SINCRONIZAR = "Se aplicará al sincronizar"
 
+/** hz:a3cf9914:D23: el mismo descuento sigue en el aire (el mesero salió de la mesa por la barra de abajo y volvió). */
+const val DESCUENTO_EN_CAMINO = "Ese descuento todavía se está aplicando. Espera un momento."
+
+/**
+ * hz:a3cf9914:D15: qué dice el botón de un descuento en «Disponibles» y si se puede tocar. [enLaCola] = los que ya esperan en la cola de la
+ * cuenta; null = todavía no se lee (no se toca ninguno: podría ser el segundo).
+ */
+internal fun botonDelDescuento(id: String, enLaCola: Set<String>?, enCurso: String?, aplicandoCupon: Boolean): Pair<String, Boolean> {
+    val espera = enLaCola != null && id in enLaCola
+    val texto = if (espera) SE_APLICARA_AL_SINCRONIZAR else if (enCurso == id) "Aplicando…" else "Aplicar"
+    return texto to (enLaCola != null && !espera && enCurso == null && !aplicandoCupon)
+}
+
 /**
  * hz:a3cf9914:D28: lo que se mandó con el PIN del gerente y perdió la respuesta (no se sabe si el SERVIDOR lo hizo). Nunca va a la cola
  * (la cola lo subiría sin el PIN): aviso gris y la pantalla se recarga para enseñar cómo quedó.

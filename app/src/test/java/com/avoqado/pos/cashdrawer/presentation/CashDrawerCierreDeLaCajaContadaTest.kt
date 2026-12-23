@@ -241,8 +241,8 @@ class CashDrawerCierreDeLaCajaContadaTest {
         val pantalla = java.io.File("src/main/java/com/avoqado/pos/cashdrawer/presentation/CashDrawerScreen.kt").readText()
         assertTrue("el botón se apaga con cerrando (D6: la regla vive en CierreConFondo.puedeCerrar)", hoja.contains("enabled = CierreConFondo.puedeCerrar(") && hoja.contains(", cerrando)"))
         assertFalse("sin bandera local que se queda apagada", hoja.contains("var closed"))
-        assertEquals("los dos layouts pasan el estado", 2, Regex("""cerrando = viewModel\.cerrandoCaja\.collectAsState\(\)\.value""").findAll(pantalla).count())
-        assertEquals("la hoja sólo se cierra con un corte", 2, Regex("""if \(corte != null\) showCloseSheet = false""").findAll(pantalla).count())
+        assertEquals("los dos diseños comparten UNA hoja, que vive arriba de ellos", 1, Regex("""\{ CerrarCajaDesdeCaja\(viewModel\) \}""").findAll(pantalla).count())
+        assertTrue("que pasa el estado", pantalla.contains("cerrando = viewModel.cerrandoCaja.collectAsState().value"))
         assertEquals("Guardando el cierre…", GUARDANDO_EL_CIERRE)
         assertTrue("W2: el aviso sale con el botón gris", hoja.contains("if (cerrando) {") && hoja.contains("text = GUARDANDO_EL_CIERRE"))
     }

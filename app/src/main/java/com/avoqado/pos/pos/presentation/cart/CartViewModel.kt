@@ -687,7 +687,9 @@ internal fun renglonDelVale(ticket: com.avoqado.pos.areatickets.data.AreaTicket,
     val detail = buildList {
         add("${ticket.fulfillmentArea.name} · Vale ${ticket.code}")
         line.weightKg?.let { add("$it kg") }
-        if (line.quantity != "1" && line.weightKg == null) add("Cantidad ${line.quantity}")
+        // El SERVIDOR manda «10.000»: así se leía en la cuenta y en el papel, y ya no son siempre las que emitió el área.
+        val piezas = line.quantity.toBigDecimalOrNull()?.stripTrailingZeros()?.toPlainString() ?: line.quantity
+        if (piezas != "1" && line.weightKg == null) add("Cantidad $piezas")
     }.joinToString(" · ")
     return CartItem(
         id = "area-ticket:${ticket.id}:${line.id}",
@@ -699,38 +701,19 @@ internal fun renglonDelVale(ticket: com.avoqado.pos.areatickets.data.AreaTicket,
         areaTicketId = ticket.id,
         areaTicketLineId = line.id,
         areaTicketCode = ticket.code,
+        piezasDelVale = line.issuedQuantity?.let { emitidas ->
+            com.avoqado.pos.pos.data.model.PiezasDelVale(
+                vivas = line.quantity.toDoubleOrNull()?.toInt() ?: 1,
+                emitidas = emitidas.toDoubleOrNull()?.toInt() ?: 1,
+                centavosPorPieza = line.pieceTotal?.moneyToCents(),
+            )
+        },
         locked = true,
         itemDiscountType = "FIXED_AMOUNT".takeIf { descuentoCents > 0 },
         itemDiscountValue = (descuentoCents / 100.0).takeIf { descuentoCents > 0 },
         itemDiscountName = "Descuento del vale".takeIf { descuentoCents > 0 },
     )
 }
-
-/**
- * Quitar un renglón de un vale quita el vale COMPLETO ([CartViewModel.removeItem]); la pantalla lo avisa antes, como el combo.
- * null = no es de un vale, o el vale sólo trae ese renglón (no hay sorpresa).
- */
-internal data class ValeAQuitar(val itemId: String, val valeId: String, val codigo: String?, val productos: Int) {
-    val aviso: String
-        get() = "Este producto es del vale ${codigo ?: ""}".trimEnd() +
-            ". Se quitarán los $productos productos del vale; si el cliente sí se lleva alguno, agrégalo a mano."
-}
-
-internal fun valeAQuitar(items: List<CartItem>, itemId: String): ValeAQuitar? {
-    val valeId = items.firstOrNull { it.id == itemId }?.areaTicketId ?: return null
-    val delVale = items.filter { it.areaTicketId == valeId }
-    if (delVale.size < 2) return null
-    return ValeAQuitar(itemId, valeId, delVale.firstNotNullOfOrNull { it.areaTicketCode }, delVale.size)
-}
-
-/** Deslizar: la fila sólo se da por quitada si no puede abrir un aviso (combo o vale); si no, queda barrida al cancelar (D5). */
-internal fun seDaPorQuitadaAlDeslizar(item: CartItem): Boolean = !item.isPromotionLine && item.areaTicketId == null
-
-/** «Anular artículos»: el primer vale del que se marcaron algunos renglones y no todos (los demás se irían sin avisar). */
-internal fun valeQueSeVaCompleto(items: List<CartItem>, seleccion: Set<String>): ValeAQuitar? =
-    seleccion.firstNotNullOfOrNull { id ->
-        valeAQuitar(items, id)?.takeIf { vale -> items.any { it.areaTicketId == vale.valeId && it.id !in seleccion } }
-    }
 
 internal const val AVISO_CARRITO_SIN_IMPUESTO =
     "Este carrito guardado sumaba impuesto aparte. Ya no se suma: el precio ya incluye el IVA."
@@ -2086,6 +2069,16 @@ class CartViewModel @Inject constructor(
         .map { it.resultados }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    /**
+     * hz:23ae0a89:D3: el nombre de la sucursal donde se está vendiendo, sólo para quien tiene varias (con una no hay nada que distinguir).
+     * Se vuelve a leer al cambiar de persona o de sucursal: un nombre viejo aquí sería peor que ninguno.
+     */
+    val sucursal: kotlinx.coroutines.flow.Flow<String?> by lazy {
+        secureStorage.generacionDeSesion.map {
+            secureStorage.venuesList.takeIf { it.size > 1 }?.firstOrNull { it.id == secureStorage.venueId }?.name
+        }
+    }
+
     init {
         loadData()
     }
@@ -2643,31 +2636,148 @@ class CartViewModel @Inject constructor(
             quitarLineasDePromocion(promotionInstanceId)
             return
         }
-        val areaTicketId = _cartState.value.items.firstOrNull { it.id == itemId }?.areaTicketId
-        if (areaTicketId != null) {
+        val valeId = _cartState.value.items.firstOrNull { it.id == itemId }?.areaTicketId
+        if (valeId != null) {
             // Sin apartado no hay nada que soltar en el servidor: el vale se quita aquí. Si no, el borrado fallaba y el
             // renglón se quedaba para siempre después de que el cobro pidiera volver a escanearlo (D1, 20-oct).
-            if (areaTicketRepository.session.current() == null) {
-                _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId != areaTicketId }) }
-                return
-            }
-            val venta = _cartState.value.identidadDeVenta
-            // D9 (Codex r3 #6): mientras el servidor quita el vale, el cobro no se abre (la misma espera que la pistola).
-            consultasDeCodigo.update { it + 1 }
-            viewModelScope.launch {
-                try {
-                    runCatching { areaTicketRepository.removeTicket(areaTicketId) }
-                        .onSuccess { replaceAreaTicketLines(it, venta) }
-                        .onFailure { Log.e("🎟️", "No se pudo quitar el vale: ${it.message}") }
-                } finally {
-                    consultasDeCodigo.update { it - 1 }
-                }
-            }
+            if (areaTicketRepository.session.current() == null) quitarValeDelCarrito(valeId)
+            else cambiarVales(listOf(quitarElVale(_cartState.value.items, valeId)))
             return
         }
         // Vaciar el carrito suelta la reserva y el PIN de cuenta ([CartState.conRenglones]): la clase sembrada no se sabe qué línea
         // era, y el siguiente cliente no hereda la aprobación del gerente.
         _cartState.update { state -> state.conRenglones(state.items.filter { it.id != itemId }) }
+    }
+
+    // MARK: - Cambios a los vales de la venta (hz:310453f8:D2)
+
+    private val _cambiandoVales = MutableStateFlow(false)
+    /** El SERVIDOR está quitando (o regresando) algo de un vale: los botones de la ventana y «Cobrar» se apagan. */
+    val cambiandoVales: StateFlow<Boolean> = _cambiandoVales.asStateFlow()
+
+    private var cambiosEnCurso: List<CambioDeVale> = emptyList()
+
+    private val _deshacerVales = MutableStateFlow<DeshacerVales?>(null)
+    /** La franja «Quitaste … · Deshacer»: se va con el siguiente cambio de la cuenta. */
+    val deshacerVales: StateFlow<DeshacerVales?> by lazy {
+        combine(_deshacerVales, _cartState) { hecho, cart -> hecho?.takeIf { it.valeEn(cart) } }
+            .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, null)
+    }
+
+    private fun DeshacerVales.valeEn(cart: CartState) = cart.identidadDeVenta == venta && cart.items == cuenta
+
+    fun deshacerCambioDeVales() {
+        val hecho = _deshacerVales.value?.takeIf { it.valeEn(_cartState.value) } ?: return
+        cambiarVales(hecho.cambios, regresando = hecho.texto)
+    }
+
+    /**
+     * 🔴 DINERO. El único camino que le cambia los vales a la venta: de uno en uno y el doble toque no entra. Mientras contesta el
+     * SERVIDOR el cobro no se abre ([hayConsultasDeCodigo], D9). Se detiene en el primer fallo y siempre lo dice
+     * (hz:nube0000:na1d591e: antes el fallo sólo iba al log y la cajera creía que se había quitado).
+     *
+     * [regresando]: es «Deshacer» de ese texto; no ofrece otro «Deshacer», y si no se pudo, la franja se queda con lo que falta.
+     */
+    fun cambiarVales(cambios: List<CambioDeVale>, regresando: String? = null, alTerminar: () -> Unit = {}) {
+        if (cambios.isEmpty() || cobroLoImpide() || detenerPorPagarDespues()) return alTerminar()
+        if (!_cambiandoVales.compareAndSet(expect = false, update = true)) {
+            // El doble toque de lo mismo ya va en camino; otra cosa no se hizo y se dice (auditoría r1 N1).
+            if (cambios != cambiosEnCurso) _avisoDeVales.value = CAMBIO_DE_VALES_EN_CURSO
+            return alTerminar()
+        }
+        cambiosEnCurso = cambios
+        val venta = _cartState.value.identidadDeVenta
+        _deshacerVales.value = null
+        // D9 (Codex r3 #6): mientras el servidor quita el vale, el cobro no se abre (la misma espera que la pistola).
+        consultasDeCodigo.update { it + 1 }
+        viewModelScope.launch {
+            val hechos = mutableListOf<CambioDeVale>()
+            val alRevesDeLoHecho = mutableListOf<CambioDeVale>()
+            var aviso: String? = null
+            try {
+                for (cambio in cambios) {
+                    aviso = pedirCambioDeVale(cambio, venta)
+                    if (aviso != null || _cartState.value.identidadDeVenta != venta) break
+                    hechos += cambio
+                    val vale = (cambio as? CambioDeVale.Piezas)?.valeId
+                    alReves(cambio, elValeSeFue = _cartState.value.items.none { it.areaTicketId == vale })?.let { alRevesDeLoHecho.add(0, it) }
+                }
+            } finally {
+                consultasDeCodigo.update { it - 1 }
+                _cambiandoVales.value = false
+                alTerminar()
+            }
+            // Otra venta empezó mientras contestaba: su resultado ya no es de la que está en pantalla.
+            if (_cartState.value.identidadDeVenta != venta) return@launch
+            val faltaron = cambios.drop(hechos.size)
+            // Con la sesión olvidada (venció, o se soltó el cobro) sus vales salen todos del carrito: no sigue ninguno.
+            val sinSesion = areaTicketRepository.session.current() == null
+            aviso?.let {
+                _avisoDeVales.value = if (sinSesion) it else it + loQueSigueEnLaCuenta(faltaron, cambios.size, _cartState.value.items)
+            }
+            val (texto, porDeshacer) = if (regresando != null) regresando to faltaron else loQueSeHizo(hechos) to alRevesDeLoHecho
+            if (porDeshacer.isNotEmpty() && (aviso == null || !sinSesion)) {
+                _deshacerVales.value = DeshacerVales(texto, porDeshacer, venta, _cartState.value.items)
+            }
+        }
+    }
+
+    private fun quitarValeDelCarrito(valeId: String) =
+        _cartState.update { state -> state.conRenglones(state.items.filter { it.areaTicketId != valeId }) }
+
+    /** null = hecho y ya en el carrito; si no, lo que lee la cajera. */
+    private suspend fun pedirCambioDeVale(cambio: CambioDeVale, venta: String): String? {
+        val sesion = areaTicketRepository.session
+        val apartado = sesion.current()
+        val valeId = when (cambio) {
+            is CambioDeVale.Piezas -> cambio.valeId
+            is CambioDeVale.QuitarVale -> cambio.valeId
+            is CambioDeVale.TraerVale -> return when (val leido = resolveScannedBarcode(cambio.codigo)) {
+                is ScannedBarcodeResult.AreaTicketsAdded -> null
+                is ScannedBarcodeResult.Error -> leido.message
+                else -> VALE_SIN_REGRESAR
+            }
+        }
+        if (apartado == null) {
+            quitarValeDelCarrito(valeId)
+            return VALE_YA_NO_ESTA.takeIf { cambio is CambioDeVale.Piezas }
+        }
+        if (apartado.tieneAbono()) return com.avoqado.pos.payment.presentation.VALES_CON_ABONO
+        val error = runCatching {
+            if (cambio is CambioDeVale.Piezas) areaTicketRepository.fijarPiezas(valeId, cambio.renglonId, cambio.quedan)
+            else areaTicketRepository.removeTicket(valeId)
+        }.onSuccess { replaceAreaTicketLines(it, venta) }.exceptionOrNull() ?: return null
+        if (error is kotlinx.coroutines.CancellationException) throw error
+        Log.e("🎟️", "No se pudo cambiar el vale: ${error.message}")
+        return when ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code) {
+            com.avoqado.pos.areatickets.data.COBRO_YA_EMPEZO -> soltarCobroQueYaEmpezo(apartado.id)
+            // Ya no está en esta venta, o ya lo tiene otra caja: se relee para que la cuenta diga lo mismo que el servidor. Se pinta la
+            // copia del aparato, que nunca retrocede: un latido pudo traer algo más nuevo que esta relectura (auditoría r1 N2 y N3).
+            com.avoqado.pos.areatickets.data.VALE_FUERA_DE_LA_VENTA, com.avoqado.pos.areatickets.data.VALE_EN_OTRA_VENTA -> {
+                runCatching { areaTicketRepository.refresh() }
+                sesion.current()?.let { replaceAreaTicketLines(it, venta) }
+                VALE_YA_NO_ESTA
+            }
+            else -> error.message
+        } ?: com.avoqado.pos.areatickets.data.CAMBIO_DE_VALES_SIN_CONFIRMAR
+    }
+
+    /**
+     * La venta ya estaba armada en el SERVIDOR (salieron del cobro sin red) y así no se le puede quitar nada. Sin un pago, se suelta y
+     * los vales salen del carrito: al volver a escanearlos ya se les puede quitar. Con un pago o si no deja, se dice por qué.
+     */
+    private suspend fun soltarCobroQueYaEmpezo(apartadoId: String): String? {
+        val error = runCatching { areaTicketRepository.cancel(soloSi = apartadoId) }.exceptionOrNull() ?: return COBRO_DE_VALES_SOLTADO
+        releerSiTieneAbono(error)
+        return if (areaTicketRepository.session.current()?.tieneAbono() == true) com.avoqado.pos.payment.presentation.VALES_CON_ABONO
+        else error.message
+    }
+
+    /** «Cancelar productos» de Atajos: lo suelto uno por uno; de los vales, sólo lo marcado y de un jalón. */
+    fun quitarMarcados(marcados: Set<String>) {
+        val items = _cartState.value.items
+        items.filter { it.id in marcados && it.areaTicketId == null }.forEach { quitarPorElCajero(it.id) }
+        cambiarVales(cambiosAlQuitar(items, marcados))
     }
 
     /**
@@ -3278,7 +3388,9 @@ class CartViewModel @Inject constructor(
         val esPorProducto = splitType == "BYPRODUCT" && paidItemIds.isNotEmpty()
         val rama = when {
             esPorProducto -> {
-                paidItemIds.forEach { removeItem(it) }
+                // Los renglones de un vale no se le quitan a una venta ya armada (hz:310453f8:D2): los saca el saldo de abajo.
+                val deVales = _cartState.value.items.filter { it.areaTicketId != null && areaTicketRepository.session.current() != null }
+                paidItemIds.filterNot { id -> deVales.any { it.id == id } }.forEach { removeItem(it) }
                 // 🔴 El servidor dice que ya no se debe nada: lo que quede en el carrito ya es parte de esa
                 // orden PAGADA (pasa con un premio mayor que la parte cobrada). Dejarlo permitía cobrarlo
                 // otra vez en una orden nueva (hallazgo P1 de Codex, ronda 2).

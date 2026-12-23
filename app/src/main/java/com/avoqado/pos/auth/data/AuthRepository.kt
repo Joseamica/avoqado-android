@@ -11,9 +11,11 @@ import com.avoqado.pos.auth.data.model.LoginResponse
 import com.avoqado.pos.auth.data.model.PaseDeGoogle
 import com.avoqado.pos.auth.data.model.LoginResult
 import com.avoqado.pos.auth.data.model.RefreshRequest
+import com.avoqado.pos.auth.data.model.RefreshResponse
 import com.avoqado.pos.auth.data.model.SwitchUserRequest
 import kotlinx.serialization.json.contentOrNull
 import com.avoqado.pos.auth.data.model.VenueData
+import com.avoqado.pos.core.data.local.MarcaDeSucursal
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.StoredVenue
 import com.avoqado.pos.core.data.network.ApiService
@@ -120,7 +122,7 @@ class AuthRepository @Inject constructor(
             )
 
             if (response.success && response.accessToken != null && response.user != null) {
-                instalarLogin(response, sello)
+                instalarOPreguntar(response, sello)
             } else {
                 val message = response.message ?: "Error al iniciar sesión"
                 Log.e("🔐", "❌ Login failed: $message")
@@ -140,8 +142,52 @@ class AuthRepository @Inject constructor(
         }
     }
 
-    /** El guardado compartido del correo y de Google: la sucursal la elige el SERVIDOR (`selectedVenueId`), si no, la primera. */
-    private fun instalarLogin(response: LoginResponse, sello: Long): LoginResult {
+    /** hz:23ae0a89:D3: si el SERVIDOR dice que falta elegir sucursal, no se guarda nada: contesta con qué preguntar. */
+    private fun instalarOPreguntar(response: LoginResponse, sello: Long): LoginResult {
+        val entre = response.elegirSucursalEntre.orEmpty().mapNotNull { id -> response.user?.venues?.firstOrNull { it.id == id } }
+        return if (entre.size < 2) instalarLogin(response, sello) else LoginResult.EligeSucursal(EntradaPendiente(response, sello, entre))
+    }
+
+    /**
+     * hz:23ae0a89:D3: termina de entrar a la sucursal que tocó la persona y ahí, por fin, guarda la sesión en el aparato.
+     *
+     * 🔴 Si se pierde la respuesta de un intento y luego se toca OTRA sucursal, el SERVIDOR contesta con la llave que ya había emitido
+     * para la primera: el acceso sale de una y la llave de la otra. Por eso, si con esta llave se mandó antes otra sucursal, se renueva
+     * una vez más con la que acaba de llegar. La llave vigente se cambia en cuanto llega cada respuesta, nunca al final.
+     */
+    suspend fun entrarALaSucursal(pendiente: EntradaPendiente, venueId: String): LoginResult = try {
+        val tokens = withTimeoutOrNull(PLAZO_DEL_PIN_MS) {
+            suspend fun renovar(): RefreshResponse {
+                pendiente.enviadas += venueId
+                return apiService.entrarALaSucursal(RefreshRequest(pendiente.llave, venueId))
+            }
+            var r = renovar()
+            val pudoSerDeOtra = pendiente.enviadas.any { it != venueId }
+            pendiente.recibir(r.refreshToken)
+            if (pudoSerDeOtra) {
+                r = renovar()
+                pendiente.recibir(r.refreshToken)
+            }
+            r
+        } ?: throw java.net.SocketTimeoutException("elegir sucursal sin respuesta en $PLAZO_DEL_PIN_MS ms")
+        val entrada = pendiente.respuesta.copy(accessToken = tokens.accessToken, refreshToken = tokens.refreshToken, selectedVenueId = venueId)
+        // Si el aparato no la pudo guardar, el sello de esta entrada ya no sirve: se vuelve a empezar.
+        instalarLogin(entrada, pendiente.sello, tokens.marcasDeSucursal).let { if (it is LoginResult.Error) it.copy(volverAEntrar = true) else it }
+    } catch (e: retrofit2.HttpException) {
+        if (e.code() == 401) LoginResult.Error(ENTRADA_VENCIDA, volverAEntrar = true)
+        else LoginResult.Error(mensajeDelServidor(e) ?: "Error del servidor (${e.code()})")
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        Log.w("🔐", "Entrar a la sucursal elegida: ${e.javaClass.simpleName}")
+        LoginResult.Error(SIN_CONEXION_PARA_LA_SUCURSAL)
+    }
+
+    /**
+     * El guardado compartido del correo y de Google: la sucursal la elige el SERVIDOR (`selectedVenueId`), si no, la primera.
+     * [marcas]: si las ventas de cada sucursal están prendidas; vacía, las que venían con la entrada.
+     */
+    private fun instalarLogin(response: LoginResponse, sello: Long, marcas: List<MarcaDeSucursal> = emptyList()): LoginResult {
         val user = response.user!!
         val venues = user.venues
         val primaryVenue = venues.firstOrNull { it.id == response.selectedVenueId } ?: venues.firstOrNull()
@@ -173,7 +219,7 @@ class AuthRepository @Inject constructor(
                     venuePermissions = primaryVenue.permissions,
                     permisosVigentes = primaryVenue.permisosVigentes,
                 )
-            secureStorage.anotarMarcas(venues.map { it.marca() })
+            secureStorage.anotarMarcas(marcas.ifEmpty { venues.map { it.marca() } })
         }
         if (instalada == null) {
             Log.w("🔐", "Login tardío: ya entró otra persona en este aparato, no se instala")
@@ -223,7 +269,7 @@ class AuthRepository @Inject constructor(
             is PaseDeGoogle.Fallo -> return LoginResult.Error(pase.texto)
             PaseDeGoogle.Cancelado -> return LoginResult.Error(NO_SE_PUDO_ENTRAR)
         }
-        if (response.success && response.accessToken != null && response.user != null) instalarLogin(response, sello)
+        if (response.success && response.accessToken != null && response.user != null) instalarOPreguntar(response, sello)
         else LoginResult.Error(response.message ?: NO_SE_PUDO_ENTRAR)
     } catch (e: retrofit2.HttpException) {
         LoginResult.Error(mensajeDelServidor(e) ?: "Error del servidor (${e.code()})")
@@ -743,11 +789,16 @@ class AuthRepository @Inject constructor(
         const val SIN_CONEXION_PARA_GOOGLE = "Sin conexión: conéctate a internet para entrar con Google."
         const val NO_SE_PUDO_ENTRAR = "No se pudo iniciar sesión. Inténtalo de nuevo."
 
+        /** hz:23ae0a89:D3: al tocar la sucursal no hubo respuesta (sin internet o el SERVIDOR tarda). La pregunta sigue en pantalla. */
+        const val SIN_CONEXION_PARA_LA_SUCURSAL = "Sin conexión con Avoqado: revisa tu internet y vuelve a tocar la sucursal."
+        const val ENTRADA_VENCIDA = "Tu sesión venció. Vuelve a iniciar sesión."
+
         /** hz:4e87da3e:D5: «Cambiar usuario» con la sesión del aparato ya cerrada en el SERVIDOR (`code: SESSION_CLOSED`). */
         const val SESION_YA_CERRADA = "Esta sesión ya se cerró (por ejemplo, desde el panel). Vuelve a iniciar sesión."
 
         /** Los avisos de «sin conexión» de la entrada: van en gris, no como error (C2). PURA. */
-        fun esAvisoSinConexion(mensaje: String): Boolean = mensaje == SIN_CONEXION_PARA_ENTRAR || mensaje == SIN_CONEXION_PARA_GOOGLE
+        fun esAvisoSinConexion(mensaje: String): Boolean =
+            mensaje == SIN_CONEXION_PARA_ENTRAR || mensaje == SIN_CONEXION_PARA_GOOGLE || mensaje == SIN_CONEXION_PARA_LA_SUCURSAL
 
         /** Un fallo de red (sin respuesta del servidor) es «sin conexión»; otra excepción, un fallo genérico. PURA. */
         fun textoDeFalloAlEntrar(e: Throwable): String = if (e is java.io.IOException) SIN_CONEXION_PARA_ENTRAR else NO_SE_PUDO_ENTRAR
@@ -814,7 +865,7 @@ class AuthRepository @Inject constructor(
     }
 }
 
-private fun VenueData.toStoredVenue() = StoredVenue(
+internal fun VenueData.toStoredVenue() = StoredVenue(
     id = id,
     name = name,
     slug = slug,
@@ -827,6 +878,28 @@ private fun VenueData.toStoredVenue() = StoredVenue(
     permisosVigentes = permisosVigentes,
     listaConSecciones = true,
 )
+
+/**
+ * hz:23ae0a89:D3 · Entrada a medias: la persona ya se identificó y falta que elija sucursal. Vive SÓLO en memoria: si la app se cierra
+ * antes de elegir, se vuelve a iniciar sesión y se vuelve a preguntar.
+ */
+class EntradaPendiente internal constructor(
+    internal val respuesta: LoginResponse,
+    internal val sello: Long,
+    val sucursales: List<VenueData>,
+) {
+    /** La última llave de renovación que mandó el SERVIDOR. */
+    var llave: String = respuesta.refreshToken.orEmpty()
+        private set
+
+    /** Sucursales que ya viajaron con [llave]: si hay más de una, la siguiente llave puede ser de cualquiera. */
+    internal val enviadas = mutableSetOf<String>()
+
+    internal fun recibir(nueva: String) {
+        llave = nueva
+        enviadas.clear()
+    }
+}
 
 /** Resultado de cambiar de usuario con PIN. */
 /** D15: lo más que espera la CAJERA a que el SERVIDOR conteste su PIN en «Cambiar usuario» (regla offline §2.5: 15 s en total). */

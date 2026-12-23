@@ -400,12 +400,16 @@ data class SplitOrderRequest(val itemIds: List<String>)
 data class ApplyOrderCouponRequest(val couponCode: String)
 
 /** POST .../orders/:orderId/discounts body. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class ApplyOrderDiscountRequest(
     val discountId: String,
     /** f998c8: el motivo (y comentario) que eligió la caja con «Pedir motivo» prendido. Opcionales: el SERVIDOR nunca rechaza sin él. */
     val reason: String? = null,
     val reasonComment: String? = null,
+    /** hz:a3cf9914:D23: la llave del toque, la misma con que la cola lo reenvía. Null (aparato sin UUID) = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val httpOperation: HttpOperationToken? = null,
 )
 
 /**
@@ -434,8 +438,14 @@ enum class DesenlaceDelManual { APLICADO, GUARDADO_SIN_RED }
 data class CompItemRequest(val reason: String)
 
 /** POST .../orders/:orderId/items/:itemId/void — «Anular producto» (Flautas, 20-nov). La respuesta trae la versión nueva. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
-data class VoidItemRequest(val reason: String)
+data class VoidItemRequest(
+    val reason: String,
+    /** hz:97e5caff:D4: la cuenta de una cita sólo lo acepta si sigue en la versión que vio la CAJERA. Null = no viaja (Mesas, como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val expectedVersion: Int? = null,
+)
 
 @Serializable
 data class VoidItemResponse(val success: Boolean = true, val data: UpdatedOrder? = null)
