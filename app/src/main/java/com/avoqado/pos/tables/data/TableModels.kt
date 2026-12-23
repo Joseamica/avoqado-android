@@ -319,7 +319,12 @@ data class UpdatedOrder(
     val total: Double? = null,
     /** Lo que el SERVIDOR cobró distinto de lo que mostró la tableta. Vacía = todo al precio mostrado (o un servidor viejo). */
     val priceChanges: List<com.avoqado.pos.pos.data.model.CambioDePrecio> = emptyList(),
+    val items: List<RenglonGuardado> = emptyList(),
 )
+
+/** Lo que dice de cocina un renglón ya guardado. Sin [sentToKitchenAt], en la cuenta de una cita: sale en la pantalla al cobrar. */
+@Serializable
+data class RenglonGuardado(val externalId: String? = null, val sentToKitchenAt: String? = null)
 
 /** POST /mobile/venues/:id/orders/:orderId/pay body (existing endpoint). */
 @Serializable
@@ -530,6 +535,9 @@ data class OrderDetail(
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
     val source: String? = null,
+    /** hz:nube0000:na59c6c6, aditivo: ¿el POS le puede agregar productos? Sólo la cuenta abierta que nació al llegar una cita, sin mesa. Lo decide
+     *  el SERVIDOR; null = uno viejo: no se ofrece. */
+    val aceptaProductos: Boolean? = null,
     /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
      *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
     val externalId: String? = null,

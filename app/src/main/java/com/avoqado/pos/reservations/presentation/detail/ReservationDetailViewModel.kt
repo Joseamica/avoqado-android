@@ -61,8 +61,8 @@ class ReservationDetailViewModel @Inject constructor(
     /** D4 · «Sí llegó». Al corregirse, la reserva queda «Llegó» con su pendiente a la vista (la recarga trae el resto). */
     val undo = UndoNoShowFlow(repository, viewModelScope, { secureStorage.venueTimezone }) { result ->
         _state.update {
-            it.copy(
-                reservation = result.reservation.copy(
+            it.conLaMasNueva(
+                result.reservation.copy(
                     noShowCorrection = result.reservation.noShowCorrection
                         ?: NoShowCorrection(pending = result.correction.pending, resolvedAt = result.correction.resolvedAt),
                 ),
@@ -80,12 +80,22 @@ class ReservationDetailViewModel @Inject constructor(
         viewModelScope.launch {
             repository.avisosDeHojas.collect { id ->
                 if (id != reservationId) return@collect
-                repository.tomarAviso(id)?.let { a ->
-                    _state.update { it.copy(error = a.texto, errorSinRed = a.sinRed, reservation = a.reserva ?: it.reservation) }
-                }
+                val aviso = repository.tomarAviso(id)
+                _state.update { it.conAviso(aviso) }
             }
         }
     }
+
+    /**
+     * Una consulta que salió antes de la última acción y contesta después trae lo de antes: no regresa la ficha (hz:nube0000:na59c6c6).
+     * Las dos fechas son ISO en UTC, del mismo SERVIDOR: se comparan como texto.
+     */
+    private fun ReservationDetailUiState.conLaMasNueva(nueva: Reservation?) =
+        if (nueva != null && nueva.updatedAt >= reservation?.updatedAt.orEmpty()) copy(reservation = nueva) else this
+
+    /** Sin uno nuevo se queda el que ya estaba: pudo llegar antes que la consulta que abre la ficha. */
+    private fun ReservationDetailUiState.conAviso(a: ReservationRepository.Aviso?) =
+        if (a == null) this else conLaMasNueva(a.reserva).copy(error = a.texto, errorSinRed = a.sinRed)
 
     fun reload() {
         _state.update { it.copy(isLoading = true, error = null, errorSinRed = false) }
@@ -95,7 +105,7 @@ class ReservationDetailViewModel @Inject constructor(
             val aviso = if (r.isSuccess) repository.tomarAviso(reservationId) else null
             _state.update {
                 if (r.isSuccess) {
-                    it.copy(isLoading = false, reservation = r.getOrNull(), error = aviso?.texto, errorSinRed = aviso?.sinRed == true)
+                    it.conLaMasNueva(r.getOrNull()).conAviso(aviso).copy(isLoading = false)
                 } else {
                     // na15bdb8: nunca el texto crudo del sistema («Failed to connect to /192.168…», en inglés).
                     val e = r.exceptionOrNull()
@@ -114,14 +124,23 @@ class ReservationDetailViewModel @Inject constructor(
         }
     }
 
+    /** Se cerró el cobro de su cuenta. */
+    fun salioDelCobro(pagada: Boolean) {
+        if (pagada) _state.update { it.copy(cobradaAqui = it.cuentaSinCobrar) }
+        refrescar()
+    }
+
+    /** La ficha vuelve a verse (su cuenta pudo cobrarse en otra pantalla): trae cómo quedó, sin quitar lo que se ve. */
+    fun refrescar() {
+        if (!_state.value.isLoading && _state.value.pendingAction == null) silentRefresh()
+    }
+
     private fun silentRefresh() {
         viewModelScope.launch {
             // D6 · B (Codex A2 #3): el aviso que dejó una hoja que se cerró a media escritura.
-            repository.tomarAviso(reservationId)?.let { a -> _state.update { it.copy(error = a.texto, errorSinRed = a.sinRed) } }
-            val r = repository.fetchOne(reservationId)
-            if (r.isSuccess) {
-                _state.update { it.copy(reservation = r.getOrNull()) }
-            }
+            val aviso = repository.tomarAviso(reservationId)
+            _state.update { it.conAviso(aviso) }
+            repository.fetchOne(reservationId).onSuccess { nueva -> _state.update { it.conLaMasNueva(nueva) } }
         }
     }
 
@@ -139,7 +158,6 @@ class ReservationDetailViewModel @Inject constructor(
         // simultaneously; without this a 2nd tap fired two concurrent mutations
         // on the same reservation (e.g. confirm + no-show racing).
         if (_state.value.pendingAction != null) return
-        val before = _state.value.reservation
         _state.update { it.copy(pendingAction = action, error = null, errorSinRed = false, justCompletedAction = null) }
         // D6 · B (Codex A2 #3): cerrar la hoja a media escritura no corta la respuesta: el aviso pasa a la ficha ([cerrado]).
         // Lo acota el repositorio (un solo intento con su tope), como el cobro en `PaymentFlowViewModel`.
@@ -161,7 +179,7 @@ class ReservationDetailViewModel @Inject constructor(
                     pendingOverCapacityReschedule = payload
                     _overCapacityConfirmation.value = pregunta
                 }
-                _state.update { it.copy(reservation = before, pendingAction = null, error = null) }
+                _state.update { it.copy(pendingAction = null, error = null) }
                 return@launch
             }
             val aviso = r.exceptionOrNull() as? ReservationRepository.AvisoNeutro
@@ -170,29 +188,31 @@ class ReservationDetailViewModel @Inject constructor(
             val sinCuenta = action == ReservationAction.CHECK_IN && r.getOrNull()?.orderError != null
             _state.update { current ->
                 when {
-                    sinCuenta -> current.copy(reservation = r.getOrNull(), pendingAction = null, error = LLEGADA_SIN_CUENTA)
-                    r.isSuccess -> {
-                        val updated = r.getOrNull() ?: before
-                        current.copy(reservation = updated, pendingAction = null, justCompletedAction = action)
-                    }
+                    sinCuenta -> current.conLaMasNueva(r.getOrNull()).copy(pendingAction = null, error = LLEGADA_SIN_CUENTA)
+                    r.isSuccess -> current.conLaMasNueva(r.getOrNull()).copy(
+                        pendingAction = null,
+                        justCompletedAction = action,
+                        cuentaCancelada = r.getOrNull()?.cuentaCancelada,
+                    )
                     // D6 · B: sin red, «Ya estaba así» (lo dijo el SERVIDOR) o «no sabemos si se guardó» son avisos, no errores: en
                     // gris, y con la reserva como la releyó el SERVIDOR cuando se pudo releer (sólo para verla; no se deduce nada).
-                    aviso != null -> current.copy(
-                        reservation = (aviso as? ReservationRepository.AvisoConReserva)?.current ?: before,
+                    aviso != null -> current.conLaMasNueva((aviso as? ReservationRepository.AvisoConReserva)?.current).copy(
                         pendingAction = null,
                         errorSinRed = true,
                         error = aviso.message,
                     )
                     r.exceptionOrNull() is SesionSinRenovar -> current.copy(
-                        reservation = before,
                         pendingAction = null,
                         errorSinRed = !(r.exceptionOrNull() as SesionSinRenovar).motivo.startsWith("servidor:"),
                         error = ServerErrorText.humanize(r.exceptionOrNull()),
                     )
                     else -> current.copy(
-                        reservation = before,
                         pendingAction = null,
-                        error = ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo."),
+                        error = if (action == ReservationAction.UNDO_CHECK_IN && apiError?.status == 403 && "orders:cancel-unpaid" in apiError.message) {
+                            DESHACER_PIDE_GERENTE
+                        } else {
+                            ServerErrorText.humanize(r.exceptionOrNull(), "No se pudo completar la acción. Inténtalo de nuevo.")
+                        },
                     )
                 }
             }
@@ -202,6 +222,8 @@ class ReservationDetailViewModel @Inject constructor(
                     repository.dejarAviso(reservationId, ReservationRepository.Aviso(it, _state.value.errorSinRed, releida))
                 }
             }
+            // hz:97e5caff:D1: la cuenta que abrió la llegada no viene en esta respuesta; se relee para decir cuánto falta cobrar.
+            if (action == ReservationAction.CHECK_IN && r.isSuccess && !sinCuenta && !cerrado) silentRefresh()
             // La comanda de la llegada sale UNA vez, como en producción (hz:ea4f509b:D6, opción A del 8-dic: sin «Reimprimir
             // comanda», que duplicaba la estación que sí salió). Sólo con un `applied` real (o un SERVIDOR viejo sin `outcome`):
             // «Ya estaba así» y la respuesta repetida de una llave que ya imprimió en este aparato (Codex A3 #2) no sacan otra.
@@ -214,6 +236,14 @@ class ReservationDetailViewModel @Inject constructor(
             ) {
                 viewModelScope.launch { printCheckInComandas(marcada) }
             }
+        }
+    }
+
+    /** «Deshacer llegada»: también cancela la cuenta sin cobrar que abrió. [vista]: la que enseñaba la ficha al preguntar. */
+    fun undoCheckIn(vista: Reservation) {
+        if (_state.value.canUndoCheckIn) {
+            val deQuien = "${vista.displayName} (${vista.confirmationCode})" // dos «Sin cita» se llaman igual
+            runAction(ReservationAction.UNDO_CHECK_IN, ReservationRepository.ActionPayload.UndoCheckIn(vista.checkedInAt, deQuien))
         }
     }
 
@@ -332,6 +362,9 @@ class ReservationDetailViewModel @Inject constructor(
         const val TEXTO_SIN_RED_AL_CARGAR = "Sin conexión: no se pudo abrir la cita. Ábrela de nuevo cuando vuelva el internet."
         /** Codex A5 #8: puede ser una visita que paga un pase: no se manda a cobrar sin revisar. */
         const val LLEGADA_SIN_CUENTA = "Se registró la llegada, pero no se abrió su cuenta. Revisa la cita antes de cobrarla."
+        /** Nadie puso el PIN: por qué hacía falta, sin el nombre del permiso. */
+        const val DESHACER_PIDE_GERENTE =
+            "Esta llegada la marcó otra persona y su cuenta sigue sin cobrar: para deshacerla hace falta un gerente."
     }
 }
 

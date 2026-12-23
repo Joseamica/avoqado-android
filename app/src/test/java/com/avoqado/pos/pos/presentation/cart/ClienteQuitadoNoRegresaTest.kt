@@ -74,10 +74,12 @@ class ClienteQuitadoNoRegresaTest {
         // hz:73e6a32c:D687: el toque sólo abre la confirmación (la misma de la ficha); el canje sale de «Canjear» del diálogo.
         val tarjeta = fuente("pos/presentation/cart/CartCreditsCard.kt")
         assertTrue(tarjeta.contains("var porCanjear by remember(customerId) { mutableStateOf<CreditBalanceItem?>(null) }"))
-        assertTrue(tarjeta.contains(".clickable(enabled = enabled) { porCanjear = item }"))
+        assertTrue(Regex("""\.clickable\(enabled = enabled\) \{\s*viewModel\.abrirCanje\(\)\s*porCanjear = item\s*}""").containsMatchIn(tarjeta))
         assertTrue(tarjeta.contains("ConfirmarCanjeDialog("))
-        assertEquals(1, Regex("""viewModel\.redeem\(""").findAll(tarjeta).count())
-        assertTrue(fuente("customers/presentation/CustomerCreditsSection.kt").contains("ConfirmarCanjeDialog("))
+        assertEquals("la tarjeta nunca canjea por su cuenta", 0, Regex("""viewModel\.redeem\(""").findAll(tarjeta).count())
+        val ficha = fuente("customers/presentation/CustomerCreditsSection.kt")
+        assertTrue(ficha.contains("ConfirmarCanjeDialog("))
+        assertEquals("el canje sale sólo de la ventana", 1, Regex("""viewModel\.redeem\(""").findAll(ficha).count())
     }
 
     private fun raizDelRepo(): File {

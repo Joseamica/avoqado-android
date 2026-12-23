@@ -43,6 +43,15 @@ class ReservationSerializationTest {
         assertEquals("Sin nombre", withNothing.displayName)
     }
 
+    /** Codex r3 #3: una ficha con sólo su teléfono y el nombre que dio al reservar en línea: el gerente leía el teléfono. */
+    @Test
+    fun `el nombre que dio al reservar va antes que el telefono de su ficha`() {
+        val sinNombre = CustomerLite("c1", phone = "5512345678")
+        assertEquals("Ana López", makeReservation(customer = sinNombre, guestName = "Ana López").displayName)
+        assertEquals("5512345678", makeReservation(customer = sinNombre, guestName = null).displayName)
+        assertEquals("María", makeReservation(customer = CustomerLite("c1", firstName = "María"), guestName = "Ana López").displayName)
+    }
+
     private fun makeReservation(
         customer: CustomerLite? = null,
         guestName: String? = null,
