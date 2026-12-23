@@ -452,6 +452,63 @@ class TableServiceRepository @Inject constructor(
         return com.avoqado.pos.tables.domain.nombreEnAvisoDeApertura(mesa.number, mesa.isTabSlot, cuenta.name)
     }
 
+    // MARK: - hz:c17d3715:D1 · de qué mesa es una operación por revisar
+
+    /** Cada cuenta abierta → cómo se llama: «Mesa 5» o, en una ficha de barra, «Juan». */
+    private fun nombresDe(mesas: List<DiningTable>): Map<String, String> = mesas.flatMap { mesa ->
+        mesa.openOrders.map { it.id to com.avoqado.pos.tables.domain.etiquetaDeMesa(mesa.number, mesa.isTabSlot, it.name) }
+    }.toMap()
+
+    private val serieDeNombres = kotlinx.serialization.builtins.MapSerializer(
+        kotlinx.serialization.serializer<String>(), kotlinx.serialization.serializer<String>())
+
+    private suspend fun nombresGuardados(venueId: String): Map<String, String> =
+        payloadCache.load(com.avoqado.pos.core.data.local.PayloadCache.TYPE_NOMBRES_POR_REVISAR, venueId)
+            ?.let { cacheJson.decodeFromString(serieDeNombres, it.json) }.orEmpty()
+
+    /**
+     * La cuenta que sale del plano (otra caja la cobró) con algo suyo en la cola conserva su nombre: es justo la que el gerente tiene
+     * que ubicar en «Operaciones por revisar». Nunca estorba al plano: si algo falla, la operación sale sin mesa.
+     */
+    private suspend fun guardarNombresPorRevisar(venueId: String, antes: List<DiningTable>, ahora: List<DiningTable>) {
+        val siguen = nombresDe(ahora).keys
+        val fuera = nombresDe(antes) - siguen
+        if (fuera.isEmpty()) return
+        try {
+            // Por su id del SERVIDOR: la que se abrió sin red sigue en el plano con él, y si luego se mueve diría la mesa vieja (auditoría r1 #1).
+            val salieron = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { fuera.mapKeys { idDelServidor(venueId, it.key) } } - siguen
+            if (salieron.isEmpty()) return
+            val guardados = nombresGuardados(venueId)
+            val nombres = (guardados + salieron).let { todos -> todos.filterKeys(syncOutbox.conAlgoSinResolver(venueId, todos.keys)::contains) }
+            if (nombres != guardados) payloadCache.save(com.avoqado.pos.core.data.local.PayloadCache.TYPE_NOMBRES_POR_REVISAR, venueId,
+                cacheJson.encodeToString(serieDeNombres, nombres))
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Log.w(TAG, "Sin nombres por revisar: ${e.message}") }
+    }
+
+    /**
+     * De qué mesa o cuenta es cada operación de [payloads] (su id → lo que se mandó): donde está hoy en el plano, o como se llamaba al salir
+     * de él; si no se conoce, la mesa del `tableId`. La que no se sabe no viene: nunca se adivina. No dice si la cuenta sigue abierta, porque
+     * el aparato no siempre lo sabe (auditorías r2 y r3): por eso la pantalla la pone junto a la hora en que se hizo.
+     */
+    suspend fun nombresDeOperaciones(venueId: String, payloads: Map<String, String>): Map<String, String> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            if (payloads.isEmpty()) return@withContext emptyMap()
+            try {
+                val mesas = cachedFloor(venueId)?.tables.orEmpty()
+                val enElPlano = nombresDe(mesas)
+                val guardados = nombresGuardados(venueId)
+                payloads.mapNotNull { (id, json) ->
+                    val campos = runCatching { cacheJson.parseToJsonElement(json) as kotlinx.serialization.json.JsonObject }.getOrNull()
+                        ?.mapNotNull { (k, v) -> (v as? kotlinx.serialization.json.JsonPrimitive)?.let { k to it.content } }.orEmpty()
+                    campos.filter { (k, _) -> k.endsWith("orderId", ignoreCase = true) }
+                        .mapNotNull { (_, v) -> idDelServidor(venueId, v).let { real -> enElPlano[real] ?: enElPlano[v] ?: guardados[real] } }
+                        .ifEmpty { campos.filter { (k, _) -> k == "tableId" }.mapNotNull { (_, v) -> mesas.firstOrNull { it.id == v } }
+                            .map { com.avoqado.pos.tables.domain.etiquetaDeMesa(it.number, it.isTabSlot, null) } }
+                        .distinct().takeIf { it.isNotEmpty() }?.let { id to it.joinToString(" y ") }
+                }.toMap()
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { emptyMap() }
+        }
+
     suspend fun refresh(venueId: String): Result<List<DiningTable>> {
         // Se anota al pedirlo, sin esperar candados: tras esperar, ya puede estar activa otra sucursal (Codex r5 #1).
         val alPedirlo = loadedVenueId
@@ -525,6 +582,7 @@ class TableServiceRepository @Inject constructor(
                 _falloSinMesas.value = null
                 _tables.value = tables
                 _ownership.value = ownership
+                guardarNombresPorRevisar(venueId, antes, tables)
                 tables
             }
         } finally {
@@ -1357,9 +1415,9 @@ class TableServiceRepository @Inject constructor(
     }.onFailure { Log.e(TAG, "❌ compItem failed: ${it.message}") }
 
     /** «Anular producto»: quita UN renglón enviado. Sólo en línea, como la cortesía (no se encola). Devuelve la versión nueva. */
-    suspend fun voidItem(venueId: String, orderId: String, itemId: String, reason: String): Result<Int?> = runCatching {
+    suspend fun voidItem(venueId: String, orderId: String, itemId: String, reason: String, version: Int? = null): Result<Int?> = runCatching {
         detrasDeSuSeparacion(venueId, orderId, admiteCola = false)
-        apiService.voidOrderItem(venueId, orderId, itemId, VoidItemRequest(reason)).data?.version
+        apiService.voidOrderItem(venueId, orderId, itemId, VoidItemRequest(reason, version)).data?.version
     }.onFailure { Log.e(TAG, "❌ voidItem failed: ${it.message}") }
 
     /** "Anular cuenta": cancels the table's open order (server releases the table). */

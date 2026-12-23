@@ -13,6 +13,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.HTTP
 import retrofit2.http.Headers
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -37,6 +38,8 @@ interface ApiService {
 
     // MARK: - Auth
 
+    /** hz:23ae0a89:D3: el encabezado dice que esta app sabe preguntar a qué sucursal entrar; el SERVIDOR anterior lo ignora. */
+    @Headers("X-Puede-Elegir-Sucursal: 1")
     @POST("mobile/auth/login")
     suspend fun login(@Body request: LoginRequest): LoginResponse
 
@@ -44,14 +47,21 @@ interface ApiService {
     @retrofit2.http.GET("mobile/auth/google/config")
     suspend fun configDeGoogle(): com.avoqado.pos.auth.data.model.GoogleConfigResponse
 
+    @Headers("X-Puede-Elegir-Sucursal: 1")
     @POST("mobile/auth/google")
     suspend fun loginWithGoogleState(@Body request: com.avoqado.pos.auth.data.model.GoogleStateRequest): LoginResponse
 
+    @Headers("X-Puede-Elegir-Sucursal: 1")
     @POST("mobile/auth/google")
     suspend fun loginWithGoogleCode(@Body request: com.avoqado.pos.auth.data.model.GoogleCodeRequest): LoginResponse
 
     @POST("mobile/auth/refresh")
     suspend fun refreshToken(@Body request: RefreshRequest): RefreshResponse
+
+    /** hz:23ae0a89:D3: la misma renovación, para terminar de entrar a la sucursal elegida. Su 403 lo dice la pregunta, no el aviso global. */
+    @Headers("X-Puede-Elegir-Sucursal: 1", "X-Avoqado-Local-Error: 1")
+    @POST("mobile/auth/refresh")
+    suspend fun entrarALaSucursal(@Body request: RefreshRequest): RefreshResponse
 
     /** hz:4e87da3e:D7 · «Cerrar sesión»: el SERVIDOR cierra la sesión de esta llave (siempre contesta 200; sin red no pasa nada). */
     @POST("mobile/auth/logout")
@@ -211,6 +221,17 @@ interface ApiService {
         @Body request: com.avoqado.pos.areatickets.data.IdempotentRequest,
     ): com.avoqado.pos.areatickets.data.AreaTicketEnvelope<com.avoqado.pos.areatickets.data.CheckoutData>
 
+    /** hz:310453f8:D2: deja N piezas en un renglón del vale (0 = quitarlo) sin llevarse el vale completo. */
+    @Headers("X-Avoqado-Local-Error: 1")
+    @PATCH("mobile/venues/{venueId}/area-ticket-checkouts/{sessionId}/tickets/{ticketId}/lines/{lineId}")
+    suspend fun setAreaTicketLineQuantity(
+        @Path("venueId") venueId: String,
+        @Path("sessionId") sessionId: String,
+        @Path("ticketId") ticketId: String,
+        @Path("lineId") lineId: String,
+        @Body request: com.avoqado.pos.areatickets.data.PiezasDelRenglonRequest,
+    ): com.avoqado.pos.areatickets.data.AreaTicketEnvelope<com.avoqado.pos.areatickets.data.CheckoutData>
+
     @Headers("X-Avoqado-Local-Error: 1")
     @POST("mobile/venues/{venueId}/area-ticket-checkouts/{sessionId}/materialize-order")
     suspend fun materializeAreaTicketCheckout(
@@ -301,6 +322,16 @@ interface ApiService {
         @Path("venueId") venueId: String,
         @Body request: SyncPrintJobsRequest,
     ): SyncPrintJobsResponse // { success, data: { upserted, errors, newlyFailed, registered } }
+
+    /** hz:ffa5d034:D3: la lista completa de comandas que este aparato debe. De FONDO: un 403 no abre el diálogo ni pide PIN, y su 500 no
+     * pone toda la caja «Sin conexión». */
+    @Headers("${com.avoqado.pos.core.data.network.ForbiddenInterceptor.BACKGROUND_HEADER}: 1")
+    @PUT("mobile/venues/{venueId}/kitchen-pending")
+    suspend fun reportarComandasPendientes(
+        @Path("venueId") venueId: String,
+        @Body request: com.avoqado.pos.printing.routing.ComandasPendientesRequest,
+        @retrofit2.http.Tag cola: com.avoqado.pos.core.data.network.ColaConReloj = com.avoqado.pos.core.data.network.ColaConReloj,
+    ): com.avoqado.pos.printing.routing.ComandasPendientesResponse
 
     /** La tablet encontró una impresora de red en otra dirección (DHCP) o aprendió su identidad. */
     @POST("mobile/venues/{venueId}/printers/{printerId}/observed")

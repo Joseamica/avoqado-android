@@ -1,8 +1,11 @@
 package com.avoqado.pos.inventory.waste
 
 import com.avoqado.pos.inventory.waste.data.Anulacion
+import com.avoqado.pos.inventory.waste.data.EstadoMerma
 import com.avoqado.pos.inventory.waste.data.FalloDeMerma
+import com.avoqado.pos.inventory.waste.data.PendingWasteEntity
 import com.avoqado.pos.inventory.waste.data.WasteApi
+import com.avoqado.pos.inventory.waste.domain.llaveDeRegistrarMerma
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -107,6 +110,36 @@ class WasteApiTest {
                "total":1,"page":1,"pageSize":200,"otroCampo":true}""",
         )
         assertEquals(1, pagina?.items?.size)
+    }
+
+    // MARK: - El PIN del gerente (permisos 4e-4, hz:1c2e2347:D7)
+
+    /**
+     * 🔴 El cuerpo es ESTRICTO en el servidor y las apps sin PIN no cambian: sin él sale byte por byte el de siempre. Con él, lo mismo
+     * más `autorizacion`.
+     */
+    @Test
+    fun `con PIN el cuerpo trae autorizacion, sin PIN la llave no existe`() {
+        val fila = PendingWasteEntity(
+            idempotencyKey = "3f9c2c1e-5b7a-4c1d-9e8f-0a1b2c3d4e5f", venueId = "v1", staffId = "yo", itemType = "RAW_MATERIAL",
+            itemId = "rm-1", itemName = "Aguacate", unit = "kg", quantity = "3.5", reasonCode = "SPOILED", note = null,
+            clientOccurredAt = "2026-09-22T12:00:00-06:00", estado = EstadoMerma.SENDING, creadaEn = 0L,
+        )
+        val cuerpoSinPin = WasteApi.cuerpoDeMerma(fila)
+
+        assertFalse("autorizacion" in cuerpoSinPin)
+        assertEquals(
+            """{"itemType":"RAW_MATERIAL","itemId":"rm-1","quantity":"3.5","unit":"kg","reasonCode":"SPOILED",""" +
+                """"idempotencyKey":"3f9c2c1e-5b7a-4c1d-9e8f-0a1b2c3d4e5f","clientOccurredAt":"2026-09-22T12:00:00-06:00"}""",
+            cuerpoSinPin,
+        )
+        assertEquals(cuerpoSinPin.dropLast(1) + ""","autorizacion":"tok-1"}""", WasteApi.cuerpoDeMerma(fila.copy(autorizacion = "tok-1")))
+    }
+
+    /** La llave a la que el servidor ata el PIN: su patrón sólo acepta el folio en minúsculas. */
+    @Test
+    fun `la llave del PIN lleva el folio en minusculas`() {
+        assertEquals("merma:3f9c2c1e-5b7a-4c1d-9e8f-0a1b2c3d4e5f", llaveDeRegistrarMerma("3F9C2C1E-5B7A-4C1D-9E8F-0A1B2C3D4E5F"))
     }
 
     // MARK: - Leer un error

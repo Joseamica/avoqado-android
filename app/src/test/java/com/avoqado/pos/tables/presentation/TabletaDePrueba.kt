@@ -163,8 +163,8 @@ internal class DiscoDeLaTablet(resto: SyncIntentDao = mockk(relaxed = true)) : S
         filas.filter { it.venueId == venueId && it.status != STATUS_REJECTED && it.type in setOf("CANCEL_ORDER", "SPLIT_ORDER", "SPLIT_BY_SEAT") }
             .map { IntentSinResolver(it.type, it.status, it.payloadJson) }
     override suspend fun pendingFifo(venueId: String, limit: Int) = de(venueId, STATUS_PENDING, STATUS_HELD).take(limit)
-    override suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int) =
-        de(venueId, STATUS_PENDING, STATUS_HELD).filter { (it.type == "KDS_ITEM_PROGRESS") == preparationLane }.take(limit)
+    override suspend fun pendingFifoLane(venueId: String, preparationLane: Boolean, limit: Int, despuesDe: Long) =
+        de(venueId, STATUS_PENDING, STATUS_HELD).filter { (it.type == "KDS_ITEM_PROGRESS") == preparationLane && it.seq > despuesDe }.take(limit)
     override suspend fun soltar(id: String): Int = if (findById(id)?.status == STATUS_HELD) { cambiar(id) { it.copy(status = STATUS_PENDING) }; 1 } else 0
     override suspend fun descartar(id: String): Int {
         val estaba = findById(id)?.status in setOf(STATUS_PENDING, STATUS_HELD)

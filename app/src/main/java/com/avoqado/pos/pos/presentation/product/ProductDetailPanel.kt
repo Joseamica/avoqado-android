@@ -137,6 +137,8 @@ fun ProductDetailPanel(
     },
     /** La nota, la cortesía o el motivo está a medio escribir (o ya no): Cobrar no deja que un disparo los borre (hz:bddf63f4:D1). */
     aMedias: (Boolean) -> Unit = {},
+    /** Sólo opciones, cantidad y nota: sin descuento, ajuste de precio ni cortesía («Agregar productos» a la cuenta de una cita, hz:nube0000:na59c6c6). */
+    soloOpciones: Boolean = false,
 ) {
     if (isTablet) {
         // iPad-style: side panel overlay from right
@@ -174,6 +176,7 @@ fun ProductDetailPanel(
                     ajusteDePrecio = ajusteDePrecio,
                     conNotaPorParte = conNotaPorParte,
                     aMedias = aMedias,
+                    soloOpciones = soloOpciones,
                 )
             }
         }
@@ -197,6 +200,7 @@ fun ProductDetailPanel(
                 ajusteDePrecio = ajusteDePrecio,
                 conNotaPorParte = conNotaPorParte,
                 aMedias = aMedias,
+                soloOpciones = soloOpciones,
                 // En Windows la hoja ya trae su X, que sigue a la vista en Nota, Cortesía, Precio y Descuentos (Codex r1 #3).
                 conX = !com.avoqado.pos.designsystem.components.LocalEsEscritorio.current,
             )
@@ -227,6 +231,7 @@ private fun ProductDetailContent(
     ajusteDePrecio: AccesoAlAjuste = AccesoAlAjuste.LIBRE,
     conNotaPorParte: Boolean = true,
     aMedias: (Boolean) -> Unit = {},
+    soloOpciones: Boolean = false,
 ) = key(product.id) {
     val addToCartTapThrottleMs = 800L
     val selectedModifiers = remember { mutableStateListOf<SelectedModifier>() }
@@ -301,6 +306,7 @@ private fun ProductDetailContent(
                         onDismiss = onDismiss,
                         conX = conX,
                         ajusteDePrecio = ajusteDePrecio,
+                        soloOpciones = soloOpciones,
                         onQuantityChange = { quantity = it.coerceAtLeast(1) },
                         onModifierToggled = { modifier, isSelected, group ->
                             if (isSelected) {
@@ -493,6 +499,7 @@ private fun MainDetailView(
     onDismiss: () -> Unit,
     conX: Boolean = true,
     ajusteDePrecio: AccesoAlAjuste = AccesoAlAjuste.LIBRE,
+    soloOpciones: Boolean = false,
     onQuantityChange: (Int) -> Unit,
     onModifierToggled: (com.avoqado.pos.pos.data.model.Modifier, Boolean, com.avoqado.pos.pos.data.model.ProductModifierGroup) -> Unit,
     onSumarExtra: (com.avoqado.pos.pos.data.model.Modifier, com.avoqado.pos.pos.data.model.ProductModifierGroup) -> Unit,
@@ -650,17 +657,19 @@ private fun MainDetailView(
             HorizontalDivider(modifier = Modifier.padding(vertical = AvoqadoTheme.spacing.sm))
 
             // Toggle option rows
-            ToggleOptionRow(
-                icon = Icons.Filled.LocalOffer,
-                title = "Descuentos",
-                subtitle = if (selectedDiscountId != null) "1 descuento aplicado" else null,
-                onClick = { onNavigate(DetailSubView.DISCOUNTS) },
-            )
-            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            if (!soloOpciones) {
+                ToggleOptionRow(
+                    icon = Icons.Filled.LocalOffer,
+                    title = "Descuentos",
+                    subtitle = if (selectedDiscountId != null) "1 descuento aplicado" else null,
+                    onClick = { onNavigate(DetailSubView.DISCOUNTS) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            }
 
             // Encargo 1afe04 (founder «A», como Toast): bajar un precio a mano pide «Aplicar descuentos en TPV» o el PIN del encargado
             // al cobrar. Sin permiso ni PIN, la fila se ve y dice por qué (no abre). En Mesas no sale: la cuenta no guarda el ajuste.
-            if (ajusteDePrecio != AccesoAlAjuste.NO_APLICA) {
+            if (!soloOpciones && ajusteDePrecio != AccesoAlAjuste.NO_APLICA) {
                 ToggleOptionRow(
                     icon = Icons.Filled.AttachMoney,
                     title = "Ajuste de precio",
@@ -672,13 +681,15 @@ private fun MainDetailView(
                 HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
             }
 
-            ToggleOptionRow(
-                icon = Icons.Filled.CardGiftcard,
-                title = "Cortesía",
-                subtitle = if (isCortesia) (cortesiaReason ?: "Activado") else null,
-                onClick = { onNavigate(DetailSubView.CORTESIA) },
-            )
-            HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            if (!soloOpciones) {
+                ToggleOptionRow(
+                    icon = Icons.Filled.CardGiftcard,
+                    title = "Cortesía",
+                    subtitle = if (isCortesia) (cortesiaReason ?: "Activado") else null,
+                    onClick = { onNavigate(DetailSubView.CORTESIA) },
+                )
+                HorizontalDivider(modifier = Modifier.padding(start = 56.dp))
+            }
 
             ToggleOptionRow(
                 icon = Icons.AutoMirrored.Filled.NoteAdd,
@@ -741,7 +752,7 @@ private fun MainDetailView(
             // tocar, así que sin esto parecía que la app no respondía.
             Box(modifier = Modifier.weight(1f)) {
                 PrimaryButton(
-                    text = "Agregar al carrito",
+                    text = if (soloOpciones) "Agregar" else "Agregar al carrito",
                     onClick = onAddToCart,
                     enabled = canAddToCart,
                     modifier = Modifier.fillMaxWidth(),

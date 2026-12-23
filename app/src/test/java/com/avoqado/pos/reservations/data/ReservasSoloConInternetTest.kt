@@ -6,6 +6,7 @@ import com.avoqado.pos.reservations.data.model.CreateReservationRequest
 import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.ReservationChannel
 import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.data.model.UndoCheckInRequest
 import com.avoqado.pos.reservations.data.model.UpdateReservationRequest
 import com.avoqado.pos.reservations.domain.ReservationAction
 import io.mockk.coEvery
@@ -328,6 +329,121 @@ class ReservasSoloConInternetTest {
 
         coVerify(exactly = 1) { api.confirm("r1", any()) }
         assertTrue("terminó y avisó a las pantallas", cambios.isNotEmpty())
+    }
+
+    // MARK: - hz:nube0000:na59c6c6 · «Deshacer llegada»
+
+    private fun deshacer(llegada: String) = ReservationRepository.ActionPayload.UndoCheckIn(llegada, "Ana López (RES-ANA)")
+
+    @Test
+    fun `deshacer llegada sin red no se manda y dice para que hace falta internet`() = runTest {
+        conRed(false)
+
+        val e = repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull()
+
+        assertTrue(e is ReservationRepository.OfflineRequiredException)
+        assertEquals("Sin conexión: para deshacer la llegada necesitas internet. Inténtalo cuando regrese.", e!!.message)
+        coVerify(exactly = 0) { api.undoCheckIn(any(), any(), any()) }
+    }
+
+    @Test
+    fun `deshacer llegada espera al gerente - su PIN tarda mas que el tope de una escritura`() = runTest {
+        conRed()
+        coEvery { api.undoCheckIn("r1", any(), any()) } coAnswers {
+            kotlinx.coroutines.delay(110_000) // la ventana del PIN dura hasta 2 min
+            Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
+        }
+
+        assertTrue(repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).isSuccess)
+    }
+
+    @Test
+    fun `deshacer llegada que nunca contesta tambien tiene su tope`() = runTest {
+        conRed()
+        coEvery { api.undoCheckIn("r1", any(), any()) } coAnswers { awaitCancellation() }
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN).copy(checkedInAt = "T1"))
+
+        val e = repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull()
+
+        assertEquals("Sin conexión: no sabemos si se guardó. Revisa la reserva.", (e as ReservationRepository.UnknownOutcomeException).message)
+        assertEquals(ReservationStatus.CHECKED_IN, e.current?.status)
+    }
+
+    private fun llegada(hora: String) = reserva(ReservationStatus.CHECKED_IN).copy(checkedInAt = hora)
+
+    /** Codex r2 #1: con «no sabemos si se guardó», el gerente la vuelve a deshacer y borra la llegada verdadera. */
+    @Test
+    fun `P1 se pierde la respuesta y al releer ya hay otra llegada - dice que es otra, y si es la misma no lo inventa`() = runTest {
+        conRed()
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.failure(SocketTimeoutException("timeout"))
+        suspend fun alReleer(r: Reservation): Throwable? {
+            coEvery { api.releer("r1") } returns Result.success(r)
+            return repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull()
+        }
+
+        val otra = alReleer(llegada("T2")) as ReservationRepository.AvisoConReserva
+        assertEquals("Esa llegada ya se deshizo. La de ahora es otra, más nueva: revísala.", otra.message)
+        assertEquals("T2", otra.current?.checkedInAt)
+
+        assertTrue("sigue siendo la misma", alReleer(llegada("T1")) is ReservationRepository.UnknownOutcomeException)
+        assertTrue("sí se deshizo", alReleer(reserva(ReservationStatus.CONFIRMED)) is ReservationRepository.UnknownOutcomeException)
+        assertTrue("se completó", alReleer(llegada("T2").copy(status = ReservationStatus.COMPLETED)) is ReservationRepository.UnknownOutcomeException)
+    }
+
+    /** Otra tablet deshizo la llegada en duda: el SERVIDOR lo dice y no marca otra; el toque siguiente ya es otra llegada. */
+    @Test
+    fun `P1 repetir una llegada que otra tablet deshizo lo dice, y el toque siguiente lleva otra llave`() = runTest {
+        conRed()
+        val llaves = mutableListOf<String?>()
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CONFIRMED))
+        coEvery { api.checkIn("r1", captureNullable(llaves)) } returnsMany listOf(
+            Result.failure(SocketTimeoutException("timeout")),
+            Result.failure(ReservationApiException(409, "Esa llegada ya se deshizo. Si ya llegó, márcala otra vez.", code = "CHECK_IN_ALREADY_UNDONE")),
+            Result.success(llegada("T2").copy(outcome = "applied")),
+        )
+
+        repo.runAction("r1", ReservationAction.CHECK_IN)
+        assertEquals("Esa llegada ya se deshizo. Si ya llegó, márcala otra vez.", repo.runAction("r1", ReservationAction.CHECK_IN).exceptionOrNull()?.message)
+        assertEquals("applied", repo.runAction("r1", ReservationAction.CHECK_IN).getOrThrow()?.outcome)
+
+        assertEquals(llaves[0], llaves[1])
+        assertNotEquals(llaves[1], llaves[2])
+    }
+
+    @Test
+    fun `ya la habia deshecho otra persona - Ya estaba asi, con la reserva`() = runTest {
+        conRed()
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "already"))
+
+        val e = repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).exceptionOrNull() as ReservationRepository.AlreadyDoneException
+
+        assertEquals(ReservationStatus.CONFIRMED, e.current?.status)
+    }
+
+    @Test
+    fun `P1 llegada sin respuesta, se deshace y vuelve a llegar - la segunda llegada lleva otra llave`() = runTest {
+        conRed()
+        val llaves = mutableListOf<String?>()
+        coEvery { api.checkIn("r1", captureNullable(llaves)) } returns Result.failure(SocketTimeoutException("timeout"))
+        coEvery { api.releer("r1") } returns Result.success(reserva(ReservationStatus.CHECKED_IN))
+        repo.runAction("r1", ReservationAction.CHECK_IN)
+
+        coEvery { api.undoCheckIn("r1", any(), any()) } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
+        assertTrue(repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).isSuccess)
+        repo.runAction("r1", ReservationAction.CHECK_IN)
+
+        assertEquals(2, llaves.size)
+        assertNotEquals(llaves[0], llaves[1])
+    }
+
+    @Test
+    fun `el SERVIDOR recibe la llegada que ensena la pantalla, y el gerente lee de quien es`() = runTest {
+        conRed()
+        coEvery {
+            api.undoCheckIn("r1", UndoCheckInRequest("T1"), "Para deshacer la llegada de Ana López (RES-ANA) y cancelar su cuenta sin cobrar")
+        } returns Result.success(reserva(ReservationStatus.CONFIRMED, outcome = "applied"))
+
+        assertTrue(repo.runAction("r1", ReservationAction.UNDO_CHECK_IN, deshacer("T1")).isSuccess)
     }
 
     // MARK: - Crear y editar: la llave es del formulario

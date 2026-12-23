@@ -9,7 +9,8 @@ import kotlinx.serialization.json.jsonObject
 /**
  * ¿Un 403 es de NUESTRA API? Nuestro 403 siempre trae JSON con `error` o `message` (`authorizeRole.middleware.ts`); el de un
  * intermediario (Cloudflare, el portal de un WiFi, un proxy corporativo) no. Una sola regla para el [ForbiddenInterceptor]
- * (que decide si es falta de permiso) y para la recarga automática de D22 (que decide si se detiene).
+ * (que decide si es falta de permiso), para la recarga automática de D22 (que decide si se detiene) y para [EnvioConLlave], que
+ * la usa con cualquier 4xx: todos los nuestros traen lo mismo (`globalErrorHandler`).
  */
 object RespuestaProhibida {
     private val json = Json { ignoreUnknownKeys = true }

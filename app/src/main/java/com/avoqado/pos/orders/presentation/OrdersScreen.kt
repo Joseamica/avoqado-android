@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -43,6 +42,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.SwapHoriz
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.SecondaryButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -719,26 +719,27 @@ fun OrderDetailView(
 
             // Items section
             if (!order.items.isNullOrEmpty()) {
-                OrderItemsSection(items = order.items)
+                OrderItemsSection(order)
             }
+            // hz:97e5caff:D4: la cuenta de una cita (lo dice el SERVIDOR). Sigue montada aunque otra caja la cobre con la ventana abierta.
+            if (order.aceptaProductos != null) com.avoqado.pos.payment.presentation.CancelarProductoEncima(order, alCerrar = onSalioSinCobrar)
 
             // Totals section
             OrderTotalsSection(order = order)
-            com.avoqado.pos.payment.presentation.AccionesDeCuentaAbierta(order, onCuentaActualizada, onCuentaCancelada, onSalioSinCobrar, copia, onReintentarDetalle)
+            // Codex código r2 #2: el resultado de una comanda se dice aunque el botón ya no se ofrezca.
+            val reimprimir: (@Composable (Modifier) -> Unit)? = if (onReimprimirComanda == null && mensajeDeReimpresion == null) null else { celda ->
+                ReprintComandaSection(isReimprimiendoComanda, mensajeDeReimpresion, onReimprimirComanda, celda)
+            }
+            // En la cuenta por cobrar, «Cobrar» es la única acción principal y la comanda va con las demás; en la que ya no, va sola abajo.
+            val porCobrar = com.avoqado.pos.payment.presentation.loQueSePinta(order, abierta = false, cobroSinRed = null).acciones
+            com.avoqado.pos.payment.presentation.AccionesDeCuentaAbierta(order, onCuentaActualizada, onCuentaCancelada, onSalioSinCobrar, copia, onReintentarDetalle,
+                reimprimir = reimprimir)
 
             // Reimprimir comanda (mostrador, Task 6) — junto a los totales, a propósito: es
             // la acción de "algo salió mal con ESTA cuenta", no un dato más de la orden.
             // hz:06263b22:D1: el ticket primero (lo que la cajera busca); la comanda sólo si el negocio tiene cocina.
-            if (ticket != null) ImprimirTicketSection(ticket)
-            // Codex código r2 #2: el resultado de una comanda se dice aunque el botón ya no se ofrezca.
-            if (onReimprimirComanda != null || mensajeDeReimpresion != null) {
-                ReprintComandaSection(
-                    isReimprimiendoComanda = isReimprimiendoComanda,
-                    mensajeDeReimpresion = mensajeDeReimpresion,
-                    onReimprimirComanda = onReimprimirComanda,
-                    secundario = ticket != null,
-                )
-            }
+            if (ticket != null) ImprimirTicketSection(ticket, principal = !porCobrar)
+            if (!porCobrar) reimprimir?.invoke(Modifier.fillMaxWidth())
 
             // Payments section
             if (!order.payments.isNullOrEmpty()) {
@@ -808,7 +809,12 @@ private fun OrderStatusSection(order: OrderDetail) {
 // MARK: - Items Section
 
 @Composable
-private fun OrderItemsSection(items: List<OrderDetailItem>) {
+internal fun OrderItemsSection(
+    order: OrderDetail,
+    /** null = el de la pantalla; sólo se pide si hay algo que se pueda cancelar. */
+    cancelar: com.avoqado.pos.payment.presentation.CancelarProductoViewModel? = null,
+) {
+    val items = order.items.orEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         DetailSectionHeader(title = "PRODUCTOS")
 
@@ -897,6 +903,8 @@ private fun OrderItemsSection(items: List<OrderDetailItem>) {
                                 )
                             }
                         }
+                        if (item.sePuedeCancelar == true) com.avoqado.pos.payment.presentation.BotonCancelarProducto(
+                            order, item, cancelar ?: hiltViewModel())
                     }
 
                     if (index < items.lastIndex) {
@@ -917,6 +925,15 @@ private fun OrderItemsSection(items: List<OrderDetailItem>) {
 internal fun ivaAgregadoDeLaOrden(order: OrderDetail): Double? = order.addedTaxAmount?.takeIf { it > 0 }
 
 /**
+ * hz:c17d3715:D5: la propina, sólo si va dentro del Total. Al cobrar, el SERVIDOR la suma ahí; un pedido de plataforma la trae aparte, y
+ * enseñarla en esa suma mentiría. Se ve siempre junto a su pago, más abajo.
+ */
+internal fun propinaDentroDelTotal(order: OrderDetail): Double? = order.tipAmount.takeIf { propina ->
+    val sinPropina = order.subtotal + (ivaAgregadoDeLaOrden(order) ?: 0.0) - order.discountAmount + order.serviceChargeAmount
+    propina > 0 && kotlin.math.abs(sinPropina + propina - order.total) < 0.005
+}
+
+/**
  * hz:bdaccc8f:D2: por qué una cuenta de $800 cobra $600: lo que la clienta pagó en línea al reservar. Null sin anticipo, con la llegada
  * deshecha (0) o con un SERVIDOR viejo. Lo que falta lo dice sólo el botón «Cobrar», con su propia lectura (Codex r1 #1).
  */
@@ -924,7 +941,7 @@ internal fun importePagadoEnLinea(order: OrderDetail): String? =
     order.pagadoEnLineaCents?.takeIf { it > 0 }?.let { "-$%,.2f".format(it / 100.0) }
 
 @Composable
-private fun OrderTotalsSection(order: OrderDetail) {
+internal fun OrderTotalsSection(order: OrderDetail) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         DetailSectionHeader(title = "TOTAL")
 
@@ -951,6 +968,11 @@ private fun OrderTotalsSection(order: OrderDetail) {
                 if (order.discountAmount > 0) {
                     TotalRow(label = "Descuento", amount = "-$%,.2f".format(order.discountAmount))
                 }
+                // hz:c17d3715:D5: con el nombre del ticket y del DASHBOARD; sin él, Subtotal y Total no sumaban.
+                if (order.serviceChargeAmount > 0) {
+                    TotalRow(label = "Cargo por servicio", amount = "$%,.2f".format(order.serviceChargeAmount))
+                }
+                propinaDentroDelTotal(order)?.let { TotalRow(label = "Propina", amount = "$%,.2f".format(it)) }
 
                 HorizontalDivider(
                     color = MaterialTheme.colorScheme.outlineVariant,
@@ -1005,7 +1027,7 @@ private fun TotalRow(label: String, amount: String) {
  * ([com.avoqado.pos.tables.presentation.TableOrderViewModel.reprintComandas]): antes de esto,
  * una comanda que no salía en un negocio SIN mesas se quedaba sin ningún botón que tocar.
  *
- * El botón se deshabilita mientras corre (`enabled`/`isLoading` de [PrimaryButton]) para que un
+ * Va con contorno: nunca es la acción principal de la cuenta. Se deshabilita mientras corre para que un
  * doble toque no dispare dos reimpresiones y duplique el ticket de cocina.
  */
 @Composable
@@ -1014,28 +1036,15 @@ private fun ReprintComandaSection(
     mensajeDeReimpresion: String?,
     /** null = el negocio no tiene cocina: sólo se dice el resultado de la última comanda, si lo hay. */
     onReimprimirComanda: (() -> Unit)?,
-    /** Con «Imprimir ticket» arriba, la comanda va como botón de contorno: una sola acción principal. */
-    secundario: Boolean = false,
+    modifier: Modifier = Modifier,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-        if (onReimprimirComanda != null && secundario) {
-            androidx.compose.material3.OutlinedButton(
-                onClick = onReimprimirComanda,
-                enabled = !isReimprimiendoComanda,
-                modifier = Modifier.fillMaxWidth().heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
-                shape = RoundedCornerShape(50),
-            ) {
-                Text(if (isReimprimiendoComanda) "Reimprimiendo comanda…" else "Reimprimir comanda")
-            }
-        } else if (onReimprimirComanda != null) {
-            PrimaryButton(
-                text = "Reimprimir comanda",
-                onClick = onReimprimirComanda,
-                enabled = !isReimprimiendoComanda,
-                isLoading = isReimprimiendoComanda,
-                fullWidth = true,
-            )
-        }
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
+        if (onReimprimirComanda != null) SecondaryButton(
+            text = if (isReimprimiendoComanda) "Reimprimiendo comanda…" else "Reimprimir comanda",
+            onClick = onReimprimirComanda,
+            enabled = !isReimprimiendoComanda,
+            modifier = Modifier.fillMaxWidth(),
+        )
         // 🔴 El mensaje se DICE, nunca se calla — es lo que evita el bug de la T3 (cantar
         // éxito sin haber impreso nada). Verde sólo cuando el texto es EXACTAMENTE el de
         // éxito; «no llevan comanda» en neutro; cualquier otra cosa (no salió, no se encontró el
@@ -1087,12 +1096,13 @@ private fun ticketDelPedido(viewModel: OrdersViewModel, pedido: OrderDetail): Ti
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-internal fun ImprimirTicketSection(ticket: TicketDelPedido) {
+internal fun ImprimirTicketSection(ticket: TicketDelPedido, /** false = la cuenta sigue por cobrar: «Cobrar» es la principal. */ principal: Boolean = true) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         // Codex código r3 #2: numerados en el orden en que se cobraron (el de «PAGOS»), para distinguir dos tarjetas del mismo importe.
         // hz:d97109a2:D2: el de toda la venta primero y solo él resaltado: es el que pide el cliente. Los de cada cobro quedan debajo.
         ticket.onImprimirVenta?.let { imprimirVenta ->
-            PrimaryButton(text = "Imprimir ticket de la venta", onClick = imprimirVenta, enabled = !ticket.imprimiendo, fullWidth = true)
+            if (principal) PrimaryButton(text = "Imprimir ticket de la venta", onClick = imprimirVenta, enabled = !ticket.imprimiendo, fullWidth = true)
+            else SecondaryButton("Imprimir ticket de la venta", onClick = imprimirVenta, modifier = Modifier.fillMaxWidth(), enabled = !ticket.imprimiendo)
         }
         ticket.cobros.forEachIndexed { i, cobro ->
             val texto = if (ticket.cobros.size == 1 && ticket.onImprimirVenta == null) {
@@ -1100,13 +1110,8 @@ internal fun ImprimirTicketSection(ticket: TicketDelPedido) {
             } else {
                 "Imprimir ticket ${i + 1} · ${cobro.methodLabel} ${"$%,.2f".format(cobro.amount)}"
             }
-            if (ticket.onImprimirVenta != null) {
-                androidx.compose.material3.OutlinedButton(
-                    onClick = { ticket.onImprimir(cobro.id) },
-                    enabled = !ticket.imprimiendo,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
-                    shape = RoundedCornerShape(50),
-                ) { Text(texto) }
+            if (ticket.onImprimirVenta != null || !principal) {
+                SecondaryButton(texto, onClick = { ticket.onImprimir(cobro.id) }, modifier = Modifier.fillMaxWidth(), enabled = !ticket.imprimiendo)
             } else {
                 PrimaryButton(
                     text = texto,

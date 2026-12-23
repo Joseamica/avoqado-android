@@ -57,19 +57,25 @@ internal suspend fun valesSinCobrarDelCorte(
     if (!enLinea) return null
     if (!corteDeHoy(cierreMillis, ahoraMillis)) return null
     if (sucursalDelCorte.isBlank() || sucursalActiva() != sucursalDelCorte) return null
+    val resumen = consultarConTope(alcance, topeMs) { consultar(sucursalDelCorte) }
+    // El usuario cambió de sucursal mientras se esperaba: lo que llegó ya no es de la pantalla que imprime.
+    if (sucursalActiva() != sucursalDelCorte) return null
+    return resumen?.valesParaElCorte(cierreMillis)
+}
+
+/** Lo que conteste [consultar] en [topeMs], o `null` si no llegó o falló. Quien imprime sólo espera aquí. */
+internal suspend fun <T : Any> consultarConTope(alcance: CoroutineScope, topeMs: Long, consultar: suspend () -> T?): T? {
     val consulta = alcance.async {
         try {
-            consultar(sucursalDelCorte)
+            consultar()
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
             null
         }
     }
-    val resumen = withTimeoutOrNull(topeMs) { consulta.await() }
+    val respuesta = withTimeoutOrNull(topeMs) { consulta.await() }
     // Vencida o no, ya no se usa: se cancela para que suelte su conexión y no se quede en el alcance de la pantalla.
     if (!consulta.isCompleted) consulta.cancel()
-    // El usuario cambió de sucursal mientras se esperaba: lo que llegó ya no es de la pantalla que imprime.
-    if (sucursalActiva() != sucursalDelCorte) return null
-    return resumen?.valesParaElCorte(cierreMillis)
+    return respuesta
 }

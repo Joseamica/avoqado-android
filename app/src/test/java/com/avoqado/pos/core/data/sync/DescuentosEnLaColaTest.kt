@@ -2,6 +2,7 @@ package com.avoqado.pos.core.data.sync
 
 import android.content.Context
 import com.avoqado.pos.core.data.local.database.FilaSinResolver
+import com.avoqado.pos.core.data.local.database.IntentSinResolver
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.tables.data.TableRoundDraftStore
 import io.mockk.coEvery
@@ -50,5 +51,18 @@ class DescuentosEnLaColaTest {
         TableRoundDraftStore(context).promote("v1", "L-1", "o-real")
         assertEquals(mapOf("i1" to "casa"), outbox().descuentosEnLaCola("v1", setOf("o-real")))
         assertEquals(emptyMap<String, String>(), outbox().descuentosEnLaCola("v1", setOf("o-otra")))
+    }
+
+    /** hz:c17d3715:D1 (auditoría r1 #2): cocina y «Liberar mesa» no pesan en el saldo, pero también salen en «Operaciones por revisar». */
+    @Test fun `con algo sin resolver - tambien cocina y Liberar mesa, y la mesa abierta sin internet`() = runTest {
+        TableRoundDraftStore(context).promote("v1", "L-3", "o3")
+        coEvery { dao.sinResolver("v1") } returns listOf(
+            IntentSinResolver("KDS_ITEM_PROGRESS", "REJECTED", """{"orderId":"o1"}"""),
+            IntentSinResolver("CLEAR_TABLE", "REJECTED", """{"tableId":"t2","orderId":"o2"}"""),
+            IntentSinResolver("APPLY_DISCOUNT", "PENDING", """{"localOrderId":"L-3","discountId":"casa"}"""),
+        )
+        assertEquals(setOf("o1", "o2", "o3"), outbox().conAlgoSinResolver("v1", setOf("o1", "o2", "o3", "o4")))
+        coEvery { dao.sinResolver("v1") } returns emptyList()
+        assertEquals(emptySet<String>(), outbox().conAlgoSinResolver("v1", setOf("o1")))
     }
 }

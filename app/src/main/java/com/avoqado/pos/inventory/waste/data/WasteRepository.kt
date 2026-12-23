@@ -3,7 +3,9 @@ package com.avoqado.pos.inventory.waste.data
 import com.avoqado.pos.BuildConfig
 import com.avoqado.pos.core.data.network.ApiConstants
 import com.avoqado.pos.core.data.network.ForbiddenInterceptor
+import com.avoqado.pos.core.data.network.conSello
 import com.avoqado.pos.inventory.data.RespuestaHttp
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
 import com.avoqado.pos.payment.data.OrderRepository
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -30,14 +32,16 @@ class CredencialAjena : IOException("La credencial no es la de quien registró l
 /**
  * Lo que la pantalla de captura y el bloqueo de plan necesitan del catálogo: lo guardado (sirve
  * sin red), bajarlo de nuevo, y preguntarle al servidor si el plan incluye la merma.
+ *
+ * `pin`: el del gerente, cuando quien captura no tiene el permiso (permisos 4e-4, hz:1c2e2347:D7).
  */
 interface CatalogoDeMerma {
     suspend fun catalogo(venueId: String): List<WasteCatalogEntity>
     suspend fun catalogoActualizadoEn(venueId: String): Long?
-    suspend fun refrescarCatalogo(venueId: String, ahora: Long): Boolean
+    suspend fun refrescarCatalogo(venueId: String, ahora: Long, pin: PinDeMerma? = null): Boolean
 
     /** `true` = el plan la incluye · `false` = 403 con `featureCode` · `null` = no se supo. */
-    suspend fun consultarPlan(venueId: String): Boolean?
+    suspend fun consultarPlan(venueId: String, pin: PinDeMerma? = null): Boolean?
 }
 
 /**
@@ -152,7 +156,7 @@ class WasteRepository @Inject constructor(
      * Baja el catálogo entero de la sucursal y lo reemplaza de una sola vez; si una página falla, el
      * catálogo anterior sigue intacto (`descargarCatalogo`). `true` si quedó el nuevo.
      */
-    override suspend fun refrescarCatalogo(venueId: String, ahora: Long): Boolean {
+    override suspend fun refrescarCatalogo(venueId: String, ahora: Long, pin: PinDeMerma?): Boolean {
         val destino = object : CatalogoDestino {
             override suspend fun reemplazar(venueId: String, items: List<WasteCatalogItem>, actualizadoEn: Long) {
                 catalogoDao.reemplazarCatalogo(
@@ -163,7 +167,7 @@ class WasteRepository @Inject constructor(
                 )
             }
         }
-        return descargarCatalogo(venueId, destino, ahora) { page -> pedirPagina(venueId, page) }
+        return descargarCatalogo(venueId, destino, ahora) { page -> pedirPagina(venueId, page, pin) }
     }
 
     /** El catálogo guardado de la sucursal, para buscar sin red (`buscarEnCatalogo`). */
@@ -177,13 +181,9 @@ class WasteRepository @Inject constructor(
      * pasa por el MISMO candado de plan que registrar. Sólo un 403 con `featureCode` es «no»: un
      * 403 de permiso, un 5xx o la falta de red no dicen nada del plan.
      */
-    override suspend fun consultarPlan(venueId: String): Boolean? = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(WasteApi.urlDeArticulos(venueBaseUrl(venueId), page = 1, pageSize = 1))
-            .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
-            .build()
+    override suspend fun consultarPlan(venueId: String, pin: PinDeMerma?): Boolean? = withContext(Dispatchers.IO) {
         try {
-            client.newCall(request).execute().use { r ->
+            client.newCall(peticionDeArticulos(venueId, page = 1, pageSize = 1, pin)).execute().use { r ->
                 when {
                     r.isSuccessful -> true
                     r.code == 403 && WasteApi.leerFallo(r.body?.string().orEmpty()).featureCode != null -> false
@@ -219,13 +219,21 @@ class WasteRepository @Inject constructor(
         }
     }
 
-    private suspend fun pedirPagina(venueId: String, page: Int): PaginaDeCatalogo? = withContext(Dispatchers.IO) {
-        val request = Request.Builder()
-            .url(WasteApi.urlDeArticulos(venueBaseUrl(venueId), page))
+    /**
+     * Una lectura del catálogo. Con [pin] presenta la autorización del gerente (el folio va en la query) y sale con el sello de quien
+     * la pidió: si a media descarga entra otra persona, la página siguiente no sale (Codex r3 #3) y el catálogo de antes se queda.
+     */
+    private fun peticionDeArticulos(venueId: String, page: Int, pageSize: Int, pin: PinDeMerma?): Request =
+        Request.Builder()
+            .url(WasteApi.urlDeArticulos(venueBaseUrl(venueId), page, pageSize, pin?.folio))
             .header(ForbiddenInterceptor.BACKGROUND_HEADER, "1")
+            .apply { if (pin != null) header(ForbiddenInterceptor.AUTORIZACION_ATADA_HEADER, pin.token) }
+            .conSello(pin?.sello)
             .build()
+
+    private suspend fun pedirPagina(venueId: String, page: Int, pin: PinDeMerma?): PaginaDeCatalogo? = withContext(Dispatchers.IO) {
         try {
-            client.newCall(request).execute().use { r ->
+            client.newCall(peticionDeArticulos(venueId, page, WasteApi.TAMANO_DE_PAGINA, pin)).execute().use { r ->
                 if (r.isSuccessful) WasteApi.parsearPagina(r.body?.string().orEmpty()) else null
             }
         } catch (e: IOException) {
