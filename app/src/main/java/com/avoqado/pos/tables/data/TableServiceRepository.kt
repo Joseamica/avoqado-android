@@ -83,12 +83,12 @@ class TableServiceRepository @Inject constructor(
         offlineValue: T,
         /** hz:6d7988af:D4: el id del intent; quien mandó una llave en el POST pasa la MISMA, para que el SERVIDOR reconozca el reenvío. */
         id: String = java.util.UUID.randomUUID().toString(),
-        payload: kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
+        payload: suspend kotlinx.serialization.json.JsonObjectBuilder.() -> Unit,
     ): Result<T> = recoverCatching { e ->
         // hz:a3cf9914:D28: lo que se reenvió con el PIN del gerente y perdió la respuesta no se encola: la cola lo subiría sin el PIN, y
         // el SERVIDOR quizá ya lo hizo. Sube tal cual y la pantalla dice «No se pudo confirmar».
         if (!isNetworkError(e) || e.sinConfirmarTrasAutorizar()) throw e
-        syncOutbox.enqueue(venueId, type, kotlinx.serialization.json.buildJsonObject(payload), id = id)
+        syncOutbox.enqueue(venueId, type, kotlinx.serialization.json.buildJsonObject { payload() }, id = id)
         Log.w(TAG, "📴 $type sin red — encolado al outbox")
         offlineValue
     }
@@ -1375,7 +1375,11 @@ class TableServiceRepository @Inject constructor(
             putOrderRef(orderId, eraLocal)
             put("reason", kotlinx.serialization.json.JsonPrimitive(reason))
             val base = baseItemIds?.filter { it.isNotBlank() }?.distinct()
-            if (base != null && base.size <= TOPE_BASE_DE_LA_COLA)
+            // hz:1c2e2347:D7: lo que esta tablet separó y no ha subido sigue a la vista. Con la lista, el SERVIDOR lo hallaría en otra cuenta y
+            // rechazaría toda la cortesía: va sin ella, como antes. Una separación rechazada no movió nada.
+            if (base != null && base.size <= TOPE_BASE_DE_LA_COLA && syncOutbox.filasSinResolverDeLaOrden(venueId, setOf(orderId)).none {
+                    (it.tipo == "SPLIT_ORDER" || it.tipo == "SPLIT_BY_SEAT") &&
+                        it.estado != com.avoqado.pos.core.data.local.database.SyncIntentEntity.STATUS_REJECTED })
                 put("baseItemIds", kotlinx.serialization.json.JsonArray(base.map { kotlinx.serialization.json.JsonPrimitive(it) }))
         }.onFailure { Log.e(TAG, "❌ compWholeOrder failed: ${it.message}") }
     }

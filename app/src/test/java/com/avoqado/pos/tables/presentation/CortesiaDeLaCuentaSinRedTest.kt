@@ -6,6 +6,7 @@ import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.network.ApiService
+import com.avoqado.pos.core.data.sync.FilaDeLaOrden
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -70,6 +71,8 @@ class CortesiaDeLaCuentaSinRedTest {
     private var alRegalar: suspend () -> SimpleSuccessResponse = { throw IOException("sin red") }
     private val cuerpos = mutableListOf<CompItemRequest>()
     private val cola = mutableListOf<Pair<String, JsonObject>>()
+    /** Lo de esta cuenta que sigue en la cola de esta tablet. */
+    private var filas = emptyList<FilaDeLaOrden>()
     private val sesion = TableSession()
 
     private val api = mockk<ApiService>(relaxed = true) {
@@ -86,7 +89,7 @@ class CortesiaDeLaCuentaSinRedTest {
         every { acks } returns MutableSharedFlow()
         every { pendingCount } returns MutableStateFlow(0)
         coEvery { trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
-        coEvery { filasSinResolverDeLaOrden(any(), any()) } returns emptyList()
+        coEvery { filasSinResolverDeLaOrden(any(), any()) } answers { if (CUENTA in secondArg<Set<String>>()) filas else emptyList() }
         coEvery { enqueue(any(), any(), any(), any(), any(), any()) } answers { cola += secondArg<String>() to thirdArg<JsonObject>(); arg(3) }
     }
     private val almacen = mockk<SecureStorage>(relaxed = true) {
@@ -196,6 +199,31 @@ class CortesiaDeLaCuentaSinRedTest {
         repo.compWholeOrder(VENUE, CUENTA, "Queja", listOf("agua", "sync:r7:0", "agua", ""))
         repo.compWholeOrder(VENUE, CUENTA, "Queja", emptyList())
         assertEquals(listOf(intento(listOf("agua", "sync:r7:0")), intento(emptyList())), enCola("COMP_ORDER"))
+    }
+
+    /** El SERVIDOR recibe primero la separación: con la lista, lo separado se debería en otra cuenta y rechazaría toda la cortesía. */
+    @Test fun `con una separación de esta cuenta sin subir no viaja la lista - rechazada, o con otra cosa en la cola, sí`() = runTest {
+        val vistos = listOf("agua", "tacos")
+        suspend fun encolada(tipo: String, estado: String): JsonObject {
+            filas = listOf(FilaDeLaOrden("f", tipo, estado, null))
+            cola.clear()
+            repo.compWholeOrder(VENUE, CUENTA, "Queja", vistos)
+            return enCola("COMP_ORDER").single()
+        }
+        for (separacion in listOf("SPLIT_ORDER", "SPLIT_BY_SEAT")) {
+            for (estado in listOf("PENDING", "HELD")) assertEquals("$separacion $estado", intento(), encolada(separacion, estado))
+            assertEquals("$separacion rechazada: lo separado sigue aquí", intento(vistos), encolada(separacion, "REJECTED"))
+        }
+        assertEquals(intento(vistos), encolada("ADD_ITEMS", "PENDING"))
+    }
+
+    @Test fun `separan la cuenta mientras el SERVIDOR no contesta la cortesía - sin lista`() = runTest {
+        alRegalar = {
+            filas = listOf(FilaDeLaOrden("f", "SPLIT_ORDER", "PENDING", null))
+            throw IOException("sin red")
+        }
+        repo.compWholeOrder(VENUE, CUENTA, "Queja", listOf("agua", "tacos"))
+        assertEquals(listOf(intento()), enCola("COMP_ORDER"))
     }
 
     @Test fun `la mesa abierta sin internet se confirma y el mesero sale mientras el SERVIDOR no contesta - sigue yendo con su id local`() = runTest {
