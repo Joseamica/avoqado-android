@@ -1,6 +1,7 @@
 package com.avoqado.pos.cashdrawer.presentation
 
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -14,6 +15,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
+import androidx.lifecycle.viewModelScope
+import androidx.test.espresso.IdlingRegistry
+import androidx.test.espresso.IdlingResource
 import com.avoqado.pos.cashdrawer.FakeCashDrawerDao
 import com.avoqado.pos.cashdrawer.VENUE_ID
 import com.avoqado.pos.cashdrawer.cashDrawerRepo
@@ -31,8 +35,12 @@ import java.time.ZonedDateTime
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.StandardTestDispatcher
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -42,6 +50,7 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,11 +62,28 @@ import org.robolectric.annotation.Config
  * lo dice y pide el fondo sin eso. Sin la línea, quien cuenta todo el cajón teclea también ese dinero, el SERVIDOR lo suma otra vez al
  * abrir y el corte firma un faltante que no existe. Se pinta la pantalla entera porque el aviso ya existía en la hoja: nadie se lo pasaba.
  */
+@OptIn(ExperimentalTestApi::class)
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class, qualifiers = "w1280dp-h900dp")
 class AbrirCajaAvisaLoCobradoTest {
 
-    @get:Rule val rule = createComposeRule()
+    /**
+     * hz:310453f8:D8: lo que contesta la red llega al hilo de la pantalla, como en la app. Con la regla de fábrica se quedaba en el de la red:
+     * Compose 1.7 pierde un cambio que llega mientras anota otro (la hoja no salía de «Revisando…») y el reloj de la prueba se adelantaba solo.
+     */
+    private val hiloDeLaPantalla = StandardTestDispatcher()
+
+    /** Sólo le dice a la regla cuál usar y se quita al sumarse: si se queda, le gana a `Dispatchers.IO` y la hoja consulta en el hilo de la pantalla. */
+    @get:Rule val rule = createComposeRule(object : CoroutineContext by EmptyCoroutineContext {
+        override fun <E : CoroutineContext.Element> get(key: CoroutineContext.Key<E>): E? = hiloDeLaPantalla[key]
+    })
+
+    /** Cada espera de la prueba entrega lo que ya contestó la red; sin esto se queda en la fila. Las versiones nuevas de Compose lo hacen solas. */
+    private val entrega = object : IdlingResource {
+        override fun getName() = "lo que contestó la red"
+        override fun isIdleNow() = true.also { hiloDeLaPantalla.scheduler.runCurrent() }
+        override fun registerIdleTransitionCallback(callback: IdlingResource.ResourceCallback?) = Unit
+    }
 
     private val dao = FakeCashDrawerDao()
     private val contesta = CountDownLatch(1)
@@ -80,7 +106,14 @@ class AbrirCajaAvisaLoCobradoTest {
     /** La cola de la caja en el aparato: lo que todavía no le llega al SERVIDOR. */
     private val almacen = cashDrawerSecureStorageConCola()
 
-    @After fun soltar() = contesta.countDown()
+    @Before fun entregar() {
+        IdlingRegistry.getInstance().register(entrega)
+    }
+
+    @After fun soltar() {
+        contesta.countDown()
+        IdlingRegistry.getInstance().unregister(entrega)
+    }
 
     private fun aLas(hora: Int, minuto: Int) = ZonedDateTime.of(2026, 12, 5, hora, minuto, 0, 0, VenueTimeZone.zoneId()).toInstant()
     private val aLas911 = aLas(9, 11)
@@ -121,7 +154,7 @@ class AbrirCajaAvisaLoCobradoTest {
     }
 
     /** Entra a «Caja» y toca «Abrir caja», como la cajera. [justoAntes] pasa con la pantalla ya cargada, antes de ese toque. */
-    private fun tocarAbrirCaja(tableta: Boolean, antes: String?, justoAntes: () -> Unit = {}) {
+    private fun tocarAbrirCaja(tableta: Boolean, antes: String?, justoAntes: CashDrawerViewModel.() -> Unit = {}) {
         responde = antes
         runBlocking { almacenDeLaCaja.aplicarFoto(VENUE_ID, CajaDelAparato(id = null, nombre = "Caja", ninguna = false)) }
         val viewModel = CashDrawerViewModel(
@@ -138,9 +171,14 @@ class AbrirCajaAvisaLoCobradoTest {
         rule.setContent { AvoqadoTheme { CashDrawerScreen(isTablet = tableta, onDismiss = {}, viewModel = viewModel) } }
         if (!tableta) boton("Caja actual").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(5_000) { hay("No hay caja abierta") }
-        justoAntes()
+        viewModel.justoAntes()
         boton("Abrir caja").performSemanticsAction(SemanticsActions.OnClick)
         rule.waitUntil(5_000) { hay("Ingresa el monto inicial de efectivo en caja.") }
+    }
+
+    /** «No hay caja abierta» sale desde el primer cuadro, con la carga de Caja todavía en otros hilos, y Compose no los espera. */
+    private fun CashDrawerViewModel.yaCargo() = rule.waitUntil(5_000) {
+        viewModelScope.coroutineContext.job.children.none().also { rule.waitForIdle() } // y lo último que dijo ya se pintó
     }
 
     private fun avisaYPideElFondoSinEso(tableta: Boolean) {
@@ -220,9 +258,12 @@ class AbrirCajaAvisaLoCobradoTest {
     /** Codex r5 #6: el sincronizador tiene la cola tomada y el disco no termina. La hoja no se congela: a los 4 s ya se puede abrir. */
     @Test
     fun `con la cola del aparato atorada la hoja sigue viva`() {
-        val inicio = System.nanoTime()
+        var inicio = 0L
         tocarAbrirCaja(tableta = true, antes = deAntes461) {
+            // Se atora ya cargada: la carga de Caja sí lee la cola en el hilo de la pantalla (hueco aceptado) y aquí se cuida la HOJA.
+            yaCargo()
             every { almacen.pendingDrawerOpsJson(any()) } answers { contesta.await(12, TimeUnit.SECONDS); null }
+            inicio = System.nanoTime()
         }
         rule.onNodeWithText("Monto inicial (\$)").performTextInput("500")
         rule.waitUntil(6_000) { !hay("Revisando…") }
@@ -267,14 +308,21 @@ class AbrirCajaAvisaLoCobradoTest {
     /** Codex r2 #2: las vueltas son cada 5 s desde que EMPIEZA la consulta; con la red lenta se iban a 8 s y el importe envejecía de más. */
     @Test
     fun `con la red lenta tambien vuelve a preguntar a los 5 segundos`() {
-        tocarAbrirCajaRetenida()
+        tocarAbrirCaja(tableta = true, antes = deAntes461) {
+            yaCargo() // desde aquí sólo pregunta la hoja
+            retener = true
+            vueltas.set(0)
+        }
         rule.mainClock.advanceTimeBy(3_000) // la respuesta tarda 3 s
         contesta.countDown()
         rule.waitUntil(5_000) { hay("Fondo (sin los \$461.00)") }
 
         responde = """{"cents":51100,"desde":"$aLas911"}""" // otro aparato cobró $50
+        rule.mainClock.autoAdvance = false // la hora de la pantalla sólo la mueve la prueba: 5 s desde que preguntó, no 8
         rule.mainClock.advanceTimeBy(2_000)
-        rule.waitUntil(3_000) { hay("Fondo (sin los \$511.00)") }
+        rule.waitUntil(5_000) { vueltas.get() > 1 }
+        rule.mainClock.autoAdvance = true
+        rule.waitUntil(5_000) { hay("Fondo (sin los \$511.00)") }
     }
 
     /**
