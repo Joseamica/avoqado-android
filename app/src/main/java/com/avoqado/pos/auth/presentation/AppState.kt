@@ -34,6 +34,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.plus
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -104,12 +105,20 @@ class AppState @Inject constructor(
     @Inject
     lateinit var transporteLan: com.avoqado.pos.core.data.lan.TransporteLan
 
+    /** hz:74e85c6b:D2: ¿hay en qué sacar el papel de respaldo? ([avisoDeCocinaSinRed]). Por miembro, como [transporteLan]. */
+    @Inject
+    lateinit var printerService: com.avoqado.pos.printing.data.PrinterService
+
     @Inject
     lateinit var lanHubService: com.avoqado.pos.core.data.lan.LanHubService
 
     /** Etapa 3 del KDS (3.5, D7): las entregas por WiFi que quedaron en disco se retoman al abrir. */
     @Inject
     lateinit var replayDeEntregasKds: com.avoqado.pos.printing.data.ReplayDeEntregasKds
+
+    /** hz:ffa5d034:D3: el gerente ve en el panel que una impresora de cocina no imprime. Por miembro, como [transporteLan]. */
+    @Inject
+    lateinit var reporteDePendientes: com.avoqado.pos.printing.data.ReporteDePendientes
 
     @Inject
     lateinit var preparationDelivery: com.avoqado.pos.kds.data.PreparationDeliveryService
@@ -220,6 +229,7 @@ class AppState @Inject constructor(
             // que nadie tenga que tocar un botón. Ver [ReplayDeComandasPendientes].
             comandasPendientesStore.cargar(venueId)
             replayDeComandas.iniciar(viewModelScope)
+            if (::reporteDePendientes.isInitialized) reporteDePendientes.iniciar(viewModelScope + Dispatchers.Default)
             // Etapa 3 del KDS (3.4): la config de impresión entra YA (la guardada si no hay red): la banda de «Sin
             // conexión» tiene que poder decir qué estaciones salen en papel desde el primer minuto, no desde la primera
             // comanda. `topeMs = 0` = no espera a la red; la descarga sigue sola.
@@ -232,10 +242,10 @@ class AppState @Inject constructor(
             // Mostrador pueda pedir el candado de una cuenta. Falla abierto como Mesas; idempotente por venue.
             if (::lanHubService.isInitialized && planManager.hasFeature("OFFLINE_LAN_HUB")) lanHubService.start()
             if (::preparationDelivery.isInitialized) preparationDelivery.start(venueId)
-            // Ronda 2 (N2): una pasada al abrir y otra cada minuto, como el reloj de la libreta. Idempotente: con otra
-            // sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar sesión no hay
-            // «tropezó» falso).
-            if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope, venueId)
+            // Ronda 2 (N2): una pasada al abrir y luego cada 10 s para las pantallas y cada minuto para el papel (hz:74e85c6b:D2).
+            // Idempotente: con otra sucursal sólo cambia a cuál apunta. Su lazo atrapa todo menos la cancelación (N6: al cerrar
+            // sesión no hay «tropezó» falso). Fuera del hilo de la pantalla: con muchas pendientes, armarlas es trabajo.
+            if (::replayDeEntregasKds.isInitialized) replayDeEntregasKds.iniciar(viewModelScope + Dispatchers.Default, venueId)
             // Huella (hz:45c542ef:D1): la lista de la sucursal se baja sola con el lector listo. Idempotente por venue.
             sincronizadorDeHuellas?.arrancar(venueId)
         }
@@ -445,12 +455,13 @@ class AppState @Inject constructor(
     /**
      * Etapa 3 del KDS (3.5, D11): sin red, las estaciones «sólo pantalla» salen en papel si la pantalla no contesta; la
      * banda lo dice fijo — nunca en rojo, nunca un aviso por comanda — SALVO en la tablet que ES la pantalla (receptor
-     * vivo): ahí es cierto para las cajas y confuso para la cocina.
-     * `by lazy`: combina con [transporteLan], que Hilt inyecta por miembro DESPUÉS del constructor.
+     * vivo): ahí es cierto para las cajas y confuso para la cocina. Tampoco en la caja que no tiene en qué imprimirlo (hz:74e85c6b:D2).
+     * `by lazy`: combina con [transporteLan] y [printerService], que Hilt inyecta por miembro DESPUÉS del constructor.
      */
     val avisoDeCocinaSinRed: StateFlow<String?> by lazy {
-        combine(printConfigRepository.config, transporteLan.receptorActivo) { config, esPantalla ->
-            if (esPantalla) null else com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.avisoSinRed(config)
+        combine(printConfigRepository.config, transporteLan.receptorActivo, printerService.savedPrinters) { config, esPantalla, guardadas ->
+            if (esPantalla || !com.avoqado.pos.printing.presentation.hayEnQueSacarRespaldo(guardadas, config)) null
+            else com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.avisoSinRed(config)
         }.stateIn(scope = viewModelScope, started = SharingStarted.WhileSubscribed(5_000), initialValue = null)
     }
 

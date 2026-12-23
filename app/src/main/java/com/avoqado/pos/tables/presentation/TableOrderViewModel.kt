@@ -17,10 +17,14 @@ import com.avoqado.pos.payment.data.EfectivoDelPedido
 import com.avoqado.pos.payment.data.PaymentSyncService
 import com.avoqado.pos.payment.presentation.PaymentCompletion
 import com.avoqado.pos.payment.presentation.SplitConfig
+import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.presentation.checkout.CapturaDePeso
 import com.avoqado.pos.pos.data.model.Product
 import com.avoqado.pos.pos.data.model.SelectedModifier
+import com.avoqado.pos.pos.data.model.avisoDeCambioDePrecio
+import com.avoqado.pos.pos.data.model.catalogAtMasNueva
 import com.avoqado.pos.printing.data.ComandaPrinter
 import com.avoqado.pos.printing.data.PrinterService
 import com.avoqado.pos.printing.data.model.PrinterRole
@@ -57,6 +61,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -230,9 +235,13 @@ internal const val DESCUENTO_MANUAL_CON_PIN_SIN_RED_MESA =
 internal const val DESCUENTO_MANUAL_GUARDADO_SIN_RED =
     "Sin conexión: el descuento quedó guardado en el aparato y se aplica al volver la conexión."
 
-/** 7133e3: con PIN y la red cayó a media llamada: no se sabe si llegó. La cuenta se relee; antes de darlo otra vez, que se revise. */
+/**
+ * 7133e3: con PIN y la red cayó a media llamada: no se sabe si llegó. La cuenta se relee; antes de darlo otra vez, que se revise.
+ * D13-B del SERVIDOR (Codex r7 #2): una cortesía sin tope no sale en «Aplicados»: deja los productos en $0.00 «Cortesía · <nombre>»; con tope sí sale.
+ */
 internal const val DESCUENTO_MANUAL_SIN_RESPUESTA =
-    "Sin conexión: no supimos si el descuento se aplicó. Revisa «Aplicados» al volver la red antes de darlo otra vez."
+    "Sin conexión: no supimos si el descuento se aplicó. Al volver la red revisa «Aplicados» y los productos " +
+        "(una cortesía de toda la cuenta los deja en $0.00) antes de darlo otra vez."
 
 /** «Anular producto» (Codex r1 #9): la red cayó a media llamada; no se sabe si se anuló. La cuenta se relee al volver la señal. */
 internal const val ANULAR_SIN_CONFIRMAR =
@@ -259,6 +268,12 @@ internal fun valorDelManual(value: Double): Double =
 
 /** hz:39c8d06e:D1: cada cuánto la cuenta abierta pregunta si otro aparato la cambió (lo mismo que el plano de Mesas). */
 internal const val VIGIA_DE_OTROS_APARATOS_MS = 10_000L
+
+/** hz:fa553db3:D1: topes del aviso al cobrar: leer el aparato (y, aparte, lo de cocina que ya viene en camino) y guardar. Vencidos, el cobro sigue. */
+private const val ESPERA_SIN_LIBERAR_MS = 1_000L
+private const val ESPERA_LIBERAR_MS = 2_000L
+private const val LIBERAR_NO_SE_PUDO = "No se pudo liberar."
+private const val LIBERAR_INCOMPLETO = "Una parte no se pudo liberar desde aquí. Avisa al mesero de la mesa."
 
 /** hz:39c8d06e:D1: la misma cuenta, y el SERVIDOR la tiene distinta de la que se ve (total, descuentos, renglones, pagos…). */
 internal fun cuentaCambioEnOtroAparato(vista: OrderDetail?, fresca: OrderDetail?): Boolean =
@@ -309,6 +324,8 @@ class TableOrderViewModel @Inject constructor(
      */
     private val avisosDeCambio: com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa =
         com.avoqado.pos.payment.presentation.AvisosDeCambioDeMesa(),
+    /** hz:fa553db3:D1: lo que falta liberar en cocina, para avisarlo al cobrar. */
+    private val preparacion: com.avoqado.pos.kds.data.KitchenPreparationRepository? = null,
 ) : ViewModel() {
 
     /** D61: el cobro de la mesa vive aquí y no en la pantalla: sobrevive a girar el aparato (ver [CobroDeLaMesa]). */
@@ -447,7 +464,8 @@ class TableOrderViewModel @Inject constructor(
         finally {
             mutacionesEnVuelo--
             marcarCambio()
-            if (venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
+            // Una pantalla ya cerrada (su descuento terminó después) no relee la cuenta de la que está abierta.
+            if (viewModelScope.isActive && venueId == vId && tableSession.current()?.orderId == orderId) loadCheck()
         }
     }
 
@@ -683,6 +701,32 @@ class TableOrderViewModel @Inject constructor(
     private val _queued = MutableStateFlow<List<PendingLine>>(emptyList())
     val queued: StateFlow<List<PendingLine>> = _queued.asStateFlow()
 
+    /**
+     * hz:a3cf9914:D15: los descuentos de la lista que ESTA cuenta tiene en la cola (fila → descuento): su renglón dice «Se aplicará al
+     * sincronizar» y no se vuelve a tocar. Sale de la cola guardada, así que sigue ahí si se cerró la app; null = todavía no se lee.
+     */
+    private val _descuentosEnLaCola = MutableStateFlow<Map<String, String>?>(null)
+    val descuentosEnLaCola: StateFlow<Map<String, String>?> = _descuentosEnLaCola.asStateFlow()
+    private var cuentaDeLosDescuentos: String? = null
+    /** Filas que ya no esperan (rechazadas, o confirmadas y con la cuenta ya releída): una lectura del disco que empezó antes no las revive. */
+    private var descuentosSueltos = emptySet<String>()
+
+    /**
+     * Agrega lo que trae la cola guardada; nunca suelta: entre el acuse y la relectura la pantalla todavía enseña la cuenta sin el descuento,
+     * y un toque más lo volvería a dar. Si la cola no se puede leer se queda lo que había (el envío la revisa otra vez).
+     */
+    private suspend fun leerDescuentosEnLaCola(vId: String, s: TableSession.Active) {
+        val enLaCola = try { syncOutbox.descuentosEnLaCola(vId, idsEnLaCola(s)) }
+        catch (e: CancellationException) { throw e } catch (_: Exception) { emptyMap() }
+        if (s.orderId in tableSession.current()?.idsDeLaOrden.orEmpty())
+            _descuentosEnLaCola.value = _descuentosEnLaCola.value.orEmpty() + (enLaCola - descuentosSueltos)
+    }
+
+    private fun soltarDescuentos(filas: Set<String>) {
+        descuentosSueltos += filas
+        _descuentosEnLaCola.value = _descuentosEnLaCola.value?.minus(filas)
+    }
+
     /** Pendientes de sincronizar del outbox (badge global de la pantalla). */
     val outboxPending: StateFlow<Int> = syncOutbox.pendingCount
     /** hz:d8f737a3:D1: «Marcar resuelta» no manda acuse; la pantalla avisa cuando cambia lo rechazado. */
@@ -700,6 +744,11 @@ class TableOrderViewModel @Inject constructor(
                 val vId = venueId ?: return@collect
                 val session = tableSession.current() ?: return@collect
                 ponerAlDiaElAvisoDeLaCola() // hz:d8f737a3:D1: un rechazo puede llegar sin resultado
+                if (ack.status == "REJECTED") soltarDescuentos(setOf(ack.id)) // se puede volver a dar
+                // hz:fa553db3:D1: lo de cocina es del producto, no de la cuenta (como en TableSyncCoordinator): releerla por eso tumbaba el
+                // cobro que «Liberar y cobrar» estaba abriendo.
+                if (ack.tipo == com.avoqado.pos.core.data.sync.SyncIntentTypes.KDS_ITEM_PROGRESS ||
+                    ack.tipo == com.avoqado.pos.core.data.sync.SyncIntentTypes.KDS_TICKET_MARK) return@collect
                 val result = ack.result ?: return@collect
                 val ackOrder = result["orderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
                 val localRef = result["localOrderId"]?.let { (it as? kotlinx.serialization.json.JsonPrimitive)?.content }
@@ -720,6 +769,7 @@ class TableOrderViewModel @Inject constructor(
                         if (tableSession.contextoActual() != contextoDeSesion || venueId != vId) return@collect
                         restoreDraft(vId, tableSession.current() ?: session, force = true)
                     }
+                    aplicarPreciosCobrados(ack.id, cambiosDePrecioDelAcuse(result))
                     // The ack triggers a refresh; only matching lines in the full check retire the local amount.
                     loadCheck()
                     // 27c (11-nov): «cambios sin sincronizar» se quedaba junto a «Pagar $90.00» ya sincronizado. Se quita ESE aviso
@@ -803,6 +853,14 @@ class TableOrderViewModel @Inject constructor(
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
 
+    /**
+     * «Café bajó de precio: ahora cuesta $15.00.»: lo que el SERVIDOR cobró distinto de lo que mostró la tableta. Va aparte de
+     * [actionMessage] porque llega solo: espera a que se quite el que se está leyendo, y dos rondas confirmadas juntas se suman.
+     */
+    private val _avisoDePrecio = MutableStateFlow<String?>(null)
+    val avisoDePrecio: StateFlow<String?> = _avisoDePrecio.asStateFlow()
+    fun descartarAvisoDePrecio() { _avisoDePrecio.value = null }
+
     private val venueId: String? get() = secureStorage.venueId
 
     companion object {
@@ -866,12 +924,19 @@ class TableOrderViewModel @Inject constructor(
         const val PISTA_COMANDA_REINTENTO = "Se vuelve a intentar sola cuando la impresora responda."
         const val PISTA_COMANDA_SIN_IMPRESORA = com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SIN_IMPRESORA
 
+        /** Qué pasa con la comanda que no salió: se vuelve a imprimir, le llega sola a su pantalla (hz:74e85c6b:D2) o falta una impresora. */
+        fun pistaDeComanda(estado: com.avoqado.pos.printing.data.EstadoDeComanda.NoSalio): String = when {
+            estado.trabajo != null -> PISTA_COMANDA_REINTENTO
+            estado.causa == com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SU_PANTALLA -> com.avoqado.pos.printing.data.ReintentoDeComanda.CAUSA_SU_PANTALLA
+            else -> PISTA_COMANDA_SIN_IMPRESORA
+        }
+
         /**
          * D16 (2.ª pasada con aparatos, B9): «No salió la comanda de: …» pide una acción (avisar a cocina); en los 2.2 s de un aviso
          * cualquiera no da tiempo de leerlo. El de la comanda se queda 60 s (se cierra antes tocando fuera); los demás, como siempre.
          */
         fun duracionDelAvisoDeError(pista: String?, mensaje: String = ""): Long = when {
-            pista == PISTA_COMANDA_SIN_IMPRESORA || pista == PISTA_COMANDA_REINTENTO -> AVISO_DE_COMANDA_MS
+            pista == PISTA_COMANDA_REINTENTO || com.avoqado.pos.printing.data.ReintentoDeComanda.faltaImpresora(pista) -> AVISO_DE_COMANDA_MS
             // hz:d8f737a3:D3 (visto en la SAMSUNG): un rechazo largo del SERVIDOR (p. ej. «Esta cuenta ya recibió un pago… Cóbrala a su
             // nombre…», ~190 letras) no se alcanza a leer en 2.2 s.
             mensaje.length > AVISO_LARGO_LETRAS -> AVISO_DE_DESCUENTOS_QUITADOS_MS
@@ -926,6 +991,7 @@ class TableOrderViewModel @Inject constructor(
             // juntó, separó o anuló, y el ACK no nombró dónde quedó. Está guardada una sola vez allá; aquí ya no se suma ni se reenvía.
             val enOtraCuenta = key in confirmadasAntesDeLeer && !llaves.all { it in acknowledged }
             if (llaves.all { it in acknowledged } || enOtraCuenta) {
+                recordarLoRetenido(key, lines, detail)
                 val quitada = finishDraftRound(key)
                 _queued.value = _queued.value.filterNot { it.externalId?.startsWith("sync:$key:") == true }
                 if (!quitada) fallaDelDisco = true
@@ -1054,6 +1120,9 @@ class TableOrderViewModel @Inject constructor(
         // Un GET nuevo todavía no acredita el cargo anterior, incluso si falla la lectura o el disco.
         tableSession.start(session.copy(serviceChargeCents = 0))
         venueId?.let { restoreDraft(it, session) }
+        if (cuentaDeLosDescuentos !in session.idsDeLaOrden) _descuentosEnLaCola.value = null // los de otra cuenta no dicen nada de ésta
+        cuentaDeLosDescuentos = session.orderId
+        venueId?.let { v -> val s = session; viewModelScope.launch { leerDescuentosEnLaCola(v, s) } } // en paralelo: la cuenta no espera al disco
         if (draftRecoveryFailed) { _chequeAlDia.value = false; _isLoadingCheck.value = false; return }
         session = tableSession.current() ?: return
         // Sesión provisional (mesa abierta offline): la orden aún no existe en
@@ -1097,6 +1166,9 @@ class TableOrderViewModel @Inject constructor(
                     // Toda acción del panel incrementa Order.version en el server;
                     // sin refrescarla, el siguiente Enviar da 409 (auditoría).
                     detail.version?.let { tableSession.updateVersion(it) }
+                    soltarDescuentos(confirmadasAlPedir) // ya vienen en esta lectura; lo que se confirme después, con la suya
+                    guardarPreparacionParaSinRed(vId, detail)
+                    ponerAlDiaElAvisoSinLiberar()
                     if (pedido != null) tomarFoto(vId, session, detail, pedido) {
                         tableSession.contextoActual() == contextoDeSesion && generation == checkLoadGeneration && generacionAlSalir == generacion &&
                             venueId == vId && tableSession.current()?.orderId == session.orderId
@@ -1129,6 +1201,44 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** La cuenta y sus productos por tiempo cuya preparación ya se pidió guardar. */
+    private var preparacionPedida: Pair<String, List<Pair<String, Int>>>? = null
+    private var bajandoPreparacion: Job? = null
+
+    /**
+     * hz:9a3fa1e1:D1: lo mandado con internet (aquí o en otra caja) también se puede liberar si después se cae la red. Una petición aparte
+     * al abrir la mesa y cada vez que cambian esos productos, nunca por sondeo; si falla, se repite con la siguiente lectura. Salir de la
+     * mesa no la corta: el mesero manda y se va.
+     */
+    private fun guardarPreparacionParaSinRed(vId: String, detail: OrderDetail) {
+        val productos = detail.items.filter { it.serviceCourse?.preparationVersion == 1 }.map { it.id to it.quantity }
+        val pedida = detail.id to productos
+        // El SERVIDOR arma la comanda después de guardar la ronda y antes de confirmarla: sólo lo que se pide ya confirmada la trae seguro.
+        val confirmadas = recienMandado.filter { (ronda, filas) -> ronda in rondasConfirmadas && filas.any { it.orderId == detail.id } }.keys
+        if (productos.isEmpty() || pedida == preparacionPedida && confirmadas.isEmpty()) return
+        preparacionPedida = pedida
+        bajandoPreparacion = viewModelScope.launch { withContext(NonCancellable) {
+            when (serviceCoursesRepository?.guardarPreparacion(vId, detail.id)) {
+                true -> recienMandado = recienMandado - confirmadas
+                false -> if (preparacionPedida == pedida) preparacionPedida = null
+                null -> Unit
+            }
+        } }
+    }
+
+    /**
+     * hz:fa553db3:D1: por ronda, lo que esta tablet mandó y la cuenta ya trae, mientras baja su preparación: la ronda ya salió del borrador
+     * y nadie más sabía que falta liberarlo. Sólo memoria: al reabrir la mesa la preparación se vuelve a pedir.
+     */
+    private var recienMandado: Map<String, List<com.avoqado.pos.kds.domain.PreparationLine>> = emptyMap()
+
+    private fun recordarLoRetenido(key: String, lines: List<PendingLine>, detail: OrderDetail) {
+        val config = draftRouting[key] ?: return // sólo la guardan las rondas con tiempos
+        recienMandado = recienMandado + (key to runCatching {
+            com.avoqado.pos.tables.data.seedTableRoundPreparation(lines, key, detail.id, detail.orderNumber, config)
+        }.getOrDefault(emptyList()))
+    }
+
     // MARK: - Cambios de otro aparato (hz:39c8d06e:D1)
 
     private var vigiaDeOtrosAparatos: Job? = null
@@ -1145,6 +1255,7 @@ class TableOrderViewModel @Inject constructor(
             while (isActive) {
                 kotlinx.coroutines.delay(VIGIA_DE_OTROS_APARATOS_MS)
                 revisarCambiosDeOtroAparato()
+                releerLoRetenido()
             }
         }
     }
@@ -1199,6 +1310,7 @@ class TableOrderViewModel @Inject constructor(
     /** Grid tap without modifiers. Dedupe is COURSE-aware: the same product on
      *  two courses must stay two lines (they fire at different moments). */
     fun addProduct(product: Product) {
+        if (product.soldByWeight) return pedirPeso(product) // hz:a9657299:D1: nunca entra sin sus kilos
         invalidateBlockedNotice()
         if (cuentaCerrada()) return
         // Agotado AVISA, nunca bloquea (Square-parity 2026-08-12): el stock
@@ -1211,27 +1323,20 @@ class TableOrderViewModel @Inject constructor(
             // D55: sumarle al renglón que ya va en la ronda en vuelo perdía la unidad (el desenlace lo quita por id).
             !vaEnLaRonda(line.item.id) && line.course == course &&
                 (line.item.type as? CartItemType.ProductItem)?.productId == product.id &&
+                // Si el catálogo trajo otro precio va en su renglón: cada uno se cobra a lo que se vio (como Cobrar).
+                line.item.unitPrice == product.priceInCents &&
                 line.item.selectedModifiers.isEmpty() && line.item.promotionInstanceId == null && line.item.serviceCourse == selectedSnapshot() &&
+                line.item.weightKg == null &&
                 // Una línea anotada («sin aceite») es de UN platillo: el siguiente toque va en su propia línea.
                 line.item.itemNote.isNullOrBlank()
         }
         pendingLines = if (existing != null) {
             _pending.value.map { line ->
-                if (line === existing) line.copy(item = line.item.copy(quantity = line.item.quantity + 1)) else line
+                if (line === existing) line.copy(item = line.item.copy(quantity = line.item.quantity + 1,
+                    catalogAt = catalogAtMasNueva(line.item.catalogAt, product.catalogAt))) else line
             }
         } else {
-            _pending.value + PendingLine(
-                item = CartItem(
-                    type = CartItemType.ProductItem(product.id),
-                    name = product.name,
-                    unitPrice = product.priceInCents,
-                    imageUrl = product.imageUrl,
-                    colorHex = product.color,
-                    categoryId = categoriaDelCatalogo(product),
-                    serviceCourse = selectedSnapshot(),
-                ),
-                course = course,
-            )
+            _pending.value + renglonDe(product)
         }
     }
 
@@ -1244,6 +1349,7 @@ class TableOrderViewModel @Inject constructor(
         isCortesia: Boolean = false,
         cortesiaReason: String? = null,
     ) {
+        if (product.soldByWeight) return pedirPeso(product) // el peso manda sobre los extras, como en Cobrar
         if (cuentaCerrada()) return
         // Ver addProduct: agotado avisa, nunca bloquea.
         if (product.isOutOfStock) {
@@ -1263,10 +1369,96 @@ class TableOrderViewModel @Inject constructor(
                 isCortesia = isCortesia,
                 cortesiaReason = cortesiaReason,
                 serviceCourse = selectedSnapshot(),
+                catalogAt = product.catalogAt,
             ),
             course = _selectedCourse.value,
         )
     }
+
+    // MARK: - Venta por kilo (hz:a9657299:D1)
+
+    /** Una pieza por kilo que espera su peso: un toque del catálogo o, con [repetida], un renglón de «Repetir» al que sólo le falta pesarse. */
+    data class PiezaPorPesar(
+        val captura: CapturaDePeso,
+        val orderId: String,
+        val repetida: PendingLine? = null,
+        /** «Pieza 2 de 3» de la fila de «Repetir». */
+        val numero: Int = 1,
+        val de: Int = 1,
+        /** Los kilos que se acaban de agregar en esta fila: esa pieza puede seguir en el plato. */
+        val kgYaAgregados: Double? = null,
+    )
+
+    private val _porPesar = MutableStateFlow<List<PiezaPorPesar>>(emptyList())
+    private var aperturaDePeso = 0L
+    private var kgYaAgregados: Double? = null
+
+    /** Lo que falta pesar, en orden: la primera es la ventana «Peso» abierta. Sólo lo de la cuenta y la persona de esta pantalla. */
+    val porPesar: StateFlow<List<PiezaPorPesar>> = combine(_porPesar, tableSession.active) { _, _ -> porPesarAhora() }
+        .stateIn(viewModelScope, kotlinx.coroutines.flow.SharingStarted.Eagerly, emptyList())
+
+    /** Lo mismo, leído al instante: [porPesar] es para pintar y puede ir un paso atrás. */
+    private fun porPesarAhora(): List<PiezaPorPesar> = if (tableSession.contextoActual() != contextoDeSesion) emptyList()
+        else _porPesar.value.filter { it.orderId in tableSession.current()?.idsDeLaOrden.orEmpty() }
+
+    private fun piezaPorPesar(product: Product, orderId: String, repetida: PendingLine? = null) =
+        PiezaPorPesar(CapturaDePeso(product, ++aperturaDePeso), orderId, repetida)
+
+    /** Un toque en un producto por kilo: abre la ventana «Peso». Con una ya abierta (toque doble), se queda la primera. */
+    fun pedirPeso(product: Product) {
+        invalidateBlockedNotice()
+        if (cuentaCerrada() || porPesarAhora().isNotEmpty()) return
+        _porPesar.value = listOf(piezaPorPesar(product, tableSession.current()?.orderId ?: return))
+    }
+
+    /** «Agregar» de la ventana [apertura]. La ventana se cierra después con [cerrarPesada]; una que ya no es la primera no agrega. */
+    fun agregarPesada(apertura: Long, weightKg: Double) {
+        val pieza = porPesarAhora().firstOrNull()?.takeIf { it.captura.apertura == apertura } ?: return
+        if (_isSending.value) {
+            // No entra en la ronda que ya viaja: se pide otra vez, con una captura nueva.
+            _porPesar.value = listOf(pieza.copy(captura = CapturaDePeso(pieza.captura.product, ++aperturaDePeso))) + porPesarAhora().drop(1)
+            showError("La ronda se está enviando. Pesa otra vez «${pieza.captura.product.name}» en un momento.")
+            return
+        }
+        kgYaAgregados = weightKg
+        agregarConKilos(pieza.captura.product, weightKg, pieza.repetida ?: renglonDe(pieza.captura.product))
+    }
+
+    /** Se cerró la ventana [apertura] (agregó, o la X la saltó): sigue la siguiente. */
+    fun cerrarPesada(apertura: Long) {
+        val fila = porPesarAhora()
+        if (fila.firstOrNull()?.captura?.apertura != apertura) return
+        _porPesar.value = fila.drop(1).mapIndexed { i, pieza -> if (i == 0) pieza.copy(kgYaAgregados = kgYaAgregados) else pieza }
+    }
+
+    /** Cada pesada es SIEMPRE un renglón nuevo, como en Cobrar: `quantity` 1, `unitPrice` por kilo y el importe lo da [CartItem.totalPrice]. */
+    fun addProductByWeight(product: Product, weightKg: Double) = agregarConKilos(product, weightKg, renglonDe(product))
+
+    private fun agregarConKilos(product: Product, weightKg: Double, renglon: PendingLine) {
+        // A 3 decimales y sólo lo que acepta el SERVIDOR (0.001–99.999 kg).
+        val kg = com.avoqado.pos.pos.data.model.parseWeightKg(com.avoqado.pos.pos.data.model.formatWeightKg(weightKg)) ?: return
+        if (cuentaCerrada()) return
+        if (product.isOutOfStock) avisarAgotado(product)
+        pendingLines = _pending.value + renglon.copy(item = renglon.item.copy(id = java.util.UUID.randomUUID().toString(), quantity = 1, weightKg = kg))
+    }
+
+    private fun renglonDe(product: Product) = PendingLine(
+        item = CartItem(
+            type = CartItemType.ProductItem(product.id),
+            name = product.name,
+            unitPrice = product.priceInCents,
+            imageUrl = product.imageUrl,
+            colorHex = product.color,
+            categoryId = categoriaDelCatalogo(product),
+            serviceCourse = selectedSnapshot(),
+            catalogAt = product.catalogAt,
+        ),
+        course = _selectedCourse.value,
+    )
+
+    /** Un renglón por kilo al que le faltan sus kilos (borrador de una app vieja). Sin el producto en el catálogo no se sabe: pasa. */
+    private fun leFaltaElPeso(item: CartItem): Boolean = item.weightKg == null && item.promotionInstanceId == null &&
+        (item.type as? CartItemType.ProductItem)?.let { productsRepository.getProduct(it.productId)?.soldByWeight } == true
 
     /** Asiento de una línea pendiente: cicla — → A1 → ... → Amax → —. */
     fun cyclePendingSeat(lineItemId: String, maxSeats: Int) {
@@ -1393,7 +1585,7 @@ class TableOrderViewModel @Inject constructor(
 
     fun updatePendingQuantity(lineItemId: String, quantity: Int) {
         if (quantity < 1) return removePending(lineItemId)
-        if (_pending.value.any { it.item.id == lineItemId && it.item.promotionInstanceId != null }) return
+        if (_pending.value.any { it.item.id == lineItemId && (it.item.promotionInstanceId != null || it.item.weightKg != null) }) return
         if (renglonEnVuelo(listOf(lineItemId))) return
         pendingLines = _pending.value.map { line ->
             if (line.item.id == lineItemId) line.copy(item = line.item.copy(quantity = quantity)) else line
@@ -1428,6 +1620,12 @@ class TableOrderViewModel @Inject constructor(
         val lines = _pending.value.map(::conCategoriaDelCatalogo)
         if (lines.isEmpty()) {
             onDone(false, "Agrega productos para enviar")
+            return
+        }
+        // hz:a9657299:D1: el SERVIDOR rechazaría la ronda ENTERA; se detiene aquí, sin mandar ni encolar nada, y dice cuál pesar.
+        lines.filter { leFaltaElPeso(it.item) }.map { "«${it.item.name}»" }.distinct().takeIf { it.isNotEmpty() }?.let { sinPeso ->
+            onDone(false, "Falta el peso de ${sinPeso.joinToString(", ")}. " +
+                if (sinPeso.size == 1) "Quita ese producto y agrégalo otra vez para pesarlo." else "Quita esos productos y agrégalos otra vez para pesarlos.")
             return
         }
 
@@ -1532,6 +1730,7 @@ class TableOrderViewModel @Inject constructor(
                 rondasConfirmadas += roundKey
                 _queued.value += com.avoqado.pos.tables.data.stampTableRoundLines(lines, roundKey)
                 sacarDePendientes(lines) // D16: ya está en el servidor, aunque el disco no deje guardar
+                aplicarPreciosCobrados(roundKey, desenlace.valor.priceChanges)
                 _isSending.value = false
                 onDone(true, if (lines.any { it.item.serviceCourse?.preparationVersion == 1 })
                     "$COMANDA_REGISTRADA${session.etiqueta}" else "$RONDA_ENVIADA${session.etiqueta}")
@@ -1986,7 +2185,9 @@ class TableOrderViewModel @Inject constructor(
         // y sin repetir lo que una recarga del borrador ya pintó.
         if (tableSession.current()?.idsDeLaOrden?.any { it in session.idsDeLaOrden } == true && !rondasEnCuentaAparte.containsKey(intentId)) {
             val yaPintados = _queued.value.mapNotNull { it.externalId }.toSet()
-            _queued.value = _queued.value + com.avoqado.pos.tables.data.stampTableRoundLines(lines, intentId).filterNot { it.externalId in yaPintados }
+            // Del borrador: el SERVIDOR pudo confirmarla a otro precio mientras se leía el disco, y ahí ya está corregida (Codex r2 #3).
+            val vigentes = draftRounds[intentId] ?: lines
+            _queued.value = _queued.value + com.avoqado.pos.tables.data.stampTableRoundLines(vigentes, intentId).filterNot { it.externalId in yaPintados }
         }
         _isSending.value = false
         // Codex r5: la ronda que el SERVIDOR ya puso en una cuenta aparte dice dónde quedó, aunque la apertura sin red se haya promovido
@@ -2087,10 +2288,7 @@ class TableOrderViewModel @Inject constructor(
         // observable con lanzar y que se cancele sola.
         if (viewModelScope.isActive) {
             viewModelScope.launch {
-                showError(
-                    mensajeComandaNoSalio(estado.estaciones),
-                    if (estado.trabajo != null) PISTA_COMANDA_REINTENTO else PISTA_COMANDA_SIN_IMPRESORA,
-                )
+                showError(mensajeComandaNoSalio(estado.estaciones), pistaDeComanda(estado))
             }
         }
     }
@@ -2254,7 +2452,17 @@ class TableOrderViewModel @Inject constructor(
     val motivosDeDescuento: com.avoqado.pos.pos.domain.MotivosDeDescuento
         get() = com.avoqado.pos.pos.domain.MotivosDeDescuento(secureStorage.discountReasonRequired, secureStorage.discountReasons)
 
-    fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null) {
+    /**
+     * hz:a3cf9914:D15: los renglones que se ven AHORA: lo que una cortesía dada sin internet puede regalar. También los de la ronda que
+     * dice «Enviando…»: el mesero ya la mandó, y si se rinde entra a la cola con esas mismas llaves, antes que la cortesía.
+     */
+    fun renglonesALaVista(): List<String> = splittableItems.value.map { it.id } + rondaEnVuelo?.let { ronda ->
+        com.avoqado.pos.tables.data.stampTableRoundLines(draftRounds[ronda].orEmpty(), ronda).mapNotNull { it.externalId }
+    }.orEmpty()
+
+    fun applyDiscount(discountId: String, pideAprobacion: Boolean = false, motivo: com.avoqado.pos.pos.domain.MotivoElegido? = null,
+        /** Los que se veían al TOCAR: con «Pedir motivo», los de antes del diálogo. */
+        loQueVe: List<String> = renglonesALaVista()) {
         // hz:9520ac8a:D2 (Codex r4 #1, cambio de planteamiento): mientras un cupón se valida, ningún otro descuento sale de esta cuenta:
         // así el cupón nunca se cruza con un cambio que empezó después de revisar la cola.
         if (_aplicandoCupon.value) { showError(CUPON_VALIDANDOSE); return }
@@ -2275,10 +2483,12 @@ class TableOrderViewModel @Inject constructor(
         val sinCola = pideAprobacion || conGerente
         // hz:39c8d06e:D2: un toque, un envío, y «Aplicando…» mientras el SERVIDOR contesta (colgado, tarda más de un minuto en rendirse).
         unSoloEnvio(discountId) {
-            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo) }}.fold(
+            mutarCuenta(vId, session) { mutar { repository.applyOrderDiscount(vId, session.orderId, discountId, sinCola, motivo, loQueVe) }}.fold(
                 onSuccess = { aplicado ->
                     avisarAplicado(aplicado, "Descuento aplicado")
                     viewModelScope.launch { repository.refresh(vId) } // el plano no detiene la hoja
+                    // «Aplicando…» no se suelta hasta que su renglón ya diga que espera.
+                    if (aplicado == com.avoqado.pos.tables.data.Aplicado.AL_SINCRONIZAR) tableSession.current()?.let { leerDescuentosEnLaCola(vId, it) }
                 },
                 onFailure = { e ->
                     if (pideAprobacion && repository.esFalloDeRed(e)) showSinRed(DESCUENTO_CON_APROBACION_SIN_RED_MESA)
@@ -2742,6 +2952,27 @@ class TableOrderViewModel @Inject constructor(
      */
     private val rondasEnCuentaAparte = java.util.concurrent.ConcurrentHashMap<String, String>()
 
+    /**
+     * Lo que el SERVIDOR cobró distinto de lo que mostró la tableta: se dice, y pasa al borrador —de donde sale el saldo con que se cobra
+     * sin internet— y a la cuenta que se ve. Primero el disco: si no deja, las dos se quedan como estaban hasta releer la cuenta, y nunca se
+     * ve un precio y se cobra otro.
+     */
+    private fun aplicarPreciosCobrados(roundKey: String, cambios: List<CambioDePrecio>) {
+        if (cambios.isEmpty()) return
+        _avisoDePrecio.value = listOfNotNull(_avisoDePrecio.value, avisoDeCambioDePrecio(cambios)).joinToString("\n")
+        draftRounds[roundKey]?.let { ronda ->
+            val sellada = com.avoqado.pos.tables.data.stampTableRoundLines(ronda, roundKey)
+            val corregidas = draftRounds + (roundKey to com.avoqado.pos.tables.data.conPreciosCobrados(sellada, cambios))
+            try { persistDraft(rounds = corregidas) } catch (_: Exception) { return }
+            draftRounds = corregidas
+        }
+        _queued.value = com.avoqado.pos.tables.data.conPreciosCobrados(_queued.value, cambios)
+    }
+
+    private fun cambiosDePrecioDelAcuse(result: kotlinx.serialization.json.JsonObject): List<CambioDePrecio> = runCatching {
+        wireJson.decodeFromJsonElement(kotlinx.serialization.builtins.ListSerializer(CambioDePrecio.serializer()), result.getValue("priceChanges"))
+    }.getOrDefault(emptyList())
+
     private fun cuentaAparteDelAcuse(llave: String, result: kotlinx.serialization.json.JsonObject, session: TableSession.Active) {
         val aparte = result["cuentaAparte"] as? kotlinx.serialization.json.JsonObject ?: return
         val id = (aparte["orderId"] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } ?: return
@@ -2788,9 +3019,11 @@ class TableOrderViewModel @Inject constructor(
         val next = if (mismaCuenta) candidate.also { tableSession.start(it) }
             else tableSession.abrirDesdePiso(scopedVenue, candidate) ?: return null
         clearPending()
+        _porPesar.value = emptyList()
         // Los productos de la otra cuenta no se quedan en pantalla mientras carga ésta: «¡MARCHAR!» los mandaba con el folio de ésta.
         if (!mismaCuenta) _check.value = null
         _actionMessage.value = null
+        _avisoDePrecio.value = null
         invalidateBlockedNotice()
         loadCheck()
         return next
@@ -2904,7 +3137,8 @@ class TableOrderViewModel @Inject constructor(
                     productName = line.item.name,
                     quantity = line.item.quantity,
                     unitPrice = line.item.unitPrice / 100.0,
-                    total = line.item.unitPrice / 100.0 * line.item.quantity,
+                    total = line.item.totalPrice / 100.0,
+                    weightQuantity = line.item.weightKg,
                     notes = line.item.itemNote,
                     course = line.course,
                     seat = line.seat,
@@ -3132,7 +3366,7 @@ class TableOrderViewModel @Inject constructor(
                             // D18: la línea de la cuenta no trae la categoría; sale del catálogo guardado, como en la
                             // primera impresión (el carrito la toma de `product.categoryId`).
                             categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } },
-                            productName = item.productName ?: "Producto",
+                            productName = com.avoqado.pos.pos.data.model.nombreConPeso(item.productName ?: "Producto", item.weightQuantity),
                             quantity = item.quantity,
                             modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
                             notes = item.notes,
@@ -3257,8 +3491,10 @@ class TableOrderViewModel @Inject constructor(
     fun marcharCourse(course: String?) {
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
-        val deLaCuenta = _check.value?.items?.filter { it.course == course && it.productId != null && it.quantity > 0 } ?: emptyList()
-        val enCola = porSincronizarDelTiempo(course)
+        // Lo que se libera por producto en «Ver preparación y liberar» ([seLiberaPorProducto]) nunca se marcha.
+        val deLaCuenta = _check.value?.items?.filter {
+            it.course == course && it.productId != null && it.quantity > 0 && it.serviceCourse?.preparationVersion != 1 } ?: emptyList()
+        val enCola = porSincronizarDelTiempo(course).filter { it.item.serviceCourse?.preparationVersion != 1 }
         if (deLaCuenta.isEmpty() && enCola.isEmpty()) {
             showMessage("No hay productos en ese tiempo")
             return
@@ -3268,7 +3504,7 @@ class TableOrderViewModel @Inject constructor(
                 orderItemId = llaveEnCocina(item.id, item.externalId),
                 productId = item.productId,
                 categoryId = item.productId?.let { productsRepository.getProduct(it)?.let { categoriaDelCatalogo(it) } }, // D18, como reimprimir
-                productName = item.productName ?: "Producto",
+                productName = com.avoqado.pos.pos.data.model.nombreConPeso(item.productName ?: "Producto", item.weightQuantity),
                 quantity = item.quantity,
                 modifiers = item.modifiers.map { etiquetaEnCocina(it.name, it.notes) }, // D40
                 notes = item.notes,
@@ -3355,7 +3591,6 @@ class TableOrderViewModel @Inject constructor(
      * hz:ffa5d034:D4: los platillos de ese tiempo que ya se mandaron a cocina y siguen «Por sincronizar» en ESTA cuenta. Fuera:
      * - lo de una ronda que el SERVIDOR rechazó;
      * - lo que la cuenta ya trae, o que ya no trae recién leída aunque su ronda se confirmó (otra caja lo anuló);
-     * - lo que se libera por producto en «Ver preparación y liberar» ([PreparationServiceScreen]);
      * - lo de otra cuenta, si el borrador de ésta no se pudo leer y en memoria sigue el de la anterior.
      */
     internal fun porSincronizarDelTiempo(course: String?): List<PendingLine> {
@@ -3364,10 +3599,20 @@ class TableOrderViewModel @Inject constructor(
         return _queued.value.filter { line ->
             val ronda = rondaDe(line.externalId)
             line.tiempoEnLaCuenta == course && line.item.type is CartItemType.ProductItem && line.item.quantity > 0 &&
-                line.item.serviceCourse?.preparationVersion != 1 && line.externalId !in enLaCuenta &&
+                line.externalId !in enLaCuenta &&
                 ronda !in _rondasRechazadas.value && ronda !in tableSession.rondasYaLeidas && !(cuentaAlDiaAqui && ronda in rondasConfirmadas)
         }
     }
+
+    /** ¿Ese tiempo se libera por producto ([PreparationServiceScreen]) y no con «¡MARCHAR!»? También el que sigue por sincronizar (hz:f9598584:D1). */
+    internal fun seLiberaPorProducto(course: String?): Boolean =
+        _check.value?.items?.any { it.course == course && it.serviceCourse?.preparationVersion == 1 } == true ||
+            porSincronizarDelTiempo(course).any { it.item.serviceCourse?.preparationVersion == 1 }
+
+    /** Codex r1 #2: en el mismo tiempo puede haber platillos de antes, que no salen en la hoja de liberar: ésos conservan su «¡MARCHAR!». */
+    internal fun hayPorMarchar(course: String?): Boolean =
+        _check.value?.items?.any { it.course == course && it.productId != null && it.quantity > 0 && it.serviceCourse?.preparationVersion != 1 } == true ||
+            porSincronizarDelTiempo(course).any { it.item.serviceCourse?.preparationVersion != 1 }
 
     /** "Repetir" del menú por tiempo (Square): duplica los artículos ya
      *  enviados de ese curso como líneas PENDIENTES (nueva ronda). */
@@ -3379,13 +3624,26 @@ class TableOrderViewModel @Inject constructor(
             showMessage("No hay productos en ese tiempo")
             return
         }
-        val copies = try {
-            com.avoqado.pos.tables.data.buildRepeatedTableLines(courseItems) { id ->
-                productsRepository.getProduct(id)?.let { categoriaDelCatalogo(it) }
-            }.map { PendingLine(it, course) }
-        } catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
+        // hz:a9657299:D1: lo que se vende por kilo no se copia con los kilos de antes: cada pieza se pesa otra vez, una tras otra.
+        val (porKilo, porPieza) = courseItems.partition { item ->
+            item.productId?.let(productsRepository::getProduct)?.soldByWeight ?: (item.weightQuantity != null)
+        }
+        fun copiar(items: List<OrderDetailItem>) =
+            com.avoqado.pos.tables.data.buildRepeatedTableLines(items, productsRepository::getProduct).map { PendingLine(it, course) }
+        val (copies, porPesarOtraVez) = try { copiar(porPieza) to copiar(porKilo) }
+        catch (e: IllegalArgumentException) { showError(e.message ?: "Elige el paquete completo desde Combos"); return }
+        val orderId = tableSession.current()?.orderId ?: return
         pendingLines = _pending.value + copies
         _selectedCourse.value = course
+        kgYaAgregados = null
+        val fila = porPesarAhora() + porPesarOtraVez.flatMap { linea ->
+            val productId = (linea.item.type as CartItemType.ProductItem).productId
+            val producto = productsRepository.getProduct(productId)
+                ?: Product(id = productId, name = linea.item.name, priceValue = linea.item.unitPrice / 100.0, soldByWeight = true)
+            List(linea.item.quantity) { piezaPorPesar(producto, orderId, linea) }
+        }
+        _porPesar.value = fila.mapIndexed { i, pieza -> pieza.copy(numero = i + 1, de = fila.size) }
+        if (copies.isEmpty()) return
         showMessage(copies.sumOf { it.item.quantity }.let { n -> "${com.avoqado.pos.core.util.Plurales.articulos(n)} ${if (n == 1) "repetido" else "repetidos"} en ${course ?: "Inmediato"}" })
     }
 
@@ -3590,6 +3848,7 @@ class TableOrderViewModel @Inject constructor(
         cobroDeLaMesa.dividiendo = false
         cobroDeLaMesa.reparto = SplitConfig()
         cobroDeLaMesa.ultimoPago = null
+        cobroDeLaMesa.olvidarDecisionSinCobro()
         if (venueId != venueDeSesion || tableSession.contextoActual() != contextoDeSesion) return
         tableSession.current()?.let { tableSession.start(it.copy(mode = TableSession.Mode.ORDERING)) }
         loadCheck()
@@ -3608,6 +3867,143 @@ class TableOrderViewModel @Inject constructor(
         } finally {
             preparandoCobro--
         }
+    }
+
+    // MARK: - hz:fa553db3:D1 · cobrar con un tiempo sin liberar
+
+    private var releyendoLoRetenido: Job? = null
+
+    private fun llevaTiempos(): Boolean = _check.value?.items?.any { it.serviceCourse.seRetiene() } == true ||
+        _queued.value.any { it.item.serviceCourse.seRetiene() }
+
+    /**
+     * [guardarPreparacionParaSinRed] sólo baja la preparación cuando cambian los productos. Con el vigía de 10 s, y sólo mientras este
+     * aparato crea que queda algo retenido, se vuelve a bajar: la cocina u otra caja pudo liberarlo. Y si esa bajada falló, se repite:
+     * sin ella este aparato no sabe qué falta liberar. «Pagar» no la espera ([avisarSinLiberar] dice la única excepción).
+     */
+    internal fun releerLoRetenido() {
+        val cocina = preparacion ?: return
+        val vId = venueId ?: return
+        val s = tableSession.current()?.takeIf { puedeReleerSola(it) } ?: return
+        if (releyendoLoRetenido?.isActive == true || !hayConexionParaPagar || !llevaTiempos()) return
+        if (preparacionPedida == null) _check.value?.takeIf { it.id == s.orderId }?.let { return guardarPreparacionParaSinRed(vId, it) }
+        releyendoLoRetenido = viewModelScope.launch {
+            val queda = try { cocina.sinLiberarEnElAparato(vId, s.orderId).isNotEmpty() }
+                catch (e: CancellationException) { throw e } catch (_: Exception) { false }
+            if (queda) cocina.guardarParaSinRed(vId, s.orderId)
+        }
+    }
+
+    /**
+     * Antes de cobrar: si queda algo «En espera de liberar», abre el aviso y contesta `true` (el cobro espera lo que elija la cajera).
+     * Sólo lee el aparato y a lo más [ESPERA_SIN_LIBERAR_MS]; si no se puede leer, `false`: se cobra como siempre. Sin nada a la vista y con la
+     * cuenta recién llegada (la mandó otra tablet, lo de cocina viene detrás), le da ese mismo tiempo a que llegue.
+     */
+    internal suspend fun avisarSinLiberar(paraDividir: Boolean = false): Boolean {
+        var aviso = leerSinLiberar(paraDividir) ?: return false
+        val enCamino = bajandoPreparacion?.takeIf { it.isActive && aviso.filas.isEmpty() && llevaTiempos() }
+        if (enCamino != null) {
+            withTimeoutOrNull(ESPERA_SIN_LIBERAR_MS) { enCamino.join() }
+            aviso = leerSinLiberar(paraDividir) ?: return false
+        }
+        if (cobroDeLaMesa.yaDecidio(aviso.llaves)) return false
+        cobroDeLaMesa.avisoSinLiberar = aviso
+        ponerAlDiaElAvisoSinLiberar()
+        return true
+    }
+
+    /** @return lo que falta liberar ahora (sin [AvisoSinLiberar.filas], nada); `null` si no se pudo leer. */
+    private suspend fun leerSinLiberar(paraDividir: Boolean): AvisoSinLiberar? {
+        val cocina = preparacion ?: return null
+        val vId = venueId ?: return null
+        val s = tableSession.current() ?: return null
+        // Sin tiempos en la cuenta (o si otra caja anuló el último) no falta nada, y no se lee.
+        if (!llevaTiempos()) return AvisoSinLiberar(emptyList(), puedeLiberar = false, paraDividir = paraDividir)
+        val retenidas = try { withTimeoutOrNull(ESPERA_SIN_LIBERAR_MS) {
+            cocina.sinLiberarEnElAparato(vId, s.orderId) { recienMandado.values.flatten().filter { it.orderId == s.orderId } }
+        } } catch (e: CancellationException) { throw e } catch (_: Exception) { null } ?: return null
+        if (venueId != vId || tableSession.current()?.orderId != s.orderId) return null
+        // Lo guardado puede ser de antes de que otra caja anulara o cambiara un producto: sólo cuenta lo que la cuenta todavía trae, y lo que
+        // sigue por subir.
+        val items = _check.value?.takeIf { it.id == s.orderId }?.items
+        val filas = if (items == null) retenidas else retenidas.filter { f -> when {
+            f.orderItemId != null -> items.any { it.id == f.orderItemId }
+            f.draftRoundKey == null && f.externalId != null -> items.any { it.externalId == f.externalId && it.quantity == f.quantity }
+            else -> true
+        } }
+        // La mesa de otro mesero se puede cobrar (`tables:pay-any`), pero el SERVIDOR no acepta liberar en ella.
+        val puede = cocina.can(com.avoqado.pos.kds.domain.PreparationAction.RELEASE) && !readOnlyCheck.value
+        val hayQueLiberar = gruposParaLiberar(filas).isNotEmpty()
+        return AvisoSinLiberar(filas, puedeLiberar = puede && hayQueLiberar, paraDividir = paraDividir,
+            // Quien sí puede liberar lee por qué todavía no (p. ej. su ronda apenas se confirma), no que le avise a otro mesero.
+            error = if (puede && !hayQueLiberar) filas.firstNotNullOfOrNull { it.unavailableReason } else null)
+    }
+
+    /**
+     * Mientras la ventana diga por qué no se libera (la ronda se confirma, el aparato no lo pudo guardar) se vuelve a leer: al enseñarlo y
+     * al llegar la cuenta, hasta que dos lecturas digan lo mismo. Así no se queda en gris con un motivo que ya pasó.
+     * @param fallo lo que falló al guardar: se sigue diciendo, y se puede intentar otra vez.
+     */
+    private fun ponerAlDiaElAvisoSinLiberar(fallo: String? = null) {
+        val abierto = cobroDeLaMesa.avisoSinLiberar?.takeIf { !it.liberando && it.error != null } ?: return
+        viewModelScope.launch {
+            val nuevo = leerSinLiberar(abierto.paraDividir)?.let { it.copy(error = it.error ?: fallo) } ?: return@launch
+            if (cobroDeLaMesa.avisoSinLiberar !== abierto || nuevo == abierto) return@launch
+            // Si ya no falta nada (otra caja lo liberó o lo anuló), se cierra.
+            cobroDeLaMesa.avisoSinLiberar = nuevo.takeIf { it.filas.isNotEmpty() }
+            ponerAlDiaElAvisoSinLiberar(fallo)
+        }
+    }
+
+    /** «Cobrar sin liberar». @return el aviso decidido, para seguir con el cobro; `null` si ya no había aviso (doble toque). */
+    internal fun cobrarSinLiberar(): AvisoSinLiberar? {
+        val aviso = cobroDeLaMesa.avisoSinLiberar?.takeIf { !it.liberando } ?: return null
+        cobroDeLaMesa.avisoSinLiberar = null
+        cobroDeLaMesa.decidir(aviso.llaves)
+        return aviso
+    }
+
+    /**
+     * «Liberar y cobrar»: la liberación queda en la cola de este aparato ANTES de abrir el cobro (si la app muere después, sale igual al
+     * volver) y no se espera al SERVIDOR: si la rechaza, el cobro sigue. Si ni el aparato la pudo guardar, el aviso lo dice y deja intentar
+     * otra vez o «Cobrar sin liberar»; si tarda más de [ESPERA_LIBERAR_MS], el cobro sigue y se termina de guardar aparte. @return el aviso
+     * decidido, para seguir con el cobro; `null` si no hay que seguir.
+     */
+    internal suspend fun liberarYCobrar(): AvisoSinLiberar? {
+        val aviso = cobroDeLaMesa.avisoSinLiberar?.takeIf { it.puedeLiberar && !it.liberando } ?: return null
+        cobroDeLaMesa.avisoSinLiberar = aviso.copy(liberando = true)
+        var error: String? = null
+        var contestadas = aviso.llaves // si el disco no contesta a tiempo; si contesta, sólo lo que de verdad salió
+        try {
+            val mesa = tableSession.current()?.etiqueta
+            // Girar el aparato o salir de la mesa no la corta a la mitad.
+            val guardando = viewModelScope.async(NonCancellable) {
+                // Con la ventana abierta la ronda se pudo confirmar u otra caja liberar: de lo que la ventana enseñó, sale lo que falta AHORA.
+                // Lo que otra caja mandó mientras tanto no se libera sin enseñarlo: al seguir con el cobro sale su aviso.
+                val filas = leerSinLiberar(aviso.paraDividir)?.filas?.filter { it.urgencyProductKey in aviso.llaves } ?: aviso.filas
+                guardarLiberacion(filas, mesa).also { contestadas = filas.map { it.urgencyProductKey }.toSet() }
+            }
+            error = withTimeoutOrNull(ESPERA_LIBERAR_MS) { guardando.await() }
+        } finally {
+            cobroDeLaMesa.avisoSinLiberar = error?.let { aviso.copy(puedeLiberar = false, error = it) }
+        }
+        if (error != null) { ponerAlDiaElAvisoSinLiberar(error); return null }
+        cobroDeLaMesa.decidir(contestadas)
+        return aviso
+    }
+
+    /** [mesa]: lo que dice la hoja «LIBERAR» de la cocina. @return por qué algo se quedó sin liberar, o `null`. */
+    private suspend fun guardarLiberacion(filas: List<com.avoqado.pos.kds.domain.PreparationLine>, mesa: String?): String? {
+        val cocina = preparacion ?: return null
+        val vId = venueId ?: return LIBERAR_NO_SE_PUDO
+        val grupos = gruposParaLiberar(filas)
+        var error: String? = if (grupos.sumOf { it.size } == filas.size) null else filas.firstNotNullOfOrNull { it.unavailableReason } ?: LIBERAR_INCOMPLETO
+        for (grupo in grupos) {
+            try { cocina.act(vId, grupo, com.avoqado.pos.kds.domain.PreparationAction.RELEASE, grupo.first().preparation.HELD, etiqueta = mesa) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { error = com.avoqado.pos.kds.presentation.textoDeCocina(e, LIBERAR_NO_SE_PUDO) }
+        }
+        return error
     }
 
     /** Cobros de esta cuenta preparándose ahora ([preparePagar]): el cupón no sale mientras tanto. */

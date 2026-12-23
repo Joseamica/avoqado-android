@@ -13,10 +13,10 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.json.Json
 
 /**
- * Etapa 3 del KDS (3.5, D7) — una entrega por WiFi que la CAJA guardó ANTES de conectar. Sólo estaciones «sólo
- * pantalla» (su papel depende del acuse). Si el proceso muere entre el toque y el acuse, al abrir la app se reintenta
- * (< 10 min) o sale en papel con `trabajoJson` (un [com.avoqado.pos.printing.data.TrabajoPendiente] ya congelado con
- * la config de respaldo). NO es un intent del outbox: el outbox es FIFO de órdenes.
+ * Etapa 3 del KDS (3.5, D7) — una entrega por WiFi que la CAJA guardó ANTES de conectar. Lleva dos obligaciones aparte
+ * (hz:74e85c6b:D2): su pantalla (`mensajeJson`), que se le ofrece hasta 8 h ([com.avoqado.pos.printing.data.PantallasAlDia]), y su papel
+ * (`trabajoJson`, un [com.avoqado.pos.printing.data.TrabajoPendiente] ya congelado con la config de respaldo), que saca lo que falte
+ * aunque el proceso muera ([com.avoqado.pos.printing.data.ReplayDeEntregasKds]). NO es un intent del outbox: el outbox es FIFO de órdenes.
  */
 @Entity(tableName = "entregas_kds_pendientes")
 data class EntregaKdsPendienteEntity(
@@ -30,7 +30,7 @@ data class EntregaKdsPendienteEntity(
     val sourceKey: String,
     val venueId: String,
     val stationId: String,
-    /** La línea `comanda` tal cual se manda (`KdsLanProtocol.encode`). */
+    /** La línea `comanda` tal cual se manda (`KdsLanProtocol.encode`). Vacía = su pantalla ya la recibió ([enSuPantalla]). */
     val mensajeJson: String,
     val trabajoJson: String,
     val creadaEnMillis: Long,
@@ -40,6 +40,15 @@ data class EntregaKdsPendienteEntity(
      */
     val soltadaEnMillis: Long? = null,
 )
+
+/**
+ * hz:74e85c6b:D2: su pantalla ya la recibió y sólo se quedó porque su hoja no ha salido: es la prueba, que sobrevive a un reinicio, de que
+ * la hoja de respaldo ya no hace falta.
+ */
+internal val EntregaKdsPendienteEntity.enSuPantalla: Boolean get() = mensajeJson.isEmpty()
+
+/** Lo que hace falta para saber a quién le toca, sin traer el mensaje ni el trabajo (de 1 a 60 KB cada uno): se consulta cada 10 s. */
+data class FilaPorEntregar(val entregaId: String, val stationId: String, val creadaEnMillis: Long, val soltadaEnMillis: Long?)
 
 /**
  * Etapa 3 del KDS (3.5, D8) — una comanda guardada en la PANTALLA: llegó por el WiFi del local (se guarda ANTES de
@@ -52,7 +61,7 @@ data class KdsTicketLocalEntity(
     val venueId: String,
     val stationId: String,
     val orderNumber: String,
-    /** Texto para mostrar («En tienda», «Mesa 8 · Aperitivos»). */
+    /** Texto para mostrar («En el local», «Mesa 8 · Aperitivos»). */
     val orderType: String,
     /** `List<KdsComandaItem>` en JSON. */
     val itemsJson: String,
@@ -100,6 +109,25 @@ internal object KdsLanSql {
     const val SOLTAR_CON_TRABAJO: String =
         "UPDATE entregas_kds_pendientes SET trabajoJson = :trabajoJson, soltadaEnMillis = :ahora WHERE entregaId = :entregaId"
 
+    /**
+     * hz:74e85c6b:D2: las copias de una ronda (`round:<id>:` + su estación) que su pantalla no ha recibido. La que ya recibió es la prueba de que
+     * su hoja sobra: ésa se queda (Codex código r3 #3). Por prefijo exacto: `LIKE` no distingue mayúsculas.
+     */
+    const val BORRAR_DE_LA_RONDA: String =
+        "DELETE FROM entregas_kds_pendientes WHERE venueId = :venueId AND substr(sourceKey, 1, length(:prefijo)) = :prefijo AND mensajeJson != ''"
+
+    /** hz:74e85c6b:D2: las que su pantalla no ha recibido. */
+    const val POR_ENTREGAR: String =
+        "SELECT entregaId, stationId, creadaEnMillis, soltadaEnMillis FROM entregas_kds_pendientes " +
+            "WHERE venueId = :venueId AND mensajeJson != '' ORDER BY creadaEnMillis ASC, sourceKey ASC"
+
+    /** hz:74e85c6b:D2: la recibió, y su hoja se sigue debiendo ([enSuPantalla]). */
+    const val YA_EN_SU_PANTALLA: String = "UPDATE entregas_kds_pendientes SET mensajeJson = '' WHERE entregaId = :entregaId"
+
+    /** hz:74e85c6b:D2: ésas, de una estación. Se consulta antes de cada hoja de respaldo: sin leer todo lo pendiente de la sucursal. */
+    const val EN_LA_PANTALLA_DE: String =
+        "SELECT * FROM entregas_kds_pendientes WHERE venueId = :venueId AND stationId = :stationId AND mensajeJson = ''"
+
     const val TICKET_POR_FOLIO: String = "SELECT * FROM kds_tickets_locales WHERE sourceKey = :sourceKey"
 
     /** Pendientes Y listas: la mezcla por folio necesita las dos (D9). */
@@ -139,9 +167,15 @@ internal fun unirItemsJson(previos: String, nuevos: String): String {
     val b = runCatching { jsonDeItems.decodeFromString(serializer, nuevos) }.getOrDefault(emptyList())
     val ids = a.map { it.id }.toSet()
     val nuevos = b.filter { it.id !in ids }
+    // hz:74e85c6b:D2: la caja vuelve a mandar una comanda con lo que sabe AHORA de cada producto: gana la revisión mayor.
+    val porId = b.associateBy { it.id }
+    val alDia = a.map { viejo ->
+        val otra = porId[viejo.id]?.takeIf { it.preparationRevision > viejo.preparationRevision } ?: return@map viejo
+        viejo.copy(quantity = otra.quantity, preparation = otra.preparation, preparationRevision = otra.preparationRevision)
+    }
     // Nada nuevo ⇒ la fila se queda tal cual (reescribirla le agregaba al texto campos nuevos en `null`, como `course`).
-    if (nuevos.isEmpty()) return previos
-    return jsonDeItems.encodeToString(serializer, a + nuevos)
+    if (nuevos.isEmpty() && alDia == a) return previos
+    return jsonDeItems.encodeToString(serializer, alDia + nuevos)
 }
 
 /** Los ids de los renglones de una fila guardada; un JSON ilegible es «sin renglones» (por eso todo lo que llegue es nuevo). */
@@ -158,8 +192,20 @@ interface EntregasKdsPendientesDao {
     @Query(KdsLanSql.ENTREGAS_DEL_VENUE)
     suspend fun delVenue(venueId: String): List<EntregaKdsPendienteEntity>
 
+    @Query(KdsLanSql.POR_ENTREGAR)
+    suspend fun porEntregar(venueId: String): List<FilaPorEntregar>
+
+    @Query(KdsLanSql.YA_EN_SU_PANTALLA)
+    suspend fun yaEnSuPantalla(entregaId: String): Int
+
+    @Query(KdsLanSql.EN_LA_PANTALLA_DE)
+    suspend fun enLaPantallaDe(venueId: String, stationId: String): List<EntregaKdsPendienteEntity>
+
     @Query(KdsLanSql.BORRAR_ENTREGA)
     suspend fun borrar(entregaId: String): Int
+
+    @Query(KdsLanSql.BORRAR_DE_LA_RONDA)
+    suspend fun borrarDeLaRonda(venueId: String, prefijo: String): Int
 
     @Query(KdsLanSql.ENTREGA_POR_ID)
     suspend fun porId(entregaId: String): EntregaKdsPendienteEntity?
@@ -213,7 +259,9 @@ interface KdsTicketsLocalesDao {
             return true
         }
         if (previa.listaEnMillis != null && (idsEntrantes - idsDeItemsJson(previa.itemsJson)).isNotEmpty()) return false
-        guardar(previa.copy(itemsJson = unirItemsJson(previa.itemsJson, nueva.itemsJson)))
+        // hz:74e85c6b:D2: vale la hora más vieja (la real de la comanda). Una LISTA conserva la suya: es lo que dura escondida.
+        val hora = if (previa.listaEnMillis == null) minOf(previa.recibidaEnMillis, nueva.recibidaEnMillis) else previa.recibidaEnMillis
+        guardar(previa.copy(itemsJson = unirItemsJson(previa.itemsJson, nueva.itemsJson), recibidaEnMillis = hora))
         return true
     }
 

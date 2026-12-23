@@ -1,8 +1,15 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.collectLatest
+import com.avoqado.pos.onlineorders.data.VentanaALaVista
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.DisposableEffect
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
 import com.avoqado.pos.cashdrawer.data.ConteoSospechoso
-import com.avoqado.pos.cashdrawer.data.CuentaDelCierre
+import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 import com.avoqado.pos.cashdrawer.data.EstadoDeLaApertura
 import com.avoqado.pos.cashdrawer.data.TOPE_ANTES_DE_ABRIR_S
 import com.avoqado.pos.cashdrawer.data.textoDeAdopcion
@@ -51,10 +58,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
@@ -69,6 +76,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -77,6 +85,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.avoqado.pos.cashdrawer.data.LlegoDespues
+import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventEntity
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerEventType
 import com.avoqado.pos.cashdrawer.data.model.CashDrawerSessionEntity
@@ -86,6 +95,7 @@ import com.avoqado.pos.designsystem.components.CircleBackButton
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
+import com.avoqado.pos.core.util.findActivity
 import java.util.Locale
 
 // MARK: - Entry Point
@@ -99,18 +109,57 @@ fun CashDrawerScreen(
     // 🔴 Cada entrada pregunta al SERVIDOR, no sólo a Room: el VM de Hilt sobrevive días, y lo que
     // escribe el servidor (el egreso de un reembolso, la venta de la terminal) no llegaba nunca —
     // Testarudo, 28-sep-2026, «Faltante $145» contra $0.00. Ver `CashDrawerViewModel.alEntrar`.
-    LaunchedEffect(Unit) { viewModel.alEntrar() }
+    // Y mientras se ve, se pone al día sola (hz:fb02e3e1:D1). En WINDOWS minimizada sigue RESUMED: se mira la ventana.
+    val duenoDelCicloDeVida = LocalLifecycleOwner.current
+    LaunchedEffect(viewModel, duenoDelCicloDeVida) {
+        duenoDelCicloDeVida.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            VentanaALaVista.aLaVista.collectLatest { seVe -> if (seVe) viewModel.seguirAlDia() }
+        }
+    }
 
-    if (isTablet) {
-        TabletCashDrawerLayout(
-            viewModel = viewModel,
-            onDismiss = onDismiss,
-        )
-    } else {
-        PhoneCashDrawerLayout(
-            viewModel = viewModel,
-            onDismiss = onDismiss,
-        )
+    // Lo tecleado y las hojas abiertas sobreviven al giro, no a la muerte del proceso: con otro ViewModel la llave cambia y
+    // «Entrada» o «Cerrar» no reviven sobre lo que podría ser OTRA caja.
+    key(viewModel.instancia) {
+        // «Cerrar caja», su corte y el aviso: uno solo para los dos diseños (hz:d07a9dd4:D2).
+        val corte by viewModel.corteALaVista.collectAsState()
+        // Antes de contar se vuelve a preguntar al servidor: el esperado tiene que incluir
+        // lo que él escribió mientras la pantalla estaba abierta.
+        val abrirCierre = { viewModel.abrirHojaDeCierre(); viewModel.alEntrar() }
+        if (isTablet) {
+            TabletCashDrawerLayout(
+                viewModel = viewModel,
+                onDismiss = onDismiss,
+                corteALaVista = corte,
+                onVerCorte = viewModel::verCorte,
+                onCerrarCaja = abrirCierre,
+            )
+        } else {
+            PhoneCashDrawerLayout(
+                viewModel = viewModel,
+                onDismiss = onDismiss,
+                corteALaVista = corte,
+                onVerCorte = viewModel::verCorte,
+                onCerrarCaja = abrirCierre,
+            )
+        }
+        viewModel.hojaDeCierre.collectAsState().value?.let { apertura -> key(apertura) { CerrarCajaDesdeCaja(viewModel) } }
+        // Al final: su ventana nace después de la hoja. Antes, girar con «No se pudo guardar el cierre» lo dejaba debajo.
+        AvisoDeTurnoDeCaja(viewModel)
+    }
+    // Al girar con una hoja abierta no se pregunta: la caja no cambia debajo de lo que se está capturando.
+    // 🔴 Va DESPUÉS de los layouts: así las hojas restauradas ya se anunciaron cuando esto corre.
+    var yaEntro by rememberSaveable { mutableStateOf(false) }
+    // Girar conserva la ventana de cierre y el corte; irse a otra pestaña o salir de «Caja» los olvida: al volver, «Retira $…» de una
+    // caja ya cerrada haría sacar el dinero dos veces (hz:d07a9dd4:D2, Codex r3 #1).
+    val actividad = LocalContext.current.findActivity()
+    DisposableEffect(viewModel) {
+        viewModel.cajaALaVista(restaurada = yaEntro)
+        onDispose { viewModel.cajaSeVa(gira = actividad?.isChangingConfigurations == true) }
+    }
+    LaunchedEffect(Unit) {
+        // Cuando no toca preguntar (sin red, algo abierto), lo del aparato se relee igual: lo cobrado aquí no puede faltar.
+        if (!yaEntro || viewModel.puedePonerseAlDia()) viewModel.alEntrar() else viewModel.releerSinTronar()
+        yaEntro = true
     }
 }
 
@@ -120,21 +169,14 @@ fun CashDrawerScreen(
 private fun TabletCashDrawerLayout(
     viewModel: CashDrawerViewModel,
     onDismiss: () -> Unit,
+    corteALaVista: CorteALaVista?,
+    onVerCorte: (CorteALaVista?) -> Unit,
+    onCerrarCaja: () -> Unit,
 ) {
     val selectedSection by viewModel.selectedSection.collectAsState()
 
-    var showOpenSheet by remember { mutableStateOf(false) }
-    var showPayInSheet by remember { mutableStateOf(false) }
-    var showCloseSheet by remember { mutableStateOf(false) }
-    var showDailyReport by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val drawerError by viewModel.errorMessage.collectAsState()
-    // La caja cuyo corte está en pantalla. El corte mismo se lee de UNA fuente ([CorteDeCajaEnPantalla]).
-    var reportId by remember { mutableStateOf<String?>(null) }
-    // Cierre con fondo (D6): la cuenta que confirmó la hoja, sólo mientras sale el corte recién cerrado (nunca del historial).
-    var reportCuenta by remember { mutableStateOf<CuentaDelCierre?>(null) }
-    // Y si QUIEN CERRÓ podía sacar el retiro: se captura al cerrar, no se vuelve a preguntar por quien esté dentro ahora.
-    var reportPuedeRetirar by remember { mutableStateOf(true) }
+    var showOpenSheet by rememberSaveable { mutableStateOf(false) }
+    var showPayInSheet by rememberSaveable { mutableStateOf(false) }
 
     // Codex llave r3 #5: la marca de «Tu conteo no se guardó» puede nacer con la pantalla abierta (la sincronización recibió el
     // 409): el aviso sale en ese momento. El corte en pantalla se actualiza solo.
@@ -142,16 +184,7 @@ private fun TabletCashDrawerLayout(
     LaunchedEffect(cambiosDelCajon) { viewModel.alCambiarLasMarcas() }
 
     // Show DailyReportView if active
-    val idDelCorte = reportId
-    if (showDailyReport && idDelCorte != null) {
-        val enPantalla = CorteDeCajaEnPantalla(viewModel, idDelCorte, drawerError, reportCuenta, reportPuedeRetirar) {
-            showDailyReport = false
-            reportId = null
-            reportCuenta = null
-            reportPuedeRetirar = true
-        }
-        if (enPantalla) return
-    }
+    if (corteALaVista != null && CorteDeCajaEnPantalla(viewModel, corteALaVista) { onVerCorte(null) }) return
 
     Row(modifier = Modifier.fillMaxSize()) {
         // Sidebar (280dp)
@@ -211,24 +244,20 @@ private fun TabletCashDrawerLayout(
                 onOpenDrawer = { showOpenSheet = true },
                 onPayIn = { showPayInSheet = true },
                 onPayOut = { viewModel.tocarRetiro() },
-                // Antes de contar se vuelve a preguntar al servidor: el esperado tiene que incluir
-                // lo que él escribió mientras la pantalla estaba abierta.
-                onCloseDrawer = { viewModel.abrirHojaDeCierre(); viewModel.alEntrar(); showCloseSheet = true },
-                onSessionTap = { session ->
-                    reportId = session.id
-                    reportCuenta = null
-                    reportPuedeRetirar = true
-                    showDailyReport = true
-                },
+                onCloseDrawer = onCerrarCaja,
+                onSessionTap = { session -> onVerCorte(CorteALaVista(session.id)) },
             )
         }
     }
 
     // Sheets
-    val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    if (showOpenSheet) {
+        SinPonerseAlDia(viewModel)
+        AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    }
 
     if (showPayInSheet) {
+        SinPonerseAlDia(viewModel)
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
@@ -247,40 +276,6 @@ private fun TabletCashDrawerLayout(
     // vería. Y va en diálogo, nunca en Toast: en la Sunmi el Toast queda detrás de
     // la pantalla del cliente y el cajero no sabría si imprimió.
     PrintCorteResultDialog(viewModel)
-
-    AvisoDeTurnoDeCaja(viewModel, drawerError)
-
-    if (showCloseSheet) {
-        val expectedCents by viewModel.expectedAmountCents.collectAsState()
-        val eventsForReport = viewModel.events.collectAsState().value
-        CloseDrawerSheet(
-            expectedAmountCents = expectedCents,
-            retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
-            efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
-            cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            preferencias = preferenciasDelCierre,
-            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
-                value = viewModel.actividadDeOtrosAparatos()
-            }.value,
-            onConfirm = { actualCents, note, fondoCents ->
-                scope.launch {
-                    // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
-                    // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
-                    // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
-                    val corte = viewModel.closeSession(actualCents, note, fondoCents)
-                    // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
-                    if (corte != null) showCloseSheet = false
-                    if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
-                        reportId = corte.sessionId
-                        reportCuenta = corte.cuenta
-                        reportPuedeRetirar = viewModel.puedeRetirarAhora()
-                        showDailyReport = true
-                    }
-                }
-            },
-            onDismiss = { showCloseSheet = false },
-        )
-    }
 }
 
 /**
@@ -291,14 +286,12 @@ private fun TabletCashDrawerLayout(
 @Composable
 private fun CorteDeCajaEnPantalla(
     viewModel: CashDrawerViewModel,
-    sessionId: String,
-    drawerError: String?,
-    cuentaRecienCerrada: CuentaDelCierre?,
-    puedeRetirar: Boolean,
+    aLaVista: CorteALaVista,
     onDismiss: () -> Unit,
 ): Boolean {
-    val fuente = remember(sessionId) { viewModel.corte(sessionId) }
+    val fuente = remember(aLaVista.sessionId) { viewModel.corte(aLaVista.sessionId) }
     val corte = fuente.collectAsState(initial = null).value ?: return false
+    SinPonerseAlDia(viewModel)
     val caja = corte.caja
     // hz:nube0000:na12fc7f: sólo el desglose de ESTE corte; mientras no llega, «Consultando…» (nunca el del corte anterior).
     val llave = llaveDelCorte(caja)
@@ -308,10 +301,16 @@ private fun CorteDeCajaEnPantalla(
     LaunchedEffect(llave) {
         viewModel.loadTenderBreakdown(llave, caja.openedAt, caja.closedAt, caja.id)
     }
+    val categorias by viewModel.categorias.collectAsState()
+    // Otra vez cuando el SERVIDOR confirma el cierre: hasta entonces contestaba por la caja abierta.
+    LaunchedEffect(llave, corte.estado.porConfirmar) { viewModel.loadCategorias(llave, caja.id) }
     // D68 #13: si el corte se abrió sin red, al volver la red se pide el desglose otra vez (sólo si falta).
     val enLineaDelCorte by viewModel.enLinea.collectAsState()
     LaunchedEffect(caja.id, enLineaDelCorte) {
-        if (enLineaDelCorte) viewModel.recargarDesgloseSiFalta(llave, caja.openedAt, caja.closedAt, caja.id)
+        if (enLineaDelCorte) {
+            viewModel.recargarDesgloseSiFalta(llave, caja.openedAt, caja.closedAt, caja.id)
+            viewModel.recargarCategoriasSiFaltan(llave, caja.id)
+        }
         viewModel.redDelCorteCambio(caja.id, enLineaDelCorte, cerrada = caja.status == CashDrawerStatus.CLOSED.name)
     }
     val cargandoLlegoDespues by viewModel.cargandoLlegoDespues.collectAsState()
@@ -337,24 +336,33 @@ private fun CorteDeCajaEnPantalla(
         llegoDespuesEnElPanel = corte.llegoDespuesEnElPanel,
         onVerMasLlegoDespues = { corte.llegoDespues?.let { viewModel.verMasLlegoDespues(caja.id, it) } },
         cargandoLlegoDespues = cargandoLlegoDespues,
-        cuentaRecienCerrada = cuentaRecienCerrada,
-        puedeRetirar = puedeRetirar,
-        cierreRechazado = cuentaRecienCerrada != null && viewModel.cierreRechazado(caja.id),
+        cuentaRecienCerrada = aLaVista.cuenta,
+        puedeRetirar = aLaVista.puedeRetirar,
+        cierreRechazado = aLaVista.cuenta != null && viewModel.cierreRechazado(caja.id),
+        ventasPorCategoria = categorias[llave] ?: VentasPorCategoria.Consultando,
+        onRetryCategorias = { viewModel.loadCategorias(llave, caja.id) },
         onPrint = { viewModel.printCorte(sessionId = caja.id, tenders = tenderBreakdown, venueName = viewModel.venueName) },
         onDismiss = onDismiss,
     )
     // El `return` del layout se salta el diálogo del final: sin esta línea, «Imprimir corte»
     // sin impresora (o con ella apagada) no decía nada.
     PrintCorteResultDialog(viewModel)
-    // Y el aviso de «Tu conteo no se guardó», que puede llegar con el corte en pantalla (Codex llave r3 #5).
-    AvisoDeTurnoDeCaja(viewModel, drawerError)
     return true
 }
 
-/** El diálogo de los avisos de Caja (errores y «Tu conteo no se guardó»), igual en los dos layouts y sobre el corte. */
+/** Mientras esto está en pantalla, la caja no se pone al día sola ([CashDrawerViewModel.seguirAlDia]). */
 @Composable
-private fun AvisoDeTurnoDeCaja(viewModel: CashDrawerViewModel, aviso: String?) {
-    if (aviso == null) return
+private fun SinPonerseAlDia(viewModel: CashDrawerViewModel) {
+    DisposableEffect(Unit) {
+        viewModel.pausarAlDia()
+        onDispose { viewModel.seguirDespuesDeLaPausa() }
+    }
+}
+
+/** El diálogo de los avisos de Caja (errores y «Tu conteo no se guardó», que puede llegar con el corte en pantalla): sobre todo lo demás. */
+@Composable
+private fun AvisoDeTurnoDeCaja(viewModel: CashDrawerViewModel) {
+    val aviso = viewModel.errorMessage.collectAsState().value ?: return
     AvoqadoDialog(
         title = "Caja",
         description = aviso,
@@ -383,30 +391,33 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
     val hoja = (retiro as? RetiroUi.Hoja) ?: (retiro as? RetiroUi.PidiendoPin)?.hoja
     // La hoja sigue debajo del teclado del gerente: al cancelar vuelve con lo escrito.
     if (hoja != null) {
-        PayInOutSheet(
-            isPayIn = false,
-            ocupado = hoja.ocupado,
-            error = hoja.error,
-            conPin = hoja.conPin,
-            onConfirm = { amountCents, concepto ->
-                // 🔴 Sacar más efectivo del que hay deja la caja en NEGATIVO.
-                //
-                // Medido en la tablet: con $600 en caja se registró un egreso de
-                // $10,000 y el efectivo esperado quedó en -$9,400, sin un solo
-                // aviso. Un cero de más al teclear descuadra el corte del día y
-                // nadie se entera hasta contar el dinero.
-                //
-                // Se AVISA en vez de bloquear: el esperado puede ir corto si hay
-                // ventas en efectivo sin sincronizar, y un guard duro dejaría al
-                // cajero sin poder registrar un egreso legítimo.
-                if (!hoja.conPin && viewModel.puedeVerEsperado && amountCents > expectedAmountCents) { // sin permiso no hay aviso: sería un oráculo del esperado (Codex 3ª)
-                    masDeLoQueHay = amountCents to concepto.orEmpty()
-                } else {
-                    viewModel.confirmarRetiro(amountCents, concepto.orEmpty())
-                }
-            },
-            onDismiss = { viewModel.cerrarRetiro() },
-        )
+        // Lo tecleado es de ESTE retiro: si terminó mientras se giraba, el siguiente sale en blanco.
+        key(hoja.localId) {
+            PayInOutSheet(
+                isPayIn = false,
+                ocupado = hoja.ocupado,
+                error = hoja.error,
+                conPin = hoja.conPin,
+                onConfirm = { amountCents, concepto ->
+                    // 🔴 Sacar más efectivo del que hay deja la caja en NEGATIVO.
+                    //
+                    // Medido en la tablet: con $600 en caja se registró un egreso de
+                    // $10,000 y el efectivo esperado quedó en -$9,400, sin un solo
+                    // aviso. Un cero de más al teclear descuadra el corte del día y
+                    // nadie se entera hasta contar el dinero.
+                    //
+                    // Se AVISA en vez de bloquear: el esperado puede ir corto si hay
+                    // ventas en efectivo sin sincronizar, y un guard duro dejaría al
+                    // cajero sin poder registrar un egreso legítimo.
+                    if (!hoja.conPin && viewModel.puedeVerEsperado && amountCents > expectedAmountCents) { // sin permiso no hay aviso: sería un oráculo del esperado (Codex 3ª)
+                        masDeLoQueHay = amountCents to concepto.orEmpty()
+                    } else {
+                        viewModel.confirmarRetiro(amountCents, concepto.orEmpty())
+                    }
+                },
+                onDismiss = { viewModel.cerrarRetiro() },
+            )
+        }
     }
 
     masDeLoQueHay?.let { (amountCents, concepto) ->
@@ -439,7 +450,7 @@ private fun RetiroDeCaja(viewModel: CashDrawerViewModel) {
             onSubmit = { pin, dedo -> viewModel.teclearPinDelRetiro(pin, dedo) },
             onDismiss = { viewModel.cancelarPin() },
             title = "Autorizar retiro",
-            description = "${p.etiqueta}. Pide a un encargado su código.",
+            description = "${p.etiqueta}. Pide a un gerente su PIN.",
         )
     }
 
@@ -501,26 +512,36 @@ private fun AbrirCajaDesdeCaja(viewModel: CashDrawerViewModel, onCerrar: () -> U
     )
 }
 
+/** «Cerrar caja», una sola para tableta y teléfono. La ventana y su corte son del ViewModel ([CashDrawerViewModel.cerrarCaja]). */
+@Composable
+private fun CerrarCajaDesdeCaja(viewModel: CashDrawerViewModel) {
+    SinPonerseAlDia(viewModel)
+    val eventos = viewModel.events.collectAsState().value
+    CloseDrawerSheet(
+        expectedAmountCents = viewModel.expectedAmountCents.collectAsState().value,
+        retiros = ConteoSospechoso.retirosDelDia(eventos),
+        efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventos),
+        cerrando = viewModel.cerrandoCaja.collectAsState().value,
+        preferencias = viewModel.preferenciasDelCierre.collectAsState().value,
+        actividadDeOtrosAparatos = produceState(emptyList<String>()) { value = viewModel.actividadDeOtrosAparatos() }.value,
+        onConfirm = viewModel::cerrarCaja,
+        onDismiss = viewModel::quitarHojaDeCierre,
+    )
+}
+
 // MARK: - Phone Layout
 
 @Composable
 private fun PhoneCashDrawerLayout(
     viewModel: CashDrawerViewModel,
     onDismiss: () -> Unit,
+    corteALaVista: CorteALaVista?,
+    onVerCorte: (CorteALaVista?) -> Unit,
+    onCerrarCaja: () -> Unit,
 ) {
     var showingSection by remember { mutableStateOf<CashDrawerSection?>(null) }
-    var showOpenSheet by remember { mutableStateOf(false) }
-    var showPayInSheet by remember { mutableStateOf(false) }
-    var showCloseSheet by remember { mutableStateOf(false) }
-    var showDailyReport by remember { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
-    val drawerError by viewModel.errorMessage.collectAsState()
-    // La caja cuyo corte está en pantalla. El corte mismo se lee de UNA fuente ([CorteDeCajaEnPantalla]).
-    var reportId by remember { mutableStateOf<String?>(null) }
-    // Cierre con fondo (D6): la cuenta que confirmó la hoja, sólo mientras sale el corte recién cerrado (nunca del historial).
-    var reportCuenta by remember { mutableStateOf<CuentaDelCierre?>(null) }
-    // Y si QUIEN CERRÓ podía sacar el retiro: se captura al cerrar, no se vuelve a preguntar por quien esté dentro ahora.
-    var reportPuedeRetirar by remember { mutableStateOf(true) }
+    var showOpenSheet by rememberSaveable { mutableStateOf(false) }
+    var showPayInSheet by rememberSaveable { mutableStateOf(false) }
 
     // Codex llave r3 #5: la marca de «Tu conteo no se guardó» puede nacer con la pantalla abierta (la sincronización recibió el
     // 409): el aviso sale en ese momento. El corte en pantalla se actualiza solo.
@@ -528,16 +549,7 @@ private fun PhoneCashDrawerLayout(
     LaunchedEffect(cambiosDelCajon) { viewModel.alCambiarLasMarcas() }
 
     // Show DailyReportView if active
-    val idDelCorte = reportId
-    if (showDailyReport && idDelCorte != null) {
-        val enPantalla = CorteDeCajaEnPantalla(viewModel, idDelCorte, drawerError, reportCuenta, reportPuedeRetirar) {
-            showDailyReport = false
-            reportId = null
-            reportCuenta = null
-            reportPuedeRetirar = true
-        }
-        if (enPantalla) return
-    }
+    if (corteALaVista != null && CorteDeCajaEnPantalla(viewModel, corteALaVista) { onVerCorte(null) }) return
 
     if (showingSection != null) {
         val section = showingSection!!
@@ -571,15 +583,8 @@ private fun PhoneCashDrawerLayout(
                     onOpenDrawer = { showOpenSheet = true },
                     onPayIn = { showPayInSheet = true },
                     onPayOut = { viewModel.tocarRetiro() },
-                    // Antes de contar se vuelve a preguntar al servidor: el esperado tiene que incluir
-                    // lo que él escribió mientras la pantalla estaba abierta.
-                    onCloseDrawer = { viewModel.abrirHojaDeCierre(); viewModel.alEntrar(); showCloseSheet = true },
-                    onSessionTap = { session ->
-                        reportId = session.id
-                        reportCuenta = null
-                        reportPuedeRetirar = true
-                        showDailyReport = true
-                    },
+                    onCloseDrawer = onCerrarCaja,
+                    onSessionTap = { session -> onVerCorte(CorteALaVista(session.id)) },
                 )
             }
         }
@@ -628,10 +633,13 @@ private fun PhoneCashDrawerLayout(
     }
 
     // Sheets
-    val preferenciasDelCierre by viewModel.preferenciasDelCierre.collectAsState()
-    if (showOpenSheet) AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    if (showOpenSheet) {
+        SinPonerseAlDia(viewModel)
+        AbrirCajaDesdeCaja(viewModel, onCerrar = { showOpenSheet = false })
+    }
 
     if (showPayInSheet) {
+        SinPonerseAlDia(viewModel)
         PayInOutSheet(
             isPayIn = true,
             onConfirm = { amountCents, note ->
@@ -650,40 +658,6 @@ private fun PhoneCashDrawerLayout(
     // vería. Y va en diálogo, nunca en Toast: en la Sunmi el Toast queda detrás de
     // la pantalla del cliente y el cajero no sabría si imprimió.
     PrintCorteResultDialog(viewModel)
-
-    AvisoDeTurnoDeCaja(viewModel, drawerError)
-
-    if (showCloseSheet) {
-        val expectedCents by viewModel.expectedAmountCents.collectAsState()
-        val eventsForReport = viewModel.events.collectAsState().value
-        CloseDrawerSheet(
-            expectedAmountCents = expectedCents,
-            retiros = ConteoSospechoso.retirosDelDia(eventsForReport),
-            efectivoCobradoCents = ConteoSospechoso.efectivoCobradoCents(eventsForReport),
-            cerrando = viewModel.cerrandoCaja.collectAsState().value,
-            preferencias = preferenciasDelCierre,
-            actividadDeOtrosAparatos = androidx.compose.runtime.produceState(emptyList<String>()) {
-                value = viewModel.actividadDeOtrosAparatos()
-            }.value,
-            onConfirm = { actualCents, note, fondoCents ->
-                scope.launch {
-                    // 🔴 El corte se arma con lo que quedó DESPUÉS de que el servidor contestó, no
-                    // con una foto tomada antes de cerrar: si lo aceptó, ya trae los movimientos que
-                    // sólo él conocía y su diferencia. Sólo se enseña si el cierre se registró.
-                    val corte = viewModel.closeSession(actualCents, note, fondoCents)
-                    // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
-                    if (corte != null) showCloseSheet = false
-                    if (corte != null && !corte.yaLaHabiaCerradoOtroAparato) {
-                        reportId = corte.sessionId
-                        reportCuenta = corte.cuenta
-                        reportPuedeRetirar = viewModel.puedeRetirarAhora()
-                        showDailyReport = true
-                    }
-                }
-            },
-            onDismiss = { showCloseSheet = false },
-        )
-    }
 }
 
 // MARK: - Section Row
@@ -789,6 +763,7 @@ private fun CurrentDrawerContent(
 
     val partialSession = session
     if (showPartialReport && partialSession != null) {
+        SinPonerseAlDia(viewModel)
         // hz:nube0000:na12fc7f: sólo el desglose de ESTE parcial; mientras no llega, «Consultando…».
         val corteParcial = llaveDelCorte(partialSession)
         val desgloses by viewModel.desgloses.collectAsState()
@@ -798,12 +773,13 @@ private fun CurrentDrawerContent(
             // El corte parcial también pregunta al servidor: sin eso enseña el esperado sin el
             // reembolso o la venta de la terminal que sólo él conoce.
             viewModel.alEntrar()
-            viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
+            viewModel.cargarParcial(partialSession)
         }
+        val categorias by viewModel.categorias.collectAsState()
         // D68 #13: lo mismo en el corte parcial.
         val enLineaDelParcial by viewModel.enLinea.collectAsState()
         LaunchedEffect(partialSession.id, enLineaDelParcial) {
-            if (enLineaDelParcial) viewModel.recargarDesgloseSiFalta(corteParcial, partialSession.openedAt, null, partialSession.id)
+            if (enLineaDelParcial) viewModel.recargarParcialSiFalta(partialSession)
         }
         DailyReportView(
             session = partialSession,
@@ -814,10 +790,10 @@ private fun CurrentDrawerContent(
             isPartial = true,
             showExpected = viewModel.puedeVerEsperado,
             isPrinting = isPrintingCorte,
-            onRetryBreakdown = {
-                viewModel.loadTenderBreakdown(corteParcial, partialSession.openedAt, null, partialSession.id)
-            },
+            onRetryBreakdown = { viewModel.cargarParcial(partialSession) },
             sinConfirmar = !confirmado,
+            ventasPorCategoria = categorias[corteParcial] ?: VentasPorCategoria.Consultando,
+            onRetryCategorias = { viewModel.cargarParcial(partialSession) },
             onPrint = { viewModel.printPartialCorte(partialSession, events) },
             onDismiss = { showPartialReport = false },
         )
@@ -1271,6 +1247,13 @@ private fun SummaryCard(
 
 // MARK: - Event Row
 
+/**
+ * hz:a41e2e94:D38: en los movimientos, lo que la cajera saca con el botón es un «Retiro»; lo que escribe el SERVIDOR al reembolsar en
+ * efectivo llega también como salida, con la nota «Reembolso: …» ([CorteTicketBuilder.PREFIJO_REEMBOLSO]), y no es un retiro.
+ */
+internal fun nombreDeLaSalida(note: String?): String =
+    if (note?.startsWith(CorteTicketBuilder.PREFIJO_REEMBOLSO) == true) "Reembolso en efectivo" else "Retiro de efectivo"
+
 @Composable
 private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? = null, reimprimiendo: Boolean = false) {
     val timeText = remember(event.createdAt) {
@@ -1282,7 +1265,7 @@ private fun EventRow(event: CashDrawerEventEntity, onReimprimir: (() -> Unit)? =
     val (label, color, sign) = when (event.type) {
         CashDrawerEventType.CASH_SALE.name -> Triple("Venta en efectivo", Success, "+")
         CashDrawerEventType.PAY_IN.name -> Triple("Entrada de efectivo", Success, "+")
-        CashDrawerEventType.PAY_OUT.name -> Triple("Retiro de efectivo", Error, "-")
+        CashDrawerEventType.PAY_OUT.name -> Triple(nombreDeLaSalida(event.note), Error, "-")
         CashDrawerEventType.CLOSE.name -> Triple("Cierre de caja", MaterialTheme.colorScheme.onSurface, "")
         CashDrawerEventType.PAY_IN_NO_REGISTRADA.name -> Triple("Entrada no registrada", MaterialTheme.colorScheme.onSurfaceVariant, "")
         CashDrawerEventType.PAY_OUT_NO_REGISTRADO.name -> Triple("Retiro no registrado", MaterialTheme.colorScheme.onSurfaceVariant, "")

@@ -265,6 +265,9 @@ data class AddOrderItemRequest(
     val productId: String? = null,
     val promotionRef: com.avoqado.pos.payment.data.model.PromotionRefRequest? = null,
     val quantity: Int,
+    /** hz:a9657299:D1: los kilos de una pieza por peso (con `quantity = 1`). Null = la llave NO viaja, como en [modifierNotes]. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val weightQuantity: Double? = null,
     val notes: String? = null,
     /** Modifier ids picked with the normal product detail panel. */
     val modifierIds: List<String>? = null,
@@ -290,6 +293,17 @@ data class AddOrderItemRequest(
      * deduplica la ronda por `(orderId, externalId)` y arma UNA comanda con folio `round:<roundKey>`.
      */
     val externalId: String? = null,
+    /**
+     * «Se cobra el precio que vio el cliente» (hz:nube0000:na04be1d): lo que mostró la tableta en un renglón del CATÁLOGO (el producto
+     * y cada extra, `{ modifierId: centavos }`) y la hora de ese catálogo. El SERVIDOR cobra el más bajo entre eso y lo de hoy. Null =
+     * no viaja (importe libre, combo, renglón viejo): igual que [modifierNotes], tampoco por Retrofit.
+     */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedUnitPrice: Int? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val displayedModifierPrices: Map<String, Int>? = null,
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val catalogAt: String? = null,
 )
 
 @Serializable
@@ -299,7 +313,18 @@ data class AddItemsRequest(val items: List<AddOrderItemRequest>, val version: In
 data class AddItemsResponse(val success: Boolean = true, val data: UpdatedOrder? = null)
 
 @Serializable
-data class UpdatedOrder(val id: String, val version: Int = 1, val total: Double? = null)
+data class UpdatedOrder(
+    val id: String,
+    val version: Int = 1,
+    val total: Double? = null,
+    /** Lo que el SERVIDOR cobró distinto de lo que mostró la tableta. Vacía = todo al precio mostrado (o un servidor viejo). */
+    val priceChanges: List<com.avoqado.pos.pos.data.model.CambioDePrecio> = emptyList(),
+    val items: List<RenglonGuardado> = emptyList(),
+)
+
+/** Lo que dice de cocina un renglón ya guardado. Sin [sentToKitchenAt], en la cuenta de una cita: sale en la pantalla al cobrar. */
+@Serializable
+data class RenglonGuardado(val externalId: String? = null, val sentToKitchenAt: String? = null)
 
 /** POST /mobile/venues/:id/orders/:orderId/pay body (existing endpoint). */
 @Serializable
@@ -375,12 +400,16 @@ data class SplitOrderRequest(val itemIds: List<String>)
 data class ApplyOrderCouponRequest(val couponCode: String)
 
 /** POST .../orders/:orderId/discounts body. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
 data class ApplyOrderDiscountRequest(
     val discountId: String,
     /** f998c8: el motivo (y comentario) que eligió la caja con «Pedir motivo» prendido. Opcionales: el SERVIDOR nunca rechaza sin él. */
     val reason: String? = null,
     val reasonComment: String? = null,
+    /** hz:a3cf9914:D23: la llave del toque, la misma con que la cola lo reenvía. Null (aparato sin UUID) = no viaja. */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val httpOperation: HttpOperationToken? = null,
 )
 
 /**
@@ -409,8 +438,14 @@ enum class DesenlaceDelManual { APLICADO, GUARDADO_SIN_RED }
 data class CompItemRequest(val reason: String)
 
 /** POST .../orders/:orderId/items/:itemId/void — «Anular producto» (Flautas, 20-nov). La respuesta trae la versión nueva. */
+@OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
 @Serializable
-data class VoidItemRequest(val reason: String)
+data class VoidItemRequest(
+    val reason: String,
+    /** hz:97e5caff:D4: la cuenta de una cita sólo lo acepta si sigue en la versión que vio la CAJERA. Null = no viaja (Mesas, como hoy). */
+    @kotlinx.serialization.EncodeDefault(kotlinx.serialization.EncodeDefault.Mode.NEVER)
+    val expectedVersion: Int? = null,
+)
 
 @Serializable
 data class VoidItemResponse(val success: Boolean = true, val data: UpdatedOrder? = null)
@@ -510,6 +545,9 @@ data class OrderDetail(
     /** D39: «Pagar después» elegido a propósito (`Order.payLater`, aditivo del SERVIDOR); null = no se sabe (servidor viejo). */
     val payLater: Boolean? = null,
     val source: String? = null,
+    /** hz:nube0000:na59c6c6, aditivo: ¿el POS le puede agregar productos? Sólo la cuenta abierta que nació al llegar una cita, sin mesa. Lo decide
+     *  el SERVIDOR; null = uno viejo: no se ofrece. */
+    val aceptaProductos: Boolean? = null,
     /** hz:a5bfa5e4:D6: el `externalId` de la cuenta (`giftpay:<llave>` si nació de un cobro con saldo); es la base del folio de su
      *  comanda. Aditivo: un SERVIDOR viejo no lo manda (null). */
     val externalId: String? = null,

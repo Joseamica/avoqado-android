@@ -11,6 +11,8 @@ import io.mockk.*
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.*
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -28,7 +30,9 @@ class PreparationDeliveryServiceTest {
         val acks: MutableSharedFlow<com.avoqado.pos.core.data.sync.SyncAck> = MutableSharedFlow(extraBufferCapacity = 8),
         val transport: TransporteLan? = null, val storageVenue: (String) -> Unit = {},
         /** D16 (Codex r3 #3): se llama DESPUÉS de cada lectura del estado de la cola, con su número; sirve para intercalar un ACK. */
-        val afterStatusRead: Array<((Int) -> Unit)?> = arrayOf(null)) {
+        val afterStatusRead: Array<((Int) -> Unit)?> = arrayOf(null),
+        /** hz:nube0000:na45839e: la cola y los avisos de papel que recibió. */
+        val outbox: com.avoqado.pos.core.data.sync.SyncOutbox, val marcas: List<JsonObject>) {
         fun job(): PreparationDeliveryJob = PreparationPeerProtocol.json.decodeFromString(records.getValue("preparation:v1:delivery:a").json)
     }
     private fun fixture(scope: kotlinx.coroutines.CoroutineScope, paperState: String = "QUEUED", phase: String = "PENDING", urgent: Boolean = false, urgencyPeer: Boolean = false,
@@ -95,10 +99,12 @@ class PreparationDeliveryServiceTest {
         var online = connected
         val monitor = mockk<com.avoqado.pos.core.util.ConnectivityMonitor>().also { every { it.isFullyConnected } answers { online } }
         val acks = MutableSharedFlow<com.avoqado.pos.core.data.sync.SyncAck>(extraBufferCapacity = 8)
+        val marcas = mutableListOf<JsonObject>()
         val outbox = mockk<com.avoqado.pos.core.data.sync.SyncOutbox>().also { every { it.acks } returns acks }
+        coEvery { outbox.enqueue("v1", "KDS_TICKET_MARK", capture(marcas), any(), false) } returns "m"
         fun build() = PreparationDeliveryService(db, storage, transport, printer, configRepo, client, roles, screens, monitor, outbox).also { it.useScopeForTest(scope) }
         return Fixture(build(), printer, client, records, origins, { venue = it }, { allowed = it }, cache, { online = it }, ::build, acks, transport,
-            afterStatusRead = afterStatusRead)
+            afterStatusRead = afterStatusRead, outbox = outbox, marcas = marcas)
     }
 
 
@@ -331,7 +337,223 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+    @Test fun `D2 sin en que imprimir la liberacion queda por revisar hasta que su pantalla la ensena`() = runTest {
+        val f = fixture(backgroundScope, screensFromServer = setOf("s"), connected = false); withoutPrinter(f)
+        try {
+            f.contesta { null } // apagada
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.paperPage("v1").items.single().message)
+            // Se prendió y la recibió, pero la comanda de ese producto todavía va en camino (o su versión de la app la tiró): no la enseña.
+            f.contesta { it.recibido() }
+            f.service.pass("v1")
+            assertEquals("FAILED", f.job().paperState)
+            f.contesta { it.recibido(ensena = listOf("s")) }
+            f.service.pass("v1")
+            assertEquals("DONE", f.job().paperState); assertNull(f.job().message)
+            assertNull(f.service.notice.value); assertTrue(f.service.paperPage("v1").items.isEmpty())
+            coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
+        } finally { f.service.stop() }
+    }
+    /**
+     * Codex código r1 #5: un producto que va a la barra (sólo pantalla, «s») y a la parrilla (sólo impresora, «p») se libera de un toque:
+     * una tarea con DOS avisos y dos hojas. La de la parrilla sale en su impresora; la barra no tiene en qué imprimir.
+     */
+    private val dosEstaciones = PrintConfig(stations = config.stations + StationInfo("p", "Parrilla", printerId = "p1"))
+    private fun enDosEstaciones(f: Fixture) {
+        f.libera(row, row.copy(id = "local:y", sourceKey = "round:r:p", stationId = "p"), en = dosEstaciones)
+        coEvery { f.printer.reintentar(any(), any(), any()) } coAnswers {
+            EstadoDeComanda.NoSalio(listOf("Cocina"), ReintentoDeComanda.CAUSA_SIN_IMPRESORA, "24")
+                .also { it.saltados = firstArg<TrabajoPendiente>().planes.filter { plan -> plan.stationId == "s" } }
+        }
+    }
+    private fun Fixture.libera(vararg renglones: PreparationLine, en: PrintConfig = config, accion: PreparationAction = PreparationAction.RELEASE) {
+        val tarea = preparationDeliveryJob("v1", "original-waiter", "d1", "a", renglones.toList(), accion, 1, null, null, en)
+        records["preparation:v1:delivery:a"] = CachedPayloadEntity("preparation:v1:delivery:a", "v1", json.encodeToString(PreparationDeliveryJob.serializer(), tarea), 100)
+        for (r in renglones) records["preparation:v1:${r.stableKey}"] = CachedPayloadEntity("preparation:v1:${r.stableKey}", "v1", json.encodeToString(
+            PreparationLocalLine.serializer(), PreparationLocalLine(r, listOf(PreparationEffect("a", 0, accion, 1)))), 100)
+    }
+    private fun Fixture.contesta(ack: (PreparationPeerProgress) -> PreparationPeerAck?) = coEvery { client.enviar(any(), any(), any()) } coAnswers {
+        ack(json.decodeFromString<PreparationPeerProgress>(secondArg()))?.let { json.encodeToString(PreparationPeerAck.serializer(), it) }
+    }
+    private fun PreparationPeerProgress.recibido(ensena: List<String> = emptyList()) =
+        PreparationPeerAck(version = version, status = "ok", deliveryId = deliveryId, phase = phase, displayStations = ensena)
+    @Test fun `D2 al volver internet se quita aunque la cocina la haya terminado antes de que se le volviera a mandar`() {
+        // La pantalla contesta «recibida» y ya no la enseña.
+        for (esPantalla in listOf(true, false)) runTest {
+            val f = fixture(backgroundScope, screensFromServer = if (esPantalla) setOf("s") else emptySet(), connected = false, stations = dosEstaciones)
+            enDosEstaciones(f)
+            try {
+                f.service.start("v1"); f.service.pass("v1")
+                assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
+                acked(f); f.service.pass("v1")
+                assertEquals("sólo si el SERVIDOR dice que esa estación es pantalla", if (esPantalla) "DONE" else "FAILED", f.job().paperState)
+                assertEquals(esPantalla, f.service.notice.value == null); assertEquals(esPantalla, f.service.paperPage("v1").items.isEmpty())
+                coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
+            } finally { f.service.stop() }
+        }
+    }
+    @Test fun `D2 el aviso se quita cuando la pantalla ensena lo suyo aunque el producto vaya tambien a una impresora`() = runTest {
+        val f = fixture(backgroundScope, screensFromServer = setOf("s"), connected = false, stations = dosEstaciones); enDosEstaciones(f)
+        try {
+            f.contesta { null } // apagada
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
+            assertEquals("«Reimprimir» no repite la hoja de la parrilla, que sí salió", listOf("s"), f.job().paper!!.planes.map { it.stationId })
+            // Se prendió: enseña lo de la barra; lo de la parrilla sólo lo recibe (esa estación no tiene pantalla).
+            f.contesta { it.recibido(ensena = listOf("s").filter { s -> s == it.items.first().stationId }) }
+            f.service.pass("v1")
+            assertEquals("DONE", f.job().paperState); assertNull(f.job().message)
+            assertNull(f.service.notice.value); assertTrue(f.service.paperPage("v1").items.isEmpty())
+            coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
+        } finally { f.service.stop() }
+    }
+    @Test fun `D2 con internet lo de la pantalla espera el si y no avisa aunque la otra hoja haya salido`() = runTest {
+        val f = fixture(backgroundScope, screensFromServer = setOf("s"), stations = dosEstaciones); enDosEstaciones(f)
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) } // la parrilla no espera a nadie
+            assertEquals("QUEUED", f.job().paperState); assertNull(f.job().message); assertNull(f.service.notice.value)
+            assertTrue("la despierta el «sí» del SERVIDOR", f.service.estaEnEspera("a"))
+            acked(f); f.service.pass("v1")
+            assertEquals("DONE", f.job().paperState); assertNull(f.service.notice.value); assertTrue(f.service.paperPage("v1").items.isEmpty())
+            coVerify(exactly = 1) { f.printer.reintentar(match { it.planes.any { plan -> plan.stationId == "p" } }, any(), any()) }
+        } finally { f.service.stop() }
+    }
+    @Test fun `D2 una liberacion rechazada deja de esperar a su pantalla y dice el rechazo`() = runTest {
+        val f = fixture(backgroundScope, screensFromServer = setOf("s"), connected = false); withoutPrinter(f)
+        try {
+            f.contesta { null }
+            f.service.start("v1"); f.service.pass("v1")
+            f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_REJECTED, message = "Otro aparato cambió el producto")
+            f.contesta { it.recibido(ensena = listOf("s")) }
+            f.service.pass("v1"); f.service.pass("v1")
+            assertEquals("FAILED", f.job().paperState)
+            assertTrue(f.job().message!!, f.job().message!!.contains("no fue aceptada"))
+        } finally { f.service.stop() }
+    }
+
+    // MARK: - hz:74e85c6b:D2 (Codex código r1 #2): el aparato que recibió un avance y cuya respuesta se perdió
+
+    @Test fun `D2 un aviso sin respuesta no se da por terminado hasta decirle a ese aparato como acabo`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        val llegan = mutableListOf<String>(); val pantalla = f.transport!!.peers.value
+        try {
+            f.contesta { llegan += it.phase; null } // lo guardó y su «recibido» no volvió
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals(setOf("ACTION"), llegan.toSet())
+            // Se apaga, y el SERVIDOR rechaza el avance.
+            every { f.transport.peers } returns MutableStateFlow(emptyList())
+            f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_REJECTED, message = "Otro aparato cambió el producto")
+            f.service.pass("v1")
+            assertFalse("falta decírselo a esa pantalla", f.job().done)
+            every { f.transport.peers } returns MutableStateFlow(pantalla)
+            f.contesta { llegan += it.phase; it.recibido() }
+            f.service.pass("v1")
+            assertEquals("REJECTED", llegan.last()); assertTrue(f.job().done)
+        } finally { f.service.stop() }
+    }
+    // Codex código r2 #4: lo pudo guardar horas después de que se hizo. Si lo rechazaron se le espera lo que vive su recibo; si se confirmó, o si
+    // lo primero que se le mandó ya fue el rechazo, no hay nada que corregirle (y las tareas no se juntan por un aparato que ya se fue).
+    @Test fun `D2 al que no contesto se le espera 7 dias, solo si guardo algo que rechazaron`() = runTest {
+        data class Caso(val horas: Long, val loRecibioAntes: Boolean, val acabo: String, val termina: Boolean)
+        for (c in listOf(Caso(13, true, "REJECTED", false), Caso(8 * 24, true, "REJECTED", true), Caso(13, true, "ACKED", true), Caso(1, false, "REJECTED", true))) {
+            val f = fixture(backgroundScope, paperState = "NONE", ageMs = c.horas * 60 * 60 * 1_000)
+            fun acaba() { f.origins["a"] = f.origins.getValue("a").copy(status = c.acabo) }
+            try {
+                f.contesta { null }
+                if (!c.loRecibioAntes) acaba()
+                f.service.start("v1"); f.service.pass("v1")
+                every { f.transport!!.peers } returns MutableStateFlow(emptyList())
+                acaba(); f.service.pass("v1")
+                assertEquals("$c", c.termina, f.job().done)
+            } finally { f.service.stop() }
+        }
+    }
+    // Codex código r2 #2: la tarea ya vio que lo rechazaron y después su intent se limpió; lo que falta es decírselo a la pantalla que guardó el avance.
+    @Test fun `D2 un rechazo que la tarea ya vio se dice aunque su intent ya no este`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        val llegan = mutableListOf<String>(); val pantalla = f.transport!!.peers.value
+        try {
+            f.contesta { llegan += it.phase; null }
+            f.service.start("v1"); f.service.pass("v1")
+            every { f.transport.peers } returns MutableStateFlow(emptyList())
+            f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_REJECTED, message = "Otro aparato cambió el producto")
+            f.service.pass("v1")
+            val aviso = f.job().message
+            f.origins.remove("a")
+            f.service.pass("v1")
+            assertFalse(f.job().done); assertEquals(aviso, f.job().message)
+            every { f.transport.peers } returns MutableStateFlow(pantalla)
+            f.contesta { llegan += it.phase; it.recibido() }
+            f.service.pass("v1")
+            assertEquals("REJECTED", llegan.last()); assertTrue(f.job().done)
+        } finally { f.service.stop() }
+    }
+    // Codex código r3 #6: esa tableta contestó «recibido» y el negocio la retiró. A los 7 días nadie guarda ya ese recibo: ni se le espera, ni se le
+    // ofrece un avance viejo a la que llegue después.
+    @Test fun `D2 a los 7 dias una entrega termina aunque quien la recibio ya no exista, y no se le manda a un aparato nuevo`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        val llegan = mutableListOf<String>(); val pantalla = f.transport!!.peers.value.single()
+        fun hay(vararg aparatos: LanPeer) = every { f.transport.peers } returns MutableStateFlow(aparatos.toList())
+        fun deHace(dias: Long, papel: String = "NONE") {
+            val key = "preparation:v1:delivery:a"
+            f.records[key] = f.records.getValue(key).copy(json = json.encodeToString(PreparationDeliveryJob.serializer(),
+                f.job().copy(createdAtMillis = System.currentTimeMillis() - dias * 24 * 60 * 60 * 1_000, paperState = papel)))
+        }
+        try {
+            f.contesta { llegan += it.phase; it.recibido() }
+            f.service.start("v1"); f.service.pass("v1")
+            hay(); f.origins["a"] = f.origins.getValue("a").copy(status = SyncIntentEntity.STATUS_ACKED)
+            f.service.pass("v1")
+            assertEquals(listOf("ACTION"), llegan); assertFalse("todavía se le espera", f.job().done)
+            deHace(6); f.service.pass("v1")
+            assertFalse("a los 6 días también", f.job().done)
+
+            f.origins.remove("a") // la limpieza de la cola
+            hay(pantalla.copy(deviceId = "nueva"))
+            deHace(7, papel = "FAILED"); f.service.pass("v1")
+            assertFalse("su hoja se sigue debiendo", f.job().done)
+            deHace(7); f.service.pass("v1")
+            assertEquals(listOf("ACTION"), llegan); assertTrue(f.job().done); assertNull(f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+    // El negocio cierra una semana: al volver, la limpieza de la cola ya se llevó el intent. Con el «sí» ya visto no hay nada que revisar.
+    @Test fun `D2 un avance confirmado cuyo intent ya se limpio termina solo y no avisa en cada apertura`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        try {
+            f.contesta { null }
+            f.service.start("v1"); f.service.pass("v1") // se le mandó y no contestó
+            every { f.transport!!.peers } returns MutableStateFlow(emptyList())
+            val key = "preparation:v1:delivery:a"
+            f.records[key] = f.records.getValue(key).copy(json = json.encodeToString(PreparationDeliveryJob.serializer(), f.job().copy(phase = "ACKED")))
+            f.origins.remove("a")
+            f.service.pass("v1")
+            assertTrue(f.job().done); assertNull(f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+    // Codex dirección (22-dic): que falte el intent no prueba un rechazo (uno confirmado también se limpia): no se le avisa a nadie.
+    @Test fun `D2 si el intent ya no esta y nadie vio su final no se inventa un rechazo`() = runTest {
+        val f = fixture(backgroundScope, paperState = "NONE")
+        val llegan = mutableListOf<String>()
+        f.contesta { llegan += it.phase; it.recibido() }
+        f.origins.remove("a")
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertTrue(llegan.toString(), llegan.isEmpty()); assertFalse(f.job().done)
+        } finally { f.service.stop() }
+    }
+    @Test fun `D2 un envio por revisar cuyo intent ya no esta se puede dar por visto, y no reimprimir`() = runTest {
+        val f = fixture(backgroundScope, paperState = "UNCERTAIN", phase = "REJECTED")
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            f.origins.remove("a")
+            assertTrue(runCatching { f.service.resolvePaper("v1", "a", reprint = true) }.isFailure)
+            f.service.resolvePaper("v1", "a", reprint = false)
+            assertEquals("CONFIRMED", f.job().paperState)
         } finally { f.service.stop() }
     }
     @Test fun `D16 si el envio falla a media espera decide en la siguiente pasada`() = runTest {
@@ -341,7 +563,7 @@ class PreparationDeliveryServiceTest {
             assertEquals("QUEUED", f.job().paperState)
             f.setConnected(false); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 pasado el tope avisa aunque el servidor no haya contestado`() = runTest {
@@ -350,7 +572,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 el tope tambien se cuenta con el reloj monotonico`() = runTest {
@@ -363,7 +585,7 @@ class PreparationDeliveryServiceTest {
             now = (PreparationDeliveryService.TOPE_DE_LA_ESPERA_MS + 1_000) * 1_000_000
             f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 un rechazo a media espera sale como rechazo y no imprime`() = runTest {
@@ -402,7 +624,7 @@ class PreparationDeliveryServiceTest {
         try {
             f.service.start("v1"); f.service.pass("v1")
             assertEquals("FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, f.service.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 reimprimir no espera ni calla`() = runTest {
@@ -431,7 +653,7 @@ class PreparationDeliveryServiceTest {
         try {
             again.start("v1"); again.pass("v1")
             assertEquals("nunca se queda callada para siempre", "FAILED", f.job().paperState)
-            assertEquals(ReintentoDeComanda.CAUSA_SIN_IMPRESORA, again.notice.value)
+            assertEquals(ReintentoDeComanda.CAUSA_SU_PANTALLA, again.notice.value)
         } finally { again.stop() }
     }
     @Test fun `D16 tras el si la copia local refrescada del servidor no manda la liberacion a revisar`() = runTest {
@@ -727,12 +949,45 @@ class PreparationDeliveryServiceTest {
     }
     @Test fun `D16 un avance por WiFi de un producto que este aparato no tiene cargado se toma como recibido sin aviso`() = runTest {
         val f = fixture(backgroundScope); val receptor = receptorDe(f)
-        f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.receive(any()) } throws ProductoNoCargadoAqui() }
+        f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.receive(any()) } returns 0 }
         try {
             f.service.start("v1"); f.service.pass("v1")
             val deLaPantalla = f.job().commands.first().copy(deviceId = "pantalla")
             assertTrue("recibido: el emisor deja de reenviarlo", receptor.captured(deLaPantalla))
             assertNull(f.service.notice.value)
+            // hz:74e85c6b:D2: tampoco el rechazo de algo que aquí nunca se vio.
+            assertTrue(receptor.captured(deLaPantalla.copy(phase = "REJECTED")))
+            assertNull(f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+    // hz:74e85c6b:D2 (Codex código r1 #1): tener la tarjeta a la vista no es enseñar ESTE avance: pudo quedarse esperando al anterior.
+    @Test fun `D2 la pantalla no contesta que lo ensena mientras el avance no este en el producto`() = runTest {
+        val f = fixture(backgroundScope); val ensena = slot<suspend (PreparationPeerProgress) -> Set<String>>()
+        every { f.transport!!.activarPreparacion(any(), capture(ensena), any()) } just Runs
+        var aplicado = false
+        f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.aplicado(any()) } coAnswers { aplicado } }
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            val avance = f.job().commands.single()
+            f.service.setDisplayedKeys("v1", setOf(row.stableKey))
+            assertEquals(emptySet<String>(), ensena.captured(avance))
+            aplicado = true
+            assertEquals(setOf("s"), ensena.captured(avance))
+            f.service.setDisplayedKeys("v1", emptySet())
+            assertEquals(emptySet<String>(), ensena.captured(avance))
+            // Si la base no deja leer, no se afirma nada.
+            f.service.setDisplayedKeys("v1", setOf(row.stableKey))
+            coEvery { f.service.persistence.aplicado(any()) } throws IllegalStateException("la base no abrió")
+            assertEquals(emptySet<String>(), ensena.captured(avance))
+        } finally { f.service.stop() }
+    }
+    @Test fun `un REJECTED por WiFi que si cambio un producto de aqui avisa`() = runTest {
+        val f = fixture(backgroundScope); val receptor = receptorDe(f)
+        f.service.persistence = mockk<PreparationPeerPersistence>().also { coEvery { it.receive(any()) } returns 1 }
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertTrue(receptor.captured(f.job().commands.first().copy(deviceId = "pantalla", phase = "REJECTED")))
+            assertEquals("Una acción de otro aparato no fue aceptada. Revisa el producto con cocina antes de continuar.", f.service.notice.value)
         } finally { f.service.stop() }
     }
     @Test fun `D16 un avance por WiFi que choca de verdad sigue avisando`() = runTest {
@@ -745,6 +1000,98 @@ class PreparationDeliveryServiceTest {
             val deLaPantalla = f.job().commands.first().copy(deviceId = "pantalla")
             assertFalse(receptor.captured(deLaPantalla))
             assertEquals("Un avance de otro aparato no coincide. Actualiza los productos de cocina.", f.service.notice.value)
+        } finally { f.service.stop() }
+    }
+
+    // MARK: - hz:nube0000:na45839e: la hoja de un tiempo liberado que salió en papel le avisa al SERVIDOR («En papel» en el historial de cocina)
+
+    private fun Fixture.avisos() = marcas.map { m -> listOf("sourceKey", "stationId", "action", "label").joinToString("|") { m.getValue(it).jsonPrimitive.content } }
+    private fun Fixture.imprime(resultado: (TrabajoPendiente) -> EstadoDeComanda) =
+        coEvery { printer.reintentar(any(), any(), any()) } coAnswers { resultado(firstArg()) }
+    private val otraRonda = row.copy(id = "local:q", externalId = "sync:q:0", sourceKey = "round:q:s")
+
+    @Test fun `la hoja de un tiempo liberado avisa que salio en papel, despues de salir y una sola vez`() = runTest {
+        val f = fixture(backgroundScope)
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals(listOf("round:r:s|s|FALLBACK_PRINTED|24"), f.avisos())
+            coVerifyOrder { f.printer.reintentar(any(), any(), any()); f.outbox.enqueue(any(), any(), any(), any(), any()) }
+            f.service.pass("v1"); f.service.pass("v1")
+            assertEquals("otra pasada no repite el aviso", 1, f.marcas.size)
+        } finally { f.service.stop() }
+    }
+    @Test fun `dos rondas en la misma liberacion avisan las dos, y dos productos de una ronda una vez`() = runTest {
+        val f = fixture(backgroundScope)
+        f.libera(row, row.copy(id = "local:z", externalId = "sync:r:1"), otraRonda)
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            assertEquals(listOf("round:r:s|s|FALLBACK_PRINTED|24", "round:q:s|s|FALLBACK_PRINTED|24"), f.avisos())
+        } finally { f.service.stop() }
+    }
+    @Test fun `la hoja de una estacion con impresora propia no avisa, aunque tambien tenga pantalla`() = runTest {
+        val f = fixture(backgroundScope)
+        f.libera(row, row.copy(id = "local:y", sourceKey = "round:r:p", stationId = "p"),
+            en = PrintConfig(stations = config.stations + StationInfo("p", "Parrilla", printerId = "p1", hasKitchenDisplay = true)))
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            coVerify(exactly = 1) { f.printer.reintentar(match { it.planes.map { plan -> plan.stationId } == listOf("s", "p") }, any(), any()) }
+            assertEquals(listOf("round:r:s|s|FALLBACK_PRINTED|24"), f.avisos())
+        } finally { f.service.stop() }
+    }
+    @Test fun `de dos estaciones avisa la que si salio, y la otra hasta que Reimprimir la saca`() {
+        for (trono in listOf(true, false)) runTest {
+            val f = fixture(backgroundScope)
+            f.libera(row, row.copy(id = "local:b", sourceKey = "round:r:b", stationId = "b"),
+                en = PrintConfig(stations = config.stations + StationInfo("b", "Barra", hasKitchenDisplay = true)))
+            f.imprime { enviado ->
+                val barra = enviado.planes.filter { it.stationId == "b" }
+                if (trono) EstadoDeComanda.NoSalio(listOf("Barra"), "Sin papel", "24", enviado.copy(planes = barra))
+                else EstadoDeComanda.NoSalio(listOf("Barra"), ReintentoDeComanda.CAUSA_SIN_IMPRESORA, "24").also { it.saltados = barra }
+            }
+            try {
+                f.service.start("v1"); f.service.pass("v1")
+                assertEquals("FAILED", f.job().paperState)
+                assertEquals("trono=$trono", listOf("round:r:s|s|FALLBACK_PRINTED|24"), f.avisos())
+                f.imprime { EstadoDeComanda.Salio }
+                f.service.resolvePaper("v1", "a", true); f.service.pass("v1")
+                assertEquals("DONE", f.job().paperState)
+                assertEquals("trono=$trono", listOf("round:r:s|s|FALLBACK_PRINTED|24", "round:r:b|b|FALLBACK_PRINTED|24"), f.avisos())
+            } finally { f.service.stop() }
+        }
+    }
+    @Test fun `sin hoja, o sin saber si salio, no hay aviso`() {
+        fun caso(nombre: String, estado: String, prepara: (Fixture) -> Unit) = runTest {
+            val f = fixture(backgroundScope); prepara(f)
+            try {
+                f.service.start("v1"); f.service.pass("v1"); f.service.pass("v1")
+                assertEquals(nombre, estado, f.job().paperState)
+                assertEquals(nombre, emptyList<String>(), f.avisos())
+            } finally { f.service.stop() }
+        }
+        caso("su pantalla la enseñó", "DONE") { f -> f.contesta { it.recibido(ensena = listOf("s")) } }
+        caso("otra caja ya la había liberado", "DONE") { f -> ackedWith(f, true) }
+        caso("la impresora tronó", "FAILED") { f -> f.imprime { EstadoDeComanda.NoSalio(listOf("Cocina"), "Sin papel", "24", it) } }
+        caso("no hay en qué imprimirla", "FAILED") { f -> withoutPrinter(f) }
+        caso("no se sabe si salió", "UNCERTAIN") { f -> f.imprime { EstadoDeComanda.Insistiendo(1, 1, listOf("Cocina"), "24") } }
+    }
+    @Test fun `urgente avisa la ronda de lo retenido, no la de lo que ya se estaba preparando`() = runTest {
+        val f = fixture(backgroundScope)
+        f.libera(row, otraRonda.copy(preparation = PreparationCounts(PENDING = 3)), accion = PreparationAction.URGENT)
+        try {
+            f.service.start("v1"); f.service.pass("v1")
+            coVerify(exactly = 1) { f.printer.reintentar(match { it.planes.single().lines.single().externalId == row.externalId }, any(), any()) }
+            assertEquals(listOf("round:r:s|s|FALLBACK_PRINTED|24"), f.avisos())
+        } finally { f.service.stop() }
+    }
+    @Test fun `un aviso que no se guarda no truena ni repite la hoja`() = runTest {
+        val f = fixture(backgroundScope)
+        var alAvisar = "nadie avisó"
+        coEvery { f.outbox.enqueue(any(), any(), any(), any(), any()) } answers { alAvisar = f.job().paperState; error("disco lleno") }
+        try {
+            f.service.start("v1"); f.service.pass("v1"); f.service.pass("v1")
+            assertEquals("la tarea es la que repetiría la hoja: se guarda antes de avisar", "DONE", alAvisar)
+            assertEquals("DONE", f.job().paperState); assertNull(f.service.notice.value)
+            coVerify(exactly = 1) { f.printer.reintentar(any(), any(), any()) }
         } finally { f.service.stop() }
     }
 }

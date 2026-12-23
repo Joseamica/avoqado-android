@@ -47,7 +47,7 @@ class TableOrderAvisoSinRedTest {
 
     private fun vm(permisos: List<String> = emptyList()): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
-        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(Aplicado.AHORA)
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } returns Result.success(Aplicado.AHORA)
         coEvery { repository.getOrderDetail(any(), any()) } returns Result.failure(IllegalStateException("sin detalle en esta prueba"))
         every { repository.ownership } returns MutableStateFlow(TableServiceRepository.TableOwnership())
         every { syncOutbox.acks } returns MutableSharedFlow()
@@ -89,7 +89,7 @@ class TableOrderAvisoSinRedTest {
         assertEquals(DESCUENTO_CON_APROBACION_SIN_RED_MESA, s.actionMessage.value)
         assertTrue(sinRed(s))
         assertFalse(s.actionIsError.value)
-        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -101,7 +101,7 @@ class TableOrderAvisoSinRedTest {
 
         assertEquals(DESCUENTO_MANUAL_CON_PIN_SIN_RED_MESA, s.actionMessage.value)
         assertTrue(sinRed(s))
-        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any(), any()) }
+        coVerify(exactly = 0) { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) }
     }
 
     @Test
@@ -111,13 +111,13 @@ class TableOrderAvisoSinRedTest {
         advanceUntilIdle()
         sinPermiso.applyDiscount("d-10")
         advanceUntilIdle()
-        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", true, null) }
+        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", true, null, any()) }
 
         val conPermiso = vm(permisos = listOf("discounts:apply"))
         advanceUntilIdle()
         conPermiso.applyDiscount("d-10")
         advanceUntilIdle()
-        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", false, null) }
+        coVerify(exactly = 1) { repository.applyOrderDiscount("venue-1", "o1", "d-10", false, null, any()) }
     }
 
     /** hz:95925cb6:D12: sin red quedan en la cola; la cuenta decía «Descuento aplicado» y «Cobro por servicio aplicado» con palomita. */
@@ -126,7 +126,7 @@ class TableOrderAvisoSinRedTest {
         val s = vm(permisos = listOf("discounts:apply"))
         relecturaSinRed()
         for ((quedo, gris) in listOf(Aplicado.AL_SINCRONIZAR to true, Aplicado.AHORA to false)) {
-            coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } returns Result.success(quedo)
+            coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } returns Result.success(quedo)
             coEvery { repository.applyServiceCharge(any(), any(), any()) } returns Result.success(quedo)
             for ((hecho, accion) in listOf<Pair<String, () -> Unit>>(
                 "Descuento aplicado" to { s.applyDiscount("d-10") },
@@ -297,7 +297,7 @@ class TableOrderAvisoSinRedTest {
         every { repository.esFalloDeRed(any()) } returns true
         val s = vm()
         // Después de vm(): vm() deja el descuento en éxito.
-        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any()) } answers { Result.failure(marcada()) }
+        coEvery { repository.applyOrderDiscount(any(), any(), any(), any(), any(), any()) } answers { Result.failure(marcada()) }
         relecturaSinRed()
         advanceUntilIdle()
         s.applyDiscount("d-10")
@@ -305,5 +305,11 @@ class TableOrderAvisoSinRedTest {
 
         assertEquals(DESCUENTO_MANUAL_SIN_RESPUESTA, s.actionMessage.value)
         assertFalse(s.actionIsError.value)
+        // D14 (Codex r1 #2): con tope, la cortesía sale en «Aplicados» y los productos conservan su precio. Es el texto que citan las guías.
+        assertEquals(
+            "Sin conexión: no supimos si el descuento se aplicó. Al volver la red revisa «Aplicados» y los productos " +
+                "(una cortesía de toda la cuenta los deja en \$0.00) antes de darlo otra vez.",
+            DESCUENTO_MANUAL_SIN_RESPUESTA,
+        )
     }
 }

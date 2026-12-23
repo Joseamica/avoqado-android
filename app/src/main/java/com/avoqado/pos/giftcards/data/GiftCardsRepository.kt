@@ -110,7 +110,7 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
         return result
     }
 
-    suspend fun vender(venueId: String, cuerpo: String): Respuesta<VentaDeTarjetas> = pedir(venueId, cuerpo, listOf("gift-cards", "orders"), parsear = GiftCardsApi::parsearVenta)
+    suspend fun vender(venueId: String, cuerpo: String, sello: Long? = null): Respuesta<VentaDeTarjetas> = pedir(venueId, cuerpo, listOf("gift-cards", "orders"), sello = sello, parsear = GiftCardsApi::parsearVenta)
     suspend fun consultar(venueId: String, prueba: PruebaDeTarjeta): Respuesta<ConsultaDeSaldo> = pedir(venueId, GiftCardsApi.cuerpoDeConsulta(prueba), listOf("gift-cards", "lookup"), parsear = GiftCardsApi::parsearConsulta)
     suspend fun cobrar(venueId: String, orderId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("orders", orderId, "pay-gift-card"), parsear = GiftCardsApi::parsearCobro)
     suspend fun cobrarNuevaCuenta(venueId: String, cuerpo: String): Respuesta<CobroConSaldo> = pedir(venueId, cuerpo, listOf("gift-cards", "pay-new-order"), parsear = GiftCardsApi::parsearCobro)
@@ -135,30 +135,39 @@ class GiftCardsRepository @Inject constructor(private val client: OkHttpClient, 
     suspend fun revelar(venueId: String, giftCardId: String, operationKey: String, motivo: String, deGerente: Boolean): Respuesta<CodigoRevelado> = pedir(venueId, buildJsonObject {
         put("operationKey", operationKey); put("motivo", motivo)
     }.toString(), listOf("gift-cards", giftCardId, if (deGerente) "reveal-manager" else "reveal"), gerente = deGerente, parsear = GiftCardsApi::parsearRevelado)
-    suspend fun revelarCuenta(venueId: String, orderId: String, operationKey: String): Respuesta<List<CodigoRevelado>> = pedir(venueId, operacion(operationKey), listOf("gift-cards", "orders", orderId, "reveal")) {
+    suspend fun revelarCuenta(venueId: String, orderId: String, operationKey: String, autorizacion: String? = null): Respuesta<List<CodigoRevelado>> = pedir(venueId, operacion(operationKey, autorizacion), listOf("gift-cards", "orders", orderId, "reveal")) {
         GiftCardsApi.json.parseToJsonElement(it).jsonObject.getValue("tarjetas").jsonArray.map { card -> GiftCardsApi.parsearRevelado(card.toString()) }
     }
     suspend fun pedirCodigo(venueId: String, telefonoE164: String): Respuesta<Unit> = pedir(venueId, buildJsonObject { put("phone", telefonoE164) }.toString(), listOf("gift-cards", "phone", "request")) { confirmar(it, "enviado") }
     suspend fun verificarCodigo(venueId: String, telefonoE164: String, codigo: String): Respuesta<VerificacionPorTelefono> = pedir(venueId, buildJsonObject {
         put("phone", telefonoE164); put("code", codigo)
     }.toString(), listOf("gift-cards", "phone", "verify"), parsear = GiftCardsApi::parsearTelefono)
-    suspend fun cancelarVenta(venueId: String, orderId: String, operationKey: String): Respuesta<List<String>> = pedir(venueId, operacion(operationKey), listOf("gift-cards", "orders", orderId, "cancel-sale"), gerente = true) {
+    // Permisos 4e-3 (hz:1c2e2347:D7): sin token, idénticas a hoy (el 403 abre el teclado de `ForbiddenInterceptor`). Con él, el error
+    // se queda en la pantalla y la petición va sellada, por el mismo cliente de gerente.
+    suspend fun cancelarVenta(venueId: String, orderId: String, operationKey: String, autorizacion: String? = null,
+        sello: Long? = null): Respuesta<List<String>> = pedir(venueId, operacion(operationKey, autorizacion),
+        listOf("gift-cards", "orders", orderId, "cancel-sale"), gerente = true, sello = sello, errorLocal = autorizacion != null) {
         GiftCardsApi.json.parseToJsonElement(it).jsonObject.getValue("giftCardIds").jsonArray.map { id -> id.jsonPrimitive.content }
     }
-    suspend fun liberarCancelacion(venueId: String, orderId: String, operationKey: String): Respuesta<Unit> = pedir(venueId, buildJsonObject {
+    suspend fun liberarCancelacion(venueId: String, orderId: String, operationKey: String, cancelacionDesde: String? = null,
+        autorizacion: String? = null, sello: Long? = null): Respuesta<Unit> = pedir(venueId, buildJsonObject {
         put("operationKey", operationKey); put("confirmacionNoDevuelto", true)
-    }.toString(), listOf("gift-cards", "orders", orderId, "release-cancel"), gerente = true) { confirmar(it, "released") }
+        cancelacionDesde?.let { put("cancelacionDesde", it) }; autorizacion?.let { put("autorizacion", it) }
+    }.toString(), listOf("gift-cards", "orders", orderId, "release-cancel"), gerente = true, sello = sello,
+        errorLocal = autorizacion != null) { confirmar(it, "released") }
 
-    private fun operacion(llave: String) = buildJsonObject { put("operationKey", llave) }.toString()
+    private fun operacion(llave: String, autorizacion: String? = null) = buildJsonObject {
+        put("operationKey", llave); autorizacion?.let { put("autorizacion", it) }
+    }.toString()
     private fun confirmar(body: String, campo: String) { check(GiftCardsApi.json.parseToJsonElement(body).jsonObject.getValue(campo).jsonPrimitive.boolean) }
     private fun url(venueId: String, ruta: List<String>): HttpUrl {
         val base = if (BuildConfig.DEBUG) System.getProperty("avoqado.test.baseUrl") ?: ApiConstants.BASE_URL else ApiConstants.BASE_URL
         return base.trimEnd('/').toHttpUrl().newBuilder().addPathSegment("mobile").addPathSegment("venues").addPathSegment(venueId).apply { ruta.forEach { segmento -> addPathSegment(segmento) } }.build()
     }
     private suspend fun <T> pedir(venueId: String, cuerpo: String?, ruta: List<String>, gerente: Boolean = false, sello: Long? = null,
-        parsear: (String) -> T): Respuesta<T> {
+        errorLocal: Boolean = !gerente, parsear: (String) -> T): Respuesta<T> {
         val request = Request.Builder().url(url(venueId, ruta)).apply {
-            if (!gerente) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
+            if (errorLocal) header(ForbiddenInterceptor.LOCAL_ERROR_HEADER, "1")
             if (cuerpo != null) post(cuerpo.toRequestBody(tipoJson))
         }.conSello(sello).build()
         val result = try { (if (gerente) clienteDeGerente else clienteDeCaja).newCall(request).respuesta() }

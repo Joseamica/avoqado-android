@@ -314,7 +314,7 @@ sealed class PrinterException(message: String) : Exception(message) {
 
 data class ReceiptData(
     val orderNumber: String,
-    val orderType: String, // "En tienda", "Para llevar", etc.
+    val orderType: String, // "En el local", "Para llevar", etc.
     val items: List<ReceiptItem>,
     val subtotal: Int, // cents
     val taxAmount: Int, // cents

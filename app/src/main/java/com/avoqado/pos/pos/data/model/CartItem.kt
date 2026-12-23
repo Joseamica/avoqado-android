@@ -21,6 +21,10 @@ sealed class CartItemType {
     @Serializable data class CreditPack(val packId: String, val saleProof: String? = null) : CartItemType()
 }
 
+/** Las piezas de un renglón de vale. [centavosPorPieza], con sus extras; null = sólo se quita entero (por peso o con descuento). */
+@Serializable
+data class PiezasDelVale(val vivas: Int, val emitidas: Int, val centavosPorPieza: Int?)
+
 @Serializable
 data class CartItem(
     val id: String = UUID.randomUUID().toString(),
@@ -35,8 +39,10 @@ data class CartItem(
     /** Snapshot line from an area ticket. These rows are server-priced and immutable in caja. */
     val areaTicketId: String? = null,
     val areaTicketLineId: String? = null,
-    /** Código impreso del vale, para el aviso «Quitar el vale completo». */
+    /** Código impreso del vale: se dice en su ventana y «Deshacer» lo vuelve a pedir con él. */
     val areaTicketCode: String? = null,
+    /** hz:310453f8:D2: cuántas piezas quedan del vale. null = el SERVIDOR no sabe quitar un solo renglón (sólo el vale completo). */
+    val piezasDelVale: PiezasDelVale? = null,
     val locked: Boolean = false,
 
     // Promociones (combos, paquetes, 2x1) — mismo patrón que areaTicketId:
@@ -209,7 +215,7 @@ data class CartItem(
      * `quantity = 1` y la cocina leía «×1» sin saber cuánto servir. Mismo texto que `nombreEnCocina` del servidor.
      */
     val nombreEnCocina: String
-        get() = weightKg?.let { "$name (${formatWeightKg(it)} kg)" } ?: name
+        get() = nombreConPeso(name, weightKg)
 
     /** Línea nacida de una promoción: no se edita suelta y se quita con sus hermanas. */
     val isPromotionLine: Boolean

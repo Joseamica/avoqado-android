@@ -62,8 +62,15 @@ data class Reservation(
      * (`ORDER_CREATION_FAILED`). Null si se abrió, si no lleva cuenta o en un SERVIDOR viejo.
      */
     val orderError: String? = null,
+    /** hz:97e5caff:D1: su cuenta, si sigue sin cobrar. Null si no debe nada o en un SERVIDOR viejo (no se sabe): entonces no se dice nada. */
+    val unpaidOrder: CuentaSinCobrar? = null,
+    /** Cómo se marcó la llegada: STAFF · QR · PHONE · KIOSK_LIST · KIOSK_CODE · PASS. Texto suelto: un valor nuevo no rompe la lectura. */
+    val checkInMethod: String? = null,
+    /** Sólo tras «Deshacer llegada»: el folio de la cuenta que se canceló con ella. La pone [com.avoqado.pos.reservations.data.ReservationApi]. */
+    @kotlinx.serialization.Transient
+    val cuentaCancelada: String? = null,
 ) {
-    val displayName: String get() = customer?.fullName ?: guestName ?: "Sin nombre"
+    val displayName: String get() = nombreDeQuienReserva(customer, guestName) ?: "Sin nombre"
     val displayPhone: String? get() = customer?.phone ?: guestPhone
     val displayServiceName: String? get() = product?.name ?: classSession?.productName
 }
@@ -76,8 +83,14 @@ data class CustomerLite(
     val phone: String? = null,
     val email: String? = null,
 ) {
-    val fullName: String get() = listOfNotNull(firstName, lastName).joinToString(" ").ifBlank { phone ?: email ?: id }
+    /** Sólo su nombre: null si su ficha no lo trae. */
+    val nombre: String? get() = listOfNotNull(firstName, lastName).joinToString(" ").ifBlank { null }
+    val fullName: String get() = nombre ?: phone ?: email ?: id
 }
+
+/** El nombre de su ficha; si no lo trae, el que dio al reservar, y sólo sin ninguno su teléfono o su correo (Codex r3 #3). */
+internal fun nombreDeQuienReserva(customer: CustomerLite?, guestName: String?): String? =
+    customer?.nombre ?: guestName?.ifBlank { null } ?: customer?.fullName
 
 @Serializable
 data class TableLite(
@@ -190,3 +203,7 @@ data class LayoutSpot(
     val label: String = "",
     val enabled: Boolean = true,
 )
+
+/** La cuenta de una reserva que todavía debe. [isTableOrder]: está en una mesa y se cobra en «Mesas». */
+@Serializable
+data class CuentaSinCobrar(val id: String, val orderNumber: String, val amountDueCents: Int, val isTableOrder: Boolean = false)

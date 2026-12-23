@@ -25,6 +25,8 @@ data class LoginResponse(
     val selectedVenueId: String? = null,
     // Bloqueo de pantalla (hz:5e806e4b): en `switch-user`, la versión del PIN de quien entra (`"<id de StaffVenue>:<n>"`). Opcional.
     val pinVersion: String? = null,
+    // hz:23ae0a89:D3 · Aparato nuevo y persona con varias sucursales: entre cuáles elige (la sugerida primero). Null = entra directo.
+    val elegirSucursalEntre: List<String>? = null,
 )
 
 @Serializable
@@ -91,7 +93,11 @@ sealed class LoginResult {
         val venues: List<VenueData>,
     ) : LoginResult()
 
-    data class Error(val message: String) : LoginResult()
+    /** hz:23ae0a89:D3: la contraseña o Google ya pasaron; falta que la persona diga a qué sucursal entra. Nada se ha guardado. */
+    data class EligeSucursal(val pendiente: com.avoqado.pos.auth.data.EntradaPendiente) : LoginResult()
+
+    /** [volverAEntrar]: la entrada a medias ya no sirve, hay que volver a «Iniciar sesión» (hz:23ae0a89:D3). */
+    data class Error(val message: String, val volverAEntrar: Boolean = false) : LoginResult()
 }
 
 // AuthError is defined in AuthError.kt

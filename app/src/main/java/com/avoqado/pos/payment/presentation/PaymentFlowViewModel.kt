@@ -4,6 +4,7 @@ import com.avoqado.pos.pos.domain.notasPorExtra
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.giftcards.data.*
 import com.avoqado.pos.giftcards.domain.*
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import kotlinx.serialization.json.*
 import com.avoqado.pos.payment.data.model.ObjetivoDeLaDeclaracion
 import com.avoqado.pos.payment.data.model.OrigenDeLaDeclaracion
@@ -21,6 +22,8 @@ import com.avoqado.pos.areatickets.data.AreaTicketCheckout
 import com.avoqado.pos.areatickets.data.AreaTicketRepository
 import com.avoqado.pos.areatickets.data.tieneAbono
 import com.avoqado.pos.areatickets.data.NormalCheckoutItem
+import com.avoqado.pos.areatickets.data.RenglonEnPantalla
+import com.avoqado.pos.areatickets.data.VALES_CAMBIARON
 import com.avoqado.pos.areatickets.data.moneyToCents
 import com.avoqado.pos.areatickets.data.comentarioDelSuelto
 import com.avoqado.pos.areatickets.data.motivoDelSuelto
@@ -233,6 +236,9 @@ const val COBRO_SIN_RESPUESTA_SOLO_CON_RED =
 /** Mismo texto en iOS (`AreaTicketPaymentError.ventaConAbono`) y en «Vaciar» (D5, 20-oct). */
 const val VALES_CON_ABONO = "Esta venta de vales ya tiene un abono: cobra su saldo pendiente para terminarla."
 
+internal const val VALES_CAMBIARON_SIN_RELEER =
+    "Los vales cambiaron y no se cobró nada. No pudimos leer cómo quedaron: inténtalo otra vez con conexión."
+
 /** Mismo texto en iOS (`AreaTicketRepositoryError.noActiveCheckout`). */
 const val VALES_SIN_APARTADO = "Estos vales ya no están apartados para esta venta: quítalos y vuelve a escanear el vale."
 
@@ -245,10 +251,14 @@ const val MENSAJE_EFECTIVO_SIN_GUARDAR = "No se pudo guardar el cobro en el apar
  * descuento de cada renglón (`total` y `discountAmount`): con el mismo bruto y otro descuento se cobraría otro neto.
  */
 internal fun cobraLosValesDeLaSesion(items: List<CartItem>, checkout: AreaTicketCheckout): Boolean =
-    items.mapNotNull { item -> item.areaTicketLineId?.let { Triple(it, item.unitPrice * item.quantity, item.itemDiscountCents) } }
-        .sortedBy { it.first } ==
-        checkout.tickets.flatMap { it.lines }.map { Triple(it.id, it.total.moneyToCents(), it.discountAmount.moneyToCents()) }
-            .sortedBy { it.first }
+    renglonesDeValeEnPantalla(items).sortedBy { it.lineId } ==
+        checkout.tickets.flatMap { it.lines }
+            .map { RenglonEnPantalla(it.id, it.total.moneyToCents(), it.discountAmount.moneyToCents()) }
+            .sortedBy { it.lineId }
+
+/** Lo que la caja va a cobrar de sus vales, renglón por renglón. También viaja al armar la venta (hz:310453f8:D2). */
+internal fun renglonesDeValeEnPantalla(items: List<CartItem>): List<RenglonEnPantalla> =
+    items.mapNotNull { item -> item.areaTicketLineId?.let { RenglonEnPantalla(it, item.unitPrice * item.quantity, item.itemDiscountCents) } }
 
 /**
  * D12 (final fix, I-2): lo que la copia de «Pedidos» debe saber de un cobro de ESTE aparato. Uno encolado no la toca: su marca local
@@ -1239,12 +1249,13 @@ class PaymentFlowViewModel @Inject constructor(
     }
 
     /** D7 (r8 #3): con el total revisado, el 201 ES el total que vio el cliente: sus `priceChanges` (un extra que bajó) no corrigen nada. */
-    private fun cambiosQueCorrigen(pedido: CreateOrderRequest, respuesta: CreateOrderResponse): List<CambioDePrecio> =
+    private fun cambiosQueCorrigen(pedido: CreateOrderRequest, respuesta: CreateOrderResponse, porFuera: Boolean): List<CambioDePrecio> =
         when {
             totalRevisadoPorElServidor(pedido, respuesta) != null -> emptyList()
             // v30 (r31 #1, #2): como `develop`, que nunca manda el precio visto de un extra: tomar sólo la baja del extra, sin el descuento
-            // que la compensaba, cobraba $41 de una venta de $51.
-            pedido.stampRewardExpectedTotal != null -> respuesta.data?.priceChanges.orEmpty().filter { it.modifierId == null }
+            // que la compensaba, cobraba $41 de una venta de $51. Por fuera («Ya pagó de otra forma») tampoco: ese dinero ya entró, así que
+            // se registra lo que entró y no lo que hoy vale el extra (founder, 7-dic; hz:nube0000:nba5c5af).
+            pedido.stampRewardExpectedTotal != null || porFuera -> respuesta.data?.priceChanges.orEmpty().filter { it.modifierId == null }
             else -> respuesta.data?.priceChanges.orEmpty()
         }
 
@@ -4564,31 +4575,20 @@ class PaymentFlowViewModel @Inject constructor(
     private var regresoDeSaldo: Triple<String, String, String>? = null
     private var regresandoSaldo = false
     private var mesaDelRegreso: Pair<com.avoqado.pos.tables.data.TableSession.Active, Long>? = null
-    /** Permisos 4e-2 (hz:1c2e2347:D7): sin `giftCards:redeem`, el PIN del gerente prendido en el negocio (y quién lo pida). */
-    private fun pinDeRegresoPrendido(): Boolean =
-        managerOverrideCoordinator != null && tpvSettingsRepository.managerPinOverrideEnabled.value
     /** Permisos 4e-2 (hz:1c2e2347:D7): con `giftCards:redeem` el regreso va sin PIN y sin tope: no espera a que la cuenta se relea. */
     val puedeRegresarSinPin: Boolean get() = rolesDeSaldo?.canRedeemGiftCards == true
     /** Permisos 4e-2: el interruptor del PIN del gerente como estado: si lo prenden o apagan con la cuenta abierta, la pantalla cambia. */
     val pinDeGerentePrendido: StateFlow<Boolean> get() = tpvSettingsRepository.managerPinOverrideEnabled
     /** Permisos 4e-2: el PIN del gerente atado a ESTA cuenta, a su tope y a quien lo pidió, como el de «Cancelar cuenta». */
-    private val pinDelRegreso = com.avoqado.pos.core.domain.PinAtado(
-        pinPrendido = ::pinDeRegresoPrendido,
-        pedirPin = { permiso, llave, contexto ->
-            val c = managerOverrideCoordinator
-            if (c != null && c.preauthorize(permiso, llave, contexto)) c.tomarPreautorizado(permiso, llave) else null
-        },
-        persona = { secureStorage.userId },
-        generacion = { secureStorage.generacion },
-        enLinea = { connectivityMonitor?.isConnected?.value == true && connectivityMonitor.isServerReachable.value },
-    )
+    private val pinDelRegreso = com.avoqado.pos.core.domain.pinAtado(managerOverrideCoordinator, tpvSettingsRepository, secureStorage,
+        connectivityMonitor)
     /**
      * Permisos 4e-2 (hz:1c2e2347:D7): con el permiso, como siempre. Sin él, sólo con el PIN del gerente prendido y el saldo en tarjetas
      * que dio el SERVIDOR ([saldoCents]): es el tope que el gerente autoriza. Un SERVIDOR viejo no lo manda y entonces no se ofrece.
      */
     fun ofreceRegresarSaldo(cobrosConSaldo: Int, pagada: Boolean, saldoCents: Long? = null): Boolean =
         cobrosConSaldo > 0 && !pagada &&
-            (puedeRegresarSinPin || pinDeRegresoPrendido() && (saldoCents ?: 0) > 0)
+            (puedeRegresarSinPin || pinDelRegreso.prendido() && (saldoCents ?: 0) > 0)
     /** El tope sólo decide si se ofrece: el que cuenta es el que trae la pantalla al tocar ([regresarSaldoYCancelar]). */
     fun prepararRegresoDeSaldo(orderId: String, cobrosConSaldo: Int, pagada: Boolean, saldoCents: Long? = null): Boolean {
         if (regresandoSaldo || orderId.isBlank() || !ofreceRegresarSaldo(cobrosConSaldo, pagada, saldoCents)) return false
@@ -6575,7 +6575,7 @@ class PaymentFlowViewModel @Inject constructor(
                                 }
                                 // 🔴 El servidor cobró otro precio en algunas líneas: el carrito del cobro se
                                 // corrige (el descuento de cuenta que viajó queda fijo) y el estimado sale de él.
-                                val cambios = cambiosQueCorrigen(orderRequest, response)
+                                val cambios = cambiosQueCorrigen(orderRequest, response, porFuera = false)
                                 val estimado = if (corregirPrecios(cambios, congelar = true)) currentBaseAmount() + tipCapturado else total
                                 // La orden ya existe y todavía no se ha tomado
                                 // dinero: se cobra lo que dice el server, no el
@@ -7614,7 +7614,7 @@ class PaymentFlowViewModel @Inject constructor(
                                     // estimado (como hasta hoy) en vez de dejar
                                     // al cajero pidiendo centavos de vuelta.
                                     // 🔴 Antes, el precio que decidió el servidor: el estimado sale del carrito corregido.
-                                    val cambios = cambiosQueCorrigen(orderRequest, orderResponse)
+                                    val cambios = cambiosQueCorrigen(orderRequest, orderResponse, cobradoPorFuera(manualCapturado, tenderCapturado))
                                     val estimado = if (corregirPrecios(cambios, congelar = true)) currentBaseAmount() + tipCapturado else total
                                     val hayAvisoDePrecio = cambios.isNotEmpty() || totalAntesDelRechazoDePrecio != null
                                     val adoptado = adoptarTotalDelServer(orderRequest, orderResponse, estimado)
@@ -8981,7 +8981,7 @@ class PaymentFlowViewModel @Inject constructor(
      * C4: el gerente tecleó su PIN. Se repite la MISMA declaración con el PIN en el cuerpo, y la respuesta se aplica por el
      * camino único de su origen. Devuelve lo que muestra el teclado:
      * - el PIN no sirvió (otra vez `SUPERVISOR_AUTHORIZATION_REQUIRED`: el servidor contesta igual a un PIN equivocado y al
-     *   de alguien sin el permiso) ⇒ [OverrideResult.Insufficient], «Ese código no autoriza «confirmar que un cobro no se
+     *   de alguien sin el permiso) ⇒ [OverrideResult.Insufficient], «Ese PIN no autoriza «confirmar que un cobro no se
      *   realizó»», que es cierto en los dos casos. El teclado se queda;
      * - demasiados intentos (429) ⇒ [OverrideResult.TooManyAttempts]. El teclado se queda;
      * - cualquier otra respuesta (liberada, otro rechazo, sesión renovada, sin red) cierra el teclado y la dice la pantalla.
@@ -10058,7 +10058,7 @@ class PaymentFlowViewModel @Inject constructor(
     /** Sin tiempos: una comanda. Sin estaciones, el ticket completo a TODAS las impresoras de cocina, con sus copias (Codex r5 #5). */
     private fun pedidoSinTiempos(lineas: List<RoutableItem>) = listOf(
         ComandaDispatcher.Pedido(
-            lines = lineas, orderType = "En tienda",
+            lines = lineas, orderType = EN_EL_LOCAL,
             sinEstaciones = NoStationsFallback.CadaImpresoraDeCocina,
             omitirSinComanda = true, // «No lleva comanda»: es una venta del POS.
         ),
@@ -11015,6 +11015,8 @@ class PaymentFlowViewModel @Inject constructor(
                 llave = vales.llave,
                 negocio = venue.takeIf { it.isNotBlank() },
                 cobroQueLaArmo = vales.cobroQueLaArmo,
+                // Sin vales en el carrito (el «Saldo pendiente» de una venta con abono) no hay nada que comparar.
+                enPantalla = renglonesDeValeEnPantalla(cart.items).ifEmpty { null },
             )
             if (!otraVenta(venta)) sesionDelCobro = checkout.id
             if (checkout.status in setOf("PAYMENT_PENDING", "RECONCILIATION_REQUIRED")) {
@@ -11043,11 +11045,7 @@ class PaymentFlowViewModel @Inject constructor(
             } else if (order.id != ordenQueContinua && valesNoCoinciden(cart, checkout, venue)) {
                 // No traen los mismos vales: no se cobra (la sesión sigue viva). Releer la sesión suspende: sólo la venta en pantalla sale.
                 if (!otraVenta(venta) && generacion == paymentGeneration) {
-                    // Nada que cancelar: la sesión sigue viva con los vales del servidor y el carrito los toma al volver.
-                    paymentGeneration++
-                    isProcessingPayment = false
-                    _valesNoCoincidian.value = true
-                    salirDelFlujo()
+                    volverALaCuentaConSusVales()
                 }
                 null
             } else {
@@ -11072,8 +11070,18 @@ class PaymentFlowViewModel @Inject constructor(
                 cancelarLoCreadoTrasCancelar(orderId = null)
                 return null
             }
+            val codigo = (error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code
+            // hz:310453f8:D2: el SERVIDOR no armó la venta, sus vales ya son otros (un cambio se quedó sin respuesta). Con la sesión
+            // releída el carrito los toma al volver; sin poder releerla se queda aquí y lo dice.
+            val releida = codigo == VALES_CAMBIARON &&
+                runCatching { areaTicketRepository.refresh(objetivo = vales.checkout, negocio = venue.takeIf { it.isNotBlank() }) }
+                    .getOrNull() != null
+            if (releida) {
+                if (!otraVenta(venta) && generacion == paymentGeneration) volverALaCuentaConSusVales()
+                return null
+            }
             // STALE también puede ser una revisión vieja: se relee antes de olvidar un apartado con dinero.
-            if ((error as? com.avoqado.pos.areatickets.data.AreaTicketException)?.code == "CHECKOUT_SESSION_STALE" &&
+            if (codigo == "CHECKOUT_SESSION_STALE" &&
                 areaTicketRepository.session.current()?.id == vales.checkout.id
             ) {
                 runCatching { areaTicketRepository.refresh(objetivo = vales.checkout, negocio = venue) }
@@ -11081,12 +11089,20 @@ class PaymentFlowViewModel @Inject constructor(
             }
             if (!otraVenta(venta) && generacion == paymentGeneration) {
                 _state.value = PaymentFlowState.Error(
-                    message = error.message ?: "No se pudo preparar la venta de vales.",
+                    message = if (codigo == VALES_CAMBIARON) VALES_CAMBIARON_SIN_RELEER else error.message ?: "No se pudo preparar la venta de vales.",
                     source = PaymentErrorSource.SERVER,
                 )
             }
             null
         }
+    }
+
+    /** No se cobró nada y nada hay que cancelar: la sesión sigue viva con los vales del servidor, y el carrito los toma al volver. */
+    private fun volverALaCuentaConSusVales() {
+        paymentGeneration++
+        isProcessingPayment = false
+        _valesNoCoincidian.value = true
+        salirDelFlujo()
     }
 
     /**

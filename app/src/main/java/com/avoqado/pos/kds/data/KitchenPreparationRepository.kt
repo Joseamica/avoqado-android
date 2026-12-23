@@ -1,11 +1,15 @@
 package com.avoqado.pos.kds.data
 
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.lan.KdsComanda
+import com.avoqado.pos.core.data.lan.KdsComandaItem
 import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.CachedPayloadEntity
 import com.avoqado.pos.core.data.local.database.SyncIntentDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.network.ApiConstants
+import com.avoqado.pos.core.data.network.ColaConReloj
+import com.avoqado.pos.core.data.network.ForbiddenInterceptor
 import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.domain.PlanManager
@@ -25,6 +29,13 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import androidx.room.withTransaction
+
+/**
+ * hz:74e85c6b:D2: lo que se le manda a una pantalla que no recibió [comanda]. Antes van [avancesDeOtros], tal como llegaron: los que esta
+ * caja guardó de otros aparatos y el SERVIDOR todavía no confirma; si su dueño ya se fue, nadie más los tiene. Los propios no van aquí: los
+ * lleva [PreparationDeliveryService], que también le avisa a esa pantalla si el SERVIDOR los rechaza.
+ */
+data class ComandaTardia(val comanda: KdsComanda, val avancesDeOtros: List<PreparationPeerProgress> = emptyList())
 
 /** Shared by kitchen and floor. The server owns the baseline; Room owns unacknowledged local actions. */
 @Singleton
@@ -70,9 +81,11 @@ class KitchenPreparationRepository @Inject constructor(
     private fun rowKey(venueId: String, line: PreparationLine) = "preparation:$venueId:${line.stableKey}"
     private fun cached(venueId: String, value: PreparationLocalLine) = CachedPayloadEntity(
         rowKey(venueId, value.base), venueId, json.encodeToString(PreparationLocalLine.serializer(), value), System.currentTimeMillis())
-    private suspend fun get(path: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+    private suspend fun get(path: String, enFondo: Boolean = false): Pair<Int, String> = withContext(Dispatchers.IO) {
         val token = storage.accessToken ?: error("Sin sesión")
         client.newCall(Request.Builder().url("${ApiConstants.BASE_URL}/mobile/$path")
+            // Nadie la pidió: ni su 403 abre el PIN de gerente ni su 500 pone la caja «Sin conexión».
+            .apply { if (enFondo) header(ForbiddenInterceptor.BACKGROUND_HEADER, "1").tag(ColaConReloj::class.java, ColaConReloj) }
             .header("Authorization", "Bearer $token").build()).execute().use { it.code to it.body?.string().orEmpty() }
     }
 
@@ -120,7 +133,7 @@ class KitchenPreparationRepository @Inject constructor(
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { mutex.withLock {
             if (storage.venueId == venueId && venue == venueId && epoch == capabilityGeneration)
-                _notice.value = "Sin conexión. Se usa la capacidad confirmada en este aparato."
+                _notice.value = "Sin conexión: se usa lo último que se guardó en este aparato."
         } }
         if (storage.venueId == venueId) delivery?.wake(venueId)
     }
@@ -141,7 +154,7 @@ class KitchenPreparationRepository @Inject constructor(
 
     private data class RoundProof(val localOrderId: String? = null, val reason: String? = null)
     private fun roundProof(venueId: String, orderId: String, record: SyncIntentEntity?, acceptedInCheck: Boolean = false): RoundProof {
-        if (record == null) return RoundProof(reason = if (acceptedInCheck) null else "Ronda guardada. Confirma su envío antes de cambiar la preparación.")
+        if (record == null) return RoundProof(reason = if (acceptedInCheck) null else "La ronda se está confirmando. Espera un momento.")
         if (record.venueId != venueId || record.type != SyncIntentTypes.ADD_ITEMS) return RoundProof(reason = "Esta ronda no pertenece a la cuenta. Actualiza antes de continuar.")
         val payload = runCatching { json.parseToJsonElement(record.payloadJson).jsonObject }.getOrNull()
             ?: return RoundProof(reason = "La ronda guardada necesita revisarse. No se borró.")
@@ -174,7 +187,7 @@ class KitchenPreparationRepository @Inject constructor(
         }
     }
 
-    suspend fun localPage(venueId: String, orderId: String?, cursor: String? = null, history: Boolean = false): PreparationPage? {
+    suspend fun localPage(venueId: String, orderId: String?, cursor: String? = null, history: Boolean = false, folio: String? = null): PreparationPage? {
         check(storage.venueId == venueId) { "Cambió la sucursal" }
         if (orderId == null || draftStore == null) return null
         val offset = if (cursor == null) 0 else {
@@ -192,7 +205,7 @@ class KitchenPreparationRepository @Inject constructor(
                 if (stamped.isNotEmpty() && stamped.all { it.externalId in acceptedIds }) acceptedRounds.add(key)
                 val config = snapshot.preparationRouting[key]
                 val seeded = com.avoqado.pos.tables.data.seedTableRoundPreparation(lines, key, canonical,
-                    snapshot.cachedCheck?.orderNumber ?: "Pedido local", config ?: com.avoqado.pos.printing.routing.PrintConfig())
+                    snapshot.cachedCheck?.orderNumber ?: folio ?: "Pedido local", config ?: com.avoqado.pos.printing.routing.PrintConfig())
                 for (row in seeded) {
                     if (count >= offset && rows.size < 50) rows.add(row.copy(draftRoundKey = key,
                         unavailableReason = "Actualiza la cuenta para confirmar su estación de preparación.".takeIf { config == null }))
@@ -260,7 +273,10 @@ class KitchenPreparationRepository @Inject constructor(
     }
 
     /** One page per user gesture; a total and Load more preserve the whole list. */
-    suspend fun page(venueId: String, orderId: String? = null, cursor: String? = null, history: Boolean = false): PreparationPage {
+    suspend fun page(venueId: String, orderId: String? = null, cursor: String? = null, history: Boolean = false,
+        /** Sin avisos y sin contestar con lo guardado: el fallo sale tal cual ([guardarParaSinRed]). */
+        enFondo: Boolean = false): PreparationPage {
+        val sesion = storage.generacion
         val serverCursor = cursor?.takeUnless { it.startsWith("saved:") }
         val suffix = buildList {
             add("limit=50")
@@ -270,22 +286,23 @@ class KitchenPreparationRepository @Inject constructor(
         }.joinToString("&")
         val cacheKey = pageKey(venueId, orderId, serverCursor, history)
         try {
-            val (code, body) = get("venues/$venueId/kds/preparation?$suffix")
+            val (code, body) = get("venues/$venueId/kds/preparation?$suffix", enFondo)
             if (code !in 200..299) throw PreparationRequestException(code, when (code) {
                 401 -> "Tu sesión necesita validarse para sincronizar. Lo guardado se conserva."
                 403 -> avisoDel403(body)
                 else -> "No se pudieron cargar los productos"
             })
             check(storage.venueId == venueId) { "Cambió la sucursal" }
+            check(!enFondo || storage.generacion == sesion) { "Cambió la sesión" }
             val page = json.decodeFromString<PreparationPageResponse>(body).data
             validatePage(page, orderId)
-            _notice.value = null
+            if (!enFondo) _notice.value = null
             val projected = merge(venueId, page.items)
             cache.upsert(CachedPayloadEntity(cacheKey, venueId, body, System.currentTimeMillis()))
             return page.copy(items = projected)
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) {
-            if (e is PreparationRequestException && e.status < 500) throw e
+            if (enFondo || e is PreparationRequestException && e.status < 500) throw e
             if (e !is java.io.IOException && e !is PreparationRequestException) throw e
             check(storage.venueId == venueId) { "Cambió la sucursal" }
             val saved = savedPage(venueId, orderId, cursor, history) ?: throw e
@@ -294,17 +311,56 @@ class KitchenPreparationRepository @Inject constructor(
         }
     }
 
+    private val guardando = Mutex()
+
+    /**
+     * hz:9a3fa1e1:D1: deja en el aparato la preparación de una cuenta leída con internet, para poder liberarla si después se cae la red:
+     * al confirmarse, su ronda sale del borrador y nadie más la tenía. En silencio y de una en una (la respuesta vieja no pisa la nueva).
+     * @return `true` si ya no hay que insistir con esta cuenta como está (guardada, o el SERVIDOR dijo que no); `false`, con la siguiente lectura.
+     */
+    suspend fun guardarParaSinRed(venueId: String, orderId: String): Boolean = guardando.withLock {
+        try {
+            restoreCapabilities(venueId)
+            if (!negotiated(venueId)) return false // sin plan o sin permiso: ninguna petición
+            var cursor: String? = null
+            // ponytail: hasta 4 páginas (200 productos por cuenta); lo que siga se baja al abrir la hoja, como antes.
+            for (pagina in 1..4) cursor = page(venueId, orderId, cursor, enFondo = true).takeIf { it.hasMore }?.nextCursor ?: break
+            limpiarLoViejo()
+            true
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { e is PreparationRequestException && e.status in 400..499 && e.status != 401 }
+    }
+
+    private var limpio = false
+    /** Una vez por arranque y sólo tras guardar con internet: lo borrado se puede volver a bajar. Si falla, sigue ahí hasta el siguiente. */
+    private suspend fun limpiarLoViejo() {
+        if (limpio) return
+        limpio = true
+        try {
+            val sinResolver = productosDe(cache.avancesSinResolver())
+            // ponytail: un SQLite viejo admite 999 valores por consulta y la lista va dos veces; con más sin resolver, no se borra nada.
+            if (sinResolver.size <= 400) cache.purgarPreparacionVieja(System.currentTimeMillis() - GUARDADO_VIEJO_MS, sinResolver)
+        } catch (e: CancellationException) { throw e } catch (_: Exception) { }
+    }
+
     suspend fun merge(venueId: String, rows: List<PreparationLine>, acceptBaseline: Boolean = true): List<PreparationLine> = mutex.withLock {
         atomic {
         require(rows.size <= 100)
         if (rows.isEmpty()) return@atomic emptyList()
         val stored = cache.preparationSnapshots(venueId, rows.map { rowKey(venueId, it) }).associateBy { it.cacheKey }
+        // hz:74e85c6b:D2: productos que nacen aquí o cuyo estado confirmado cambió: un avance de otro aparato pudo llegar antes que ellos.
+        val porConciliar = mutableSetOf<String>()
         val local = rows.map { row ->
             val previous = stored[rowKey(venueId, row)]?.let { runCatching { json.decodeFromString<PreparationLocalLine>(it.json) }.getOrNull() }
-            var baseline = if (previous == null || acceptBaseline && row.preparationRevision >= previous.base.preparationRevision) row else previous.base
+            // hz:74e85c6b:D2 (Codex plan r2 H6): el tablero mezcla junto con lo del SERVIDOR las tarjetas que llegaron por el WiFi. Ésas no
+            // confirman nada: su estado ya se guardó al recibirlas, y aquí borrarían los ids que esta línea ya tenía del SERVIDOR.
+            val confirma = acceptBaseline && !(row.id.startsWith("local:") && previous?.base?.id?.startsWith("local:") == false)
+            var baseline = if (previous == null || confirma && row.preparationRevision >= previous.base.preparationRevision) row else previous.base
             if (!acceptBaseline && baseline.id.startsWith("local:") && row.id.startsWith("local:"))
                 baseline = baseline.copy(orderId = row.orderId, localOrderId = row.localOrderId,
                     unavailableReason = row.unavailableReason, draftRoundKey = row.draftRoundKey)
+            if (previous == null || previous.base.preparationRevision != baseline.preparationRevision || previous.base.preparation != baseline.preparation)
+                porConciliar.add(baseline.stableKey)
             PreparationLocalLine(baseline, previous?.effects.orEmpty().filter { it.expectedRevision >= baseline.preparationRevision })
         }
         val ids = local.flatMap { it.effects.map(PreparationEffect::intentId) }.distinct()
@@ -319,8 +375,16 @@ class KitchenPreparationRepository @Inject constructor(
         val corrected = local.map { saved -> saved.copy(effects = saved.effects.filterNot {
             it.intentId in rejected || (confirmadas[it.intentId]?.get(saved.base.id) ?: Int.MAX_VALUE) <= saved.base.preparationRevision
         }) }
-        cache.upsertAll(corrected.map { cached(venueId, it) })
-        corrected.map { it.projected() }
+        val recibos = if (porConciliar.isEmpty()) emptyMap() else cache.recibosPorProducto(venueId)
+        val conciliadas = corrected.map { if (it.base.stableKey in porConciliar) conciliar(it, recibos[it.base.stableKey].orEmpty()) else it }
+        cache.upsertAll(conciliadas.map { cached(venueId, it) })
+        // hz:74e85c6b:D2: por fila. Una cuya cadena se rompió (rechazaron el avance anterior a los suyos) tumbaba el tablero entero.
+        conciliadas.map { linea ->
+            runCatching { linea.projected() }.getOrElse { e ->
+                if (rejected.isEmpty()) _notice.value = e.message
+                linea.hastaDondeEncadena()
+            }
+        }
         }
     }
 
@@ -331,6 +395,91 @@ class KitchenPreparationRepository @Inject constructor(
             o["id"]?.jsonPrimitive?.contentOrNull?.let { id -> o["preparationRevision"]?.jsonPrimitive?.intOrNull?.let { id to it } }
         }.toMap()
     }.getOrDefault(emptyMap())
+
+    // MARK: - hz:74e85c6b:D2: la comanda que llega tarde a su pantalla lleva el estado de cada producto
+
+    /** El producto de una comanda del WiFi, con la misma identidad que le da el tablero de cocina. `null` = de un solo «Listo». */
+    private fun lineaDe(comanda: KdsComanda, item: KdsComandaItem): PreparationLocalLine? = item.preparation?.let { estado ->
+        PreparationLocalLine(PreparationLine(id = "local:${item.id}", externalId = item.externalId, sourceKey = comanda.sourceKey,
+            stationId = comanda.stationId, orderNumber = comanda.orderNumber, productName = item.productName, quantity = item.quantity,
+            serviceCourse = item.serviceCourse, orderPromotionId = item.orderPromotionId, preparation = estado,
+            preparationRevision = item.preparationRevision))
+    }
+
+    /** Lo que este aparato guarda de esos productos, sin los avances propios que el SERVIDOR ya rechazó, y los que ya aceptó. */
+    private suspend fun guardadas(venueId: String, lineas: List<PreparationLocalLine>): Pair<Map<String, PreparationLocalLine>, Set<String>> {
+        val filas = lineas.map { rowKey(venueId, it.base) }.chunked(100).flatMap { cache.preparationSnapshots(venueId, it) }
+            .mapNotNull { fila -> runCatching { json.decodeFromString<PreparationLocalLine>(fila.json) }.getOrNull() }
+        val estados = filas.flatMap { it.effects }.map { it.intentId }.distinct().chunked(200).flatMap { intents.preparationStatuses(venueId, it) }
+        val rechazados = estados.filter { it.status == SyncIntentEntity.STATUS_REJECTED }.map { it.id }.toSet()
+        return filas.associate { linea -> linea.base.stableKey to linea.copy(effects = linea.effects.filterNot { it.intentId in rechazados }) } to
+            estados.filter { it.status == SyncIntentEntity.STATUS_ACKED }.map { it.id }.toSet()
+    }
+
+    /**
+     * CAJA, sólo lee: [comanda] con lo CONFIRMADO que este aparato sabe de cada producto. Sin línea guardada se arma con la comanda, sin
+     * crearla: aparecería en «Servicio y entregas». Un avance propio que el SERVIDOR ya aceptó cuenta aunque la cuenta no se haya vuelto a
+     * leer: su tarea ya terminó y nadie se lo va a mandar a esa pantalla. Lo quitado de la cuenta no va; `null` = no queda nada que mandar.
+     */
+    suspend fun paraPantalla(comanda: KdsComanda): ComandaTardia? {
+        if (comanda.preparationVersion != 1) return ComandaTardia(comanda)
+        val recibos = cache.recibosPorProducto(comanda.venueId, folio = comanda.sourceKey)
+        val (suyas, aceptados) = guardadas(comanda.venueId, comanda.items.mapNotNull { lineaDe(comanda, it) })
+        val porReenviar = mutableListOf<Pair<Int, PreparationPeerProgress>>()
+        val items = comanda.items.mapNotNull { item ->
+            val original = lineaDe(comanda, item) ?: return@mapNotNull item
+            val llave = original.base.stableKey
+            val deOtros = recibos[llave].orEmpty()
+            val linea = conciliar(suyas[llave] ?: original, deOtros)
+            if (linea.base.removedAt != null) return@mapNotNull null
+            val confirmados = aceptados + deOtros.filter { it.phase == "ACKED" }.map { it.intentId }
+            // El SERVIDOR sólo acepta un avance sobre el anterior: confirmado uno, lo están los que le preceden, aunque el de otra caja no haya
+            // avisado cómo acabó (Codex código r3 #1). El último confirmado al que se llega sin saltos.
+            val efectos = linea.effects.filter { it.expectedRevision >= linea.base.preparationRevision }
+            val confirmada = efectos.indices.reversed().filter { efectos[it].intentId in confirmados }
+                .firstNotNullOfOrNull { runCatching { linea.copy(effects = efectos.take(it + 1)).projected() }.getOrNull() } ?: linea.base
+            // También el rechazado: la vez anterior pudo llegarle el avance y cortarse antes de la comanda (Codex código r2 #3).
+            deOtros.forEach { recibo ->
+                val revision = recibo.items.first { it.stableKey == llave }.expectedRevision
+                if (revision >= confirmada.preparationRevision) porReenviar += revision to recibo
+            }
+            item.copy(quantity = confirmada.quantity, preparation = confirmada.preparation, preparationRevision = confirmada.preparationRevision)
+        }
+        if (items.isEmpty()) return null
+        return ComandaTardia(comanda.copy(items = items), porReenviar.sortedBy { it.first }.map { it.second }.distinctBy { it.deliveryId })
+    }
+
+    /**
+     * PANTALLA: guarda el estado que trae una comanda tardía ANTES de guardar la comanda y de acusar. Gana lo confirmado de revisión más
+     * alta, con la identidad que ya tenía aquí; encima, lo que esta cocina ya hizo y los avances que llegaron antes ([conciliar]). Sólo
+     * estado: no encola nada para el SERVIDOR ni crea otra hoja «LIBERAR». Regresa la comanda con lo CONFIRMADO de cada producto (nunca con
+     * los avances ya sumados: el tablero la mezcla como confirmada), sin lo que aquí ya se sabe quitado de la cuenta; `null` = se quitó
+     * todo. Lanza si no se pudo guardar.
+     */
+    suspend fun recibirDeLaCaja(comanda: KdsComanda): KdsComanda? = mutex.withLock {
+        atomic {
+            val venueId = comanda.venueId
+            val suyas = comanda.items.map { item -> requireNotNull(lineaDe(comanda, item)) { "La comanda necesita estados por producto" }.base }
+            require(suyas.all { it.externalId != null && it.preparation.validFor(it.quantity) }) { "La comanda necesita identificadores y estados por producto" }
+            val recibos = cache.recibosPorProducto(venueId, folio = comanda.sourceKey)
+            val (mias, _) = guardadas(venueId, suyas.map { PreparationLocalLine(it) })
+            val lineas = suyas.map { suya ->
+                val mia = mias[suya.stableKey]
+                val base = when {
+                    mia == null -> suya
+                    suya.preparationRevision <= mia.base.preparationRevision -> mia.base
+                    else -> mia.base.copy(quantity = suya.quantity, preparation = suya.preparation, preparationRevision = suya.preparationRevision)
+                }
+                conciliar(PreparationLocalLine(base, mia?.effects.orEmpty().filter { it.expectedRevision >= base.preparationRevision }),
+                    recibos[suya.stableKey].orEmpty())
+            }
+            cache.upsertAll(lineas.map { cached(venueId, it) })
+            val items = comanda.items.zip(lineas).filter { (_, linea) -> linea.base.removedAt == null }.map { (item, linea) ->
+                item.copy(quantity = linea.base.quantity, preparation = linea.base.preparation, preparationRevision = linea.base.preparationRevision)
+            }
+            comanda.copy(items = items).takeIf { items.isNotEmpty() }
+        }
+    }
 
     suspend fun pendingKeys(venueId: String, lines: List<PreparationLine>): Set<String> = lines.chunked(100).flatMap { rows ->
         cache.preparationSnapshots(venueId, rows.map { rowKey(venueId, it) }).mapNotNull { record ->
@@ -369,7 +518,9 @@ class KitchenPreparationRepository @Inject constructor(
         /** D17: la cocina que libera desde su pantalla ya lo está viendo: sin el papel «LIBERAR» de la caja. */
         withPaper: Boolean = true,
         /** D17: la acción sale de la pantalla de cocina (su permiso de «Liberar» depende del interruptor del negocio). */
-        fromKitchen: Boolean = false): List<PreparationLine> {
+        fromKitchen: Boolean = false,
+        /** hz:9a3fa1e1:D2: la mesa o el nombre de la cuenta, para la hoja «LIBERAR». Sólo la sabe la pantalla de la mesa. */
+        etiqueta: String? = null): List<PreparationLine> {
         val actor = storage.userId?.takeIf { it.isNotBlank() } ?: error("Inicia sesión antes de cambiar la preparación.")
         fun checkOrigin() {
             check(storage.userId == actor && storage.venueId == venueId) { "Cambió la sesión o la sucursal. Revisa el producto antes de continuar." }
@@ -378,8 +529,7 @@ class KitchenPreparationRepository @Inject constructor(
             check(if (fromKitchen) canFromKitchen(action) else can(action)) { "Tu rol no permite ${action.label.lowercase()}" }
         }
         checkOrigin()
-        val updated = mutex.withLock {
-          atomic {
+        suspend fun una(selected: List<PreparationLine>): List<PreparationLine> {
             checkOrigin()
             require(selected.size in 1..100 && selected.map { it.stableKey }.distinct().size == selected.size)
             check(clavesDe(selected).none { it in terminando }) { TextosDeCocina.TERMINANDO }
@@ -400,7 +550,7 @@ class KitchenPreparationRepository @Inject constructor(
             // QA del conjunto 2 (21-nov): la caja y esta pantalla tocaron a la vez el mismo «Liberar»; el de la caja llegó por el WiFi un
             // instante antes. Si lo pedido ya está hecho igual en todas las filas, termina en silencio (sin aviso y sin mandar nada).
             val yaHechas = guardadas.map { it.projected() }
-            if (selected.indices.all { mismoAvanceYaHecho(selected[it], yaHechas[it], action, quantity, from) }) return@atomic yaHechas
+            if (selected.indices.all { mismoAvanceYaHecho(selected[it], yaHechas[it], action, quantity, from) }) return yaHechas
             val snapshots = selected.mapIndexed { index, row ->
                 val saved = guardadas[index]
                 check(saved.effects.size < 20) { "Hay 20 acciones de este producto por sincronizar. Conecta antes de continuar." }
@@ -435,16 +585,28 @@ class KitchenPreparationRepository @Inject constructor(
                 val order = selected.first().orderId ?: return@let null
                 draftStore?.load(venueId, order)?.preparationRouting?.get(round)
             }
-            val job = delivery?.makeJob(venueId, actor, id, selected, action, quantity, from, reason, frozen, withPaper)
+            val job = delivery?.makeJob(venueId, actor, id, selected, action, quantity, from, reason, frozen, withPaper, etiqueta)
             checkOrigin()
             outbox.enqueue(venueId, SyncIntentTypes.KDS_ITEM_PROGRESS, payload, id = id,
                 preparationSnapshots = snapshots.map { cached(venueId, it) } + listOfNotNull(job), expectedActorStaffId = actor)
-            snapshots.map { it.projected() }
-          }
+            return snapshots.map { it.projected() }
         }
+        // hz:f9598584:D1 (Codex r2 #2): una acción sobre dos rondas por sincronizar («Enviar urgente») sale por separado, todo o nada aquí.
+        // Junta, si el SERVIDOR rechazaba una ronda, el producto bueno de la otra se quedaba esperando un avance que nunca llegaba.
+        val updated = mutex.withLock { atomic { selected.groupBy { it.rondaPorSincronizar }.values.flatMap { una(it) } } }
         delivery?.wake(venueId)
         return updated
     }
 }
+
+/** hz:9a3fa1e1:D1: 7 días, lo mismo que dura un intent ya confirmado en la cola. */
+private const val GUARDADO_VIEJO_MS = 7L * 24 * 60 * 60 * 1_000
+
+/** Ids y renglones de los productos de esos avances ([KitchenPreparationRepository.act]). Uno ilegible lanza: sin certeza no se borra nada. */
+internal fun productosDe(avances: List<String>): List<String> = avances.flatMap { avance ->
+    Json.parseToJsonElement(avance).jsonObject.getValue("items").jsonArray.flatMap { producto ->
+        listOf("id", "externalId").mapNotNull { producto.jsonObject[it]?.jsonPrimitive?.contentOrNull }
+    }
+}.distinct()
 
 private class PreparationRequestException(val status: Int, message: String) : RuntimeException(message)

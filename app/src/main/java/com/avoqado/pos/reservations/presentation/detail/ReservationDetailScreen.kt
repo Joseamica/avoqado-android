@@ -3,7 +3,8 @@ package com.avoqado.pos.reservations.presentation.detail
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -27,18 +28,33 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.core.util.formatMoneyFromCents
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
+import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.designsystem.theme.Warning
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
+import com.avoqado.pos.payment.presentation.CobrarCuentaPorId
+import com.avoqado.pos.reservations.data.model.CuentaSinCobrar
+import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationStatus
 import com.avoqado.pos.reservations.data.model.displayLabel
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
@@ -48,6 +64,7 @@ import com.avoqado.pos.reservations.presentation.undo.SiLlegoButton
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,12 +75,18 @@ fun ReservationDetailScreen(
     onCancel: () -> Unit,
     formatter: VenueDateTimeFormatter,
     viewModel: ReservationDetailViewModel = hiltViewModel(),
+    /** El cobro de la cuenta de la reserva: el mismo de «Cuentas». */
+    cobroDeLaCuenta: @Composable (orderId: String, saldoTocado: Int, onSalir: (pagada: Boolean) -> Unit) -> Unit =
+        { id, saldo, salir -> CobrarCuentaPorId(id, saldo, salir) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
-    var successLabel by remember { mutableStateOf<String?>(null) }
+    /** La palomita y su renglón de abajo. */
+    var successLabel by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    /** La reserva como se enseñaba al preguntar: se deshace ESA llegada aunque la ficha se actualice con la pregunta abierta. */
+    var porDeshacer by remember { mutableStateOf<Reservation?>(null) }
 
     // hz:fa9494ad:D13: los avisos («no sabemos si se guardó», «Ya estaba así», un rechazo) duran ~10 s, no ~4 s: si RECEPCIÓN no
     // estaba mirando, alcanza a leer por qué la cita quedó como quedó.
@@ -74,9 +97,23 @@ fun ReservationDetailScreen(
         }
     }
     LaunchedEffect(state.justCompletedAction) {
-        successLabel = state.justCompletedAction?.let { successCopy(it) }
-        if (successLabel != null) viewModel.consumeJustCompleted()
+        // Sin acción no se toca: al consumirla, este efecto corre otra vez y borraba la palomita recién puesta.
+        val hecho = state.justCompletedAction ?: return@LaunchedEffect
+        successLabel = successCopy(hecho) to
+            (state.cuentaCancelada?.let(::cuentaCancelada) ?: state.cuentaSinCobrar.takeIf { hecho == ReservationAction.COMPLETE }?.let(::faltaCobrar))
+        viewModel.consumeJustCompleted()
     }
+
+    // hz:97e5caff:D1: al volver a la ficha, su cuenta pudo cobrarse en «Cuentas».
+    LifecycleResumeEffect(viewModel) {
+        viewModel.refrescar()
+        onPauseOrDispose { }
+    }
+    /** La cuenta que se está cobrando: es la del toque, aunque la ficha se actualice con el cobro abierto. */
+    var cobrando by rememberSaveable { mutableStateOf<Pair<String, Int>?>(null) }
+
+    // Con la pregunta abierta, otro aparato la completó o la deshizo: ya no aplica.
+    LaunchedEffect(state.canUndoCheckIn) { if (!state.canUndoCheckIn) porDeshacer = null }
 
     Scaffold(
         topBar = {
@@ -125,6 +162,26 @@ fun ReservationDetailScreen(
                         r.noShowCorrection?.let { c -> UndoNoShowTexts.correctedNote(c, c.createdAt?.let { formatter.formatTime(it) }) }?.let {
                             Text(it, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        state.cuentaSinCobrar?.let { cuenta ->
+                            // Discreta mientras la atienden; en ámbar si ya se completó y nadie la cobró.
+                            PendingPanel(
+                                faltaCobrar(cuenta),
+                                lines = emptyList(),
+                                color = if (r.status == ReservationStatus.COMPLETED) Warning.copy(alpha = 0.15f) else MaterialTheme.colorScheme.surfaceVariant,
+                            ) {
+                                when {
+                                    cuenta.isTableOrder -> Text("Está en una mesa: cóbrala en Mesas.", style = MaterialTheme.typography.bodySmall)
+                                    else -> OutlinedButton(
+                                        onClick = { cobrando = cuenta.id to cuenta.amountDueCents },
+                                        enabled = isOnline && state.pendingAction == null && cobrando == null,
+                                        shape = RoundedCornerShape(50),
+                                    ) { Text(if (cobrando == null) TextosDeTarjetas.cobrar(cuenta.amountDueCents) else TextosDeTarjetas.CONSULTANDO) }
+                                }
+                                if (!isOnline && !cuenta.isTableOrder) {
+                                    Text(TextosDeTarjetas.COBRAR_CUENTA_SIN_RED, style = MaterialTheme.typography.bodySmall)
+                                }
+                            }
+                        }
                         if (state.openPendingTexts.isNotEmpty()) {
                             PendingPanel(UndoNoShowTexts.BANNER_TITLE, state.openPendingTexts) {
                                 if (state.capability.canUpdate) {
@@ -142,6 +199,17 @@ fun ReservationDetailScreen(
                         }
                         if (state.canUndoNoShow) {
                             SiLlegoButton(online = isOnline, busy = undoUi.busyId != null, onClick = viewModel::undoNoShow)
+                        }
+                        if (state.canUndoCheckIn) {
+                            SiLlegoButton(
+                                online = isOnline,
+                                busy = state.pendingAction == ReservationAction.UNDO_CHECK_IN,
+                                onClick = { porDeshacer = r },
+                                texto = DESHACER_LLEGADA,
+                                ocupado = GUARDANDO,
+                                sinRed = ReservationRepository.mensajeSinRed(ReservationAction.UNDO_CHECK_IN),
+                                enabled = state.pendingAction == null,
+                            )
                         }
                         InfoSection("Cita") {
                             InfoRow("Fecha", formatter.formatDate(r.startsAt))
@@ -175,8 +243,32 @@ fun ReservationDetailScreen(
         }
     }
 
-    successLabel?.let { label ->
-        AvoqadoSuccessToast(message = label, onDismiss = { successLabel = null })
+    porDeshacer?.let { vista ->
+        AvoqadoDialog(
+            title = "¿Deshacer la llegada de ${vista.displayName}?",
+            description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
+                "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
+                if (vista.depositStatus == DepositStatus.PAID) " El anticipo pagado en línea se conserva en la reserva." else "",
+            onDismiss = { porDeshacer = null },
+            actionButton = {
+                // Se cierra al tocar: si hace falta el PIN de un gerente, su teclado no queda detrás.
+                PrimaryButton(text = DESHACER_LLEGADA, onClick = { porDeshacer = null; viewModel.undoCheckIn(vista) }, fullWidth = true)
+            },
+        ) {}
+    }
+    cobrando?.let { (id, saldo) ->
+        cobroDeLaCuenta(id, saldo) { pagada ->
+            cobrando = null
+            viewModel.salioDelCobro(pagada)
+        }
+    }
+    successLabel?.let { (label, detalle) ->
+        AvoqadoSuccessToast(
+            message = label,
+            subtitle = detalle,
+            durationMs = if (detalle == null) 1_600 else 3_500, // con renglón, el tiempo de leerlo
+            onDismiss = { successLabel = null },
+        )
     }
     state.notice?.let { AvoqadoSuccessToast(message = it, onDismiss = viewModel::consumeNotice) }
     state.resolveNotice?.let { NoticeToast(it, viewModel::consumeResolveNotice) }
@@ -186,14 +278,24 @@ fun ReservationDetailScreen(
 private fun successCopy(action: ReservationAction): String = when (action) {
     ReservationAction.CONFIRM -> "¡Reserva confirmada!"
     ReservationAction.CHECK_IN -> "¡Cliente registrado!"
+    ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
     ReservationAction.COMPLETE -> "¡Reserva completada!"
-    ReservationAction.NO_SHOW -> "Marcada como no-show"
+    ReservationAction.NO_SHOW -> "Marcada como «No se presentó»"
     ReservationAction.CANCEL -> "Reserva cancelada"
     ReservationAction.RESCHEDULE -> "¡Reserva reagendada!"
     ReservationAction.CREATE -> "¡Reserva creada!"
     ReservationAction.UPDATE -> "¡Reserva actualizada!"
 }
 
+private const val DESHACER_LLEGADA = "Deshacer llegada"
+private fun cuentaCancelada(folio: String) = "Se canceló su cuenta $folio."
+internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyFromCents(cuenta.amountDueCents)} de su cuenta ${cuenta.orderNumber}."
+
+/**
+ * Sólo lo que aplica a como va la cita, y cada botón del ancho de su texto: los que no caben bajan de renglón. Los siete en una sola fila
+ * salían en blanco en un teléfono o una terminal (hz:b7281909:D1).
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActionBar(
     state: ReservationDetailUiState,
@@ -205,50 +307,44 @@ private fun ActionBar(
     onEdit: () -> Unit,
     onCancel: () -> Unit,
 ) {
-    Surface(tonalElevation = 4.dp) {
-        Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            // D6 · A: mientras una acción espera al SERVIDOR, su botón dice «Guardando…» y TODOS quedan en gris.
-            val pending = state.pendingAction
-            val libre = pending == null
-            ActionPill("Confirmar", libre && state.isAllowed(ReservationAction.CONFIRM), pending == ReservationAction.CONFIRM, onConfirm, Modifier.weight(1f))
-            ActionPill("Check-in", libre && state.isAllowed(ReservationAction.CHECK_IN), pending == ReservationAction.CHECK_IN, onCheckIn, Modifier.weight(1f))
-            ActionPill("Completar", libre && state.isAllowed(ReservationAction.COMPLETE), pending == ReservationAction.COMPLETE, onComplete, Modifier.weight(1f))
-            ActionPill("No se presentó", libre && state.isAllowed(ReservationAction.NO_SHOW), pending == ReservationAction.NO_SHOW, onNoShow, Modifier.weight(1f))
-            ActionPill("Reagendar", libre && state.isAllowed(ReservationAction.RESCHEDULE), false, onReschedule, Modifier.weight(1f))
-            ActionPill("Editar", libre && state.isAllowed(ReservationAction.UPDATE), false, onEdit, Modifier.weight(1f))
-            ActionPill("Cancelar", libre && state.isAllowed(ReservationAction.CANCEL), false, onCancel, Modifier.weight(1f), destructive = true)
-        }
+    val acciones = listOf(
+        Triple(ReservationAction.CONFIRM, "Confirmar", onConfirm),
+        Triple(ReservationAction.CHECK_IN, "Check-in", onCheckIn),
+        Triple(ReservationAction.COMPLETE, "Completar", onComplete),
+        Triple(ReservationAction.NO_SHOW, "No se presentó", onNoShow),
+        Triple(ReservationAction.RESCHEDULE, "Reagendar", onReschedule),
+        Triple(ReservationAction.UPDATE, "Editar", onEdit),
+        Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
+    ).filter { (accion) -> state.isAllowed(accion) || accion == state.pendingAction } // el tocado se queda, aunque otro aparato mueva la cita
+    // Los botones cambian de lugar si cambia la cita y también al quitarse «Guardando…», que mide distinto (aunque haya fallado): un
+    // segundo en gris, para que un segundo toque no caiga en otro.
+    val visibles = acciones.map { it.first }
+    var asentados by remember { mutableStateOf<List<ReservationAction>?>(visibles) }
+    LaunchedEffect(visibles, state.pendingAction) {
+        asentados = if (state.pendingAction != null) null else { delay(1_000); visibles }
     }
-}
-
-@Composable
-private fun ActionPill(
-    label: String,
-    enabled: Boolean,
-    loading: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier,
-    destructive: Boolean = false,
-) {
-    Button(
-        onClick = onClick,
-        enabled = enabled && !loading,
-        modifier = modifier,
-        colors = if (destructive) {
-            ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-        } else {
-            ButtonDefaults.buttonColors()
-        },
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            if (loading) GUARDANDO else label,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
+    val libre = state.pendingAction == null && visibles == asentados // D6 · A: también en gris mientras espera al SERVIDOR
+    if (acciones.isEmpty()) return
+    Surface(tonalElevation = 4.dp) {
+        FlowRow(
+            Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.md),
+            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm, Alignment.CenterHorizontally),
+        ) {
+            acciones.forEach { (accion, texto, alTocar) ->
+                key(accion) {
+                    Button(
+                        onClick = alTocar,
+                        enabled = libre,
+                        colors = if (accion == ReservationAction.CANCEL) {
+                            ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        },
+                        shape = RoundedCornerShape(50),
+                    ) { Text(if (accion == state.pendingAction) GUARDANDO else texto) }
+                }
+            }
+        }
     }
 }
 

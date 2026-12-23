@@ -1,5 +1,6 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,15 +19,17 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import kotlin.math.roundToInt
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +48,8 @@ import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Error
 import com.avoqado.pos.designsystem.theme.Success
 import com.avoqado.pos.designsystem.components.AvoqadoModalBottomSheet
+import com.avoqado.pos.designsystem.components.SobranteQueNoLlegaALaHoja
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 
 /** Lo que dice la hoja mientras el cierre va en camino ([CashDrawerViewModel.cerrandoCaja]). */
 internal const val GUARDANDO_EL_CIERRE = "Guardando el cierre…"
@@ -79,11 +84,11 @@ fun CloseDrawerSheet(
      */
     actividadDeOtrosAparatos: List<String> = emptyList(),
 ) {
-    var amountText by remember { mutableStateOf("") }
-    var noteText by remember { mutableStateOf("") }
+    var amountText by rememberSaveable { mutableStateOf("") }
+    var noteText by rememberSaveable { mutableStateOf("") }
     var sospechaPendiente by remember { mutableStateOf<SospechaDeConteo?>(null) }
-    var conFondo by remember { mutableStateOf(preferencias.prendido) }
-    var fondoText by remember { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${(it % 100).toString().padStart(2, '0')}" }.orEmpty()) }
+    var conFondo by rememberSaveable { mutableStateOf(preferencias.prendido) }
+    var fondoText by rememberSaveable { mutableStateOf(preferencias.fondoCents?.let { "${it / 100}.${(it % 100).toString().padStart(2, '0')}" }.orEmpty()) }
 
     // P2 Codex: `toInt()` TRUNCA — $128.14 → 12813.999… → $128.13 y un centavo de faltante inventado. iOS redondea.
     val actualCents = ((amountText.toDoubleOrNull() ?: 0.0) * 100).roundToInt()
@@ -101,9 +106,20 @@ fun CloseDrawerSheet(
         onClosed?.invoke(actualCents)
     }
 
+    // Mientras guarda no se esconde (arrastrar, tocar fuera, Atrás, Esc): si falla, lo contado sigue aquí (hz:d07a9dd4:D2).
+    val cerrandoAhora by rememberUpdatedState(cerrando)
+    val quitar = { if (!cerrandoAhora) onDismiss() }
+    val hoja = estadoDeHojaDeCaja { it != SheetValue.Hidden || !cerrandoAhora }
+    // Si ya venía bajando cuando empezó a guardar (la X de Windows), o Material la acomoda escondida al cambiar de alto a medio
+    // arrastre, regresa: escondida taparía la app sin verse.
+    LaunchedEffect(cerrando, hoja.currentValue) { if (cerrando) hoja.show() }
     AvoqadoModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        onDismissRequest = quitar,
+        sheetState = hoja,
+        // En Windows la X baja la hoja sin preguntar: mientras guarda, sin X.
+        conXPropia = cerrando,
+        // Atrás y Esc tampoco preguntan: con [alAtras] la hoja no se esconde sola.
+        alAtras = quitar,
     ) {
         com.avoqado.pos.designsystem.components.ImmersiveWindow()
         Column(
@@ -112,6 +128,8 @@ fun CloseDrawerSheet(
                 // a su ventana, asi que el ajuste va en el contenido.
                 .imePadding()
                 .fillMaxWidth()
+                // La rueda del mouse baja la hoja sin «soltarla», así que nada la regresa (Codex r3 #2): mientras guarda no le llega.
+                .then(if (cerrando) Modifier.nestedScroll(SobranteQueNoLlegaALaHoja) else Modifier)
                 // En una ventana baja (WINDOWS) «Cerrar caja» sigue al alcance con el interruptor y el fondo a la vista.
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = AvoqadoTheme.spacing.lg)
@@ -178,6 +196,7 @@ fun CloseDrawerSheet(
                     onValueChange = { newValue ->
                         if (newValue.isEmpty() || newValue.matches(Regex("^\\d*\\.?\\d{0,2}$"))) fondoText = newValue
                     },
+                    enabled = !cerrando,
                     label = { Text(CierreConFondo.ETIQUETA_FONDO) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
@@ -204,6 +223,8 @@ fun CloseDrawerSheet(
                         amountText = newValue
                     }
                 },
+                // Se manda lo que contó al confirmar: cambiarlo mientras guarda enseñaría otro retiro.
+                enabled = !cerrando,
                 label = { Text("Conteo real ($)") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
@@ -216,6 +237,7 @@ fun CloseDrawerSheet(
             OutlinedTextField(
                 value = noteText,
                 onValueChange = { noteText = it },
+                enabled = !cerrando,
                 label = { Text("Nota (opcional)") },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),

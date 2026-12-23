@@ -48,11 +48,29 @@ class MarcharPorSincronizarPantallaTest {
         assertEquals(listOf<Pair<String?, String>>("Postres" to "Postres", null to "Inmediato"), tocados)
     }
 
+    /** hz:f9598584:D1: sin internet, la única puerta para liberarlo era la de lo ya sincronizado. */
     @Test
-    fun `lo que se libera por producto no trae menu`() {
-        pintar(listOf(linea("0", "Flan", postres.copy(preparationVersion = 1))))
+    fun `lo que se libera por producto trae el mismo menu mientras sincroniza`() {
+        pintar(listOf(linea("0", "Flan", postres.copy(preparationVersion = 1)), linea("1", "Pay", postres.copy(preparationVersion = 1))))
+        compose.onAllNodesWithContentDescription("Acciones del tiempo").assertCountEquals(1)
+        compose.onAllNodesWithContentDescription("Acciones del tiempo")[0].performClick()
+        assertEquals(listOf<Pair<String?, String>>("Postres" to "Postres"), tocados)
+    }
+
+    @Test
+    fun `una ronda rechazada que se libera por producto tampoco trae menu`() {
+        pintar(listOf(linea("0", "Flan", postres.copy(preparationVersion = 1))), rechazada = true)
         compose.onAllNodesWithContentDescription("Acciones del tiempo").assertCountEquals(0)
-        compose.onNodeWithText("1× Flan · Postres").assertExists()
+    }
+
+    /** Codex r1 #8: «Importe personalizado» en un tiempo por producto estrenaba un menú con «0 productos». */
+    @Test
+    fun `un tiempo que solo tiene un importe suelto no trae menu`() {
+        val importe = CartItem(id = "9", type = CartItemType.CustomAmount, name = "Importe personalizado", unitPrice = 5000,
+            serviceCourse = postres.copy(preparationVersion = 1))
+        pintar(listOf(PendingLine(importe, null, externalId = "sync:r1:9")))
+        compose.onAllNodesWithContentDescription("Acciones del tiempo").assertCountEquals(0)
+        compose.onNodeWithText("1× Importe personalizado · Postres").assertExists()
     }
 
     @Test

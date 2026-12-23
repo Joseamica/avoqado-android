@@ -14,6 +14,7 @@ import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.TicketPlan
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -38,6 +39,10 @@ fun esImpresoraDeLaCaja(stationId: String?): Boolean = stationId?.startsWith(IMP
 
 /** La misma regla que `sinImpresoraDeCocina`: una estación «Sin comanda» no es cocina. */
 fun PrintConfig.sinEstacionesDeCocina() = stations.none { it.active && it.sendsComanda }
+
+/** La impresora de la estación default (activa), o `null`. La usa sólo el papel de respaldo. */
+internal fun PrintConfig.impresoraDeLaDefault(): PrinterInfo? =
+    stations.firstOrNull { it.id == defaultStationId && it.active }?.printerId?.let { id -> printers.firstOrNull { it.id == id } }
 
 /**
  * hz:d97109a2:D3: en un negocio sin estaciones de cocina, lo que no lleva ruta va a TODAS las impresoras de cocina de la caja: la
@@ -107,8 +112,7 @@ class ComandaPrinter @Inject constructor(
         // Etapa 3 del KDS (3.4): una estación «sólo pantalla» que sale de RESPALDO no tiene impresora propia — usa la de
         // la estación default (spec §5); si tampoco hay, `printComandas` cae a la cocina local y luego a la caja.
         val deRespaldo = station?.respaldoLocal == true
-        val printerId = if (deRespaldo) impresoraDeLaDefault(config) else station?.printerId
-        val printerInfo = printerId?.let { pid -> config.printers.firstOrNull { it.id == pid } }
+        val printerInfo = if (deRespaldo) config.impresoraDeLaDefault() else station?.printerId?.let { pid -> config.printers.firstOrNull { it.id == pid } }
         // Si esa impresora ya se quitó de la caja, cae al respaldo de siempre (la primera de cocina).
         val deLaCaja = plan.stationId?.takeIf(::esImpresoraDeLaCaja)?.let { id ->
             printerService.getPrinters(PrinterRole.KITCHEN).firstOrNull { IMPRESORA_DE_LA_CAJA + it.id == id }
@@ -148,10 +152,6 @@ class ComandaPrinter @Inject constructor(
             deRespaldo = deRespaldo,
         )
     }
-
-    /** La impresora de la estación default (activa), o `null`. La usa sólo el papel de respaldo. */
-    private fun impresoraDeLaDefault(config: PrintConfig): String? =
-        config.defaultStationId?.let { d -> config.stations.firstOrNull { it.id == d && it.active } }?.printerId
 
     /**
      * Print one comanda per station. Each plan is wrapped independently — a failing
@@ -213,6 +213,8 @@ class ComandaPrinter @Inject constructor(
             skippedPlans = skippedPlans + otro.skippedPlans,
             copiasPendientes = copiasPendientes + otro.copiasPendientes,
             hojas = hojas + otro.hojas,
+            detenidos = detenidos + otro.detenidos,
+            impresorasCaidas = impresorasCaidas + otro.impresorasCaidas,
         )
 
         /** Esto mismo sin [planes], que se saltaron y se van a intentar aparte (el respaldo de la libreta). */
@@ -238,7 +240,7 @@ class ComandaPrinter @Inject constructor(
         plans: List<TicketPlan>,
         config: PrintConfig,
         orderNumber: String,
-        orderType: String = "En tienda",
+        orderType: String = EN_EL_LOCAL,
         serverName: String? = null,
         /** COMBOS — `orderItemId` → nombre del combo. Vacío = comanda de siempre. */
         comboNames: Map<String, String> = emptyMap(),

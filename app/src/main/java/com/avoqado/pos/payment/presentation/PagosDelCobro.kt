@@ -234,10 +234,16 @@ internal fun PagosDelCobro(
                         verticalArrangement = Arrangement.spacedBy(espacio.xxs),
                     ) {
                         for (item in items) {
-                            RenglonDeImporte("${item.quantity} × ${item.name}", formatMoneyFromCents(item.lineTotal))
+                            RenglonDeImporte(item.weightSummary?.let { "${item.name} · $it" } ?: "${item.quantity} × ${item.name}", formatMoneyFromCents(item.lineTotal))
                         }
                     }
                     HorizontalDivider()
+                }
+                // hz:c17d3715:D2: como en la cuenta de la mesa: el descuento resta en verde, lo demás suma con «+».
+                for (ajuste in cuenta.ajustes) {
+                    val monto = formatMoneyFromCents(ajuste.cents)
+                    if (ajuste.cents < 0) RenglonDeImporte(ajuste.etiqueta, monto, color = Success)
+                    else RenglonDeImporte(ajuste.etiqueta, "+$monto", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 RenglonDeImporte("Consumo", formatMoneyFromCents(cuenta.baseDeLaCuentaCents), destacado = true)
                 val propinaCents = cuenta.propinaPagadaCents + propinaPorCobrarCents
@@ -264,7 +270,8 @@ internal fun PagosDelCobro(
     }
     if (acotada) BoxWithConstraints(modifier.fillMaxWidth()) {
         // Codex v5 #9: abajo de 360 dp no caben Orden y Pagos con su propio desliz: se desliza todo junto.
-        if (maxHeight >= 360.dp) contenido(maxOf(maxHeight * 0.45f, 140.dp))
+        // hz:c17d3715:D2: lo que ocupan los renglones de más lo cede Pagos, que se desliza; si no, se comían la lista y «Total».
+        if (maxHeight >= 360.dp) contenido(maxOf(maxHeight * 0.45f, 140.dp) - 26.dp * cuenta.ajustes.size)
         else Box(Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) { contenido(null) }
     }
     else Box(modifier.fillMaxWidth()) { contenido(null) }
@@ -959,13 +966,14 @@ internal fun RenglonDeImporte(
     monto: String,
     destacado: Boolean = false,
     estiloMonto: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.bodyMedium,
+    color: Color = Color.Unspecified,
 ) {
     val estilo = MaterialTheme.typography.bodyMedium
     val peso = if (destacado) FontWeight.SemiBold else null
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(etiqueta, modifier = Modifier.weight(1f), style = estilo, fontWeight = peso)
+        Text(etiqueta, modifier = Modifier.weight(1f), style = estilo, fontWeight = peso, color = color)
         Spacer(Modifier.padding(horizontal = AvoqadoTheme.spacing.xs))
-        Text(monto, style = estiloMonto, fontWeight = peso)
+        Text(monto, style = estiloMonto, fontWeight = peso, color = color)
     }
 }
 

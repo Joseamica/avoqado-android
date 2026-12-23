@@ -1,7 +1,10 @@
 package com.avoqado.pos.tables.data
 
+import com.avoqado.pos.pos.data.model.CambioDePrecio
 import com.avoqado.pos.pos.data.model.CartItem
 import com.avoqado.pos.pos.data.model.CartItemType
+import com.avoqado.pos.pos.data.model.aplicarCambiosDePrecio
+import com.avoqado.pos.pos.data.model.preciosDeExtrasQueVioElCliente
 import com.avoqado.pos.pos.data.model.promotionRefDe
 import com.avoqado.pos.pos.domain.etiquetasEnCocina
 import com.avoqado.pos.pos.domain.notasPorExtra
@@ -22,9 +25,14 @@ fun buildTableRoundRequests(
             val ref = requireNotNull(promotionRefDe(siblings, instance))
             return@mapNotNull AddOrderItemRequest(quantity = 1, promotionRef = ref)
         }
+        // «Se cobra el precio que vio el cliente»: un producto dice qué precio mostró. Sin la hora de su catálogo («Repetir» algo que ya no
+        // está en esta tableta) no se puede respetar: el SERVIDOR cobra lo de hoy y contesta qué cambió, para decirlo.
+        val esProducto = item.type is CartItemType.ProductItem
+        val delCatalogo = esProducto && item.catalogAt != null
         AddOrderItemRequest(
             productId = (item.type as? CartItemType.ProductItem)?.productId,
             quantity = item.quantity,
+            weightQuantity = item.weightKg,
             notes = item.itemNote,
             modifierIds = item.selectedModifiers.map { it.modifierId }.ifEmpty { null },
             modifierNotes = item.selectedModifiers.notasPorExtra().ifEmpty { null },
@@ -35,6 +43,9 @@ fun buildTableRoundRequests(
             isCortesia = item.isCortesia.takeIf { it },
             cortesiaReason = item.cortesiaReason?.takeIf { item.isCortesia },
             seat = seats[item.id],
+            displayedUnitPrice = item.unitPrice.takeIf { esProducto },
+            displayedModifierPrices = item.preciosDeExtrasQueVioElCliente().takeIf { delCatalogo && it.isNotEmpty() },
+            catalogAt = item.catalogAt.takeIf { delCatalogo },
         )
     }
 }
@@ -51,31 +62,48 @@ fun stampTableRoundLines(lines: List<com.avoqado.pos.tables.presentation.TableOr
     }
 }
 
+/**
+ * Los renglones ya sellados ([stampTableRoundLines]) con lo que el SERVIDOR cobró, mientras llega la cuenta completa.
+ * Cobrar busca por `CartItem.id`; aquí la llave del SERVIDOR es la de la ronda.
+ */
+fun conPreciosCobrados(
+    lines: List<com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine>, cambios: List<CambioDePrecio>,
+): List<com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine> = lines.map { line ->
+    val suyos = cambios.filter { it.externalId != null && it.externalId == line.externalId }.map { it.copy(externalId = line.item.id) }
+    line.copy(item = aplicarCambiosDePrecio(listOf(line.item), suyos).single())
+}
+
 /** La categoría de un producto del catálogo: a veces llega sólo anidada (`category.id`). Decide su impresora (hz:a029cb6b:D24). */
 fun categoriaDelCatalogo(product: com.avoqado.pos.pos.data.model.Product): String? = product.categoryId ?: product.category?.id
 
 /**
  * Preserve ordinary history; never repeat package components as separately priced products.
- * La línea de la cuenta no trae categoría: [categoriaDe] la toma del catálogo, o la comanda repetida saldría en la estación por
+ * La línea de la cuenta no trae categoría: se toma del catálogo ([delCatalogo]), o la comanda repetida saldría en la estación por
  * default en vez de la de su categoría (hz:a029cb6b:D24).
+ * Repetir es pedir otra vez: va al precio de HOY del catálogo, el producto y cada extra (hz:nube0000:na04be1d; Square también, visto el
+ * 21-dic). Lo que ya no está en el catálogo de la tableta se queda con el precio de la cuenta.
  */
-fun buildRepeatedTableLines(items: List<OrderDetailItem>, categoriaDe: (productId: String) -> String? = { null }): List<CartItem> {
+fun buildRepeatedTableLines(items: List<OrderDetailItem>, delCatalogo: (productId: String) -> com.avoqado.pos.pos.data.model.Product? = { null }): List<CartItem> {
     require(items.none { it.orderPromotionId != null }) { "Este tiempo incluye un combo. Elige el paquete completo desde Combos para conservar su precio." }
     return items.mapNotNull { item ->
         val productId = item.productId ?: return@mapNotNull null
+        val product = delCatalogo(productId)
+        val extras = product?.modifierGroups.orEmpty().flatMap { it.group?.modifiers.orEmpty() }.associate { it.id to it.priceInCents }
         CartItem(type = CartItemType.ProductItem(productId), name = item.productName ?: "Producto",
-            unitPrice = kotlin.math.round(item.unitPrice * 100).toInt(), quantity = item.quantity,
+            unitPrice = product?.priceInCents ?: kotlin.math.round(item.unitPrice * 100).toInt(), quantity = item.quantity,
             selectedModifiers = item.modifiers.map {
-                com.avoqado.pos.pos.data.model.SelectedModifier("", "", it.id, it.name, kotlin.math.round(it.price * 100).toInt(), note = it.notes)
+                com.avoqado.pos.pos.data.model.SelectedModifier("", "", it.id, it.name,
+                    extras[it.id] ?: kotlin.math.round(it.price * 100).toInt(), note = it.notes)
             },
-            itemNote = item.notes, serviceCourse = item.serviceCourse, categoryId = categoriaDe(productId))
+            itemNote = item.notes, serviceCourse = item.serviceCourse, categoryId = product?.let(::categoriaDelCatalogo),
+            catalogAt = product?.catalogAt)
     }
 }
 
 /** Lo que «Repetir» copia de un renglón que sigue en la cola, como si ya estuviera en la cuenta: sin su cortesía ni sus rebajas. */
 fun comoRenglonDeLaCuenta(line: com.avoqado.pos.tables.presentation.TableOrderViewModel.PendingLine) = OrderDetailItem(
     id = line.item.id, productId = (line.item.type as? CartItemType.ProductItem)?.productId, productName = line.item.name,
-    quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, notes = line.item.itemNote,
+    quantity = line.item.quantity, unitPrice = line.item.unitPrice / 100.0, weightQuantity = line.item.weightKg, notes = line.item.itemNote,
     modifiers = line.item.selectedModifiers.map { OrderDetailModifier(it.modifierId, it.modifierName, it.priceInCents / 100.0, it.note) },
     serviceCourse = line.item.serviceCourse, orderPromotionId = line.item.promotionInstanceId,
 )
@@ -113,7 +141,7 @@ fun seedTableRoundPreparation(
     val inputs = stamped.mapNotNull { line ->
         val product = line.item.type as? CartItemType.ProductItem ?: return@mapNotNull null
         com.avoqado.pos.printing.routing.RoutableItem(line.item.id, product.productId, line.item.categoryId,
-            line.item.name, line.item.quantity, line.item.selectedModifiers.etiquetasEnCocina(), line.item.itemNote,
+            line.item.nombreEnCocina, line.item.quantity, line.item.selectedModifiers.etiquetasEnCocina(), line.item.itemNote,
             line.item.promotionName, line.item.serviceCourse, line.externalId, line.item.promotionInstanceId)
     }
     // «No lleva comanda»: lo de estaciones sin comanda nunca se siembra (ni en «Servicio y entregas» ni en papel).
@@ -125,7 +153,7 @@ fun seedTableRoundPreparation(
                     id = "local:$roundKey:$id:${plan.stationId.orEmpty()}", orderId = orderId,
                     localOrderId = orderId.takeIf { provisional }, externalId = line.externalId,
                     sourceKey = com.avoqado.pos.printing.routing.KitchenDeliveryPolicy.folio("round:$roundKey", plan.stationId),
-                    stationId = plan.stationId, orderNumber = orderNumber, productName = line.item.name,
+                    stationId = plan.stationId, orderNumber = orderNumber, productName = line.item.nombreEnCocina,
                     quantity = line.item.quantity, serviceCourse = line.item.serviceCourse,
                     orderPromotionId = line.item.promotionInstanceId,
                     modifiers = line.item.selectedModifiers.etiquetasEnCocina(), notes = line.item.itemNote,

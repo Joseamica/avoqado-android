@@ -1,5 +1,10 @@
 package com.avoqado.pos.cashdrawer.presentation
 
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.delay
+import android.os.SystemClock
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -10,6 +15,7 @@ import com.avoqado.pos.cashdrawer.data.PaginasDeMas
 import com.avoqado.pos.cashdrawer.data.ComprobanteDeRetiro
 import com.avoqado.pos.cashdrawer.data.ComprobantesDeRetiroPorImprimir
 import com.avoqado.pos.cashdrawer.data.ResultadoDelRetiro
+import com.avoqado.pos.cashdrawer.data.VentasPorCategoria
 import com.avoqado.pos.cashdrawer.data.RetiroTicketBuilder
 import com.avoqado.pos.cashdrawer.data.llaveDelRetiro
 import com.avoqado.pos.cashdrawer.data.nombreDeLaSesion
@@ -34,6 +40,7 @@ import com.avoqado.pos.dactilar.huellaDelPin
 import com.avoqado.pos.printing.data.model.TablaDeAcentos
 import com.avoqado.pos.tpvsettings.data.TpvSettingsRepository
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import java.time.format.DateTimeFormatter
 import java.util.UUID
@@ -60,6 +67,17 @@ import com.avoqado.pos.cashdrawer.data.CorteTicketBuilder
 
 private const val TAG = "💰 CashDrawerVM"
 
+private const val LO_QUE_TARDA_UN_GIRO_MS = 10_000L
+
+/** El corte en pantalla: el de la caja recién cerrada o el que se tocó en Historial. Se lee de UNA fuente ([CashDrawerViewModel.corte]). */
+data class CorteALaVista(
+    val sessionId: String,
+    /** Cierre con fondo (D6): la cuenta que confirmó la hoja, sólo mientras sale el corte recién cerrado (nunca del historial). */
+    val cuenta: CuentaDelCierre? = null,
+    /** Si QUIEN CERRÓ podía sacar el retiro: se captura al cerrar, no se vuelve a preguntar por quien esté dentro ahora. */
+    val puedeRetirar: Boolean = true,
+)
+
 /** Lo que ve el cajero cuando el servidor dice que la caja que contó ya la había cerrado otro aparato (hz:de3ca3e4:D1). */
 internal const val MENSAJE_CAJA_YA_CERRADA = "Esta caja ya la había cerrado otro aparato. Tu conteo no se guardó."
 
@@ -77,6 +95,8 @@ enum class CashDrawerSection(val label: String) {
     CURRENT("Caja actual"),
     HISTORY("Historial"),
 }
+
+private const val CADA_CUANTO_SE_PONE_AL_DIA_MS = 30_000L
 
 @HiltViewModel
 class CashDrawerViewModel @Inject constructor(
@@ -210,6 +230,71 @@ class CashDrawerViewModel @Inject constructor(
         } else {
             loadTenderBreakdown(corte, fromMillis, toMillis, sesionId)
         }
+    }
+
+    /** «Ventas por categoría» de cada corte (hz:310453f8:D3), por su llave como [desgloses]. Sólo la pantalla escribe aquí. */
+    private val _categorias = MutableStateFlow<Map<String, VentasPorCategoria>>(emptyMap())
+    val categorias: StateFlow<Map<String, VentasPorCategoria>> = _categorias.asStateFlow()
+
+    /** Cuántas lecturas se han empezado de cada corte: sólo publica la última. */
+    private val lecturasDeCategorias = mutableMapOf<String, Int>()
+
+    /** La red volvió con una lectura en vuelo: si ésa falla, se pide otra vez al terminar (como [reintentosDelDesglose]). */
+    private val categoriasPorRepetir = mutableSetOf<String>()
+
+    fun loadCategorias(corte: String, sesionId: String) {
+        val lectura = (lecturasDeCategorias[corte] ?: 0) + 1
+        lecturasDeCategorias[corte] = lectura
+        _categorias.value += corte to VentasPorCategoria.Consultando
+        viewModelScope.launch {
+            var ventas: VentasPorCategoria = VentasPorCategoria.NoDisponible
+            try {
+                ventas = repository.getCategoriasDelCorte(sesionId)
+            } finally {
+                if (lecturasDeCategorias[corte] == lectura) {
+                    _categorias.value += corte to ventas
+                    if (categoriasPorRepetir.remove(corte) && ventas == VentasPorCategoria.NoDisponible) loadCategorias(corte, sesionId)
+                }
+            }
+        }
+    }
+
+    /** Al volver la red, si a este corte le faltan sus categorías. */
+    fun recargarCategoriasSiFaltan(corte: String, sesionId: String) {
+        when (_categorias.value[corte]) {
+            is VentasPorCategoria.Lista, VentasPorCategoria.SinSoporte -> Unit
+            null, VentasPorCategoria.Consultando -> categoriasPorRepetir += corte
+            else -> loadCategorias(corte, sesionId)
+        }
+    }
+
+    /** El corte PARCIAL sigue vendiendo: sus dos consultas se piden juntas, o «Ventas netas» y las categorías dirían horas distintas. */
+    fun cargarParcial(caja: CashDrawerSessionEntity) {
+        loadTenderBreakdown(llaveDelCorte(caja), caja.openedAt, null, caja.id)
+        loadCategorias(llaveDelCorte(caja), caja.id)
+    }
+
+    /** Al volver la red: si al parcial le falló una de las dos, se piden las dos. */
+    fun recargarParcialSiFalta(caja: CashDrawerSessionEntity) {
+        val corte = llaveDelCorte(caja)
+        val falloElDesglose = _desgloses.value[corte]?.let { it.filas == null && !it.consultando } == true
+        if (falloElDesglose || _categorias.value[corte] == VentasPorCategoria.NoDisponible) return cargarParcial(caja)
+        recargarDesgloseSiFalta(corte, caja.openedAt, null, caja.id)
+        recargarCategoriasSiFaltan(corte, caja.id)
+    }
+
+    /**
+     * Las categorías del papel. El corte cerrado imprime lo que ya se ve; si falta, y siempre en el parcial (que imprime lo de este
+     * momento), se consultan con el mismo tope que los vales: el papel nunca espera por ellas más de eso.
+     */
+    private suspend fun categoriasParaElCorte(session: CashDrawerSessionEntity, isPartial: Boolean): VentasPorCategoria {
+        val aLaVista = _categorias.value[llaveDelCorte(session)]
+        if (aLaVista == VentasPorCategoria.SinSoporte || (aLaVista is VentasPorCategoria.Lista && !isPartial)) return aLaVista
+        if (!conectividad.isConnected.value || !conectividad.isServerReachable.value) return VentasPorCategoria.NoDisponible
+        // La sucursal de la CAJA del corte, no la activa: el usuario puede cambiarla mientras se espera.
+        val sucursal = session.venueId.ifBlank { secureStorage.venueId.orEmpty() }
+        return consultarConTope(viewModelScope, TOPE_VALES_DEL_CORTE_MS) { repository.getCategoriasDelCorte(session.id, sucursal) }
+            ?: VentasPorCategoria.NoDisponible
     }
 
     /** D68 #13: con red y servidor; lo observa sólo la pantalla del corte (perezoso: las pruebas que no lo leen no lo arman). */
@@ -362,7 +447,8 @@ class CashDrawerViewModel @Inject constructor(
         }
     }
 
-    private suspend fun releerSinTronar() {
+    /** Sólo lo guardado en el aparato, sin red. */
+    suspend fun releerSinTronar() {
         runCatching { releerLaCaja() }.onFailure { Log.e(TAG, "❌ Error releyendo la caja: ${it.message}") }
     }
 
@@ -407,6 +493,50 @@ class CashDrawerViewModel @Inject constructor(
             loadCurrentSession()
         }
     }
+
+    /** Cuántas hojas y cortes hay abiertos. Con uno a la vista la caja no cambia debajo de quien captura o lee. */
+    private var pausas = 0
+
+    fun pausarAlDia() { pausas++ }
+
+    fun seguirDespuesDeLaPausa() { pausas-- }
+
+
+    /** Cambia cuando muere el proceso: una captura restaurada de OTRO ViewModel no sabe de qué caja era. */
+    val instancia: String = java.util.UUID.randomUUID().toString()
+
+    /**
+     * hz:fb02e3e1:D1: con «Caja» a la vista, lo que cobra otro aparato no se veía hasta salir y entrar. Pregunta cada 30 s y al
+     * volver la conexión. No pregunta mientras hay algo abierto, un aviso sin leer o algo por subir: preguntar reenvía la cola
+     * ([CashDrawerRepository.syncFromApi]) y un retiro se quedaría esperando detrás.
+     */
+    suspend fun seguirAlDia() {
+        var volvioLaRed = false
+        combine(conectividad.isConnected, conectividad.isServerReachable) { red, servidor -> red && servidor }
+            .distinctUntilChanged()
+            .collectLatest { enLinea ->
+                if (!enLinea) {
+                    volvioLaRed = true
+                    return@collectLatest
+                }
+                while (true) {
+                    if (!volvioLaRed) delay(CADA_CUANTO_SE_PONE_AL_DIA_MS)
+                    volvioLaRed = false
+                    if (!puedePonerseAlDia()) continue
+                    // En viewModelScope: salir de la pantalla corta la espera, nunca la lectura a medias.
+                    viewModelScope.launch {
+                        sincronizar()
+                        releerSinTronar()
+                    }.join()
+                }
+            }
+    }
+
+    /** Con otra lectura en camino se salta la vuelta: quien espera turno arrancaría con lo que se haya abierto mientras tanto. */
+    fun puedePonerseAlDia(): Boolean = pausas == 0 && !candadoDelSync.isLocked && errorMessage.value == null &&
+        _avisoDelRetiro.value == null && _retiro.value == RetiroUi.Cerrado && !_cerrandoCaja.value &&
+        printCorteResult.value == null && repository.movimientosPorSubir.value == 0 && roleManager.puedeOperarCajon &&
+        conectividad.isConnected.value && conectividad.isServerReachable.value
 
     // MARK: - Navigation
 
@@ -891,11 +1021,67 @@ class CashDrawerViewModel @Inject constructor(
     /** Se llama al abrir la hoja de cierre, ANTES de recargar: fija el id de la caja que se va a contar (hz:de3ca3e4:D1). */
     fun abrirHojaDeCierre() {
         cajaContada = _currentSession.value?.id
+        _corteALaVista.value = null
+        _hojaDeCierre.value = ++aperturas
     }
 
     /** El cierre va en camino: la hoja apaga su botón. Al terminar sin cerrar, se prende otra vez con el importe capturado. */
     private val _cerrandoCaja = MutableStateFlow(false)
     val cerrandoCaja: StateFlow<Boolean> = _cerrandoCaja.asStateFlow()
+
+    /**
+     * La ventana «Cerrar caja» y el corte a la vista. 🔴 Son de aquí y la pantalla sólo los pinta: cuando ella los pasaba de mano en
+     * mano, un Atrás o un giro en el instante justo dejaba un cierre hecho sin su corte (hz:d07a9dd4:D2, Codex r1 a r3).
+     */
+    private val _hojaDeCierre = MutableStateFlow<Int?>(null)
+
+    /** El número de esta apertura (`null` = cerrada): lo tecleado en una que terminó a medio giro no sale en la siguiente (Opus r4 #2). */
+    val hojaDeCierre: StateFlow<Int?> = _hojaDeCierre.asStateFlow()
+    private var aperturas = 0
+    private val _corteALaVista = MutableStateFlow<CorteALaVista?>(null)
+    val corteALaVista: StateFlow<CorteALaVista?> = _corteALaVista.asStateFlow()
+
+    /** `null` = regresar del corte. */
+    fun verCorte(corte: CorteALaVista?) { _corteALaVista.value = corte }
+
+    /** Arrastrar, tocar fuera, Atrás, Esc y la X. Mientras guarda no la quita: si falla, lo contado sigue ahí. */
+    fun quitarHojaDeCierre() { if (!_cerrandoCaja.value) _hojaDeCierre.value = null }
+
+    /** Quien salió de «Caja» no encuentra al volver ni la ventana ni «Retira $…» de una caja ya cerrada. El cierre en camino sigue. */
+    private fun olvidarElCierre() {
+        _hojaDeCierre.value = null
+        _corteALaVista.value = null
+    }
+
+    private var seGiroA = 0L
+
+    /** La pantalla se va: al [gira]r, la que nace enseguida encuentra todo; si no, se olvida. */
+    fun cajaSeVa(gira: Boolean) { if (gira) seGiroA = SystemClock.elapsedRealtime() else olvidarElCierre() }
+
+    /**
+     * La pantalla nace; [restaurada] = con lo que otra guardó. 🔴 Un teléfono acostado no enseña «Caja» y al enderezarlo, quizá horas
+     * después, la restaura: para entonces el corte ya no se enseña (Opus r4 #1).
+     */
+    fun cajaALaVista(restaurada: Boolean) {
+        if (!restaurada) olvidarElCierre() else if (SystemClock.elapsedRealtime() - seGiroA > LO_QUE_TARDA_UN_GIRO_MS) _corteALaVista.value = null
+    }
+
+    /**
+     * Lo que llama la hoja. 🔴 Corre aquí y no en la pantalla: girar la destruye, cortaba la espera y salía «No se pudo cerrar la caja»
+     * de un cierre que ya iba en camino. Sin la ventana no hace nada: quien ya la quitó no confirmó.
+     */
+    fun cerrarCaja(actualAmountCents: Int, note: String?, fondoCents: Int?) {
+        if (_hojaDeCierre.value == null) return
+        viewModelScope.launch {
+            // 🔴 Sólo hay corte si el cierre se registró, y se arma con lo que quedó DESPUÉS de que el servidor contestó.
+            val cerrada = closeSession(actualAmountCents, note, fondoCents) ?: return@launch
+            // Si otro aparato ya la había cerrado no hay corte que enseñar: el aviso lo dice (errorMessage).
+            if (_hojaDeCierre.value != null && !cerrada.yaLaHabiaCerradoOtroAparato) {
+                _corteALaVista.value = CorteALaVista(cerrada.sessionId, cerrada.cuenta, puedeRetirar = puedeRetirarAhora())
+            }
+            _hojaDeCierre.value = null
+        }
+    }
 
     /** `null` = no se pudo cerrar; el motivo queda en [errorMessage]. Un segundo toque con el cierre en vuelo no hace nada. */
     suspend fun closeSession(actualAmountCents: Int, note: String?, fondoCents: Int? = null): CorteCerrado? {
@@ -1145,14 +1331,18 @@ class CashDrawerViewModel @Inject constructor(
         }
 
         try {
+            // Las dos consultas opcionales van A LA VEZ: sus topes no se suman.
+            val categorias = viewModelScope.async { categoriasParaElCorte(session, isPartial) }
             val valesSinCobrar = valesSinCobrarParaElCorte(session)
+            val ventasPorCategoria = categorias.await()
             val data = CorteTicketBuilder.build(
                 session = session,
                 nombreDeLaCaja = runCatching { repository.nombreDeLaCaja(session.cajaId) }.getOrNull(),
                 textoSinConteo = textoSinConteo,
                 conteoNoGuardado = conteoNoGuardado,
                 events = events,
-                tenders = tenders,
+                // Con la red lenta, el desglose del corte cerrado pudo llegar a la pantalla durante esa espera.
+                tenders = tenders ?: _desgloses.value[llaveDelCorte(session)]?.filas.takeIf { !isPartial },
                 venueName = venueName,
                 paperWidth = printer.paperWidth,
                 isPartial = isPartial,
@@ -1165,6 +1355,7 @@ class CashDrawerViewModel @Inject constructor(
                 valesSinCobrar = valesSinCobrar,
                 firmado = firmado,
                 llegoDespues = llegoDespues,
+                ventasPorCategoria = ventasPorCategoria,
             )
             printerService.sendPrintData(data, printer)
             _printCorteResult.value = PrintCorteResult.Success(isPartial)
@@ -1230,7 +1421,10 @@ class CashDrawerViewModel @Inject constructor(
             }.getOrNull()
             // hz:nube0000:na12fc7f: la impresión NUNCA escribe en la pantalla ni toca su reintento. Si su lectura salió bien (hay red),
             // la pantalla del parcial vuelve a leer por SU camino, para que pantalla y papel no se queden distintos (Codex r1 #6).
-            if (tenders != null) loadTenderBreakdown(llaveDelCorte(session), session.openedAt, cierre, session.id)
+            if (tenders != null) {
+                loadTenderBreakdown(llaveDelCorte(session), session.openedAt, cierre, session.id)
+                loadCategorias(llaveDelCorte(session), session.id)
+            }
             imprimirElCorte(
                 session = session,
                 events = frescos,

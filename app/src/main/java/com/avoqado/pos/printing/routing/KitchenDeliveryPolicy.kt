@@ -1,5 +1,6 @@
 package com.avoqado.pos.printing.routing
 
+import com.avoqado.pos.pos.data.model.dicePeso
 import com.avoqado.pos.pos.domain.sinNota
 import com.avoqado.pos.core.data.lan.KdsComanda
 import com.avoqado.pos.core.data.lan.KdsComandaItem
@@ -110,7 +111,8 @@ object KitchenDeliveryPolicy {
                 return@forEachIndexed
             }
             val producto = l.orderItemIds.firstNotNullOfOrNull { productoDe[it] }
-            val llave = Triple(if (!producto.isNullOrEmpty()) "id:$producto" else "nm:${l.productName}", sinNotas.modifiers, l.notes)
+            val llave = listOf(if (!producto.isNullOrEmpty()) "id:$producto" else "nm:${l.productName}", sinNotas.modifiers, l.notes,
+                l.productName.takeIf(::dicePeso)) // hz:a9657299:D1: como el ruteo
             juntas[llave] = juntas[llave]?.let { j -> j.copy(quantity = j.quantity + l.quantity, orderItemIds = j.orderItemIds + l.orderItemIds) }
                 ?: sinNotas
         }

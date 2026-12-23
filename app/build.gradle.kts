@@ -80,7 +80,7 @@ android {
         minSdk = 26
         targetSdk = 36
         versionCode = 73
-        versionName = "2.25.84"
+        versionName = "2.25.85"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -252,6 +252,8 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.13")
     testImplementation(composeBom)
     testImplementation("androidx.compose.ui:ui-test-junit4")
+    // La misma que ya trae Robolectric, visible para compilar: con ella una prueba entrega en cada espera lo que contestó la red.
+    testImplementation("androidx.test.espresso:espresso-idling-resource:3.6.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     // `org.json` del SDK es un stub en los tests JVM (`unitTests.isReturnDefaultValues`): devuelve
     // valores por default en vez de parsear. Sin la implementación real, un test de parseo pasaría

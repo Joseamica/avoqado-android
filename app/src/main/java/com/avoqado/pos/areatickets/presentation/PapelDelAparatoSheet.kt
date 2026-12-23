@@ -68,6 +68,9 @@ fun PapelDelAparatoSheet(
             skipPartiallyExpanded = true,
             confirmValueChange = { it != SheetValue.Hidden || !guardando },
         ),
+        // La X de Windows, Atrás y Esc no preguntan: mientras guarda, sin X, y las teclas le preguntan a quien la abrió (hz:a5fa2439:D5).
+        conXPropia = estado.guardando,
+        alAtras = onCerrar,
     ) {
         Column(
             modifier = Modifier

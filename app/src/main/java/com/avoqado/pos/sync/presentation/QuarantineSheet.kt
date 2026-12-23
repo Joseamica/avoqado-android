@@ -104,6 +104,7 @@ fun QuarantineSheet(
     val entregandoPaquete by viewModel.entregandoPaquete.collectAsState()
     var paquetePorDescartar by androidx.compose.runtime.remember { mutableStateOf<com.avoqado.pos.customers.data.PendingGrant?>(null) }
     val reintentandoCuenta by viewModel.reintentandoCuenta.collectAsState()
+    val mesaDeCadaOperacion by viewModel.mesaDeCadaOperacion.collectAsState()
     val undoUi by viewModel.undo.ui.collectAsState()
     val resolviendoAviso by viewModel.resolviendoAviso.collectAsState()
     val resolveNotice by viewModel.resolveNotice.collectAsState()
@@ -438,7 +439,7 @@ fun QuarantineSheet(
                         items(items, key = { it.id }) { item ->
                             Column(Modifier.fillMaxWidth().padding(vertical = AvoqadoTheme.spacing.md), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                                 Text(viewModel.describeType(item.type), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                                Text(formatTime(item.createdAt), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(viewModel.dondeYCuando(item, formatTime(item.createdAt), mesaDeCadaOperacion), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 viewModel.describeMessage(item.type, item.message)?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
                                 Text(viewModel.resolutionHint(item.errorCode, item.type, item.message), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 if (viewModel.canResolve && item.type != "PAY_CASH") {

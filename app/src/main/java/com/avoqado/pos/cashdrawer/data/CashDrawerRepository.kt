@@ -42,6 +42,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -925,7 +926,8 @@ internal fun pasoDelCierre(anterior: Long?, ahora: Long): PasoDelCierre = when {
 /**
  * 🔴 EL CIERRE ESPERA A SUS COBROS (barrera 2). Con un solo aparato, cerrar la caja sin red y abrir otra mandaba el cierre
  * antes que las ventas que se hicieron en ella: el servidor firmaba un sobrante y las ventas caían en el turno nuevo. Ahora el
- * cierre de la caja X no sale mientras X tenga cobros que todavía pueden subir ([PendingCashSales.cajasDeCobrosPorSubir]).
+ * cierre de la caja X no sale mientras X tenga cobros que suben solos ([PendingCashSales.cajasDeCobrosPorSubir]); el que sólo resuelve
+ * una persona no lo detiene (hz:310453f8:D7).
  *
  * Con TOPE: a los [PASES_DEL_CIERRE] pases con el servidor contestando el cierre sale igual. Una venta que llegue después
  * queda aparte con aviso en el servidor, nunca en el turno nuevo. Sin cobros por subir no espera nada.
@@ -1521,6 +1523,53 @@ class CashDrawerRepository @Inject constructor(
             Log.e(TAG, "❌ tender-breakdown error: ${e.message}")
             null
         }
+    }
+
+    /**
+     * «Ventas por categoría» de la caja [sesionId] de [sucursal] (hz:310453f8:D3). Aparte del desglose a propósito: es opcional, y si falla
+     * el corte sale igual. Se puede cancelar: quien imprime no la espera más de su tope.
+     */
+    suspend fun getCategoriasDelCorte(sesionId: String, sucursal: String = venueId): VentasPorCategoria {
+        // Un id local (UUID sin alias) no lo conoce el SERVIDOR.
+        val sesion = idDeCajaParaElServidor(sesionId, sucursal)?.takeIf { runCatching { UUID.fromString(it) }.isFailure }
+        if (sucursal.isEmpty() || sesion == null) return VentasPorCategoria.NoDisponible
+        return try {
+            val url = "${baseUrlDe(sucursal)}/category-breakdown".toHttpUrl().newBuilder().addQueryParameter("sesionId", sesion).build()
+            // El tope va en la corrutina y no en la llamada: con tope propio, dejar de esperarla contaría como servidor caído
+            // (`ConnectivityInterceptor`) y todo el POS diría «Sin conexión».
+            val (code, body) = withTimeoutOrNull(TOPE_DE_LECTURA_DE_LA_CAJA_S * 1_000) {
+                client.newCall(Request.Builder().url(url).get().build()).respuestaCancelable()
+            } ?: return VentasPorCategoria.NoDisponible
+            // Un SERVIDOR sin esta ruta contesta 404 sin `code`; los 404 de negocio sí lo traen.
+            val sinRuta = code == 404 &&
+                runCatching { json.decodeFromString<JsonObject>(body)["code"]?.jsonPrimitive?.contentOrNull }.getOrNull() == null
+            when {
+                sinRuta -> VentasPorCategoria.SinSoporte
+                code !in 200..299 -> VentasPorCategoria.NoDisponible.also { Log.e(TAG, "❌ category-breakdown failed: $code") }
+                else -> leerCategorias(json.decodeFromString<JsonObject>(body).getValue("data").jsonObject)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ category-breakdown error: ${e.message}")
+            VentasPorCategoria.NoDisponible
+        }
+    }
+
+    /** Un renglón que no se entiende truena y deja la lista entera en «no se pudo consultar»: a medias parecería completa. */
+    private fun leerCategorias(data: JsonObject): VentasPorCategoria {
+        if (data.getValue("oculto").jsonPrimitive.boolean) return VentasPorCategoria.Ocultas
+        fun centavos(o: JsonObject) = (o.getValue("total").jsonPrimitive.double * 100).roundToInt()
+        return VentasPorCategoria.Lista(
+            renglones = data.getValue("categorias").jsonArray.map { it.jsonObject }.map { r ->
+                VentasPorCategoria.Renglon(
+                    nombre = r.getValue("nombre").jsonPrimitive.contentOrNull ?: error("categoría sin nombre"),
+                    unidades = r["unidades"]?.jsonPrimitive?.doubleOrNull?.roundToInt(),
+                    totalCents = centavos(r),
+                )
+            },
+            totalCents = centavos(data),
+        )
     }
 
     // MARK: - End of day ("Cierre del día")
@@ -4058,7 +4107,7 @@ class CashDrawerRepository @Inject constructor(
         pendingCashSales.cajasReferenciadas(venueId) + pendientes().map { it.sessionId }
 
     /**
-     * Los cobros de [caja] que todavía pueden subir, contando los guardados con el id LOCAL de esa caja (traducidos por el
+     * Los cobros de [caja] que suben solos, contando los guardados con el id LOCAL de esa caja (traducidos por el
      * alias). Un fallo al leer las colas no retiene el cierre: es la barrera de DATOS, no de errores (igual que
      * [sincronizarCajonPrimero]); el cierre sale como hoy y lo registra el log.
      */

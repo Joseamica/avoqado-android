@@ -44,7 +44,7 @@ class Q15RecoveryByKeyTest {
         @Volatile var actor: String? = "current-operator"
         @Volatile var epoch = 0L
         init {
-            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/27.json").readText())
+            val entities = JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/28.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             val entity = (0 until entities.length()).map { entities.getJSONObject(it) }.single { it.getString("tableName") == "pending_payments" }
             f.sql("DROP TABLE pending_payments")
@@ -98,7 +98,7 @@ class Q15RecoveryByKeyTest {
             // Both real DAOs use this same owned JDBC connection; no copy of the recovered payment into another store.
             val notices=com.avoqado.pos.sync.SalesNoticeSqlTest.Fixture()
             f.db.close(); f.db=notices.db
-            val entities=JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/27.json").readText())
+            val entities=JSONObject(File("schemas/com.avoqado.pos.core.data.local.database.AvoqadoDatabase/28.json").readText())
                 .getJSONObject("database").getJSONArray("entities")
             val entity=(0 until entities.length()).map {entities.getJSONObject(it)}.single {it.getString("tableName")=="pending_payments"}
             f.sql("DROP TABLE pending_payments"); f.sql(entity.getString("createSql").replace("\${TABLE_NAME}","pending_payments"))
