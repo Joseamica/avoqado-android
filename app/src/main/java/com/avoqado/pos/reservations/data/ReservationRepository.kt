@@ -410,7 +410,7 @@ class ReservationRepository @Inject constructor(
         const val NO_QUEDO_EN_ESE_HORARIO = "La cita no quedó en ese horario: así está ahora."
         const val SIN_SABER_SI_SE_GUARDO = "Sin conexión: no sabemos si se guardó. Revisa la reserva."
         /** hz:ea4f509b:D6 (opción A): sin respuesta, la comanda de la llegada no salió de esta tablet, y no hay reimpresión. */
-        const val SI_LA_COMANDA_NO_SALIO = "Si ya dice «En curso», puede que su comanda no haya salido: confírmalo con quien la atiende."
+        const val SI_LA_COMANDA_NO_SALIO = "Si ya dice «Llegó», puede que su comanda no haya salido: confírmalo con quien la atiende."
 
         fun sinSaberSiSeGuardo(action: ReservationAction): String =
             if (action == ReservationAction.CHECK_IN) "$SIN_SABER_SI_SE_GUARDO $SI_LA_COMANDA_NO_SALIO" else SIN_SABER_SI_SE_GUARDO
