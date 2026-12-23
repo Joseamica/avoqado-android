@@ -30,12 +30,20 @@ class CierreNoEsperaAUnaPersonaTest {
         val tabla = filas.associateBy { it.id }.toMutableMap()
         val almacen = AlmacenDelCierre().also { it.cola = "[$cola]" }
         private val llamadas = mutableListOf<LlamadaCapturada>()
+
+        /** Lo que pasa en el aparato justo después de que alguien leyó la tabla. */
+        var trasLeerLaTabla: () -> Unit = {}
         private val pagos = mockk<PendingPaymentDao>(relaxed = true).also { d ->
-            coEvery { d.forVenue(any()) } answers { tabla.values.toList() }
+            coEvery { d.forVenue(any()) } answers { tabla.values.toList().also { trasLeerLaTabla() } }
             coEvery { d.findForVenue(any(), any()) } answers { tabla[secondArg()] }
             coEvery { d.insert(any(), any()) } answers { firstArg<PendingPaymentEntity>().let { tabla[it.id] = it } }
         }
         val cobros = CashPaymentRepository(almacen.st, pagos)
+        val porSubir = PendingCashSales(
+            intentDao = mockk { coEvery { pendingPayloads(any(), any()) } returns deMesas },
+            pendingPaymentDao = pagos,
+            cobros = cobros,
+        )
         val caja = cashDrawerRepo(
             dao = FakeCashDrawerDao().apply {
                 sessions["srv-1"] = sesionLocal("srv-1", openedAt = haceMinutos(60), status = "CLOSED")
@@ -46,13 +54,15 @@ class CierreNoEsperaAUnaPersonaTest {
                 "/cash-drawer/open" to sesionJson("srv-2", openedAt = haceMinutos(1)),
                 capturadas = llamadas,
             ),
-            pendingCashSales = PendingCashSales(
-                intentDao = mockk { coEvery { pendingPayloads(any(), any()) } returns deMesas },
-                pendingPaymentDao = pagos,
-                cobros = cobros,
-            ),
+            pendingCashSales = porSubir,
             conectividad = conectividadDePrueba(hayRed = true),
             secureStorage = almacen.st,
+        )
+
+        /** La cajera registra una transferencia y sigue en esa pantalla: su envío va en camino. */
+        suspend fun registraTransferencia(caja: String? = "srv-1") = cobros.reservarCobro(
+            CreateOrderRequest(emptyList(), subtotal = 10_000, total = 10_000, paymentMethod = "CASH"), "staff-1", null, null, null,
+            idempotencyKey = "transferencia-1", manualMethod = ManualPaymentMethod.TRANSFER, venueId = VENUE_ID, cajaDelCobro = caja,
         )
 
         /** Lo que le llegó al SERVIDOR de la caja, en orden. */
@@ -120,10 +130,7 @@ class CierreNoEsperaAUnaPersonaTest {
     @Test
     fun `P1 el cobro de un flujo vivo detiene el cierre hasta que la app lo suelta`() = runTest {
         val aparato = Aparato()
-        aparato.cobros.reservarCobro(
-            CreateOrderRequest(emptyList(), subtotal = 10_000, total = 10_000, paymentMethod = "CASH"), "staff-1", null, null, null,
-            idempotencyKey = "transferencia-1", manualMethod = ManualPaymentMethod.TRANSFER, venueId = VENUE_ID, cajaDelCobro = "srv-1",
-        )
+        aparato.registraTransferencia()
 
         aparato.caja.reproducirPendientes()
         assertEquals("el cobro va en camino", emptyList<String>(), aparato.salieron())
@@ -131,6 +138,22 @@ class CierreNoEsperaAUnaPersonaTest {
         aparato.cobros.olvidarReservaEnMemoria("transferencia-1") // el SERVIDOR lo rechazó: queda para una persona
         aparato.caja.reproducirPendientes()
         assertEquals(listOf("close"), aparato.salieron())
+    }
+
+    /** El envío falla JUSTO mientras el cierre hace su cuenta: pasa a la cola y la pantalla lo suelta. Esa venta sube sola, así que cuenta. */
+    @Test
+    fun `P1 un envio que falla a media cuenta sigue deteniendo el cierre`() = runTest {
+        fun Aparato.elEnvioFalla() {
+            trasLeerLaTabla = {
+                tabla["transferencia-1"] = tabla.getValue("transferencia-1").copy(syncStatus = "PENDING")
+                cobros.olvidarReservaEnMemoria("transferencia-1")
+            }
+        }
+        val conCaja = Aparato().apply { registraTransferencia(); elEnvioFalla() }
+        assertEquals(listOf("srv-1"), conCaja.porSubir.cajasDeCobrosPorSubir(VENUE_ID))
+
+        val deAntesDeAbrir = Aparato().apply { registraTransferencia(caja = null); elEnvioFalla() }
+        assertEquals(1, deAntesDeAbrir.porSubir.cobrosSinCajaPorSubir(VENUE_ID, "PRINCIPAL", hastaMillis = Long.MAX_VALUE))
     }
 
     /** La caja del turno siguiente tampoco se queda detrás del cierre: antes sus ventas con tarjeta caían en el corte anterior. */

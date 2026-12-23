@@ -401,7 +401,7 @@ class CashPaymentRepository @Inject constructor(
     /**
      * D53: ¿este apartado `EN_VUELO` se resuelve SOLO? Sí el de un flujo vivo de este proceso (su cobro va en camino y la venta en pantalla
      * decide) y el que el barrido da por cobrado ([seDaPorCobrada]). El resto espera a una persona: no frena «Cambiar usuario» (D28) ni
-     * detiene el cierre de su caja (hz:310453f8:D7, `PendingCashSales.loEsperaElCierre`).
+     * detiene el cierre de su caja (hz:310453f8:D7, `PendingCashSales.cobrosQueEsperaElCierre`).
      */
     fun seResuelveSolo(fila: PendingPaymentEntity, venueId: String): Boolean = fila.id in reservasDeEsteProceso || seDaPorCobrada(fila, venueId)
 
