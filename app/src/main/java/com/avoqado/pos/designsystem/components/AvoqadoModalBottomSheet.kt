@@ -178,7 +178,8 @@ private fun ContenidoSinArrastre(content: @Composable ColumnScope.() -> Unit) {
     )
 }
 
-private val SobranteQueNoLlegaALaHoja = object : NestedScrollConnection {
+/** Lo que una lista ya no pudo moverse (con el dedo o la rueda del mouse) no baja la hoja. */
+internal val SobranteQueNoLlegaALaHoja = object : NestedScrollConnection {
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = available
     override suspend fun onPostFling(consumed: Velocity, available: Velocity) = available
 }

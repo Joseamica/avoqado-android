@@ -173,8 +173,8 @@ class ServiceCourseRoundTest {
         val items = listOf(line("g1", immediate), line("g2", dessert)).map { it.copy(promotionName = "Dos cafés") }
         val courses = com.avoqado.pos.payment.domain.buildCounterCoursePedidos(items)!!
         assertEquals(listOf("Al momento", "Dulces"), courses.map { it.curso })
-        assertEquals(listOf("En tienda · Al momento", "En tienda · Dulces"), courses.map { it.orderType })
-        assertTrue(courses.all { it.lines.single().comboName == "Dos cafés" && it.etiquetaPantalla == "En tienda" })
+        assertEquals(listOf("En el local · Al momento", "En el local · Dulces"), courses.map { it.orderType })
+        assertTrue(courses.all { it.lines.single().comboName == "Dos cafés" && it.etiquetaPantalla == "En el local" })
         assertTrue("el mostrador por tiempos es una venta del POS", courses.all { it.omitirSinComanda })
         assertNull(com.avoqado.pos.payment.domain.buildCounterCoursePedidos(items.map { it.copy(serviceCourse = null) }))
     }

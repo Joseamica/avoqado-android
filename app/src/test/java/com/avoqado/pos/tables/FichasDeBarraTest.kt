@@ -1111,6 +1111,6 @@ class FichasDeBarraTest {
         assertEquals("Juan", tipo("Juan", "Barra 1"))
         assertEquals("Barra 1", tipo("Barra 1", "Barra 1"))
         assertEquals("Para llevar", tipo(null, null, "TAKEOUT"))
-        assertEquals("En tienda", tipo(null, null))
+        assertEquals("En el local", tipo(null, null))
     }
 }
