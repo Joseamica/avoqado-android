@@ -87,6 +87,21 @@ class CobroYRondaDeLaMismaMesaTest {
         assertEquals(listOf("antes", "cobro", "despues", "otra-mesa", "cobro-2", "otra-despues"), llego)
     }
 
+    /** El reloj del aparato se atrasa entre dos rondas: manda el lugar en la fila, así que la de atrás no detiene al cobro que la primera espera. */
+    @Test fun `P1 con el reloj atrasado tampoco se esperan para siempre`() = runTest {
+        assertEquals(listOf("cobro", "ronda", "reloj-atrasado"), alVolverLaRed {
+            disk.insertCaptured(efectivo(en = 10))
+            ronda("ronda", 1, en = 20)
+            ronda("reloj-atrasado", 2, en = 5)
+        })
+        assertEquals(listOf("cobro-2", "cobro", "ronda", "reloj-atrasado"), alVolverLaRed {
+            disk.insertCaptured(efectivo(en = 10, id = "cobro-2", mesa = "mesa-2"))
+            disk.insertCaptured(efectivo(en = 15))
+            ronda("ronda", 1, en = 20)
+            ronda("reloj-atrasado", 2, en = 5, mesa = "mesa-2")
+        })
+    }
+
     /** Los aparatos que ya están así: la app nueva los suelta sin que nadie haga nada. */
     @Test fun `P1 lo que ya estaba atorado se suelta solo`() = runTest {
         assertEquals(listOf("cobro", "ronda"), alVolverLaRed { disk.insertCaptured(efectivo(en = 10)); ronda("ronda", 1, en = 20); hold("ronda") })

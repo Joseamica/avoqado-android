@@ -46,9 +46,12 @@ private const val TAG = "🔁 SyncOutbox"
 data class TrabajoSinResolver(val intents: Int, val rechazados: Int, val tipos: Set<String>, val cobradoEnColaCents: Int,
     /** hz:d8f737a3:D1: entre los rechazados hay un cobro en efectivo (se revisa como cobro, no se «marca resuelto»). */
     val cobroRechazado: Boolean = false,
-    /** Cuándo se guardó lo más viejo de [enCamino]: un cobro sólo espera a lo que pasó antes que él (hz:d4a69b04:D1). */
-    val masViejoEnCamino: Long = 0) {
+    /** La hora de lo primero de [enCamino], sin retroceder nunca en la fila: con el reloj atrasado, lo que va detrás no parece anterior. */
+    val primeroEnCamino: Long = 0) {
     val enCamino: Int get() = intents - rechazados
+
+    /** Un cobro espera sólo a lo de su cuenta que se guardó ANTES que él: lo de después lo espera a él (`SyncOutbox.detieneA`, hz:d4a69b04:D1). */
+    fun vaAntesDe(cobro: PendingPaymentEntity): Boolean = enCamino > 0 && primeroEnCamino < cobro.createdAt
 }
 
 /** D5 · B2a: una fila sin resolver de la cola que toca la orden. `importeCents` sólo en el efectivo. B2b: `seq` (0 = no se leyó). */
@@ -458,10 +461,10 @@ class SyncOutbox @Inject constructor(
 
     /**
      * Q16: ningún precio local/actual autoriza revalorar una venta ya capturada: la ronda espera al cobro de su mesa que sube solo y que se
-     * guardó ANTES que ella ([detieneA]). El cobro espera igual, sólo a lo de antes (`PaymentSyncService`): si uno esperara a lo de después,
-     * se esperarían los dos para siempre.
-     * hz:d4a69b04:D1: al que resuelve una persona no lo espera (con internet la ronda tampoco): la cola es una sola fila, así que detenía
-     * las rondas de todas las mesas, y con ellas al gerente que lo resuelve («Hay N operaciones sin enviar» en «Cambiar usuario»).
+     * guardó ANTES que ella ([detieneA]). El cobro espera igual, sólo a lo de antes ([TrabajoSinResolver.vaAntesDe]): si uno esperara a lo de
+     * después, se esperarían los dos para siempre.
+     * hz:d4a69b04:D1: al que ya no sube solo no lo espera (con internet la ronda tampoco): la cola es una sola fila, así que detenía las
+     * rondas de todas las mesas, y con ellas al gerente que lo resuelve («Hay N operaciones sin enviar» en «Cambiar usuario»).
      */
     private suspend fun antesDePrecioPendiente(venueId: String, rows: List<SyncIntentEntity>): List<SyncIntentEntity> {
         require(rows.size <= BATCH_SIZE)
@@ -505,9 +508,9 @@ class SyncOutbox @Inject constructor(
         return rows.take(index)
     }
 
-    /** Se guardó antes que [ronda] y sube solo. La espera de precio sólo se suelta sola en una venta de mostrador, que no tiene rondas. */
+    /** De los que suben solos: ¿se guardó antes que [ronda] (o a la misma hora)? */
     private fun PendingPaymentEntity.detieneA(ronda: SyncIntentEntity) =
-        createdAt <= ronda.createdAt && q15Reason != com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING
+        createdAt <= ronda.createdAt && !com.avoqado.pos.payment.data.ConciliacionDelCobro.esperaPrecioParaSiempre(this)
 
     /** Recover only an already stored ACK. Missing/ambiguous/processing/rejected stay held. */
     private suspend fun recuperarRetenidoQ16(row: SyncIntentEntity, venueId: String, epoch: Long, sello: Long): Boolean {
@@ -1122,19 +1125,21 @@ class SyncOutbox @Inject constructor(
             var rechazados = 0
             var cobrado = 0
             var cobroRechazado = false
-            var masViejo: Long? = null
+            var hora = 0L // la más alta de la fila hasta aquí
+            var primero: Long? = null
             val tipos = mutableSetOf<String>()
             for (fila in filas) {
+                hora = maxOf(hora, fila.createdAt)
                 if ((if (conCocina) fila.type.liberaLaMesa() else fila.type.noPesaEnLaCuenta()) || !tocaLaOrden(fila.payloadJson, ids)) continue
                 intents++
                 if (fila.status == SyncIntentEntity.STATUS_REJECTED) {
                     rechazados++
                     if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobroRechazado = true
-                } else masViejo = minOf(masViejo ?: fila.createdAt, fila.createdAt)
+                } else if (primero == null) primero = hora
                 tipos += fila.type
                 if (fila.type == TIPO_PAGO_EN_EFECTIVO) cobrado = Math.addExact(cobrado, importeDelEfectivo(fila.payloadJson))
             }
-            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado, masViejo ?: 0)
+            return TrabajoSinResolver(intents, rechazados, tipos, cobrado, cobroRechazado, primero ?: 0)
         }
 
         internal fun importeDelEfectivo(payloadJson: String): Int {

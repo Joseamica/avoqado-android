@@ -143,7 +143,8 @@ class RondaNoEsperaAUnaPersonaTest {
     @Test fun `P1 un cobro de la cola retenido con motivo no frena Cambiar usuario`() = runTest {
         for ((cobro, frena) in listOf(
             cobro("PENDING", "CASH", ConciliacionDelCobro.CAPTURA_SIN_EVIDENCIA) to 0,
-            cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING) to 1,
+            cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING) to 0,
+            cobro("PENDING", "CASH", ConciliacionDelCobro.PRICE_PROOF_PENDING).copy(orderRequestJson = "{}") to 1, // venta de mostrador: se suelta sola
             cobro("PENDING", "CASH") to 1,
         )) Q16PrecioCapturadoTest.Fixture().use { f ->
             coEvery { f.dao.getUnsyncedPayments() } returns listOf(cobro)

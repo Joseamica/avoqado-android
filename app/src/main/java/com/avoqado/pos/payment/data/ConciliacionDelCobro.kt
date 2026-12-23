@@ -55,6 +55,14 @@ object ConciliacionDelCobro {
     const val RESULTADO_NO_COMPROBADO = "RESULTADO_NO_COMPROBADO"
     const val CAPTURA_SIN_EVIDENCIA = "CAPTURA_SIN_EVIDENCIA"
     const val PRICE_PROOF_PENDING = "PRICE_PROOF_PENDING"
+
+    /**
+     * hz:d4a69b04:D1: la espera de precio se suelta sola preguntando por el PEDIDO de una venta de mostrador (`recuperarOrdenRetenidaQ16`).
+     * El cobro de una cuenta de mesa no lleva pedido, así que nunca se suelta: no detiene a sus rondas ni frena «Cambiar usuario».
+     */
+    fun esperaPrecioParaSiempre(fila: com.avoqado.pos.core.data.local.database.PendingPaymentEntity): Boolean =
+        fila.q15Reason == PRICE_PROOF_PENDING && fila.orderRequestJson == null
+
     /**
      * hz:52819893:D6 #3: el SERVIDOR contestó «Order is already paid» a un pago de «otra forma» (método manual o del catálogo): no lo
      * registró. No se borra (el cliente pudo pagar por otro lado), pero queda retenido: «Sí se cobró» y el barrido no lo mandan.

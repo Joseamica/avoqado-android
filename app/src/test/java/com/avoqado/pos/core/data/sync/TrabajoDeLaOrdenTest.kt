@@ -140,12 +140,13 @@ class TrabajoDeLaOrdenTest {
 
     @Test fun `SQL real incluye toda la cola pendiente sin mezclar sucursales ni ACKED`() {
         DriverManager.getConnection("jdbc:sqlite::memory:").use { db ->
-            db.createStatement().use { it.execute("CREATE TABLE pos_sync_intents (venue_id TEXT, type TEXT, status TEXT, payload_json TEXT)") }
-            db.prepareStatement("INSERT INTO pos_sync_intents VALUES (?, 'ADD_ITEMS', ?, ?)").use { insert ->
+            db.createStatement().use { it.execute("CREATE TABLE pos_sync_intents (venue_id TEXT, type TEXT, status TEXT, payload_json TEXT, created_at INTEGER, seq INTEGER)") }
+            db.prepareStatement("INSERT INTO pos_sync_intents VALUES (?, 'ADD_ITEMS', ?, ?, ?, ?)").use { insert ->
                 for (index in 0..1002) {
                     insert.setString(1, if (index == 1002) "otra" else "v1")
                     insert.setString(2, if (index == 1001) "ACKED" else listOf("PENDING", "HELD", "REJECTED")[index % 3])
                     insert.setString(3, """{"orderId":"o1"}""")
+                    insert.setLong(4, index.toLong()); insert.setInt(5, 2000 - index)
                     insert.addBatch()
                 }
                 insert.executeBatch()

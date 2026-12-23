@@ -9,7 +9,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.PrimaryKey
 import androidx.room.Query
 
-internal const val INTENTS_SIN_RESOLVER_SQL = "SELECT type, status, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED')"
+internal const val INTENTS_SIN_RESOLVER_SQL = "SELECT type, status, payload_json, created_at FROM pos_sync_intents WHERE venue_id = :venueId AND status IN ('PENDING','HELD','REJECTED') ORDER BY seq"
 
 data class IntentSinResolver(
     @ColumnInfo(name = "type") val type: String,

@@ -737,7 +737,7 @@ class PaymentSyncService @Inject constructor(
             connectivityMonitor.isConnected.value
         if (!vigente()) return Recuperacion.Pausa
         if (pausaRestante(payment) != null) return retenida
-        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).enCamino > 0) return retenida
+        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades).vaAntesDe(payment)) return retenida
         if (!vigente() || dao.findForVenue(payment.venueId, payment.id) != payment) return retenida
         val (code, body) = try {
             withContext(despachadorDeRed) {
@@ -768,7 +768,7 @@ class PaymentSyncService @Inject constructor(
             if (order != proof.orderId && syncOutbox.aliasDurableQ16(payment.venueId, order) != proof.orderId) return retenida
         }
         if (!vigente()) return Recuperacion.Pausa
-        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades + proof.orderId).enCamino > 0) return retenida
+        if (syncOutbox.trabajoSinResolverDeLaOrden(payment.venueId, identidades + proof.orderId).vaAntesDe(payment)) return retenida
         val alias = capture.orderId?.takeIf { it != proof.orderId }?.let { it to proof.orderId }
         val evaluation = ConciliacionDelCobro.evaluar(payment.q15CaptureJson, payment.venueId, payment.id,
             if (payment.paymentType == "FAST") CanalDelCobro.FAST else CanalDelCobro.ORDER, proof.respuesta, alias,
@@ -1153,10 +1153,10 @@ class PaymentSyncService @Inject constructor(
                     val trabajo = syncOutbox.trabajoSinResolverDeLaOrden(
                         payment.venueId, setOf(payment.orderId),
                     )
-                    // Sólo a lo que se guardó ANTES que este cobro: la ronda de después lo espera a él (`SyncOutbox.detieneA`, hz:d4a69b04:D1).
-                    if (trabajo.enCamino > 0 && trabajo.masViejoEnCamino < payment.createdAt) {
+                    if (trabajo.vaAntesDe(payment)) {
+                        // La fila espera aquí (FIFO), pero no es un corte: si Mesas avanzó, la siguiente vuelta lo vuelve a evaluar.
                         Log.d(TAG, "Stopping drain at ${payment.id} — order changes still queued")
-                        return Drenado(resueltos, cortada = true)
+                        return Drenado(resueltos, cortada = false)
                     }
                 }
 
@@ -1635,16 +1635,16 @@ class PaymentSyncService @Inject constructor(
     suspend fun sinEnviarCount(): Int = dao.getUnsyncedPayments().size + dao.enVueloCount()
 
     /**
-     * D53: lo que frena el cambio de usuario por PIN: la cola ([sinEnviarCount] sin los `EN_VUELO` ni, hz:d4a69b04:D1, lo retenido con un
-     * motivo que nadie sube solo) y los apartados que se resuelven SOLOS
-     * ([CashPaymentRepository.enVueloQueSeResuelveSolo]). Un apartado que espera a una persona («Ya pagó de otra forma» a medias, uno de la
-     * app de antes) ya no lo frena: no sale solo y el gerente tiene que poder entrar a resolverlo; conserva su `staffId`. «Cerrar sesión» y
-     * cambiar de sucursal siguen contándolos todos ([blockingWorkCount]).
+     * D53: lo que frena el cambio de usuario por PIN: la cola ([sinEnviarCount] sin los `EN_VUELO` ni, hz:d4a69b04:D1, lo retenido que ya
+     * no sale de ella) y los apartados que se resuelven SOLOS ([CashPaymentRepository.enVueloQueSeResuelveSolo]). Un apartado que espera a
+     * una persona («Ya pagó de otra forma» a medias, uno de la app de antes) ya no lo frena: no sale solo y el gerente tiene que poder
+     * entrar a resolverlo; conserva su `staffId`. «Cerrar sesión» y cambiar de sucursal siguen contándolos todos ([blockingWorkCount]).
      */
     // ponytail (Codex D52 r1 #1): la cola de OTRA sucursal también frena el relevo. La cola la manda con la sesión vigente, y si quien
     // entra no tiene esa sucursal el servidor contesta 403 y el cobro queda FAILED (anotado como AJENO en la deuda).
     suspend fun sinEnviarParaElRelevo(): Int =
-        dao.getUnsyncedPayments().count { PendingCashSales.todaviaPuedeSubir(it) } + cashPaymentRepository.enVueloQueSeResuelveSolo()
+        dao.getUnsyncedPayments().count { PendingCashSales.todaviaPuedeSubir(it) && !ConciliacionDelCobro.esperaPrecioParaSiempre(it) } +
+            cashPaymentRepository.enVueloQueSeResuelveSolo()
 
     /** D53: los apartados del local que esperan a una persona ([CashPaymentRepository.enVueloPorRevisar]); el aviso los cuenta «por revisar». */
     suspend fun sinConfirmarPorRevisar(): Int = cashPaymentRepository.enVueloPorRevisar()
