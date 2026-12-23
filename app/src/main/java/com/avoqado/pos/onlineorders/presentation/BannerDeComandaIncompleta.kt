@@ -26,8 +26,8 @@ import kotlinx.coroutines.launch
 /**
  * hz:d97109a2:D7: «El pedido #17 no salió en Barra. Revisa la impresora.», en CUALQUIER pantalla, con «Reimprimir» (el pedido completo) y
  * «Entendido». Uno a la vez, el más viejo: cada texto y cada botón son del MISMO pedido.
- * hz:a5bfc2b4:D1: uno adelantado aquí que no salió en ninguna impresora sólo trae «Entendido»: el SERVIDOR sigue pidiendo su comanda y sale sola
- * en cuanto una caja puede; reimprimirla sacaría dos.
+ * hz:a5bfc2b4:D1: los de salida que no salieron en ninguna impresora van juntos en UNA franja que sólo trae «Entendido» (para todos los que cuenta):
+ * el SERVIDOR sigue pidiendo sus comandas y salen solas en cuanto una caja puede; reimprimirlas sacaría dos.
  */
 @Composable
 fun BannerDeComandaIncompleta(impresion: ImpresionDePedidoEnLinea, puedeReimprimir: Boolean, modifier: Modifier = Modifier) {
@@ -48,6 +48,9 @@ internal fun FranjaDeComandaIncompleta(
     var enviando by remember { mutableStateOf(false) }
     val folio = aviso.pedido.orderNumber
     val nadaSalio = aviso.faltan.isEmpty()
+    // Una clase entera sale a la misma hora: de una en una serían ocho franjas y ocho toques.
+    val juntas = if (nadaSalio) avisos.filter { it.faltan.isEmpty() } else listOf(aviso)
+    val franjas = avisos.distinctBy { if (it.faltan.isEmpty()) "" else it.pedido.orderId }.size
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -56,8 +59,13 @@ internal fun FranjaDeComandaIncompleta(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = (if (nadaSalio) TextosPedidosEnLinea.comandaNoSalio(folio) else TextosPedidosEnLinea.noSalioEn(folio, aviso.faltan)) +
-                if (avisos.size > 1) " (1 de ${avisos.size})" else "",
+            text = (
+                when {
+                    !nadaSalio -> TextosPedidosEnLinea.noSalioEn(folio, aviso.faltan)
+                    juntas.size > 1 -> TextosPedidosEnLinea.comandasNoSalieron(juntas.size)
+                    else -> TextosPedidosEnLinea.comandaNoSalio(folio)
+                }
+                ) + if (franjas > 1) " (1 de $franjas)" else "",
             color = MaterialTheme.colorScheme.onPrimaryContainer,
             style = MaterialTheme.typography.labelLarge,
             fontWeight = FontWeight.SemiBold,
@@ -76,6 +84,6 @@ internal fun FranjaDeComandaIncompleta(
                 },
             ) { Text(if (enviando) TextosPedidosEnLinea.REIMPRIMIENDO else TextosPedidosEnLinea.REIMPRIMIR) }
         }
-        TextButton(enabled = !enviando, onClick = { entendido(aviso.pedido.orderId) }) { Text("Entendido") }
+        TextButton(enabled = !enviando, onClick = { juntas.forEach { entendido(it.pedido.orderId) } }) { Text("Entendido") }
     }
 }

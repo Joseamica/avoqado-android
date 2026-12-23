@@ -175,6 +175,7 @@ class CopiaGuardadaDeFoliosTest {
 
         server.shutdown()
         assertEquals("con ella el aparato no se duerme", java.time.Instant.parse("2026-12-24T14:45:00Z"), repo.porPagarGuardado()!!.proximaSalida)
+        assertEquals("y con ésta sabe a qué hora debió salir cada comanda", java.time.Instant.parse("2026-11-06T18:10:00Z"), repo.porPagarGuardado()!!.horaDelServidor)
         val vm = pantalla()
         vm.descubrirPorPagar()
 

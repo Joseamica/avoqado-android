@@ -72,19 +72,43 @@ class FranjaDeComandaIncompletaTest {
         assertEquals("p1", cerrado)
     }
 
+    /** hz:a5bfc2b4:D1: los de una clase salen juntos: una franja y un toque, no ocho. Lo que faltó en UNA impresora va aparte, con su «Reimprimir». */
+    @Test
+    fun `P1 las que no salieron van juntas en una franja con un solo Entendido, y la que falto en una impresora aparte`() {
+        val enBarra = aviso("b1", "W-20", "Barra")
+        var avisos by mutableStateOf((1..8).map { aviso("p$it", "W-$it") } + enBarra)
+        val cerrados = mutableListOf<String>()
+        rule.setContent { FranjaDeComandaIncompleta(avisos, true, {}, { id -> cerrados += id; avisos = avisos.filterNot { it.pedido.orderId == id } }) }
+        rule.onNodeWithText("8 comandas no salieron en esta caja: prepáralas o avísale a quien las prepara (1 de 2)").assertExists()
+        rule.onNodeWithText("Reimprimir").assertDoesNotExist()
+        rule.onNodeWithText("Entendido").performClick()
+        assertEquals((1..8).map { "p$it" }, cerrados)
+        rule.onNodeWithText("El pedido #W-20 no salió en Barra. Revisa la impresora.").assertExists()
+
+        rule.runOnIdle { avisos = listOf(enBarra, aviso("p1", "W-1"), aviso("p2", "W-2")) }
+        rule.onNodeWithText("El pedido #W-20 no salió en Barra. Revisa la impresora. (1 de 2)").assertExists()
+        rule.onNodeWithText("Entendido").performClick()
+        rule.onNodeWithText("2 comandas no salieron en esta caja: prepáralas o avísale a quien las prepara").assertExists()
+    }
+
     /** La franja tiene tope de 4 renglones y qué hacer va al final: con la letra grande de Android (1.3) no se corta. */
     @Test
     @Config(qualifiers = "w360dp-h640dp-xhdpi")
     @GraphicsMode(GraphicsMode.Mode.NATIVE)
     fun `P2 en un telefono con letra grande se lee completo`() {
+        val enBarra = aviso("b1", "W8MMW", "Barra")
+        var avisos by mutableStateOf(listOf(aviso("p1", "W4K7M"), enBarra))
         rule.setContent {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale = 1.3f)) {
-                AvoqadoTheme { FranjaDeComandaIncompleta(listOf(aviso("p1", "W4K7M"), aviso("p2", "W8MMW")), true, {}, {}) }
+                AvoqadoTheme { FranjaDeComandaIncompleta(avisos, true, {}, {}) }
             }
         }
-        val texto = mutableListOf<TextLayoutResult>()
-        rule.onNodeWithText("La comanda del pedido W4K7M", substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(texto) }
-        assertFalse("${texto.single().lineCount} renglones", texto.single().hasVisualOverflow)
+        for (principio in listOf("La comanda del pedido W4K7M", "12 comandas no salieron")) {
+            val texto = mutableListOf<TextLayoutResult>()
+            rule.onNodeWithText(principio, substring = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(texto) }
+            assertFalse("$principio: ${texto.single().lineCount} renglones", texto.single().hasVisualOverflow)
+            rule.runOnIdle { avisos = (1..12).map { aviso("p$it", "W$it") } + enBarra }
+        }
     }
 
     @Test

@@ -4,11 +4,14 @@ import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.domain.printing.ComandaDispatcher
 import com.avoqado.pos.kds.presentation.laComandaSalio
 import com.avoqado.pos.onlineorders.domain.ConfirmacionDeComanda
+import com.avoqado.pos.onlineorders.domain.ListaPorPagar
 import com.avoqado.pos.onlineorders.domain.OnlineOrder
 import com.avoqado.pos.core.util.VenueTimeZone
 import com.avoqado.pos.onlineorders.presentation.TextosPedidosEnLinea
 import com.avoqado.pos.onlineorders.presentation.estaPagado
 import com.avoqado.pos.onlineorders.presentation.formatoPesos
+import com.avoqado.pos.onlineorders.presentation.yaEstaListo
+import java.time.Duration
 import java.time.format.DateTimeFormatter
 import com.avoqado.pos.printing.data.EstadoDeComanda
 import com.avoqado.pos.printing.data.GuardaDelPrimerByte
@@ -84,7 +87,7 @@ fun saleEnPantalla(pedido: OnlineOrder, config: com.avoqado.pos.printing.routing
 
 /**
  * hz:d97109a2:D7: [pedido] salió en una impresora de cocina de esta caja y no en [faltan]. Lo enseña `BannerDeComandaIncompleta`.
- * hz:a5bfc2b4:D1: sin [faltan], se adelantó en esta caja con «Preparar ya» y su comanda no ha salido en ninguna.
+ * hz:a5bfc2b4:D1: sin [faltan], la comanda de un pedido de salida que no ha salido en ninguna, lo haya adelantado esta caja o no.
  */
 data class ComandaIncompleta(val pedido: OnlineOrder, val sucursal: String, val faltan: List<String>)
 
@@ -106,8 +109,23 @@ private const val VIGENCIA_UTIL_DEL_RECLAMO_MS = 75 * 1000L
 /** Los 90 s que vive un reclamo (`PRINT_CLAIM_TTL_MS` del SERVIDOR): mientras tanto no le pide esa comanda a nadie. */
 private const val VIDA_DEL_RECLAMO_MS = 90 * 1000L
 
-/** hz:a5bfc2b4:D1: cuánto se espera a que otra caja saque la comanda de uno adelantado aquí: todas leen la lista cada 30 s. */
+/**
+ * hz:a5bfc2b4:D1: cuánto se espera a que otra caja saque la comanda desde que ESTA ve que falta (todas leen la lista cada 30 s), y cuánto lleva sin
+ * poder leer la lista antes de avisar sin ella: la tablet que despierta tarde saca las suyas, o conecta su WiFi, antes de decir que no salieron.
+ */
 private const val ESPERA_A_OTRA_CAJA_MS = 45 * 1000L
+
+/**
+ * hz:a5bfc2b4:D1: cuánto después de su hora lo dice una caja que no la adelantó. No 45 s: una PAX dormida despierta 45 s después de la hora y saca los
+ * papeles uno por uno; con un grupo grande, la caja de junto avisaría en falso en cada clase.
+ */
+private const val ESPERA_TRAS_SU_HORA_MS = 150 * 1000L
+
+/** Las 2 h que el SERVIDOR pide la comanda de uno de salida (`NO_LO_RECOGIO_PAPEL_MS`): sin lista, de una más vieja no se dice nada. */
+private const val LA_PIDE_DURANTE_MS = 2 * 60 * 60 * 1000L
+
+// ponytail: pasado el tope se olvidan las más viejas; caben varios días de un estudio grande.
+private const val TOPE_DE_VIGILADAS = 500
 
 /**
  * Task A4: la comanda de un pedido en línea sale UNA vez, en UN aparato.
@@ -190,67 +208,159 @@ class ImpresionDePedidoEnLinea internal constructor(
     /** hz:d97109a2:D7: lo que no salió en alguna impresora de cocina, del más viejo al más nuevo. En memoria, como los avisos de reparto. */
     val incompletas: StateFlow<List<ComandaIncompleta>> = _incompletas.asStateFlow()
 
-    /** «Entendido» (o su comanda por fin salió aquí): quita SÓLO el aviso de ese pedido; si se adelantó aquí, ya no se vuelve a decir. */
+    /** «Entendido» (o su comanda por fin salió aquí): quita SÓLO el aviso de ese pedido; si es de salida, ya no se vuelve a decir. */
     @Synchronized
     fun entendido(orderId: String) {
-        adelantados.remove(orderId)
+        vigiladas[orderId]?.entendida = true
         _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId } }
     }
 
     /** ¿Ese aviso es de la sucursal de ahora? La franja pregunta al pintar: uno de la anterior que llega tarde no se ve. */
     fun esDeAqui(aviso: ComandaIncompleta): Boolean = aviso.sucursal == venueId()
 
-    /** Cambió la sucursal (o ya no hay): los avisos de las demás se van. */
-    fun retirarAvisosDeOtrasSucursales(sucursal: String?) = _incompletas.update { lista -> lista.filter { it.sucursal == sucursal } }
+    /** Cambió la sucursal (o ya no hay): los avisos de las demás se van y sus comandas ya no se vigilan. */
+    @Synchronized
+    fun retirarAvisosDeOtrasSucursales(sucursal: String?) {
+        vigiladas.values.removeAll { it.aviso.sucursal != sucursal }
+        _incompletas.update { lista -> lista.filter { it.sucursal == sucursal } }
+    }
 
-    /** Un pedido que se adelantó en esta caja y cuya comanda no ha salido aquí, con el [aviso] que le toca. Las horas, del reloj monotónico. */
-    private class Adelantado(val aviso: ComandaIncompleta) {
+    /**
+     * hz:a5bfc2b4:D1: un pedido de salida ya pagado, con el [aviso] que le toca si su comanda no sale. A su hora nadie está cobrando: lo dice toda caja
+     * prendida, no sólo la que lo cobró o lo adelantó. Las horas, del reloj monotónico; todo se toca con el candado de [entendido].
+     */
+    private class Vigilada(val aviso: ComandaIncompleta) {
+        /** Se tocó «Preparar ya» en esta caja. */
+        var adelantadaAqui = false
+
+        /** Cuándo debió salir: su hora (la del SERVIDOR) o, si esta caja no la vio esperando, la primera vez que la vio por imprimir. */
+        var debioSalir: Long? = null
+
         /** La primera vez que el SERVIDOR pidió su comanda. */
         var pedidaDesde: Long? = null
 
         /** Cuándo la reclamó esta caja: mientras viva ese reclamo el SERVIDOR no la pide, y eso no quiere decir que haya salido. */
-        @Volatile var reclamadaEn: Long? = null
+        var reclamadaEn: Long? = null
+
+        /** Si ya no se puede leer otra lista, no consta que haya salido: la última la trae esperando su hora o por imprimir. */
+        var falta = false
+
+        /** Ya no hay nada que decir: «Entendido», su papel salió aquí o alguien la marcó «Listo». */
+        var entendida = false
     }
 
-    // ponytail: el que sale en otra caja se queda aquí hasta reiniciar la app; son unos cuantos al día.
-    private val adelantados = ConcurrentHashMap<String, Adelantado>()
+    private val vigiladas = object : LinkedHashMap<String, Vigilada>() {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Vigilada>?) = size > TOPE_DE_VIGILADAS
+    }
+
+    private fun vigilar(pedido: OnlineOrder, sucursal: String) =
+        vigiladas.getOrPut(pedido.orderId) { Vigilada(ComandaIncompleta(pedido, sucursal, emptyList())) }
+
+    /** Desde cuándo no se puede leer la lista; null = la última lectura fue buena. */
+    private var sinListaDesde: Long? = null
 
     /**
      * hz:a5bfc2b4:D1: «Preparar ya» lo llama ANTES de mandarlo (la respuesta se puede perder). Si su comanda no sale, esta caja lo dice: ya si la
      * reclamó y su impresora falló ([imprimirSiToca]), y a los [ESPERA_A_OTRA_CAJA_MS] si nadie la saca ([revisarAdelantados]).
      */
+    @Synchronized
     fun adelantadoAqui(pedido: OnlineOrder) {
-        adelantados.putIfAbsent(pedido.orderId, Adelantado(ComandaIncompleta(pedido, venueId() ?: return, emptyList())))
+        vigilar(pedido, venueId() ?: return).apply { adelantadaAqui = true; entendida = false }
     }
 
     /**
-     * El vigilante, con cada lectura fresca: [pendientes] = las comandas que el SERVIDOR sigue pidiendo. Así se sabe que nadie sacó la de uno
-     * adelantado aquí, sea por lo que sea: esta caja no tiene impresora, su sesión no puede reclamar (403) o las demás están apagadas. Cuando deja
-     * de pedirla, el aviso se va solo.
+     * hz:a5bfc2b4:D1: el vigilante, con cada lista buena y con la guardada de un arranque sin red: a qué hora debió salir la comanda de cada pedido de
+     * salida.
+     * ponytail: uno que no cabe en la primera página de «Por entregar» (100) y que esta caja nunca vio esperando no se vigila: el SERVIDOR no dice en
+     * `comandasPorImprimir` cuáles son de salida.
+     */
+    @Synchronized
+    fun anotarSalidas(lista: ListaPorPagar, sucursal: String?) {
+        sinListaDesde = null
+        if (sucursal == null) return
+        // Cuándo contestó el SERVIDOR, en el reloj de esta caja: el de la copia guardada fue hace rato.
+        val leida = relojMonotono() - (lista.guardadoHaceMin ?: 0L) * 60_000L
+        val porImprimir = lista.comandasPorImprimir.map { it.orderId }.toSet()
+        vigiladas.values.forEach { it.falta = false }
+        for (pedido in lista.porEntregar) {
+            val sale = pedido.salida?.sale
+            // Sin hora y sin que la pidan: ya salió, la está sacando otra caja o es una devuelta completa.
+            if (!pedido.esDeSalida || (sale == null && pedido.orderId !in porImprimir)) continue
+            val vigilada = vigilar(pedido, sucursal)
+            if (yaEstaListo(pedido)) { vigilada.entendida = true; esconder(pedido.orderId) }
+            val hora = lista.horaDelServidor ?: continue
+            if (sale != null) {
+                vigilada.debioSalir = leida + Duration.between(hora, sale).toMillis()
+                vigilada.falta = true
+            }
+        }
+        for (id in porImprimir) vigiladas[id]?.let {
+            // La que se adelantó en OTRA caja se soltó antes de su hora.
+            it.debioSalir = minOf(it.debioSalir ?: leida, leida)
+            // Si la cocina la tiene en su pantalla, le llegó cuando todavía había red.
+            it.falta = !enPantalla(it.aviso.pedido)
+        }
+    }
+
+    /**
+     * El vigilante, con cada lectura fresca: [pendientes] = las comandas que el SERVIDOR sigue pidiendo. Así se sabe que nadie sacó la de uno de
+     * salida, sea por lo que sea: esta caja no tiene impresora, su sesión no puede reclamar (403) o las demás están apagadas. La que se adelantó aquí
+     * se dice a los [ESPERA_A_OTRA_CAJA_MS]; las demás, además, a los [ESPERA_TRAS_SU_HORA_MS] de su hora. Cuando deja de pedirla, el aviso se va solo.
      */
     @Synchronized
     fun revisarAdelantados(pendientes: Set<String>) {
         val ahora = relojMonotono()
-        adelantados.forEach { (orderId, adelantado) ->
+        for ((orderId, vigilada) in vigiladas) {
             if (orderId in pendientes) {
-                val desde = adelantado.pedidaDesde ?: ahora.also { adelantado.pedidaDesde = it }
-                if (ahora - desde >= ESPERA_A_OTRA_CAJA_MS) avisar(adelantado.aviso)
-            } else if (adelantado.reclamadaEn.let { it == null || ahora - it >= VIDA_DEL_RECLAMO_MS }) {
-                _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId && it.faltan.isEmpty() } }
+                val desde = vigilada.pedidaDesde ?: ahora.also { vigilada.pedidaDesde = it }
+                val yaEsHora = vigilada.adelantadaAqui || vigilada.debioSalir.let { it != null && ahora - it >= ESPERA_TRAS_SU_HORA_MS }
+                // Con red la pantalla de cocina ya la recibió: el aviso que salió sin red también se va.
+                if (enPantalla(vigilada.aviso.pedido)) esconder(orderId)
+                else if (yaEsHora && ahora - desde >= ESPERA_A_OTRA_CAJA_MS) avisar(vigilada)
+            } else if (vigilada.reclamadaEn.let { it == null || ahora - it >= VIDA_DEL_RECLAMO_MS }) {
+                esconder(orderId)
             }
         }
     }
 
-    /** Con el candado de [entendido]: un toque en este mismo instante no deja puesto un aviso que ya nadie quita solo. */
+    /**
+     * hz:a5bfc2b4:D1: no se pudo leer la lista (sin internet, el SERVIDOR caído o un 4xx): se avisan las que ya debieron salir y no consta que hayan
+     * salido. Aquí no calla la pantalla de cocina: sin red tampoco la recibió. Devuelve en cuántos ms le toca a la siguiente (null = a ninguna).
+     */
     @Synchronized
-    private fun avisarSiSeAdelantoAqui(orderId: String) {
-        adelantados[orderId]?.let { avisar(it.aviso) }
+    fun revisarSinLista(): Long? {
+        val ahora = relojMonotono()
+        val desde = sinListaDesde ?: ahora.also { sinListaDesde = it }
+        var siguiente: Long? = null
+        for (vigilada in vigiladas.values) {
+            val debioSalir = vigilada.debioSalir ?: continue
+            if (!vigilada.falta || vigilada.entendida || ahora - debioSalir >= LA_PIDE_DURANTE_MS) continue
+            val resta = maxOf(debioSalir + ESPERA_TRAS_SU_HORA_MS, desde + ESPERA_A_OTRA_CAJA_MS) - ahora
+            if (resta <= 0) avisar(vigilada) else siguiente = minOf(siguiente ?: resta, resta)
+        }
+        return siguiente
     }
 
-    private fun avisar(aviso: ComandaIncompleta) {
-        if (enPantalla(aviso.pedido)) return
+    /** Esta caja la reclamó. La de uno de salida se vigila desde aquí aunque su lista no la haya traído (otra página, o la abrió la bandeja). */
+    @Synchronized
+    private fun anotarReclamo(pedido: OnlineOrder, sucursal: String) {
+        val vigilada = if (pedido.esDeSalida) vigilar(pedido, sucursal) else vigiladas[pedido.orderId]
+        vigilada?.reclamadaEn = relojMonotono()
+    }
+
+    /** Con el candado de [entendido]: un toque en este mismo instante no deja puesto un aviso que ya nadie quita solo. */
+    @Synchronized
+    private fun avisarQueFalloAqui(orderId: String) {
+        vigiladas[orderId]?.let { if (!enPantalla(it.aviso.pedido)) avisar(it) }
+    }
+
+    private fun avisar(vigilada: Vigilada) {
+        if (vigilada.entendida) return
+        val aviso = vigilada.aviso
         _incompletas.update { lista -> if (lista.any { it.pedido.orderId == aviso.pedido.orderId }) lista else lista + aviso }
     }
+
+    private fun esconder(orderId: String) = _incompletas.update { lista -> lista.filterNot { it.pedido.orderId == orderId && it.faltan.isEmpty() } }
 
     /** orderId -> cuándo (reloj) falló aquí por última vez. En memoria: reiniciar la app lo olvida, que es lo seguro. */
     private val fallosRecientes = ConcurrentHashMap<String, Long>()
@@ -292,7 +402,7 @@ class ImpresionDePedidoEnLinea internal constructor(
                     // Ya no sirve: el siguiente intento va sin él (los permisos de hoy). Sin respuesta o 5xx lo conserva.
                     if (reclamo.pinNoSirve && conPin != null) autorizaciones.remove(order.orderId, conPin)
                     if (!reclamo.reclamado) return@run ResultadoImpresion.OtroAparato
-                    adelantados[order.orderId]?.reclamadaEn = relojMonotono()
+                    anotarReclamo(order, sucursal)
                     if (venueId() != sucursal) return@run ResultadoImpresion.NoSalio
                     val permiso = PermisoDelReclamo(pedidoEn, relojMonotono)
                     // Ruling 50 enmendado (el 66 de la TPV): el tope es SÓLO de la comanda que el vigilante vuelve a pedir solo: la de tarjeta
@@ -307,8 +417,8 @@ class ImpresionDePedidoEnLinea internal constructor(
                     // Esperó su impresora hasta que el reclamo se hizo viejo y no salió ni un byte: se suelta sin confirmar ni descansar.
                     if (permiso.vencioSinEmpezar()) return@run ResultadoImpresion.ReclamoVencido
                     if (papel == ResultadoImpresion.NoSalio) {
-                        // hz:a5bfc2b4:D1: con el reclamo de esta caja nadie más la saca en 90 s: si se adelantó aquí, se dice ya.
-                        avisarSiSeAdelantoAqui(order.orderId)
+                        // hz:a5bfc2b4:D1: con el reclamo de esta caja nadie más la saca en 90 s: la de uno de salida se dice ya.
+                        avisarQueFalloAqui(order.orderId)
                         return@run papel
                     }
                     // Si la confirmación se pierde, el papel ya salió: a los 90 s otro aparato puede repetirla (límite aceptado, R20).

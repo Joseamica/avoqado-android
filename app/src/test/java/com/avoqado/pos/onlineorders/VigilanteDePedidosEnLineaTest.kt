@@ -980,6 +980,13 @@ class VigilanteDePedidosEnLineaTest {
         assertTrue("enPantalla = { saleEnPantalla(it, printConfigRepository.getCurrentConfig()) }" in fuente("$carpeta/data/ImpresionDePedidoEnLinea.kt"))
     }
 
+    @Test
+    fun `P1 el aviso de la que no ha salido esta conectado del vigilante a la impresion`() {
+        val vigilante = fuente("src/main/java/com/avoqado/pos/onlineorders/data/VigilanteDePedidosEnLinea.kt")
+        assertTrue("anotarSalidas = impresion::anotarSalidas" in vigilante)
+        assertTrue("revisarSinLista = impresion::revisarSinLista" in vigilante)
+    }
+
     // MARK: - Revisión del PR #308, Important #1 (Ruling 19): la banda propia del timbre de los pagados en línea
 
     private fun fuente(ruta: String) = listOf(java.io.File(ruta), java.io.File("app/$ruta")).first { it.exists() }.readText()

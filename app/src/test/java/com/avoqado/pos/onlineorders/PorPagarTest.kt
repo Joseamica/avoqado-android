@@ -94,6 +94,15 @@ class PorPagarTest {
         "nextCursors":{"toPay":${cursorPagar?.let { "\"$it\"" } ?: "null"},"toDeliver":${cursorEntregar?.let { "\"$it\"" } ?: "null"}},
         "store":{"status":"OPEN","reason":null,"pausedUntil":null,"manualPause":false}}}"""
 
+    /** hz:a5bfc2b4:D1: con ella se sabe a qué hora debió salir cada comanda, aunque el reloj de la caja esté mal. */
+    @Test
+    fun `P1 la lista trae la hora del SERVIDOR, y sin ella se lee igual`() = runTest {
+        server.enqueue(MockResponse().setBody(cuerpo()))
+        assertEquals(Instant.parse("2026-11-06T18:10:00Z"), repo.porPagar(conLatido = false).getOrThrow().horaDelServidor)
+        server.enqueue(MockResponse().setBody(cuerpo().replace(""""serverTime":"2026-11-06T18:10:00.000Z",""", "")))
+        assertNull(repo.porPagar(conLatido = false).getOrThrow().horaDelServidor)
+    }
+
     @Test
     fun `porPagar parsea folios con saldo en centavos exactos`() = runTest {
         server.enqueue(MockResponse().setBody(cuerpo(porEntregar = folio("o2", "WAB23", "ACCEPTED", "50", "0", "PAID"))))

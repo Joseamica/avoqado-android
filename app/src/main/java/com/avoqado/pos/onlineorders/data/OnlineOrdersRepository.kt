@@ -875,6 +875,7 @@ class OnlineOrdersRepository @Inject constructor(
                 ComandaPorImprimir(c.getString("orderId"), c.optString("orderNumber"))
             },
             proximaSalida = data.textoONulo("proximaSalida")?.let { runCatching { Instant.parse(it) }.getOrNull() },
+            horaDelServidor = data.textoONulo("serverTime")?.let { runCatching { Instant.parse(it) }.getOrNull() },
         )
     }
 

@@ -82,10 +82,11 @@ object TextosPedidosEnLinea {
     /** hz:d97109a2:D7: salió en una impresora de cocina y en otra no (iOS debe copiarlo igual). */
     fun noSalioEn(folio: String, faltan: List<String>) = "El pedido #$folio no salió en ${faltan.joinToString(" ni en ")}. Revisa la impresora."
     /**
-     * hz:a5bfc2b4:D1: se adelantó en esta caja con «Preparar ya» y su comanda no ha salido. La tablet puede ser de un negocio sin impresora ni
-     * cocina, y ahí sale en cada «Preparar ya»: por eso no es el texto de la TPV («…en esta terminal: avísale a cocina»).
+     * hz:a5bfc2b4:D1: la de uno de salida no ha salido; lo dice toda caja prendida, no sólo la que tocó «Preparar ya». La tablet puede ser de un
+     * negocio sin impresora ni cocina, y ahí sale en cada pedido: por eso no es el texto de la TPV («…en esta terminal: avísale a cocina»).
      */
     fun comandaNoSalio(folio: String) = "La comanda del pedido $folio no salió en esta caja: prepáralo o avísale a quien lo prepara"
+    fun comandasNoSalieron(cuantas: Int) = "$cuantas comandas no salieron en esta caja: prepáralas o avísale a quien las prepara"
     // Task A5 — textos nuevos fuera del Anexo A: iOS debe copiarlos igual.
     const val COBRO_EN_EFECTIVO_GUARDADO = "Cobro en efectivo guardado: se sube al volver la conexión"
     const val COBRO_EN_EFECTIVO_POR_REVISAR =

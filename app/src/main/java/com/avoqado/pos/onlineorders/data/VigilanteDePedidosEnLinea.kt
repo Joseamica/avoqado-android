@@ -121,8 +121,15 @@ class VigilanteDePedidosEnLinea internal constructor(
     private val descansarComanda: (orderId: String) -> Unit = {},
     /** hz:d97109a2:D7: al cambiar de sucursal, los avisos de comandas incompletas de las demás se van. */
     private val retirarAvisosDeOtrasSucursales: (venueId: String?) -> Unit = {},
-    /** hz:a5bfc2b4:D1: con cada lectura fresca, qué comandas siguen sin salir: de ahí sale el aviso de lo adelantado en esta caja. */
+    /** hz:a5bfc2b4:D1: con cada lectura fresca, qué comandas siguen sin salir: de ahí sale el aviso de la que no ha salido. */
     private val revisarAdelantados: (pendientes: Set<String>) -> Unit = {},
+    /** hz:a5bfc2b4:D1: con cada lista buena (y con la guardada de un arranque sin red), a qué hora debió salir la comanda de cada pedido de salida. */
+    private val anotarSalidas: (lista: ListaPorPagar, venueId: String?) -> Unit = { _, _ -> },
+    /**
+     * hz:a5bfc2b4:D1: no se pudo leer la lista: avisa de las que ya debieron salir y no consta que hayan salido. Devuelve en cuántos ms le toca a la
+     * siguiente (null = a ninguna).
+     */
+    private val revisarSinLista: () -> Long? = { null },
     /**
      * D661 · Ruling 48: ¿una ventana de la caja es la ACTIVA del sistema? WINDOWS lo publica desde `Main.kt`; ANDROID nunca lo cambia (true).
      * Sólo decide el encabezado que ofrece la tarjeta: el sondeo, el timbre y la banda no cambian.
@@ -174,6 +181,8 @@ class VigilanteDePedidosEnLinea internal constructor(
         descansarComanda = impresion::descansar,
         retirarAvisosDeOtrasSucursales = impresion::retirarAvisosDeOtrasSucursales,
         revisarAdelantados = impresion::revisarAdelantados,
+        anotarSalidas = impresion::anotarSalidas,
+        revisarSinLista = impresion::revisarSinLista,
         hayCocina = impresion::hayCocinaConfirmada,
     )
 
@@ -554,10 +563,15 @@ class VigilanteDePedidosEnLinea internal constructor(
                 aplicarFolios(lista, venue)
                 // D661: sólo una lectura EN VIVO hace sonar y saca comandas.
                 tarjetasVigentes.value = true
-                if (lista.disponible) revisarAdelantados(lista.comandasPorImprimir.map { it.orderId }.toSet())
+                if (lista.disponible) {
+                    anotarSalidas(lista, venue)
+                    revisarAdelantados(lista.comandasPorImprimir.map { it.orderId }.toSet())
+                }
                 imprimirComandasPendientes(lista, venue)
             }
-            return (lista.pollSeconds.coerceIn(10, 600) * 1000L)
+            val espera = lista.pollSeconds.coerceIn(10, 600) * 1000L
+            // hz:a5bfc2b4:D1: un 403 o un 404 tampoco deja leer la lista, y la siguiente lectura es en 10 min: se vuelve cuando toque avisar.
+            return if (lista.disponible) espera else revisarSinLista()?.coerceIn(INTERVALO_MS, espera) ?: espera
         }
         // D661: sin respuesta, lo último leído se sigue viendo pero ya no suena (pudo abrirse en otra caja mientras tanto).
         tarjetasVigentes.value = false
@@ -568,11 +582,13 @@ class VigilanteDePedidosEnLinea internal constructor(
             if (guardada != null && venueActual() == venue) {
                 huboLecturaDeFolios = true
                 aplicarFolios(guardada, venue)
+                anotarSalidas(guardada, venue)
             }
         } else {
             // Sin red, la última lista se vuelve a contar: lo cobrado aquí desde entonces ya está en la cola y no se cobra otra vez.
             ultimaListaDeFolios?.let { aplicarFolios(it, venue) }
         }
+        revisarSinLista()
         return INTERVALO_MS
     }
 

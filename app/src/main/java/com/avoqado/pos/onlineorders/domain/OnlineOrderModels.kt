@@ -280,6 +280,11 @@ data class ListaPorPagar(
      * servidor viejo o una hora que no se entiende. Con ella el aparato que imprime no se duerme (`VigilanteDePedidosEnLinea.noSeDuerme`).
      */
     val proximaSalida: Instant? = null,
+    /**
+     * hz:a5bfc2b4:D1: qué hora era en el SERVIDOR al contestar. Con ella la `sale` de cada pedido pasa al reloj de la caja, que puede ir adelantado
+     * o atrasado.
+     */
+    val horaDelServidor: Instant? = null,
 )
 
 /**
