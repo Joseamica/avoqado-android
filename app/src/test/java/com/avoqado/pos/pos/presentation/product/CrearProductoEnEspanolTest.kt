@@ -8,12 +8,16 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.pos.data.CategoriasDelAlta
 import com.avoqado.pos.pos.data.ProductsRepository
+import com.avoqado.pos.pos.data.model.CreateProductRequest
 import io.mockk.coEvery
 import io.mockk.mockk
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -53,4 +57,28 @@ class CrearProductoEnEspanolTest {
 
     @Test fun `sin mensaje queda el texto de siempre`() =
         guardarFalla(Exception(), "No se pudo crear el producto. Intenta de nuevo.")
+
+    // hz:310453f8:D14: si borran el SKU va uno fijo del formulario; sin él el SERVIDOR inventa otro y repetir podía duplicar.
+    @Test fun `con el SKU borrado, los dos Guardar mandan el mismo`() {
+        val pedidos = mutableListOf<CreateProductRequest>()
+        val repo = mockk<ProductsRepository> {
+            coEvery { fetchMenuCategories() } returns CategoriasDelAlta.Lista(emptyList())
+            coEvery { createProduct(capture(pedidos)) } returns Result.failure(Exception())
+        }
+        rule.setContent {
+            AvoqadoTheme {
+                CreateProductView(productsRepository = repo, initialName = "Agua", initialSku = "BORRAME1", onProductCreated = {}, onDismiss = {})
+            }
+        }
+        rule.onNode(hasSetTextAction() and hasText("Precio", substring = true)).performTextInput("20")
+        rule.onNode(hasSetTextAction() and hasText("BORRAME1")).performTextClearance()
+        repeat(2) {
+            rule.onNodeWithText("Guardar").performClick()
+            rule.onNodeWithText("Entendido").performClick()
+        }
+
+        assertEquals(2, pedidos.size)
+        assertFalse(pedidos[0].sku.isNullOrBlank())
+        assertEquals(pedidos[0].sku, pedidos[1].sku)
+    }
 }
