@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.network.ManagerOverrideCoordinator
 import com.avoqado.pos.core.data.network.OverrideResult
 import com.avoqado.pos.dactilar.ajustes.PaginaDelLectorViewModel
 import com.avoqado.pos.dactilar.ajustes.TextosDelLector
+import com.avoqado.pos.settings.domain.PERMISO_CAMBIAR_MODO
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -75,5 +76,25 @@ class TecladoRechazoEnPantallaTest {
         rule.onNodeWithText("Ese PIN no autoriza «editar a alguien del equipo»").assertExists()
         rule.onNodeWithText("Activar el lector de huellas en esta caja. Pide a un gerente su PIN.").assertExists()
         rule.onNodeWithText("Autorizar").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `cambiar el modo de la caja no manda con un gerente, que de fabrica no puede`() {
+        // Como lo arma CambioDeModo.conPin.
+        rule.setContent {
+            ManagerOverrideSheet(
+                prompt = ManagerOverrideCoordinator.Prompt(
+                    id = 3,
+                    permission = PERMISO_CAMBIAR_MODO,
+                    actionLabel = "cambiar los ajustes de esta terminal",
+                    contexto = "Para cambiar el modo de esta caja",
+                ),
+                venueId = null,
+                onSubmit = { _, _ -> OverrideResult.Insufficient },
+                onDismiss = {},
+            )
+        }
+
+        rule.onNodeWithText("Para cambiar el modo de esta caja. Pide su PIN a alguien con permiso.").assertExists()
     }
 }
