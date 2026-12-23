@@ -545,7 +545,7 @@ class AppState @Inject constructor(
     @Inject
     lateinit var cashPaymentRepositoryParaAvisos: com.avoqado.pos.payment.data.CashPaymentRepository
 
-    /** hz:e218a244:D1: «La venta de $X que estaba en «Cobrar» quedó en «Carritos guardados»», para quien acaba de entrar. */
+    /** hz:e218a244:D1: «La venta de $X que estaba en «Cobrar» quedó en «Carritos guardados»», para quien está en la pantalla nueva. */
     private val _avisoAlCambiarDePersona = MutableStateFlow<String?>(null)
     val avisoAlCambiarDePersona: StateFlow<String?> = _avisoAlCambiarDePersona.asStateFlow()
     fun cerrarAvisoAlCambiarDePersona() { _avisoAlCambiarDePersona.value = null }
@@ -720,16 +720,18 @@ class AppState @Inject constructor(
         // C4: sube lo de la máquina de la sucursal que quedó activa.
         subidaDeLaMaquina?.disparar()
         if (rehacerLaPantalla) {
-            // hz:e218a244:D1: entró OTRA persona en la misma sucursal: rehacer destruye el carrito, así que antes se guarda su venta
-            // a medias en «Carritos guardados» (en otra sucursal la venta se termina a propósito: su cliente es de la anterior).
+            // hz:e218a244:D1: rehacer destruye el carrito, así que antes se guarda su venta a medias en «Carritos guardados», entre
+            // OTRA persona o la misma con otros permisos, plan o reservas (hz:d4b40380:D1). En otra sucursal la venta se termina a
+            // propósito: su cliente es de la anterior.
             // El carrito anotado es el de ESTA pantalla (lo anota la pestaña «Cobrar» al pintarse) y se borra aquí: la pantalla nueva
             // anota el suyo. El aviso también es sólo de este relevo (Codex r1 #1 y #2).
-            // El aviso sólo cambia en un relevo de verdad: el segundo refresco del candado (huella) no lo borra (Codex r2 #2).
-            val otraPersona = secureStorage.userId
+            // Con la misma persona y sin venta que guardar no se toca el aviso: es el segundo refresco del candado (Codex r2 #2).
+            val persona = secureStorage.userId
             val guardar = carritoDeCobrar?.second
             carritoDeCobrar = null
-            if (otraPersona != null && personaDeLaPantalla != null && otraPersona != personaDeLaPantalla) {
-                _avisoAlCambiarDePersona.value = if (secureStorage.venueId == fotoDeLaPantalla.firstOrNull()) guardar?.invoke() else null
+            if (persona != null && personaDeLaPantalla != null) {
+                val aviso = if (secureStorage.venueId == fotoDeLaPantalla.firstOrNull()) guardar?.invoke() else null
+                if (aviso != null || persona != personaDeLaPantalla) _avisoAlCambiarDePersona.value = aviso
             }
             fotoDeLaPantalla = loQueLaPantallaNoEscucha()
             personaDeLaPantalla = secureStorage.userId
@@ -743,8 +745,9 @@ class AppState @Inject constructor(
     }
 
     /**
-     * hz:83064746:D6: lo que pide una pantalla al terminar algo («Cambiar usuario», cambiar de sucursal, activar reservas). Rehacerla borra
-     * la venta a medias, así que sólo se rehace si entró otra persona o cambió algo que la pantalla no escucha. Con tu PROPIO PIN no.
+     * hz:83064746:D6: lo que pide una pantalla al terminar algo («Cambiar usuario», cambiar de sucursal, activar reservas). Rehacerla quita
+     * la venta a medias de «Cobrar», así que sólo se rehace si entró otra persona o cambió algo que la pantalla no escucha. Con tu PROPIO
+     * PIN y sin cambios, no.
      */
     fun refreshTabsSiCambio() = refreshTabs(
         rehacerLaPantalla = secureStorage.userId != personaDeLaPantalla || loQueLaPantallaNoEscucha() != fotoDeLaPantalla,
