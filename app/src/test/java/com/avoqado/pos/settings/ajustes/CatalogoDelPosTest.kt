@@ -280,7 +280,7 @@ class CatalogoDelPosTest {
                 "Abrir cajón de dinero", "Eliminar impresora",
             ),
             IdsDeAjustes.PANTALLA_DEL_CLIENTE to listOf(
-                "El cliente elige propina y calificación", "Kiosco de check-in", "Invertir pantallas",
+                "El cliente elige propina y calificación", "Kiosco de llegadas", "Invertir pantallas",
                 "Volver a la pantalla normal",
             ),
             IdsDeAjustes.MODO to listOf("Mostrador", "Mesas", "Citas"),
