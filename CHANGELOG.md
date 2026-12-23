@@ -3,6 +3,11 @@
 ## [Unreleased]
 
 ### Fixed
+- **Los botones de una cita ya no salen en blanco en un teléfono o una terminal (ANDROID y WINDOWS, tarjeta hz:b7281909:D1).** Abajo de la
+  ficha había siete botones apretados en una sola fila: en una pantalla angosta quedaban como círculos sin texto. Ahora cada uno mide lo que
+  su texto y, si no caben, bajan de renglón; y salen sólo los que se pueden usar en ese momento (una cita ya confirmada no enseña «Confirmar»
+  ni «Completar»). Antes los demás salían apagados. Una cita completada o cancelada ya no trae esa barra.
+  iOS: no aplica, allá ya sale así.
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
 
 ### Changed

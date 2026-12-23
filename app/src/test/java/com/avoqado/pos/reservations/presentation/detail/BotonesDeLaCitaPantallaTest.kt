@@ -1,0 +1,197 @@
+package com.avoqado.pos.reservations.presentation.detail
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.TextLayoutResult
+import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
+import com.avoqado.pos.reservations.data.model.Reservation
+import com.avoqado.pos.reservations.data.model.ReservationChannel
+import com.avoqado.pos.reservations.data.model.ReservationStatus
+import com.avoqado.pos.reservations.domain.ReservationAction
+import com.avoqado.pos.reservations.domain.ReservationsCapability
+import com.avoqado.pos.reservations.presentation.undo.UndoNoShowFlow
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+/** hz:b7281909:D1 · Los botones de abajo en la ficha de la cita: en un teléfono o una terminal (360 dp) salían en blanco, sin su texto. */
+@RunWith(RobolectricTestRunner::class)
+@GraphicsMode(GraphicsMode.Mode.NATIVE) // medidas de texto reales: con el modo viejo nada se corta
+@Config(sdk = [34], application = android.app.Application::class, qualifiers = "w360dp-h640dp-xhdpi")
+class BotonesDeLaCitaPantallaTest {
+
+    @get:Rule val rule = createComposeRule()
+
+    private val todas = listOf("Confirmar", "Check-in", "Completar", "No se presentó", "Reagendar", "Editar", "Cancelar")
+    private val pendiente = listOf("Confirmar", "Check-in", "No se presentó", "Reagendar", "Editar", "Cancelar")
+    private val confirmada = pendiente - "Confirmar"
+    private val llego = listOf("Completar", "Editar")
+
+    private val cita = Reservation(
+        id = "r1", venueId = "v", confirmationCode = "RES-ANA", cancelSecret = "s",
+        status = ReservationStatus.PENDING, channel = ReservationChannel.DASHBOARD,
+        startsAt = "2026-04-29T16:00:00.000Z", endsAt = "2026-04-29T17:00:00.000Z",
+        duration = 60, guestName = "Ana López", createdAt = "...", updatedAt = "...",
+    )
+    private val estado = MutableStateFlow(
+        ReservationDetailUiState(isLoading = false, reservation = cita, capability = ReservationsCapability(true, true, true, true)),
+    )
+    private val siLlego = mockk<UndoNoShowFlow>(relaxed = true) { every { ui } returns MutableStateFlow(UndoNoShowFlow.Ui()) }
+    private val reloj = mockk<SecureStorage>(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" }
+    private val vm = mockk<ReservationDetailViewModel>(relaxed = true) {
+        every { state } returns estado
+        every { isOnline } returns MutableStateFlow(true)
+        every { undo } returns siLlego
+        every { consumeJustCompleted() } answers { estado.update { it.copy(justCompletedAction = null) } }
+    }
+    private val tocados = mutableListOf<String>()
+
+    private fun pintar(status: ReservationStatus = ReservationStatus.PENDING) {
+        conEstado(status)
+        rule.setContent {
+            AvoqadoTheme {
+                ReservationDetailScreen(
+                    onClose = {}, onEdit = { tocados += "Editar" }, onReschedule = { tocados += "Reagendar" }, onCancel = { tocados += "Cancelar" },
+                    formatter = VenueDateTimeFormatter(reloj), viewModel = vm,
+                )
+            }
+        }
+    }
+
+    private fun conEstado(status: ReservationStatus) = estado.update { it.copy(reservation = cita.copy(status = status)) }
+
+    private fun medida(texto: String): TextLayoutResult {
+        val medidas = mutableListOf<TextLayoutResult>()
+        rule.onNodeWithText(texto, useUnmergedTree = true).performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(medidas) }
+        return medidas.single()
+    }
+
+    /** Completo = tiene todo el ancho que pide en un renglón. `hasVisualOverflow` no sirve: compara con el espacio disponible, no con el texto. */
+    private fun assertSalenCompletos(textos: List<String>) = textos.forEach {
+        rule.onNodeWithText(it).assertIsDisplayed()
+        val (pide, tiene) = medida(it).run { multiParagraph.intrinsics.maxIntrinsicWidth to size.width }
+        assertTrue("«$it» sale cortado: pide $pide px y tiene $tiene", tiene >= pide)
+    }
+
+    /** Sólo botones: «No se presentó» también es el estado que la ficha enseña arriba. */
+    private fun assertSoloSalen(textos: List<String>) = todas.forEach {
+        val boton = rule.onNode(hasText(it) and hasClickAction())
+        if (it in textos) boton.assertExists() else boton.assertDoesNotExist()
+    }
+
+    @Test
+    fun `en una pantalla angosta cada boton dice su texto completo`() {
+        pintar()
+        assertSalenCompletos(pendiente)
+
+        conEstado(ReservationStatus.CHECKED_IN)
+        assertSalenCompletos(llego)
+    }
+
+    @Test
+    fun `con la letra grande del aparato tambien`() {
+        RuntimeEnvironment.setFontScale(1.5f)
+        pintar()
+        assertSalenCompletos(pendiente)
+    }
+
+    @Test
+    @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
+    fun `en una tablet van en una sola fila`() {
+        pintar()
+        assertSalenCompletos(pendiente)
+        assertEquals(1, pendiente.map { rule.onNodeWithText(it).getUnclippedBoundsInRoot().top }.distinct().size)
+    }
+
+    @Test
+    fun `solo salen los que aplican a como va la cita`() {
+        pintar()
+        assertSoloSalen(pendiente)
+
+        conEstado(ReservationStatus.CONFIRMED)
+        assertSoloSalen(confirmada)
+
+        conEstado(ReservationStatus.CHECKED_IN)
+        assertSoloSalen(llego)
+
+        listOf(ReservationStatus.COMPLETED, ReservationStatus.CANCELLED, ReservationStatus.NO_SHOW).forEach {
+            conEstado(it)
+            assertSoloSalen(emptyList())
+        }
+    }
+
+    @Test
+    fun `sin permiso de editar ni de cancelar no sale ninguno, y con uno de los dos sale lo suyo`() {
+        estado.update { it.copy(capability = ReservationsCapability(canRead = true, canCreate = false, canUpdate = false, canCancel = false)) }
+        pintar()
+        assertSoloSalen(emptyList())
+
+        estado.update { it.copy(capability = it.capability.copy(canCancel = true)) }
+        assertSoloSalen(listOf("Cancelar"))
+    }
+
+    /** D6 · A. El que se tocó no se va aunque a media espera otro aparato haya movido la cita: es quien dice «Guardando…». */
+    @Test
+    fun `mientras espera al servidor el que se toco dice Guardando y todos van en gris`() {
+        pintar()
+        estado.update { it.copy(pendingAction = ReservationAction.CHECK_IN) }
+        rule.onNodeWithText("Check-in").assertDoesNotExist()
+        (pendiente - "Check-in" + GUARDANDO).forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
+
+        conEstado(ReservationStatus.CHECKED_IN)
+        (llego + GUARDANDO).forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
+    }
+
+    /** Al terminar los botones cambian de lugar («Check-in» queda donde estaba «Confirmar»): un segundo toque no debe caer en otro. */
+    @Test
+    fun `con la palomita encima todos siguen en gris`() {
+        rule.mainClock.autoAdvance = false
+        pintar()
+
+        estado.update { it.copy(reservation = cita.copy(status = ReservationStatus.CONFIRMED), justCompletedAction = ReservationAction.CONFIRM) }
+        repeat(10) {
+            rule.mainClock.advanceTimeByFrame()
+            val yaCambio = rule.onAllNodesWithText("Confirmar").fetchSemanticsNodes().isEmpty()
+            if (yaCambio) confirmada.forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
+        }
+        assertSoloSalen(confirmada)
+
+        rule.mainClock.advanceTimeBy(5_000)
+        confirmada.forEach { rule.onNodeWithText(it).assertIsEnabled() }
+    }
+
+    @Test
+    fun `cada boton hace lo suyo`() {
+        pintar()
+        listOf("Confirmar", "Check-in", "No se presentó", "Reagendar", "Editar", "Cancelar").forEach { rule.onNodeWithText(it).performClick() }
+        conEstado(ReservationStatus.CHECKED_IN)
+        rule.onNodeWithText("Completar").performClick()
+
+        listOf(ReservationAction.CONFIRM, ReservationAction.CHECK_IN, ReservationAction.NO_SHOW, ReservationAction.COMPLETE)
+            .forEach { verify(exactly = 1) { vm.runAction(it) } }
+        assertEquals(listOf("Reagendar", "Editar", "Cancelar"), tocados)
+    }
+}

@@ -3,7 +3,8 @@ package com.avoqado.pos.reservations.presentation.detail
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -44,6 +45,7 @@ import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.data.ReservationRepository
 import com.avoqado.pos.giftcards.domain.TextosDeTarjetas
@@ -123,6 +125,9 @@ fun ReservationDetailScreen(
             state.reservation?.let {
                 ActionBar(
                     state = state,
+                    // D6 · A: mientras espera al SERVIDOR, todos en gris. Y también con la palomita encima: al terminar los botones cambian de
+                    // lugar y un segundo toque no debe caer en otro.
+                    enabled = state.pendingAction == null && state.justCompletedAction == null && successLabel == null,
                     onConfirm = { viewModel.runAction(ReservationAction.CONFIRM) },
                     onCheckIn = { viewModel.runAction(ReservationAction.CHECK_IN) },
                     onComplete = { viewModel.runAction(ReservationAction.COMPLETE) },
@@ -287,9 +292,15 @@ private const val DESHACER_LLEGADA = "Deshacer llegada"
 private fun cuentaCancelada(folio: String) = "Se canceló su cuenta $folio."
 internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyFromCents(cuenta.amountDueCents)} de su cuenta ${cuenta.orderNumber}."
 
+/**
+ * Sólo lo que aplica a como va la cita, y cada botón del ancho de su texto: los que no caben bajan de renglón. Los siete en una sola fila
+ * salían en blanco en un teléfono o una terminal (hz:b7281909:D1).
+ */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ActionBar(
     state: ReservationDetailUiState,
+    enabled: Boolean,
     onConfirm: () -> Unit,
     onCheckIn: () -> Unit,
     onComplete: () -> Unit,
@@ -298,50 +309,34 @@ private fun ActionBar(
     onEdit: () -> Unit,
     onCancel: () -> Unit,
 ) {
+    val acciones = listOf(
+        Triple(ReservationAction.CONFIRM, "Confirmar", onConfirm),
+        Triple(ReservationAction.CHECK_IN, "Check-in", onCheckIn),
+        Triple(ReservationAction.COMPLETE, "Completar", onComplete),
+        Triple(ReservationAction.NO_SHOW, "No se presentó", onNoShow),
+        Triple(ReservationAction.RESCHEDULE, "Reagendar", onReschedule),
+        Triple(ReservationAction.UPDATE, "Editar", onEdit),
+        Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
+    ).filter { (accion) -> state.isAllowed(accion) || accion == state.pendingAction } // el tocado se queda, aunque otro aparato mueva la cita
+    if (acciones.isEmpty()) return
     Surface(tonalElevation = 4.dp) {
-        Row(
-            Modifier.fillMaxWidth().padding(12.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        FlowRow(
+            Modifier.fillMaxWidth().padding(AvoqadoTheme.spacing.md),
+            horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm, Alignment.CenterHorizontally),
         ) {
-            // D6 · A: mientras una acción espera al SERVIDOR, su botón dice «Guardando…» y TODOS quedan en gris.
-            val pending = state.pendingAction
-            val libre = pending == null
-            ActionPill("Confirmar", libre && state.isAllowed(ReservationAction.CONFIRM), pending == ReservationAction.CONFIRM, onConfirm, Modifier.weight(1f))
-            ActionPill("Check-in", libre && state.isAllowed(ReservationAction.CHECK_IN), pending == ReservationAction.CHECK_IN, onCheckIn, Modifier.weight(1f))
-            ActionPill("Completar", libre && state.isAllowed(ReservationAction.COMPLETE), pending == ReservationAction.COMPLETE, onComplete, Modifier.weight(1f))
-            ActionPill("No se presentó", libre && state.isAllowed(ReservationAction.NO_SHOW), pending == ReservationAction.NO_SHOW, onNoShow, Modifier.weight(1f))
-            ActionPill("Reagendar", libre && state.isAllowed(ReservationAction.RESCHEDULE), false, onReschedule, Modifier.weight(1f))
-            ActionPill("Editar", libre && state.isAllowed(ReservationAction.UPDATE), false, onEdit, Modifier.weight(1f))
-            ActionPill("Cancelar", libre && state.isAllowed(ReservationAction.CANCEL), false, onCancel, Modifier.weight(1f), destructive = true)
+            acciones.forEach { (accion, texto, alTocar) ->
+                Button(
+                    onClick = alTocar,
+                    enabled = enabled,
+                    colors = if (accion == ReservationAction.CANCEL) {
+                        ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                    } else {
+                        ButtonDefaults.buttonColors()
+                    },
+                    shape = RoundedCornerShape(50),
+                ) { Text(if (accion == state.pendingAction) GUARDANDO else texto) }
+            }
         }
-    }
-}
-
-@Composable
-private fun ActionPill(
-    label: String,
-    enabled: Boolean,
-    loading: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier,
-    destructive: Boolean = false,
-) {
-    Button(
-        onClick = onClick,
-        enabled = enabled && !loading,
-        modifier = modifier,
-        colors = if (destructive) {
-            ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-        } else {
-            ButtonDefaults.buttonColors()
-        },
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            if (loading) GUARDANDO else label,
-            maxLines = 1,
-            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
-        )
     }
 }
 
