@@ -25,6 +25,7 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -193,6 +194,27 @@ class SyncOutboxRetenidoTest {
             assertEquals(listOf("round", "cash"), cola.map { it.id })
             assertTrue("one attempt per lane in a replay", mandados.count { it == "round" } <= 2)
         } finally { subject.stop() }
+    }
+
+    /** hz:fa553db3:D1: con el tipo en el acuse, la pantalla de la mesa distingue lo de cocina de lo de la cuenta sin volver a leer la cola. */
+    @Test fun `cada acuse dice de que tipo es su fila, confirmada o por reintentar`() = runTest {
+        val subject = outbox()
+        coEvery { cachedPayloads.get("preparation_capabilities:$VENUE") } returns
+            com.avoqado.pos.core.data.local.database.CachedPayloadEntity("preparation_capabilities:$VENUE", VENUE,
+                """{"version":1,"enabled":true,"replayLaneVersion":1}""", 100)
+        val tipos = java.util.concurrent.ConcurrentHashMap<String, String>()
+        val oyente = launch(Dispatchers.Unconfined) { subject.acks.collect { ack -> tipos[ack.id] = ack.tipo ?: "sin tipo" } }
+        try {
+            startReady(subject)
+            coEvery { apiService.syncIntents(VENUE, any(), any()) } answers {
+                SyncIntentsResponse(data = secondArg<SyncIntentsRequest>().intents.map {
+                    SyncAck(id = it.id, status = if (it.type == "KDS_ITEM_PROGRESS") "ACKED" else "RETRY") })
+            }
+            cola += listOf(intent("round", 1, "ADD_ITEMS"), intent("preparation", 2, "KDS_ITEM_PROGRESS"))
+            subject.replayNow(VENUE)
+            esperarHasta { tipos.size == 2 }
+            assertEquals(mapOf("round" to "ADD_ITEMS", "preparation" to "KDS_ITEM_PROGRESS"), tipos.toMap())
+        } finally { oyente.cancel(); subject.stop() }
     }
 
     // hz:f9598584:D1 (auditoría r5 #1): 60 marcas esperan la comanda de una caja apagada; la 61, de otra mesa, tiene que salir.

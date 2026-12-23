@@ -525,7 +525,7 @@ class SyncOutbox @Inject constructor(
                 tableDrafts.promote(venueId, (local as JsonPrimitive).content, resolved)
             }
             conservarAck(ack, row, venueId, savedDevice, savedDevice)
-            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = epoch))
+            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = epoch, tipo = row.type))
             return false
         } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
         catch (error: Exception) { Log.w(TAG, "La recuperación sigue esperando: ${error.message}"); return false }
@@ -723,7 +723,7 @@ class SyncOutbox @Inject constructor(
                             // el próximo trigger (timer/reconexión) reintenta.
                             sawRetry = true
                             Log.d(TAG, "🔁 Intent ${ack.id} RETRY (${ack.errorCode}) — sigue pendiente, reintentaré")
-                            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion))
+                            if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type))
                             break
                         }
                         if (ack.isAcked && row.type == SyncIntentTypes.OPEN_TABLE) {
@@ -740,7 +740,7 @@ class SyncOutbox @Inject constructor(
                                 dao.resolve(ack.id, SyncIntentEntity.STATUS_PENDING, LOCAL_DRAFT_RECOVERY_FAILED, message, null)
                                 val localRef = runCatching { json.decodeFromString(JsonObject.serializer(), row.payloadJson)["localOrderId"] }.getOrNull()
                                 val recoveryResult = JsonObject((ack.result ?: JsonObject(emptyMap())) + listOfNotNull(localRef?.let { "localOrderId" to it }).toMap())
-                                if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion))
+                                if (activeVenueId == venueId) _acks.emit(ack.copy(status = "RETRY", errorCode = LOCAL_DRAFT_RECOVERY_FAILED, message = message, result = recoveryResult, contextoDeSesion = contextoDeSesion, tipo = row.type))
                                 Log.e(TAG, "No se pudo guardar el cambio de identidad de la mesa", e)
                                 sawRetry = true
                                 break
@@ -757,7 +757,7 @@ class SyncOutbox @Inject constructor(
                             break
                         }
                         resueltos++
-                        if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion))
+                        if (activeVenueId == venueId) _acks.emit(ack.copy(contextoDeSesion = contextoDeSesion, tipo = row.type))
                         if (!ack.isAcked) {
                             Log.w(TAG, "🚫 Intent ${ack.id} RECHAZADO: ${ack.errorCode} — ${ack.message}")
                         }

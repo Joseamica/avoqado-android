@@ -63,7 +63,10 @@ internal class CobroDeLaMesa {
     /** hz:fa553db3:D1: el aviso de lo que falta liberar, abierto antes de cobrar. Vive aquí para sobrevivir a girar el aparato. */
     var avisoSinLiberar by mutableStateOf<AvisoSinLiberar?>(null)
 
-    /** Lo que la cajera ya decidió en este cobro: no se repite en cada parte, sí si aparece otro producto retenido. */
+    /**
+     * Lo que la cajera ya decidió en este cobro: no se repite en cada parte ni al reintentar un «Pagar» que no abrió (la cuenta se estaba
+     * actualizando), sí si aparece otro producto retenido.
+     */
     private var decididos = emptySet<String>()
     private var cobradoTrasDecidir = false
 

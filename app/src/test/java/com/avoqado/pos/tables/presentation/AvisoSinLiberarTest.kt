@@ -3,6 +3,8 @@ package com.avoqado.pos.tables.presentation
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.sync.SyncAck
+import com.avoqado.pos.core.data.sync.SyncIntentTypes
 import com.avoqado.pos.core.data.sync.SyncOutbox
 import com.avoqado.pos.core.data.sync.TrabajoSinResolver
 import com.avoqado.pos.core.util.ConnectivityMonitor
@@ -12,12 +14,17 @@ import com.avoqado.pos.kds.domain.PreparationCounts
 import com.avoqado.pos.kds.domain.PreparationLine
 import com.avoqado.pos.kds.domain.PreparationPage
 import com.avoqado.pos.payment.presentation.PaymentCompletion
+import com.avoqado.pos.pos.data.model.CartItem
+import com.avoqado.pos.pos.data.model.CartItemType
 import com.avoqado.pos.pos.data.model.ServiceCourseSnapshot
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrintConfigRepository
+import com.avoqado.pos.printing.routing.StationInfo
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.PreBillBalance
 import com.avoqado.pos.tables.data.OrderDetailItem
+import com.avoqado.pos.tables.data.ServiceCoursesRepository
+import com.avoqado.pos.tables.data.TableRoundDraftStore
 import com.avoqado.pos.tables.data.TableServiceRepository
 import com.avoqado.pos.tables.data.TableSession
 import io.mockk.coEvery
@@ -29,13 +36,19 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.yield
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -56,12 +69,20 @@ class AvisoSinLiberarTest {
     private val session = TableSession()
     private val repository = mockk<TableServiceRepository>(relaxed = true)
     private val outbox = mockk<SyncOutbox>(relaxed = true)
+    private val acuses = MutableSharedFlow<SyncAck>(extraBufferCapacity = 8)
+    private val cursos = mockk<ServiceCoursesRepository>(relaxed = true).also { c ->
+        every { c.courses } returns MutableStateFlow(ServiceCourseSnapshot.DEFAULTS)
+        every { c.notice } returns MutableStateFlow(null)
+        coEvery { c.guardarPreparacion(any(), any()) } returns true
+    }
+    private var enLaCuenta = listOf(OrderDetailItem(id = "r1", productName = "Flan", quantity = 2, course = "Postres", serviceCourse = postres))
     private var guardado = listOf(flan)
     private val cocina = mockk<KitchenPreparationRepository>(relaxed = true).also { c ->
         every { c.negotiated("sucursal") } returns true
         every { c.can(PreparationAction.RELEASE) } returns true
         coEvery { c.savedPage("sucursal", "cuenta", any(), any()) } answers { pagina(guardado) }
         coEvery { c.localPage(any(), any(), any(), any(), any()) } returns null
+        coEvery { c.merge("sucursal", any(), false) } answers { secondArg() }
         // Como la de verdad: lo liberado aquí deja de estar retenido en el aparato en ese momento.
         coEvery { c.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } answers {
             val ids = secondArg<List<PreparationLine>>().map { it.id }
@@ -72,15 +93,15 @@ class AvisoSinLiberarTest {
 
     private fun pagina(filas: List<PreparationLine>) = PreparationPage(1, filas, filas.size, false)
 
-    private fun TestScope.mesa(tiempo: ServiceCourseSnapshot = postres, ajena: Boolean = false): TableOrderViewModel {
+    private fun TestScope.mesa(tiempo: ServiceCourseSnapshot = postres, ajena: Boolean = false, borrador: TableRoundDraftStore? = null): TableOrderViewModel {
         every { repository.tables } returns MutableStateFlow(emptyList())
         every { repository.ownership } returns MutableStateFlow(mockk<TableServiceRepository.TableOwnership>(relaxed = true).also {
             every { it.isLockedForMe(any()) } returns ajena
         })
-        coEvery { repository.getOrderDetail("sucursal", "cuenta") } returns Result.success(OrderDetail(
+        coEvery { repository.getOrderDetail("sucursal", "cuenta") } answers { Result.success(OrderDetail(
             id = "cuenta", total = 1000.0, preBillBalance = PreBillBalance(100_000, 0, 100_000),
-            items = listOf(OrderDetailItem(id = "r1", productName = "Flan", quantity = 2, course = "Postres", serviceCourse = tiempo))))
-        every { outbox.acks } returns MutableSharedFlow()
+            items = enLaCuenta.map { it.copy(serviceCourse = tiempo) })) }
+        every { outbox.acks } returns acuses
         every { outbox.pendingCount } returns MutableStateFlow(0)
         coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
         session.start(TableSession.Active(tableId = "mesa", tableNumber = "5", areaName = null, orderId = "cuenta", orderNumber = "1",
@@ -96,15 +117,32 @@ class AvisoSinLiberarTest {
                 every { it.sinRespuesta } returns MutableStateFlow(false)
             },
             timeEntryRepository = mockk(relaxed = true), comandaDispatcher = mockk(relaxed = true),
-            comandasPendientesStore = mockk(relaxed = true), preparacion = cocina,
+            comandasPendientesStore = mockk(relaxed = true), serviceCoursesRepository = cursos, draftStore = borrador, preparacion = cocina,
         )
         vm.loadCheck()
         advanceUntilIdle()
         return vm
     }
 
-    private fun conMesa(tiempo: ServiceCourseSnapshot = postres, ajena: Boolean = false, prueba: suspend TestScope.(TableOrderViewModel) -> Unit) =
-        runTest { val vm = mesa(tiempo, ajena); try { prueba(vm) } finally { vm.viewModelScope.cancel() } }
+    private fun conMesa(tiempo: ServiceCourseSnapshot = postres, ajena: Boolean = false, borrador: TableRoundDraftStore? = null,
+        prueba: suspend TestScope.(TableOrderViewModel) -> Unit) =
+        runTest { val vm = mesa(tiempo, ajena, borrador); try { prueba(vm) } finally { vm.viewModelScope.cancel() } }
+
+    /** Un Pay de «Postres» que ESTA tableta mandó: la cuenta ya lo trae y su ronda sale del borrador al leerla. [ronda]: lo que dice la cola. */
+    private fun conPayRecienMandado(ronda: String = "ACKED", prueba: suspend TestScope.(TableOrderViewModel) -> Unit) {
+        val carpeta = java.nio.file.Files.createTempDirectory("aviso-sin-liberar").toFile()
+        try {
+            val pay = CartItem(id = "linea", type = CartItemType.ProductItem("pay"), name = "Pay", unitPrice = 5_000, serviceCourse = postres)
+            val borrador = TableRoundDraftStore(carpeta)
+            borrador.save("sucursal", "cuenta", emptyList(), mapOf("ronda" to listOf(TableOrderViewModel.PendingLine(pay, "Postres"))),
+                preparationRouting = mapOf("ronda" to PrintConfig(stations = listOf(StationInfo("cocina", "Cocina")), defaultStationId = "cocina")))
+            every { outbox.observarEstado("ronda") } returns flow { delay(1); emit(ronda) }
+            guardado = emptyList() // lo último que bajó es de antes de esa ronda
+            enLaCuenta = listOf(OrderDetailItem(id = "r2", productName = "Pay", quantity = 1, course = "Postres", serviceCourse = postres,
+                externalId = "sync:ronda:0"))
+            conMesa(borrador = borrador, prueba = prueba)
+        } finally { carpeta.deleteRecursively() }
+    }
 
     private val TableOrderViewModel.aviso get() = cobroDeLaMesa.avisoSinLiberar
     private val nadaBajado: () -> Unit = { coVerify(exactly = 0) { cocina.guardarParaSinRed(any(), any()) } }
@@ -283,8 +321,171 @@ class AvisoSinLiberarTest {
     }
 
     @Test fun `lo que ya no esta en la cuenta no se avisa`() = conMesa { vm ->
-        guardado = listOf(flan.copy(orderItemId = "anulado"), flan.copy(id = "k3", removedAt = "2026-12-22T00:00:00Z"))
+        guardado = listOf(flan.copy(orderItemId = "anulado"), flan.copy(id = "k3", removedAt = "2026-12-22T00:00:00Z"),
+            flan.copy(id = "local:ronda:linea:", orderItemId = null, externalId = "sync:ronda:0", sourceKey = "round:ronda:none"))
         assertFalse(vm.avisarSinLiberar())
+    }
+
+    @Test fun `la confirmacion de la propia liberacion no relee la cuenta ni tumba el cobro que se esta abriendo`() = conMesa { vm ->
+        guardado = listOf(flan, flan.copy(id = "k2", orderItemId = null, productName = "Café", quantity = 1, preparation = PreparationCounts(HELD = 1)))
+        assertTrue(vm.avisarSinLiberar())
+        assertNotNull(vm.liberarYCobrar())
+        coVerify(exactly = 2) { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) }
+        // Dos cantidades, dos envíos: el SERVIDOR confirma el segundo mientras el cobro se prepara.
+        var confirmadas = 0
+        coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } coAnswers {
+            if (confirmadas++ == 0) {
+                acuses.emit(SyncAck("liberar", "ACKED", tipo = SyncIntentTypes.KDS_ITEM_PROGRESS,
+                    result = buildJsonObject { put("orderId", "cuenta"); put("items", JsonArray(emptyList())) }))
+                yield()
+            }
+            TrabajoSinResolver(0, 0, emptySet(), 0)
+        }
+        assertTrue(vm.preparePagar())
+        assertTrue("se confirmó a media preparación", confirmadas > 0)
+        coVerify(exactly = 1) { repository.getOrderDetail("sucursal", "cuenta") }
+    }
+
+    @Test fun `la confirmacion de una ronda si relee la cuenta`() = conMesa { vm ->
+        acuses.emit(SyncAck("ronda", "ACKED", tipo = SyncIntentTypes.ADD_ITEMS, result = buildJsonObject { put("orderId", "cuenta") }))
+        advanceUntilIdle()
+        coVerify(exactly = 2) { repository.getOrderDetail("sucursal", "cuenta") }
+        assertTrue(vm.preparePagar())
+    }
+
+    @Test fun `lo recien mandado desde aqui avisa y se libera aunque su preparacion todavia no baje`() {
+        val bajada = CompletableDeferred<Boolean>()
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { bajada.await() }
+        conPayRecienMandado { vm ->
+            assertTrue(vm.avisarSinLiberar())
+            assertEquals(listOf("1× Pay · Postres"), vm.aviso?.productos)
+            assertEquals(true, vm.aviso?.puedeLiberar)
+            assertNotNull(vm.liberarYCobrar())
+            // Por su llave, que es como el SERVIDOR lo encuentra; sin atarla a la ronda, que aquí ya no existe.
+            coVerify(exactly = 1) { cocina.act("sucursal", match { it.single().let { p -> p.externalId == "sync:ronda:0" && p.draftRoundKey == null } },
+                PreparationAction.RELEASE, 1, any(), any(), any(), any(), "Mesa 5") }
+            assertTrue(vm.preparePagar())
+        }
+    }
+
+    @Test fun `si la preparacion no pudo bajar sigue avisando, se vuelve a pedir y al llegar manda el SERVIDOR`() {
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } returnsMany listOf(false, true)
+        conPayRecienMandado { vm ->
+            coVerify(exactly = 1) { cursos.guardarPreparacion("sucursal", "cuenta") }
+            assertTrue(vm.avisarSinLiberar())
+            vm.cobroDeLaMesa.avisoSinLiberar = null
+            repeat(3) { vm.releerLoRetenido(); advanceUntilIdle() }
+            coVerify(exactly = 2) { cursos.guardarPreparacion("sucursal", "cuenta") }
+            assertFalse("el SERVIDOR ya contestó y no trae nada en espera", vm.avisarSinLiberar())
+        }
+    }
+
+    @Test fun `la preparacion leida antes de que el SERVIDOR confirme la ronda puede no traerla, y se vuelve a pedir al confirmarse`() =
+        conPayRecienMandado(ronda = "PENDING") { vm ->
+            assertTrue("bajó, pero su comanda todavía no nacía", vm.avisarSinLiberar())
+            vm.cobroDeLaMesa.avisoSinLiberar = null
+            acuses.emit(SyncAck("ronda", "ACKED", tipo = SyncIntentTypes.ADD_ITEMS, result = buildJsonObject { put("orderId", "cuenta") }))
+            advanceUntilIdle()
+            coVerify(exactly = 2) { cursos.guardarPreparacion("sucursal", "cuenta") }
+            assertFalse("ya confirmada, manda el SERVIDOR", vm.avisarSinLiberar())
+        }
+
+    @Test fun `la preparacion de otra cuenta no da por bajado lo recien mandado en esta`() {
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } returns false
+        conPayRecienMandado { vm ->
+            val aqui = session.current()!!
+            coEvery { repository.getOrderDetail("sucursal", "otra") } returns Result.success(OrderDetail(id = "otra", total = 1.0,
+                items = listOf(OrderDetailItem(id = "r9", productName = "Té", quantity = 1, course = "Postres", serviceCourse = postres))))
+            for (cuenta in listOf(aqui.copy(orderId = "otra"), aqui)) { session.start(cuenta); vm.loadCheck(); advanceUntilIdle() }
+            coVerify(exactly = 1) { cursos.guardarPreparacion("sucursal", "otra") }
+            assertTrue(vm.avisarSinLiberar())
+        }
+    }
+
+    @Test fun `lo recien mandado que otra caja anulo o cambio no se avisa`() {
+        coEvery { cursos.guardarPreparacion("sucursal", "cuenta") } coAnswers { awaitCancellation() }
+        conPayRecienMandado { vm ->
+            assertTrue(vm.avisarSinLiberar())
+            vm.cobroDeLaMesa.avisoSinLiberar = null
+            enLaCuenta = listOf(OrderDetailItem(id = "r1", productName = "Flan", quantity = 2, course = "Postres", serviceCourse = postres))
+            vm.loadCheck()
+            advanceUntilIdle()
+            assertFalse(vm.avisarSinLiberar())
+        }
+    }
+
+    @Test fun `si el cobro no abrio porque la cuenta se actualizaba, reintentar no repite la pregunta`() = conMesa { vm ->
+        assertTrue(vm.avisarSinLiberar())
+        assertNotNull(vm.cobrarSinLiberar())
+        coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(1, 0, setOf(SyncIntentTypes.ADD_ITEMS), 0)
+        assertFalse(vm.preparePagar())
+        coEvery { outbox.trabajoSinResolverDeLaOrden(any(), any()) } returns TrabajoSinResolver(0, 0, emptySet(), 0)
+        advanceUntilIdle()
+        assertFalse(vm.avisarSinLiberar())
+        assertTrue(vm.preparePagar())
+    }
+
+    private val porConfirmar = flan.copy(orderItemId = null, draftRoundKey = "ronda", unavailableReason = "La ronda se está confirmando.")
+
+    @Test fun `con su ronda confirmandose dice por que no se puede liberar, y la ventana se pone al dia sola`() = conMesa { vm ->
+        guardado = listOf(porConfirmar)
+        assertTrue(vm.avisarSinLiberar(paraDividir = true))
+        assertEquals(false, vm.aviso?.puedeLiberar)
+        assertEquals("no es cosa de permisos", "La ronda se está confirmando.", vm.aviso?.error)
+        guardado = listOf(flan)
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertEquals(true, vm.aviso?.puedeLiberar)
+        assertNull(vm.aviso?.error)
+        assertEquals("sigue a donde iba", true, vm.liberarYCobrar()?.paraDividir)
+    }
+
+    @Test fun `si al llegar la cuenta ya no falta nada, la ventana se cierra sola`() = conMesa { vm ->
+        guardado = listOf(porConfirmar)
+        assertTrue(vm.avisarSinLiberar())
+        guardado = emptyList()
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertNull(vm.aviso)
+        assertFalse(vm.avisarSinLiberar())
+    }
+
+    @Test fun `con una ronda lista y otra confirmandose libera la lista y dice por que falta la otra`() = conMesa { vm ->
+        guardado = listOf(flan, porConfirmar.copy(id = "k2", productName = "Pay"))
+        assertTrue(vm.avisarSinLiberar())
+        assertEquals(true, vm.aviso?.puedeLiberar)
+        assertNull("falta una: no cobra sin decirlo", vm.liberarYCobrar())
+        coVerify(exactly = 1) { cocina.act("sucursal", listOf(flan), PreparationAction.RELEASE, 2, any(), any(), any(), any(), "Mesa 5") }
+        assertEquals("La ronda se está confirmando.", vm.aviso?.error)
+        guardado = guardado.map { if (it.id == "k2") flan.copy(id = "k2", orderItemId = null, productName = "Pay") else it }
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertEquals("sólo queda la otra", listOf("2× Pay · Postres"), vm.aviso?.productos)
+        assertNotNull(vm.liberarYCobrar())
+    }
+
+    @Test fun `al ponerse al dia no abre la ventana que ya se cerro, y tras una liberacion fallida deja intentar otra vez`() = conMesa { vm ->
+        guardado = listOf(porConfirmar)
+        assertTrue(vm.avisarSinLiberar())
+        val disco = CompletableDeferred<Unit>()
+        coEvery { cocina.savedPage("sucursal", "cuenta", any(), any()) } coAnswers { disco.await(); pagina(listOf(flan)) }
+        vm.loadCheck()
+        runCurrent()
+        assertNotNull(vm.cobrarSinLiberar())
+        disco.complete(Unit)
+        advanceUntilIdle()
+        assertNull(vm.aviso)
+
+        vm.cobroDeLaMesa.olvidarDecisionSinCobro()
+        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("La ronda se está confirmando.")
+        assertTrue(vm.avisarSinLiberar())
+        assertNull(vm.liberarYCobrar())
+        assertEquals("La ronda se está confirmando.", vm.aviso?.error)
+        assertEquals(false, vm.aviso?.puedeLiberar)
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertNull(vm.aviso?.error)
+        assertEquals(true, vm.aviso?.puedeLiberar)
     }
 
     @Test fun `se libera por ronda y por tiempo, con todas las estaciones, y lo incompleto se queda`() {

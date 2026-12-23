@@ -30,7 +30,7 @@ internal data class AvisoSinLiberar(
     /** Lo pidió «Partes iguales» y no «Pagar»: ahí sigue al elegir. */
     val paraDividir: Boolean,
     val liberando: Boolean = false,
-    /** «Liberar» no se pudo guardar en este aparato: se dice y queda «Cobrar sin liberar». */
+    /** Por qué ahora no se puede liberar (su ronda se confirma, el aparato no la pudo guardar): se dice y queda «Cobrar sin liberar». */
     val error: String? = null,
 ) {
     val llaves: Set<String> get() = filas.map { it.urgencyProductKey }.toSet()
@@ -58,14 +58,19 @@ private suspend fun todas(leer: suspend (cursor: String?) -> PreparationPage?): 
 
 private fun List<PreparationLine>.retenidas() = filter { it.preparation.HELD > 0 && it.removedAt == null }
 
-/** Lo retenido de la cuenta según ESTE aparato: lo último leído y las rondas por subir, con lo ya liberado aquí. Nunca toca la red. */
-internal suspend fun KitchenPreparationRepository.sinLiberarEnElAparato(venueId: String, orderId: String): List<PreparationLine> {
+/**
+ * Lo retenido de la cuenta según ESTE aparato: lo último leído, las rondas por subir y lo [recienMandado] cuya preparación no ha bajado,
+ * con lo ya liberado aquí. Si dos fuentes traen el mismo producto, manda lo leído del SERVIDOR. Nunca toca la red.
+ */
+internal suspend fun KitchenPreparationRepository.sinLiberarEnElAparato(venueId: String, orderId: String,
+    recienMandado: List<PreparationLine> = emptyList()): List<PreparationLine> {
     restoreCapabilities(venueId)
     if (!negotiated(venueId)) return emptyList()
     // Cada fuente por su lado: que una no se pueda leer no esconde la otra.
-    suspend fun fuente(leer: suspend (String?) -> PreparationPage?) = try { todas(leer) }
+    suspend fun fuente(leer: suspend () -> List<PreparationLine>) = try { leer() }
         catch (e: CancellationException) { throw e } catch (_: Exception) { emptyList() }
-    return (fuente { savedPage(venueId, orderId, it) } + fuente { localPage(venueId, orderId, it) })
+    return (fuente { todas { savedPage(venueId, orderId, it) } } + fuente { todas { localPage(venueId, orderId, it) } } +
+        fuente { recienMandado.chunked(100).flatMap { merge(venueId, it, acceptBaseline = false) } })
         .distinctBy { it.stableKey }.retenidas()
 }
 
@@ -91,9 +96,10 @@ internal fun AvisoSinLiberarDialog(aviso: AvisoSinLiberar, onCerrar: () -> Unit,
         dismissOnClickOutside = false,
         actionButton = {
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                if (aviso.puedeLiberar) {
+                // Con un motivo pasajero, «Liberar y cobrar» espera en gris en su lugar: al ponerse al día no cambia lo que hay bajo el dedo.
+                if (aviso.puedeLiberar || aviso.error != null) {
                     PrimaryButton(text = "Liberar y cobrar", onClick = onLiberarYCobrar, isLoading = aviso.liberando,
-                        enabled = !aviso.liberando, fullWidth = true)
+                        enabled = aviso.puedeLiberar && !aviso.liberando, fullWidth = true)
                     TextButton(onClick = onCobrarSinLiberar, enabled = !aviso.liberando, modifier = Modifier.fillMaxWidth()) { Text("Cobrar sin liberar") }
                 } else PrimaryButton(text = "Cobrar sin liberar", onClick = onCobrarSinLiberar, fullWidth = true)
             }

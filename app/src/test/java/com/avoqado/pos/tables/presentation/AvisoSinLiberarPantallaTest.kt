@@ -77,8 +77,11 @@ class AvisoSinLiberarPantallaTest {
         assertEquals(listOf("cerrar"), toques)
     }
 
-    @Test fun `si no se pudo liberar dice por que`() {
-        pintar(aviso.copy(puedeLiberar = false, error = "Este producto cambió. Actualiza su estado."))
-        compose.onNodeWithText("Este producto cambió. Actualiza su estado.").assertExists()
+    @Test fun `con un motivo pasajero lo dice y Liberar y cobrar espera en gris en su lugar`() {
+        pintar(aviso.copy(puedeLiberar = false, error = "La ronda se está confirmando. Espera un momento."))
+        compose.onNodeWithText("La ronda se está confirmando. Espera un momento.").assertExists()
+        compose.onNodeWithText("Liberar y cobrar").assertIsNotEnabled()
+        compose.onNodeWithText("Cobrar sin liberar").performClick()
+        assertEquals(listOf("cobrar"), toques)
     }
 }
