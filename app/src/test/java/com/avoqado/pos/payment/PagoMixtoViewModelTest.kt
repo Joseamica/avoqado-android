@@ -210,6 +210,65 @@ class PagoMixtoViewModelTest {
         }
     }
 
+    // hz:e37ffebf:D4 (auditoría r1 #1): al salir del cobro la propina se recordaba y las estrellas no.
+    @Test fun `D4 las estrellas de la mesa vuelven con la propina y solo las lleva la primera parte`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitRating(4)
+        vm.submitTip(10_000)
+        vm.alSalirSinCobrar()
+
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(110_000), vm.state.value)
+        vm.prepararPagoDeMesa(50_000, FormaPreparadaDeMesa.Otro(ManualPaymentChoice.Fixed(ManualPaymentMethod.TRANSFER)))
+        vm.prepararPagoDeMesa(60_000, FormaPreparadaDeMesa.Efectivo(null))
+        val estrellas = mutableListOf<Int?>()
+        val primero = abono("p-1", 50_000)
+        coEvery {
+            ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                expectedRemainingCents = any(), rating = captureNullable(estrellas))
+        } coAnswers {
+            marcarConciliado(arg(5))
+            if (estrellas.size == 1) {
+                publicarSaldoTrasCobro(50_000, 50_000, listOf(primero))
+                Result.success(OrderRepository.CashPayResult("p-1", null, remainingBalanceCents = 50_000, orderPaymentStatus = "PARTIAL"))
+            } else {
+                publicarSaldoTrasCobro(100_000, 0, listOf(primero, abono("p-2", 60_000)))
+                Result.success(OrderRepository.CashPayResult("p-2", null, remainingBalanceCents = 0, orderPaymentStatus = "PAID"))
+            }
+        }
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+        val completado = requireNotNull(vm.consumeCompletion())
+        abrir(vm, prepararMedios = true, semilla = completado.remainingBalanceCents, continuacion = true,
+            detalle = cuenta(pagado = 50_000, falta = 50_000, pagos = listOf(primero)))
+        runCurrent()
+
+        assertEquals(listOf(4, null), estrellas)
+    }
+
+    @Test fun `D4 al volver a la mesa no se piden otra vez las estrellas que el cliente ya dio`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitRating(4)
+        vm.submitTip(0)
+        vm.alSalirSinCobrar()
+
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingTip(100_000, 4), vm.state.value)
+
+        // Otra mesa no las hereda.
+        abrir(vm, prepararMedios = true, orderId = "orden-2")
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+    }
+
     // Opción B (founder, 29-nov): al finalizar dos efectivos juntos, un cambio por pago («$100 a quien pagó $400 con $500»).
     @Test fun `PREPARAR Finalizar con dos efectivos ensena el cambio de cada uno`() = runTest {
         simularDiscoDePreparacion()

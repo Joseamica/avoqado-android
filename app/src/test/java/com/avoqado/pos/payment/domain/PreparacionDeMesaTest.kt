@@ -103,7 +103,7 @@ class PreparacionDeMesaTest {
     }
 
     @Test fun `el disco conserva medio revision centavos y correlacion exacta sin mezclar operadores`() {
-        val elegido = PreparacionDeMesa(propinaPendienteCents = 875, saldoBaseEsperadoCents = 3_200)
+        val elegido = PreparacionDeMesa(propinaPendienteCents = 875, calificacionPendiente = 4, saldoBaseEsperadoCents = 3_200)
             .agregar(1_100, sinPropina)!!.agregar(1_100, tarjeta)!!.copy(
                 numerosAutorizados = listOf(1L, 2L),
                 intento = IntentoDePagoPreparado(1L, "llave-qa", 1_100, 0, 3_200, setOf("pago-previo"), "staff-qa", "turno-qa"),
@@ -138,6 +138,16 @@ class PreparacionDeMesaTest {
         val leido = PersistenciaPreparacionDeMesa.leer(anterior.toString()).getValue("staff-qa")
         assertEquals(emptySet<String>(), leido.pagosVistosIds)
         assertEquals(5_000, leido.cobradoPorOtrosCents(listOf(pago("p-viejo", 5_000))))
+    }
+
+    @Test fun `D4 un plan sin estrellas o con unas imposibles se lee igual y no trae calificacion`() {
+        val plan = PreparacionDeMesa(propinaPendienteCents = 500, calificacionPendiente = 5)
+        val crudo = JSONObject(PersistenciaPreparacionDeMesa.escribir(mapOf("staff-qa" to plan)))
+        val guardado = crudo.getJSONObject("operadores").getJSONObject("staff-qa")
+        guardado.put("estrellas", 9)
+        assertEquals(plan.copy(calificacionPendiente = null), PersistenciaPreparacionDeMesa.leer(crudo.toString()).getValue("staff-qa"))
+        guardado.remove("estrellas")
+        assertEquals(plan.copy(calificacionPendiente = null), PersistenciaPreparacionDeMesa.leer(crudo.toString()).getValue("staff-qa"))
     }
 
     @Test fun `un numero repetido no acredita dos filas y una version ilegible no equivale a un plan nuevo`() {

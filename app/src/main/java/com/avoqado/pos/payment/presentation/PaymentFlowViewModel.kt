@@ -3095,6 +3095,7 @@ class PaymentFlowViewModel @Inject constructor(
         preparacionLegible = registro.isSuccess
         _preparacionDeMesa.value = registro.getOrNull() ?: PreparacionDeMesa()
         currentTipCents = _preparacionDeMesa.value.propinaPendienteCents
+        currentRating = _preparacionDeMesa.value.calificacionPendiente
         if (!preparacionLegible) _avisoPagoMixto.value = "No se pudo leer la preparación de esta mesa."
     }
 
@@ -3514,6 +3515,7 @@ class PaymentFlowViewModel @Inject constructor(
         if (id != null && asentarPreparado(intento, cuenta, id)) {
             recuperarPreparacionDeMesa = false
             currentTipCents = preparacionDeMesa.value.propinaPendienteCents
+            currentRating = preparacionDeMesa.value.calificacionPendiente
             if (forma is FormaPreparadaDeMesa.Tarjeta) terminalPaymentService.reconocerCobro(intento.llave)
             _avisoPagoMixto.value = "El pago anterior ya está registrado."
             if (cuenta.pagada && !sinConexionDePagoMixto()) {
@@ -3556,6 +3558,8 @@ class PaymentFlowViewModel @Inject constructor(
         val guardada = guardarPreparacion(foto.copy(
             pagos = foto.pagos.filterNot { it.numero == intento.numero },
             propinaPendienteCents = (foto.propinaPendienteCents - pago.propinaCents).coerceAtLeast(0),
+            // hz:e37ffebf:D4: ya las llevó este pago; la siguiente parte no las repite.
+            calificacionPendiente = null,
             saldoBaseEsperadoCents = cuenta.faltaCents.takeIf { conservarAutorizacion },
             pagosAntesIds = if (conservarAutorizacion) ids else emptySet(),
             numerosAutorizados = if (conservarAutorizacion) foto.numerosAutorizados - intento.numero else emptyList(),
@@ -5540,13 +5544,14 @@ class PaymentFlowViewModel @Inject constructor(
 
     /** Primer paso del cobro según la configuración de la TPV (calificación → propina → método). */
     private fun enterInitialState(amount: Int) {
+        val estrellasDeLaMesa = preparacionDeMesa.value.calificacionPendiente // ya las dio: no se piden otra vez
         if (cuentaDeTarjetas.value || !origenDelCobro.pideCalificacionYPropina) {
             // La cuenta de tarjetas de regalo no pide calificación ni propina. Rappi 2b: la propina ya viene en el pedido; pedir otra sumaría una segunda. Directo al método (sólo efectivo).
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
-        } else if (settings.showReviewScreen) {
+        } else if (settings.showReviewScreen && estrellasDeLaMesa == null) {
             _state.value = PaymentFlowState.CollectingRating(amount)
         } else if (settings.showTipScreen) {
-            _state.value = PaymentFlowState.CollectingTip(amount, null)
+            _state.value = PaymentFlowState.CollectingTip(amount, estrellasDeLaMesa)
         } else {
             _state.value = PaymentFlowState.SelectingPaymentMethod(amount)
         }
@@ -5658,6 +5663,9 @@ class PaymentFlowViewModel @Inject constructor(
         // esto reescribía el paso ya cerrado. Solo se acepta si seguimos en él.
         if (_state.value !is PaymentFlowState.CollectingRating || aplazarCobroHastaLeerLaMesa()) return
         currentRating = rating
+        // hz:e37ffebf:D4: se guardan con la mesa, como la propina: salir del cobro y volver no las pierde.
+        preparacionDeMesa.value.takeIf { usaPreparacionDeMesa && preparacionLegible && it.calificacionPendiente != rating }
+            ?.let { guardarPreparacion(it.copy(calificacionPendiente = rating)) }
         val amount = currentBaseAmount()
 
         if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina) {

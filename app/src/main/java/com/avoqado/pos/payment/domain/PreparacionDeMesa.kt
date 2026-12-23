@@ -29,6 +29,8 @@ data class IntentoDePagoPreparado(
 data class PreparacionDeMesa(
     val pagos: List<PagoPreparadoDeMesa> = emptyList(),
     val propinaPendienteCents: Int = 0,
+    /** hz:e37ffebf:D4: las estrellas que el cliente ya dio y ningún pago ha llevado; viven y se gastan junto a la propina. */
+    val calificacionPendiente: Int? = null,
     val revision: Long = 0,
     val siguienteNumero: Long = 1,
     val intento: IntentoDePagoPreparado? = null,
