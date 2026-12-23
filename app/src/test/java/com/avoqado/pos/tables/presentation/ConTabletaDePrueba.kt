@@ -64,6 +64,14 @@ abstract class ConTabletaDePrueba {
         return motivo!!.getOrThrow()
     }
 
+    /** Toca «Pagar»: ¿abrió el cobro? */
+    protected fun TestScope.abreElCobro(pantalla: TableOrderViewModel): Boolean {
+        var abrio: Boolean? = null
+        pantalla.viewModelScope.launch { abrio = pantalla.preparePagar() }
+        esperarHasta("tocar Pagar") { abrio != null }
+        return abrio!!
+    }
+
     /** Manda una ronda con estos importes libres y devuelve su llave. */
     protected fun TestScope.mandarRonda(pantalla: TableOrderViewModel, vararg productos: Pair<String, Int>): String {
         var listo = false

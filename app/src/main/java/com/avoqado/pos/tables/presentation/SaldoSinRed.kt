@@ -41,8 +41,6 @@ internal const val FUSIONAR_COBRO_SIN_SINCRONIZAR =
 internal const val FUSIONAR_COBRO_POR_REVISAR =
     "La cuenta que quieres fusionar tiene un cobro por revisar: un gerente lo resuelve en Operaciones por revisar antes de fusionarla."
 internal const val FUSIONAR_COBROS_SIN_LEER = "No se pudo revisar si la cuenta que quieres fusionar tiene cobros sin sincronizar. Intenta de nuevo."
-/** D62: los motivos de arriba ya dicen qué hacer: la pantalla no les pega la pista de «reversa su pago». */
-internal val MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA = setOf(FUSIONAR_COBRO_SIN_SINCRONIZAR, FUSIONAR_COBRO_POR_REVISAR, FUSIONAR_COBROS_SIN_LEER)
 
 /**
  * D62 (Codex r1 del D45 #2): un abono de la cuenta ORIGEN en la cola de COBROS se queda con su llave (orderId = origen). Si se fusiona antes
@@ -57,11 +55,20 @@ internal fun motivoParaFusionar(efectivo: com.avoqado.pos.payment.data.EfectivoD
 }
 
 /**
- * D62: el efectivo de una cuenta (todas las llaves que este aparato le conoce) en la cola de COBROS, con la regla de la bandeja. Lo usan
- * las DOS entradas que fusionan cuentas: «Fusionar cuentas» de la cuenta y «Unir mesas» del plano (Codex r2 #1).
- * Las llaves: las de la memoria (la cuenta activa o estacionada) y, en disco, el id al que lleva el borrador y los ids locales con que
- * nació la cuenta antes de que su apertura subiera (`originalOrderIdsQ16`, que la promoción guarda): un cobro guardado con el id local
- * sigue contando tras reiniciar la app (Codex r1 #1). El borrador se lee en [disco], fuera del hilo de la pantalla (Codex r2 #2).
+ * Todas las llaves que este aparato le conoce a una cuenta: las de la memoria (la cuenta activa o estacionada) y, en disco, el id al que
+ * lleva el borrador y los ids locales con que nació la cuenta antes de que su apertura subiera (`originalOrderIdsQ16`, que la promoción
+ * guarda): un cobro guardado con el id local sigue contando tras reiniciar la app (Codex r1 #1). El borrador se lee en [disco], fuera del
+ * hilo de la pantalla (Codex r2 #2). Truena si no se pudo leer.
+ */
+internal suspend fun llavesDeLaCuenta(borradores: com.avoqado.pos.tables.data.TableRoundDraftStore?, sesion: com.avoqado.pos.tables.data.TableSession,
+    venueId: String, orderId: String, disco: kotlin.coroutines.CoroutineContext): Set<String> =
+    sesion.idsParaPreCuenta(venueId, orderId) + kotlinx.coroutines.withContext(disco) {
+        borradores?.loadResolved(venueId, orderId)?.let { (canonico, borrador) -> borrador.originalOrderIdsQ16.orEmpty() + canonico }
+    }.orEmpty()
+
+/**
+ * D62: el efectivo de una cuenta (todas sus llaves, [llavesDeLaCuenta]) en la cola de COBROS, con la regla de la bandeja. Lo usan las DOS
+ * entradas que fusionan cuentas: «Fusionar cuentas» de la cuenta y «Unir mesas» del plano (Codex r2 #1).
  * null = no se pudo leer (falla cerrado). Sin la cola inyectada, nada.
  */
 internal suspend fun efectivoDeLaCuentaEnColaDeCobros(
@@ -74,10 +81,7 @@ internal suspend fun efectivoDeLaCuentaEnColaDeCobros(
 ): com.avoqado.pos.payment.data.EfectivoDelPedido? {
     cola ?: return com.avoqado.pos.payment.data.EfectivoDelPedido.NINGUNO
     return try {
-        val delDisco = kotlinx.coroutines.withContext(disco) {
-            borradores?.loadResolved(venueId, orderId)?.let { (canonico, borrador) -> borrador.originalOrderIdsQ16.orEmpty() + canonico }
-        }.orEmpty()
-        val estados = (sesion.idsParaPreCuenta(venueId, orderId) + delDisco).map { cola.efectivoDelPedido(it) }
+        val estados = llavesDeLaCuenta(borradores, sesion, venueId, orderId, disco).map { cola.efectivoDelPedido(it) }
         when {
             com.avoqado.pos.payment.data.EfectivoDelPedido.POR_REVISAR in estados -> com.avoqado.pos.payment.data.EfectivoDelPedido.POR_REVISAR
             com.avoqado.pos.payment.data.EfectivoDelPedido.EN_COLA in estados -> com.avoqado.pos.payment.data.EfectivoDelPedido.EN_COLA

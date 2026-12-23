@@ -1097,6 +1097,8 @@ class TableServiceRepository @Inject constructor(
     suspend fun mergeOrders(venueId: String, destinoElegido: String, origenElegido: String,
         /** Ola 4: dónde estaban el destino y el origen al elegirlos; el SERVIDOR rechaza con `ORDER_MOVED` si cambiaron. */
         esperadoElegido: EsperadoDeUnir? = null,
+        /** hz:14c40593:D4: «Deshacer separación»: el origen regresa a la cuenta de la que salió, como si no se hubiera separado. */
+        deshacerSeparacion: Boolean = false,
     ): Result<Aplicado> {
         // Ola 7 (r11): la COLA decide para las dos cuentas: si cualquiera tiene trabajo en camino (su apertura, una ronda), la unión sale
         // por la cola detrás de él (nunca «la cuenta origen no tiene artículos»), con el id local en su campo local; si no, HTTP con los
@@ -1111,14 +1113,19 @@ class TableServiceRepository @Inject constructor(
         return runCatching {
         if (porCola) throw PorLaCola()
         apiService.mergeOrders(venueId, destino.id, MergeOrdersRequest(origen.id, porCuenta = true, esperado = esperado,
-            httpOperation = llaveDelCanje(toque, syncOutbox.deviceId)))
+            httpOperation = llaveDelCanje(toque, syncOutbox.deviceId), deshacerSeparacion = true.takeIf { deshacerSeparacion }))
         Aplicado.AHORA
-    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR, id = toque) {
+    }.orQueueOffline(venueId, "MERGE_ORDERS", Aplicado.AL_SINCRONIZAR, id = toque, encolar = {
+        syncOutbox.enqueue(venueId, "MERGE_ORDERS", it, id = toque)
+        // Detrás de su separación, que tampoco ha subido: aquí la cuenta ya es la de antes. Si ya subió, las dos esperan al SERVIDOR.
+        if (deshacerSeparacion && origen.local) regresaron(venueId, destino.id, origen.id)
+    }) {
         put(if (destino.local) "localOrderId" else "orderId", kotlinx.serialization.json.JsonPrimitive(destino.id))
         // Ola 5 (r9 #3): el origen local va en su campo local (el SERVIDOR lo traduce con el mapa de aperturas).
         put(if (origen.local) "sourceLocalOrderId" else "sourceOrderId", kotlinx.serialization.json.JsonPrimitive(origen.id))
         put("porCuenta", kotlinx.serialization.json.JsonPrimitive(true)) // la misma marca que en línea (Codex r5 #1)
         esperado?.let { put("esperado", cacheJson.encodeToJsonElement(EsperadoDeUnir.serializer(), it)) }
+        if (deshacerSeparacion) put("deshacerSeparacion", kotlinx.serialization.json.JsonPrimitive(true))
     }.onFailure { Log.e(TAG, "❌ mergeOrders failed: ${it.message}") }
     }
 
@@ -1206,6 +1213,30 @@ class TableServiceRepository @Inject constructor(
                 draftStore.cambiarSeparados(venueId, orderId) { it + (nueva to refs) }
             }
         }.onFailure { Log.e(TAG, "❌ No se guardó lo que se fue de la cuenta: ${it.message}") }
+    }
+
+    /**
+     * Lo contrario de [guardarSeparacion] y [seFueron]: lo de la cuenta [nueva] se vuelve a enseñar en [orderId] y su tarjeta sale del plano.
+     * Corre con la fila ya guardada: si el disco no deja, el SERVIDOR lo corrige al sincronizar.
+     */
+    private suspend fun regresaron(venueId: String, orderId: String, nueva: String) = kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+        runCatching {
+            val vista = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                val siguenFuera = draftStore.cambiarSeparados(venueId, orderId) { it - nueva }.values.flatten().toSet()
+                draftStore.loadResolved(venueId, orderId).second.cachedCheck?.let { com.avoqado.pos.tables.domain.laCuentaALaVista(it, siguenFuera) }
+            }?.takeIf { !it.importePorConfirmar }
+            floorWrites.withLock {
+                if (loadedVenueId != venueId) return@withLock
+                guardarPlano(venueId, _tables.value.map { mesa ->
+                    val sin = sinCuentas(mesa, setOf(nueva))
+                    if (vista == null) sin else sin.copy(
+                        openOrders = sin.openOrders.map { if (it.id != vista.id) it else it.copy(total = vista.total, itemCount = vista.items.size) },
+                        currentOrder = sin.currentOrder?.let { o -> if (o.id != vista.id) o else o.copy(total = vista.total, itemCount = vista.items.size,
+                            items = vista.items.map { TableOrderItem(it.id, it.productName.orEmpty(), it.quantity, it.unitPrice, it.total, it.course,
+                                it.serviceCourse, it.orderPromotionId, it.externalId, it.isCortesia, it.cortesiaReason) }) })
+                }, encolarCon = null)
+            }
+        }.onFailure { Log.e(TAG, "❌ No se guardó lo que regresó a la cuenta: ${it.message}") }
     }
 
     /**

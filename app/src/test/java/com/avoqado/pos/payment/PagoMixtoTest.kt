@@ -3,6 +3,7 @@ package com.avoqado.pos.payment
 import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
 import com.avoqado.pos.payment.data.model.PaymentItem
 import com.avoqado.pos.payment.domain.AjusteDeLaCuenta
+import com.avoqado.pos.payment.domain.CierreDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.RepartoDeParte
 import com.avoqado.pos.payment.domain.ajustesDeLaCuenta
@@ -74,6 +75,17 @@ class PagoMixtoTest {
             PagoDeLaCuenta("efectivo", "Efectivo", 40_000, 10_000, esEfectivo = true),
             PagoDeLaCuenta("tarjeta", "Tarjeta", 35_000, 0),
         ), cuenta.pagos)
+    }
+
+    /** hz:14c40593:D4: lo que «Cobrar» lee antes de cobrar; sin el campo (SERVIDOR viejo), cancelada como siempre. */
+    @Test fun `una cuenta que se junto con otra no es una cuenta cancelada`() {
+        fun cierre(extra: String) = leerDetalle(
+            """{"order":{"id":"orden-1","status":"CANCELLED","paymentStatus":"PENDING","total":100$extra,
+                "preBillBalance":{"orderTotalCents":10000,"totalPaidCents":0,"remainingBalanceCents":10000,"tipAmountCents":0}}}""",
+        ).comoEstadoDeLaCuenta()?.cierre
+        assertEquals(CierreDeLaCuenta.JUNTADA, cierre(""","juntadaCon":{"orderId":"orden-0","orderNumber":"1001"}"""))
+        assertEquals(CierreDeLaCuenta.CANCELADA, cierre(""","juntadaCon":null"""))
+        assertEquals(CierreDeLaCuenta.CANCELADA, cierre(""))
     }
 
     @Test fun `P1 los productos del GET siguen siendo los de toda la mesa tras un abono`() {

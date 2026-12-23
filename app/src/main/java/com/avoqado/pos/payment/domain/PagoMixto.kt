@@ -14,7 +14,7 @@ data class PagoDeLaCuenta(
     val esEfectivo: Boolean = false,
 )
 
-enum class CierreDeLaCuenta { CANCELADA, CERRADA }
+enum class CierreDeLaCuenta { CANCELADA, JUNTADA, CERRADA }
 
 /** Cada instancia distingue un último pago preparado, incluso si otro tiene los mismos importes. */
 class UltimoPagoDeMesa(

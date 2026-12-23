@@ -20,8 +20,6 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Rule
 import org.junit.Test
 
@@ -85,10 +83,5 @@ class TableOrderFusionarTest {
     @Test fun `una mesa del plano sin ligas se filtra como hoy, por su id`() = runTest {
         val s = vm(listOf(ficha(1, ana), ficha(2, juan)), orderId = "o-srv", provisional = false, ligas = emptyMap())
         assertEquals(listOf("o-juan"), s.cuentasParaFusionar().map { it.second.id })
-    }
-
-    @Test fun `el rechazo consigo misma no lleva la pista de reversar el pago, los demas si`() {
-        assertNull(pistaDeFusionar("No se puede fusionar una cuenta consigo misma"))
-        assertNotNull(pistaDeFusionar("La cuenta origen ya tiene pagos; no se puede fusionar"))
     }
 }

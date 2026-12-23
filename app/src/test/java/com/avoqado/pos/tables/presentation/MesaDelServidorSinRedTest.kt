@@ -652,8 +652,6 @@ class MesaDelServidorSinRedTest {
             com.avoqado.pos.tables.data.EsperadoDeAnular("table-F"), listOf(com.avoqado.pos.tables.data.OrigenEsperado("order-A", "table-2")))) }
         assertEquals(false to com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR, resultado)
         coVerify { repo.refresh(venue) }
-        assertNull("nunca «reversa su pago»", pistaDeFusionar(com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR))
-        assertTrue(pistaDeFusionar("La cuenta origen ya tiene pagos")!!.contains("reversa"))
         subject.viewModelScope.cancel()
     }
 
@@ -669,11 +667,6 @@ class MesaDelServidorSinRedTest {
         assertFalse(subject.actionIsError.value)
         assertEquals(com.avoqado.pos.tables.domain.SE_APLICARA_AL_SINCRONIZAR, subject.mensajeSinRed.value)
         subject.viewModelScope.cancel()
-    }
-
-    @Test fun `D62 la pista de reversar el pago no se pega a los motivos de la cola de cobros`() {
-        assertEquals(setOf(FUSIONAR_COBRO_SIN_SINCRONIZAR, FUSIONAR_COBRO_POR_REVISAR, FUSIONAR_COBROS_SIN_LEER), MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA)
-        assertEquals(null, motivoParaFusionar(EfectivoDelPedido.NINGUNO))
     }
 
     @Test fun `abono sin internet y luego el resto`() = runTest {

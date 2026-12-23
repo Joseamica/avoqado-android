@@ -256,7 +256,7 @@ internal class TabletaDePrueba {
     init {
         vincularCallFixtureQ16(api)
         val prefs = mockk<SharedPreferences>(relaxed = true)
-        every { prefs.getString(any(), any()) } returns "tablet-1"
+        every { prefs.getString(any(), any()) } returns "00000000-0000-4000-8000-000000000001" // con otra cosa, la llave del toque no viaja en línea
         every { contexto.filesDir } returns carpeta
         every { contexto.getSharedPreferences(any(), any()) } returns prefs
         every { storage.venueId } returns SUCURSAL

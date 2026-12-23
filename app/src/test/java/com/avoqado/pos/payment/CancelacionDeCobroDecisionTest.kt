@@ -206,6 +206,14 @@ class CancelacionDeCobroDecisionTest {
         }
     }
 
+    /** hz:14c40593:D4: la cerró «Fusionar cuentas» o «Deshacer separación»: abrir una cuenta nueva la dejaría sin cobrar. */
+    @Test
+    fun `una cuenta que se junto con otra no se lee como cancelada`() {
+        val texto = "Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí."
+        assertEquals(texto, CancelacionDeCobro.rechazoQueProbaNoSeCreo("ORDER_CANCELLED_NO_NEW_CHARGE", "req-mio", "req-mio", juntada = true))
+        assertNull(CancelacionDeCobro.rechazoQueProbaNoSeCreo("ORDER_CANCELLED_NO_NEW_CHARGE", "req-otro", "req-mio", juntada = true))
+    }
+
     @Test
     fun `P1 un rechazo de admision que nombra OTRA solicitud no prueba nada`() {
         assertNull(CancelacionDeCobro.rechazoQueProbaNoSeCreo("TERMINAL_NOT_CONNECTED", "req-otro", "req-mio"))

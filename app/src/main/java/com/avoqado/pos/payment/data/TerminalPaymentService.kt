@@ -985,7 +985,7 @@ class TerminalPaymentService @Inject constructor(
                     // dice, con todas sus letras, que este cobro no se envió.
                     val rechazoQueNoSeCreo = rejectionDto
                         ?.takeIf { responseCode in 400..499 }
-                        ?.let { CancelacionDeCobro.rechazoQueProbaNoSeCreo(it.code, it.details?.requestId, requestId) }
+                        ?.let { CancelacionDeCobro.rechazoQueProbaNoSeCreo(it.code, it.details?.requestId, requestId, it.details?.juntada == true) }
                     if (rechazoQueNoSeCreo != null) {
                         Log.w("💳", "🚫 Admisión rechazada (${rejectionDto?.code}) para $requestId: este cobro NO se envió")
                         clearMatching(requestId)
@@ -1879,6 +1879,8 @@ data class RejectionDetailsDto(
      */
     val scope: String? = null,
     val remainingCents: Int? = null,
+    /** hz:14c40593:D4, aditivo: la cuenta no se canceló: se juntó con otra. */
+    val juntada: Boolean = false,
 )
 
 @Serializable

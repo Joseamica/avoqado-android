@@ -170,6 +170,7 @@ object ServerErrorText {
         }
         // Ola 4: la cuenta ya no estaba donde se eligió (otra caja la movió, cobró o reabrió la mesa).
         if (code == com.avoqado.pos.tables.domain.ORDER_MOVED) return com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR
+        if (code == com.avoqado.pos.tables.domain.SEPARACION_CAMBIO) return com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES
         val mensaje = listOf("message", "error", "errorMessage").firstNotNullOfOrNull { llave ->
             (root?.get(llave) as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.takeIf { it.isNotBlank() }
         }

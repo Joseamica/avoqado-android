@@ -23,11 +23,13 @@ private val CAMBIAN_EL_REPARTO = setOf("APPLY_DISCOUNT", "COMP_ORDER", "APPLY_SE
 /** Lo que las colas de ESTE aparato guardan a nombre de la cuenta. [conTarjeta]: un cobro mandado a la terminal y sin desenlace. */
 internal class EnLasColas(val filas: List<FilaDeLaOrden>, val efectivo: EfectivoDelPedido = EfectivoDelPedido.NINGUNO, val conTarjeta: Boolean = false) {
     val enCamino: List<FilaDeLaOrden> get() = filas.filter { it.estado != SyncIntentEntity.STATUS_REJECTED }
+    /** Cuenta también el efectivo rechazado: ya se recibió. */
+    val yaCobrada: Boolean get() = efectivo != EfectivoDelPedido.NINGUNO || filas.any { it.tipo == SyncIntentTypes.PAY_CASH }
 }
 
 /**
  * Por qué no se puede separar la cuenta ahora; null = se puede. [porEnviar]: productos sin mandar (al pasar a la cuenta nueva se borrarían).
- * [colas] null = alguna no se pudo leer, que nunca quiere decir «no hay nada». El efectivo cuenta también rechazado: ya se recibió. PURA.
+ * [colas] null = alguna no se pudo leer, que nunca quiere decir «no hay nada». PURA.
  */
 internal fun motivoParaNoSeparar(porEnviar: Boolean, pagosPreparados: Boolean, cambioPorEntregar: Boolean, cheque: OrderDetail?,
     colas: EnLasColas?): String? = when {
@@ -37,7 +39,7 @@ internal fun motivoParaNoSeparar(porEnviar: Boolean, pagosPreparados: Boolean, c
     cheque?.noSePuedeSeparar != null -> cheque.noSePuedeSeparar
     colas == null -> SEPARAR_SIN_LEER
     colas.enCamino.any { it.tipo in CAMBIAN_EL_REPARTO } -> SEPARALA_AL_SINCRONIZAR
-    colas.efectivo != EfectivoDelPedido.NINGUNO || colas.filas.any { it.tipo == SyncIntentTypes.PAY_CASH } -> YA_TIENE_UN_COBRO
+    colas.yaCobrada -> YA_TIENE_UN_COBRO
     colas.conTarjeta -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
     else -> null
 }
@@ -47,6 +49,35 @@ internal fun motivoDeSepararEnGris(productos: Int, cuentaSinLeer: Boolean, motiv
     0 -> if (cuentaSinLeer) CUENTA_SIN_LEER_ESPERA else "Primero envía a cocina lo que quieras separar."
     1 -> "Necesitas al menos 2 productos: uno se va a la cuenta nueva y otro se queda en esta."
     else -> motivo
+}
+
+// MARK: - «Deshacer separación»: lo que la frena
+
+internal const val ENVIA_ANTES_DE_DESHACER = "Envía o quita los productos pendientes antes de deshacer"
+internal const val YA_SE_COBRO_DESPUES = "Ya se cobró después de separar: esta separación ya no se puede deshacer."
+internal const val HUBO_CAMBIOS_DESPUES = "Hubo cambios después de separar: para deshacer, espera a que se sincronicen."
+internal const val YA_SE_SINCRONIZO = "Esta separación ya se sincronizó: para deshacer hace falta internet."
+
+/**
+ * Por qué no se puede deshacer la separación ahora; null = se puede. [llaves]: los ids de la cuenta separada. [colas]: lo de las DOS cuentas;
+ * null = alguna no se pudo leer. Por la cola sólo detrás de su propia separación, si es lo último de las dos; sin nada en camino, lo decide
+ * el SERVIDOR. PURA.
+ */
+internal fun motivoParaNoDeshacer(porEnviar: Boolean, pagosPreparados: Boolean, cambioPorEntregar: Boolean, llaves: Set<String>,
+    colas: EnLasColas?, hayRed: Boolean): String? {
+    val ultima = colas?.enCamino?.maxByOrNull { it.seq }
+    fun esLaSuya(f: FilaDeLaOrden) = f.tipo == "SPLIT_ORDER" && f.cuentaSeparada in llaves
+    return when {
+        porEnviar -> ENVIA_ANTES_DE_DESHACER
+        pagosPreparados -> MESA_CON_PAGOS_PREPARADOS
+        cambioPorEntregar -> PRIMERO_ENTREGA_EL_CAMBIO
+        colas == null -> SEPARAR_SIN_LEER
+        colas.yaCobrada -> YA_SE_COBRO_DESPUES
+        colas.conTarjeta -> CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA
+        colas.filas.any { esLaSuya(it) && it !in colas.enCamino } -> MESA_CAMBIO_RECHAZADO
+        ultima == null -> YA_SE_SINCRONIZO.takeUnless { hayRed }
+        else -> HUBO_CAMBIOS_DESPUES.takeUnless { esLaSuya(ultima) }
+    }
 }
 
 /**

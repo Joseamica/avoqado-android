@@ -53,14 +53,6 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         assertEquals(texto, pantalla.boton())
     }
 
-    /** Toca «Pagar»: ¿abrió el cobro? */
-    private fun TestScope.abreElCobro(pantalla: TableOrderViewModel): Boolean {
-        var abrio: Boolean? = null
-        pantalla.viewModelScope.launch { abrio = pantalla.preparePagar() }
-        esperarHasta("tocar Pagar") { abrio != null }
-        return abrio!!
-    }
-
     /** Toca «Pagar» y cobra en efectivo lo que abre. null = no abrió; la razón queda en el aviso. */
     private suspend fun TestScope.cobrar(pantalla: TableOrderViewModel): Int? {
         if (!abreElCobro(pantalla)) return null

@@ -707,6 +707,8 @@ fun TableOrderScreen(
                                 canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
                                 separarBlockedReason = separarEnGris.orEmpty(),
+                                onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
+                                motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -907,6 +909,8 @@ fun TableOrderScreen(
                                 canSeparar = separarEnGris == null,
                                 cuentaSinLeer = cuentaSinLeer,
                                 separarBlockedReason = separarEnGris.orEmpty(),
+                                onDeshacer = if (viewModel.separadaDe == null) null else { { viewModel.deshacerSeparacion() } },
+                                motivoParaNoDeshacer = viewModel.motivoParaNoDeshacer,
                                 isOffline = !isConnected,
                                 cambioPorEntregar = cambiosPorEntregar.isNotEmpty(),
                                 onBlocked = { motivo -> viewModel.showBlockedReason(motivo); if (cuentaSinLeer) viewModel.loadCheck() },
@@ -1471,18 +1475,8 @@ fun TableOrderScreen(
             onDismiss = { showMerge = false },
             onPick = { sourceId, sourceTableId ->
                 showMerge = false
-                viewModel.mergeFrom(sourceId, sourceTableId) { ok, msg ->
-                    if (ok) {
-                        viewModel.mostrarResultado(true, msg) // Ola 8: lo encolado sale gris, no con la palomita
-                    } else {
-                        // El motivo lo da el server; el QUÉ HACER lo ponemos
-                        // nosotros — un mesero con fila necesita su siguiente
-                        // movimiento, no un diagnóstico. Con un cobro de tarjeta vivo el mensaje
-                        // YA dice qué hacer (cancélalo o espera), así que no se le pega otra pista
-                        // que apunta a lo contrario.
-                        viewModel.showError(msg, pistaDeFusionar(msg))
-                    }
-                }
+                // Ola 8: lo encolado sale gris, no con la palomita. El SERVIDOR ya dice el motivo y qué hacer.
+                viewModel.mergeFrom(sourceId, sourceTableId, onDone = viewModel::mostrarResultado)
                 panelTab = PanelTab.CUENTA
             },
         )
@@ -2726,6 +2720,9 @@ internal fun TableActionsPanel(
     canSeparar: Boolean = hasSent,
     /** Por qué no se puede separar: distingue "nada enviado" de "un solo artículo". */
     separarBlockedReason: String = "Primero envía a cocina lo que quieras separar.",
+    /** hz:14c40593:D4: sólo en una cuenta que se separó de otra; null = no hay nada que deshacer. */
+    onDeshacer: (() -> Unit)? = null,
+    motivoParaNoDeshacer: String? = null,
     /** No se pudo leer la cuenta: «primero envía…» invitaría a recapturar lo que ya tiene (D3, 11-nov). */
     cuentaSinLeer: Boolean = false,
     /** Sin conexión: cambia el motivo del bloqueo y pinta el ícono de nube. */
@@ -2880,7 +2877,14 @@ internal fun TableActionsPanel(
                     onClick = onOrdenarCarrito,
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(modifier = Modifier.weight(1f))
+                if (onDeshacer == null) Spacer(modifier = Modifier.weight(1f)) else ActionPill(
+                    label = "Deshacer separación",
+                    enabled = motivoParaNoDeshacer == null,
+                    blockedReason = motivoParaNoDeshacer,
+                    onBlocked = onBlocked,
+                    onClick = onDeshacer,
+                    modifier = Modifier.weight(1f),
+                )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 ActionPill(
@@ -3683,19 +3687,6 @@ private fun OrderDiscountsDialog(
 
 // MARK: - Fusionar cuentas (el inverso de dividir)
 
-/**
- * Qué hacer cuando el SERVIDOR no fusiona. Con un cobro de tarjeta vivo, un abono en la cola o la cuenta que cambió de lugar (Ola 5,
- * r9 #2) el mensaje ya dice qué hacer: no se le pega «reversa su pago», que apunta a lo contrario.
- */
-internal fun pistaDeFusionar(msg: String): String? =
-    "Cobra el resto de esa cuenta por separado, o reversa su pago antes de fusionarla."
-        .takeIf { msg != com.avoqado.pos.payment.domain.CancelacionDeCobro.COBRO_EN_CURSO_BLOQUEA_CUENTA &&
-            msg !in MOTIVOS_DE_FUSIONAR_POR_COBRO_EN_COLA && msg != com.avoqado.pos.tables.domain.CUENTA_CAMBIO_DE_LUGAR &&
-            msg != FUSIONAR_CONSIGO_MISMA }
-
-/** El rechazo del SERVIDOR al elegir la misma cuenta (`targetOrderId === sourceOrderId`): no hay pago que cobrar ni reversar. */
-internal const val FUSIONAR_CONSIGO_MISMA = "No se puede fusionar una cuenta consigo misma"
-
 @Composable
 private fun MergeOrdersDialog(
     otras: List<Pair<com.avoqado.pos.tables.data.DiningTable, com.avoqado.pos.tables.data.OpenCheckSummary>>,
@@ -4166,7 +4157,21 @@ private val OrderDetailItem.resumenDePeso: String?
 private fun AlCambiarDeCuenta(viewModel: TableOrderViewModel, alCambiar: (CambioDeCuenta) -> Unit) {
     val cambio by viewModel.cambioDeCuenta.collectAsState()
     LaunchedEffect(cambio) { cambio?.let { if (viewModel.cambioDeCuenta.compareAndSet(it, null)) alCambiar(it) } }
+    val laQueCambio by viewModel.noSePuedeDeshacer.collectAsState()
+    if (laQueCambio != null) NoSePuedeDeshacerDialog(onCerrar = { viewModel.noSePuedeDeshacer.value = null }, onFusionar = viewModel::fusionarLaQueCambio)
 }
+
+@Composable
+private fun NoSePuedeDeshacerDialog(onCerrar: () -> Unit, onFusionar: () -> Unit) = AvoqadoDialog(
+    title = "No se puede deshacer",
+    onDismiss = onCerrar,
+    actionButton = {
+        Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
+            PrimaryButton(text = "Fusionar cuentas", onClick = onFusionar, fullWidth = true)
+            TextButton(onClick = onCerrar, modifier = Modifier.fillMaxWidth()) { Text("Cerrar") }
+        }
+    },
+) { Text(com.avoqado.pos.tables.domain.LA_CUENTA_CAMBIO_DESPUES, style = MaterialTheme.typography.bodyLarge) }
 
 /** «Separar en otra cuenta» con su espera: la hoja sigue abierta hasta que se abre el cobro y, si no se pudo, ahí mismo dice por qué. */
 @Composable

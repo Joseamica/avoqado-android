@@ -3369,6 +3369,30 @@ class PagoMixtoViewModelTest {
         coVerify(exactly = 1) { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) }
     }
 
+    /** hz:14c40593:D4: la cuenta cambia en otra tablet mientras aquí está en «Cobrar»: se lee [texto] y ya no hay nada que cobrar. */
+    private fun cerradaEnOtraTablet(cerrada: OrderDetail, texto: String) = runTest {
+        val vm = modelo()
+        abrir(vm)
+        runCurrent()
+        coEvery { terminal.sendPaymentToTerminal(any(), any(), any(), any(), any(), any(), any(), any(), any(), any()) } returns
+            TerminalPaymentResult.Error("no se envió", requestId = "solicitud-1", noSeCreo = true, cuentaNoCobrable = true)
+        coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cerrada)
+        vm.selectPaymentMethod(PaymentMethod.CARD)
+        vm.selectTerminalAndPay("terminal-1")
+        vm.finalizarUltimoPago(requireNotNull(vm.ultimoPagoDeMesa))
+        runCurrent()
+
+        val lectura = vm.state.value as PaymentFlowState.LeyendoLaCuenta
+        assertEquals(PaymentFlowState.LeyendoLaCuenta.Paso.CERRADA to texto, lectura.paso to lectura.aviso)
+        vm.volverAMetodosTrasRechazoMixto()
+        assertEquals(lectura, vm.state.value)
+    }
+    @Test fun `la cuenta que otro junto manda a seguir en la otra`() = cerradaEnOtraTablet(
+        cuenta().copy(status = "CANCELLED", juntadaCon = com.avoqado.pos.tables.data.CuentaDeOrigen("orden-0", "1001")),
+        "Esta cuenta ya se juntó con otra. Búscala en el plano de mesas y sigue ahí.")
+    @Test fun `la cancelada de verdad dice lo de siempre`() =
+        cerradaEnOtraTablet(cuenta().copy(status = "CANCELLED"), "Esta cuenta está cancelada, abre una nueva.")
+
     @Test fun `P1 si se pierde el rechazo de mesa liquidada el reintento solo lee la cuenta`() = runTest {
         val vm = modelo()
         abrir(vm)

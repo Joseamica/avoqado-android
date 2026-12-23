@@ -5,6 +5,11 @@ import com.avoqado.pos.tables.data.OrderDetailItem
 import com.avoqado.pos.tables.data.RondaConLlave
 import kotlin.math.round
 
+/** hz:14c40593:D4: el código del SERVIDOR cuando ya no se puede deshacer una separación (409 o el rechazo de la cola), y lo que se lee. */
+const val SEPARACION_CAMBIO = "SEPARACION_CAMBIO"
+const val LA_CUENTA_CAMBIO_DESPUES =
+    "La cuenta cambió después de separar. Para unirlas usa «Fusionar cuentas»: se quedan los importes de ahora."
+
 /** hz:14c40593:D4: ¿nada mueve el total de esta cuenta fuera del precio de sus renglones? Sin descuentos, cargos ni IVA aparte. */
 internal fun OrderDetail.sinAjustes(): Boolean = !conAjustes && discountAmount == 0.0 && discounts.isEmpty() &&
     serviceChargeAmount == 0.0 && serviceCharges.isEmpty() && addedTaxAmount == 0.0
