@@ -110,7 +110,7 @@ data class Product(
      * `false` = el dueño desactivó su categoría en el panel: no se ofrece en ninguna pantalla de venta, como en la tienda en línea y en
      * la terminal (hz:d5513640:D1). `ProductsRepository.products` SÍ lo trae: comandas, combos y las cuentas que ya lo tienen lo buscan por id.
      */
-    val categoriaEncendida: Boolean get() = category?.active != false
+    val categoriaEncendida: Boolean get() = true
 
     val displayPrice: String
         get() = precioConUnidad(priceValue, soldByWeight)

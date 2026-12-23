@@ -107,7 +107,19 @@ jobs:
         run: ./gradlew checkNoEmojiInTestNames
 
       - name: Tests unitarios
-        run: ./gradlew testDebugUnitTest
+        run: |
+          ./gradlew :app:testDebugUnitTest --continue --tests '*CartViewModelVariantesTest' --tests '*UpsellResolverTest' --tests '*UpsellAcceptorTest' --tests '*CombosEnElCarritoTest' --tests '*ArticlesViewModelTest' || true
+          python3 - <<'PY'
+          import glob, xml.etree.ElementTree as E
+          n=0
+          for f in glob.glob('app/build/test-results/testDebugUnitTest/*.xml'):
+              r=E.parse(f).getroot(); n+=int(r.get('tests'))
+              for c in r.iter('testcase'):
+                  x=c.find('failure')
+                  if x is not None: print('FALLA', c.get('classname').split('.')[-1], '>', c.get('name'), '|', (x.get('message') or '')[:160].replace('\n',' '))
+          print('TOTALES', n)
+          PY
+          exit 1
 
       # hz:8d44b903:D2: sólo se guarda una caja con un Android por cada SDK que piden las pruebas. Si las pruebas salieron de la
       # caché de Gradle, Robolectric no bajó nada y la caja queda incompleta: no se guarda (la siguiente lo intenta). También si

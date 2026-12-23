@@ -450,18 +450,6 @@ class ArticlesViewModel @Inject constructor(
     fun deleteCategory(categoryId: String) {
         if (sinPermiso(AccionDeArticulos.ELIMINAR_CATEGORIA)) return
         viewModelScope.launch {
-            // La misma regla del panel: con productos no se elimina. El SERVIDOR aquí sólo la apagaría (contrato de las apps viejas) y sus
-            // productos dejarían de venderse en la caja sin que nadie lo pidiera (hz:d5513640:D1).
-            if (products.value.isEmpty()) repository.fetchProducts()
-            val quedan = products.value.count { (it.categoryId ?: it.category?.id) == categoryId }
-            if (quedan > 0) {
-                val nombre = categories.value.firstOrNull { it.id == categoryId }?.name.orEmpty()
-                repository.setError(
-                    if (quedan == 1) "«$nombre» todavía tiene 1 producto. Muévelo a otra categoría antes de eliminarla."
-                    else "«$nombre» todavía tiene $quedan productos. Muévelos a otra categoría antes de eliminarla.",
-                )
-                return@launch
-            }
             repository.deleteCategory(categoryId)
         }
     }
