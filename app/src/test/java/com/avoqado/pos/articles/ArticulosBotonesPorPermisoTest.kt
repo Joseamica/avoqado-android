@@ -1,5 +1,10 @@
 package com.avoqado.pos.articles
 
+import com.avoqado.pos.articles.data.model.PriceType
+import com.avoqado.pos.articles.data.model.ProductType
+import io.mockk.coEvery
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
 import com.avoqado.pos.articles.data.ArticlesRepository
 import com.avoqado.pos.articles.data.model.ArticleSection
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
@@ -172,6 +177,22 @@ class ArticulosBotonesPorPermisoTest {
         val fabrica = mockk<RefreshGateFactory>()
         every { fabrica.create(any(), any()) } returns RefreshGate(clock = { kotlin.time.Duration.ZERO })
         return ArticlesViewModel(repository, PlanManager(plan), fabrica, roleManager)
+    }
+
+    // hz:310453f8:D14: un SKU distinto en cada intento hacía que repetir un alta sin respuesta dejara dos productos.
+    @Test
+    fun `sin SKU, repetir el alta que no se confirmo manda el mismo - y tras guardarse, otro`() = runTest {
+        sesion("MANAGER", PermisosRealesDelServer.MANAGER)
+        val altas = mutableListOf<String>()
+        coEvery { repository.createProduct(capture(altas)) } returnsMany listOf(false, true, true)
+        val vm = modelo()
+
+        repeat(3) { vm.createProduct(name = "Café", type = ProductType.REGULAR, priceType = PriceType.FIXED, isActive = true, trackInventory = false) }
+
+        val skus = altas.map { Json.parseToJsonElement(it).jsonObject.getValue("sku").toString() }
+        assertEquals(3, skus.size)
+        assertEquals(skus[0], skus[1])
+        assertFalse(skus[1] == skus[2])
     }
 
     @Test

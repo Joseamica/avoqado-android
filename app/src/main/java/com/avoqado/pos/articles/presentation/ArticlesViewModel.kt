@@ -1,5 +1,6 @@
 package com.avoqado.pos.articles.presentation
 
+import kotlinx.serialization.json.JsonObject
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -274,6 +275,12 @@ class ArticlesViewModel @Inject constructor(
 
     // MARK: - Products CRUD
 
+    /**
+     * hz:310453f8:D14: el SKU inventado de cada alta sin confirmar, por su contenido. Repetirla sale igual: la llave la reconoce
+     * 10 min y después el SERVIDOR contesta que ese SKU ya existe. Un SKU nuevo por intento dejaba dos productos.
+     */
+    private val skusSinConfirmar = mutableMapOf<String, String>()
+
     fun createProduct(
         name: String,
         description: String? = null,
@@ -297,15 +304,12 @@ class ArticlesViewModel @Inject constructor(
             _isSaving.value = true
             try {
                 repository.clearError()
-                // Generate SKU if not provided (mobile route may require it)
-                val resolvedSku = sku ?: UUID.randomUUID().toString().take(8).uppercase()
                 // IVA por producto, plan 7 (D2): la app nunca manda IVA. Se cambia en el dashboard; un alta nace al 16 % (default del servidor).
-                val payload = buildJsonObject {
+                val datos = buildJsonObject {
                     put("name", name)
                     if (description != null) put("description", description)
                     put("type", type.name)
                     if (categoryId != null) put("categoryId", categoryId)
-                    put("sku", resolvedSku)
                     if (gtin != null) put("gtin", gtin)
                     put("priceType", priceType.name)
                     if (price != null) put("price", price)
@@ -315,8 +319,10 @@ class ArticlesViewModel @Inject constructor(
                     if (inventoryMethod != null) put("inventoryMethod", inventoryMethod)
                     if (unit != null) put("unit", unit)
                     if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes != null) put("durationMinutes", durationMinutes)
-                }.toString()
-                val success = repository.createProduct(payload)
+                }
+                val resolvedSku = sku ?: skusSinConfirmar.getOrPut(datos.toString()) { UUID.randomUUID().toString().take(8).uppercase() }
+                val success = repository.createProduct(JsonObject(datos + ("sku" to JsonPrimitive(resolvedSku))).toString())
+                if (success) skusSinConfirmar.remove(datos.toString())
                 Log.d(TAG, if (success) "✅ Product created" else "❌ Product creation failed")
                 if (success) _lastSaveSuccess.value = "¡Producto creado!"
                 onResult(success)

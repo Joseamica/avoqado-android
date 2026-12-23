@@ -1,5 +1,6 @@
 package com.avoqado.pos.pos.presentation.product
 
+import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import android.util.Log
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.pos.data.CategoriasDelAlta
@@ -123,7 +124,7 @@ fun CreateProductView(
 
     if (createError != null) {
         AvoqadoDialog(
-            title = "No se pudo crear",
+            title = if (createError == ProductoSinConfirmar.message) "No se pudo confirmar" else "No se pudo crear",
             description = createError ?: "",
             onDismiss = { createError = null },
             actionButton = {

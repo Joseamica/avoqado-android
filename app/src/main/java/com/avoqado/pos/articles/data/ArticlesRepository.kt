@@ -1,5 +1,7 @@
 package com.avoqado.pos.articles.data
 
+import kotlin.coroutines.cancellation.CancellationException
+import com.avoqado.pos.pos.data.ProductoSinConfirmar
 import com.avoqado.pos.core.data.network.RespuestaProhibida
 import com.avoqado.pos.core.domain.RoleManager
 import android.util.Log
@@ -107,6 +109,7 @@ class ArticlesRepository @Inject constructor(
     private val payloadCache: PayloadCache,
 ) {
     private val json = Json { ignoreUnknownKeys = true }
+    private val envio = EnvioConLlave(client)
 
     /**
      * Decode a response that may be either a bare array `[...]` or the
@@ -383,22 +386,33 @@ class ArticlesRepository @Inject constructor(
     suspend fun createProduct(productJson: String): Boolean {
         val url = baseUrl() ?: return false
         return try {
-            val body = productJson.toRequestBody(JSON_MEDIA)
-            val request = Request.Builder()
-                .url("$url/products")
-                .post(body)
-                .build()
-
-            val (code, responseBody) = executeRequest(request)
-            if (code in 200..299) {
-                Log.d(TAG, "✅ Product created")
-                fetchProducts()
-                true
-            } else {
-                Log.e(TAG, "❌ createProduct error: HTTP $code")
-                _errorMessage.value = ServerErrorText.fromResponseBody(responseBody, "Error al crear producto")
-                false
+            // hz:310453f8:D14: con llave; si la respuesta se pierde, la repetición contesta lo que el SERVIDOR ya hizo.
+            val desenlace = envio.post("$url/products", productJson, confirma = { cuerpo ->
+                runCatching { (json.parseToJsonElement(cuerpo) as JsonObject)["data"] is JsonObject }.getOrDefault(false)
+            }) { conSello(secureStorage.generacion) }
+            when (desenlace) {
+                EnvioConLlave.Desenlace.SinConfirmar -> {
+                    _errorMessage.value = ProductoSinConfirmar.message
+                    false
+                }
+                EnvioConLlave.Desenlace.NuncaSalio -> {
+                    _errorMessage.value = "Sin conexión. Revisa la red e inténtalo de nuevo."
+                    false
+                }
+                is EnvioConLlave.Desenlace.Respondio -> if (desenlace.codigo in 200..299) {
+                    Log.d(TAG, "✅ Product created")
+                    fetchProducts()
+                    true
+                } else {
+                    Log.e(TAG, "❌ createProduct error: HTTP ${desenlace.codigo}")
+                    // «Ya lo tiene…, búscalo»: que la lista lo traiga. El motivo se escribe después.
+                    if (desenlace.codigo == 409) fetchProducts()
+                    _errorMessage.value = ServerErrorText.fromResponseBody(desenlace.cuerpo, "Error al crear producto")
+                    false
+                }
             }
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             Log.e(TAG, "❌ createProduct exception: ${e.message}", e)
             _errorMessage.value = motivoDelFallo(e, "Error al crear producto")
