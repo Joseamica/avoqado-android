@@ -225,11 +225,17 @@ class EntregaPorWifiTest {
         )
         coEvery { dao.delVenue("venue-1") } returns listOf(fila("v0", mensaje("st_barra")), fila("v1", porProducto(mensaje("st_barra"))))
 
-        assertEquals(false, entrega.cerrarPorPapel("venue-1", "1234", listOf(planDeBarra)))
+        assertEquals(listOf("v0", "v1"), entrega.cerrarPorPapel("venue-1", "1234", listOf(planDeBarra)).map { it.entregaId })
 
         coVerify(exactly = 1) { dao.borrar("v0") }
         coVerify(exactly = 1) { dao.borrar(any()) }
         coVerify(exactly = 1) { dao.soltarConTrabajo("v1", match { Json.decodeFromString(TrabajoPendiente.serializer(), it).planes.isEmpty() }, any()) }
+
+        coEvery { dao.soltarConTrabajo(any(), any(), any()) } throws IllegalStateException("disco lleno")
+        assertEquals(
+            "hz:nube0000:na45839e: la hoja ya salió aunque la base no lo deje anotar",
+            listOf("v0", "v1"), entrega.cerrarPorPapel("venue-1", "1234", listOf(planDeBarra)).map { it.entregaId },
+        )
     }
 
     /** Sólo las guardadas tienen fila: la de impresora + pantalla (sin trabajo de respaldo) nunca se escribió. */

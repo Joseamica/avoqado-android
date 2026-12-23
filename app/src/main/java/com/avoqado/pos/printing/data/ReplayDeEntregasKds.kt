@@ -239,7 +239,10 @@ class ReplayDeEntregasKds @Inject constructor(
             is EstadoDeComanda.Salio -> {
                 // Codex 3.6 (#1): una fila de RONDA no sabe si su folio tenía otros tiempos (uno ya en la pantalla, sin
                 // papel), y la marca esconde el folio ENTERO: sale en papel sin marca (duplicado, nunca pérdida).
-                if (!fila.sourceKey.startsWith("round:")) marcar(venueId, fila.sourceKey, fila.stationId, trabajo.orderNumber)
+                // hz:nube0000:na45839e: sólo la de un solo «Listo»; la de por producto ya avisó en `reintentar`.
+                if (!fila.sourceKey.startsWith("round:") && KdsLanProtocol.decodeComanda(fila.mensajeJson)?.preparationVersion == 0) {
+                    marcar(venueId, fila.sourceKey, fila.stationId, trabajo.orderNumber)
+                }
                 try {
                     dao.papelDecidido(fila, trabajo, salio = true)
                 } catch (e: Throwable) {
