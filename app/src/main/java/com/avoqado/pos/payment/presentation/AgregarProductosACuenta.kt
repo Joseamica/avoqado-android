@@ -72,7 +72,7 @@ internal object TextosDeAgregar {
     const val YA_SE_COBRO = "Esta cuenta ya se cobró. No se agregó: cóbralo en una venta nueva."
     const val SE_CANCELO = "Esta cuenta se canceló. No se agregó: cóbralo en una venta nueva."
     const val NO_SE_PUDO = "No se pudo agregar. Inténtalo de nuevo."
-    const val SE_COBRA_APARTE = "Lo que se vende por peso y los combos se cobran aparte, en Cobrar."
+    const val SE_COBRA_APARTE = "Lo que se vende por peso y los combos se cobran aparte, en Cobrar. Lo de una categoría desactivada en el panel no se vende."
 
     fun agregar(cents: Int) = "Agregar ${formatMoneyFromCents(cents)} a la cuenta"
     fun cambio(cuenta: OrderDetail) =

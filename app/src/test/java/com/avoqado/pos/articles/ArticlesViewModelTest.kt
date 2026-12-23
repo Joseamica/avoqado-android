@@ -372,6 +372,25 @@ class ArticlesViewModelTest {
         coVerify { repository.deleteCategory("cat-456") }
     }
 
+    @Test
+    fun `D1 una categoria con productos no se elimina y dice por que`() = runTest {
+        // Antes el SERVIDOR la apagaba y sus productos dejaban de venderse (hz-d5513640-D1).
+        val desayunos = com.avoqado.pos.articles.data.model.ArticleCategory(id = "cat-456", name = "Desayunos")
+        every { repository.categories } returns MutableStateFlow(listOf(desayunos))
+        every { repository.products } returns MutableStateFlow(
+            listOf(com.avoqado.pos.articles.data.model.ArticleProduct(id = "p1", name = "Chilaquiles", categoryId = "cat-456")),
+        )
+        val viewModel = createViewModel()
+
+        viewModel.deleteCategory("cat-456")
+        viewModel.deleteCategory("cat-vacia")
+        advanceUntilIdle()
+
+        io.mockk.verify { repository.setError("«Desayunos» todavía tiene 1 producto. Muévelo a otra categoría antes de eliminarla.") }
+        coVerify(exactly = 0) { repository.deleteCategory("cat-456") }
+        coVerify(exactly = 1) { repository.deleteCategory("cat-vacia") }
+    }
+
     // MARK: - Modifier Groups CRUD
 
     @Test
