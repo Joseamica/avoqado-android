@@ -922,16 +922,7 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
             modifier = Modifier.clearAndSetSemantics { },
         )
         Text(
-            text = when {
-                occupied -> {
-                    val total = table.primaryCheck?.let(::textoCuentaEnPlano) ?: "Ocupada"
-                    // El reloj, como el color, de la cuenta abierta más vieja.
-                    val elapsed = elapsedLabel(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)
-                    if (elapsed != null) "$total · $elapsed" else total
-                }
-                table.isReserved -> "Reservada"
-                else -> "Libre"
-            },
+            text = textoDeTarjetaDeMesa(table, nowMs),
             style = MaterialTheme.typography.bodySmall,
             // Sobre naranja o rojo, blanco sin transparencia (contraste).
             color = if (nivel == NivelDeEspera.NORMAL) content.copy(alpha = 0.75f) else content,
@@ -1414,11 +1405,23 @@ private fun StatusLine(message: String, color: Color) {
     )
 }
 
-/** Lo que dice el lector de pantalla en la tarjeta de la lista: la etiqueta de la mesa y, si está ocupada, su importe (Codex código r1 #6). */
+/** Lo que dice la tarjeta de la lista debajo del número. Con varias cuentas, cuántas hay, como el plano: el importe de una no es lo que debe la mesa. */
+internal fun textoDeTarjetaDeMesa(table: DiningTable, nowMs: Long): String = when {
+    table.isOccupied -> {
+        val total = if (table.openOrders.size > 1) "${table.openOrders.size} cuentas" else table.primaryCheck?.let(::textoCuentaEnPlano) ?: "Ocupada"
+        // El reloj, como el color, de la cuenta abierta más vieja.
+        val elapsed = elapsedLabel(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)
+        if (elapsed != null) "$total · $elapsed" else total
+    }
+    table.isReserved -> "Reservada"
+    else -> "Libre"
+}
+
+/** Lo que dice el lector de pantalla en la tarjeta de la lista: la etiqueta de la mesa y, si tiene una sola cuenta, su importe (Codex código r1 #6). */
 internal fun etiquetaDeTarjetaDeMesa(table: DiningTable, nowMs: Long, ajuste: TableTimeColors?): String =
     listOfNotNull(
         FloorLayoutBuilder.tableAccessibilityLabel(table, nowMs, ajuste),
-        table.primaryCheck?.takeIf { table.isOccupied }?.let(::textoCuentaEnPlano),
+        table.primaryCheck?.takeIf { table.isOccupied && table.openOrders.size <= 1 }?.let(::textoCuentaEnPlano),
     ).joinToString(", ")
 
 /** Lo que dice el plano (y las listas de cuentas) de una cuenta: con un abono, lo que falta; si no, su total (hz:403fe421:D3). */

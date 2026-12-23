@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 ### Fixed
+- **En la lista de mesas, una mesa con varias cuentas dice cuántas tiene (ANDROID y WINDOWS, hz:14c40593:D4).** Decía el importe de una sola,
+  como si fuera lo que debe la mesa. Ahora dice «2 cuentas · 0:17», como el plano. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Un cobro en efectivo que empezó sin internet ya no truena si la red vuelve con él abierto (ANDROID y WINDOWS, hz:14c40593:D4).** En una
   mesa abierta sin internet, al tocar el billete salía «Error en el pago · Order not found» y no quedaba cobrado. Ahora termina por donde
   empezó: se guarda y se sube solo. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
