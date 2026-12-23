@@ -623,12 +623,13 @@ class SyncOutbox @Inject constructor(
             val soltadasEnEsteCiclo = mutableSetOf<String>()
             val lanes: List<Boolean?> = if (preparationLanesNegotiated(venueId)) listOf(false, true) else listOf(null)
             for (lane in lanes) {
+                var despuesDe = -1L // hz:f9598584:D1: lo que espera solo ya se mandó en esta corrida; se sigue con lo de atrás
                 while (true) {
                     if (activeVenueId != venueId || lane != null && secureStorage.venueId != venueId) break
                     val contextoDeSesion = tableSession.contextoActual()
                     val precioToken = AdmisionDePrecioQ16.snapshot(venueId)
                     val leidos = if (lane == null) dao.pendingFifo(venueId, BATCH_SIZE)
-                        else dao.pendingFifoLane(venueId, lane, BATCH_SIZE)
+                        else dao.pendingFifoLane(venueId, lane, BATCH_SIZE, despuesDe)
                     if (leidos.isEmpty()) break
                     if (leidos.first().q15Reason != null) {
                         // Soltada (19-oct): vuelve a pasar por la admisión de precio UNA vez por ciclo; nunca un bucle caliente.
@@ -710,8 +711,11 @@ class SyncOutbox @Inject constructor(
                     }
 
                     var sawRetry = false
+                    var algunoEspera = false
                     for (ack in response.data) {
                         val row = batch.firstOrNull { it.id == ack.id } ?: continue
+                        // No se avisa a las pantallas: nada cambió, y la hoja se recargaría una vez por cada uno.
+                        if (lane == true && ack.esperaSolo) { algunoEspera = true; continue }
                         if (ack.isRetry) {
                             // Transitorio: el intent se queda PENDING (no lo resolvemos).
                             // El server ya cortó el batch aquí (FIFO), así que salimos
@@ -761,6 +765,7 @@ class SyncOutbox @Inject constructor(
                     refreshCounts(venueId)
                     if (!sawRetry) Log.d(TAG, "✅ Replay de ${batch.size} intents aplicado")
                     if (sawRetry) { huboReintenta = true; break } // no hot-loop sobre el mismo PENDING
+                    if (algunoEspera) { huboReintenta = true; despuesDe = batch.last().seq }
                     if (response.data.size != batch.size) break // partial response must not spin
                     if (batch.size < leidos.size) {
                         // El lote venía recortado por la barrera del cajón o por una ronda en vuelo. Volver al
@@ -970,7 +975,7 @@ class SyncOutbox @Inject constructor(
 
     /** hz:b7db38c8:D2: ¿a esta tablet le rechazaron algo de CUALQUIER cuenta que nadie ha revisado? «Liberar mesa» y las marcas de cocina no pesan en un saldo. */
     suspend fun hayCambiosDeCuentaRechazados(venueId: String): Boolean = withContext(Dispatchers.IO) {
-        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.liberaLaMesa() && !it.type.startsWith("KDS_") }
+        dao.sinResolver(venueId).any { it.status == SyncIntentEntity.STATUS_REJECTED && !it.type.noPesaEnLaCuenta() }
     }
 
     /**
@@ -978,13 +983,17 @@ class SyncOutbox @Inject constructor(
      * cualquiera de [ids] o por el id local que la cola ya le mapeó? Entonces su Anular / Unir sale por la cola, detrás de él.
      */
     suspend fun trabajoEnCamino(venueId: String, ids: Set<String>): Boolean =
-        trabajoSinResolverDeLaOrden(venueId, ids).let { it.intents - it.rechazados > 0 }
+        withContext(Dispatchers.IO) {
+            val filas = dao.sinResolver(venueId)
+            // Aquí la cocina sí cuenta, como siempre: Anular y Unir salen detrás de lo que tenga por subir.
+            resumirTrabajo(filas, conAlias(venueId, ids, filas.map { it.payloadJson }), conCocina = true).enCamino > 0
+        }
 
     /** D5 · B2a: las filas sin resolver de la orden con su id, y el importe de cada efectivo (ilegible ⇒ falla, nunca cero). */
     suspend fun filasSinResolverDeLaOrden(venueId: String, ids: Set<String>): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasSinResolver(venueId)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { !it.type.liberaLaMesa() && tocaLaOrden(it.payloadJson, expanded) }.map {
+        filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
             FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null,
                 requiereRevision = it.q15Reason != null)
         }
@@ -997,7 +1006,7 @@ class SyncOutbox @Inject constructor(
     suspend fun filasDeLaOrdenDesde(venueId: String, ids: Set<String>, desdeSeq: Long): List<FilaDeLaOrden> = withContext(Dispatchers.IO) {
         val filas = dao.filasDesde(venueId, desdeSeq)
         val expanded = conAlias(venueId, ids, filas.map { it.payloadJson })
-        filas.filter { !it.type.liberaLaMesa() && tocaLaOrden(it.payloadJson, expanded) }.map {
+        filas.filter { !it.type.noPesaEnLaCuenta() && tocaLaOrden(it.payloadJson, expanded) }.map {
             FilaDeLaOrden(it.id, it.type, it.status, if (it.type == TIPO_PAGO_EN_EFECTIVO) importeDelEfectivo(it.payloadJson) else null, it.seq)
         }
     }
@@ -1062,14 +1071,14 @@ class SyncOutbox @Inject constructor(
             return expanded
         }
 
-        internal fun resumirTrabajo(filas: List<IntentSinResolver>, ids: Set<String>): TrabajoSinResolver {
+        internal fun resumirTrabajo(filas: List<IntentSinResolver>, ids: Set<String>, conCocina: Boolean = false): TrabajoSinResolver {
             var intents = 0
             var rechazados = 0
             var cobrado = 0
             var cobroRechazado = false
             val tipos = mutableSetOf<String>()
             for (fila in filas) {
-                if (fila.type.liberaLaMesa() || !tocaLaOrden(fila.payloadJson, ids)) continue
+                if ((if (conCocina) fila.type.liberaLaMesa() else fila.type.noPesaEnLaCuenta()) || !tocaLaOrden(fila.payloadJson, ids)) continue
                 intents++
                 if (fila.status == SyncIntentEntity.STATUS_REJECTED) {
                     rechazados++
@@ -1096,6 +1105,12 @@ class SyncOutbox @Inject constructor(
          * cuenta ni toca su foto: las lecturas por cuenta lo saltan, como cuando sólo llevaba la mesa.
          */
         internal fun String.liberaLaMesa() = this == "CLEAR_TABLE"
+
+        /**
+         * hz:fa553db3:D1: las marcas de cocina («Liberar» un tiempo) nombran la cuenta pero no cambian lo que se debe. Contaban como
+         * «cambios sin sincronizar»: liberar sin internet, o que el SERVIDOR rechazara la liberación, dejaba la mesa sin poder cobrarse.
+         */
+        internal fun String.noPesaEnLaCuenta() = liberaLaMesa() || startsWith("KDS_")
 
         internal fun tocaLaOrden(payloadJson: String, ids: Set<String>): Boolean {
             fun contieneId(value: JsonElement): Boolean = when (value) {

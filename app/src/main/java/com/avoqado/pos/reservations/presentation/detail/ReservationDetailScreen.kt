@@ -36,9 +36,14 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.avoqado.pos.core.util.VenueDateTimeFormatter
+import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.AvoqadoSuccessToast
+import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.reservations.data.ReservationRepository
+import com.avoqado.pos.reservations.data.model.DepositStatus
+import com.avoqado.pos.reservations.data.model.Reservation
 import com.avoqado.pos.reservations.data.model.displayLabel
 import com.avoqado.pos.reservations.domain.ReservationAction
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
@@ -63,7 +68,10 @@ fun ReservationDetailScreen(
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val undoUi by viewModel.undo.ui.collectAsStateWithLifecycle()
     val snack = remember { SnackbarHostState() }
-    var successLabel by remember { mutableStateOf<String?>(null) }
+    /** La palomita y su renglón de abajo. */
+    var successLabel by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    /** La reserva como se enseñaba al preguntar: se deshace ESA llegada aunque la ficha se actualice con la pregunta abierta. */
+    var porDeshacer by remember { mutableStateOf<Reservation?>(null) }
 
     // hz:fa9494ad:D13: los avisos («no sabemos si se guardó», «Ya estaba así», un rechazo) duran ~10 s, no ~4 s: si RECEPCIÓN no
     // estaba mirando, alcanza a leer por qué la cita quedó como quedó.
@@ -74,9 +82,14 @@ fun ReservationDetailScreen(
         }
     }
     LaunchedEffect(state.justCompletedAction) {
-        successLabel = state.justCompletedAction?.let { successCopy(it) }
-        if (successLabel != null) viewModel.consumeJustCompleted()
+        // Sin acción no se toca: al consumirla, este efecto corre otra vez y borraba la palomita recién puesta.
+        val hecho = state.justCompletedAction ?: return@LaunchedEffect
+        successLabel = successCopy(hecho) to state.cuentaCancelada?.let(::cuentaCancelada)
+        viewModel.consumeJustCompleted()
     }
+
+    // Con la pregunta abierta, otro aparato la completó o la deshizo: ya no aplica.
+    LaunchedEffect(state.canUndoCheckIn) { if (!state.canUndoCheckIn) porDeshacer = null }
 
     Scaffold(
         topBar = {
@@ -143,6 +156,17 @@ fun ReservationDetailScreen(
                         if (state.canUndoNoShow) {
                             SiLlegoButton(online = isOnline, busy = undoUi.busyId != null, onClick = viewModel::undoNoShow)
                         }
+                        if (state.canUndoCheckIn) {
+                            SiLlegoButton(
+                                online = isOnline,
+                                busy = state.pendingAction == ReservationAction.UNDO_CHECK_IN,
+                                onClick = { porDeshacer = r },
+                                texto = DESHACER_LLEGADA,
+                                ocupado = GUARDANDO,
+                                sinRed = ReservationRepository.mensajeSinRed(ReservationAction.UNDO_CHECK_IN),
+                                enabled = state.pendingAction == null,
+                            )
+                        }
                         InfoSection("Cita") {
                             InfoRow("Fecha", formatter.formatDate(r.startsAt))
                             InfoRow("Hora", "${formatter.formatTime(r.startsAt)} – ${formatter.formatTime(r.endsAt)}")
@@ -175,8 +199,26 @@ fun ReservationDetailScreen(
         }
     }
 
-    successLabel?.let { label ->
-        AvoqadoSuccessToast(message = label, onDismiss = { successLabel = null })
+    porDeshacer?.let { vista ->
+        AvoqadoDialog(
+            title = "¿Deshacer la llegada de ${vista.displayName}?",
+            description = vista.checkedInAt?.let { "Se marcó a las ${formatter.formatTime(it)}. " }.orEmpty() +
+                "La reserva regresa a como estaba antes de marcarla. Si al llegar se abrió su cuenta y sigue sin cobrar, también se cancela." +
+                if (vista.depositStatus == DepositStatus.PAID) " El anticipo pagado en línea se conserva en la reserva." else "",
+            onDismiss = { porDeshacer = null },
+            actionButton = {
+                // Se cierra al tocar: si hace falta el PIN de un gerente, su teclado no queda detrás.
+                PrimaryButton(text = DESHACER_LLEGADA, onClick = { porDeshacer = null; viewModel.undoCheckIn(vista) }, fullWidth = true)
+            },
+        ) {}
+    }
+    successLabel?.let { (label, detalle) ->
+        AvoqadoSuccessToast(
+            message = label,
+            subtitle = detalle,
+            durationMs = if (detalle == null) 1_600 else 3_500, // con renglón, el tiempo de leerlo
+            onDismiss = { successLabel = null },
+        )
     }
     state.notice?.let { AvoqadoSuccessToast(message = it, onDismiss = viewModel::consumeNotice) }
     state.resolveNotice?.let { NoticeToast(it, viewModel::consumeResolveNotice) }
@@ -186,6 +228,7 @@ fun ReservationDetailScreen(
 private fun successCopy(action: ReservationAction): String = when (action) {
     ReservationAction.CONFIRM -> "¡Reserva confirmada!"
     ReservationAction.CHECK_IN -> "¡Cliente registrado!"
+    ReservationAction.UNDO_CHECK_IN -> "Llegada deshecha"
     ReservationAction.COMPLETE -> "¡Reserva completada!"
     ReservationAction.NO_SHOW -> "Marcada como no-show"
     ReservationAction.CANCEL -> "Reserva cancelada"
@@ -193,6 +236,9 @@ private fun successCopy(action: ReservationAction): String = when (action) {
     ReservationAction.CREATE -> "¡Reserva creada!"
     ReservationAction.UPDATE -> "¡Reserva actualizada!"
 }
+
+private const val DESHACER_LLEGADA = "Deshacer llegada"
+private fun cuentaCancelada(folio: String) = "Se canceló su cuenta $folio."
 
 @Composable
 private fun ActionBar(

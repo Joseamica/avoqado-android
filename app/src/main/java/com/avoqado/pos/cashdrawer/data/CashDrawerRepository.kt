@@ -42,6 +42,7 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.double
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.jsonPrimitive
@@ -1521,6 +1522,53 @@ class CashDrawerRepository @Inject constructor(
             Log.e(TAG, "❌ tender-breakdown error: ${e.message}")
             null
         }
+    }
+
+    /**
+     * «Ventas por categoría» de la caja [sesionId] de [sucursal] (hz:310453f8:D3). Aparte del desglose a propósito: es opcional, y si falla
+     * el corte sale igual. Se puede cancelar: quien imprime no la espera más de su tope.
+     */
+    suspend fun getCategoriasDelCorte(sesionId: String, sucursal: String = venueId): VentasPorCategoria {
+        // Un id local (UUID sin alias) no lo conoce el SERVIDOR.
+        val sesion = idDeCajaParaElServidor(sesionId, sucursal)?.takeIf { runCatching { UUID.fromString(it) }.isFailure }
+        if (sucursal.isEmpty() || sesion == null) return VentasPorCategoria.NoDisponible
+        return try {
+            val url = "${baseUrlDe(sucursal)}/category-breakdown".toHttpUrl().newBuilder().addQueryParameter("sesionId", sesion).build()
+            // El tope va en la corrutina y no en la llamada: con tope propio, dejar de esperarla contaría como servidor caído
+            // (`ConnectivityInterceptor`) y todo el POS diría «Sin conexión».
+            val (code, body) = withTimeoutOrNull(TOPE_DE_LECTURA_DE_LA_CAJA_S * 1_000) {
+                client.newCall(Request.Builder().url(url).get().build()).respuestaCancelable()
+            } ?: return VentasPorCategoria.NoDisponible
+            // Un SERVIDOR sin esta ruta contesta 404 sin `code`; los 404 de negocio sí lo traen.
+            val sinRuta = code == 404 &&
+                runCatching { json.decodeFromString<JsonObject>(body)["code"]?.jsonPrimitive?.contentOrNull }.getOrNull() == null
+            when {
+                sinRuta -> VentasPorCategoria.SinSoporte
+                code !in 200..299 -> VentasPorCategoria.NoDisponible.also { Log.e(TAG, "❌ category-breakdown failed: $code") }
+                else -> leerCategorias(json.decodeFromString<JsonObject>(body).getValue("data").jsonObject)
+            }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "❌ category-breakdown error: ${e.message}")
+            VentasPorCategoria.NoDisponible
+        }
+    }
+
+    /** Un renglón que no se entiende truena y deja la lista entera en «no se pudo consultar»: a medias parecería completa. */
+    private fun leerCategorias(data: JsonObject): VentasPorCategoria {
+        if (data.getValue("oculto").jsonPrimitive.boolean) return VentasPorCategoria.Ocultas
+        fun centavos(o: JsonObject) = (o.getValue("total").jsonPrimitive.double * 100).roundToInt()
+        return VentasPorCategoria.Lista(
+            renglones = data.getValue("categorias").jsonArray.map { it.jsonObject }.map { r ->
+                VentasPorCategoria.Renglon(
+                    nombre = r.getValue("nombre").jsonPrimitive.contentOrNull ?: error("categoría sin nombre"),
+                    unidades = r["unidades"]?.jsonPrimitive?.doubleOrNull?.roundToInt(),
+                    totalCents = centavos(r),
+                )
+            },
+            totalCents = centavos(data),
+        )
     }
 
     // MARK: - End of day ("Cierre del día")

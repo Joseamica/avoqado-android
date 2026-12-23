@@ -3,6 +3,10 @@ package com.avoqado.pos.core.data.network
 import com.avoqado.pos.core.data.local.SecureStorage
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import okhttp3.HttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -326,6 +330,25 @@ class ForbiddenInterceptorTest {
         assertEquals("tok_abc", retried.getHeader("X-Permission-Override"))
         // Éxito: no se pinta el diálogo de "no tienes permiso".
         assertNull(errorNotifier.forbiddenError.value?.mensaje)
+    }
+
+    /** hz:nube0000:na59c6c6 (Codex r1 #2): la petición sigue aunque RECEPCIÓN ya esté en la ficha de otra persona. */
+    @Test
+    fun `la peticion que dice de que es lo ensena en el teclado del gerente`() {
+        val coordinator = ManagerOverrideCoordinator(mockk(relaxed = true))
+        server.enqueue(MockResponse().setResponseCode(403).setHeader("Content-Type", "application/json").setBody(overridable403))
+        val pedido = Request.Builder().url(server.url("/undo"))
+            .tag(ContextoDelGerente::class.java, ContextoDelGerente("Para deshacer la llegada de Ana"))
+            .tag(SelloDePeticion::class.java, SelloDePeticion(1)).build()
+
+        var codigo = 0
+        val hilo = kotlin.concurrent.thread { clientWith(coordinator).newCall(pedido).execute().use { codigo = it.code } }
+        val teclado = runBlocking { withTimeout(3_000) { coordinator.prompt.filterNotNull().first() } }
+
+        assertEquals("Para deshacer la llegada de Ana", teclado.contexto)
+        coordinator.cancel(teclado.id)
+        hilo.join(3_000)
+        assertEquals("al cancelar, la petición termina con su 403", 403, codigo)
     }
 
     /**

@@ -85,6 +85,8 @@ class TableSession @Inject constructor() {
         val etiqueta: String get() = etiquetaDeMesa(tableNumber, esFicha, nombreDeCuenta)
         val label: String get() = etiqueta + (areaName?.let { " · $it" } ?: "")
         val idsDeLaOrden: Set<String> get() = setOfNotNull(orderId, localOrderId)
+        /** Esta misma cuenta como está ahora: abierta sin internet cambia de id y de folio al sincronizar. Si [viva] es otra, ésta. */
+        fun alDia(viva: Active?): Active = viva?.takeIf { orderId in it.idsDeLaOrden } ?: this
     }
 
     private val lock = Any()
