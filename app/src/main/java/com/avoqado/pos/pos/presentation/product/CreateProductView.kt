@@ -151,12 +151,13 @@ fun CreateProductView(
                         .size(36.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .clickable(onClick = onDismiss),
+                        .clickable(enabled = !isSaving, onClick = onDismiss),   // como «Atrás» (hz:310453f8:D11)
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         Icons.Filled.Close,
                         contentDescription = "Cerrar",
+                        tint = LocalContentColor.current.copy(alpha = if (isSaving) 0.3f else 1f),
                         modifier = Modifier.size(18.dp),
                     )
                 }
