@@ -137,7 +137,7 @@ class ReservasSoloConInternetTest {
 
         assertEquals(
             "Sin conexión: no sabemos si se guardó. Revisa la reserva. " +
-                "Si ya dice «En curso», puede que su comanda no haya salido: confírmalo con quien la atiende.",
+                "Si ya dice «Llegó», puede que su comanda no haya salido: confírmalo con quien la atiende.",
             e.message,
         )
         coVerify(exactly = 1) { api.checkIn("r1", any()) }

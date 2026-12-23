@@ -8,6 +8,9 @@
   tienda en línea; al escanear uno dice «su categoría está desactivada» y no lo agrega. Lo que ya estaba en una venta o en una cuenta se
   queda y se cobra. En Artículos, «Eliminar» una categoría que todavía tiene productos ya no la apaga en silencio: dice que primero los
   muevas, como el panel. Artículos, inventario, combos, reservas, reembolsos y «Cambio» siguen igual. iOS: ficha en
+- **La llegada de una cita se llama igual que en el panel (ANDROID y WINDOWS, hz:c9c10e68:D1).** El botón «Check-in» ahora dice «Marcar llegada»,
+  el estado «En curso» dice «Llegó» y el aviso «¡Cliente registrado!» dice «Llegada registrada». El «Kiosco de check-in» de la pantalla del
+  cliente se llama «Kiosco de llegadas» (en Ajustes se sigue encontrando con «check-in»). Sólo cambian textos. iOS: ficha en
   `docs/proyectos/ios-por-hacer.md`.
 - **Pantalla de cocina sin internet: se quita la barra de abajo que tapaba botones (ANDROID y WINDOWS, hz:f9598584:D4).** La franja de arriba ya dice
   «Sin conexión»; los demás avisos siguen. En la caja el texto queda «Sin conexión: se usa lo último que se guardó en este aparato.». iOS: ficha en

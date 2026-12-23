@@ -48,8 +48,8 @@ class BotonesDeLaCitaPantallaTest {
 
     @get:Rule val rule = createComposeRule()
 
-    private val todas = listOf("Confirmar", "Check-in", "Completar", "No se presentó", "Reagendar", "Editar", "Cancelar")
-    private val pendiente = listOf("Confirmar", "Check-in", "No se presentó", "Reagendar", "Editar", "Cancelar")
+    private val todas = listOf("Confirmar", "Marcar llegada", "Completar", "No se presentó", "Reagendar", "Editar", "Cancelar")
+    private val pendiente = listOf("Confirmar", "Marcar llegada", "No se presentó", "Reagendar", "Editar", "Cancelar")
     private val confirmada = pendiente - "Confirmar"
     private val llego = listOf("Completar", "Editar")
 
@@ -161,14 +161,14 @@ class BotonesDeLaCitaPantallaTest {
     fun `mientras espera al servidor el que se toco dice Guardando y todos van en gris`() {
         pintar()
         estado.update { it.copy(pendingAction = ReservationAction.CHECK_IN) }
-        rule.onNodeWithText("Check-in").assertDoesNotExist()
-        (pendiente - "Check-in" + GUARDANDO).forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
+        rule.onNodeWithText("Marcar llegada").assertDoesNotExist()
+        (pendiente - "Marcar llegada" + GUARDANDO).forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
 
         conEstado(ReservationStatus.CHECKED_IN)
         (llego + GUARDANDO).forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
     }
 
-    /** «Check-in» queda donde estaba «Confirmar»: un segundo toque no debe caer en otro, tampoco si la respuesta se perdió y no hay palomita. */
+    /** «Marcar llegada» queda donde estaba «Confirmar»: un segundo toque no debe caer en otro, tampoco si la respuesta se perdió y no hay palomita. */
     @Test
     fun `al cambiar de lugar quedan un segundo en gris, con palomita o sin ella`() {
         rule.mainClock.autoAdvance = false
@@ -178,7 +178,7 @@ class BotonesDeLaCitaPantallaTest {
         assertEnGrisYLuegoNo(seVa = "Confirmar", quedan = confirmada)
 
         estado.update { it.copy(reservation = cita.copy(status = ReservationStatus.CHECKED_IN), justCompletedAction = ReservationAction.CHECK_IN) }
-        assertEnGrisYLuegoNo(seVa = "Check-in", quedan = llego)
+        assertEnGrisYLuegoNo(seVa = "Marcar llegada", quedan = llego)
     }
 
     /** «Guardando…» mide distinto que el botón que se tocó: al fallar, los demás regresan a su lugar aunque la cita siga igual. */
@@ -193,7 +193,7 @@ class BotonesDeLaCitaPantallaTest {
         assertEnGrisYLuegoNo(seVa = GUARDANDO, quedan = confirmada)
     }
 
-    /** El dedo se queda puesto en la orilla de «Guardando…» y se levanta cuando ahí ya está «Check-in», encendido. En una sola fila: se recorren. */
+    /** El dedo se queda puesto en la orilla de «Guardando…» y se levanta cuando ahí ya está «Marcar llegada», encendido. En una sola fila: se recorren. */
     @Test
     @Config(qualifiers = "w1280dp-h800dp-land-mdpi")
     fun `un dedo que se queda puesto no aprieta el boton que llego a su lugar`() {
@@ -205,8 +205,8 @@ class BotonesDeLaCitaPantallaTest {
         estado.update { it.copy(pendingAction = null, reservation = cita.copy(status = ReservationStatus.CONFIRMED)) }
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1_500)
-        rule.onNodeWithText("Check-in").assertIsEnabled()
-        assertTrue("el dedo ya no queda sobre «Check-in»", dedo in rule.onNodeWithText("Check-in").fetchSemanticsNode().boundsInRoot)
+        rule.onNodeWithText("Marcar llegada").assertIsEnabled()
+        assertTrue("el dedo ya no queda sobre «Marcar llegada»", dedo in rule.onNodeWithText("Marcar llegada").fetchSemanticsNode().boundsInRoot)
         rule.onRoot().performTouchInput { up() }
 
         rule.waitForIdle()
@@ -227,7 +227,7 @@ class BotonesDeLaCitaPantallaTest {
     @Test
     fun `cada boton hace lo suyo`() {
         pintar()
-        listOf("Confirmar", "Check-in", "No se presentó", "Reagendar", "Editar", "Cancelar").forEach { rule.onNodeWithText(it).performClick() }
+        listOf("Confirmar", "Marcar llegada", "No se presentó", "Reagendar", "Editar", "Cancelar").forEach { rule.onNodeWithText(it).performClick() }
         conEstado(ReservationStatus.CHECKED_IN)
         rule.waitForIdle()
         rule.mainClock.advanceTimeBy(1_500)
