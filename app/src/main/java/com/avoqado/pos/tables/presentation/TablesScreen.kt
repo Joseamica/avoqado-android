@@ -11,6 +11,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -735,6 +737,7 @@ private fun EmptyFloor() {
 
 // MARK: - Encabezado (teléfono y tablet sin plano): el de siempre
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun TablesHeader(
     selectionMode: Boolean,
@@ -755,15 +758,15 @@ internal fun TablesHeader(
         selectedCount == 1 -> "1 seleccionada"
         else -> "$selectedCount seleccionadas"
     }
-    Row(
+    // hz:9a3fa1e1:D4: en 360 dp el conteo va DEBAJO del título, no en su fila: con los botones al lado, al título no le quedaba ancho y
+    // «Mesas» salía una letra por renglón. Con la letra grande del aparato ni así caben: los botones bajan a la fila de abajo.
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = if (angosta) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
     ) {
-        // hz:9a3fa1e1:D4: en 360 dp el conteo va DEBAJO del título, no en su fila: con los botones al lado, al título no le quedaba ancho y
-        // «Mesas» salía una letra por renglón.
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f).align(Alignment.CenterVertically)) {
             Text(
                 text = if (selectionMode) "Seleccionar cuentas" else "Mesas",
                 style = if (angosta) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
@@ -772,25 +775,28 @@ internal fun TablesHeader(
             )
             if (angosta && conteo != null) Text(conteo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        if (!angosta) {
-            if (conteo != null) Text(
-                text = conteo,
-                style = if (selectionMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(modifier = Modifier.width(if (selectionMode) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.sm))
-        }
-        if (selectionMode) {
-            // Las acciones viven ABAJO (BulkActionBar): aquí sólo la salida.
-            TextButton(onClick = onListo) { Text("Listo") }
-        } else {
-            if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
-            TextButton(onClick = onAcciones) { Text("Acciones") }
-            if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+        Row(modifier = Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+            if (!angosta) {
+                if (conteo != null) Text(
+                    text = conteo,
+                    style = if (selectionMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(modifier = Modifier.width(if (selectionMode) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.sm))
+            }
+            if (selectionMode) {
+                // Las acciones viven ABAJO (BulkActionBar): aquí sólo la salida.
+                TextButton(onClick = onListo) { Text("Listo") }
             } else {
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Actualizar")
+                if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
+                TextButton(onClick = onAcciones) { Text("Acciones") }
+                if (isLoading) {
+                    // Mide lo mismo que el botón: si no, «Acciones» se movía bajo el dedo al actualizar.
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp) }
+                } else {
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Actualizar")
+                    }
                 }
             }
         }

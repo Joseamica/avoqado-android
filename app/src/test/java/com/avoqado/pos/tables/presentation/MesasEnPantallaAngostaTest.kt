@@ -92,12 +92,15 @@ class MesasEnPantallaAngostaTest {
         listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach { assertEquals(it, 1, renglonesDe(it)) }
     }
 
-    /** Auditoría r1 #6: con la letra grande del aparato, «Mesas» volvía a salir «Mesa/s». */
+    /** Auditoría r1 #6: con la letra grande del aparato, «Mesas» volvía a salir «Mesa/s»; en un renglón pero cortado, tampoco vale. */
     @Test
-    fun `con la letra grande del aparato el titulo y Pagar siguen en un renglon`() {
+    fun `con la letra grande del aparato el titulo se lee completo y los botones bajan`() {
         encabezado(seleccionando = false, letra = 1.3f)
-        listOf("Mesas", TEXTO_ABRIR_CUENTA, "Acciones").forEach { assertEquals(it, 1, renglonesDe(it)) }
-        assertTrue("«Mesas» sale cortado", !medidaDe("Mesas").hasVisualOverflow)
+        listOf("Mesas", "102/130 ocupadas", TEXTO_ABRIR_CUENTA, "Acciones").forEach {
+            assertEquals(it, 1, renglonesDe(it))
+            assertTrue("«$it» sale cortado", !medidaDe(it).hasVisualOverflow)
+        }
+        compose.onNodeWithContentDescription("Actualizar").assertIsDisplayed()
     }
 
     /** N86, 23-dic: «Quitar productos nue…», «Volver a imprimir co…» e «Importe personaliza…». */

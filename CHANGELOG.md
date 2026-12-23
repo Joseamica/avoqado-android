@@ -8,8 +8,8 @@
   `docs/proyectos/ios-por-hacer.md`.
 - **Mesas se lee completo en un aparato angosto (ANDROID, hz:9a3fa1e1:D4).** En un teléfono o una terminal (360 dp de ancho), «Mesas» salía
   una letra por renglón, las mesas iban de cuatro en cuatro con el número y el importe partidos, y «Pagar $65.00» ocupaba dos renglones.
-  Ahora, ahí, el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra, también con la letra grande del
-  aparato. Dentro de la mesa, «Productos», «Combos y paquetes» y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la
+  Ahora, ahí, el conteo va debajo del título, van tres por renglón y «Pagar» toma el espacio que sobra; con la letra grande del aparato,
+  «+ Abrir cuenta» y «Acciones» bajan a otro renglón para que «Mesas» no salga cortado. Dentro de la mesa, «Productos», «Combos y paquetes» y la lupa van en un renglón, y el tiempo se elige abajo del menú sin abrir la
   cuenta, siempre con el elegido a la vista; un toque en un hueco de la cuenta ya no llega al menú que está debajo; y en «Acciones» los botones
   largos («Volver a imprimir comanda») se leen completos, en dos renglones y del mismo alto que los demás. Las listas de «Dar de cortesía»,
   «Cortesía en la cuenta» y «Unir cuentas» se deslizan: el sexto motivo salía aplastado, sin su texto. En Android 9 y 10 se quita
