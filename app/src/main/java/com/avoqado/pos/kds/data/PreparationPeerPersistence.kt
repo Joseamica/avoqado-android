@@ -77,7 +77,8 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
      * hz:74e85c6b:D2 (Codex código r1 #1 y r2 #1): ¿[command] ya está en TODOS sus productos? [receive] también guarda el que espera a su producto
      * o a un avance anterior, y el que contradice al que quedó: ésos están recibidos, pero la cocina no ve lo que dicen. Está si aplicarlo otra
      * vez no cambia nada, o si el SERVIDOR ya lo sumó a lo confirmado; y si lo que se pinta llega hasta él: uno al que le rechazaron el anterior
-     * sigue guardado, pero no se ve (r3 #4).
+     * sigue guardado, pero no se ve (r3 #4). Sin confirmar también está si lo del SERVIDOR es justo lo que ese avance deja: esta pantalla lo leyó
+     * de él antes que por el WiFi (hz:fb02e3e1:D8). Si ya va más adelante no se sabe si es éste: hasta que venga confirmado.
      */
     suspend fun aplicado(command: PreparationPeerProgress): Boolean {
         val filas = database.cachedPayloadDao().preparationSnapshots(command.venueId, command.items.map { "preparation:${command.venueId}:${it.stableKey}" })
@@ -86,8 +87,11 @@ class PreparationPeerPersistence(private val database: AvoqadoDatabase) {
             val fila = filas["preparation:${command.venueId}:${item.stableKey}"] ?: return@all false
             runCatching {
                 val linea = json.decodeFromString<PreparationLocalLine>(fila.json)
+                val loDejoAsi = command.phase != "REJECTED" && linea.base.preparationRevision == item.expectedRevision + 1 &&
+                    linea.base.preparation == item.before.move(command.action, command.quantity, command.from, command.reason, command.intentId)
                 (command.phase == "REJECTED" || linea.hastaDondeEncadena().preparationRevision > item.expectedRevision) &&
-                    (command.phase == "ACKED" && linea.base.preparationRevision > item.expectedRevision || applyPreparationPeerProgress(linea, item, command) == linea)
+                    (loDejoAsi || command.phase == "ACKED" && linea.base.preparationRevision > item.expectedRevision ||
+                        applyPreparationPeerProgress(linea, item, command) == linea)
             }.getOrDefault(false)
         }
     }
