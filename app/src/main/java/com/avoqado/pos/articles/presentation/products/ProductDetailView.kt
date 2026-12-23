@@ -132,6 +132,12 @@ fun ProductDetailView(
 
     // MARK: - Save action
     fun onSave() {
+        // hz:8241b8ca:D7: «1.5» o «90 min» se mandaban como «sin duración» y borraban la que tenía; con 0 o negativa el SERVIDOR
+        // rechaza después toda cita del servicio. Vacío sigue siendo quitarla.
+        if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes.isNotBlank() && (durationMinutes.toIntOrNull() ?: 0) <= 0) {
+            saveError = "La duración no es válida: escribe los minutos en número entero, por ejemplo 90"
+            return
+        }
         val handle: (Boolean) -> Unit = { ok ->
             if (ok) onDismiss() else saveError = viewModel.errorMessage.value ?: "No se pudo guardar. Intenta de nuevo."
         }
@@ -180,6 +186,7 @@ fun ProductDetailView(
                 unit = if (trackInventory) unit.name else null,
                 durationMinutes = durationMinutes.toIntOrNull(),
                 abiertaSinConexion = abiertaSinConexion,
+                abiertaCon = product,
                 onResult = handle,
             )
         }

@@ -263,6 +263,8 @@ class PaymentSyncService @Inject constructor(
             // Varias cajas (hz:de3ca3e4:D1): la caja del APARATO con la que empezó el cobro, guardada en la fila antes de la red. Una
             // fila de antes de v26 no la tiene y sube sin el campo (el SERVIDOR la da por la principal, como hoy).
             payment.cajaDelCobro?.takeIf { it.isNotBlank() }?.let { put("cajaDelCobro", it) }
+            // hz:e37ffebf:D4: las estrellas del cliente, guardadas en la fila antes de la red. Sin ellas, el cuerpo es el de antes.
+            OrderRepository.calificacionParaElServidor(payment.rating)?.let { put("reviewRating", it) }
             // D1 «fotocopia del ticket»: la copia del papel de esta parte, sólo en `/pay` (el contrato no la lleva a `/fast`). Una
             // columna ilegible no viaja: es texto del ticket y nunca puede frenar el cobro. Sin copia, el cuerpo es el de hoy.
             if (esCobroDeOrden) {
