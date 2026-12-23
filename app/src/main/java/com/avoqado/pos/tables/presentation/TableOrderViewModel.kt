@@ -1315,6 +1315,8 @@ class TableOrderViewModel @Inject constructor(
                     tableSession.rondasYaLeidas += confirmadasAlPedir.filter { it in draftRounds }
                     // Ya se leyó: «no se puede leer la cuenta» dejó de ser cierto (Codex r2 #3).
                     if (_blockedNotice.value?.startsWith(CUENTA_SIN_LEER) == true) invalidateBlockedNotice()
+                    // hz:14c40593:D4: otra tablet la deshizo o la juntó: vacía y en $0.00, la pantalla dice por qué y a dónde ir.
+                    if (detail.juntadaCon != null) showBlockedReason(com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA)
                     reconcileDraftRounds(detail, confirmadasAlPedir)
                     separandose?.let { soltarSeparados(vId, detail.id, it) }
                     // Toda acción del panel incrementa Order.version en el server;
@@ -1472,10 +1474,13 @@ class TableOrderViewModel @Inject constructor(
         showMessage("Configura los tiempos de esta sucursal en el dashboard, en Configuración › Tiempos de servicio.")
     }
 
-    /** B3 (visto 1): la cuenta de esta pantalla ya se cerró (su cobro subió y se liberó): no acepta productos y lo dice. */
+    /** B3 (visto 1): la cuenta de esta pantalla ya se cerró (su cobro subió y se liberó) o se juntó con otra: no acepta productos y lo dice. */
     private fun cuentaCerrada(): Boolean {
-        if (tableSession.current() != null) return false
-        showBlockedReason(CUENTA_CERRADA)
+        showBlockedReason(when {
+            tableSession.current() == null -> CUENTA_CERRADA
+            _check.value?.juntadaCon != null -> com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA
+            else -> return false
+        })
         return true
     }
 

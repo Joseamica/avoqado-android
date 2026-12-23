@@ -185,6 +185,46 @@ class DeshacerSeparacionTest : ConTabletaDePrueba() {
         assertNull(pantalla.noSePuedeDeshacer.value)
     }
 
+    // MARK: - La tenía abierta (o en un plano viejo) y otra tablet la deshizo o la juntó
+
+    /** Lo que contesta el SERVIDOR de una cuenta cancelada: sin productos, en $0.00 y, si se juntó, con cuál. */
+    private fun canceladaEnElServidor(juntadaCon: CuentaDeOrigen?) {
+        tablet.cuentas["o2"] = mesa4(total = 0.0, version = 2).copy(id = "o2", orderNumber = "1002", status = "CANCELLED", items = emptyList(), juntadaCon = juntadaCon)
+    }
+
+    private fun TestScope.releer(pantalla: TableOrderViewModel) {
+        pantalla.loadCheck()
+        esperarHasta("releerla") { pantalla.check.value?.status == "CANCELLED" && !pantalla.isLoadingCheck.value }
+    }
+
+    @Test fun `la que otra tablet ya juntó lo dice al leerla, no recibe productos y no borra lo que no se había enviado`() = runTest {
+        val juntada = com.avoqado.pos.payment.domain.CancelacionDeCobro.CUENTA_JUNTADA
+        val pantalla = leidaDelServidor()
+        pantalla.addCustomAmount("Café", 3_000)
+        canceladaEnElServidor(CuentaDeOrigen("o1", "1001"))
+        releer(pantalla)
+        assertEquals(juntada, pantalla.blockedNotice.value)
+        assertEquals("nadie la cambia sola de cuenta", "o2", tablet.sesion.current()?.orderId)
+
+        pantalla.addCustomAmount("Pan", 1_000)
+        assertEquals("el Café sigue y el Pan no entra", 1, pantalla.pendingCount)
+        assertEquals("el aviso no se va con el toque", juntada, pantalla.blockedNotice.value)
+
+        ver(pantalla, "o1")
+        assertNull("en otra cuenta ya no es cierto", pantalla.blockedNotice.value)
+        ver(pantalla, "o2") // el plano viejo la sigue enseñando
+        assertEquals(juntada, pantalla.blockedNotice.value)
+    }
+
+    @Test fun `una cancelada que no se juntó con otra sigue como siempre`() = runTest {
+        val pantalla = leidaDelServidor()
+        canceladaEnElServidor(juntadaCon = null)
+        releer(pantalla)
+        assertNull(pantalla.blockedNotice.value)
+        pantalla.addCustomAmount("Pan", 1_000)
+        assertEquals(1, pantalla.pendingCount)
+    }
+
     @Test fun `los otros rechazos se leen tal cual y el botón se quita`() = runTest {
         for ((codigo, mensaje) in listOf("SEPARACION_YA_DESHECHA" to "Esta separación ya se deshizo.",
             "SEPARACION_NO_ES_ESTA_PAREJA" to "Estas dos cuentas no salieron de la misma separación.")) {
