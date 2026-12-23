@@ -148,7 +148,8 @@ internal fun SigueElCobro(viewModel: TableOrderViewModel, abrirElCobro: () -> Un
     cobro.avisoSinLiberar?.let { aviso ->
         fun seguir(decidido: AvisoSinLiberar?) {
             if (decidido == null) return
-            if (decidido.paraDividir) partesIguales() else abrirElCobro()
+            // Con la ventana abierta pudo cambiar la persona: se vuelve a revisar si esta mesa se puede cobrar.
+            if (decidido.paraDividir) partesIguales() else cobrarLaMesa(viewModel, abrirElCobro)
         }
         AvisoSinLiberarDialog(aviso,
             onCerrar = { cobro.avisoSinLiberar = null },
@@ -552,9 +553,9 @@ fun TableOrderScreen(
             cobroDeLaMesa.abrir()
         }
         // El motivo lo pone `preparePagar()`, que es quien SABE por qué no se
-        // puede: sin cargos, ya pagada, o cuenta ajena. Antes se ponía aquí un
-        // texto fijo ("no tiene cargos") que era falso en la mayoría de los
-        // casos. Sigue siendo un aviso PERSISTENTE y no un Toast: en la Sunmi
+        // puede: sin cargos o ya pagada. La mesa de otro mesero se decide
+        // antes, en `cobrarLaMesa`. Antes se ponía aquí un texto fijo ("no
+        // tiene cargos") que era falso en la mayoría de los casos. Sigue siendo un aviso PERSISTENTE y no un Toast: en la Sunmi
         // los Toast quedan detrás de la pantalla del cliente y el toque parecía
         // no hacer nada.
     }

@@ -44,6 +44,7 @@ import com.avoqado.pos.tables.data.TableServiceRepository.TableOwnership
 import com.avoqado.pos.tables.data.TableSession
 import com.avoqado.pos.tables.data.TableWaiter
 import com.avoqado.pos.tables.domain.TextosDeMesaConPin
+import com.avoqado.pos.tables.presentation.CUENTA_CERRADA
 import com.avoqado.pos.tables.presentation.SigueElCobro
 import com.avoqado.pos.tables.presentation.TableOrderViewModel
 import com.avoqado.pos.tables.presentation.cobrarLaMesa
@@ -261,6 +262,15 @@ class CobrarMesaAjenaConPinTest {
         assertEquals(0, entradas)
     }
 
+    /** Otra caja la cobró y la cerró con la cuenta en pantalla: el toque no se pierde callado. */
+    @Test fun `la cuenta ya se cerró - lo dice, sin teclado`() = conLaCuenta {
+        mesa.sesion.clear()
+        vm.autorizarCobroAjeno()
+        advanceUntilIdle()
+        assertEquals(CUENTA_CERRADA, vm.blockedNotice.value)
+        assertEquals(0, mesa.teclados.size)
+    }
+
     @Test fun `doble toque - un teclado`() = conLaCuenta {
         val gerente = CompletableDeferred<Boolean>()
         mesa.gerente = { gerente.await() }
@@ -391,6 +401,20 @@ class CobrarMesaAjenaConPinEnPantallaTest {
         rule.waitUntil { entro.isNotEmpty() }
         assertEquals(listOf("pantalla 1"), entro)
         assertEquals(1, mesa.teclados.size)
+    }
+
+    @Test fun `con la ventana de lo retenido abierta entra otra persona - «Cobrar sin liberar» pide otro PIN y no abre el cobro`() {
+        mesa.conUnPostreRetenido()
+        abrir()
+        toca("Cobrar")
+        mesa.sello++
+        val gerente = CompletableDeferred<Boolean>()
+        mesa.gerente = { gerente.await() }
+        toca("Cobrar sin liberar")
+        assertEquals("el teclado, no el cobro", 2 to emptyList<String>(), mesa.teclados.size to entro.toList())
+        rule.runOnIdle { gerente.complete(true) }
+        rule.waitForIdle()
+        assertEquals("con el PIN entra, sin repetir la ventana", listOf("pantalla 1"), entro)
     }
 
     @Test fun `girar con el teclado abierto y poner el PIN - entra a cobrar una vez, desde la pantalla nueva`() {

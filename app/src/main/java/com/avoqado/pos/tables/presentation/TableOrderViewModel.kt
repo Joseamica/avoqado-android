@@ -430,7 +430,7 @@ class TableOrderViewModel @Inject constructor(
     fun autorizarCobroAjeno() {
         // Lo que devolvió el SERVIDOR: su id (el de la sesión puede ser el local) y lo que falta por cobrar (sin lo que está sin mandar).
         val cuenta = _check.value ?: return
-        val mesa = tableSession.current() ?: return
+        val mesa = tableSession.current() ?: run { showBlockedReason(CUENTA_CERRADA); return }
         if (pidiendoCobroAjeno?.isActive == true) return
         val dueno = cuenta.waiter?.name ?: "otro mesero"
         if (!pin.prendido()) { showError("Mesa de $dueno — pídele que la cobre él"); return }

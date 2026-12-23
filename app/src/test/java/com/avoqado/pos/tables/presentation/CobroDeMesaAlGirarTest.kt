@@ -215,6 +215,17 @@ class CobroDeMesaAlGirarTest {
             codigo.contains("fun cerrarCobro() { if (!pantallaViva.get()) return viewModel.cerrarCobroDeMesa()"))
     }
 
+    /** Permisos 4e-5 (hz:1c2e2347:D7): las pruebas de `SigueElCobro` y `cobrarLaMesa` usan su propia pantalla; aquí, que la de verdad los llame. */
+    @Test
+    fun `los dos botones de cobrar pasan por la mesa ajena y la pantalla sigue el cobro en un solo lugar`() {
+        val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
+        assertTrue("«Cobrar» se salta el PIN de la mesa de otro mesero",
+            codigo.contains("fun firePagar() = cobrarLaMesa(viewModel) { abrirElCobro() }"))
+        assertEquals("teléfono y tableta", 2, Regex.fromLiteral("onPagar = { firePagar() }").findAll(codigo).count())
+        assertEquals("sin ella el PIN no abre el cobro; dos lo abrirían dos veces", 1,
+            Regex("""(?<!fun )SigueElCobro\(""").findAll(codigo).count())
+    }
+
     private companion object {
         const val PANTALLA = "app/src/main/java/com/avoqado/pos/tables/presentation/TableOrderScreen.kt"
         const val FLUJO = "app/src/main/java/com/avoqado/pos/payment/presentation/PaymentFlowScreen.kt"
