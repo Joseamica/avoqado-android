@@ -33,4 +33,21 @@ class CargoPorServicioEnPedidosTest {
             onNodeWithText("$210.00").assertExists()
         }
     }
+
+    // Auditoría r1 #1: al cobrar, el SERVIDOR mete la propina en el total; un pedido de plataforma la trae aparte.
+    @Test fun `la propina que va dentro del Total sale antes del Total, y la que va aparte no`() = runComposeUiTest {
+        val order = mutableStateOf(orden(""","serviceChargeAmount":21,"tipAmount":30,"total":261"""))
+        setContent { AvoqadoTheme(darkTheme = false) { OrderTotalsSection(order.value) } }
+        onNodeWithText("$30.00").assertExists()
+        val (cargo, propina, total) = listOf("Cargo por servicio", "Propina", "Total").map { onNodeWithText(it).getUnclippedBoundsInRoot() }
+        assertTrue(cargo.bottom <= propina.top && propina.bottom <= total.top)
+        order.value = orden(""","tipAmount":30.1,"total":240.1""") // sin cargo también sale, y los centavos no la esconden
+        waitForIdle()
+        onNodeWithText("$30.10").assertExists()
+        for (aparte in listOf(""","tipAmount":30,"total":210""", ""","total":210""")) {
+            order.value = orden(aparte)
+            waitForIdle()
+            onNodeWithText("Propina").assertDoesNotExist()
+        }
+    }
 }
