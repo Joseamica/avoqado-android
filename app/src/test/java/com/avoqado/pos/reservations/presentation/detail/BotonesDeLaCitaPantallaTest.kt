@@ -165,22 +165,28 @@ class BotonesDeLaCitaPantallaTest {
         (llego + GUARDANDO).forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
     }
 
-    /** Al terminar los botones cambian de lugar («Check-in» queda donde estaba «Confirmar»): un segundo toque no debe caer en otro. */
+    /** «Check-in» queda donde estaba «Confirmar»: un segundo toque no debe caer en otro, tampoco si la respuesta se perdió y no hay palomita. */
     @Test
-    fun `con la palomita encima todos siguen en gris`() {
+    fun `al cambiar de lugar quedan un segundo en gris, con palomita o sin ella`() {
         rule.mainClock.autoAdvance = false
         pintar()
 
-        estado.update { it.copy(reservation = cita.copy(status = ReservationStatus.CONFIRMED), justCompletedAction = ReservationAction.CONFIRM) }
-        repeat(10) {
-            rule.mainClock.advanceTimeByFrame()
-            val yaCambio = rule.onAllNodesWithText("Confirmar").fetchSemanticsNodes().isEmpty()
-            if (yaCambio) confirmada.forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
-        }
-        assertSoloSalen(confirmada)
+        estado.update { it.copy(reservation = cita.copy(status = ReservationStatus.CONFIRMED), error = "Sin conexión: no sabemos si se guardó.") }
+        assertEnGrisYLuegoNo(seVa = "Confirmar", quedan = confirmada)
 
+        estado.update { it.copy(reservation = cita.copy(status = ReservationStatus.CHECKED_IN), justCompletedAction = ReservationAction.CHECK_IN) }
+        assertEnGrisYLuegoNo(seVa = "Check-in", quedan = llego)
+    }
+
+    private fun assertEnGrisYLuegoNo(seVa: String, quedan: List<String>) {
+        repeat(50) { // 0.8 s, cuadro por cuadro
+            rule.mainClock.advanceTimeByFrame()
+            val yaCambio = rule.onAllNodesWithText(seVa).fetchSemanticsNodes().isEmpty()
+            if (yaCambio) quedan.forEach { rule.onNodeWithText(it).assertIsNotEnabled() }
+        }
+        assertSoloSalen(quedan)
         rule.mainClock.advanceTimeBy(5_000)
-        confirmada.forEach { rule.onNodeWithText(it).assertIsEnabled() }
+        quedan.forEach { rule.onNodeWithText(it).assertIsEnabled() }
     }
 
     @Test
@@ -188,6 +194,8 @@ class BotonesDeLaCitaPantallaTest {
         pintar()
         listOf("Confirmar", "Check-in", "No se presentó", "Reagendar", "Editar", "Cancelar").forEach { rule.onNodeWithText(it).performClick() }
         conEstado(ReservationStatus.CHECKED_IN)
+        rule.waitForIdle()
+        rule.mainClock.advanceTimeBy(1_500)
         rule.onNodeWithText("Completar").performClick()
 
         listOf(ReservationAction.CONFIRM, ReservationAction.CHECK_IN, ReservationAction.NO_SHOW, ReservationAction.COMPLETE)

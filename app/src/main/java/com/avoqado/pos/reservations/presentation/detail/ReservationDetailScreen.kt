@@ -28,6 +28,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -63,6 +64,7 @@ import com.avoqado.pos.reservations.presentation.undo.SiLlegoButton
 import com.avoqado.pos.reservations.presentation.undo.UndoNoShowOverlays
 import com.avoqado.pos.reservations.presentation.components.ReservationStatusBadge
 import com.avoqado.pos.tables.domain.etiquetaDeMesa
+import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -125,9 +127,6 @@ fun ReservationDetailScreen(
             state.reservation?.let {
                 ActionBar(
                     state = state,
-                    // D6 · A: mientras espera al SERVIDOR, todos en gris. Y también con la palomita encima: al terminar los botones cambian de
-                    // lugar y un segundo toque no debe caer en otro.
-                    enabled = state.pendingAction == null && state.justCompletedAction == null && successLabel == null,
                     onConfirm = { viewModel.runAction(ReservationAction.CONFIRM) },
                     onCheckIn = { viewModel.runAction(ReservationAction.CHECK_IN) },
                     onComplete = { viewModel.runAction(ReservationAction.COMPLETE) },
@@ -300,7 +299,6 @@ internal fun faltaCobrar(cuenta: CuentaSinCobrar) = "Falta cobrar ${formatMoneyF
 @Composable
 private fun ActionBar(
     state: ReservationDetailUiState,
-    enabled: Boolean,
     onConfirm: () -> Unit,
     onCheckIn: () -> Unit,
     onComplete: () -> Unit,
@@ -318,6 +316,14 @@ private fun ActionBar(
         Triple(ReservationAction.UPDATE, "Editar", onEdit),
         Triple(ReservationAction.CANCEL, "Cancelar", onCancel),
     ).filter { (accion) -> state.isAllowed(accion) || accion == state.pendingAction } // el tocado se queda, aunque otro aparato mueva la cita
+    // Si cambia la cita, los botones cambian de lugar: un segundo en gris, para que un segundo toque no caiga en otro.
+    val visibles = acciones.map { it.first }
+    var asentados by remember { mutableStateOf(visibles) }
+    LaunchedEffect(visibles) {
+        delay(1_000)
+        asentados = visibles
+    }
+    val libre = state.pendingAction == null && visibles == asentados // D6 · A: también en gris mientras espera al SERVIDOR
     if (acciones.isEmpty()) return
     Surface(tonalElevation = 4.dp) {
         FlowRow(
@@ -325,16 +331,18 @@ private fun ActionBar(
             horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm, Alignment.CenterHorizontally),
         ) {
             acciones.forEach { (accion, texto, alTocar) ->
-                Button(
-                    onClick = alTocar,
-                    enabled = enabled,
-                    colors = if (accion == ReservationAction.CANCEL) {
-                        ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    } else {
-                        ButtonDefaults.buttonColors()
-                    },
-                    shape = RoundedCornerShape(50),
-                ) { Text(if (accion == state.pendingAction) GUARDANDO else texto) }
+                key(accion) {
+                    Button(
+                        onClick = alTocar,
+                        enabled = libre,
+                        colors = if (accion == ReservationAction.CANCEL) {
+                            ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        } else {
+                            ButtonDefaults.buttonColors()
+                        },
+                        shape = RoundedCornerShape(50),
+                    ) { Text(if (accion == state.pendingAction) GUARDANDO else texto) }
+                }
             }
         }
     }
