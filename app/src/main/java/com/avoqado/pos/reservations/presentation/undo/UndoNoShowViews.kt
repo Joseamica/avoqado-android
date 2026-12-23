@@ -26,7 +26,8 @@ import com.avoqado.pos.designsystem.theme.Warning
 import com.avoqado.pos.reservations.domain.UndoNoShowTexts
 
 /**
- * El botón «Sí llegó». Sin red queda en gris y dice por qué (nunca en rojo: sin red es un estado, no un error).
+ * El botón «Sí llegó» (o [texto]: «Deshacer llegada»). Sin red queda en gris y dice por qué (nunca en rojo: sin red es un estado, no
+ * un error).
  */
 @Composable
 fun SiLlegoButton(
@@ -34,16 +35,20 @@ fun SiLlegoButton(
     busy: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    texto: String = UndoNoShowTexts.BUTTON,
+    ocupado: String = "…",
+    sinRed: String = UndoNoShowTexts.OFFLINE,
+    enabled: Boolean = true,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.xs)) {
         OutlinedButton(
             onClick = onClick,
-            enabled = online && !busy,
+            enabled = enabled && online && !busy,
             shape = RoundedCornerShape(50),
             modifier = Modifier.heightIn(min = 48.dp),
-        ) { Text(if (busy) "…" else "↩︎ ${UndoNoShowTexts.BUTTON}", fontWeight = FontWeight.SemiBold) }
+        ) { Text(if (busy) ocupado else "↩︎ $texto", fontWeight = FontWeight.SemiBold) }
         if (!online) {
-            Text(UndoNoShowTexts.OFFLINE, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(sinRed, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

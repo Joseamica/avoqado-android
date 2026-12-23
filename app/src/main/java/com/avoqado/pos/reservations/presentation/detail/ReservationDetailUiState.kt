@@ -19,6 +19,8 @@ data class ReservationDetailUiState(
      */
     val errorSinRed: Boolean = false,
     val justCompletedAction: ReservationAction? = null,
+    /** Con [justCompletedAction]: el folio de la cuenta que se canceló al deshacer la llegada (la relectura de la reserva ya no lo trae). */
+    val cuentaCancelada: String? = null,
     /** D4: «Marcar resuelto» del pendiente en camino (un solo POST). */
     val resolvingPending: Boolean = false,
     /** Palomita que no sale de un [ReservationAction] («Pendiente resuelto»). */
@@ -29,6 +31,10 @@ data class ReservationDetailUiState(
 
     /** D4: «Sí llegó» sólo sobre un «No se presentó» y con permiso de editar reservaciones. */
     val canUndoNoShow: Boolean get() = reservation?.status == ReservationStatus.NO_SHOW && capability.canUpdate
+
+    /** Sin botón donde el SERVIDOR siempre diría que no: la llegada que corrigió un «No se presentó» y la visita de un pase. */
+    val canUndoCheckIn: Boolean
+        get() = isAllowed(ReservationAction.UNDO_CHECK_IN) && reservation?.noShowCorrection == null && reservation?.checkInMethod != "PASS"
 
     /** La franja ámbar: lo que la corrección dejó pendiente y nadie ha marcado resuelto. */
     val openPendingTexts: List<String>

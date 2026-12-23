@@ -8,10 +8,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
@@ -67,5 +69,19 @@ fun PrimaryButton(
                 TeclaDeAtajo(tecla, Modifier.padding(start = AvoqadoTheme.spacing.sm), color = content.copy(alpha = 0.8f))
             }
         }
+    }
+}
+
+/** La acción que acompaña a la principal: del mismo alto y con la misma letra que [PrimaryButton], sólo con contorno. */
+@Composable
+fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    OutlinedButton(
+        onClick = onClick,
+        enabled = enabled,
+        modifier = modifier.heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
+        shape = RoundedCornerShape(50),
+        contentPadding = PaddingValues(horizontal = AvoqadoTheme.spacing.lg),
+    ) {
+        Text(text = text, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
     }
 }

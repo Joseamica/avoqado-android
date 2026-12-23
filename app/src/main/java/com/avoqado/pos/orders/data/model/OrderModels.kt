@@ -250,6 +250,8 @@ data class OrderDetail(
     val esCuentaDeTarjetas: Boolean = false,
     /** hz:d97109a2:D2: el anticipo de una reserva pagado en línea (centavos), que el SERVIDOR manda aparte de `payments`. */
     val pagadoEnLineaCents: Int? = null,
+    /** hz:nube0000:na59c6c6: es la cuenta que nació al llegar una cita, y sigue abierta. null = SERVIDOR anterior. */
+    val aceptaProductos: Boolean? = null,
     val esDeMesa: Boolean? = null,
     val cobrosConSaldo: Int? = null,
     val orderNumber: String = "",
