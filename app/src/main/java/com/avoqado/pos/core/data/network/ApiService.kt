@@ -13,6 +13,7 @@ import retrofit2.http.Body
 import retrofit2.http.GET
 import retrofit2.http.HTTP
 import retrofit2.http.Headers
+import retrofit2.http.PATCH
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -218,6 +219,17 @@ interface ApiService {
         @Path("sessionId") sessionId: String,
         @Path("ticketId") ticketId: String,
         @Body request: com.avoqado.pos.areatickets.data.IdempotentRequest,
+    ): com.avoqado.pos.areatickets.data.AreaTicketEnvelope<com.avoqado.pos.areatickets.data.CheckoutData>
+
+    /** hz:310453f8:D2: deja N piezas en un renglón del vale (0 = quitarlo) sin llevarse el vale completo. */
+    @Headers("X-Avoqado-Local-Error: 1")
+    @PATCH("mobile/venues/{venueId}/area-ticket-checkouts/{sessionId}/tickets/{ticketId}/lines/{lineId}")
+    suspend fun setAreaTicketLineQuantity(
+        @Path("venueId") venueId: String,
+        @Path("sessionId") sessionId: String,
+        @Path("ticketId") ticketId: String,
+        @Path("lineId") lineId: String,
+        @Body request: com.avoqado.pos.areatickets.data.PiezasDelRenglonRequest,
     ): com.avoqado.pos.areatickets.data.AreaTicketEnvelope<com.avoqado.pos.areatickets.data.CheckoutData>
 
     @Headers("X-Avoqado-Local-Error: 1")

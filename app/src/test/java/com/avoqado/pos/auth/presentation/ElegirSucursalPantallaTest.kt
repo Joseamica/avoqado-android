@@ -130,6 +130,8 @@ class ElegirSucursalPantallaTest {
                 onQuitarDescuentoDelCliente = {},
                 onAccionDescuentoDelCliente = {},
                 premioPorVer = null,
+                deshacerVales = null,
+                onDeshacerVales = {},
             )
         }
         rule.onNodeWithText("Vendiendo: Ana").assertIsDisplayed()

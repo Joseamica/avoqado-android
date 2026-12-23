@@ -204,6 +204,9 @@ fun CreateClassSessionScreen(
         AvoqadoModalBottomSheet(
             conXPropia = true,
             onDismissRequest = { showCreateProduct = false },
+            // Que Material no cierre la hoja con «Atrás» por su cuenta: mientras guarda, `CreateProductView` no deja salir (hz:310453f8:D5).
+            // En WINDOWS no hay «Atrás» y su Esc se queda como estaba.
+            alAtras = if (com.avoqado.pos.designsystem.components.LocalEsEscritorio.current) null else ({ showCreateProduct = false }),
             sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
         ) {
             CreateProductView(

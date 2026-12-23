@@ -103,6 +103,9 @@ fun CartPanelView(
     /** D39 (atajo): «Usar puntos» en el menú ⋯; null = no se ofrece (sin lealtad en el plan). */
     onUsarPuntos: (() -> Unit)? = null,
     onRemoveItem: (String) -> Unit = {},
+    /** hz:310453f8:D2: «Quitaste Jamón · Deshacer»; null = nada que deshacer. SIN default, por la misma lección que [onSplitPayment]. */
+    deshacerVales: DeshacerVales?,
+    onDeshacerVales: () -> Unit,
     /**
      * Abre los descuentos de la CUENTA COMPLETA desde el carrito — el
      * equivalente del "Review sale → Add discount" de Square (founder,
@@ -242,6 +245,7 @@ fun CartPanelView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
+                deshacerVales?.let { FranjaDeshacerVales(it.texto, onDeshacerVales) }
             } else {
                 // Scrollable cart items
                 Column(
@@ -360,7 +364,10 @@ fun CartPanelView(
                                     // Una línea de promoción no se edita suelta
                                     // (cantidad, cortesía y precio los decide el
                                     // combo). Se quita completa, deslizando.
-                                    onClick = { if (!item.locked && !item.isPromotionLine) onItemTap(item) },
+                                    // La de un vale (candado) abre su propia ventana.
+                                    onClick = {
+                                        if ((!item.locked || item.areaTicketId != null) && !item.isPromotionLine) onItemTap(item)
+                                    },
                                     onDelete = { onRemoveItem(item.id) },
                                     useDenseTabletLayout = useDenseTabletLayout,
                                 )
@@ -476,6 +483,7 @@ fun CartPanelView(
                 }
 
                 // Bottom action buttons
+                deshacerVales?.let { FranjaDeshacerVales(it.texto, onDeshacerVales) }
                 HorizontalDivider()
 
                 Row(

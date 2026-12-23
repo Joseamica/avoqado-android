@@ -2,8 +2,10 @@ package com.avoqado.pos.payment
 
 import com.avoqado.pos.payment.data.comoEstadoDeLaCuenta
 import com.avoqado.pos.payment.data.model.PaymentItem
+import com.avoqado.pos.payment.domain.AjusteDeLaCuenta
 import com.avoqado.pos.payment.domain.PagoDeLaCuenta
 import com.avoqado.pos.payment.domain.RepartoDeParte
+import com.avoqado.pos.payment.domain.ajustesDeLaCuenta
 import com.avoqado.pos.payment.domain.repartirParte
 import com.avoqado.pos.tables.data.OrderDetail
 import com.avoqado.pos.tables.data.OrderDetailResponse
@@ -116,6 +118,62 @@ class PagoMixtoTest {
     @Test fun `P1 sin saldo confirmado no se adivina aunque venga el total de la orden`() {
         assertNull(OrderDetail(id = "orden-1", paymentStatus = "PENDING", total = 100.0).comoEstadoDeLaCuenta())
     }
+
+    // hz:c17d3715:D2: productos por $250 y «Consumo $210.00», sin decir de dónde salían los $40.
+    @Test fun `P1 la cuenta dice el descuento que baja los productos al consumo`() {
+        val cuenta = requireNotNull(cuentaConDescuento(""""discountAmount":40""", consumoCents = 21_000).comoEstadoDeLaCuenta())
+        assertEquals(25_000, cuenta.renglones.sumOf { it.lineTotal })
+        assertEquals(listOf(AjusteDeLaCuenta("Descuentos", -4_000)), cuenta.ajustes)
+        assertEquals(21_000, cuenta.baseDeLaCuentaCents)
+    }
+
+    @Test fun `P1 dos descuentos salen en un renglon, como en la cuenta de la mesa`() {
+        val dos = """"discountAmount":65,"discounts":[{"id":"a","name":"Diez","amount":25},{"id":"b","name":"Fijo","amount":40}]"""
+        assertEquals(listOf(AjusteDeLaCuenta("Descuentos", -6_500)), cuentaConDescuento(dos, 18_500).comoEstadoDeLaCuenta()?.ajustes)
+    }
+
+    @Test fun `P1 el cargo por servicio y el IVA aparte suman`() {
+        val todo = """"discountAmount":40,"serviceChargeAmount":21,"addedTaxAmount":16"""
+        assertEquals(
+            listOf(
+                AjusteDeLaCuenta("Descuentos", -4_000),
+                AjusteDeLaCuenta("Cobros por servicio", 2_100),
+                AjusteDeLaCuenta("IVA agregado", 1_600),
+            ),
+            cuentaConDescuento(todo, 24_700).comoEstadoDeLaCuenta()?.ajustes,
+        )
+    }
+
+    @Test fun `P1 un abono con propina no cambia el renglon del descuento`() {
+        val conAbono = cuentaConDescuento(""""discountAmount":40""", 21_000)
+            .copy(preBillBalance = PreBillBalance(orderTotalCents = 22_000, totalPaidCents = 11_000, remainingBalanceCents = 11_000, tipAmountCents = 1_000))
+        assertEquals(listOf(AjusteDeLaCuenta("Descuentos", -4_000)), conAbono.comoEstadoDeLaCuenta()?.ajustes)
+    }
+
+    @Test fun `P1 sin descuento ni cargo no sale ningun renglon`() {
+        assertEquals(emptyList<AjusteDeLaCuenta>(), cuentaConDescuento(""""discountAmount":0""", 25_000).comoEstadoDeLaCuenta()?.ajustes)
+    }
+
+    @Test fun `P1 si los renglones no cuadran con el consumo no se ensena ninguno`() {
+        // El descuento es mayor que los productos (el consumo se queda en 0), o falta algo que explique la diferencia.
+        assertEquals(emptyList<AjusteDeLaCuenta>(), ajustesDeLaCuenta(25_000, 30_000, 0, 0, consumoCents = 0))
+        assertEquals(emptyList<AjusteDeLaCuenta>(), ajustesDeLaCuenta(25_000, 4_000, 0, 0, consumoCents = 20_999))
+        assertEquals(emptyList<AjusteDeLaCuenta>(), ajustesDeLaCuenta(25_000, 0, 0, 0, consumoCents = 21_000))
+        // Un importe con el signo al revés no se disfraza de otra cosa.
+        assertEquals(emptyList<AjusteDeLaCuenta>(), ajustesDeLaCuenta(25_000, -4_000, 0, 0, consumoCents = 29_000))
+    }
+
+    /** $40 + $120 + $90 = $250 (el último, por kilo), más un producto de cortesía, que el SERVIDOR ya manda en $0. */
+    private fun cuentaConDescuento(ajustes: String, consumoCents: Int): OrderDetail = leerDetalle(
+        """{"order":{"id":"orden-1","status":"PENDING","paymentStatus":"PENDING",$ajustes,
+            "preBillBalance":{"orderTotalCents":$consumoCents,"totalPaidCents":0,"remainingBalanceCents":$consumoCents},
+            "items":[
+                {"id":"agua","productName":"Agua","quantity":1,"unitPrice":40,"total":40},
+                {"id":"tacos","productName":"Tacos","quantity":1,"unitPrice":120,"total":120},
+                {"id":"queso","productName":"Queso","quantity":1,"unitPrice":180,"total":90,"weightQuantity":0.5},
+                {"id":"pan","productName":"Pan","quantity":1,"unitPrice":30,"total":0,"isCortesia":true}
+            ]}}""",
+    )
 
     private fun leerDetalle(json: String): OrderDetail = requireNotNull(
         Json { ignoreUnknownKeys = true }.decodeFromString(OrderDetailResponse.serializer(), json).order,

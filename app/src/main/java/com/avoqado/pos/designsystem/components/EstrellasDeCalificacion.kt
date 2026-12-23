@@ -9,8 +9,9 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -63,6 +64,7 @@ fun textoDeLaCalificacion(estrellas: Int): String = when (estrellas) {
 /**
  * Las 5 estrellas de la calificación. [seleccion] es cuántas van pintadas; mientras el dedo aprieta una, se pintan hasta esa
  * (en la 2.ª pantalla el toque ya manda la calificación, así el cliente ve qué eligió). La que se pinta da un brinquito.
+ * [tamano] es el tope: si las 5 no caben a lo ancho, se encogen parejo (hz:e37ffebf:D2: en 360 dp la quinta no se veía).
  */
 @Composable
 fun EstrellasDeCalificacion(
@@ -91,7 +93,9 @@ fun EstrellasDeCalificacion(
                 contentDescription = "$n estrellas",
                 tint = color,
                 modifier = Modifier
-                    .size(tamano)
+                    .weight(1f, fill = false)
+                    .widthIn(max = tamano)
+                    .aspectRatio(1f)
                     .clip(CircleShape)
                     .clickable(interactionSource = toques[n - 1], indication = null) { onToque(n) }
                     .padding(tamano * 0.06f)
