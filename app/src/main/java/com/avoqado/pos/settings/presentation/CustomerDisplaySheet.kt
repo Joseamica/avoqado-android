@@ -143,7 +143,7 @@ fun CustomerDisplayContent(
                     .padding(end = AvoqadoTheme.spacing.md),
             ) {
                 Text(
-                    text = "Kiosco de check-in",
+                    text = "Kiosco de llegadas",
                     style = MaterialTheme.typography.bodyLarge,
                 )
                 Text(
