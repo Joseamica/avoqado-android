@@ -1301,9 +1301,11 @@ fun TableOrderScreen(
             },
             // La sesión VIVA: `session` es la foto de cuando se abrió la pantalla, aún con el id local de una cuenta recién abierta.
             personasQueFaltan = cobroDeLaMesa.personasQueFaltan(viewModel.tableSession.current()?.idsDeLaOrden.orEmpty(), paymentSeedCents),
+            propinaQueSeQuitaCents = remember { viewModel.propinaSinCobrar() },
             // D61: cerrar «Dividir importe» sin elegir es salir del cobro: la mesa regresa a ORDERING (antes se quedaba en PAYING).
             onDismiss = { cerrarCobro() },
             onConfirm = { config ->
+                viewModel.olvidarPropinaAlDividir()
                 showSplitImporte = false
                 pendingSplitConfig = config
                 ultimoPago = null

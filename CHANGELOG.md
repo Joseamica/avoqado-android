@@ -7,6 +7,9 @@
   caja le preguntaba al servidor cuánto falta antes de mandarle la ronda guardada, y cobraba la cuenta sin ella. Ahora espera hasta 5 segundos; si
   no sube, dice «Esta mesa tiene cambios sin sincronizar: cóbrala cuando se sincronicen.» con «Reintentar», y si el servidor no la aceptó, manda con
   el gerente, igual que «Pagar» en la mesa. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Partes iguales» y «Monto personalizado» en Mesas ya no le cobran a la última persona la propina de todos (ANDROID y WINDOWS,
+  hz:14c40593:D13).** La propina elegida para toda la cuenta se quita al dividir, la hoja lo dice antes («Al dividir se quita la propina de $7.50 que
+  ya estaba elegida.») y cada persona elige la suya. Cerrar la hoja sin dividir la conserva. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **Una mesa abierta sin internet ya no ofrece una terminal que no la puede cobrar (ANDROID y WINDOWS, hz:14c40593:D4).** Si la red volvía con
   el cobro abierto, «Cobrar con terminal» se prendía y la tarjeta no salía: daba error. Ahora sigue en gris y dice qué hacer: salir del cobro y
   volver a entrar. Mientras no haya internet, dice que la tarjeta lo necesita. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.

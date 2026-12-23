@@ -3512,6 +3512,18 @@ class TableOrderViewModel @Inject constructor(
         }
     }
 
+    /** hz:14c40593:D13: la propina que se eligió en «Pagar» para toda la cuenta y todavía no se cobra; 0 si hay pagos preparados (cuentan con ella). */
+    internal fun propinaSinCobrar(): Int {
+        val vId = venueId ?: return 0
+        val orden = tableSession.current()?.orderId ?: return 0
+        return runCatching { secureStorage.leerPreparacionDeMesa(vId, orden)?.takeIf { it.pagos.isEmpty() }?.propinaPendienteCents }.getOrNull() ?: 0
+    }
+
+    /** hz:14c40593:D13: al dividir el cobro cada persona pone la suya. Antes la pagaba completa la última. */
+    internal fun olvidarPropinaAlDividir() {
+        olvidarPropinaSinCobrar(venueId ?: return, tableSession.current()?.orderId ?: return)
+    }
+
     internal class CuentaRecienSeparada(val separada: com.avoqado.pos.tables.data.Separada, val llave: String, val productos: Int)
 
     /** hz:14c40593:D4: a qué cuenta pasó la pantalla y si abre su cobro. Lo recoge la pantalla viva y lo quita. */
