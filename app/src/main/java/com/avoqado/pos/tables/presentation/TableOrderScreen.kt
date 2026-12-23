@@ -1570,7 +1570,7 @@ fun TableOrderScreen(
         )
     }
 
-    if (showSplitCheckDialog) SepararEnOtraCuenta(viewModel, splittableItems, sinRed = !isConnected) { separada ->
+    if (showSplitCheckDialog) SepararEnOtraCuenta(viewModel, splittableItems, sinRed = !recompensasEnLinea) { separada ->
         showSplitCheckDialog = false
         if (separada) panelTab = PanelTab.CUENTA
     }
@@ -4182,6 +4182,10 @@ private fun SepararEnOtraCuenta(viewModel: TableOrderViewModel, items: List<Orde
     var motivo by remember { mutableStateOf<String?>(null) }
     // Mientras separa, detrás de la hoja ya se cambió a la cuenta nueva: la lista se queda en lo que se eligió.
     val alTocar = remember(separando) { items }
+    val cargando by viewModel.isLoadingCheck.collectAsState()
+    val enCola by viewModel.outboxPending.collectAsState()
+    // H53: sin internet, el botón sólo promete cobrar si la cuenta nueva va a salir con su importe. Con internet se lee y se cobra.
+    val seCobraAqui by produceState(true, items, sinRed, cargando, enCola, separando) { value = !sinRed || viewModel.loSeparadoSeCobraAqui() }
     SplitCheckDialog(
         items = if (separando) alTocar else items,
         onDismiss = { onCerrar(false) },
@@ -4196,6 +4200,7 @@ private fun SepararEnOtraCuenta(viewModel: TableOrderViewModel, items: List<Orde
         },
         separando = separando,
         sinRed = sinRed,
+        seCobraAqui = seCobraAqui,
         motivo = motivo,
     )
 }
@@ -4211,6 +4216,7 @@ internal fun SplitCheckDialog(
     onConfirm: (List<String>) -> Unit,
     separando: Boolean = false,
     sinRed: Boolean = false,
+    seCobraAqui: Boolean = true,
     motivo: String? = null,
 ) {
     var marcados by remember { mutableStateOf(setOf<String>()) }
@@ -4237,12 +4243,14 @@ internal fun SplitCheckDialog(
             Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                 motivo?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error) }
                 if (!separando) listOfNotNull(
-                    falta ?: "Con descuentos y servicio incluidos.".takeIf { importe != null },
-                    "Sin internet: se cobra en efectivo y se sube sola al volver la conexión.".takeIf { sinRed },
+                    falta ?: "Con descuentos y servicio incluidos.".takeIf { importe != null && seCobraAqui },
+                    if (!seCobraAqui) "Falta confirmar el importe: se separa ahora y se cobra cuando vuelva la conexión."
+                    else "Sin internet: se cobra en efectivo y se sube sola al volver la conexión.".takeIf { sinRed },
                 ).forEach { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                 PrimaryButton(
                     text = when {
                         separando -> "Separando…"
+                        !seCobraAqui -> "Separar"
                         falta == null && importe != null -> "Separar y cobrar ${centsDisplay(importe)}"
                         else -> "Separar y cobrar"
                     },

@@ -3422,6 +3422,12 @@ class TableOrderViewModel @Inject constructor(
         return com.avoqado.pos.tables.data.ImportesAlSeparar(importe, resto, (_check.value ?: OrderDetail(s.orderId)).sinAjustes())
     }
 
+    /** H53: ¿lo que se separe ahora saldrá con su importe? Lo decide [importesAlSeparar], y no depende de qué productos se elijan. */
+    internal suspend fun loSeparadoSeCobraAqui(): Boolean {
+        val vId = venueId ?: return false
+        return importesAlSeparar(vId, tableSession.current() ?: return false, emptyList()) != null
+    }
+
     /** Lo que «Pagar» cobraría en línea: la cuenta recién leída, sin pagos y sin nada suyo esperando en ninguna cola. Si no, null. */
     private suspend fun saldoAlDia(vId: String, s: TableSession.Active): SaldoSinRed? = try {
         val cobros = cobrosEnColaDeCobros(s)

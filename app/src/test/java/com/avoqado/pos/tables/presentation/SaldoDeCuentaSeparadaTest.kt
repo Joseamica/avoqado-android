@@ -425,6 +425,45 @@ class SaldoDeCuentaSeparadaTest : ConTabletaDePrueba() {
         enGris(pantalla, faltaSuImporte)
     }
 
+    /** Lo que la hoja «Separar en otra cuenta» sabe antes de que el MESERO toque el botón (H53). */
+    private fun TestScope.seCobraria(pantalla: TableOrderViewModel): Boolean {
+        var respuesta: Boolean? = null
+        pantalla.viewModelScope.launch { respuesta = pantalla.loSeparadoSeCobraAqui() }
+        esperarHasta("saber si lo separado se cobra aquí") { respuesta != null }
+        return respuesta!!
+    }
+
+    @Test fun `si la cuenta no se pudo volver a leer, la hoja sabe que lo separado no se cobra todavía`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        assertTrue(seCobraria(pantalla))
+        pantalla.loadCheck() // tocó «Pagar», se fue la red y salió del cobro
+        esperarHasta("volver a leer") { !pantalla.isLoadingCheck.value }
+        assertFalse(seCobraria(pantalla))
+        separada(pantalla, "i3")
+        verLaNueva(pantalla)
+        enGris(pantalla, faltaSuImporte)
+    }
+
+    @Test fun `sin el importe del SERVIDOR la hoja también lo sabe`() = runTest {
+        assertFalse(seCobraria(mesa4EnPantalla(cuenta = sinPartes())))
+    }
+
+    @Test fun `lo que sale de una cuenta ya separada sin internet sí se cobra, y la hoja lo sabe`() = runTest {
+        val pantalla = mesa4EnPantalla()
+        separada(pantalla, "i2", "i3")
+        verLaNueva(pantalla)
+        assertTrue(seCobraria(pantalla))
+        separada(pantalla, "i3")
+        verLaNueva(pantalla)
+        assertEquals(8910, cobrar(pantalla))
+    }
+
+    /** El WiFi puede seguir conectado sin que el SERVIDOR conteste: la hoja mira lo mismo que la franja «Sin conexión». */
+    @Test fun `la hoja de separar se entera de que no hay internet igual que la franja`() {
+        assertTrue(laPantalla.contains("SepararEnOtraCuenta(viewModel, splittableItems, sinRed = !recompensasEnLinea)"))
+        assertTrue(laPantalla.contains("value = !sinRed || viewModel.loSeparadoSeCobraAqui()"))
+    }
+
     /** H51: al volver el internet, «falta confirmar su importe» seguía arriba de «Pagar $118.80». */
     @Test fun `cuando la separada sube y ya se sabe cuánto debe, se quita el aviso de que falta su importe`() = runTest {
         val pantalla = mesa4EnPantalla(cuenta = sinPartes())
