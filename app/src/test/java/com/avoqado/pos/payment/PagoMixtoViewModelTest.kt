@@ -790,6 +790,35 @@ class PagoMixtoViewModelTest {
         assertEquals(emptyList<Long>(), vm.preparacionDeMesa.value.numerosAutorizados)
     }
 
+    // hz:14c40593:D4 (H18): lo mismo si en medio otra tablet SEPARÓ la mesa: nadie abonó, la cuenta vale menos. Antes de aquel freno el
+    // SERVIDOR registraba $118.80 y la pantalla decía «Cambio $128.70».
+    @Test fun `H18 el efectivo de una mesa que otra tablet acaba de separar no se registra y dice lo que quedo`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo()
+        abrir(vm, semilla = 24_750, detalle = cuenta(total = 24_750, falta = 24_750), prepararMedios = true)
+        runCurrent()
+        vm.prepararPagoDeMesa(24_750, FormaPreparadaDeMesa.Efectivo(null))
+        coEvery { ordenes.recordCashPayment(any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), expectedRemainingCents = any()) } coAnswers {
+            coEvery { mesas.getOrderDetail("venue-1", "orden-1") } returns Result.success(cuenta(total = 11_880, falta = 11_880))
+            Result.failure(OrderRepository.ServerException(409, "La cuenta M-1 cambió mientras se cobraba", codigo = "ORDER_BALANCE_CHANGED"))
+        }
+
+        vm.registrarPreparadosDeMesa(vm.preparacionDeMesa.value)
+        runCurrent()
+
+        coVerify(exactly = 1) {
+            ordenes.recordCashPayment("orden-1", 24_750, any(), 0, any(), any(), any(), any(), any(), any(), any(), any(), any(),
+                expectedRemainingCents = 24_750)
+        }
+        coVerify(exactly = 0) { impresora.openCashDrawer(any()) }
+        assertTrue(vm.cambiosDeMesa.value.isEmpty())
+        assertEquals(11_880, vm.estadoDeLaCuenta.value?.faltaCents)
+        val aviso = requireNotNull(vm.avisoPagoMixto.value)
+        assertTrue(aviso, aviso.startsWith("La cuenta cambió: ahora faltan") && aviso.contains("118.80"))
+        assertTrue(vm.state.value is PaymentFlowState.SelectingPaymentMethod)
+        assertNull(vm.preparacionDeMesa.value.intento)
+    }
+
     // Codex D3 #1: la app murió entre borrar el apartado del efectivo rechazado y limpiar el intento de la mesa. Nada local puede ya
     // mandar ese efectivo (su apartado no existe): al abrir, la mesa vuelve a cobrarse en vez de quedar en «Falta confirmar».
     @Test fun `D3 un intento cuyo apartado ya se borro tras el rechazo deja la mesa cobrable al abrirla`() = runTest {
