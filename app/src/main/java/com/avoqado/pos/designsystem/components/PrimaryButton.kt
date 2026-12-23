@@ -15,6 +15,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 
@@ -37,8 +38,8 @@ fun PrimaryButton(
     destructive: Boolean = false,
     /** Atajo de teclado del POS de Windows, en chiquito a la derecha del texto (en Android no se ve). */
     tecla: String? = null,
+    horizontalPadding: Dp = AvoqadoTheme.adaptive.primaryButtonHorizontalPadding,
 ) {
-    val adaptive = AvoqadoTheme.adaptive
     val container = if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
     val content = if (destructive) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onPrimary
 
@@ -50,7 +51,7 @@ fun PrimaryButton(
             // Mínimo y no fijo: con letra grande o un texto largo, el botón crece en vez de cortar lo que dice.
             .heightIn(min = AvoqadoTheme.dimensions.buttonLarge),
         shape = RoundedCornerShape(50),
-        contentPadding = PaddingValues(horizontal = adaptive.primaryButtonHorizontalPadding),
+        contentPadding = PaddingValues(horizontal = horizontalPadding),
         colors = ButtonDefaults.buttonColors(
             containerColor = container,
             contentColor = content,

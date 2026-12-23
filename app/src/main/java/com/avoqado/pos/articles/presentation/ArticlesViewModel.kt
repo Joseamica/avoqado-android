@@ -30,7 +30,6 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
-import java.util.UUID
 import javax.inject.Inject
 
 private const val TAG = "🗂️ ArticlesVM"
@@ -297,15 +296,13 @@ class ArticlesViewModel @Inject constructor(
             _isSaving.value = true
             try {
                 repository.clearError()
-                // Generate SKU if not provided (mobile route may require it)
-                val resolvedSku = sku ?: UUID.randomUUID().toString().take(8).uppercase()
                 // IVA por producto, plan 7 (D2): la app nunca manda IVA. Se cambia en el dashboard; un alta nace al 16 % (default del servidor).
-                val payload = buildJsonObject {
-                    put("name", name)
+                val datos = buildJsonObject {
+                    put("name", name.trim())
                     if (description != null) put("description", description)
                     put("type", type.name)
                     if (categoryId != null) put("categoryId", categoryId)
-                    put("sku", resolvedSku)
+                    if (sku != null) put("sku", sku)
                     if (gtin != null) put("gtin", gtin)
                     put("priceType", priceType.name)
                     if (price != null) put("price", price)
@@ -315,8 +312,8 @@ class ArticlesViewModel @Inject constructor(
                     if (inventoryMethod != null) put("inventoryMethod", inventoryMethod)
                     if (unit != null) put("unit", unit)
                     if (type == ProductType.APPOINTMENTS_SERVICE && durationMinutes != null) put("durationMinutes", durationMinutes)
-                }.toString()
-                val success = repository.createProduct(payload)
+                }
+                val success = repository.createProduct(datos.toString())
                 Log.d(TAG, if (success) "✅ Product created" else "❌ Product creation failed")
                 if (success) _lastSaveSuccess.value = "¡Producto creado!"
                 onResult(success)

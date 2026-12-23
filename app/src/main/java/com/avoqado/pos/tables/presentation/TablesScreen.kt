@@ -11,14 +11,18 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
@@ -63,6 +67,7 @@ import com.avoqado.pos.designsystem.components.PlanGateScreen
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.clicDerecho
 import com.avoqado.pos.designsystem.components.sinTeclasDeClic
+import com.avoqado.pos.designsystem.theme.AvoqadoAdaptiveSizeClass
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.designsystem.theme.OnSurfaceDark
 import com.avoqado.pos.designsystem.theme.OutlineVariantDark
@@ -184,7 +189,7 @@ fun TablesScreen(
     val ajusteDeColores by viewModel.tableTimeColors.collectAsState()
     val selectedTableId by viewModel.selectedTableId.collectAsState()
 
-    // "Seleccionar cheques" (Square): modo de selección múltiple del plano.
+    // Modo de selección múltiple del plano (Square: "Seleccionar cheques").
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<String>()) }
     var showBulkAnular by remember { mutableStateOf(false) }
@@ -458,7 +463,7 @@ fun TablesScreen(
             description = "¿En qué mesa se queda la cuenta? Las otras mesas se liberan y TODOS sus productos pasan a ella, en una sola cuenta.",
             onDismiss = { showBulkUnir = false },
         ) {
-            Column {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 val seleccion = seleccionDelDialogo
                 // Codex r5 #9: dos «Juan» se distinguen por su lugar y folio, como las tarjetas.
                 val etiquetas = etiquetasParaElegir(seleccion)
@@ -733,8 +738,9 @@ private fun EmptyFloor() {
 
 // MARK: - Encabezado (teléfono y tablet sin plano): el de siempre
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TablesHeader(
+internal fun TablesHeader(
     selectionMode: Boolean,
     selectedCount: Int,
     occupiedCount: Int,
@@ -746,49 +752,52 @@ private fun TablesHeader(
     /** Null: sin `tables:update` no se ofrece (Codex r5 #4). */
     onAbrirCuenta: (() -> Unit)?,
 ) {
-    Row(
+    val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
+    val conteo = when {
+        !selectionMode -> "$occupiedCount/$totalCount ocupadas".takeIf { totalCount > 0 }
+        selectedCount == 0 -> "Ninguna seleccionada"
+        selectedCount == 1 -> "1 seleccionada"
+        else -> "$selectedCount seleccionadas"
+    }
+    // hz:9a3fa1e1:D4: en 360 dp el conteo va DEBAJO del título, no en su fila: con los botones al lado, al título no le quedaba ancho y
+    // «Mesas» salía una letra por renglón. Con la letra grande del aparato ni así caben: los botones bajan a la fila de abajo.
+    FlowRow(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = AvoqadoTheme.spacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = if (angosta) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.lg),
+        horizontalArrangement = Arrangement.End,
     ) {
-        Text(
-            text = if (selectionMode) "Seleccionar cheques" else "Mesas",
-            style = MaterialTheme.typography.headlineMedium,
-            fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f),
-        )
-        if (selectionMode) {
-            // Las acciones viven ABAJO (BulkActionBar): aquí solo cuántas
-            // llevas y la salida. Antes los cinco botones se apretaban
-            // contra el título y quedaban ilegibles en pantallas angostas.
+        Column(modifier = Modifier.weight(1f).align(Alignment.CenterVertically)) {
             Text(
-                text = when (selectedCount) {
-                    0 -> "Ninguna seleccionada"
-                    1 -> "1 seleccionada"
-                    else -> "$selectedCount seleccionadas"
-                },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = if (selectionMode) "Seleccionar cuentas" else "Mesas",
+                style = if (angosta) MaterialTheme.typography.headlineSmall else MaterialTheme.typography.headlineMedium,
+                fontWeight = FontWeight.Bold,
+                softWrap = selectionMode, // «Mesas» es una palabra: partirla es partir sus letras
             )
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.md))
-            TextButton(onClick = onListo) { Text("Listo") }
-        } else {
-            if (totalCount > 0) {
-                Text(
-                    text = "$occupiedCount/$totalCount ocupadas",
-                    style = MaterialTheme.typography.bodySmall,
+            if (angosta && conteo != null) Text(conteo, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Row(modifier = Modifier.align(Alignment.CenterVertically), verticalAlignment = Alignment.CenterVertically) {
+            if (!angosta) {
+                if (conteo != null) Text(
+                    text = conteo,
+                    style = if (selectionMode) MaterialTheme.typography.bodyMedium else MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                Spacer(modifier = Modifier.width(if (selectionMode) AvoqadoTheme.spacing.md else AvoqadoTheme.spacing.sm))
             }
-            Spacer(modifier = Modifier.width(AvoqadoTheme.spacing.sm))
-            if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
-            TextButton(onClick = onAcciones) { Text("Acciones") }
-            if (isLoading) {
-                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+            if (selectionMode) {
+                // Las acciones viven ABAJO (BulkActionBar): aquí sólo la salida.
+                TextButton(onClick = onListo) { Text("Listo") }
             } else {
-                IconButton(onClick = onRefresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "Actualizar")
+                if (onAbrirCuenta != null) TextButton(onClick = onAbrirCuenta) { Text(TEXTO_ABRIR_CUENTA) }
+                TextButton(onClick = onAcciones) { Text("Acciones") }
+                if (isLoading) {
+                    // Mide lo mismo que el botón: si no, «Acciones» se movía bajo el dedo al actualizar.
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp) }
+                } else {
+                    IconButton(onClick = onRefresh) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Actualizar")
+                    }
                 }
             }
         }
@@ -820,7 +829,7 @@ private fun LoteEnCurso(texto: String) {
  * dos, y eso no se adivina viendo un botón apagado.
  */
 @Composable
-private fun BulkActionBar(
+internal fun BulkActionBar(
     selectedCount: Int,
     /** hz:95925cb6:D16: false mientras corre un lote. */
     enabled: Boolean,
@@ -862,11 +871,14 @@ private fun BulkAction(
         destructive -> MaterialTheme.colorScheme.error
         else -> MaterialTheme.colorScheme.onSurface
     }
+    // En 360 dp y con la letra grande, las cinco no caben con 12 dp a cada lado: a «Cancelar» le quedaban dos letras por renglón (hz:9a3fa1e1:D4).
+    val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
     Column(
         modifier = Modifier
             .clip(RoundedCornerShape(AvoqadoTheme.cornerRadius.md))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
+            .widthIn(min = AvoqadoTheme.dimensions.touchTarget)
+            .padding(horizontal = if (angosta) AvoqadoTheme.spacing.xxs else AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.sm),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(AvoqadoTheme.dimensions.iconLarge))
@@ -895,6 +907,7 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
     val colors = tableColors(occupied, LocalEsOscuro.current, nivel)
     val content = colors.content
     val label = etiquetaDeTarjetaDeMesa(table, nowMs, ajuste)
+    val angosta = AvoqadoTheme.adaptive.sizeClass == AvoqadoAdaptiveSizeClass.Compact
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -911,13 +924,18 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
             }
             .clicDerecho(onLongPress)   // mouse: clic derecho = mantener presionado (D9, 20-nov)
             .combinedClickable(onClick = onTap, onLongClick = onLongPress)
-            .padding(AvoqadoTheme.spacing.md),
+            // En angosto lo ocupado lleva tres renglones (mesa, importe, tiempo): las libres miden lo mismo.
+            .then(if (angosta) Modifier.heightIn(min = 74.dp) else Modifier)
+            // A los lados, menos: con la letra grande «Mesa M11» se partía en dos renglones y las tarjetas salían disparejas.
+            .padding(horizontal = if (angosta) AvoqadoTheme.spacing.xs else AvoqadoTheme.spacing.md, vertical = AvoqadoTheme.spacing.md),
         horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
     ) {
         Text(
             text = etiquetaDeMesa(table.number),
             style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.Center,
             color = content,
             modifier = Modifier.clearAndSetSemantics { },
         )
@@ -927,12 +945,13 @@ internal fun TableCard(table: DiningTable, onTap: () -> Unit, onLongPress: () ->
                     val total = table.primaryCheck?.let(::textoCuentaEnPlano) ?: "Ocupada"
                     // El reloj, como el color, de la cuenta abierta más vieja.
                     val elapsed = elapsedLabel(cuentaMasVieja(table)?.let(::horaDeApertura), nowMs)
-                    if (elapsed != null) "$total · $elapsed" else total
+                    if (elapsed != null) total + (if (angosta) "\n" else " · ") + elapsed else total
                 }
                 table.isReserved -> "Reservada"
                 else -> "Libre"
             },
             style = MaterialTheme.typography.bodySmall,
+            textAlign = TextAlign.Center,
             // Sobre naranja o rojo, blanco sin transparencia (contraste).
             color = if (nivel == NivelDeEspera.NORMAL) content.copy(alpha = 0.75f) else content,
             modifier = Modifier.clearAndSetSemantics { },
@@ -1173,7 +1192,7 @@ private fun TableCheckSheet(
 
             else -> {
                 Text(
-                    text = "Mesa reservada — se abre desde el check-in de la reservación.",
+                    text = "Mesa reservada — se abre al marcar la llegada en la reservación.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1216,7 +1235,8 @@ internal fun CortesiaDialog(
             )
         },
     ) {
-        Column {
+        // Se desliza: en un teléfono el último motivo quedaba aplastado y no se podía leer (hz:9a3fa1e1:D4).
+        Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
             Text("Motivo", fontWeight = FontWeight.SemiBold)
             reasons.forEach { reason ->
                 Row(
@@ -1448,7 +1468,7 @@ internal fun textoCobrarCuenta(check: com.avoqado.pos.tables.data.OpenCheckSumma
 
 /**
  * D48: lo que dice la hoja junto al número. Si el Hub contestó que otra caja la tiene, ya no es «Libre». Lo que dice el SERVIDOR
- * (ocupada, reservada) manda sobre el aviso del Hub (Codex r1 #3: «Reservada» va con «se abre desde el check-in»).
+ * (ocupada, reservada) manda sobre el aviso del Hub (Codex r1 #3: «Reservada» va con «se abre al marcar la llegada»).
  */
 internal fun textoEstadoDeMesa(table: DiningTable, estado: TableActionState): String = when {
     table.isOccupied -> "Ocupada"
