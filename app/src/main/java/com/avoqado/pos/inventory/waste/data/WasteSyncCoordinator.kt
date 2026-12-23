@@ -3,6 +3,8 @@ package com.avoqado.pos.inventory.waste.data
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.util.ConnectivityMonitor
 import com.avoqado.pos.inventory.data.RespuestaHttp
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
+import com.avoqado.pos.inventory.waste.domain.TextosMerma
 import com.avoqado.pos.inventory.waste.domain.WasteOutcome
 import com.avoqado.pos.inventory.waste.domain.WasteReason
 import com.avoqado.pos.inventory.waste.domain.clasificarRespuestaDeMerma
@@ -67,6 +69,9 @@ internal fun desenlaceVisible(fila: PendingWasteEntity?): SubidaDeMerma? = when 
 /** La merma no se puede registrar así: el servidor la rechazaría con un 422 permanente. */
 class EntradaDeMermaInvalida(mensaje: String) : IllegalArgumentException(mensaje)
 
+/** Permisos 4e-4 (hz:1c2e2347:D7): ese folio ya está en la cola y no se escribió nada. Quien lo trajo estrena otro antes de reintentar. */
+class FolioDeMermaRepetido : IllegalStateException(TextosMerma.NO_SE_GUARDO)
+
 private const val PRIMERA_ESPERA = 30_000L
 private const val TOPE_DE_ESPERA = 15 * 60_000L
 
@@ -122,6 +127,9 @@ class WasteSyncCoordinator @Inject constructor(
      * 🔴 La pregunta 2 de `todo-funciona-sin-red.md`: si el proceso muere entre el toque y el POST,
      * la merma ya está en disco. Lo que el servidor rechazaría con un 422 permanente (cantidad
      * ambigua, OTHER sin nota) se rechaza AQUÍ, antes de que exista una fila sin salida.
+     *
+     * Con [pin] (permisos 4e-4, hz:1c2e2347:D7) el folio es el que autorizó el gerente y la fila guarda su token: se manda igual en
+     * cada reenvío, aunque la app muera antes de subirla. Sin él, el folio nace aquí, como siempre.
      */
     suspend fun registrar(
         venueId: String,
@@ -130,6 +138,7 @@ class WasteSyncCoordinator @Inject constructor(
         cantidadTecleada: String,
         motivo: WasteReason,
         nota: String?,
+        pin: PinDeMerma? = null,
     ): Result<String> {
         val cantidad = normalizarCantidad(cantidadTecleada)
             ?: return Result.failure(EntradaDeMermaInvalida("Escribe una cantidad válida."))
@@ -138,8 +147,8 @@ class WasteSyncCoordinator @Inject constructor(
             return Result.failure(EntradaDeMermaInvalida("Con «${motivo.etiqueta}» escribe una nota."))
         }
         val ahora = reloj()
-        val folio = UUID.randomUUID().toString()
-        dao.encolar(
+        val folio = pin?.folio ?: UUID.randomUUID().toString()
+        val guardada = dao.encolar(
             PendingWasteEntity(
                 idempotencyKey = folio,
                 venueId = venueId,
@@ -154,8 +163,11 @@ class WasteSyncCoordinator @Inject constructor(
                 clientOccurredAt = fechaDelAparato(Instant.ofEpochMilli(ahora), zona),
                 estado = EstadoMerma.PENDING,
                 creadaEn = ahora,
+                autorizacion = pin?.token,
             ),
         )
+        // 🔴 `encolar` es IGNORE: con un folio que ya está no escribe ni avisa. Contestar «guardada» sería perder la merma en silencio.
+        if (guardada == -1L) return Result.failure(FolioDeMermaRepetido())
         solicitarDrenado()
         return Result.success(folio)
     }

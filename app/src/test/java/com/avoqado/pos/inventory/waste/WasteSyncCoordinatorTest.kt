@@ -11,9 +11,12 @@ import com.avoqado.pos.inventory.waste.data.TransporteDeMerma
 import com.avoqado.pos.inventory.waste.data.WasteCatalogItem
 import com.avoqado.pos.inventory.waste.data.WasteSyncCoordinator
 import com.avoqado.pos.inventory.waste.data.esperaAntesDeReintentar
+import com.avoqado.pos.inventory.waste.domain.PinDeMerma
 import com.avoqado.pos.inventory.waste.domain.WasteReason
+import com.avoqado.pos.inventory.waste.presentation.explicacionDeFila
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
@@ -37,6 +40,7 @@ import java.time.ZoneId
  * La cola corre el SQL real ([ColaDeMermaSobreSqlite]); la red es un transporte falso que apunta
  * qué se le mandó. Espejo exacto de `WasteSyncCoordinatorTests.swift` de avoqado-ios.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 class WasteSyncCoordinatorTest {
 
     private companion object {
@@ -45,6 +49,7 @@ class WasteSyncCoordinatorTest {
         const val YO = "yo"
         val ITEM = WasteCatalogItem("RAW_MATERIAL", "rm-1", "Aguacate", "AGU-01", "kg")
         val CREADO = RespuestaHttp(201, """{"reportId":"r1","declared":"3","deducted":"3","unrecorded":"0"}""")
+        val PIN = PinDeMerma(folio = FOLIO, token = "tok-1", sello = 7)
     }
 
     /** Apunta lo que se le mandó y contesta lo que se le diga. */
@@ -168,6 +173,100 @@ class WasteSyncCoordinatorTest {
     fun `OTHER sin nota se rechaza antes de escribir la fila`() = runTest {
         assertTrue(motor().registrar(VENUE, YO, ITEM, "3", WasteReason.OTHER, "   ").isFailure)
         assertEquals(0, cola.todas().size)
+    }
+
+    // MARK: - Con el PIN del gerente (permisos 4e-4, hz:1c2e2347:D7)
+
+    /**
+     * 🔴 El PIN autoriza UNA merma: la de su folio. Los dos quedan en disco antes de la red: si la app muere entre «Confirmar» y la
+     * subida, la fila sale después con el mismo folio y el mismo token, sin otro PIN.
+     */
+    @Test
+    fun `con PIN la fila guarda el folio y el token antes de la red`() = runTest {
+        val transporte = TransporteFalso()
+        val folio = motor(transporte).registrar(VENUE, YO, ITEM, "3", WasteReason.SPOILED, null, PIN).getOrThrow()
+
+        assertEquals(0, transporte.foliosEnviados.size)
+        assertEquals(FOLIO, folio)
+        val f = cola.todas().single()
+        assertEquals(FOLIO, f.idempotencyKey)
+        assertEquals("tok-1", f.autorizacion)
+        assertEquals(EstadoMerma.PENDING, f.estado)
+    }
+
+    /** Quien tiene el permiso registra como siempre: el folio nace en el motor, uno por merma. */
+    @Test
+    fun `sin PIN, folio nuevo y autorizacion nula`() = runTest {
+        val motor = motor()
+        val folios = List(2) { motor.registrar(VENUE, YO, ITEM, "3", WasteReason.SPOILED, null).getOrThrow() }.toSet()
+
+        assertEquals(2, folios.size)
+        assertEquals(folios, cola.todas().map { it.idempotencyKey }.toSet())
+        assertEquals(listOf(null, null), cola.todas().map { it.autorizacion })
+    }
+
+    /** El token se manda igual en cada reenvío del folio: si se perdiera en el camino, la merma se quedaría sin su autorización. */
+    @Test
+    fun `el token sigue identico al releer, reclamar, pasar por PLAN_BLOCKED y volver a enviar`() = runTest {
+        val enviados = mutableListOf<Pair<String, String?>>()
+        val transporte = TransporteFalso(
+            respuesta = { RespuestaHttp(403, """{"error":"Forbidden","featureCode":"INVENTORY_TRACKING"}""") },
+            alEnviar = { enviados += it.idempotencyKey to it.autorizacion },
+        )
+        val motor = motor(transporte)
+        motor.registrar(VENUE, YO, ITEM, "3", WasteReason.SPOILED, null, PIN).getOrThrow()
+        assertEquals("tok-1", cola.porFolio(FOLIO)?.autorizacion)
+
+        motor.drenarAhora()
+        val bloqueada = cola.todas().single()
+        assertEquals(EstadoMerma.PLAN_BLOCKED, bloqueada.estado)
+        assertEquals("tok-1", bloqueada.autorizacion)
+
+        transporte.respuesta = { CREADO }
+        testScheduler.advanceTimeBy(3_600_000)
+        motor.drenarAhora()
+
+        assertEquals(List(2) { FOLIO to "tok-1" }, enviados)
+        assertEquals(0, cola.todas().size)
+    }
+
+    /**
+     * 🔴 `encolar` es IGNORE: con un folio que ya está no escribe ni avisa. El folio ahora lo trae la pantalla, así que contestar
+     * «guardada» sería perder la segunda merma en silencio: falla, y la captura se queda.
+     */
+    @Test
+    fun `un folio que ya esta en la cola falla y no pisa la fila`() = runTest {
+        val motor = motor()
+        motor.registrar(VENUE, YO, ITEM, "3", WasteReason.SPOILED, null, PIN).getOrThrow()
+        val original = cola.todas().single()
+
+        val repetida = motor.registrar(
+            VENUE, YO, ITEM.copy(itemId = "rm-2", name = "Jitomate"), "5", WasteReason.EXPIRED, null, PIN.copy(token = "tok-2"),
+        )
+
+        assertTrue(repetida.isFailure)
+        assertEquals("No se pudo guardar la merma. Vuelve a intentarlo.", repetida.exceptionOrNull()?.message)
+        assertEquals(original, cola.todas().single())
+    }
+
+    /** El PIN caducó o ya se usó: reintentar no lo revive. Se detiene y la fila dice qué hacer con ella. */
+    @Test
+    fun `AUTORIZACION_NO_SIRVE queda en revision, no reintenta y dice que hacer`() = runTest {
+        val transporte = TransporteFalso(
+            respuesta = { RespuestaHttp(403, """{"code":"AUTORIZACION_NO_SIRVE","message":"La autorización ya no sirve para esta merma."}""") },
+        )
+        val motor = motor(transporte)
+        motor.registrar(VENUE, YO, ITEM, "3", WasteReason.SPOILED, null, PIN).getOrThrow()
+
+        motor.drenarAhora()
+        testScheduler.advanceTimeBy(3_600_000)
+        motor.drenarAhora()
+
+        assertEquals(1, transporte.foliosEnviados.size)
+        val f = cola.todas().single()
+        assertEquals(EstadoMerma.NEEDS_REVIEW, f.estado)
+        assertEquals("AUTORIZACION_NO_SIRVE", f.ultimoCodigo)
+        assertEquals("La autorización del gerente ya no sirve. Descártala y regístrala de nuevo con su PIN.", explicacionDeFila(f))
     }
 
     // MARK: - Drenar
@@ -508,18 +607,20 @@ class WasteSyncCoordinatorTest {
 
     /**
      * 🔴 Review Focus 4 — al arrancar, lo que quedó en `SENDING` (el proceso murió entre el POST y la
-     * respuesta) vuelve a la cola y sale con el MISMO folio.
+     * respuesta) vuelve a la cola y sale con el MISMO folio, y con el PIN del gerente que la autorizó.
      */
     @Test
     fun `al arrancar, lo que quedo en SENDING vuelve a salir con su folio`() = runTest {
-        cola.encolar(fila().copy(estado = EstadoMerma.SENDING))
-        val transporte = TransporteFalso()
+        cola.encolar(fila().copy(estado = EstadoMerma.SENDING, autorizacion = "tok-1"))
+        val tokens = mutableListOf<String?>()
+        val transporte = TransporteFalso(alEnviar = { tokens += it.autorizacion })
         val motor = motor(transporte)
 
         motor.start(backgroundScope)
         runCurrent()
 
         assertEquals(listOf(FOLIO), transporte.foliosEnviados)
+        assertEquals(listOf<String?>("tok-1"), tokens)
         assertNull(cola.todas().singleOrNull())
         motor.stop()
     }
