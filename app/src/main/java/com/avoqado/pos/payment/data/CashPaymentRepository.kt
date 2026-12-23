@@ -1,6 +1,7 @@
 package com.avoqado.pos.payment.data
 
 import android.util.Log
+import com.avoqado.pos.cashdrawer.data.PendingCashSales
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -401,7 +402,7 @@ class CashPaymentRepository @Inject constructor(
     /**
      * D53: ¿este apartado `EN_VUELO` se resuelve SOLO? Sí el de un flujo vivo de este proceso (su cobro va en camino y la venta en pantalla
      * decide) y el que el barrido da por cobrado ([seDaPorCobrada]). El resto espera a una persona: no frena «Cambiar usuario» (D28) ni
-     * detiene el cierre de su caja (hz:310453f8:D7, `PendingCashSales.cobrosQueEsperaElCierre`).
+     * detiene el cierre de su caja ni las rondas de Mesas ([losQueSubenSolos]).
      */
     fun seResuelveSolo(fila: PendingPaymentEntity, venueId: String): Boolean = fila.id in reservasDeEsteProceso || seDaPorCobrada(fila, venueId)
 
@@ -821,6 +822,26 @@ internal fun estadoDeParte(fila: PendingPaymentEntity?): EstadoDeParte {
         PaymentSyncStatus.PENDING.name, PaymentSyncStatus.SYNCING.name ->
             if (fila.q15Reason != null) EstadoDeParte.PorRevisar else EstadoDeParte.Subiendo
         else -> EstadoDeParte.PorRevisar
+    }
+}
+
+/**
+ * Los cobros de [leer] que SUBEN SOLOS: la cola, y los apartados de un flujo vivo o que el barrido da por cobrados. Fuera queda lo que espera
+ * a una persona («Ya pagó de otra forma» rechazado o a medias, lo rechazado, lo retenido con motivo). Con esta regla decide el cierre de
+ * caja a quién espera (hz:310453f8:D7) y la cola de Mesas qué cobro detiene a la ronda de su mesa (hz:d4a69b04:D1). Sin repositorio (sólo
+ * pruebas) cuenta todo apartado.
+ *
+ * Los cobros en pantalla se leen ANTES que la tabla: si el envío falla entre las dos lecturas, pasa a la cola y la pantalla lo suelta; al
+ * revés, la tabla vieja diría «a medias», ya nadie lo tendría y el cierre (o la ronda) saldría antes que esa venta.
+ */
+internal suspend fun CashPaymentRepository?.losQueSubenSolos(
+    venueId: String,
+    leer: suspend () -> List<PendingPaymentEntity>,
+): List<PendingPaymentEntity> {
+    val enPantalla = this?.salesNoticeReservedIds().orEmpty()
+    return leer().filter {
+        PendingCashSales.todaviaPuedeSubir(it) &&
+            (it.syncStatus != PaymentSyncStatus.EN_VUELO.name || it.id in enPantalla || this?.seResuelveSolo(it, venueId) != false)
     }
 }
 

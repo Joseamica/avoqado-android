@@ -40,24 +40,12 @@ class Q16OutboxPrecioTest {
             val cache=mockk<CachedPayloadDao>(relaxed=true)
             coEvery { dao.soltarRetenidos() } answers { booted.complete(Unit); 0 }
             coEvery { dao.pendingFifo(any(),any()) } answers { pending(firstArg(),secondArg()) }
-            coEvery { dao.hayCapturaSinResolverQ16(any()) } coAnswers { callOriginal() }
-            coEvery { dao.referenciasSinResolverQ16(any(),any()) } coAnswers { callOriginal() }
-            coEvery { dao.hayCapturaSinResolverSqlQ16(any()) } answers {
-                (disk.query(Q16_VENUE_CAPTURE_UNRESOLVED_SQL,mapOf("venueId" to firstArg<String>())).single().values.single() as Number).toInt() != 0
+            coEvery { dao.cobrosSinSubirQ16(any()) } answers { disk.query(Q16_COBROS_SIN_SUBIR_SQL,mapOf("venueId" to firstArg<String>())).map(disk::decode) }
+            coEvery { dao.cobrosSinSubirQ16(any(),any()) } answers {
+                conRefs("$Q16_COBROS_SIN_SUBIR_SQL AND capturedOrderRef IN (:refs)",firstArg(),secondArg()).map(disk::decode)
             }
-            coEvery { dao.referenciasSinResolverSqlQ16(any(),any()) } answers {
-                val refs=secondArg<List<String>>()
-                disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>()) + refs.mapIndexed { i,s -> "r$i" to s }).map { it["capturedOrderRef"] as String }
-            }
-            coEvery { dao.canceladosCandidatosQ16(any(),any()) } answers {
-                disk.query(Q15_CANCELLED_PAGE_SQL,mapOf("venueId" to firstArg<String>(),"cursor" to secondArg<String>())).map(disk::decode)
-            }
-            coEvery { dao.canceladosPorReferenciaQ16(any(),any(),any()) } answers {
-                val refs=secondArg<List<String>>()
-                disk.query("SELECT * FROM pending_payments WHERE venueId=:venueId AND capturedOrderRef IN (${refs.indices.joinToString(",") { ":r$it" }}) AND $Q15_CANCELLED_CANDIDATE_SQL AND id>:cursor ORDER BY id LIMIT 50",
-                    mapOf("venueId" to firstArg<String>(),"cursor" to arg<String>(2)) + refs.mapIndexed { i,s -> "r$i" to s }).map(disk::decode)
-            }
+            coEvery { dao.cobrosDeMesasQueRetienenQ16(any(),any()) } answers { deMesas(firstArg(),secondArg()) }
+            coEvery { dao.hayCobroDeMesasQueRetieneQ16(any()) } answers { hayDeMesas(firstArg()) }
             coEvery { dao.resolve(any(),any(),any(),any(),any()) } answers {
                 disk.sql("UPDATE pos_sync_intents SET status=:s WHERE id=:id",mapOf("s" to secondArg<String>(),"id" to firstArg<String>()));Unit
             }
@@ -82,13 +70,18 @@ class Q16OutboxPrecioTest {
             val api=Retrofit.Builder().baseUrl(disk.server.url("/"))
                 .client(okhttp3.OkHttpClient.Builder().addNetworkInterceptor(InterceptorDePrecioQ16).build())
                 .addConverterFactory(Json { ignoreUnknownKeys=true }.asConverterFactory("application/json".toMediaType())).build().create(ApiService::class.java)
-            outbox=SyncOutbox(dao,api,disk.network,disk.storage,disk.drawer,context,cache)
+            outbox=SyncOutbox(dao,api,disk.network,disk.storage,disk.drawer,context,cache,cobros=cobros)
             // Arranca sin red; la colección observa esta instancia false. El test activa sólo
             // la lectura posterior para drenar explícitamente y esperar el método real.
             every { disk.network.isConnected } returns MutableStateFlow(false)
             outbox.usarContextoDeSincronizacion(Dispatchers.Unconfined)
             outbox.start(VENUE)
         }
+        private fun conRefs(sql:String,venue:String,refs:List<String>)=disk.query(sql.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
+            mapOf("venueId" to venue)+refs.mapIndexed { i,v -> "r$i" to v })
+        /** Los SQL de producción de los cobros de Mesas que detienen a su ronda. */
+        fun deMesas(venue:String,refs:List<String>)=conRefs(Q16_COBROS_DE_MESAS_SQL,venue,refs).map { it["capturedOrderRef"] as String }
+        fun hayDeMesas(venue:String)=(disk.query(Q16_HAY_COBRO_DE_MESAS_SQL,mapOf("venueId" to venue)).single().values.single() as Number).toInt()!=0
         fun add(id:String,seq:Int,ref:String="L",type:String=SyncIntentTypes.ADD_ITEMS,llave:String="localOrderId") {
             val payload=JSONObject().put(llave,ref).put("items",org.json.JSONArray("""[{"productId":"original-product","quantity":1}]""")).toString()
             disk.sql("INSERT INTO pos_sync_intents(id,venue_id,status,created_at,type,seq,payload_json) VALUES(:id,:v,'PENDING',1,:t,:s,:p)",mapOf("id" to id,"v" to VENUE,"t" to type,"s" to seq,"p" to payload))
@@ -196,10 +189,8 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             f.add("add",1)
             val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.referenciasSinResolverQ16(any(),any()) } coAnswers {
-                val refs=secondArg<List<String>>()
-                val original=f.disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>())+refs.mapIndexed { i,v -> "r$i" to v }).map { it["capturedOrderRef"] as String }
+            coEvery { f.dao.cobrosDeMesasQueRetienenQ16(any(),any()) } coAnswers {
+                val original=f.deMesas(firstArg(),secondArg())
                 read.complete(Unit);release.await();original
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -215,10 +206,8 @@ class Q16OutboxPrecioTest {
     @Test fun `captura de otra sucursal durante consulta no bloquea admision propia`()=runTest {
         Fixture().use { f ->
             f.add("add",1);val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.referenciasSinResolverQ16(any(),any()) } coAnswers {
-                val refs=secondArg<List<String>>()
-                val original=f.disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>())+refs.mapIndexed { i,v -> "r$i" to v }).map { it["capturedOrderRef"] as String }
+            coEvery { f.dao.cobrosDeMesasQueRetienenQ16(any(),any()) } coAnswers {
+                val original=f.deMesas(firstArg(),secondArg())
                 read.complete(Unit);release.await();original
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -251,10 +240,8 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             f.disk.seed(order="R");f.add("add",1)
             val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.referenciasSinResolverQ16(any(),any()) } coAnswers {
-                val refs=secondArg<List<String>>()
-                val original=f.disk.query(Q16_CAPTURED_UNRESOLVED_REFS_SQL.replace(":refs",refs.indices.joinToString(",") { ":r$it" }),
-                    mapOf("venueId" to firstArg<String>())+refs.mapIndexed { i,v -> "r$i" to v }).map { it["capturedOrderRef"] as String }
+            coEvery { f.dao.cobrosDeMesasQueRetienenQ16(any(),any()) } coAnswers {
+                val original=f.deMesas(firstArg(),secondArg())
                 assertTrue(original.isEmpty());read.complete(Unit);release.await();original
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -334,8 +321,8 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             historical(f);f.add("unpaid",1,ref="R")
             val read=CompletableDeferred<Unit>();val release=CompletableDeferred<Unit>()
-            coEvery { f.dao.hayCapturaSinResolverQ16(any()) } coAnswers {
-                val answer=(f.disk.query(Q16_VENUE_CAPTURE_UNRESOLVED_SQL,mapOf("venueId" to firstArg<String>())).single().values.single() as Number).toInt()!=0
+            coEvery { f.dao.hayCobroDeMesasQueRetieneQ16(any()) } coAnswers {
+                val answer=f.hayDeMesas(firstArg())
                 assertFalse(answer);read.complete(Unit);release.await();answer
             }
             val drain=async(Dispatchers.Unconfined) { f.drain() }
@@ -351,7 +338,7 @@ class Q16OutboxPrecioTest {
         Fixture().use { f ->
             historical(f);f.disk.seed(order="L");f.disk.sql("UPDATE pending_payments SET venueId='OTHER'")
             f.add("unpaid",1,ref="R");f.drain();assertEquals(1,f.disk.server.requestCount)
-            coEvery { f.dao.hayCapturaSinResolverQ16(any()) } throws java.io.IOException("owned read failure")
+            coEvery { f.dao.hayCobroDeMesasQueRetieneQ16(any()) } throws java.io.IOException("owned read failure")
             f.drain();assertEquals(1,f.disk.server.requestCount)
             assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("unpaid")["q15Reason"])
         }
@@ -380,12 +367,6 @@ class Q16OutboxPrecioTest {
     @Test fun `cobro viejo sin captura en la cola sigue reteniendo su mesa`() = runTest {
         Fixture().use { f -> f.add("open",1,type=SyncIntentTypes.OPEN_TABLE);f.add("pay",2,type=SyncIntentTypes.PAY_CASH)
             f.disk.sql("UPDATE pos_sync_intents SET capturedOrderRef='L' WHERE id='pay'");f.drain()
-            assertEquals(0,f.disk.server.requestCount);assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("open")["q15Reason"])
-        }
-    }
-    @Test fun `cobro rechazado de la misma mesa sigue reteniendo`() = runTest {
-        Fixture().use { f -> f.add("open",1,type=SyncIntentTypes.OPEN_TABLE);f.pagarSinRed()
-            f.disk.sql("UPDATE pos_sync_intents SET status='REJECTED' WHERE id='pay'");f.drain()
             assertEquals(0,f.disk.server.requestCount);assertEquals(ConciliacionDelCobro.PRICE_PROOF_PENDING,f.row("open")["q15Reason"])
         }
     }

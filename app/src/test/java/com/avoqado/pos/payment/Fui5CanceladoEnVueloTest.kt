@@ -185,14 +185,6 @@ class Fui5CanceladoEnVueloTest {
             val query = mapOf("venueId" to row.venueId, "busqueda" to "", "revisadas" to 1)
             assertEquals(1, (f.query(Q15_HISTORY_COUNT_SQL, query).single()["total"] as Number).toInt())
             assertEquals(0, (f.query(Q15_HISTORY_COUNT_SQL, query + ("revisadas" to 0)).single()["total"] as Number).toInt())
-            Q16OutboxPrecioTest.Fixture().use { q ->
-                q.disk.insertCaptured(saved)
-                assertFalse(q.dao.hayCapturaSinResolverQ16(row.venueId))
-                assertTrue(q.dao.referenciasSinResolverQ16(row.venueId, listOf(key)).isEmpty())
-                q.disk.sql("UPDATE pending_payments SET q15ResultJson='{}' WHERE id=:id", mapOf("id" to key))
-                assertTrue(q.dao.hayCapturaSinResolverQ16(row.venueId))
-                assertEquals(listOf(key), q.dao.referenciasSinResolverQ16(row.venueId, listOf(key)))
-            }
         }
     }
 
@@ -352,17 +344,6 @@ class Fui5CanceladoEnVueloTest {
                 assertFalse(kind, f.service.confirmarRevisionCancelada(proposal)); assertEquals(kind, 2, calls.get())
                 assertNull(kind, f.row(key)["q15ReviewedAt"])
             }
-    }
-
-    @Test fun `FUI5 Q16 global y por referencias revisan mas de 50 EN_VUELO sin ocultar prueba invalida`() = runBlocking {
-        Q16OutboxPrecioTest.Fixture().use { f ->
-            repeat(55) { f.disk.insertCaptured(reviewed(original(id = "fui5-${it.toString().padStart(3, '0')}"))) }
-            assertFalse(f.dao.hayCapturaSinResolverQ16(Q16PrecioCapturadoTest.VENUE))
-            assertTrue(f.dao.referenciasSinResolverQ16(Q16PrecioCapturadoTest.VENUE, listOf("fui5-venta-original")).isEmpty())
-            f.disk.sql("UPDATE pending_payments SET q15ResultJson='{}' WHERE id='fui5-054'")
-            assertTrue(f.dao.hayCapturaSinResolverQ16(Q16PrecioCapturadoTest.VENUE))
-            assertEquals(listOf("fui5-venta-original"), f.dao.referenciasSinResolverQ16(Q16PrecioCapturadoTest.VENUE, listOf("fui5-venta-original")))
-        }
     }
 
     @Test fun `FUI5 count enVuelo pagina todos y no mezcla candidatos EN_VUELO con FAILED`() = runBlocking {

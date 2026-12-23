@@ -3,6 +3,7 @@ package com.avoqado.pos.payment.data
 import android.util.Log
 import com.avoqado.pos.cashdrawer.data.CODIGO_CIERRE_EN_PROCESO
 import com.avoqado.pos.cashdrawer.data.CashDrawerRepository
+import com.avoqado.pos.cashdrawer.data.PendingCashSales
 import com.avoqado.pos.core.data.local.SecureStorage
 import com.avoqado.pos.core.data.local.database.PendingPaymentDao
 import com.avoqado.pos.core.data.local.database.PendingPaymentEntity
@@ -1633,14 +1634,16 @@ class PaymentSyncService @Inject constructor(
     suspend fun sinEnviarCount(): Int = dao.getUnsyncedPayments().size + dao.enVueloCount()
 
     /**
-     * D53: lo que frena el cambio de usuario por PIN: la cola ([sinEnviarCount] sin los `EN_VUELO`) y los apartados que se resuelven SOLOS
+     * D53: lo que frena el cambio de usuario por PIN: la cola ([sinEnviarCount] sin los `EN_VUELO` ni, hz:d4a69b04:D1, lo retenido con un
+     * motivo que nadie sube solo) y los apartados que se resuelven SOLOS
      * ([CashPaymentRepository.enVueloQueSeResuelveSolo]). Un apartado que espera a una persona («Ya pagó de otra forma» a medias, uno de la
      * app de antes) ya no lo frena: no sale solo y el gerente tiene que poder entrar a resolverlo; conserva su `staffId`. «Cerrar sesión» y
      * cambiar de sucursal siguen contándolos todos ([blockingWorkCount]).
      */
     // ponytail (Codex D52 r1 #1): la cola de OTRA sucursal también frena el relevo. La cola la manda con la sesión vigente, y si quien
     // entra no tiene esa sucursal el servidor contesta 403 y el cobro queda FAILED (anotado como AJENO en la deuda).
-    suspend fun sinEnviarParaElRelevo(): Int = dao.getUnsyncedPayments().size + cashPaymentRepository.enVueloQueSeResuelveSolo()
+    suspend fun sinEnviarParaElRelevo(): Int =
+        dao.getUnsyncedPayments().count { PendingCashSales.todaviaPuedeSubir(it) } + cashPaymentRepository.enVueloQueSeResuelveSolo()
 
     /** D53: los apartados del local que esperan a una persona ([CashPaymentRepository.enVueloPorRevisar]); el aviso los cuenta «por revisar». */
     suspend fun sinConfirmarPorRevisar(): Int = cashPaymentRepository.enVueloPorRevisar()

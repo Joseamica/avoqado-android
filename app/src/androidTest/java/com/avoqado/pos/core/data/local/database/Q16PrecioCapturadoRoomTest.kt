@@ -20,19 +20,21 @@ class Q16PrecioCapturadoRoomTest {
     private suspend fun payment(id:String,ref:String,venue:String="A",status:String="PENDING") {
         db.pendingPaymentDao().insert(PendingPaymentEntity(id,venue,"staff",10005,500,"CASH","ORDER",orderId=ref,syncStatus=status,capturedOrderRef=ref))
     }
+    /** Las cuentas de los cobros que no han subido; cuáles detienen a su ronda lo prueba `RondaNoEsperaAUnaPersonaTest`. */
+    private suspend fun cobros(venue:String,vararg refs:String)=db.syncIntentDao().cobrosSinSubirQ16(venue,refs.toList()).map { it.capturedOrderRef }
     @Test fun pendientes_y_reservas_no_pierden_enlace_pero_historia_confirmada_no_bloquea()=runBlocking {
         payment("pending","R");payment("flight","F",status="EN_VUELO");payment("done","D",status="SYNCED")
-        assertEquals(setOf("R","F"),db.syncIntentDao().referenciasSinResolverQ16("A",listOf("R","F","D")).toSet())
+        assertEquals(setOf("R","F"),cobros("A","R","F","D").toSet())
     }
     @Test fun ref_exacta_y_tenant_sin_truncar_en_silencio()=runBlocking {
         payment("a","order");payment("b","other","B")
-        assertEquals(listOf("order"),db.syncIntentDao().referenciasSinResolverQ16("A",listOf("order","other")))
-        assertTrue(db.syncIntentDao().referenciasSinResolverQ16("A",listOf("orde")).isEmpty())
+        assertEquals(listOf("order"),cobros("A","order","other"))
+        assertTrue(cobros("A","orde").isEmpty())
     }
     @Test fun paycash_pendiente_se_consulta_por_indice_y_acked_no_impide_ronda_nueva()=runBlocking {
         db.syncIntentDao().insertWithNextSeq(SyncIntentEntity("pay","A",seq=0,type="PAY_CASH",payloadJson="{}",capturedOrderRef="R"))
         db.syncIntentDao().insertWithNextSeq(SyncIntentEntity("done","A",seq=0,type="PAY_CASH",payloadJson="{}",status="ACKED",capturedOrderRef="D"))
-        assertEquals(listOf("R"),db.syncIntentDao().referenciasSinResolverQ16("A",listOf("R","D")))
+        assertEquals(listOf("R"),db.syncIntentDao().cobrosDeMesasQueRetienenQ16("A",listOf("R","D")))
     }
     @Test fun price_hold_conserva_captura_y_no_libera_por_revision()=runBlocking {
         payment("a","R")
@@ -42,12 +44,12 @@ class Q16PrecioCapturadoRoomTest {
         val after=db.pendingPaymentDao().findForVenue("A","a")!!
         assertEquals(before.amountCents,after.amountCents);assertEquals(before.retryCount,after.retryCount)
         assertEquals(before.orderId,after.orderId);assertEquals("PENDING",after.syncStatus)
-        assertEquals(listOf("R"),db.syncIntentDao().referenciasSinResolverQ16("A",listOf("R")))
+        assertEquals(listOf("R"),cobros("A","R"))
     }
     @Test fun captura_room_real_invalida_lectura_vacia_y_raw_tambien()=runBlocking {
         for(raw in listOf(false,true)) {
             val venue="A-$raw";val token=AdmisionDePrecioQ16.snapshot(venue)
-            assertTrue(db.syncIntentDao().referenciasSinResolverQ16(venue,listOf("L")).isEmpty())
+            assertTrue(cobros(venue,"L").isEmpty())
             val row=PendingPaymentEntity("p-$raw",venue,"staff",10005,500,"CASH","ORDER",orderId="L",capturedOrderRef="L")
             if(raw) db.pendingPaymentDao().insertRaw(row) else db.pendingPaymentDao().insert(row)
             var sent=false;assertFalse(AdmisionDePrecioQ16.admit(token) { sent=true });assertFalse(sent)
@@ -91,19 +93,20 @@ class Q16PrecioCapturadoRoomTest {
         assertEquals(row.copy(orderId="R",q15Reason=null),after)
     }
     @Test fun ausencia_room_real_incluye_null_todos_no_terminales_y_respeta_venue()=runBlocking {
-        assertFalse(db.syncIntentDao().hayCapturaSinResolverQ16("A"))
+        val dao=db.syncIntentDao()
+        assertTrue(dao.cobrosSinSubirQ16("A").isEmpty())
         for(status in listOf("PENDING","SYNCING","FAILED","EN_VUELO","UNKNOWN")) {
             val row=PendingPaymentEntity("null-$status","A-$status","staff",10005,500,"CASH","ORDER",syncStatus=status)
             db.pendingPaymentDao().insertRaw(row)
-            assertTrue(db.syncIntentDao().hayCapturaSinResolverQ16("A-$status"))
+            assertEquals(listOf(row.id),dao.cobrosSinSubirQ16("A-$status").map { it.id })
         }
         db.pendingPaymentDao().insertRaw(PendingPaymentEntity("terminal","terminal","staff",10005,500,"CASH","ORDER",syncStatus="SYNCED"))
-        assertFalse(db.syncIntentDao().hayCapturaSinResolverQ16("terminal"))
-        for(status in listOf("PENDING","HELD","REJECTED","UNKNOWN")) {
-            db.syncIntentDao().insert(SyncIntentEntity("pay-$status","pay-$status",seq=1,type="PAY_CASH",payloadJson="{}",status=status))
-            assertTrue(db.syncIntentDao().hayCapturaSinResolverQ16("pay-$status"))
+        assertTrue(dao.cobrosSinSubirQ16("terminal").isEmpty())
+        assertFalse(dao.hayCobroDeMesasQueRetieneQ16("A"))
+        for((status,retiene) in listOf("PENDING" to true,"HELD" to true,"UNKNOWN" to true,"REJECTED" to false,"ACKED" to false)) {
+            dao.insert(SyncIntentEntity("pay-$status","pay-$status",seq=1,type="PAY_CASH",payloadJson="{}",status=status))
+            assertEquals(status,retiene,dao.hayCobroDeMesasQueRetieneQ16("pay-$status"))
         }
-        db.syncIntentDao().insert(SyncIntentEntity("ack","ack",seq=1,type="PAY_CASH",payloadJson="{}",status="ACKED"))
-        assertFalse(db.syncIntentDao().hayCapturaSinResolverQ16("ack"));assertFalse(db.syncIntentDao().hayCapturaSinResolverQ16("A"))
+        assertFalse(dao.hayCobroDeMesasQueRetieneQ16("A"))
     }
 }

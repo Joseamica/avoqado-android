@@ -174,45 +174,29 @@ data class SyncSequenceStateEntity(
 
 /**
  * 19-oct (mesa sin red retenida): un PAY_CASH de ESTA cola, en espera normal (PENDING) y con su captura, ya no retiene a su
- * OPEN/ADD: va detrás por FIFO y la mesa se esperaba a sí misma para siempre. Siguen reteniendo el rechazado, el que está en
- * vuelo (HELD) y el historial sin captura (dudoso). La diferencia de precio se ve al confirmar el cobro (`ConciliacionDelCobro`).
+ * OPEN/ADD: va detrás por FIFO y la mesa se esperaba a sí misma para siempre. hz:d4a69b04:D1: el rechazado tampoco; lo resuelve una
+ * persona y detenía la cola entera. Siguen reteniendo el que está en vuelo (HELD) y el historial sin captura (dudoso). La diferencia de
+ * precio se ve al confirmar el cobro (`ConciliacionDelCobro`).
  */
-internal const val Q16_COBRO_QUE_RETIENE = "status!='ACKED' AND NOT (status='PENDING' AND q15CaptureJson IS NOT NULL)"
+internal const val Q16_COBRO_QUE_RETIENE = "status NOT IN ('ACKED','REJECTED') AND NOT (status='PENDING' AND q15CaptureJson IS NOT NULL)"
 
-internal const val Q16_CAPTURED_UNRESOLVED_REFS_SQL = "SELECT capturedOrderRef FROM pending_payments WHERE venueId=:venueId AND capturedOrderRef IN (:refs) AND syncStatus!='SYNCED' AND NOT ($Q15_CANCELLED_CANDIDATE_SQL) UNION SELECT capturedOrderRef FROM pos_sync_intents WHERE venue_id=:venueId AND capturedOrderRef IN (:refs) AND type='PAY_CASH' AND $Q16_COBRO_QUE_RETIENE LIMIT 100"
+// hz:d4a69b04:D1: el SQL sólo acota; cuáles detienen a su ronda lo dice `losQueSubenSolos`, la misma regla del cierre de caja.
+internal const val Q16_COBROS_SIN_SUBIR_SQL = "SELECT * FROM pending_payments WHERE venueId=:venueId AND syncStatus!='SYNCED'"
+internal const val Q16_COBROS_DE_MESAS_SQL = "SELECT DISTINCT capturedOrderRef FROM pos_sync_intents WHERE venue_id=:venueId AND capturedOrderRef IN (:refs) AND type='PAY_CASH' AND $Q16_COBRO_QUE_RETIENE"
+internal const val Q16_HAY_COBRO_DE_MESAS_SQL = "SELECT EXISTS(SELECT 1 FROM pos_sync_intents WHERE venue_id=:venueId AND type='PAY_CASH' AND $Q16_COBRO_QUE_RETIENE)"
 
 @Dao
 interface SyncIntentDao {
-    @Query(Q16_VENUE_CAPTURE_UNRESOLVED_SQL)
-    suspend fun hayCapturaSinResolverSqlQ16(venueId: String): Boolean
-    @Query(Q15_CANCELLED_PAGE_SQL)
-    suspend fun canceladosCandidatosQ16(venueId: String, cursor: String): List<PendingPaymentEntity>
-    suspend fun hayCapturaSinResolverQ16(venueId: String): Boolean {
-        if (hayCapturaSinResolverSqlQ16(venueId)) return true
-        var cursor = ""
-        do {
-            val page = canceladosCandidatosQ16(venueId, cursor)
-            if (page.any { !RevisionCanceladoCero.revisado(it) }) return true
-            if (page.size < 50) return false
-            cursor = page.last().id
-        } while (true)
-    }
-
-    @Query(Q16_CAPTURED_UNRESOLVED_REFS_SQL)
-    suspend fun referenciasSinResolverSqlQ16(venueId: String, refs: List<String>): List<String>
-    @Query("SELECT * FROM pending_payments WHERE venueId=:venueId AND capturedOrderRef IN (:refs) AND $Q15_CANCELLED_CANDIDATE_SQL AND id>:cursor ORDER BY id LIMIT 50")
-    suspend fun canceladosPorReferenciaQ16(venueId: String, refs: List<String>, cursor: String): List<PendingPaymentEntity>
-    suspend fun referenciasSinResolverQ16(venueId: String, refs: List<String>): List<String> {
-        require(refs.size <= 100)
-        val result = referenciasSinResolverSqlQ16(venueId, refs).toMutableSet()
-        var cursor = ""
-        do {
-            val page = canceladosPorReferenciaQ16(venueId, refs, cursor)
-            page.filterNot(RevisionCanceladoCero::revisado).mapNotNullTo(result) { it.capturedOrderRef }
-            if (page.size < 50 || result.containsAll(refs)) return result.toList()
-            cursor = page.last().id
-        } while (true)
-    }
+    /** Los cobros de la cola de cobros que todavía no suben: los de las cuentas [refs], o los de toda la sucursal. */
+    @Query("$Q16_COBROS_SIN_SUBIR_SQL AND capturedOrderRef IN (:refs)")
+    suspend fun cobrosSinSubirQ16(venueId: String, refs: List<String>): List<PendingPaymentEntity>
+    @Query(Q16_COBROS_SIN_SUBIR_SQL)
+    suspend fun cobrosSinSubirQ16(venueId: String): List<PendingPaymentEntity>
+    /** Las cuentas de [refs] con un cobro de Mesas que las detiene ([Q16_COBRO_QUE_RETIENE]). */
+    @Query(Q16_COBROS_DE_MESAS_SQL)
+    suspend fun cobrosDeMesasQueRetienenQ16(venueId: String, refs: List<String>): List<String>
+    @Query(Q16_HAY_COBRO_DE_MESAS_SQL)
+    suspend fun hayCobroDeMesasQueRetieneQ16(venueId: String): Boolean
 
     @Query(SEED_SYNC_SEQUENCE_SQL)
     suspend fun seedSequenceState()
@@ -443,5 +427,3 @@ interface SyncIntentDao {
     @Query(Q15_INTENT_TTL_SQL)
     suspend fun deleteOldAcked(olderThan: Long)
 }
-
-internal const val Q16_VENUE_CAPTURE_UNRESOLVED_SQL = "SELECT (EXISTS(SELECT 1 FROM pending_payments WHERE venueId=:venueId AND syncStatus!='SYNCED' AND NOT ($Q15_CANCELLED_CANDIDATE_SQL) LIMIT 1) OR EXISTS(SELECT 1 FROM pos_sync_intents WHERE venue_id=:venueId AND type='PAY_CASH' AND $Q16_COBRO_QUE_RETIENE LIMIT 1))"

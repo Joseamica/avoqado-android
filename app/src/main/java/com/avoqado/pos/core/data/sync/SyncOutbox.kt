@@ -9,6 +9,7 @@ import com.avoqado.pos.core.data.local.database.SyncIntentEntity
 import com.avoqado.pos.core.data.local.database.esMesaConSaldo
 import com.avoqado.pos.core.data.network.ApiService
 import com.avoqado.pos.core.util.ConnectivityMonitor
+import com.avoqado.pos.payment.data.losQueSubenSolos
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
@@ -99,6 +100,8 @@ class SyncOutbox @Inject constructor(
     private val fotos: FotosDeMesas? = null,
     /** hz:74e85c6b:D2: las copias que una pantalla de cocina no ha recibido; las de una ronda descartada se van con ella. */
     private val entregasKds: com.avoqado.pos.kds.data.local.EntregasKdsPendientesDao? = null,
+    /** hz:d4a69b04:D1: qué cobro a medias se resuelve solo ([losQueSubenSolos]). null sólo en pruebas que no lo miran: cuentan todos. */
+    private val cobros: com.avoqado.pos.payment.data.CashPaymentRepository? = null,
 ) {
     private var scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     /** Se fija antes de start; producción conserva IO. Permite probar el drenaje real sin timers concurrentes. */
@@ -450,7 +453,11 @@ class SyncOutbox @Inject constructor(
         return capability.version == 1 && capability.enabled && capability.replayLaneVersion == 1
     }
 
-    /** Q16: ningún precio local/actual autoriza revalorar una venta ya capturada. */
+    /**
+     * Q16: ningún precio local/actual autoriza revalorar una venta ya capturada: la ronda espera al cobro de su mesa que sube solo.
+     * hz:d4a69b04:D1: al que resuelve una persona no lo espera (con internet la ronda tampoco): la cola es una sola fila, así que detenía
+     * las rondas de todas las mesas, y con ellas al gerente que lo resuelve («Hay N operaciones sin enviar» en «Cambiar usuario»).
+     */
     private suspend fun antesDePrecioPendiente(venueId: String, rows: List<SyncIntentEntity>): List<SyncIntentEntity> {
         require(rows.size <= BATCH_SIZE)
         val available = rows.takeWhile { it.q15Reason != com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING }
@@ -466,7 +473,8 @@ class SyncOutbox @Inject constructor(
             aliases[index] = try {
                 resolved[ref] ?: try { tableDrafts.priceReferencesQ16(venueId, ref) }
                 catch (unknown: com.avoqado.pos.tables.data.TableRoundDraftStore.UnknownHistoryQ16) {
-                    val hasCapture = venueHasCapture ?: dao.hayCapturaSinResolverQ16(venueId).also { venueHasCapture = it }
+                    val hasCapture = venueHasCapture ?: (cobros.losQueSubenSolos(venueId) { dao.cobrosSinSubirQ16(venueId) }.isNotEmpty() ||
+                        dao.hayCobroDeMesasQueRetieneQ16(venueId)).also { venueHasCapture = it }
                     if (hasCapture) throw unknown
                     setOf(ref) // Absence proved for this attempt only; do not rewrite the historical Snapshot.
                 }.also { resolved[ref] = it }
@@ -480,7 +488,8 @@ class SyncOutbox @Inject constructor(
         val refs = aliases.values.flatten().distinct()
         require(refs.size <= 100)
         if (refs.isEmpty()) return available
-        val captured = dao.referenciasSinResolverQ16(venueId, refs).toSet()
+        val captured = cobros.losQueSubenSolos(venueId) { dao.cobrosSinSubirQ16(venueId, refs) }.map { it.capturedOrderRef }.toSet() +
+            dao.cobrosDeMesasQueRetienenQ16(venueId, refs)
         val index = aliases.entries.firstOrNull { (_, ids) -> ids.any { it in captured } }?.key ?: return available
         check(dao.retenerIntentQ15(venueId, rows[index].id, com.avoqado.pos.payment.data.ConciliacionDelCobro.PRICE_PROOF_PENDING, System.currentTimeMillis()) == 1) {
             "No se pudo conservar la espera de precio"

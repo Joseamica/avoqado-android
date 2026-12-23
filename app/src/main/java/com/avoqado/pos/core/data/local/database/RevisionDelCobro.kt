@@ -99,7 +99,6 @@ const val Q15_CANCELLED_ZERO_PAYMENT_REVIEW_SQL = """UPDATE pending_payments SET
 
 // Only a candidate: every reader must validate its original identity and proof in Kotlin, without SQLite JSON1.
 internal const val Q15_CANCELLED_CANDIDATE_SQL = "COALESCE(id!='' AND syncStatus IN ('FAILED','EN_VUELO') AND paymentType='ORDER' AND amountCents=0 AND tipCents=0 AND q15Reason='CANCELLED_ZERO_PAYMENT' AND q15ReviewedAt IS NOT NULL AND q15ReviewedBy IS NOT NULL AND q15ReviewRole IS NOT NULL AND q15ResultJson IS NOT NULL,0)"
-internal const val Q15_CANCELLED_PAGE_SQL = "SELECT * FROM pending_payments WHERE venueId=:venueId AND $Q15_CANCELLED_CANDIDATE_SQL AND id>:cursor ORDER BY id LIMIT 50"
 internal const val Q15_CANCELLED_STATE_PAGE_SQL = "SELECT * FROM pending_payments WHERE syncStatus=:estado AND $Q15_CANCELLED_CANDIDATE_SQL AND id>:cursor ORDER BY id LIMIT 50"
 internal const val Q15_EN_VUELO_COUNT_SQL = "SELECT COUNT(*) FROM pending_payments WHERE syncStatus='EN_VUELO' AND NOT ($Q15_CANCELLED_CANDIDATE_SQL)"
 internal const val Q15_FAILED_ORDINARY_SQL = "SELECT * FROM pending_payments WHERE syncStatus='FAILED' AND NOT ($Q15_CANCELLED_CANDIDATE_SQL) ORDER BY createdAt DESC"
