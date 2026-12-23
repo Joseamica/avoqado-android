@@ -51,6 +51,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowDialog
+import java.io.File
 
 /** hz:310453f8:D5: con «Buscar» o «Crear producto» abierto, «atrás» minimizaba el POS (en Mesas pedía salir de la mesa) en vez de cerrarlos. */
 @RunWith(RobolectricTestRunner::class)
@@ -254,15 +255,20 @@ class AtrasCierraBuscarTest {
         assertFalse(creando)
     }
 
-    /** `CreateClassSessionScreen` lo monta dentro de una hoja, que es otra ventana. */
+    /**
+     * `CreateClassSessionScreen` lo monta dentro de una hoja, que es otra ventana. Sin `alAtras`, Material atiende «atrás» por su cuenta
+     * (en Android 16 le gana al de adentro) y la cerraba a medio guardar.
+     */
     @OptIn(ExperimentalMaterial3Api::class)
-    @Test fun `dentro de una hoja atras cierra solo Crear producto`() {
+    @Test fun `dentro de una hoja atras cierra solo Crear producto, y guardando no hace nada`() {
+        val clases = File("src/main/java/com/avoqado/pos/reservations/presentation/classsessions/CreateClassSessionScreen.kt").readText()
+        assertTrue("alAtras = " in clases.substringAfter("if (showCreateProduct) {").substringBefore("CreateProductView("))
         rule.setContent {
             AvoqadoTheme {
                 BackHandler { alFondo++ }
                 Text("Nueva clase")
                 if (creando) {
-                    AvoqadoModalBottomSheet(conXPropia = true, onDismissRequest = { creando = false },
+                    AvoqadoModalBottomSheet(conXPropia = true, onDismissRequest = { creando = false }, alAtras = { creando = false },
                         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
                         CreateProductView(productsRepository = repo, productType = "CLASS", onProductCreated = {}, onDismiss = { creando = false })
                     }
@@ -271,6 +277,15 @@ class AtrasCierraBuscarTest {
         }
         rule.runOnIdle { creando = true }
         rule.onNodeWithText("Crear clase nueva").assertExists()
+        llenar()
+        rule.onNodeWithText("Guardar").performClick()
+        rule.waitForIdle()
+        atras()
+        assertTrue("guardando", creando)
+        alta.complete(Result.failure(Exception("Sin conexión")))
+        rule.waitForIdle()
+        atras()   // el aviso
+        assertTrue(creando)
         atras()
         assertFalse(creando)
         assertEquals(0, alFondo)
