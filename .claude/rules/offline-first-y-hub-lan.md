@@ -229,6 +229,10 @@ No depende del hub Premium: viaja por el MISMO transporte. Espejo en iOS con los
   comparten. Si el folio va en más de un tiempo (se cuenta con las entregas guardadas de antemano), su papel sale SIN marca;
   sin guardado previo y con más de un tiempo, ninguno marca; el replay no marca filas `round:`. Costo aceptado: ese tiempo
   se ve en papel Y en la pantalla (duplicado, nunca pérdida). Mostrador (`sale:`) y ronda de un tiempo marcan como siempre.
+  Todo eso es de un solo «Listo». **Por producto** (`preparationVersion` 1; hz:nube0000:na45839e) la marca no esconde nada, sólo le da su
+  hora al historial de cocina («En papel»): ahí toda hoja de RESPALDO avisa al salir. La que sale después (la libreta, «Volver a imprimir», el
+  replay) avisa una vez, en `ComandaDispatcher.cerrarPapelQueSalio`, con el folio y la estación de su fila; la de un tiempo LIBERADO, en
+  `PreparationDeliveryService.avisarPapel`, con los de sus renglones. Se encola sólo en `SyncOutbox.encolarMarcas`.
 - **Se guarda ANTES de tocar la red:** cada entrega «sólo pantalla» va a `entregas_kds_pendientes` (una fila por plan:
   `<folio>|<orderItemIds>`). 🔴 **Papel y pantalla son DOS obligaciones de la misma fila** (hz:74e85c6b:D2): decidido el papel (salió, o
   la estación no tiene impresora), la fila se queda sin él (`planes` vacíos) para la pantalla que no la ha recibido; y si la pantalla acusa
