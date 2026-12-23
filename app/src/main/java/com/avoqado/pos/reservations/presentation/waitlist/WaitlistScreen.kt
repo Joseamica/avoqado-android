@@ -33,6 +33,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -123,7 +124,7 @@ fun WaitlistScreen(
             when {
                 state.isLoading && state.entries.isEmpty() -> CenteredLoading()
                 state.entries.isEmpty() && fallo != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    AvisoDeLecturaFallida(fallo = fallo, textos = textosSinCargar(fallo), onReintentar = viewModel::cargarTodo)
+                    AvisoDeLecturaFallida(fallo = fallo, textos = textosSinCargar(fallo), onReintentar = viewModel::load)
                 }
                 state.entries.isEmpty() -> EmptyState(onAdd = { showAdd = true })
                 else -> {
@@ -157,6 +158,7 @@ fun WaitlistScreen(
 
     // Con `agregando`: si gira la tableta a medio envío, la hoja vuelve apagada y no deja salir sin saber si falló.
     if (showAdd || state.agregando) {
+        LaunchedEffect(Unit) { viewModel.cargarClientesSiFaltan() }
         AddWaitlistSheet(
             customers = customers,
             zone = viewModel.zone,

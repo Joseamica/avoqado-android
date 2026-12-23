@@ -57,6 +57,8 @@ class WaitlistPantallaTest {
     /** Lo que contesta el SERVIDOR cada vez que se pide la lista. */
     private var lista: Result<List<WaitlistEntry>> = Result.success(emptyList())
     private var clientes = Result.success(listOf(Customer("c1", "Beto"), Customer("c2", "Caro")))
+    /** Una por consulta de clientes: true si fue en segundo plano (un «no» del SERVIDOR no abre el PIN de gerente). */
+    private val consultasDeClientes = mutableListOf<Boolean>()
 
     /** Una por cada alta que salió; la prueba la contesta cuando quiere. */
     private val altas = mutableListOf<CompletableDeferred<Result<WaitlistEntry>>>()
@@ -67,7 +69,9 @@ class WaitlistPantallaTest {
                 coEvery { fetchEntries(any()) } coAnswers { lista }
                 coEvery { addEntry(any()) } coAnswers { CompletableDeferred<Result<WaitlistEntry>>().also { altas += it }.await() }
             },
-            customersRepository = mockk(relaxed = true) { coEvery { fetchCustomers() } coAnswers { clientes } },
+            customersRepository = mockk(relaxed = true) {
+                coEvery { fetchCustomers(any(), any()) } coAnswers { consultasDeClientes += secondArg<Boolean>(); clientes }
+            },
             secureStorage = mockk(relaxed = true) { every { venueTimezone } returns "America/Mexico_City" },
         )
     }
@@ -79,6 +83,13 @@ class WaitlistPantallaTest {
 
     /** La X de la hoja, no la de la pantalla. */
     private fun cerrarLaHoja() = rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+
+    /** Fuera de la ventana de arriba. A menos de 16 dp, Android todavía lo cuenta como dentro. */
+    private fun tocarFuera() = rule.runOnIdle {
+        val t = SystemClock.uptimeMillis()
+        val arriba = ShadowDialog.getShownDialogs().last { it.isShowing }
+        listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP).forEach { arriba.onTouchEvent(MotionEvent.obtain(t, t, it, -100f, -100f, 0)) }
+    }
 
     /** Todo lo que la hoja deja tocar o escribir. */
     private fun vivos() = rule.onAllNodes(hasAnyAncestor(isDialog()) and isEnabled() and (hasClickAction() or hasSetTextAction()))
@@ -136,12 +147,13 @@ class WaitlistPantallaTest {
         agregar().performClick()
         contestar(Result.failure(UnknownHostException()))
 
-        rule.runOnIdle {
-            val t = SystemClock.uptimeMillis()
-            listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)
-                .forEach { ShadowDialog.getLatestDialog().onTouchEvent(MotionEvent.obtain(t, t, it, -5f, -5f, 0)) }
-        }
+        tocarFuera()
         rule.onNodeWithText("No se pudo agregar").assertExists()
+
+        // El mismo toque sí cierra la hoja, que ya no manda nada: cae fuera de verdad.
+        rule.onNodeWithText("Entendido").performClick()
+        tocarFuera()
+        rule.onNode(isDialog()).assertDoesNotExist()
     }
 
     @Test
@@ -206,7 +218,7 @@ class WaitlistPantallaTest {
     }
 
     @Test
-    fun `D5 - abierta sin internet, Reintentar tambien trae a los clientes guardados`() {
+    fun `D5 - abierta sin internet, al volver la red la hoja trae a los clientes guardados`() {
         lista = Result.failure(UnknownHostException()); clientes = Result.failure(UnknownHostException())
         abrirLaPantalla()
         lista = Result.success(emptyList()); clientes = Result.success(listOf(Customer("c1", "Beto")))
@@ -214,6 +226,16 @@ class WaitlistPantallaTest {
 
         buscarClienteGuardado()
         rule.onNodeWithText("Beto").assertExists()
+        assertEquals(listOf(false, true), consultasDeClientes)
+    }
+
+    @Test
+    fun `D5 - si el SERVIDOR no deja ver clientes, abrir la hoja no los vuelve a pedir`() {
+        clientes = Result.failure(IllegalStateException("No tienes permiso para ver los clientes"))
+        abrirLaPantalla()
+        buscarClienteGuardado()
+        rule.waitForIdle()
+        assertEquals(listOf(false), consultasDeClientes)
     }
 
     @Test

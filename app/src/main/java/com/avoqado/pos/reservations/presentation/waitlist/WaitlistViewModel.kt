@@ -54,8 +54,12 @@ class WaitlistViewModel @Inject constructor(
     private val _customers = MutableStateFlow<List<Customer>>(emptyList())
     val customers: StateFlow<List<Customer>> = _customers.asStateFlow()
 
+    /** La última consulta de clientes falló por la RED. */
+    private var faltanClientes = false
+
     init {
-        cargarTodo()
+        load()
+        pedirClientes()
         // Reload whenever a waitlist mutation happens elsewhere — e.g. a promote that finishes
         // through the create-reservation flow — so the row leaves the "Esperando" filter
         // without requiring a manual filter toggle.
@@ -69,11 +73,20 @@ class WaitlistViewModel @Inject constructor(
         load()
     }
 
-    /** Al abrir y en «Reintentar»: abierta sin internet, sin esto volvía la lista y «Buscar cliente» seguía vacío. */
-    fun cargarTodo() {
-        load()
+    /**
+     * Al abrir la hoja, como en «Agregar asistente» (`ClassSessionDetailViewModel`): con la pantalla abierta sin internet, la lista volvía y
+     * «Buscar cliente» seguía vacío. En segundo plano: si ahora el SERVIDOR dice que no, no sale el PIN de gerente.
+     */
+    fun cargarClientesSiFaltan() {
+        if (faltanClientes) pedirClientes(background = true)
+    }
+
+    private fun pedirClientes(background: Boolean = false) {
+        faltanClientes = false
         viewModelScope.launch {
-            customersRepository.fetchCustomers().onSuccess { _customers.value = it }
+            customersRepository.fetchCustomers(background = background)
+                .onSuccess { _customers.value = it }
+                .onFailure { faltanClientes = FalloDeLectura.de(it) == FalloDeLectura.SIN_RED }
         }
     }
 
