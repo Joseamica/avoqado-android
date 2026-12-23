@@ -225,6 +225,22 @@ object FloorGeometry {
         return round6(min(1.5, min(min(size.w, size.h) * 0.42, across / (0.62 * max(1, number.length)))))
     }
 
+    /**
+     * Letra del renglón de abajo de la mesa (su tiempo, «6 cuentas», su importe), en cuadros: la de siempre, 0.75, y sólo si no cabe se
+     * achica. Sin esto se partía y nada más se leía «6» (hz:14c40593:D4). No es la medida del número: ése va en negritas, más ancho.
+     * Girada, además de verse más angosta, el renglón se parte al ancho SIN girar: el lado menor cubre las dos cosas. A lo alto siempre cabe.
+     */
+    fun tableSubtitleFontCells(text: String, shape: String, size: CellSize, rotation: Int): Double {
+        val across = when {
+            shape.uppercase(Locale.ROOT) == "ROUND" -> size.w * 0.78
+            rotation % 180 == 0 -> size.w * 0.86
+            else -> min(size.w, size.h) * 0.86
+        }
+        val cabe = across / (0.5 * max(1, text.length))
+        // Los márgenes traen holgura: lo que casi llega a 0.75 ya cabía, y no cambia de tamaño.
+        return if (cabe >= 0.69) 0.75 else round6(cabe)
+    }
+
     /** Margen del lienzo alrededor del área, en cuadros, por lado. */
     data class Insets(val top: Int, val left: Int, val bottom: Int, val right: Int)
 

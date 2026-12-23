@@ -37,8 +37,9 @@ class SplitCheckDialogTest {
     private var renglones by mutableStateOf(listOf(TACOS, REFRESCO, POZOLE))
     private var separados: List<String>? = null
 
-    private fun hoja(separando: Boolean = false, sinRed: Boolean = false, motivo: String? = null) = compose.setContent {
-        AvoqadoTheme { SplitCheckDialog(renglones, onDismiss = {}, onConfirm = { separados = it }, separando = separando, sinRed = sinRed, motivo = motivo) }
+    private fun hoja(separando: Boolean = false, sinRed: Boolean = false, seCobraAqui: Boolean = true, motivo: String? = null) = compose.setContent {
+        AvoqadoTheme { SplitCheckDialog(renglones, onDismiss = {}, onConfirm = { separados = it }, separando = separando, sinRed = sinRed,
+            seCobraAqui = seCobraAqui, motivo = motivo) }
     }
     private fun tocar(texto: String) = compose.onNodeWithText(texto).performClick()
     private fun seLee(texto: String) = compose.onNodeWithText(texto).assertExists()
@@ -94,6 +95,17 @@ class SplitCheckDialogTest {
     @Test fun `sin internet avisa que se cobra en efectivo`() {
         hoja(sinRed = true)
         seLee("Sin internet: se cobra en efectivo y se sube sola al volver la conexión.")
+    }
+
+    /** H53: decía «Separar y cobrar $118.80» y la cuenta nueva salía con «falta confirmar su importe». */
+    @Test fun `si todavía no se puede cobrar, el botón sólo separa y dice qué falta`() {
+        hoja(sinRed = true, seCobraAqui = false)
+        compose.onNodeWithText("Separar").assertIsNotEnabled()
+        tocar("1× Tacos")
+        seLee("Falta confirmar el importe: se separa ahora y se cobra cuando vuelva la conexión.")
+        listOf("Separar y cobrar", "Con descuentos", "Sin internet").forEach(::noSeLee)
+        compose.onNodeWithText("Separar").assertIsEnabled().performClick()
+        assertEquals(listOf("i1"), separados)
     }
 
     @Test fun `lo que otro aparato se llevó deja de contar`() {
