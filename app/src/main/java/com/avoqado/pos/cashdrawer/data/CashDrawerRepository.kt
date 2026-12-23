@@ -926,7 +926,8 @@ internal fun pasoDelCierre(anterior: Long?, ahora: Long): PasoDelCierre = when {
 /**
  * 🔴 EL CIERRE ESPERA A SUS COBROS (barrera 2). Con un solo aparato, cerrar la caja sin red y abrir otra mandaba el cierre
  * antes que las ventas que se hicieron en ella: el servidor firmaba un sobrante y las ventas caían en el turno nuevo. Ahora el
- * cierre de la caja X no sale mientras X tenga cobros que todavía pueden subir ([PendingCashSales.cajasDeCobrosPorSubir]).
+ * cierre de la caja X no sale mientras X tenga cobros que suben solos ([PendingCashSales.cajasDeCobrosPorSubir]); el que sólo resuelve
+ * una persona no lo detiene (hz:310453f8:D7).
  *
  * Con TOPE: a los [PASES_DEL_CIERRE] pases con el servidor contestando el cierre sale igual. Una venta que llegue después
  * queda aparte con aviso en el servidor, nunca en el turno nuevo. Sin cobros por subir no espera nada.
@@ -4106,7 +4107,7 @@ class CashDrawerRepository @Inject constructor(
         pendingCashSales.cajasReferenciadas(venueId) + pendientes().map { it.sessionId }
 
     /**
-     * Los cobros de [caja] que todavía pueden subir, contando los guardados con el id LOCAL de esa caja (traducidos por el
+     * Los cobros de [caja] que suben solos, contando los guardados con el id LOCAL de esa caja (traducidos por el
      * alias). Un fallo al leer las colas no retiene el cierre: es la barrera de DATOS, no de errores (igual que
      * [sincronizarCajonPrimero]); el cierre sale como hoy y lo registra el log.
      */
