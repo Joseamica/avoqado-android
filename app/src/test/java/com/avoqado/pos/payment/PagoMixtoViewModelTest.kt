@@ -274,21 +274,59 @@ class PagoMixtoViewModelTest {
         assertNull(vm.buildPaymentContext().rating)
     }
 
-    // Auditoría r2 #1: tras las estrellas, «Dividir cuenta» (u otra caja) cobró una parte; el resto repetía las de la primera persona.
-    @Test fun `D4 una cuenta que ya tiene un pago no pide ni hereda estrellas`() = runTest {
+    // Auditorías r2 #1 y r4 #1: tras las estrellas, «Dividir cuenta» (u otra caja) cobró una parte. El resto repetía las de la primera
+    // persona, y luego nadie preguntaba: las de quien sí contestó se perdían. Se le preguntan a quien paga, sin otra propina.
+    @Test fun `D4 al volver a una cuenta que ya tiene un pago se piden las estrellas a quien paga`() = runTest {
         simularDiscoDePreparacion()
-        val vm = modelo(pideRevision = true)
+        val vm = modelo(pideRevision = true, pidePropina = true)
         abrir(vm, prepararMedios = true)
         runCurrent()
         vm.submitRating(4)
+        vm.submitTip(0)
         vm.alSalirSinCobrar()
 
         abrir(vm, prepararMedios = true, semilla = 70_000,
             detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-dividido", 30_000))))
         runCurrent()
 
-        assertEquals(PaymentFlowState.SelectingPaymentMethod(70_000), vm.state.value)
+        assertEquals(PaymentFlowState.CollectingRating(70_000), vm.state.value)
         assertNull(vm.buildPaymentContext().rating)
+        vm.submitRating(5)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(70_000), vm.state.value)
+        assertEquals(5, vm.buildPaymentContext().rating)
+    }
+
+    // Auditoría r4: con la calificación apagada, volver a la mesa sigue igual que siempre.
+    @Test fun `D4 con la calificacion apagada volver a la mesa no pregunta nada`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pidePropina = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitTip(10_000)
+        vm.alSalirSinCobrar()
+
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(110_000), vm.state.value)
+    }
+
+    // Auditoría r4: sin propina recordada, los pagos ya preparados bastan para no volver a pedirla.
+    @Test fun `D4 con pagos preparados se piden las estrellas y no la propina`() = runTest {
+        simularDiscoDePreparacion()
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitRating(4)
+        vm.submitTip(0)
+        vm.prepararPagoDeMesa(40_000, FormaPreparadaDeMesa.Efectivo(null))
+        vm.alSalirSinCobrar()
+
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+        vm.submitRating(3)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        assertEquals(1, vm.preparacionDeMesa.value.pagos.size)
     }
 
     @Test fun `D4 las estrellas de este cobro siguen aunque otra caja abone en medio`() = runTest {
@@ -350,8 +388,34 @@ class PagoMixtoViewModelTest {
         assertEquals(PaymentFlowState.CollectingTip(100_000, 5), vm.state.value)
     }
 
+    @Test fun `D4 sin internet la calificacion no abre la propina`() = runTest {
+        simularDiscoDePreparacion()
+        servidor.value = false
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        abrir(vm, prepararMedios = true)
+        runCurrent()
+        vm.submitRating(5)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+    }
+
+    @Test fun `D4 si la red vuelve y la cuenta ya trae un pago, las estrellas siguen a la vista`() = runTest {
+        simularDiscoDePreparacion()
+        servidor.value = false
+        val vm = modelo(pideRevision = true, pidePropina = true)
+        abrir(vm, prepararMedios = true,
+            detalle = cuenta(pagado = 30_000, falta = 70_000, pagos = listOf(abono("p-otra-caja", 30_000))))
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
+
+        servidor.value = true
+        runCurrent()
+        assertEquals(PaymentFlowState.CollectingRating(70_000), vm.state.value)
+        vm.submitRating(5)
+        assertEquals(PaymentFlowState.SelectingPaymentMethod(70_000), vm.state.value)
+    }
+
     // La app murió con el pago en vuelo. Si entró, ya llevó sus estrellas; si no entró, se fueron con el proceso y se piden otra vez.
-    @Test fun `D4 al recuperar un pago que quedo en vuelo la siguiente parte no pide ni repite estrellas`() = runTest {
+    @Test fun `D4 al recuperar un pago que quedo en vuelo la siguiente parte pide las suyas y no repite las de antes`() = runTest {
         simularDiscoDePreparacion()
         assertTrue(storage.guardarPreparacionDeMesa("venue-1", "orden-1", null, preparacionConIntento("k-previa"), 0L))
         reservas["k-previa"] = PendingPaymentEntity(id = "k-previa", venueId = "venue-1", staffId = "staff-1", amountCents = 100_000,
@@ -363,7 +427,7 @@ class PagoMixtoViewModelTest {
         runCurrent()
 
         assertNull(vm.preparacionDeMesa.value.intento)
-        assertEquals(PaymentFlowState.SelectingPaymentMethod(100_000), vm.state.value)
+        assertEquals(PaymentFlowState.CollectingRating(100_000), vm.state.value)
         assertNull(vm.buildPaymentContext().rating)
     }
 
@@ -3551,6 +3615,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 60_000, detalle = cuenta(total = 110_000, pagado = 50_000, falta = 60_000, propina = 10_000))
         runCurrent()
         assertEquals(100_000, vm.currentTipPercentageBaseCents())
+        vm.submitRating(null)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
     }
 
@@ -5417,6 +5482,7 @@ class PagoMixtoViewModelTest {
         abrir(vm, semilla = 60_050, detalle = cuenta(total = 110_000, pagado = 50_000, falta = 60_000,
             propina = 10_000, pagos = listOf(pagoDeOtraCaja)))
         runCurrent()
+        vm.submitRating(null)
         assertEquals(PaymentFlowState.SelectingPaymentMethod(60_000), vm.state.value)
         vm.abrirPropinaDesdeElCobro()
         assertEquals(60_000, (vm.state.value as? PaymentFlowState.CollectingTip)?.amount)

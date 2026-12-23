@@ -3091,7 +3091,8 @@ class PaymentFlowViewModel @Inject constructor(
     private var recuperarPreparacionDeMesa = false
     /**
      * hz:e37ffebf:D4 (founder, 23-dic): en esta entrada a la mesa el cliente todavía no califica. Las estrellas NO se guardan con la mesa,
-     * como la propina: nadie las vería y acabarían en el pago de otra persona. Al volver a una cuenta sin pagos se piden otra vez.
+     * como la propina: nadie las vería y acabarían en el pago de otra persona. Cada vez que se abre «Pagar» se le piden a quien va a
+     * pagar, tenga o no un abono la cuenta; mientras se cobra en partes sin salir, sólo una vez.
      */
     private var faltanLasEstrellas = false
 
@@ -3515,7 +3516,7 @@ class PaymentFlowViewModel @Inject constructor(
             detenerPreparacion(rechazado)
             if (releerLaCuenta) releerTrasCambioDeOtraCaja(rechazado, LecturaMixta.RECONEXION)
             // Ese pago no entró y sus estrellas se fueron con él. Si hay que releer, las pide esa lectura (nunca antes: el saldo es viejo).
-            else if (faltanLasEstrellas && cuenta.pagadoCents == 0 && _state.value is PaymentFlowState.SelectingPaymentMethod)
+            else if (faltanLasEstrellas && _state.value is PaymentFlowState.SelectingPaymentMethod)
                 enterInitialState(currentBaseAmount())
             return true
         }
@@ -3875,7 +3876,7 @@ class PaymentFlowViewModel @Inject constructor(
             when {
                 fasePendiente is PaymentFlowState.CollectingRating -> _state.value = fasePendiente.copy(amount = base)
                 fasePendiente is PaymentFlowState.CollectingTip -> _state.value = fasePendiente.copy(amount = base)
-                faltanLasEstrellas && cuenta.pagadoCents == 0 -> enterInitialState(base)
+                faltanLasEstrellas -> enterInitialState(base)
                 motivo != LecturaMixta.ENTRADA || apertura.continuacion || cuenta.pagadoCents > 0 ||
                     preparacionDeMesa.value.propinaPendienteCents > 0 || preparacionDeMesa.value.pagos.isNotEmpty() ->
                     _state.value = PaymentFlowState.SelectingPaymentMethod(base + currentTipCents)
@@ -5673,8 +5674,9 @@ class PaymentFlowViewModel @Inject constructor(
         currentRating = rating
         faltanLasEstrellas = false
         val amount = currentBaseAmount()
-        // Al volver a una mesa, su propina y sus pagos preparados ya se eligieron; y sin internet la mesa nunca ofrece la propina.
-        val propinaYaVista = aperturaMixta?.saldoLocal == true ||
+        // Al volver a una mesa, su propina y sus pagos preparados ya se eligieron, y con un abono la propina se agrega con su botón;
+        // sin internet la mesa nunca la ofrece.
+        val propinaYaVista = aperturaMixta?.saldoLocal == true || (aperturaMixta != null && (estadoDeLaCuenta.value?.pagadoCents ?: 0) > 0) ||
             preparacionDeMesa.value.let { it.propinaPendienteCents > 0 || it.pagos.isNotEmpty() }
 
         if (settings.showTipScreen && origenDelCobro.pideCalificacionYPropina && !propinaYaVista) {
