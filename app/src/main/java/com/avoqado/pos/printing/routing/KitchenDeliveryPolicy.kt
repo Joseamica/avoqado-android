@@ -154,9 +154,14 @@ object KitchenDeliveryPolicy {
         return config.copy(stations = config.stations.map { if (it.id in respaldo) it.copy(respaldoLocal = true) else it })
     }
 
-    /** «Volver a imprimir» con la config VIGENTE sin olvidar qué estaciones iban de respaldo. */
-    fun heredarRespaldo(de: PrintConfig, en: PrintConfig): PrintConfig =
-        conRespaldo(en, de.stations.filter { it.respaldoLocal }.map { it.id })
+    /**
+     * «Volver a imprimir» con la config VIGENTE sin olvidar qué estaciones iban de respaldo. La que ya tiene impresora sale en la suya
+     * (hz:fb02e3e1:D5): con la marca, `ComandaPrinter` la ignoraba y usaba la de la default.
+     */
+    fun heredarRespaldo(de: PrintConfig, en: PrintConfig): PrintConfig {
+        val sinImpresora = en.stations.filter { it.printerId == null }.map { it.id }.toSet()
+        return conRespaldo(en, de.stations.filter { it.respaldoLocal && it.id in sinImpresora }.map { it.id })
+    }
 
     /** Encabezado de la hoja de respaldo (spec §5). La impresora lo pone en mayúsculas. */
     fun encabezadoDeRespaldo(estacion: String): String = "RESPALDO · $estacion · pantalla sin conexión"

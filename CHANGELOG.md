@@ -53,6 +53,13 @@
   espera a que suba 1 venta» hasta una hora, y mientras tanto «Cambiar usuario» no dejaba entrar a nadie, tampoco al gerente que tenía que
   resolverlo. Ahora el cierre sólo espera a las ventas que suben solas. Si después se confirma que sí se cobró, esa venta queda registrada
   aparte de ese corte, como ya pasaba. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **Dividir una venta «Por producto» ya no manda dos veces lo mismo a la cocina (ANDROID y WINDOWS, hz:fb02e3e1:D6).** La comanda sale completa
+  con el primer cobro; el siguiente la repetía con lo que quedaba. Una venta nueva con el mismo producto sí saca la suya. Si a lo que falta le
+  cambian la nota («sin nuez»), ese producto vuelve a salir con ella. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
+- **Al liberar un tiempo, «Reimprimir» ya no repite la hoja que sí salió (ANDROID y WINDOWS, hz:fb02e3e1:D5).** Si a otra estación le faltó la suya,
+  sólo se vuelve a mandar esa, y el aviso dice cuál falta. Si no tenía impresora y se la acaban de poner en el panel, sale ahí. iOS: ficha en
+  `docs/proyectos/ios-por-hacer.md`.
 
 ### Changed
 - **Al cobrar una mesa, avisa si falta liberar un tiempo (ANDROID y WINDOWS, hz:fa553db3:D1).** Si algo sigue «En espera de liberar»,
