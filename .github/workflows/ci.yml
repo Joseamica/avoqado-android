@@ -37,10 +37,10 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      # 🔴 El runner tiene 7 GB en total, y `gradle.properties` del repo pide 6 GB
-      # SÓLO para el daemon de Gradle; encima, el daemon de KOTLIN arranca aparte
-      # con su default de 2 GB. Esa es justo la combinación que aquí, en local, mató
-      # `compileReleaseKotlin` tras 32 minutos (documentado en CLAUDE.md).
+      # ubuntu-latest da 16 GB en un repo público (la salida de `free -m` de abajo lo dice en cada corrida). Con 4.5 GB,
+      # `:app:compileDebugUnitTestKotlin` se quedó sin memoria 2 veces el 23-dic: todas las pruebas se compilan juntas y cada PR
+      # agrega más. 8 de Gradle con Kotlin adentro + 1 de metaspace + 2 del trabajador de pruebas (app/build.gradle.kts) = 11.
+      # 🔴 No copiar este 8 a tienda-windows.yml: su paquete corre en macos-15, que trae 7 GB.
       #
       # 🔑 Se acota desde GRADLE_USER_HOME, no editando el archivo del repo: ese
       # gradle.properties GANA sobre el del proyecto, así que la máquina del founder
@@ -49,9 +49,10 @@ jobs:
       # `:app:compileDebugKotlin` se quedó sin memoria (2-nov, 2 de 3 en el mismo commit).
       - name: Acotar memoria al tamaño del runner
         run: |
+          free -m
           mkdir -p ~/.gradle
           cat >> ~/.gradle/gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx4608m -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
+          org.gradle.jvmargs=-Xmx8g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8
           kotlin.compiler.execution.strategy=in-process
           org.gradle.workers.max=2
           org.gradle.daemon=false

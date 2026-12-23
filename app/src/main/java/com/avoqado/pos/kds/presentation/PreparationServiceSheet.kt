@@ -40,7 +40,7 @@ data class PreparationServiceState(val items: List<PreparationLine> = emptyList(
     val paperCursor: String? = null, val paperHasMore: Boolean = false, val paperLoading: Boolean = false)
 
 /** D68 #3: lo que dice una lectura de cocina que falló por la red (lo que sí se ve es lo guardado en este aparato). */
-internal const val SIN_RED_AL_LEER = "Sin conexión: no se pudo consultar al servidor. Se muestra lo guardado en este aparato."
+internal const val SIN_RED_AL_LEER = "Sin conexión: se muestra lo guardado en este aparato."
 
 /**
  * D68 #3 (Codex r2 #2): cualquier corte de la red, también uno a media respuesta (`ProtocolException` «unexpected end of stream», un
@@ -269,6 +269,18 @@ class PreparationServiceViewModel @Inject constructor(
     }
 }
 
+/** Cuántos PRODUCTOS se ven (hz:9a3fa1e1:D4): el que va a dos estaciones trae dos renglones y es uno solo. [faltan]: hay más por cargar. PURA. */
+internal fun textoDeCuantosProductos(renglones: List<PreparationLine>, consultando: Boolean = false, faltan: Boolean = false): String {
+    val productos = renglones.distinctBy { it.urgencyProductKey }.size
+    return when {
+        consultando -> "Consultando…" // lo guardado en este aparato parecería ser todo
+        productos == 0 -> "" // lo dice la lista
+        faltan -> "Primeros $productos productos"
+        productos == 1 -> "1 producto"
+        else -> "$productos productos"
+    }
+}
+
 /** Codex r1 #7: extras y nota. Sin ellos, dos «1 × Flan» del mismo tiempo son iguales y se libera el que no es. */
 @Composable
 internal fun ComoLoPidieron(row: PreparationLine) {
@@ -303,8 +315,8 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, eti
                 showDivider = true,
             )
             Column(Modifier.fillMaxWidth().weight(1f).padding(horizontal = AvoqadoTheme.spacing.lg)) {
-                Text(if (urgentSelection) "Selecciona los productos. Los retenidos se liberan; los pendientes o en preparación conservan su avance."
-                    else "Caja y meseros: libera los productos para cocina y marca su entrega al cliente.", style = MaterialTheme.typography.bodyMedium)
+                if (urgentSelection) Text("Selecciona los productos. Los retenidos se liberan; los pendientes o en preparación conservan su avance.",
+                    style = MaterialTheme.typography.bodyMedium)
                 if (orderId == null && !urgentSelection) Row(horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
                     FilterChip(selected = !state.history, onClick = { viewModel.showHistory(false) }, label = { Text("En servicio") })
                     FilterChip(selected = state.history, onClick = { viewModel.showHistory(true) }, label = { Text("Terminados") })
@@ -312,10 +324,9 @@ fun PreparationServiceScreen(orderId: String? = null, folio: String? = null, eti
                 state.message?.let { Text(it, Modifier.padding(vertical = AvoqadoTheme.spacing.sm), style = MaterialTheme.typography.bodyMedium) }
                 Row(verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
-                    Text(if (state.localTotal > 0) "${state.items.size} visibles · ${state.localTotal} guardados aquí" +
-                        (if (state.serverTotalKnown) " · ${state.total} en servidor" else " · Servidor por consultar")
-                        else if (!state.serverTotalKnown) "${state.items.size} de ${state.total} guardados aquí · Servidor por consultar"
-                        else state.items.size.toString() + " de " + state.total + " renglones", Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
+                    Text(textoDeCuantosProductos(if (urgentSelection) urgentRows else state.items,
+                        consultando = state.loading && !state.serverTotalKnown, faltan = state.hasMore),
+                        Modifier.weight(1f), style = MaterialTheme.typography.labelLarge)
                     TextButton(onClick = { viewModel.refresh() }, enabled = !state.loading) { Text("Actualizar") }
                 }
                 LazyColumn(Modifier.fillMaxWidth().weight(1f), verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.md)) {
