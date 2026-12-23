@@ -52,6 +52,9 @@
   su precio y debajo sus piezas sin importe, como ya salía al cobrar. Aplica a la pre-cuenta, al ticket de una mesa y a
   «Reimprimir». Si el SERVIDOR no manda el nombre del paquete, sale como antes. Lo pesado dice sus kilos también al reimprimir.
   iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
+- **«Crear producto» sin internet lo dice en español (ANDROID y WINDOWS, hz:310453f8:D10).** El aviso «No se pudo crear» enseñaba el
+  texto del sistema en inglés («Failed to connect to…»). Ahora dice «Sin conexión. Revisa la red e inténtalo de nuevo.», o que el
+  servidor tardó demasiado. Lo que contesta el SERVIDOR en español sale igual. iOS: ficha en `docs/proyectos/ios-por-hacer.md`.
 - **El recibo que se manda a la terminal lleva el nombre de cada descuento (hz:eee2741e:D3).** La terminal imprime «Martes 2x1» en
   vez de «Descuento» si ya trae la versión que lo entiende; una vieja lo ignora. Las piezas de un paquete van en la nota de su
   renglón, no como renglones de «$0.00». El papel nunca dice la razón interna de un descuento viejo. iOS: en la misma ficha.

@@ -4,6 +4,7 @@ import android.util.Log
 import com.avoqado.pos.articles.presentation.AccionDeArticulos
 import com.avoqado.pos.pos.data.CategoriasDelAlta
 import com.avoqado.pos.pos.data.categoriaEsOpcional
+import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.designsystem.components.PrimaryButton
 import com.avoqado.pos.designsystem.components.AvoqadoDialog
 import androidx.activity.compose.BackHandler
@@ -190,7 +191,7 @@ fun CreateProductView(
                                 onFailure = { error ->
                                     Log.e("📦", "Create failed: ${error.message}")
                                     isSaving = false
-                                    createError = error.message ?: "No se pudo crear el producto. Intenta de nuevo."
+                                    createError = ServerErrorText.humanize(error, "No se pudo crear el producto. Intenta de nuevo.")
                                 },
                             )
                         }
