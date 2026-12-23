@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Fixed
+- **La quinta estrella de la calificación ya se ve en pantallas angostas (ANDROID, hz:e37ffebf:D2).** Tras cobrar, en «¿Cómo fue tu
+  experiencia?», la quinta quedaba en un puntito en aparatos de 360 dp de ancho y parecía que el máximo eran 4. Ahora las 5 se encogen
+  parejo hasta caber; en tableta, WINDOWS y la pantalla del cliente quedan igual que antes.
 - **La barra de abajo marca «Calendario» al volver a una cita (ANDROID y WINDOWS, hz:08b281ad:D3).** Si desde una cita se iba a «Ventas» y se tocaba «Calendario», se veía la cita pero la barra seguía marcando «Ventas».
 
 ### Changed
