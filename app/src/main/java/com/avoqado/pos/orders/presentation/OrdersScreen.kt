@@ -93,6 +93,7 @@ import com.avoqado.pos.orders.data.model.OrderPaymentInfo
 import com.avoqado.pos.orders.data.model.OrderStatus
 import com.avoqado.pos.orders.data.model.OrderSummary
 import com.avoqado.pos.orders.data.model.PaymentStatus
+import com.avoqado.pos.orders.data.model.etiquetaPara
 import androidx.compose.runtime.remember
 import java.util.Locale
 
@@ -715,7 +716,7 @@ fun OrderDetailView(
             avisoSinRed?.let { com.avoqado.pos.customers.presentation.AvisoSinRedDeClientes(texto = it) }
 
             // Status section
-            OrderStatusSection(order = order)
+            OrderStatusSection(order = order, giro = viewModel.giro)
 
             // Items section
             if (!order.items.isNullOrEmpty()) {
@@ -755,7 +756,7 @@ fun OrderDetailView(
 // MARK: - Status Section
 
 @Composable
-private fun OrderStatusSection(order: OrderDetail) {
+private fun OrderStatusSection(order: OrderDetail, giro: String?) {
     Column(verticalArrangement = Arrangement.spacedBy(AvoqadoTheme.spacing.sm)) {
         // Badge row
         Row(
@@ -771,7 +772,7 @@ private fun OrderStatusSection(order: OrderDetail) {
                 RefundBadge(label = label)
             }
             order.orderType?.let { type ->
-                OrderTypeBadge(label = type.label)
+                OrderTypeBadge(label = type.etiquetaPara(giro))
             }
         }
 

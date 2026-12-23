@@ -54,6 +54,15 @@ enum class OrderType(val label: String) {
     PICKUP("Recoger");
 }
 
+/** Los giros (`Venue.type`) donde el cliente come en el lugar. */
+private val GIROS_DE_COMIDA = setOf(
+    "RESTAURANT", "BAR", "CAFE", "BAKERY", "FOOD_TRUCK", "FAST_FOOD", "CATERING", "CLOUD_KITCHEN", "HOTEL_RESTAURANT",
+)
+
+/** hz:7192648a:D2: en una estética, un consultorio o una tienda nadie «come aquí»; ahí se dice lo mismo que el carrito y el ticket. */
+fun OrderType.etiquetaPara(giro: String?): String =
+    if (this == OrderType.DINE_IN && giro?.trim()?.uppercase() !in GIROS_DE_COMIDA) "En tienda" else label
+
 /**
  * Carril del REEMBOLSO — espejo por nombre EXACTO de `RefundState` del server
  * (`src/services/shared/orderBalance.ts`), que Android e iOS replican igual.
