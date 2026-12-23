@@ -14,6 +14,7 @@ import com.avoqado.pos.printing.routing.KitchenDeliveryPolicy
 import com.avoqado.pos.printing.routing.PrintConfig
 import com.avoqado.pos.printing.routing.PrinterInfo
 import com.avoqado.pos.printing.routing.TicketPlan
+import com.avoqado.pos.tables.presentation.EN_EL_LOCAL
 import com.google.firebase.crashlytics.FirebaseCrashlytics
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -239,7 +240,7 @@ class ComandaPrinter @Inject constructor(
         plans: List<TicketPlan>,
         config: PrintConfig,
         orderNumber: String,
-        orderType: String = "En tienda",
+        orderType: String = EN_EL_LOCAL,
         serverName: String? = null,
         /** COMBOS — `orderItemId` → nombre del combo. Vacío = comanda de siempre. */
         comboNames: Map<String, String> = emptyMap(),
