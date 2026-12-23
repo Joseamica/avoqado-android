@@ -1261,14 +1261,17 @@ private fun DoneInteractive(
                 national = input,
                 sending = receiptSend == CustomerDisplayState.ReceiptSend.Sending,
                 error = receiptSend == CustomerDisplayState.ReceiptSend.Error,
-                // E.164 mínimo/razonable: 8–15 dígitos nacionales (MX = 10).
-                canSend = input.length in 8..15,
+                // Lo que lleva su país, como el kiosco (México = 10 exactos; hz:nube0000:nae727f6): antes 8 a 15 con
+                // cualquier país y «+5212345678» salía a un número que no existe.
+                canSend = whatsAppDelClienteCompleto(input, country),
+                aviso = avisoDelWhatsAppDelCliente(input, country),
                 onPickCountry = { touched(); showCountryPicker = true },
+                // Hasta 15 (E.164) y no hasta el tope del país: cortar en silencio volvía bueno un número incompleto al cambiar la bandera.
                 onKey = { touched(); if (input.length < 15) input += it },
                 onDelete = { touched(); input = input.dropLast(1) },
                 onBack = { touched(); mode = DoneMode.Options },
-                // Mismo formato que el cajero: "+{lada}{dígitos}".
-                onSend = { touched(); onWhatsApp("+${country.dialCode}$input") },
+                // Mismo formato que el cajero: "+{lada}{dígitos}", y sólo si está completo.
+                onSend = { touched(); whatsAppDelCliente(input, country)?.let(onWhatsApp) },
             )
             if (showCountryPicker) {
                 CountryPicker(
@@ -1472,6 +1475,7 @@ private fun PhoneEntryPad(
     sending: Boolean,
     error: Boolean,
     canSend: Boolean,
+    aviso: String?,
     onPickCountry: () -> Unit,
     onKey: (String) -> Unit,
     onDelete: () -> Unit,
@@ -1503,16 +1507,21 @@ private fun PhoneEntryPad(
                 modifier = Modifier.weight(1f),
             )
         }
-        if (error) {
-            Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
-            Text(
-                text = "No se pudo enviar. Revisa e intenta de nuevo.",
-                fontSize = CdBody,
-                color = MaterialTheme.colorScheme.error,
-                textAlign = TextAlign.Center,
-            )
-        }
-        Spacer(Modifier.height(AvoqadoTheme.spacing.md))
+        // Qué le falta al número, en su país («Falta 1 dígito: un número de México lleva 10»): gris mientras falta, rojo si
+        // sobra o empieza mal. Si ya está completo, que no se pudo enviar. La línea siempre ocupa su lugar: las teclas toman
+        // el alto que sobra (hz:7fab3d27:D2) y, si apareciera y se quitara, se moverían bajo el dedo del cliente. Sin nada que
+        // decir va un espacio y no "": a un texto vacío Android le da menos alto y las teclas brincaban 14 px (visto en la D3).
+        Spacer(Modifier.height(AvoqadoTheme.spacing.xs))
+        Text(
+            text = aviso ?: if (error) "No se pudo enviar. Revisa e intenta de nuevo." else " ",
+            fontSize = CdBody,
+            color = if (aviso?.startsWith("Falta") == true) MaterialTheme.colorScheme.onSurfaceVariant
+                    else MaterialTheme.colorScheme.error,
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(AvoqadoTheme.spacing.sm))
         TeclasQueCaben(filas = 4, separacion = AvoqadoTheme.spacing.sm, altoDeSiempre = 96.dp) { NumericPad(onKey, onDelete, keyHeight = it) }
         Spacer(Modifier.height(AvoqadoTheme.spacing.md))
         Row(
