@@ -3,8 +3,10 @@ package com.avoqado.pos.reservations.presentation.waitlist
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasProgressBarRangeInfo
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -27,6 +29,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import java.net.UnknownHostException
 
 /** hz:446f6f48:D5 · RECEPCIÓN toca «Agregar» y el SERVIDOR tarda o dice que no: cuántas altas salen y qué queda en la hoja. */
 @RunWith(RobolectricTestRunner::class)
@@ -35,12 +38,20 @@ class WaitlistPantallaTest {
 
     @get:Rule val rule = createComposeRule()
 
+    private val ana = WaitlistEntry(
+        id = "w9", venueId = "v", guestName = "Ana", desiredStartAt = "2026-12-23T18:00:00Z",
+        status = WaitlistStatus.WAITING, position = 1, createdAt = "...", updatedAt = "...",
+    )
+
+    /** Lo que contesta el SERVIDOR cada vez que se pide la lista. */
+    private var lista: Result<List<WaitlistEntry>> = Result.success(emptyList())
+
     /** Una por cada alta que salió; la prueba la contesta cuando quiere. */
     private val altas = mutableListOf<CompletableDeferred<Result<WaitlistEntry>>>()
     private val vm = WaitlistViewModel(
         repository = mockk(relaxed = true) {
             every { changes } returns MutableSharedFlow()
-            coEvery { fetchEntries(any()) } returns Result.success(emptyList())
+            coEvery { fetchEntries(any()) } coAnswers { lista }
             coEvery { addEntry(any()) } coAnswers { CompletableDeferred<Result<WaitlistEntry>>().also { altas += it }.await() }
         },
         customersRepository = mockk(relaxed = true) { coEvery { fetchCustomers() } returns Result.success(emptyList()) },
@@ -52,8 +63,13 @@ class WaitlistPantallaTest {
         hasClickAction() and (hasTextExactly("Agregar") or hasAnyDescendant(hasProgressBarRangeInfo(ProgressBarRangeInfo.Indeterminate))),
     )
 
+    /** La X de la hoja, no la de la pantalla. */
+    private fun cerrarLaHoja() = rule.onNode(hasContentDescription("Cerrar") and hasAnyAncestor(isDialog())).performClick()
+
+    private fun abrirLaPantalla() = rule.setContent { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) }
+
     private fun abrirLaHojaYEscribir(nombre: String) {
-        rule.setContent { WaitlistScreen(onClose = {}, onPromote = {}, viewModel = vm) }
+        abrirLaPantalla()
         rule.onNode(hasText("Agregar a la lista de espera") and hasClickAction()).performClick()
         rule.onAllNodes(hasSetTextAction())[0].performTextInput(nombre)
     }
@@ -72,14 +88,7 @@ class WaitlistPantallaTest {
         assertEquals(1, altas.size)
         agregar().assertIsNotEnabled()
 
-        contestar(
-            Result.success(
-                WaitlistEntry(
-                    id = "w9", venueId = "v", guestName = "Ana", desiredStartAt = "2026-12-23T18:00:00Z",
-                    status = WaitlistStatus.WAITING, position = 1, createdAt = "...", updatedAt = "...",
-                ),
-            ),
-        )
+        contestar(Result.success(ana))
         rule.onNode(isDialog()).assertDoesNotExist()
     }
 
@@ -98,5 +107,42 @@ class WaitlistPantallaTest {
         agregar().assertIsEnabled().performClick()
         rule.waitForIdle()
         assertEquals(2, altas.size)
+    }
+
+    @Test
+    fun `D5 - mientras manda la hoja no se cierra, y si falla si se puede cerrar`() {
+        abrirLaHojaYEscribir("Ana")
+        agregar().performClick()
+
+        // Cerrada a medio envío, la respuesta de Ana cerraba la hoja de la persona siguiente con lo escrito, y si fallaba no se sabía.
+        cerrarLaHoja()
+        rule.onNodeWithText("Ana").assertExists()
+
+        contestar(Result.failure(IllegalStateException("La lista de espera esta llena")))
+        rule.onNodeWithText("Entendido").performClick()
+        cerrarLaHoja()
+        rule.onNode(isDialog()).assertDoesNotExist()
+    }
+
+    @Test
+    fun `D5 - si la lista no se pudo cargar lo dice en vez de No hay solicitudes, y Reintentar la trae`() {
+        lista = Result.failure(IllegalStateException("HTTP 502: <html>"))
+        vm.load()
+        abrirLaPantalla()
+        rule.onNodeWithText("No se pudo cargar la lista de espera").assertExists()
+        rule.onNodeWithText("No hay solicitudes de lista de espera").assertDoesNotExist()
+
+        lista = Result.failure(UnknownHostException("Unable to resolve host"))
+        rule.onNodeWithText("Reintentar").performClick()
+        rule.onNodeWithText("Sin conexión").assertExists()
+
+        lista = Result.success(listOf(ana))
+        rule.onNodeWithText("Reintentar").performClick()
+        rule.onNodeWithText("Ana").assertExists()
+
+        // Con una lista ya en pantalla, una recarga que falla no la quita.
+        lista = Result.failure(UnknownHostException("Unable to resolve host"))
+        vm.load(); rule.waitForIdle()
+        rule.onNodeWithText("Ana").assertExists()
     }
 }

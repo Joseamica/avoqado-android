@@ -45,9 +45,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.avoqado.pos.core.data.network.FalloDeLectura
+import com.avoqado.pos.designsystem.components.AvisoDeLecturaFallida
 import com.avoqado.pos.designsystem.components.AvoqadoFullscreenHeader
 import com.avoqado.pos.designsystem.components.AvoqadoBrandLoader
 import com.avoqado.pos.designsystem.components.PrimaryButton
+import com.avoqado.pos.designsystem.components.TextosDeLecturaFallida
 import com.avoqado.pos.designsystem.theme.AvoqadoTheme
 import com.avoqado.pos.reservations.data.model.WaitlistEntry
 import com.avoqado.pos.reservations.data.model.WaitlistStatus
@@ -116,8 +119,12 @@ fun WaitlistScreen(
                 }
             }
 
+            val fallo = state.falloAlCargar
             when {
                 state.isLoading && state.entries.isEmpty() -> CenteredLoading()
+                state.entries.isEmpty() && fallo != null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    AvisoDeLecturaFallida(fallo = fallo, textos = textosSinCargar(fallo), onReintentar = viewModel::load)
+                }
                 state.entries.isEmpty() -> EmptyState(onAdd = { showAdd = true })
                 else -> {
                     LazyColumn(modifier = Modifier.fillMaxSize()) {
@@ -153,7 +160,8 @@ fun WaitlistScreen(
             customers = customers,
             zone = viewModel.zone,
             agregando = state.agregando,
-            onDismiss = { showAdd = false },
+            // Mientras manda no se cierra: su respuesta cerraba la hoja de la persona siguiente, y si fallaba nadie se enteraba.
+            onDismiss = { if (!state.agregando) showAdd = false },
             onSubmit = { req ->
                 viewModel.addEntry(req) { success, _ ->
                     if (success) showAdd = false
@@ -255,6 +263,13 @@ private fun WaitlistStatusChip(status: WaitlistStatus) {
             style = MaterialTheme.typography.labelSmall.copy(color = color),
         )
     }
+}
+
+private fun textosSinCargar(fallo: FalloDeLectura) = when (fallo) {
+    FalloDeLectura.SIN_RED ->
+        TextosDeLecturaFallida("Sin conexión", "No se pudo cargar la lista de espera. Toca «Reintentar» cuando vuelva la conexión.")
+    FalloDeLectura.SERVIDOR ->
+        TextosDeLecturaFallida("No se pudo cargar la lista de espera", "Toca «Reintentar» en un momento.")
 }
 
 @Composable

@@ -3,6 +3,7 @@ package com.avoqado.pos.reservations.presentation.waitlist
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.network.FalloDeLectura
 import com.avoqado.pos.core.data.network.ServerErrorText
 import com.avoqado.pos.core.data.network.SesionCambiada
 import com.avoqado.pos.core.data.network.SesionSinRenovar
@@ -28,7 +29,8 @@ data class WaitlistUiState(
     val entries: List<WaitlistEntry> = emptyList(),
     val isLoading: Boolean = false,
     val statusFilter: WaitlistStatus? = WaitlistStatus.WAITING,
-    val error: String? = null,
+    /** hz:446f6f48:D5: la lista no se pudo leer; con «No hay solicitudes» se volvía a agregar a quien sí había quedado. */
+    val falloAlCargar: FalloDeLectura? = null,
     /** hz:fa9494ad:D9 (Codex r4 #4): «Quitar» que el SERVIDOR rechazó (sin permiso, sin red); antes no decía nada. */
     val avisoAlQuitar: String? = null,
     /** hz:446f6f48:D5: un «Agregar» va en camino; otro toque no manda nada (tres toques dejaban tres filas iguales). */
@@ -71,14 +73,14 @@ class WaitlistViewModel @Inject constructor(
     }
 
     fun load() {
-        _state.update { it.copy(isLoading = true, error = null) }
+        _state.update { it.copy(isLoading = true, falloAlCargar = null) }
         viewModelScope.launch {
             val r = repository.fetchEntries(_state.value.statusFilter)
             _state.update { ui ->
                 if (r.isSuccess) {
-                    ui.copy(isLoading = false, entries = r.getOrNull().orEmpty(), error = null)
+                    ui.copy(isLoading = false, entries = r.getOrNull().orEmpty(), falloAlCargar = null)
                 } else {
-                    ui.copy(isLoading = false, error = r.exceptionOrNull()?.message ?: "Error cargando lista")
+                    ui.copy(isLoading = false, falloAlCargar = r.exceptionOrNull()?.let(FalloDeLectura::de))
                 }
             }
         }
@@ -107,7 +109,8 @@ class WaitlistViewModel @Inject constructor(
 
     private fun avisarQueNoSeAgrego(e: Throwable) {
         // El SERVIDOR pudo anotarlo, y un «inténtalo de nuevo» lo repetiría: se mandó y no hubo respuesta, o contestó un 5xx de un
-        // intermediario («HTTP 502: <html>…», `apiErrorMessage`) o un 2xx ilegible. Como `ReservationRepository.esDudosa`.
+        // intermediario («HTTP 502: <html>…», `apiErrorMessage`) o un 2xx ilegible. Un 5xx con el JSON del SERVIDOR sí es un «no»: tras
+        // guardar la fila sólo escribe la bitácora.
         val sinRespuesta = e is IOException && e !is SesionSinRenovar && e !is SesionCambiada && !nuncaSalio(e)
         val enDuda = sinRespuesta || e is SerializationException || e.message.orEmpty().startsWith("HTTP 5")
         val aviso = if (enDuda) {
