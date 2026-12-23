@@ -260,7 +260,7 @@ class AvisoSinLiberarTest {
         assertTrue(vm.avisarSinLiberar())
         assertNull(vm.liberarYCobrar())
         assertEquals("Este producto cambió. Actualiza su estado.", vm.aviso?.error)
-        assertEquals(false, vm.aviso?.puedeLiberar)
+        assertEquals("se puede intentar otra vez", true, vm.aviso?.puedeLiberar)
         assertNotNull(vm.cobrarSinLiberar())
         assertFalse(vm.avisarSinLiberar())
         assertTrue(vm.preparePagar())
@@ -477,15 +477,84 @@ class AvisoSinLiberarTest {
         assertNull(vm.aviso)
 
         vm.cobroDeLaMesa.olvidarDecisionSinCobro()
-        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("La ronda se está confirmando.")
+        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } throws IllegalStateException("No se pudo guardar.")
         assertTrue(vm.avisarSinLiberar())
         assertNull(vm.liberarYCobrar())
-        assertEquals("La ronda se está confirmando.", vm.aviso?.error)
-        assertEquals(false, vm.aviso?.puedeLiberar)
+        assertEquals("No se pudo guardar.", vm.aviso?.error)
+        assertEquals(true, vm.aviso?.puedeLiberar)
         vm.loadCheck()
         advanceUntilIdle()
         assertNull(vm.aviso?.error)
         assertEquals(true, vm.aviso?.puedeLiberar)
+    }
+
+    @Test fun `una ronda que se confirma con la ventana abierta se libera con lo demas al tocar`() = conMesa { vm ->
+        // Visto en WINDOWS con 8 s por respuesta: se quedaba en gris con «La ronda se está confirmando» cuando ya estaba confirmada.
+        guardado = listOf(flan, porConfirmar.copy(id = "k2", productName = "Pay"))
+        assertTrue(vm.avisarSinLiberar())
+        guardado = listOf(flan, flan.copy(id = "k2", orderItemId = null, productName = "Pay", quantity = 1, preparation = PreparationCounts(HELD = 1)))
+        vm.loadCheck()
+        advanceUntilIdle()
+        assertNotNull(vm.liberarYCobrar())
+        coVerify(exactly = 2) { cocina.act(any(), any(), PreparationAction.RELEASE, any(), any(), any(), any(), any(), any()) }
+        assertNull(vm.aviso)
+    }
+
+    @Test fun `lo que otra caja libero con la ventana abierta no se libera otra vez y el cobro sigue`() = conMesa { vm ->
+        assertTrue(vm.avisarSinLiberar())
+        guardado = listOf(flan.copy(preparation = PreparationCounts(PENDING = 2)))
+        assertNotNull(vm.liberarYCobrar())
+        nadaLiberado()
+        assertTrue(vm.preparePagar())
+    }
+
+    @Test fun `si la cuenta llega mientras se abre la ventana o mientras se libera, no se queda en gris`() = conMesa { vm ->
+        // Mientras se abre: se leyó «confirmando» y la cuenta llegó antes de enseñarla.
+        guardado = listOf(porConfirmar)
+        val disco = CompletableDeferred<Unit>()
+        coEvery { cocina.localPage(any(), any(), any(), any(), any()) } coAnswers { disco.await(); null }
+        val abre = launch { vm.avisarSinLiberar() }
+        runCurrent()
+        guardado = listOf(flan, porConfirmar.copy(id = "k2", productName = "Pay"))
+        vm.loadCheck()
+        disco.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(abre.isCompleted)
+        assertNull(vm.aviso?.error)
+        assertEquals(true, vm.aviso?.puedeLiberar)
+
+        // Mientras se libera el Flan: la ronda del Pay se confirma.
+        coEvery { cocina.act(any(), any(), any(), any(), any(), any(), any(), any(), any()) } coAnswers {
+            guardado = listOf(flan.copy(id = "k2", orderItemId = null, productName = "Pay"))
+            vm.loadCheck()
+            yield()
+            emptyList()
+        }
+        assertNull(vm.liberarYCobrar())
+        advanceUntilIdle()
+        assertEquals("sólo queda el Pay", listOf("2× Pay · Postres"), vm.aviso?.productos)
+        assertEquals(true, vm.aviso?.puedeLiberar)
+    }
+
+    @Test fun `si una parte no se guardo, el segundo toque solo libera esa`() = conMesa { vm ->
+        guardado = listOf(flan, flan.copy(id = "k2", orderItemId = null, productName = "Café", quantity = 1, preparation = PreparationCounts(HELD = 1)))
+        val guarda: (List<PreparationLine>) -> List<PreparationLine> = { filas ->
+            guardado = guardado.map { g -> if (filas.any { it.id == g.id }) g.copy(preparation = PreparationCounts(PENDING = g.quantity)) else g }
+            filas
+        }
+        coEvery { cocina.act(any(), match { it.single().id == "k1" }, any(), any(), any(), any(), any(), any(), any()) } answers { guarda(secondArg()) }
+        var falla = true
+        coEvery { cocina.act(any(), match { it.single().id == "k2" }, any(), any(), any(), any(), any(), any(), any()) } answers {
+            if (falla) { falla = false; throw IllegalStateException("No se pudo guardar.") }
+            guarda(secondArg())
+        }
+        assertTrue(vm.avisarSinLiberar())
+        assertNull(vm.liberarYCobrar())
+        assertEquals("No se pudo guardar.", vm.aviso?.error)
+        assertEquals("ya no enseña lo que sí se liberó", listOf("1× Café · Postres"), vm.aviso?.productos)
+        assertNotNull(vm.liberarYCobrar())
+        coVerify(exactly = 1) { cocina.act(any(), match { it.single().id == "k1" }, any(), any(), any(), any(), any(), any(), any()) }
+        coVerify(exactly = 2) { cocina.act(any(), match { it.single().id == "k2" }, any(), any(), any(), any(), any(), any(), any()) }
     }
 
     @Test fun `se libera por ronda y por tiempo, con todas las estaciones, y lo incompleto se queda`() {

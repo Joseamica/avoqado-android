@@ -3857,6 +3857,7 @@ class TableOrderViewModel @Inject constructor(
         val aviso = leerSinLiberar(paraDividir) ?: return false
         if (cobroDeLaMesa.yaDecidio(aviso.llaves)) return false
         cobroDeLaMesa.avisoSinLiberar = aviso
+        ponerAlDiaElAvisoSinLiberar()
         return true
     }
 
@@ -3885,13 +3886,19 @@ class TableOrderViewModel @Inject constructor(
             error = if (puede && !hayQueLiberar) filas.firstNotNullOfOrNull { it.unavailableReason } else null)
     }
 
-    /** La ventana dijo por qué no se podía liberar (p. ej. la ronda se confirmaba): al llegar la cuenta se revisa sola, sin volver a tocar «Pagar». */
-    private fun ponerAlDiaElAvisoSinLiberar() {
+    /**
+     * Mientras la ventana diga por qué no se libera (la ronda se confirma, el aparato no lo pudo guardar) se vuelve a leer: al enseñarlo y
+     * al llegar la cuenta, hasta que dos lecturas digan lo mismo. Así no se queda en gris con un motivo que ya pasó.
+     * @param fallo lo que falló al guardar: se sigue diciendo, y se puede intentar otra vez.
+     */
+    private fun ponerAlDiaElAvisoSinLiberar(fallo: String? = null) {
         val abierto = cobroDeLaMesa.avisoSinLiberar?.takeIf { !it.liberando && it.error != null } ?: return
         viewModelScope.launch {
-            val nuevo = leerSinLiberar(abierto.paraDividir) ?: return@launch
+            val nuevo = leerSinLiberar(abierto.paraDividir)?.let { it.copy(error = it.error ?: fallo) } ?: return@launch
+            if (cobroDeLaMesa.avisoSinLiberar !== abierto || nuevo == abierto) return@launch
             // Si ya no falta nada (otra caja lo liberó o lo anuló), se cierra.
-            if (cobroDeLaMesa.avisoSinLiberar === abierto) cobroDeLaMesa.avisoSinLiberar = nuevo.takeIf { it.filas.isNotEmpty() }
+            cobroDeLaMesa.avisoSinLiberar = nuevo.takeIf { it.filas.isNotEmpty() }
+            ponerAlDiaElAvisoSinLiberar(fallo)
         }
     }
 
@@ -3905,9 +3912,9 @@ class TableOrderViewModel @Inject constructor(
 
     /**
      * «Liberar y cobrar»: la liberación queda en la cola de este aparato ANTES de abrir el cobro (si la app muere después, sale igual al
-     * volver) y no se espera al SERVIDOR: si la rechaza, el cobro sigue. Si ni el aparato la pudo guardar, el aviso lo dice y queda
-     * «Cobrar sin liberar»; si tarda más de [ESPERA_LIBERAR_MS], el cobro sigue y se termina de guardar aparte. @return el aviso decidido,
-     * para seguir con el cobro; `null` si no hay que seguir.
+     * volver) y no se espera al SERVIDOR: si la rechaza, el cobro sigue. Si ni el aparato la pudo guardar, el aviso lo dice y deja intentar
+     * otra vez o «Cobrar sin liberar»; si tarda más de [ESPERA_LIBERAR_MS], el cobro sigue y se termina de guardar aparte. @return el aviso
+     * decidido, para seguir con el cobro; `null` si no hay que seguir.
      */
     internal suspend fun liberarYCobrar(): AvisoSinLiberar? {
         val aviso = cobroDeLaMesa.avisoSinLiberar?.takeIf { it.puedeLiberar && !it.liberando } ?: return null
@@ -3916,12 +3923,15 @@ class TableOrderViewModel @Inject constructor(
         try {
             val mesa = tableSession.current()?.etiqueta
             // Girar el aparato o salir de la mesa no la corta a la mitad.
-            val guardando = viewModelScope.async(NonCancellable) { guardarLiberacion(aviso.filas, mesa) }
+            val guardando = viewModelScope.async(NonCancellable) {
+                // Con la ventana abierta la ronda se pudo confirmar u otra caja liberar: sale lo que falta AHORA, no lo de cuando se abrió.
+                guardarLiberacion(leerSinLiberar(aviso.paraDividir)?.filas ?: aviso.filas, mesa)
+            }
             error = withTimeoutOrNull(ESPERA_LIBERAR_MS) { guardando.await() }
         } finally {
             cobroDeLaMesa.avisoSinLiberar = error?.let { aviso.copy(puedeLiberar = false, error = it) }
         }
-        if (error != null) return null
+        if (error != null) { ponerAlDiaElAvisoSinLiberar(error); return null }
         cobroDeLaMesa.decidir(aviso.llaves)
         return aviso
     }
