@@ -172,6 +172,24 @@ class FotosEnLaColaTest {
         assertNotNull(enDisco("order-F"))
     }
 
+    @Test fun `hz fa553db3 D1 un Liberar de cocina rechazado no borra la foto de su cuenta ni al guardarse ni al descartarse`() = runTest {
+        tomar("order-F")
+        val liberar = SyncIntentEntity("avance-1", "v1", "staff", 9, SyncIntentTypes.KDS_ITEM_PROGRESS, """{"orderId":"order-F","action":"RELEASE","items":[]}""")
+        cola().conservarAck(SyncAck("avance-1", "REJECTED", "PREPARATION_CONFLICT", "Este producto cambió"), liberar, "v1", "d1", "d1")
+        coEvery { dao.findForVenue("v1", "avance-1") } returns liberar.copy(status = SyncIntentEntity.STATUS_REJECTED)
+        cola().dismissRejected("v1", "avance-1")
+        assertNotNull("sin internet la mesa se sigue cobrando", enDisco("order-F"))
+    }
+
+    @Test fun `hz fa553db3 D1 si la cocina rechaza porque otra caja cambio la cuenta, su foto si se borra`() = runTest {
+        for (codigo in listOf("PREPARATION_ITEM_REMOVED", "PREPARATION_ITEMS_CHANGED", "PREPARATION_ORDER_CANCELLED")) {
+            tomar("order-F")
+            val liberar = SyncIntentEntity("avance-1", "v1", "staff", 9, SyncIntentTypes.KDS_ITEM_PROGRESS, """{"orderId":"order-F","action":"RELEASE","items":[]}""")
+            cola().conservarAck(SyncAck("avance-1", "REJECTED", codigo, "Este producto se canceló en la caja"), liberar, "v1", "d1", "d1")
+            assertNull("$codigo: ese saldo ya no es el de la cuenta", enDisco("order-F"))
+        }
+    }
+
     // MARK: - B3 C3: el mismo «Liberar mesa» rechazado dos veces
 
     private fun liberar(id: String, seq: Long, mesa: String, creada: Long) = SyncIntentEntity(id, "v1", "staff", seq, "CLEAR_TABLE",
