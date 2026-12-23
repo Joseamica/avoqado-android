@@ -4,6 +4,7 @@ import androidx.lifecycle.viewModelScope
 import com.avoqado.pos.MainDispatcherRule
 import com.avoqado.pos.core.data.local.PayloadCache
 import com.avoqado.pos.core.data.local.SecureStorage
+import com.avoqado.pos.core.data.local.database.CachedPayloadDao
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_PENDING
 import com.avoqado.pos.core.data.local.database.SyncIntentEntity.Companion.STATUS_REJECTED
 import com.avoqado.pos.core.data.network.ApiService
@@ -59,6 +60,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -118,31 +120,37 @@ private class CuentaDelMesero {
     val cupones = mutableListOf<String>()
     /** Qué cuentas se leyeron y cuántas veces se pidió el plano. */
     val lecturas = mutableListOf<String>()
+    /** Lo que tarda, o lo que falla, leer una cuenta. */
+    var alLeer: suspend () -> Unit = {}
     var planos = 0
     val sesion = TableSession()
 
     private val api = mockk<ApiService>(relaxed = true) {
-        coEvery { getOrderDetail(VENUE, any()) } answers {
+        coEvery { getOrderDetail(VENUE, any()) } coAnswers {
             lecturas += secondArg<String>()
+            alLeer()
             OrderDetailResponse(order = if (secondArg<String>() == CUENTA) cuenta else OrderDetail(id = secondArg(), total = 80.0, version = 1))
         }
         coEvery { getServiceCharges(VENUE) } answers { ServiceChargesResponse(data = catalogo) }
-        // El plano no es de esta prueba. Se queda esperando: con cualquier respuesta el repositorio sigue en un hilo de fondo, que volvía
-        // con la prueba ya terminada y tumbaba a la que siguiera.
+        // El plano no es de esta prueba. Se queda esperando: con cualquier respuesta, o con su copia en disco ilegible ([disco]), el repositorio
+        // sigue en un hilo de fondo, que volvía con la prueba ya terminada y tumbaba a la que siguiera.
         coEvery { getTables(any()) } coAnswers { planos++; awaitCancellation() }
-        coEvery { compWholeOrder(VENUE, CUENTA, any()) } coAnswers { sinPin += "cortesía «${thirdArg<CompItemRequest>().reason}»"; contesta() }
-        coEvery { compWholeOrderEsperando(VENUE, CUENTA, any(), any()) } coAnswers {
+        coEvery { compWholeOrder(VENUE, any(), any()) } coAnswers { sinPin += "cortesía «${thirdArg<CompItemRequest>().reason}»${en(secondArg())}"; contesta() }
+        coEvery { compWholeOrderEsperando(VENUE, any(), any(), any()) } coAnswers {
             val c = thirdArg<CompItemRequest>()
-            conPin += "cortesía «${c.reason}» v${c.version} ${c.hastaCentavos} ${c.autorizacion}"
+            conPin += "cortesía «${c.reason}» v${c.version} ${c.hastaCentavos} ${c.autorizacion}${en(secondArg())}"
             contesta()
         }
-        coEvery { applyServiceCharge(VENUE, CUENTA, any(), any(), any()) } coAnswers {
+        coEvery { applyServiceCharge(VENUE, any(), any(), any(), any()) } coAnswers {
             val c = thirdArg<ApplyServiceChargeRequest>()
-            if (c.autorizacion == null) sinPin += "cobro ${c.serviceChargeId}" else conPin += "cobro ${c.serviceChargeId} ${c.hastaCentavos} ${c.autorizacion}"
+            if (c.autorizacion == null) sinPin += "cobro ${c.serviceChargeId}${en(secondArg())}"
+            else conPin += "cobro ${c.serviceChargeId} ${c.hastaCentavos} ${c.autorizacion}${en(secondArg())}"
             contesta()
         }
         coEvery { applyOrderCoupon(VENUE, CUENTA, any()) } coAnswers { cupones += "cupón"; SimpleSuccessResponse() }
     }
+    private fun en(cuenta: String) = if (cuenta == CUENTA) "" else " en $cuenta"
+    private val disco = mockk<CachedPayloadDao>(relaxed = true).also { coEvery { it.get(any()) } returns null }
     private val cola = mockk<SyncOutbox>(relaxed = true) {
         every { acks } returns MutableSharedFlow()
         every { pendingCount } returns MutableStateFlow(0)
@@ -175,7 +183,7 @@ private class CuentaDelMesero {
     fun viewModel(mesa: TableSession.Active): TableOrderViewModel {
         sesion.start(mesa, VENUE)
         return TableOrderViewModel(
-            repository = TableServiceRepository(api, PayloadCache(mockk(relaxed = true)), cola, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesaEnMemoria()),
+            repository = TableServiceRepository(api, PayloadCache(disco), cola, sesion, mockk(relaxed = true), mockk(relaxed = true), coloresDeMesaEnMemoria()),
             tableSession = sesion,
             printConfigRepository = mockk<PrintConfigRepository>(relaxed = true) { every { getCurrentConfig() } returns PrintConfig() },
             comandaPrinter = mockk(relaxed = true), printerService = mockk(relaxed = true), secureStorage = almacen, syncOutbox = cola,
@@ -314,6 +322,24 @@ class CortesiaYCargoConPinTest {
         respuesta.complete(SimpleSuccessResponse())
     }
 
+    /** El SERVIDOR ya contestó la primera; la mesa tiene otra cuenta y el gerente la toca antes de que la pantalla termine de leer. */
+    @Test fun `el mismo botón en OTRA cuenta mientras la primera se relee - dice que espere, y al terminar de leer sale`() =
+        conLosDos(antes = { permisos = listOf("orders:comp", "orders:update") }) { boton ->
+            val lectura = CompletableDeferred<Unit>()
+            m.alLeer = { lectura.await() }
+            toca(boton)
+            assertNotNull(vm.switchToCheck(deJuan))
+            advanceUntilIdle()
+            toca(boton)
+            assertEquals("$boton: nunca callada", CUENTA_SE_ACTUALIZA, vm.blockedNotice.value)
+            assertEquals("$boton", listOf(boton.sinPin), m.sinPin)
+            lectura.complete(Unit)
+            advanceUntilIdle()
+            toca(boton)
+            assertEquals("$boton", listOf(boton.sinPin, "${boton.sinPin} en ${deJuan.id}"), m.sinPin)
+            assertEquals("$boton", boton.hecho, vm.actionMessage.value)
+        }
+
     // MARK: - Sin una respuesta del SERVIDOR
 
     /** La repetida: el SERVIDOR reconoce que ese PIN ya se gastó y contesta 200 con 0 productos. Para la persona, la cortesía sí se dio. */
@@ -449,11 +475,23 @@ class CortesiaYCargoConPinTest {
         val antes = m.lecturas.size
         toca(Boton.CORTESIA)
         assertEquals("la vuelve a leer una vez", antes + 1, m.lecturas.size)
-        assertEquals(CUENTA_CAMBIO, vm.actionMessage.value)
+        assertEquals("nadie ha autorizado nada", CUENTA_SE_ACTUALIZA, vm.actionMessage.value)
         assertEquals(emptyList<Any>(), m.teclados + m.conPin + m.sinPin + m.enCola)
         m.cuenta = LEIDA
         toca(Boton.CORTESIA)
         assertEquals("con la relectura ya se puede pedir", listOf("${Boton.CORTESIA.conPin} token-1"), m.conPin)
+    }
+
+    /** La relectura no llega: si el SERVIDOR la negó, manda lo que dijo la lectura; sin red, la lectura no dice nada. */
+    @Test fun `la relectura falla - queda el aviso de la lectura, y sin red dice que se está actualizando`() = conLaCuenta(antes = { cuenta = LEIDA.copy(version = null) }) {
+        for ((fallo, texto) in listOf(rechazo(404, """{"message":"No encontrada"}""") to "No se pudo actualizar la cuenta",
+            IOException("sin red") to CUENTA_SE_ACTUALIZA)) {
+            m.alLeer = { throw fallo }
+            toca(Boton.CORTESIA)
+            assertEquals("$fallo", texto, vm.actionMessage.value)
+            assertTrue("$fallo", vm.actionIsError.value)
+        }
+        assertEquals(emptyList<Any>(), m.teclados + m.conPin + m.sinPin + m.enCola)
     }
 
     private val deJuan = OpenCheckSummary(id = "cuenta-de-juan", orderNumber = "2")
@@ -499,6 +537,7 @@ class CortesiaYCargoConPinTest {
             m.contesta = { SimpleSuccessResponse() }
             toca(boton)
             assertEquals(caso, "${boton.conPin} token-${if (mismo) 1 else 2}", m.conPin.last())
+            assertEquals("$caso: aquí sí", planos + 1, m.planos)
         }
     }
 

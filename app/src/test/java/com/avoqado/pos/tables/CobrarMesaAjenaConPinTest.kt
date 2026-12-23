@@ -353,12 +353,13 @@ class CobrarMesaAjenaConPinEnPantallaTest {
 
     @After fun soltar() = vm.viewModelScope.cancel()
 
-    /** Lo que `TableOrderScreen` hace con «Cobrar»: antes de abrir el cobro sale el aviso de lo que falta liberar. */
+    /** Lo que `TableOrderScreen` hace con «Cobrar» y «Partes iguales»: antes de abrir el cobro sale el aviso de lo que falta liberar. */
     @Composable private fun LaCuenta() {
         val esta = remember { ++pantallas }
         val alcance = rememberCoroutineScope()
         fun abrirElCobro() { alcance.launch { if (!vm.avisarSinLiberar()) entro += "pantalla $esta" } }
         Button(onClick = { cobrarLaMesa(vm) { abrirElCobro() } }) { Text("Cobrar") }
+        Button(onClick = { alcance.launch { vm.avisarSinLiberar(paraDividir = true) } }) { Text("Partes iguales") }
         SigueElCobro(vm, abrirElCobro = { abrirElCobro() }, partesIguales = { entro += "partes iguales" })
     }
 
@@ -415,6 +416,32 @@ class CobrarMesaAjenaConPinEnPantallaTest {
         rule.runOnIdle { gerente.complete(true) }
         rule.waitForIdle()
         assertEquals("con el PIN entra, sin repetir la ventana", listOf("pantalla 1"), entro)
+    }
+
+    @Test fun `la ventana de lo retenido abierta desde «Partes iguales» - en la mesa propia divide como siempre, sin teclado`() {
+        mesa.propiedad.value = AJENA.copy(staffId = "ana")
+        mesa.conUnPostreRetenido()
+        abrir()
+        toca("Partes iguales")
+        assertEquals("primero el aviso", emptyList<String>(), entro)
+        toca("Cobrar sin liberar")
+        assertEquals(0 to listOf("partes iguales"), mesa.teclados.size to entro.toList())
+    }
+
+    /** Ana la dejó abierta y entra Beto. Con el PIN se abre el cobro normal: desde ahí se divide. */
+    @Test fun `la ventana de lo retenido abierta desde «Partes iguales» y entra otra persona - pide PIN, no divide`() {
+        mesa.propiedad.value = AJENA.copy(staffId = "ana")
+        mesa.conUnPostreRetenido()
+        abrir()
+        toca("Partes iguales")
+        rule.runOnIdle { mesa.propiedad.value = AJENA; mesa.sello++ }
+        val gerente = CompletableDeferred<Boolean>()
+        mesa.gerente = { gerente.await() }
+        toca("Cobrar sin liberar")
+        assertEquals("el teclado, no la división", 1 to emptyList<String>(), mesa.teclados.size to entro.toList())
+        rule.runOnIdle { gerente.complete(true) }
+        rule.waitForIdle()
+        assertEquals(listOf("pantalla 1"), entro)
     }
 
     @Test fun `girar con el teclado abierto y poner el PIN - entra a cobrar una vez, desde la pantalla nueva`() {

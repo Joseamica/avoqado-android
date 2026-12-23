@@ -230,7 +230,8 @@ class CobroDeMesaAlGirarTest {
     fun `la cortesía y los cobros por servicio de la pantalla llegan al ViewModel, que es quien pide el PIN`() {
         val codigo = sinComentarios(leerFuente(PANTALLA)).replace(Regex("""\s+"""), " ")
         for ((llamada, veces) in listOf("onCompWhole = { showWholeCortesia = true }" to 2, "viewModel.compWholeCheck(reason)" to 1,
-            "onCobrosServicio = { viewModel.loadServiceCharges(); showServiceCharges = true }" to 2, "onApply = { id -> viewModel.applyServiceCharge(id);" to 1)) {
+            "onCobrosServicio = { viewModel.loadServiceCharges(); showServiceCharges = true }" to 2, "onApply = { id -> viewModel.applyServiceCharge(id);" to 1,
+            "enCurso = cargoEnCurso?.removeSuffix(\":\${active.orderId}\")" to 1)) {
             assertEquals(llamada, veces, Regex.fromLiteral(llamada).findAll(codigo).count())
         }
     }

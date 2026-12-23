@@ -148,8 +148,9 @@ internal fun SigueElCobro(viewModel: TableOrderViewModel, abrirElCobro: () -> Un
     cobro.avisoSinLiberar?.let { aviso ->
         fun seguir(decidido: AvisoSinLiberar?) {
             if (decidido == null) return
-            // Con la ventana abierta pudo cambiar la persona: se vuelve a revisar si esta mesa se puede cobrar.
-            if (decidido.paraDividir) partesIguales() else cobrarLaMesa(viewModel, abrirElCobro)
+            // Con la ventana abierta pudo cambiar la persona: se vuelve a revisar si esta mesa se puede cobrar, también en «Partes iguales»
+            // (si pide PIN, al volver se abre el cobro normal, y desde ahí se divide).
+            cobrarLaMesa(viewModel, if (decidido.paraDividir) partesIguales else abrirElCobro)
         }
         AvisoSinLiberarDialog(aviso,
             onCerrar = { cobro.avisoSinLiberar = null },
@@ -1534,7 +1535,7 @@ fun TableOrderScreen(
         val cargoEnCurso by viewModel.botonEnCurso.collectAsState()
         val cargosQuitados by viewModel.botonesQuitados.collectAsState()
         ServiceChargesDialog(
-            enCurso = cargoEnCurso,
+            enCurso = cargoEnCurso?.removeSuffix(":${active.orderId}"), // el de otra cuenta que se relee no es «Aplicando…» aquí
             quitados = cargosQuitados,
             options = serviceChargeOptions,
             applied = check?.serviceCharges ?: emptyList(),

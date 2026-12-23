@@ -221,7 +221,7 @@ internal const val PRE_CUENTA_SIN_LEER = "La cuenta todavía no se puede leer de
 
 private const val IMPORTE_RONDA_FUERA_DE_LIMITE = "El importe de esta ronda excede el límite de la cuenta. Ajusta la ronda antes de enviarla."
 
-/** El botón «Cortesía en la cuenta» en `botonEnCurso` (los demás van con el id de su cobro o descuento). */
+/** El botón «Cortesía en la cuenta» en `botonEnCurso`, seguido de su cuenta (los demás van con el id de su cobro o descuento). */
 private const val CORTESIA_DE_LA_CUENTA = "cortesia-de-la-cuenta"
 
 /** hz:9520ac8a:D2 (Codex r4 #1): mientras un cupón se valida, no sale otro descuento de la misma cuenta. */
@@ -2471,9 +2471,11 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        // Con otro cambio de la cuenta en camino, [unSoloEnvio] lo ignoraría callado y el motivo ya elegido se perdería: se dice.
-        if (_botonEnCurso.value.let { it != null && it != CORTESIA_DE_LA_CUENTA }) { showBlockedReason(CUENTA_SE_ACTUALIZA); return }
-        unSoloEnvio(CORTESIA_DE_LA_CUENTA) {
+        // Con otro cambio en camino, [unSoloEnvio] lo ignoraría callado y el motivo ya elegido se perdería: se dice. La marca lleva la cuenta:
+        // el mismo botón en OTRA, mientras la primera se relee, no es un doble toque.
+        val marca = "$CORTESIA_DE_LA_CUENTA:${session.orderId}"
+        if (_botonEnCurso.value.let { it != null && it != marca }) { showBlockedReason(CUENTA_SE_ACTUALIZA); return }
+        unSoloEnvio(marca) {
             conPermisoOPin(vId, session, "orders:comp", com.avoqado.pos.core.domain.RoleManager(secureStorage).canCompOrders,
                 hecho = "Cuenta de cortesía — $reason", siNo = "No se pudo dar la cortesía",
                 pedido = { cuenta -> cuenta.version?.let { version ->
@@ -2529,10 +2531,14 @@ class TableOrderViewModel @Inject constructor(
 
         if (!libre) {
             if (!nadaPendiente()) return
-            if (leido() == null) { loadCheck(); esperarLaRelectura() }
+            if (leido() == null) { consumeActionMessage(); loadCheck(); esperarLaRelectura() }
         }
         val visto = leido()
-        if (visto == null) { if (libre) sinPin() else showError(TextosDeMesaConPin.CUENTA_CAMBIO); return }
+        if (visto == null) {
+            // Si la relectura falló, [loadCheck] ya dijo por qué.
+            if (libre) sinPin() else if (_actionMessage.value == null) showError(CUENTA_SE_ACTUALIZA)
+            return
+        }
         if (!libre && visto.yaNoHaceFalta != null) { showError(visto.yaNoHaceFalta); return }
         val token = when (val envio = pin.autorizar(visto.llave, permiso, libre, visto.contexto)) {
             is PinAtado.Envio.ConPin -> envio.token
@@ -2930,7 +2936,9 @@ class TableOrderViewModel @Inject constructor(
         val session = tableSession.current() ?: return
         val vId = venueId ?: return
         bloqueoDeSaldo(vId, session)?.let { showBlockedReason(it); return }
-        unSoloEnvio(serviceChargeId) {
+        val marca = "$serviceChargeId:${session.orderId}" // con su cuenta, como la cortesía
+        if (_botonEnCurso.value.let { it != null && it != marca }) { showBlockedReason(CUENTA_SE_ACTUALIZA); return }
+        unSoloEnvio(marca) {
             conPermisoOPin(vId, session, "orders:update", com.avoqado.pos.core.domain.RoleManager(secureStorage).canApplyServiceCharge,
                 hecho = "Cobro por servicio aplicado", siNo = "No se pudo aplicar el cobro",
                 pedido = { cuenta -> _serviceCharges.value.firstOrNull { it.id == serviceChargeId }?.let { cargo ->
